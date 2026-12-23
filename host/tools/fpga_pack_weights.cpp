@@ -73,6 +73,8 @@ struct Options {
     std::filesystem::path out = std::filesystem::path(TRITFABRIC_GOLDEN_DIR) / "ddr4_map.json";
     std::filesystem::path images;
     std::filesystem::path out_dir;  // WP-3.1b image cache
+    int cards = 1;                  // --cards N: write DIR/card0 .. cardN-1 (multi-card shards, docs/multicard.md)
+    bool cards_default_split = false;
     bool out_given = false;
     bool verify = false;
     bool bf16_raw = false;
@@ -216,6 +218,7 @@ int main(int argc, char** argv) {
             o.out_given = true;
         } else if (a == "--images") o.images = next();
         else if (a == "--out-dir") o.out_dir = next();
+        else if (a == "--cards") o.cards = std::max(1, std::min(8, std::atoi(next().c_str())));
         else if (a == "--verify") o.verify = true;
         else if (a == "--bf16-raw") o.bf16_raw = true;
         else if (a == "--threads") o.threads = std::atoi(next().c_str());
@@ -268,6 +271,31 @@ int main(int argc, char** argv) {
         if (o.bf16_raw) po.bf16_fmt = PackFmt::BF16_RAW;
         po.split = o.split;
         po.pool = &pool;
+        if (o.cards > 1) {  // multi-card: one image directory per card, same split / hotness, different shard of rows and experts
+            if (o.out_dir.empty() || o.prefill || o.prefill_only) {
+                std::fprintf(stderr, "--cards N needs --out-dir and does not combine with --prefill (single-card phase maps)\n");
+                return 2;
+            }
+            if (po.split.is_default()) po.split = default_split_for_cards(o.cards);  // same default as --fpga-cards without split options
+            po.shard_count = o.cards;
+            for (int ci = 0; ci < o.cards; ++ci) {
+                po.shard_index = ci;
+                const DdrMap m = plan_ddr_map(w, hot, po);
+                const std::string err = verify_ddr_map(m);
+                if (!err.empty()) {
+                    std::fprintf(stderr, "[FAIL] card %d DDR map invariant: %s\n", ci, err.c_str());
+                    return 1;
+                }
+                const std::filesystem::path dir = o.out_dir / ("card" + std::to_string(ci));
+                std::printf("[fpga_pack_weights] card %d/%d map 0x%016llX {%s}: trunk %.1f MiB + lm_head %.1f MiB, %u expert slots (decode hit %.4f) -> %s\n",
+                            ci, o.cards, static_cast<unsigned long long>(m.hash), m.split.describe().c_str(), mib(static_cast<double>(m.trunk_packed_bytes)),
+                            mib(static_cast<double>(m.lm_packed_bytes)), m.n_slots, hit_rate(m.resident, hot.decode), dir.string().c_str());
+                const ImageSignature sig = make_image_signature(gguf, o.model, o.hotness, m);
+                const ImageWriteReport r = write_fpga_images(w, m, hot, sig, dir, &pool, nullptr);
+                std::printf("  wrote %llu words / channel, %.3f GiB\n", static_cast<unsigned long long>(r.words_per_ch), gib(static_cast<double>(r.bytes_total)));
+            }
+            return 0;
+        }
         const auto tpl = std::chrono::steady_clock::now();
         PhaseMaps pm;
         if (o.prefill)

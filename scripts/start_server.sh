@@ -7,6 +7,7 @@
 #   scripts/start_server.sh stop       graceful stop (parks the conversation in the disk cache)
 #   scripts/start_server.sh fg         run in this terminal (Ctrl+C stops it)
 #
+# CARDS=N uses N boards (images in $FPGA_IMAGES/card0..cardN-1, see docs/multicard.md)
 # Environment: PORT HOST API_KEY ALIAS CTX THREADS PREFILL_THREADS BACKEND(auto|fpga|host) EFFORT SPEC_K CACHE_GB
 #              MODEL FPGA_IMAGES BIN EXTRA_ARGS NUMA(auto|off) PRIORITY(high|normal)
 # Backend auto = FPGA when a 1172:E003 card is bound to vfio-pci and FPGA_IMAGES exists, else host only.
@@ -19,6 +20,7 @@ PORT="${PORT:-8080}"; HOST="${HOST:-127.0.0.1}"; API_KEY="${API_KEY:-}"; ALIAS="
 CTX="${CTX:-65536}"; BACKEND="${BACKEND:-auto}"; EFFORT="${EFFORT:-high}"; SPEC_K="${SPEC_K:-3}"; CACHE_GB="${CACHE_GB:-8}"
 MODEL="${MODEL:-${TRITFABRIC_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
 FPGA_IMAGES="${FPGA_IMAGES:-$ROOT/runs/fpga-images-rebal}"
+CARDS="${CARDS:-1}"
 BIN="${BIN:-$ROOT/build-linux/tritfabric_server}"
 PRIORITY="${PRIORITY:-high}"; NUMA="${NUMA:-auto}"; EXTRA_ARGS="${EXTRA_ARGS:-}"
 phys_cores() { lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l; }
@@ -61,7 +63,10 @@ args=(--model "$MODEL" --host "$HOST" --port "$PORT" --alias "$ALIAS" --n-ctx "$
       --threads-prefill "$PREFILL_THREADS" --spec-ngram "$SPEC_K" --reasoning-effort "$EFFORT"
       --cache-dir "$ROOT/runs/server-cache" --cache-max-gb "$CACHE_GB" --priority "$PRIORITY")
 [[ -n "$API_KEY" ]] && args+=(--api-key "$API_KEY")
-(( use_fpga )) && args+=(--fpga --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto)
+if (( use_fpga )); then
+  if (( CARDS > 1 )); then args+=(--fpga --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
+  else args+=(--fpga --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
+fi
 # shellcheck disable=SC2206
 [[ -n "$EXTRA_ARGS" ]] && args+=($EXTRA_ARGS)
 

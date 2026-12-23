@@ -440,6 +440,31 @@ ChannelSplit device_split_rows(int64_t M, int64_t D) {
     return s;
 }
 
+int64_t device_row_granule(PackFmt fmt) { return fmt == PackFmt::Q6_K ? 2 * int64_t{kQ6kBundleRows} : 2; }
+
+ShardRange shard_rows(int64_t D, int64_t g, int index, int count) {
+    if (count < 1 || index < 0 || index >= count || g < 1 || D < 0 || D % g != 0)
+        throw std::invalid_argument("fpga_packer: shard_rows: bad arguments");
+    const int64_t units = D / g;
+    const int64_t base = units / count, extra = units % count;
+    ShardRange r;
+    r.offset = (base * index + std::min<int64_t>(index, extra)) * g;
+    r.rows = (base + (index < extra ? 1 : 0)) * g;
+    return r;
+}
+
+SplitConfig default_split_for_cards(int n_cards) {
+    if (n_cards < 1) throw std::invalid_argument("fpga_packer: default_split_for_cards: n_cards < 1");
+    SplitConfig s;  // 0.5 everywhere = frozen map
+    if (n_cards == 1) return s;
+    // host share x solves  x * T_host + F = (1 - x) * W / (N * B_card)  (docs/multicard.md): N=2 -> 0.23, N=3 -> 0.12, N=4 -> 0.05
+    static const double kHost[] = {0.5, 0.5, 0.23, 0.12, 0.05};
+    const double host = n_cards <= 4 ? kHost[n_cards] : 0.05;
+    // big streaming classes follow the model; the small ones (router, hc_up: tiny, latency-bound) stay at one card's 0.5
+    for (SplitClass c : {SplitClass::Hc, SplitClass::Q4K, SplitClass::Q6K, SplitClass::LmHead, SplitClass::Bf16}) s[c] = 1.0 - host;
+    return s;
+}
+
 const char* split_class_name(SplitClass c) {
     switch (c) {
         case SplitClass::Hc: return "hc";
@@ -697,7 +722,10 @@ DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOpt
     cur += hdr.reserved;
     m.regions.push_back(hdr);
 
+    if (opt.shard_count < 1 || opt.shard_index < 0 || opt.shard_index >= opt.shard_count) fail("plan_ddr_map: bad shard");
     m.split = opt.split;
+    m.shard_index = opt.shard_index;
+    m.shard_count = opt.shard_count;
     m.bf16_fmt = opt.bf16_fmt;
     const auto host_region = [](const TensorView* t, int layer) {
         Region h;
@@ -732,7 +760,23 @@ DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOpt
             (nm.find("ssm_out.weight") != std::string::npos || nm.find("attn_output.weight") != std::string::npos))
             frac = opt.split.out_frac;  // WP-3.3 per-role prefill share
         Entry e{kind, t, layer, false, {}, {}, {}};
-        if (frac == 0.5) {
+        if (opt.shard_count > 1) {
+            // multi-card: card shard_index owns one consecutive slice of the device rows [M - D, M); the host keeps [0, M - D)
+            const int64_t D = device_rows(M, frac, f);
+            const ShardRange sr = shard_rows(D, device_row_granule(f), opt.shard_index, opt.shard_count);
+            e.host_only = sr.rows == 0;  // this card holds nothing of the matrix (other cards do)
+            if (sr.rows > 0) {
+                ChannelSplit& c = e.split;
+                c.M = M;
+                c.host_begin = 0;
+                c.host_end = M - D;
+                c.dev_begin = c.host_end + sr.offset;
+                c.dev_end = c.dev_begin + sr.rows;
+                c.ch_rows[0] = c.ch_rows[1] = sr.rows / 2;
+                c.ch_begin[0] = c.dev_begin;
+                c.ch_begin[1] = c.dev_begin + sr.rows / 2;
+            }
+        } else if (frac == 0.5) {
             e.split = device_split(M);  // frozen WP-2.1 split
         } else {
             const int64_t D = device_rows(M, frac, f);
@@ -807,6 +851,15 @@ void place_experts(DdrMap& m, const HotnessData& hot, uint32_t expert_base, uint
     m.n_slots = std::min<uint32_t>((m.scratch_base - m.expert_base) / kExpSlotWordsPerCh,
                                    static_cast<uint32_t>(cfg::N_LAYERS * cfg::N_EXPERTS));
     std::vector<LE> rank = rank_experts(hot.total, &hot.decode);
+    if (m.shard_count > 1) {
+        // multi-card: the global ranking fills shard_count * n_slots slots; card i takes ranks i, i + N, i + 2N, ...
+        // (every card gets the same share of the hottest experts, and each expert lives on exactly one card)
+        const size_t total = std::min<size_t>(rank.size(), static_cast<size_t>(m.n_slots) * static_cast<size_t>(m.shard_count));
+        std::vector<LE> mine;
+        for (size_t j = static_cast<size_t>(m.shard_index); j < total; j += static_cast<size_t>(m.shard_count)) mine.push_back(rank[j]);
+        rank = std::move(mine);
+        m.n_slots = static_cast<uint32_t>(rank.size());
+    }
     rank.resize(m.n_slots);
     std::sort(rank.begin(), rank.end(), [](const LE& a, const LE& b) { return a.layer != b.layer ? a.layer < b.layer : a.expert < b.expert; });
     m.slots = rank;
@@ -852,6 +905,16 @@ void place_experts(DdrMap& m, const HotnessData& hot, uint32_t expert_base, uint
     for (const LE& s : m.slots) {
         const int32_t rec[2] = {s.layer, s.expert};
         h = fnv1a64(rec, sizeof(rec), h);
+    }
+    if (m.shard_count > 1) {  // multi-card: a shard's map must never be mistaken for another card's
+        const int32_t rec[2] = {m.shard_index, m.shard_count};
+        h = fnv1a64("SHARD/1", 7, h);
+        h = fnv1a64(rec, sizeof(rec), h);
+        for (const Region& r : m.regions)
+            if (r.kind == RegionKind::Trunk || r.kind == RegionKind::LmHead) {
+                const int64_t d[2] = {r.split.dev_begin, r.split.dev_end};
+                h = fnv1a64(d, sizeof(d), h);
+            }
     }
     if (!m.split.is_default()) {  // WP-3.1b: the row split itself (the frozen 50/50 hash is unchanged)
         h = fnv1a64("SPLIT/1", 7, h);
@@ -911,7 +974,11 @@ std::string verify_ddr_map(const DdrMap& m) {
         if (r.words[0] > r.reserved || r.words[1] > r.reserved) return id + " packed words exceed reservation";
         if (r.kind == RegionKind::Trunk || r.kind == RegionKind::LmHead) {
             if (r.split.ch_rows[0] + r.split.ch_rows[1] != r.split.dev_end - r.split.dev_begin) return id + " channel rows do not tile the device rows";
-            if (r.split.host_end != r.split.dev_begin || r.split.dev_end != r.M) return id + " host/device split does not tile [0, M)";
+            if (m.shard_count <= 1) {
+                if (r.split.host_end != r.split.dev_begin || r.split.dev_end != r.M) return id + " host/device split does not tile [0, M)";
+            } else if (r.split.host_end > r.split.dev_begin || r.split.dev_end > r.M) {
+                return id + " shard rows leave [host_end, M)";
+            }
         }
         prev_end = uint64_t{r.word_addr} + r.reserved;
     }

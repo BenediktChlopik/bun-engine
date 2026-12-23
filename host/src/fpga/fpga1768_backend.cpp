@@ -701,7 +701,7 @@ accel::RowSplit Fpga1768Backend::plan_rows(const char* nm, int32_t matrix_id, Gg
     const Region& r = *it->second;
     if (r.M != n_rows || r.K != n_in || r.type != type)
         throw std::invalid_argument(std::string("Fpga1768Backend::plan_rows: ") + nm + " does not match the DDR4 map region");
-    if (r.split.ch_rows[0] != r.split.ch_rows[1] || r.split.dev_end != n_rows)
+    if (r.split.ch_rows[0] != r.split.ch_rows[1] || r.split.dev_end > n_rows || (map_->shard_count <= 1 && r.split.dev_end != n_rows))
         throw std::invalid_argument(std::string("Fpga1768Backend::plan_rows: ") + nm + " channel stripes are not lockstep");
     const ActFmt af = pack_fmt_act(r.fmt);
     if (act_row_bytes(af, n_in) != kern::act_row_bytes(type, n_in))

@@ -64,6 +64,7 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o) {
     else if (a == "--fpga-f32-frac") o.split[SplitClass::F32] = parse_frac(a, val());
     else if (a == "--fpga-bf16-raw") o.bf16_fmt = PackFmt::BF16_RAW;
     else if (a == "--fpga-moe-host-share") o.moe_host_share = static_cast<int>(parse_long(a, val(), 0, cfg::N_EXPERTS_USED));
+    else if (a == "--fpga-cards") o.cards = static_cast<int>(parse_long(a, val(), 1, 8));
     else if (a == "--fpga-no-tp") o.no_tp = true;
     else if (a == "--fpga-no-moe") o.no_moe = true;
     else if (a == "--fpga-reload") o.reload = true;
@@ -109,6 +110,8 @@ const char* fpga_options_usage() {
            "    --fpga-moe-host-share K    host expert budget per layer: takes resident experts while < K (default 0)\n"
            "    --fpga-reload --fpga-images-strict --fpga-chunks N --fpga-verify-every N --fpga-temp-log FILE\n"
            "    --fpga-no-tp --fpga-no-moe (diagnostics)\n"
+           "    --fpga-cards N             use N boards (1..8): each holds 1/N of the device rows and every N-th hot expert; images live in\n"
+           "                               --fpga-images DIR/card0 .. cardN-1; no prefill phase map (decode map for prefill too)\n"
            "  WP-3.2 (ADR 0007) phase-level DDR4 residency for long prefills:\n"
            "    --fpga-prefill off|auto|on  switch the device to the prefill map (K-quant trunk only, every BF16 / F32 / lm_head row on\n"
            "                               the host, shared hot-expert region) around prefill calls: auto = calls of >= --fpga-prefill-min\n"
@@ -128,23 +131,38 @@ fs::path default_hotness_path(const fs::path& build_oracle_root) {
     return build_oracle_root / "hotness_3domain.json";
 }
 
-FpgaSession::FpgaSession(const FpgaCliOptions& o, const Qwen4Model& model, const fs::path& model_path, const fs::path& hotness_path,
+FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, const fs::path& model_path, const fs::path& hotness_path,
                          int n_threads)
-    : o_(o) {
+    : o_(o_in) {
+    FpgaCliOptions o = o_in;  // multi-card: card 0 reads its images from DIR/card0 (o_ keeps DIR for the other cards)
     if (!o.active()) throw std::logic_error("FpgaSession: no --fpga / --fpga-mock mode");
-    t0_qpc_ = qpc_now();
-    if (o.mode == FpgaCliOptions::Mode::Live) {
+    const int n_cards = o.cards;
+    if (n_cards > 1) {
+        if (!o.images.empty()) o.images /= "card0";
+        o.prefill = FpgaCliOptions::Prefill::Off;  // the phase-switch machinery (ADR 0007) is single-card
+        o_.prefill = FpgaCliOptions::Prefill::Off;
 #ifdef _WIN32
-        t_ = std::make_unique<Win32PcieTransport>(Win32Options{});
-#else
-        t_ = std::make_unique<LinuxVfioTransport>(LinuxVfioOptions{});
+        throw std::runtime_error("FpgaSession: --fpga-cards > 1 needs the Linux VFIO transport");
 #endif
-    } else {
+    }
+    const auto make_transport = [&](int index) -> std::unique_ptr<FpgaTransport> {
+        if (o.mode == FpgaCliOptions::Mode::Live) {
+#ifdef _WIN32
+            (void)index;
+            return std::make_unique<Win32PcieTransport>(Win32Options{});
+#else
+            LinuxVfioOptions lo;
+            lo.index = index;
+            return std::make_unique<LinuxVfioTransport>(lo);
+#endif
+        }
         MockOptions mo;
         mo.numerics = o.mock_dsp ? MockNumerics::kDsp : MockNumerics::kM3;
         mo.compute_threads = 4;
-        t_ = std::make_unique<MockFpgaTransport>(mo);
-    }
+        return std::make_unique<MockFpgaTransport>(mo);
+    };
+    t0_qpc_ = qpc_now();
+    t_ = make_transport(0);
     Fpga1768Options bo;
     bo.ring.n_chunks = o.chunks;
     // the offline mock executes every descriptor in software (the DSP model in exact double arithmetic):
@@ -184,6 +202,8 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o, const Qwen4Model& model, const
     if (man_err.empty() && !o.split_given) {
         o_.split = man.sig.split;
         o_.bf16_fmt = man.sig.bf16_fmt;
+    } else if (n_cards > 1 && !o.split_given) {
+        o_.split = default_split_for_cards(n_cards);  // bandwidth-model starting point; calibrate with the telemetry
     }
     // WP-3.2 (ADR 0007): the prefill phase map is planned as the decode map's partner (shared expert region)
     FpgaCliOptions::Prefill pmode = o.prefill;
@@ -207,6 +227,8 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o, const Qwen4Model& model, const
     plo.split = o_.split;
     plo.bf16_fmt = o_.bf16_fmt;
     plo.pool = &pool;
+    plo.shard_index = 0;
+    plo.shard_count = n_cards;
     if (pf_enabled_) {
         maps_ = plan_phase_maps(model.w, hot_, plo, pf_split);
     } else {
@@ -314,11 +336,78 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o, const Qwen4Model& model, const
                 static_cast<unsigned long long>(up_.verified_pieces), static_cast<double>(up_.verified_bytes) / 1048576.0,
                 static_cast<unsigned long long>(up_.mismatches), up_.temp_c_before, up_.temp_c_after);
     sample_temp(0);
+
+    // ---- multi-card: cards 1 .. N-1, each with its own shard of the map and of the images (DIR/cardI) ----
+    if (n_cards > 1) {
+        std::vector<accel::AcceleratorBackend*> all{be_.get()};
+        for (int ci = 1; ci < n_cards; ++ci) {
+            ExtraCard ec;
+            ec.t = make_transport(ci);
+            ec.be = std::make_unique<Fpga1768Backend>(*ec.t, bo);
+            ec.be->open();
+            PlanOptions pc = plo;
+            pc.shard_index = ci;
+            ec.map = plan_ddr_map(model.w, hot_, pc);
+            const std::string err = verify_ddr_map(ec.map);
+            if (!err.empty()) throw std::runtime_error("FpgaSession: card " + std::to_string(ci) + " DDR4 map invariant: " + err);
+            bool cloaded = false;
+            const fs::path dir = o_.images.empty() ? fs::path() : o_.images / ("card" + std::to_string(ci));
+            if (!dir.empty()) {
+                std::string cwhy;
+                ImageManifest cm;
+                try {
+                    cm = read_image_manifest(dir);
+                    cwhy = image_mismatch(dir, cm, make_image_signature(*model.gguf, model_path, hotness_path, ec.map));
+                } catch (const std::exception& e) {
+                    cwhy = e.what();
+                }
+                if (cwhy.empty()) {
+                    if (!o.reload && ec.be->resident_matches(cm, ec.map, o.verify_every, &ec.up, &pool)) {
+                        cloaded = true;
+                    } else {
+                        ec.up = ec.be->upload_images(dir, cm, ec.map, &pool);
+                        cloaded = true;
+                    }
+                } else {
+                    std::fprintf(stderr, "[fpga] card %d: image cache %s is not usable: %s\n", ci, dir.string().c_str(), cwhy.c_str());
+                    if (o.images_strict) throw std::runtime_error("FpgaSession: --fpga-images-strict: card " + std::to_string(ci) + ": " + cwhy);
+                    std::fprintf(stderr, "[fpga]   falling back to live packing from the GGUF\n");
+                }
+            }
+            if (!cloaded) ec.up = ec.be->upload_model_weights(model.w, ec.map, &pool);
+            std::printf("[fpga] card %d (%s): map 0x%016llX, %u expert slots (decode hit %.2f%%), trunk %.1f MiB + lm_head %.1f MiB, DDR4 load (%s) "
+                        "%.2f s, TEMP %.1f -> %.1f C\n",
+                        ci, ec.t->name(), static_cast<unsigned long long>(ec.map.hash), ec.map.n_slots, 100.0 * hit_rate(ec.map.resident, hot_.decode),
+                        static_cast<double>(ec.map.trunk_packed_bytes) / 1048576.0, static_cast<double>(ec.map.lm_packed_bytes) / 1048576.0,
+                        ec.up.source.c_str(), ec.up.seconds, ec.up.temp_c_before, ec.up.temp_c_after);
+            all.push_back(ec.be.get());
+            extra_.push_back(std::move(ec));
+        }
+        multi_ = std::make_unique<accel::MultiAcceleratorBackend>(std::move(all));
+        uint64_t hits = 0, tot = 0;  // combined decode hit rate of all cards' resident experts
+        for (size_t l = 0; l < hot_.decode.size(); ++l)
+            for (size_t e = 0; e < static_cast<size_t>(cfg::N_EXPERTS); ++e) {
+                bool res = map.resident[l][e] >= 0;
+                for (const ExtraCard& ec : extra_) res = res || ec.map.resident[l][e] >= 0;
+                tot += hot_.decode[l][e];
+                if (res) hits += hot_.decode[l][e];
+            }
+        const double hit = tot ? static_cast<double>(hits) / static_cast<double>(tot) : 0.0;
+        std::printf("[fpga] %d cards: device rows sharded {%s}; combined expert residency decode hit %.2f%% (card 0 alone %.2f%%)\n", n_cards,
+                    o_.split.describe().c_str(), 100.0 * hit, 100.0 * hit_decode_);
+        std::fflush(stdout);
+    }
 }
 
 FpgaSession::~FpgaSession() {
     stop_temp_sampler();
     if (temp_log_) std::fclose(temp_log_);
+    multi_.reset();
+    for (ExtraCard& ec : extra_) {
+        ec.be.reset();
+        if (ec.t) ec.t->close();
+    }
+    extra_.clear();
     be_.reset();
     if (t_) t_->close();
 }
@@ -471,7 +560,8 @@ void FpgaSession::print_classes(const char* what, const FpgaWindow& a, const Fpg
 }
 
 double FpgaSession::sample_temp(int64_t tokens) {
-    const double t = be_->sample_temp_c();
+    double t = be_->sample_temp_c();
+    for (ExtraCard& ec : extra_) t = std::max(t, ec.be->sample_temp_c());  // multi-card: the hottest board
     std::lock_guard<std::mutex> lk(temp_mu_);
     record_temp(t, tokens);
     return t;

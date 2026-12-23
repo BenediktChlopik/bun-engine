@@ -117,6 +117,18 @@ struct SplitConfig {
     bool is_default() const;
     std::string describe() const;  // "hc=0.500 q4k=0.500 q6k=0.500 lm_head=0.500 bf16=0.500 f32=0.500 hc_up=0.500"
 };
+// Multi-card row sharding: device rows D (a multiple of `g` as device_rows returns) of one matrix are cut into
+// `count` consecutive slices of whole `g`-row units (the first D/g % count slices one unit longer). Returns the
+// slice {offset, rows} of card `index` inside the device range.
+struct ShardRange {
+    int64_t offset = 0, rows = 0;
+};
+ShardRange shard_rows(int64_t D, int64_t g, int index, int count);
+// Granule (rows) a device slice of format `fmt` must be a multiple of: 2 (two lockstep channels), Q6_K: 6 (bundles).
+int64_t device_row_granule(PackFmt fmt);
+// Device fraction of the trunk / lm_head classes that balances host and `n_cards` cards in the bandwidth model
+// (n_cards 1 = the frozen 50/50 map). A starting point; calibrate with the telemetry (docs/multicard.md).
+SplitConfig default_split_for_cards(int n_cards);
 // Device rows of an M-row matrix at FPGA fraction f in [0, 1]: exactly M / 2 at f = 0.5 (frozen map),
 // otherwise round(M * f) to a multiple of 2 (Q6_K: 6, i.e. whole 3-row bundles on both channels),
 // clamped to [0, M - M % g].
@@ -180,6 +192,11 @@ struct PlanOptions {
     SplitConfig split;              // WP-3.1b device row shares (default = frozen 50/50)
     ThreadPool* pool = nullptr;     // optional: size the regions (FOR-32 scans) in parallel
     uint32_t min_expert_base = 0;   // WP-3.2 (ADR 0007): the expert region starts at >= this word (paired phase maps)
+    // Multi-card (see docs/multicard.md): card `shard_index` of `shard_count` holds the shard_index-th consecutive
+    // slice of every matrix's device rows and every shard_count-th hot expert (by hotness rank). count 1 = the
+    // single-card maps, bit-identical to before.
+    int shard_index = 0;
+    int shard_count = 1;
 };
 
 struct DdrMap {
@@ -201,6 +218,7 @@ struct DdrMap {
     uint64_t expert_src_bytes = 0, expert_packed_bytes = 0;
     uint64_t hash = 0;  // FNV-1a-64 over every region / slot record (+ the split rows when not 50/50)
     SplitConfig split;  // the device row shares this map was planned with
+    int shard_index = 0, shard_count = 1;  // multi-card: which slice of the device rows / experts this map holds
     PackFmt bf16_fmt = PackFmt::BF16_FOR32;
 };
 

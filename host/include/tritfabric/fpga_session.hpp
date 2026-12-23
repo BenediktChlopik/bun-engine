@@ -31,6 +31,7 @@
 #include "tritfabric/fpga_image.hpp"
 #include "tritfabric/fpga_packer.hpp"
 #include "tritfabric/fpga_transport.hpp"
+#include "tritfabric/multi_accelerator.hpp"
 
 namespace tritfabric {
 struct Qwen4Model;
@@ -63,6 +64,7 @@ struct FpgaCliOptions {
     uint32_t chunks = 16;                      // --fpga-chunks N (pinned 4 MiB chunks, 3..64)
     uint32_t verify_every = 16;                // --fpga-verify-every N (read-back sample)
     std::string temp_log;                      // --fpga-temp-log FILE (CSV t_s,temp_c,tokens)
+    int cards = 1;                             // --fpga-cards N (1..8): N boards, rows / experts sharded over them (docs/multicard.md)
     bool any_given = false;                    // some --fpga* option was parsed
     double hc_all = -1, hc_down = -1, hc_up = -1;  // --fpga-hc-frac sets both HC classes; the specific ones win
     bool split_given = false;  // a --fpga-*-frac / --fpga-bf16-raw option was given (else --fpga-images adopts the image's split)
@@ -121,7 +123,11 @@ public:
     FpgaSession(const FpgaSession&) = delete;
     FpgaSession& operator=(const FpgaSession&) = delete;
 
-    accel::AcceleratorBackend* accel() { return be_.get(); }
+    accel::AcceleratorBackend* accel() { return multi_ ? static_cast<accel::AcceleratorBackend*>(multi_.get()) : be_.get(); }
+    int n_cards() const { return 1 + static_cast<int>(extra_.size()); }
+    // card i's backend / transport (0 = the primary one behind backend() / transport())
+    Fpga1768Backend& card_backend(int i) { return i == 0 ? *be_ : *extra_[static_cast<size_t>(i - 1)].be; }
+    FpgaTransport& card_transport(int i) { return i == 0 ? *t_ : *extra_[static_cast<size_t>(i - 1)].t; }
     Fpga1768Backend& backend() { return *be_; }
     FpgaTransport& transport() { return *t_; }
     const DdrMap& map() const { return maps_.decode; }  // the decode map (with --fpga-prefill: the decode half of the phase pair)
@@ -170,6 +176,15 @@ private:
     FpgaCliOptions o_;
     std::unique_ptr<FpgaTransport> t_;
     std::unique_ptr<Fpga1768Backend> be_;
+    // multi-card: cards 1..N-1 (card 0 is t_ / be_ / maps_.decode); telemetry, stats() and the prefill phase map cover card 0 only
+    struct ExtraCard {
+        std::unique_ptr<FpgaTransport> t;
+        std::unique_ptr<Fpga1768Backend> be;
+        DdrMap map;
+        UploadReport up;
+    };
+    std::vector<ExtraCard> extra_;
+    std::unique_ptr<accel::MultiAcceleratorBackend> multi_;
     HotnessData hot_;
     PhaseMaps maps_;  // decode map (+ prefill partner when pf_enabled_)
     bool pf_enabled_ = false;

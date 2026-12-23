@@ -105,6 +105,14 @@ endif()
 enable_testing()
 
 # WP-0.1 toolchain + AVX2 + Xbyak smoke test
+add_executable(test_multicard
+    tests/test_multicard.cpp
+    src/fpga_packer.cpp
+    src/fpga/multi_accelerator.cpp
+)
+target_link_libraries(test_multicard PRIVATE tritfabric_fpga1768)
+add_test(NAME multicard COMMAND test_multicard)
+
 add_executable(test_toolchain_smoke
     tests/test_toolchain_smoke.cpp
 )
@@ -342,6 +350,7 @@ add_library(tritfabric_fpga1768 STATIC
     $<$<NOT:$<BOOL:${WIN32}>>:src/fpga/transport_vfio.cpp>
     src/fpga/transport_mock.cpp
     src/fpga/fpga1768_backend.cpp
+    src/fpga/multi_accelerator.cpp
     src/fpga/gate_g4.cpp
     # WP-3.1b CLI integration (--fpga / --fpga-mock / --fpga-images, telemetry, temperature)
     src/fpga/fpga_session.cpp
