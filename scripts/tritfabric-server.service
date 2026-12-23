@@ -1,0 +1,18 @@
+[Unit]
+Description=TritFabric LLM server (OpenAI-compatible)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/tritfabric
+ExecStartPre=-/opt/tritfabric/scripts/setup_linux_fpga.sh
+ExecStart=/opt/tritfabric/scripts/start_server.sh fg
+Environment=HOST=127.0.0.1 PORT=8080
+LimitMEMLOCK=infinity
+# spin-barrier threads: never let a niced/preempted thread stall the pool
+Nice=-10
+Restart=on-failure
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
