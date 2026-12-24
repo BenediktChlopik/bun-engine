@@ -556,3 +556,27 @@ if (TRITFABRIC_PGO_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         target_compile_options(${_t} PRIVATE -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
     endforeach()
 endif()
+
+# Bantam (llama.cpp on the GPU) + routed experts on the FPGAs (docs/bantam.md): libggml-tritfabric.so, an out-of-tree ggml
+# backend. Built against Bantam's llama.cpp tree (its ggml headers and libggml-base.so); nothing in that tree is changed.
+set(TRITFABRIC_BANTAM_LLAMA "" CACHE PATH "Bantam's built llama.cpp directory (third_party/bantam/llama.cpp); empty = no plugin")
+if (TRITFABRIC_BANTAM_LLAMA)
+    set_target_properties(tritfabric_core tritfabric_fpga tritfabric_fpga1768 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    find_library(BANTAM_GGML_BASE ggml-base PATHS "${TRITFABRIC_BANTAM_LLAMA}/build/bin" NO_DEFAULT_PATH REQUIRED)
+    add_library(ggml-tritfabric MODULE
+        src/bantam/ggml_tritfabric.cpp
+        src/bantam/expert_server.cpp
+    )
+    target_include_directories(ggml-tritfabric PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include" "${TRITFABRIC_BANTAM_LLAMA}/ggml/src")
+    target_link_libraries(ggml-tritfabric PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
+    # only ggml_backend_init is exported: no symbol of ours can clash with llama.cpp's
+    set_target_properties(ggml-tritfabric PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    target_link_options(ggml-tritfabric PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
+endif()
+
+# experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)
+add_executable(test_expert_server EXCLUDE_FROM_ALL
+    tests/test_expert_server.cpp
+    src/bantam/expert_server.cpp
+)
+target_link_libraries(test_expert_server PRIVATE tritfabric_fpga1768)

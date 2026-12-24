@@ -16,7 +16,8 @@ server, FPGA runtime over VFIO, multi-card pool, GPU shard.
 | Linux port (`compat_linux`, POSIX platform layer, `ms_abi` JIT calls) | Builds; host tests pass. **The model itself was never run in this port.** |
 | FPGA over VFIO (`LinuxVfioTransport`) | Written against the mock transport. **Never run on a real board.** |
 | Multi-card (N boards, row and expert sharding, bit-identical sums) | Tested with mocks (`test_multicard`). Not on hardware. |
-| GPU shard and GPU-only mode (CUDA, auto-balance) | Written, host side tested. **`cuda_backend.cu` was never compiled (no nvcc here) and never run on a GPU.** |
+| **Bantam on the GPU + experts on the FPGAs** | Full generation matches the tritfabric engine on a random-weight model (CPU build, mock board). **Never run on a real GPU or board.** |
+| Old: own GPU shard and GPU-only mode (CUDA, auto-balance) | Written, host side tested. **`cuda_backend.cu` was never compiled (no nvcc here) and never run on a GPU.** |
 | IQ3_XXS and 256K context | IQ3_XXS dequant verified against ggml tables; no such model exists. 256K: state sizing tested (`test_ctx256k`), not end to end. |
 | Docker image | Written, not built. |
 
@@ -33,6 +34,7 @@ measurements: [`docs/multicard.md`](docs/multicard.md), [`docs/gpu-pool.md`](doc
 
 ## Updates (this port, newest first)
 
+- **Bantam integration:** [Bantam](https://github.com/BenediktChlopik/bantam) computes everything but the experts on the GPU, the FPGAs compute the experts. Unmodified submodule + external ggml backend, no patches ([docs/bantam.md](docs/bantam.md)).
 - **Docker:** `Dockerfile`, host-only / CUDA / FPGA run commands (INSTALLATION.md section 11).
 - **GPU-only auto-balance:** `--gpu-share auto` measures host and GPU at start-up and balances the row split; small matrices stay on the host.
 - **GPU-only mode:** `--gpu` without `--fpga`, `BACKEND=gpu`: test the GPU first, add boards later.
@@ -59,6 +61,7 @@ Choose the backend with `scripts/start_server.sh` environment variables:
 
 | Command | Runs on |
 |---|---|
+| `scripts/bantam.sh run` | **GPU (Bantam) + experts on the boards** (`CARDS=0`: experts on the CPU); see [docs/bantam.md](docs/bantam.md) |
 | `scripts/start_server.sh fg` | auto: boards if bound to `vfio-pci`, else host only |
 | `BACKEND=host ...` | CPU only |
 | `BACKEND=gpu ...` | CPU + NVIDIA GPU, no boards (build with `-DTRITFABRIC_CUDA=ON`); host/GPU row split is auto-balanced at start-up |
@@ -88,6 +91,7 @@ image input). Reference: [`docs/server.md`](docs/server.md).
 | [`INSTALLATION.md`](INSTALLATION.md) | Full Linux install for AI agents: build, model, FPGA/VFIO, GPU, systemd, Docker, troubleshooting |
 | [`docs/linux.md`](docs/linux.md) | Linux port details: VFIO transport, setup scripts |
 | [`docs/multicard.md`](docs/multicard.md) | Multi-board operation and tok/s estimates |
+| [`docs/bantam.md`](docs/bantam.md) | GPU through Bantam, experts on the FPGAs |
 | [`docs/gpu-pool.md`](docs/gpu-pool.md) | GPU shard, GPU-only mode, auto-balance, IQ3_XXS, 256K |
 | [`docs/server.md`](docs/server.md), [`docs/faq.md`](docs/faq.md), [`docs/architecture.md`](docs/architecture.md) | Server API, FAQ, dataflow (upstream) |
 | [`AGENTS.md`](AGENTS.md) | Rules for agents working in this repo (the GPU path is an opt-in exception to "no GPU dependency") |

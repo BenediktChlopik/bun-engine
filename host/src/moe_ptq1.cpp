@@ -169,6 +169,8 @@ RoutedMoe::RoutedMoe(int max_tokens, int n_threads) : max_tokens_(max_tokens), n
 
 RoutedMoe::~RoutedMoe() = default;
 
+const float* RoutedMoe::host_slot(int s) const { return b_->edown_split + static_cast<size_t>(s) * kE; }
+
 void RoutedMoe::forward(ThreadPool& pool, const ExpertSet& w, int T, const float* x, int64_t ldx, const int32_t* sel,
                         const float* wts, float* out, int64_t ldo) {
     if (T < 1 || T > max_tokens_) throw std::invalid_argument("RoutedMoe::forward: bad token count");

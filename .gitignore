@@ -76,3 +76,4 @@ transcript
 .tmp/
 tmp/
 /build-linux/
+build-*/

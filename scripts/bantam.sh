@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# bantam.sh - Bantam (llama.cpp on the NVIDIA GPU) for everything but the routed experts, TritFabric's FPGAs for the experts.
+# Bantam is the unmodified git submodule third_party/bantam; TritFabric plugs into it as an external ggml backend
+# (GGML_BACKEND_PATH), so there is no patch that could conflict. See docs/bantam.md.
+#
+#   scripts/bantam.sh build            build Bantam (its own build.sh, needs the CUDA toolkit) and the plugin
+#   scripts/bantam.sh model            split the AitherZeal GGUF: trunk file for Bantam (~16 GB more disk space)
+#   scripts/bantam.sh pack             pack experts-only DDR4 images for CARDS boards
+#   scripts/bantam.sh check            is the plugin accepted by this Bantam build?
+#   scripts/bantam.sh run [bantam options]   start (same options as Bantam's run.sh: --ctx N --port P --dry-run -- llama args)
+#   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
+#
+# Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
+#   IMAGES, THREADS (CPU threads of the expert path), Q4_DISPLAY_MIB / Q4_HOST (Bantam's)
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BANTAM="$ROOT/third_party/bantam"
+LLAMA="$BANTAM/llama.cpp"
+BUILD="$ROOT/build-bantam"
+PLUGIN="$BUILD/libggml-tritfabric.so"
+MODEL="${MODEL:-${TRITFABRIC_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
+STATE="$ROOT/runs/bantam"
+QUANT=AitherZeal   # the name under which Bantam's run.sh finds the trunk file
+TRUNK="$STATE/models/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf"
+BIN="${Q4_BIN:-$LLAMA/build/bin}"
+
+die() { echo "bantam.sh: $*" >&2; exit 1; }
+
+vfio_cards() {
+  local n=0 d
+  for d in /sys/bus/pci/devices/*; do
+    [[ "$(cat "$d/vendor" 2>/dev/null)" == 0x1172 && "$(cat "$d/device" 2>/dev/null)" == 0xe003 ]] || continue
+    [[ "$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)" == vfio-pci ]] && n=$((n + 1))
+  done
+  echo $n
+}
+CARDS="${CARDS:-$(vfio_cards)}"
+[[ "$CARDS" =~ ^[0-8]$ ]] || die "CARDS must be 0..8"
+IMAGES="${IMAGES:-$ROOT/runs/fpga-images-experts-$CARDS}"
+
+# The ranking only decides which experts stay on the CPU when they do not all fit (one board). From two boards on every
+# expert is resident, so a uniform ranking is as good as the measured one.
+hotness() {
+  if [[ -n "${HOTNESS:-}" ]]; then [[ -f "$HOTNESS" ]] || die "HOTNESS=$HOTNESS not found"; echo "$HOTNESS"; return; fi
+  local h="$ROOT/runs/oracle/hotness_3domain.json"
+  if [[ -f "$h" ]]; then echo "$h"; return; fi
+  h="$STATE/hotness_uniform.json"
+  if [[ ! -f "$h" ]]; then
+    mkdir -p "$STATE"
+    python3 -c 'import json,sys; u=[[1]*256]*40; json.dump({"counts":{"prefill":u,"decode":u,"total":[[2]*256]*40}}, open(sys.argv[1],"w"))' "$h"
+  fi
+  [[ "$CARDS" == 1 ]] && echo "note: no expert ranking found: with one board, ~32 % of the experts run on the CPU, picked at random" >&2
+  echo "$h"
+}
+
+need_submodule() { [[ -f "$BANTAM/run.sh" ]] || git -C "$ROOT" submodule update --init third_party/bantam; }
+
+build_plugin() {
+  cmake -S "$ROOT/host" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$LLAMA" >/dev/null
+  ninja -C "$BUILD" ggml-tritfabric fpga_pack_weights
+}
+
+# llama.cpp skips a backend that does not match its ABI version, so ask it which devices it really has
+check() {
+  [[ -x "$BIN/llama-server" ]] || { echo "Bantam is not built (scripts/bantam.sh build)" >&2; return 1; }
+  [[ -f "$PLUGIN" ]] || { echo "the plugin is not built (scripts/bantam.sh build)" >&2; return 1; }
+  local out
+  out="$(GGML_BACKEND_PATH="$PLUGIN" "$BIN/llama-server" --list-devices 2>&1)" || true
+  grep -q '^ *TRITFABRIC:' <<<"$out" || { echo "$out" >&2; echo "this Bantam build does not accept the TritFabric backend" >&2; return 1; }
+  grep '^ *[A-Z]*[0-9]*:' <<<"$out"
+}
+
+run() {
+  check >/dev/null || exit 1
+  [[ -f "$MODEL" ]] || die "model not found: $MODEL (set MODEL=...)"
+  [[ -f "$TRUNK" ]] || die "no trunk file yet: scripts/bantam.sh model"
+  local fpga="" hot=""
+  if ((CARDS > 0)); then
+    [[ -d "$IMAGES" ]] || die "no expert images in $IMAGES: CARDS=$CARDS scripts/bantam.sh pack"
+    fpga="--fpga --fpga-cards $CARDS --fpga-images $IMAGES --fpga-chunks 32"
+    hot="$(hotness)"
+    [[ "$IMAGES" != *[[:space:]]* ]] || die "the image path must not contain spaces: $IMAGES"
+  else
+    echo "warning : no FPGA board (CARDS=0): the experts run on the CPU"
+  fi
+  export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_EXPERTS="$MODEL" TRITFABRIC_FPGA="$fpga" TRITFABRIC_HOTNESS="$hot"
+  export TRITFABRIC_THREADS="${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}"
+  export Q4_MODELS="$STATE/models" Q4_BIN="$BIN"
+
+  local ours=() extra=() dry=0 a
+  while (($#)); do
+    a="$1"; shift
+    case "$a" in
+      --) extra=("$@"); break ;;
+      --quant | --quality) die "$a does not apply: the model is AitherZeal" ;;
+      --dry-run) dry=1 ;;
+      *) ours+=("$a") ;;
+    esac
+  done
+  # no expert ever goes to VRAM; the -ot rule matches nothing, it makes llama.cpp read GGML_BACKEND_PATH
+  extra=(-ot '^tritfabric-load-hook$=CPU' --moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
+
+  # Bantam plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
+  # it still leaves the borrowed amount free, otherwise plan without borrowing.
+  local display="${Q4_DISPLAY_MIB:-500}" credit=1000 plan cache
+  plan() { "$BANTAM/run.sh" --quant $QUANT --dry-run ${ours[@]+"${ours[@]}"} -- "${extra[@]}"; }
+  plan="$(Q4_DISPLAY_MIB=$((display - credit)) plan 2>/dev/null || true)"
+  cache="$(sed -n 's/^plan.*MoE cache \([0-9]*\) MiB.*/\1/p' <<<"$plan")"
+  if [[ -n "$cache" ]] && ((cache >= credit)); then
+    export Q4_DISPLAY_MIB=$((display - credit))
+  else
+    export Q4_DISPLAY_MIB=$display
+    plan="$(plan 2>/dev/null || true)"
+    if [[ "$plan" != *"plan    :"* ]]; then
+      die "Bantam found no memory plan for this GPU: try a smaller context, e.g. --ctx 131072"
+    fi
+  fi
+  echo "experts : $([[ -n "$fpga" ]] && echo "$CARDS FPGA board(s), $IMAGES" || echo "CPU, $TRITFABRIC_THREADS threads"); everything else: Bantam on the GPU"
+  ((dry)) && ours+=(--dry-run)
+  # Bantam does not know the size of our experts: drop its (harmless) complaints about them
+  local quiet='/^warning : AitherZeal experts do not fit/d; /^  File "<string>", line 1$/d; /import sys; sys.exit(0 if  <= /d; /^ *\^*$/d; /^SyntaxError: invalid syntax$/d'
+  exec "$BANTAM/run.sh" --quant $QUANT ${ours[@]+"${ours[@]}"} -- "${extra[@]}" > >(sed -u "$quiet") 2> >(sed -u "$quiet" >&2)
+}
+
+cmd="${1:-}"; (($#)) && shift
+case "$cmd" in
+  build)
+    need_submodule
+    (cd "$BANTAM" && ./build.sh "$@")
+    build_plugin
+    check ;;
+  model)
+    [[ -f "$MODEL" ]] || die "model not found: $MODEL (set MODEL=...)"
+    mkdir -p "$(dirname "$TRUNK")"
+    python3 "$ROOT/scripts/make_trunk_gguf.py" "$MODEL" "$TRUNK" ;;
+  pack)
+    ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"
+    [[ -x "$BUILD/fpga_pack_weights" ]] || die "not built (scripts/bantam.sh build)"
+    "$BUILD/fpga_pack_weights" --model "$MODEL" --hotness "$(hotness)" --out-dir "$IMAGES" --cards "$CARDS" --hc-down-fpga-frac 0 \
+      --hc-up-fpga-frac 0 --q4k-fpga-frac 0 --q6k-fpga-frac 0 --lm-fpga-frac 0 --bf16-fpga-frac 0 --f32-fpga-frac 0 "$@" ;;
+  check) check ;;
+  run) run "$@" ;;
+  update)
+    need_submodule
+    [[ -z "$(git -C "$BANTAM" status --porcelain)" ]] || die "third_party/bantam has local changes"
+    old="$(git -C "$BANTAM" rev-parse HEAD)"
+    git -C "$BANTAM" fetch -q origin main
+    new="$(git -C "$BANTAM" rev-parse FETCH_HEAD)"
+    [[ "$old" != "$new" ]] || { echo "already at Bantam's newest main ($old)"; exit 0; }
+    # Bantam's build.sh applies its patches only to a clean llama.cpp tree: keep the old tree until the new one works
+    rm -rf "$STATE/llama.cpp.old"
+    [[ -d "$LLAMA" ]] && mkdir -p "$STATE" && mv "$LLAMA" "$STATE/llama.cpp.old"
+    git -C "$BANTAM" checkout -q --detach "$new"
+    if (cd "$BANTAM" && ./build.sh "$@") && build_plugin && check; then
+      rm -rf "$STATE/llama.cpp.old"
+      echo "Bantam updated: ${old:0:10} -> ${new:0:10}. Commit the new pin: git add third_party/bantam && git commit"
+    else
+      git -C "$BANTAM" checkout -q --detach "$old"
+      rm -rf "$LLAMA"
+      if [[ -d "$STATE/llama.cpp.old" ]]; then mv "$STATE/llama.cpp.old" "$LLAMA"; build_plugin >/dev/null || true; fi
+      die "Bantam ${new:0:10} does not work with the plugin; back at ${old:0:10}"
+    fi ;;
+  *) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

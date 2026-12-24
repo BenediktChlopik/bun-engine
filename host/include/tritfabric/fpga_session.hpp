@@ -140,6 +140,7 @@ public:
     // card i's backend / transport (0 = the primary one behind backend() / transport())
     Fpga1768Backend& card_backend(int i) { return i == 0 ? *be_ : *extra_[static_cast<size_t>(i - 1)].be; }
     FpgaTransport& card_transport(int i) { return i == 0 ? *t_ : *extra_[static_cast<size_t>(i - 1)].t; }
+    const DdrMap& card_map(int i) const { return i == 0 ? maps_.decode : extra_[static_cast<size_t>(i - 1)].map; }
     Fpga1768Backend& backend() { return *be_; }
     FpgaTransport& transport() { return *t_; }
     const DdrMap& map() const { return maps_.decode; }  // the decode map (with --fpga-prefill: the decode half of the phase pair)

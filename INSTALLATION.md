@@ -160,7 +160,26 @@ CARDS=3 BACKEND=fpga scripts/start_server.sh fg        # three boards; images mu
 The first live run is the first real test of the VFIO transport. If `open()` fails its BAR0 contract check, stop and
 report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/multicard.md`.
 
-## 7. Optional: NVIDIA GPU in the pool (experimental)
+## 7. Optional: NVIDIA GPU through Bantam (recommended for GPUs)
+
+Bantam runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,
+cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or board so far: report errors verbatim.
+
+```bash
+git submodule update --init
+scripts/bantam.sh build          # check: the last line starts with "TRITFABRIC:"
+scripts/bantam.sh model          # MODEL=... if the GGUF is elsewhere
+CARDS=0 scripts/bantam.sh run --dry-run   # check: a line "plan    : AitherZeal ..."
+CARDS=0 scripts/bantam.sh run    # GPU + CPU experts; test it with the curl command of section 5
+```
+With boards (after section 6 up to the vfio setup; the images here are different ones, experts only):
+```bash
+CARDS=3 scripts/bantam.sh pack
+CARDS=3 scripts/bantam.sh run    # check: "[tritfabric] experts on 3 FPGA board(s): 10240 of 10240 resident"
+```
+Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
+
+## 7b. Old alternative: TritFabric's own CUDA shard (experimental, not recommended)
 
 Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DTRITFABRIC_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.
 

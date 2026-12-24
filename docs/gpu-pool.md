@@ -1,5 +1,7 @@
 # GPU + FPGA pool (`--gpu`)
 
+> **For GPU use, prefer [Bantam + FPGA experts](bantam.md).** The CUDA backend described here has never been compiled or run.
+
 An NVIDIA GPU (built for a GTX 1660 / 1660 Ti / 1660 Super, sm_75, 6 GB) joins the boards as one more shard of the pool.
 
 ## What it does

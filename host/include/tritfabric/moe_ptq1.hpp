@@ -86,6 +86,10 @@ public:
     void forward_split_sum(ThreadPool& pool, int T, const float* wts, const uint8_t* on_dev, const float* dev_out, float* out,
                            int64_t ldo, int slot_base);
 
+    // Unweighted output (kE floats) of host slot s = slot_base + t * kTopK + k after forward_split_host()
+    // (undefined for slots the device computed). Used by the ggml plugin, which returns every slot separately.
+    const float* host_slot(int s) const;
+
     // Number of distinct experts used by the last forward (for byte accounting).
     int last_experts_used() const { return last_used_; }
 
