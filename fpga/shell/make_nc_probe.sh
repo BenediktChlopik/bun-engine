@@ -17,3 +17,9 @@ awk -v drop="$drop" '
 printf 'QUARTUS_VERSION = "25.1"\nPROJECT_REVISION = "nc_probe"\n' > nc_probe.qpf
 [[ $(grep -c "rtl/nc/" nc_probe.qsf) == 5 && $(grep -c "tf_matrix_core.sv" nc_probe.qsf) == 0 ]] || { echo "tf_shell.qsf has changed: check this script"; exit 1; }
 echo "written: nc_probe.qsf, nc_probe.qpf"
+cat <<'T'
+now, in fpga/shell, with Quartus Prime Pro 25.1:
+  gen_qsys.ps1 (or qsys-script with make_qsys.tcl) if tf_shell_sys.qsys does not exist yet; its core clock must match CORE_CLK_HZ
+  quartus_syn nc_probe -c nc_probe && quartus_fit nc_probe -c nc_probe && quartus_sta nc_probe -c nc_probe && quartus_asm nc_probe -c nc_probe
+result: output_files/nc_probe.sof. Loading it into the board is up to you; this project never does that.
+T
