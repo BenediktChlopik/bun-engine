@@ -1,0 +1,70 @@
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 20d6ce0..7d2cc7f 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -1135,6 +1135,7 @@ struct llama_moe_cache::impl {
+             ggml_context_ptr ctx;
+             ggml_backend_buffer_ptr buf; // memory of its nodes, if they do not fit in the scratch memory
+             ggml_cgraph * graph = nullptr;
++            bool accel = false; // computed by hp.accel
+             int64_t n_ids    = 0;
+             int64_t n_result = 0;
+         };
+@@ -1151,6 +1152,7 @@ struct llama_moe_cache::impl {
+         // serve() runs on the thread that computes the graph or waits for it, with a CPU backend of its own
+         // (if that thread does not come in time, on a thread of the device backend)
+         ggml_backend_ptr  backend;
++        ggml_backend_ptr  accel; // TritFabric: an ACCEL backend that computes the parts it supports instead of the CPU backend
+         ggml_threadpool_t threadpool   = nullptr;
+         int32_t           n_threads    = 0; // of the CPU backend
+         int32_t           n_threads_tp = 0; // of the threadpool
+@@ -1814,6 +1816,12 @@ struct llama_moe_cache::impl {
+         if (!no_alloc) {
+             hp.buf.reset(ggml_backend_buft_alloc_buffer(buft_host, hp.size));
+             hp.backend.reset(ggml_backend_dev_init(cpu_dev, nullptr));
++            for (size_t i = 0; i < ggml_backend_dev_count() && !hp.accel; ++i) {
++                ggml_backend_dev_t dev = ggml_backend_dev_get(i);
++                if (strcmp(ggml_backend_dev_name(dev), "TRITFABRIC") == 0) {
++                    hp.accel.reset(ggml_backend_dev_init(dev, nullptr));
++                }
++            }
+             if (!hp.buf || !hp.backend) {
+                 hp.buf.reset();
+                 hp.backend.reset();
+@@ -1915,6 +1923,7 @@ struct llama_moe_cache::impl {
+             offset += GGML_PAD(ggml_nbytes(arg), 64);
+             map[t] = arg;
+         }
++        ggml_set_name(map[t_ids], "moe_cache.cpu_map"); // the ids are -1 for the experts that are not computed here
+ 
+         ggml_tensor * out = llama_moe_cache_copy_graph(ctx, t_res, map);
+         if (out == nullptr || out->type != GGML_TYPE_F32 || out->view_src != nullptr || !ggml_is_contiguous(out) || ggml_nrows(out) != ggml_nelements(selected) ||
+@@ -1967,6 +1976,10 @@ struct llama_moe_cache::impl {
+         res->n_ids    = ggml_nelements(selected);
+         res->n_result = ggml_nelements(out);
+         res->graph    = graph;
++        res->accel    = hp.accel != nullptr;
++        for (int i = 0; i < ggml_graph_n_nodes(graph) && res->accel; ++i) {
++            res->accel = ggml_backend_supports_op(hp.accel.get(), ggml_graph_node(graph, i));
++        }
+         return res.get();
+     }
+ 
+@@ -1991,6 +2004,17 @@ struct llama_moe_cache::impl {
+         }
+         hp.n_cpu.fetch_add(n_miss);
+ 
++        if (p.accel) {
++            if (ggml_backend_graph_compute(hp.accel.get(), p.graph) != GGML_STATUS_SUCCESS) {
++                if (!hp.failed.exchange(true)) {
++                    LLAMA_LOG_ERROR("%s: the accelerator failed to compute its share of the MoE cache, the results are invalid\n", __func__);
++                }
++                float * result = (float *) (hp.base + hp.off_result);
++                std::fill(result, result + p.n_result, NAN);
++            }
++            return;
++        }
++
+         const int32_t n_threads = hp.n_threads_next.load();
+         if (n_threads != hp.n_threads) {
+             if (n_threads > hp.n_threads_tp) {

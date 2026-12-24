@@ -310,21 +310,27 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
     };
     std::vector<Bufs> bufs;
     for (int b = 0; b < T; b += step) {
-        const int nt = std::min(step, T - b), S = nt * n_used;
+        const int nt = std::min(step, T - b), slots = nt * n_used;
         // ---- slots grouped by expert, cut into jobs of at most 32
         int32_t start[kNExp + 1] = {};
         for (int t = 0; t < nt; ++t)
             for (int k = 0; k < n_used; ++k) {
                 const int32_t e = sel[(b + t) * ld_sel + k];
-                if (e < 0 || e >= kNExp) throw std::out_of_range("kquant experts: expert id out of range");
                 expert_[static_cast<size_t>(t * n_used + k)] = e;
+                if (e == -1) continue;  // not ours (a cache hit on the GPU): its output is zero
+                if (e < 0 || e >= kNExp) throw std::out_of_range("kquant experts: expert id out of range");
                 ++start[e + 1];
             }
         for (int e = 0; e < kNExp; ++e) start[e + 1] += start[e];
+        const int S = start[kNExp];
+        float* dst = out + static_cast<size_t>(b) * static_cast<size_t>(n_used) * kE;
+        if (S < slots) std::memset(dst, 0, static_cast<size_t>(slots) * kE * sizeof(float));
+        if (S == 0) continue;
         jobs_.clear();
         for (int e = 0; e < kNExp; ++e)
             for (int j = start[e]; j < start[e + 1]; j += kMaxB) jobs_.push_back(Job{e, j, std::min(kMaxB, start[e + 1] - j)});
-        for (int s = 0; s < S; ++s) order_[static_cast<size_t>(start[expert_[static_cast<size_t>(s)]]++)] = s;  // position -> slot
+        for (int s = 0; s < slots; ++s)
+            if (expert_[static_cast<size_t>(s)] >= 0) order_[static_cast<size_t>(start[expert_[static_cast<size_t>(s)]]++)] = s;  // position -> slot
         const auto* xq = static_cast<const uint8_t*>(kern::quantize_acts(GgmlType::Q4_K, x + b * ldx, ldx, kE, nt, xq_.data(), &pool_));
         for (int p = 0; p < S; ++p) std::memcpy(xs_.data() + static_cast<size_t>(p) * kActX, xq + static_cast<size_t>(order_[static_cast<size_t>(p)] / n_used) * kActX, kActX);
 
@@ -406,7 +412,6 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
         }
         cpu_rows(l, true, hq_.data(), dn_.data());
         for (size_t j = 0; j < J; ++j) collect(j, true);
-        float* dst = out + static_cast<size_t>(b) * static_cast<size_t>(n_used) * kE;
         for (int p = 0; p < S; ++p) std::memcpy(dst + static_cast<size_t>(order_[static_cast<size_t>(p)]) * kE, dn_.data() + static_cast<size_t>(p) * kE, kE * sizeof(float));
         st_.runs += static_cast<uint64_t>(S);
     }

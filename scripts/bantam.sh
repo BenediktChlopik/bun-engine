@@ -203,7 +203,9 @@ build_fast() {
   mkdir -p "$STATE"
   [[ -d "$FAST" ]] || git clone -q --filter=blob:none https://github.com/ggml-org/llama.cpp "$FAST"
   git -C "$FAST" cat-file -e "$FAST_COMMIT^{commit}" 2>/dev/null || git -C "$FAST" fetch -q origin
-  git -C "$FAST" checkout -q --detach "$FAST_COMMIT"
+  git -C "$FAST" checkout -q --force --detach "$FAST_COMMIT"  # our own clone: drop the patches of the last build
+  local p
+  for p in "$ROOT"/patches/fast-engine/*.patch; do git -C "$FAST" apply "$p"; done  # lets the boards work inside the GPU graph
   cmake -B "$FAST/build" -S "$FAST" -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_RPC=ON -DLLAMA_BUILD_TESTS=OFF \
     -DGGML_CUDA_FORCE_MMQ=ON -DCMAKE_CUDA_ARCHITECTURES="61-virtual;80-virtual" "$@"  # Bantam's settings for Turing
   cmake --build "$FAST/build" -j "$(nproc)" --target llama-server llama-fit-params ggml-rpc-server
@@ -215,8 +217,10 @@ cluster() {
   local quant="${QUANT_NAME:-UD-IQ3_XXS}"
   local file="${CLUSTER_MODEL:-$(ud_file "$quant")}"
   [[ -f "$file" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
-  # the plugin is built for Bantam's llama.cpp, so boards need that one; ENGINE=bantam forces it
-  if ((CARDS == 0)) && [[ -z "${Q4_BIN:-}" && "${ENGINE:-fast}" == fast ]]; then
+  # default: the newer engine without boards, Bantam's with them; ENGINE=fast / ENGINE=bantam decide otherwise
+  local engine="${ENGINE:-}"
+  [[ -n "$engine" ]] || { ((CARDS == 0)) && engine=fast || engine=bantam; }
+  if [[ -z "${Q4_BIN:-}" && "$engine" == fast ]]; then
     if [[ -x "$FAST/build/bin/llama-server" ]]; then BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
     else echo "engine  : Bantam's llama.cpp; scripts/bantam.sh build-fast adds a newer one that should be faster here"; fi
   fi

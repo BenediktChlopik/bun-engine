@@ -17,8 +17,13 @@
 // go to the boards' Q4_K engine. Those tensors are placed in this backend's buffer type (LLAMA_ARG_OVERRIDE_TENSOR=
 // "<regex>=TRITFABRIC"); llama.cpp then hands us their data while it loads the model, and it goes straight to board memory.
 //
+// Third mode (TRITFABRIC_MISSES=1 with TRITFABRIC_LAYERS): the experts stay in host memory and the GPU keeps llama.cpp's expert cache;
+// the boards hold a copy and compute the misses that the cache leaves to the "CPU" (--moe-cache-cpu-share). llama.cpp marks them with
+// ids from a map that is -1 for every other expert. The copy of a layer is made at its first miss.
+//
 // Environment:
 //   TRITFABRIC_LAYERS    "0,1,2,..." selects the second mode (then TRITFABRIC_EXPERTS / _HOTNESS are not used)
+//   TRITFABRIC_MISSES    1 = third mode
 //   TRITFABRIC_CPU_ROWS  0 = the CPU may not compute any expert rows (default 1: it takes what the boards cannot hold)
 //   TRITFABRIC_EXPERTS   the original AitherZeal GGUF (required)
 //   TRITFABRIC_FPGA      options of tritfabric's --fpga family, e.g. "--fpga --fpga-cards 3 --fpga-images DIR"
@@ -70,6 +75,10 @@ const std::vector<int>& kq_layers() {
     return v;
 }
 bool kq_mode() { return !kq_layers().empty(); }
+bool miss_mode() {
+    static const bool v = kq_mode() && env("TRITFABRIC_MISSES") == "1";
+    return v;
+}
 static_assert(GGML_TYPE_Q4_K == tritfabric::kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == tritfabric::kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == tritfabric::kq::kTypeIq3S);
 
 // ---- which ops are ours ---------------------------------------------------------------------------
@@ -91,8 +100,18 @@ Role weight_role(const ggml_tensor* w, int* il) {
     return Role::None;
 }
 
+// ids looked up in the cache's map of misses; every other use of a host expert (prompts) belongs to the GPU
+bool are_miss_ids(const ggml_tensor* t) {
+    for (int i = 0; t && i < 8; ++i) {
+        if (!std::strncmp(t->name, "moe_cache.cpu_map", 17)) return true;
+        t = t->view_src ? t->view_src : t->src[0];
+    }
+    return false;
+}
+
 Role op_role(const ggml_tensor* op, int* il = nullptr) {
     if (!op || op->op != GGML_OP_MUL_MAT_ID || op->src[3] || op->src[4]) return Role::None;  // no per-expert scales
+    if (miss_mode() && !are_miss_ids(op->src[2])) return Role::None;
     return weight_role(op->src[0], il);
 }
 
@@ -149,6 +168,18 @@ struct Service {
         return *kq;
     }
 
+    bool has(int il) const { return kq && kq->ready(il); }
+    // third mode: copy a layer from host memory to the boards
+    void adopt(int il, const ggml_tensor* gate, const ggml_tensor* up, const ggml_tensor* down) {
+        using tritfabric::kq::Part;
+        const std::pair<Part, const ggml_tensor*> parts[] = {{Part::Gate, gate}, {Part::Up, up}, {Part::Down, down}};
+        for (const auto& [part, w] : parts) {
+            int l = -1;
+            if (weight_role(w, &l) == Role::None || l != il || !w->data) throw std::runtime_error("the experts of this layer are not in host memory");
+            kquant().load(il, part, w->type, static_cast<const uint8_t*>(w->data));
+        }
+    }
+
     ~Service() {
         if (kq) {
             const auto& s = kq->stats();
@@ -195,6 +226,7 @@ Service& service() {
 // ---- backend --------------------------------------------------------------------------------------
 
 struct Context {
+    const ggml_tensor *gate = nullptr, *up = nullptr;  // third mode: the weights of the layer in flight
     // x of the layer in flight: the graph allocator may reuse its memory once `up` and `gate` are done, before `down` runs
     std::vector<float> x;
     int il = -1;
@@ -209,6 +241,13 @@ void be_free(ggml_backend_t b) {
 
 const float* row_f32(const ggml_tensor* t, int64_t i2) { return reinterpret_cast<const float*>(static_cast<const char*>(t->data) + i2 * static_cast<int64_t>(t->nb[2])); }
 
+bool none_selected(const ggml_tensor* ids) {
+    for (int64_t t = 0; t < ids->ne[1]; ++t)
+        for (int64_t k = 0; k < ids->ne[0]; ++k)
+            if (*reinterpret_cast<const int32_t*>(static_cast<const char*>(ids->data) + t * static_cast<int64_t>(ids->nb[1]) + k * static_cast<int64_t>(ids->nb[0])) >= 0) return false;
+    return true;
+}
+
 ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
     Context& c = *static_cast<Context*>(b->context);
     for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
@@ -218,6 +257,7 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
         const Role r = op_role(n, &il);
         if (r == Role::Up || r == Role::Gate) {
             const ggml_tensor* x = n->src[1];  // [2048, 1, T]
+            (r == Role::Up ? c.up : c.gate) = n->src[0];
             if (c.il == il && c.n_tokens == x->ne[2]) continue;  // second of the pair, same x
             c.il = il;
             c.n_tokens = x->ne[2];
@@ -234,6 +274,13 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
             ExpertServer* s = kq_mode() ? nullptr : service().get();
             if (!s && !kq_mode()) return GGML_STATUS_FAILED;
             try {
+                if (miss_mode() && !service().has(il)) {
+                    if (none_selected(ids)) {  // nothing to compute: do not load the layer for it
+                        std::memset(n->data, 0, ggml_nbytes(n));
+                        continue;
+                    }
+                    service().adopt(il, c.gate, c.up, n->src[0]);
+                }
                 if (kq_mode())
                     service().kquant().compute(il, static_cast<int>(c.n_tokens), c.x.data(), kEmbd, static_cast<const int32_t*>(ids->data),
                                                static_cast<int64_t>(ids->nb[1] / sizeof(int32_t)), static_cast<int>(ids->ne[0]), static_cast<float*>(n->data));
@@ -354,8 +401,8 @@ ggml_backend_t dev_init(ggml_backend_dev_t d, const char*) {
     return new ggml_backend{be_guid(), i, d, new Context};
 }
 // PTQ1_0 mode: plain host memory, like the BLAS backend: no buffer type of our own, `-cmoe` finds the experts where it always puts them
-ggml_backend_buffer_type_t dev_buft(ggml_backend_dev_t) { return kq_mode() ? board_buft() : ggml_backend_cpu_buffer_type(); }
-bool dev_supports_buft(ggml_backend_dev_t, ggml_backend_buffer_type_t b) { return ggml_backend_buft_is_host(b) || (kq_mode() && b == board_buft()); }
+ggml_backend_buffer_type_t dev_buft(ggml_backend_dev_t) { return kq_mode() && !miss_mode() ? board_buft() : ggml_backend_cpu_buffer_type(); }
+bool dev_supports_buft(ggml_backend_dev_t, ggml_backend_buffer_type_t b) { return ggml_backend_buft_is_host(b) || (kq_mode() && !miss_mode() && b == board_buft()); }
 bool dev_supports_op(ggml_backend_dev_t, const ggml_tensor* op) {
     if (op->op == GGML_OP_NONE || is_view_op(op->op)) return true;
     const Role r = op_role(op);

@@ -1,5 +1,6 @@
 // UD-IQ3_XXS experts on the boards' Q4_K engine: (1) the conversion against ggml's own decoder, (2) 1..3 mock boards against a
 // plain float expert FFN computed from ggml's decoding of the ORIGINAL 3-bit weights.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -135,6 +136,26 @@ int main() {
         ex.compute(7, 1, x.data() + 5 * kq::kE, kq::kE, sel.data() + 5 * 256, 256, K, one.data());
         double w = 0;
         for (size_t i = 0; i < one.size(); ++i) w = std::max(w, std::fabs(static_cast<double>(one[i]) - out[static_cast<size_t>(5 * K * kq::kE) + i]));
+        std::vector<int32_t> some(sel);  // cache misses only: the other slots are -1 and must come back as zero
+        for (size_t i = 0; i < some.size(); ++i)
+            if ((i * 7 + static_cast<size_t>(round)) % 5 != 0) some[i] = -1;
+        std::vector<float> part(out.size(), 1.0f);
+        ex.compute(7, T, x.data(), kq::kE, some.data(), 256, K, part.data());
+        const double tol = 1e-2 * std::sqrt(s2 / static_cast<double>(ref.size()));  // as below: other job sizes round differently
+        double worst = 0;
+        bool zero = true;
+        for (int t = 0; t < T; ++t)
+            for (int k = 0; k < K; ++k)
+                for (int i = 0; i < kq::kE; ++i) {
+                    const size_t at = static_cast<size_t>((t * K + k) * kq::kE + i);
+                    if (some[static_cast<size_t>(t * 256 + k)] < 0) zero = zero && part[at] == 0.0f;
+                    else worst = std::max(worst, std::fabs(static_cast<double>(part[at]) - out[at]));
+                }
+        CHECK(zero && worst < tol, "misses only: zero elsewhere %d, worst difference %.3g (tolerance %.3g)", zero, worst, tol);
+        std::printf("  misses only: worst difference %.3g, tolerance %.3g\n", worst, tol);
+        std::fill(some.begin(), some.end(), -1);
+        ex.compute(7, 1, x.data(), kq::kE, some.data(), 256, K, one.data());
+        CHECK(std::all_of(one.begin(), one.end(), [](float v) { return v == 0.0f; }), "no miss at all");
         CHECK(w < 1e-3 * std::sqrt(s2 / static_cast<double>(ref.size())) * 10, "decode and batch agree");
     }
     std::printf("%s kquant experts\n", g_fail ? "[FAIL]" : "[PASS]");

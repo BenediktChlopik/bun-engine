@@ -66,7 +66,7 @@ public:
     void load(int layer, Part part, int ggml_type, const uint8_t* data);
     bool ready(int layer) const;
 
-    // Unweighted expert outputs, as ExpertServer::compute: out[(t * n_used + k) * 2048 ...].
+    // Unweighted expert outputs, as ExpertServer::compute: out[(t * n_used + k) * 2048 ...]. sel = -1: that slot is zero.
     void compute(int layer, int T, const float* x, int64_t ldx, const int32_t* sel, int64_t ld_sel, int n_used, float* out);
 
     int boards() const { return static_cast<int>(b_.size()); }

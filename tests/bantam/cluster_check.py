@@ -19,6 +19,7 @@ ap.add_argument("--n", type=int, default=16)
 ap.add_argument("--vram", default="RPC0=2100,RPC1=2700")
 ap.add_argument("--board-layers", default="2")
 ap.add_argument("--mtp", action="store_true")
+ap.add_argument("--misses", action="store_true", help="the board computes cache misses")
 ap.add_argument("--cache", action="store_true", help="no board: the GPUs' shared expert cache instead")
 o = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
@@ -50,7 +51,7 @@ def run(name, cmd, env):
 
 
 small = ["--cache-ram", "0", "--no-repack"]
-if o.cache:
+if o.cache or o.misses:
     small += ["-lv", "4"]  # shows the cache size and hit rate
 ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", o.model, "-cmoe", "-c", "512", "-np", "1", "-t", "2", "--fit", "off", "-ub", "64", "-b", "64", "--port", "18096"] + small, clean)
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18071", "18072")]
@@ -58,7 +59,7 @@ try:
     time.sleep(2)
     cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "1", "--threads", "2",
            "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", "512", "--ub", "64", "--port", "18096"]
-    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
+    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
 finally:
     for w in workers:
         w.terminate()
