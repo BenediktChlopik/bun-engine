@@ -120,5 +120,17 @@ package nc_pkg;
     if (x[30:23] > 8'd126) return x[31] ? -18'sd131071 : 18'sd131071;
     return fp2m18(x, 8'd126);
   endfunction
+
+  // fp32 -> integer, round to nearest even, saturated to +-127
+  function automatic logic signed [7:0] fp2i8(input logic [31:0] x);
+    logic [31:0] m; logic [7:0] q; logic [4:0] sh;
+    if (x[30:23] >= 8'd134) return x[31] ? -8'sd127 : 8'sd127;       // >= 128
+    if (x[30:23] < 8'd126) return 8'sd0;                             // < 0.5
+    sh = 5'(8'd134 - x[30:23]);                                      // 1 .. 8
+    m = {1'b1, x[22:0], 8'd0} >> sh;                                 // integer part in [31:24]
+    q = m[31:24] + 8'(m[23] & ((|m[22:0]) | m[24]));
+    if (q > 8'd127) q = 8'd127;
+    return x[31] ? -$signed(q) : $signed(q);
+  endfunction
 endpackage
 `endif

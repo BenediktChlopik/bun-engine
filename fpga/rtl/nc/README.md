@@ -23,11 +23,14 @@ model on the GPU. Accepted guesses are free tokens. Numbers and assumptions: `py
 | Matrix unit | `nc_mvu.sv`, `nc_mvu_ch.sv` | Y = W X, 4- or 8-bit weights, 8 tokens per pass | simulated, bit-exact, keeps up with DDR4 |
 | Probe | `nc_probe_core.sv` | the matrix unit behind today's shell, to measure it on a board | simulated |
 | GDN unit | `nc_gdn.sv` | linear attention, one pass over the state for 8 tokens | simulated |
-| Vector unit | - | norms, SiLU, sigmoid, hyper-connections | open |
-| Attention | - | sparse attention over the selected KV rows, indexer | open |
+| Functions | `nc_func.sv`, tables from `scripts/gen_nc_func_rom.py` | sigmoid, SiLU, softplus, exp, 1/sqrt; one value per cycle and lane | simulated, error below 1e-6 |
+| Hyper-connections | `nc_hc.sv` | norm, gate, new residual stream; 16 values per cycle | simulated, error below 1e-6 |
+| Quantizer | `nc_quant.sv` | fp32 to 8 bit with a scale per 256 values; 16 values per cycle, no pauses | simulated |
+| Exchange | `nc_xchg.sv` | board to board for 1 to 4 boards | simulated behind a model of PCIe |
+| Attention | - | sparse attention over the selected KV rows, indexer, softmax, rotation | open |
 | Experts | - | router top 8, ternary experts with Hadamard transform | open |
-| Exchange | - | board to board | open |
-| Sequencer | - | runs the layer program | open |
+| Sequencer | - | runs the layer program, plus the compiler for it and the weight packer | open |
+| Shell | - | a second PCIe window for the peers, DMA descriptors from the core | open |
 
 ## Matrix unit
 
@@ -49,10 +52,23 @@ model on the GPU. Accepted guesses are free tokens. Numbers and assumptions: `py
   2e-7). The 8-bit activations that follow are coarser than that. The effect on real text has not been measured.
 - 2,491 cycles per head and step. That is twice what the first speed model assumed; the model now uses the simulated number.
 
+## Exchange
+
+- Every board writes its part straight into the memory window of the other boards. A receiver only counts bytes per sender; all there = go on. No
+  locks, and the order of the packets does not matter.
+- The simulation found a hole in the first version: a board with nothing to send could be overtaken. Now everybody sends at least 32 bytes.
+- 4 boards, 4 KiB each: 829 cycles on average = 4.1 us at 200 MHz, **if** the PCIe switch needs 0.5 to 1 us. That number is an assumption;
+  `nc_probe --p2p` measures it.
+
+## Does it fit?
+
+DSP blocks per board, of 1,518 (counted in the netlist from yosys, not by Quartus): matrix unit 1,104, GDN 150, hyper-connections 132,
+quantizer 22 = **1,408**. The 110 left have to do for attention and experts. That is tight: the experts must share the matrix unit's multipliers.
+
 ## Test
 
 ```bash
-fpga/sim/nc/run.sh                      # Verilator; all units (or name them: probe, gdn)
+fpga/sim/nc/run.sh                      # Verilator; all units (or name them: probe gdn func xchg hc quant)
 build-linux/nc_probe --mock             # the board tool without a board
 ```
 
