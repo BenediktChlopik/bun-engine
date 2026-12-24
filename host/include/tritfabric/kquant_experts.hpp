@@ -26,7 +26,7 @@
 #include <memory>
 #include <vector>
 
-#include "tritfabric/fpga_transport.hpp"
+#include "tritfabric/board_host.hpp"
 #include "tritfabric/tensor_types.hpp"
 #include "tritfabric/thread_pool.hpp"
 
@@ -37,6 +37,8 @@ inline constexpr int kGroup = 4;                          // experts whose down 
 inline constexpr uint32_t kBaseWord = 8;
 inline constexpr uint32_t kGuWords = 16, kDnWords = 8;    // per expert and channel: one gate / up row, one PAIR of down rows
 inline constexpr uint32_t kWordsPerRow = kGuWords + kDnWords;
+inline constexpr size_t kLayerBytes = size_t{3} * kE * kFF * kNExp / 256 * sizeof(BlockQ4_K);  // one layer as Q4_K: 432 MiB
+inline constexpr size_t kReservedRam = size_t{20} << 30;  // stays free: the n-gram table in the page cache (13 GiB), the rest of the model, the system
 inline constexpr int kRowUnit = 4;                        // the core writes 32-byte lines
 
 inline constexpr int kTypeQ4K = 12, kTypeIq3Xxs = 18, kTypeIq3S = 21;  // ggml type ids
@@ -49,16 +51,25 @@ void to_q4k(int ggml_type, const uint8_t* src, BlockQ4_K* dst, int64_t n_blocks)
 // [dn[c], dn[c + 1]) of each channel; the CPU has the rest, [gu[n], 512) and [dn[n], 512).
 struct RowPlan {
     std::vector<int> gu, dn;  // n_boards + 1 entries each, multiples of kRowUnit
+    double cpu_speed = 0;     // the one it was made for
+    bool moved = false;       // the CPU has more rows than the boards leave over
     int cpu_gu() const { return kFF - gu.back(); }
     int cpu_dn() const { return kFF - dn.back(); }
     double cpu_share() const {  // of the weights
         return static_cast<double>(static_cast<int>(kGuWords) * cpu_gu() + static_cast<int>(kDnWords) * cpu_dn()) / (static_cast<int>(kWordsPerRow) * kFF);
     }
+    size_t cpu_bytes(int n_layers) const { return static_cast<size_t>(cpu_share() * n_layers * static_cast<double>(kLayerBytes) + 0.5); }
 };
-// Fills the boards: gate / up rows first, then down rows. Throws when that leaves rows to the CPU and allow_cpu is false.
-// cpu_bw > 0 (measured Q4_K speed of the CPU in bytes/s): down rows also move to the CPU while that shortens a layer in the model of
-// scripts/estimate_tps.py (board time and CPU time run side by side). That needs more host RAM (up to 5.6 GiB for 40 layers).
-RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw = 0);
+struct CpuOptions {
+    static constexpr double kMeasure = -1;
+    bool allow = true;           // the CPU may compute rows at all
+    double speed = 0;            // bytes/s on Q4_K rows, kMeasure, or 0: it takes only what the boards cannot hold
+    size_t extra_ram = SIZE_MAX;  // for the rows that it takes on top of those
+};
+// Fills the boards: gate / up rows first, then down rows. Throws when that leaves rows to the CPU and it may not take them. With a known CPU
+// speed, down rows also move to the CPU while that shortens a layer: boards and CPU work side by side, so the slower one counts (the same
+// model as in scripts/estimate_tps.py).
+RowPlan plan_rows(int n_layers, int n_boards, const CpuOptions& cpu = {});
 // Layers (at most max_layers) that n boards serve while the CPU computes at most cpu_share of the weights: 10, 21, 31, 40 for
 // 1..4 boards without the CPU. scripts/bantam_layers.py has the same formula.
 int layer_capacity(int n_boards, double cpu_share = 0, int max_layers = 40);
@@ -73,8 +84,7 @@ struct Stats {
 class KquantExperts {
 public:
     // Opened transports are not expected; the object opens and closes them.
-    KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu = true, double cpu_bw = 0);
-    ~KquantExperts();
+    KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, CpuOptions cpu = {});
 
     // Uploads one whole expert tensor [n_in, n_out, 256] (gate and up of a layer are sent together).
     void load(int layer, Part part, int ggml_type, const uint8_t* data);
@@ -88,10 +98,6 @@ public:
     const Stats& stats() const { return st_; }
 
 private:
-    struct Board {
-        std::unique_ptr<fpga::FpgaTransport> t;
-        fpga::FpgaRing ring;
-    };
     struct Layer {
         int slot = -1;
         std::vector<BlockQ4_K> gate, up;           // waiting for the other one
@@ -111,7 +117,7 @@ private:
     void upload(const Layer& l, bool down, const BlockQ4_K* ch0, const BlockQ4_K* ch1, size_t stride);
     void cpu_rows(const Layer& l, bool down, int p0, int p1, const uint8_t* acts, float* out);
 
-    std::vector<std::unique_ptr<Board>> b_;
+    std::vector<std::unique_ptr<host::Board>> b_;
     std::vector<Layer> layers_;
     ThreadPool pool_;
     RowPlan plan_;

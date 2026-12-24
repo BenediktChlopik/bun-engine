@@ -7,6 +7,17 @@
 | [`inspect-gguf-header.py`](inspect-gguf-header.py) | read a GGUF header / tensor table from a (possibly truncated) file, stdlib only |
 | [`monitor-ram.ps1`](monitor-ram.ps1) | sample a process's working set to CSV |
 
+On Linux everything starts through [`bantam.sh`](bantam.sh) (run it without arguments for the list of commands). Behind it:
+
+| Script | Purpose |
+|---|---|
+| [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
+| [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
+| [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
+| [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py) | find the fastest settings, measure tok/s |
+| [`estimate_tps.py`](estimate_tps.py), [`estimate_bitstream.py`](estimate_bitstream.py), [`count_launches.py`](count_launches.py), [`cache_sim.py`](cache_sim.py) | models and simulators, no measurements of real hardware |
+| [`gpu_driver.sh`](gpu_driver.sh), [`setup_linux_fpga.sh`](setup_linux_fpga.sh), [`start_server.sh`](start_server.sh) | checks the NVIDIA driver, hands the boards to VFIO, starts the original engine |
+
 Rules: scripts write outputs to `runs/` (git-ignored) and never commit model files; every script records the git
 commit and its inputs; nothing downloads weights without a checksum; **no script programs, flashes or reboots the
 FPGA** (the board must already run `fpga/shell/output_files/tf_shell.sof`).

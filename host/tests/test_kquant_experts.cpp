@@ -119,7 +119,7 @@ int main() {
             }
         }
     for (int n : {1, 2, 3, 4, 5, 6, 7, 8}) {
-        const kq::RowPlan full = kq::plan_rows(kq::layer_capacity(n), n, false), all = kq::plan_rows(40, n, true);
+        const kq::RowPlan full = kq::plan_rows(kq::layer_capacity(n), n, {.allow = false}), all = kq::plan_rows(40, n);
         std::printf("%d board(s): %d layers without the CPU; all 40 layers with %.1f %% of the weights on the CPU (%d gate / up rows, %d of 512 down row pairs)\n", n, kq::layer_capacity(n),
                     100 * all.cpu_share(), all.cpu_gu(), all.cpu_dn());
         CHECK(full.cpu_gu() == 0 && full.cpu_dn() == 0 && full.cpu_share() == 0, "the capacity needs no CPU rows");
@@ -137,7 +137,9 @@ int main() {
             CHECK(kq::layer_capacity(n, kShare[i], 41) == kCap[i][n - 1], "%d boards, CPU share %.2f: %d layers", n, kShare[i], kq::layer_capacity(n, kShare[i], 41));
     }
     for (int n : {2, 3, 4}) {  // with a measured CPU speed, down rows move to the CPU only where that helps
-        const kq::RowPlan a = kq::plan_rows(40, n, true), slow = kq::plan_rows(40, n, true, 1e6), fast = kq::plan_rows(40, n, true, 30e9);
+        const kq::RowPlan a = kq::plan_rows(40, n), slow = kq::plan_rows(40, n, {.speed = 1e6}), fast = kq::plan_rows(40, n, {.speed = 30e9});
+        const kq::RowPlan poor = kq::plan_rows(40, n, {.speed = 30e9, .extra_ram = size_t{1} << 30});
+        CHECK(poor.cpu_bytes(40) <= a.cpu_bytes(40) + (size_t{1} << 30) && poor.cpu_dn() >= a.cpu_dn() && poor.cpu_dn() <= fast.cpu_dn(), "%d boards: the RAM limit holds", n);
         CHECK(fast.gu == a.gu && fast.cpu_dn() >= a.cpu_dn(), "only down rows move");
         CHECK(n < 3 || (slow.dn == a.dn && fast.cpu_dn() > a.cpu_dn()), "%d boards: a slow CPU gets nothing more, a fast one does", n);
         std::printf("%d board(s): down row pairs on the CPU: %d, with 30 GB/s %d\n", n, a.cpu_dn(), fast.cpu_dn());
@@ -147,7 +149,7 @@ int main() {
     // rounds 4 and 5 plan 40 layers (2 loaded), so the CPU computes its share of the rows; round 6 uses the arithmetic of the RTL
     for (int round = 1; round <= 7; ++round) {  // 7: round 3 with down rows moved to the CPU
         const int n = round <= 3 ? round : round == 5 ? 1 : 3;
-        const double bw = round == 7 ? 1e12 : 0;
+        const kq::CpuOptions cpu{.speed = round == 7 ? 1e12 : 0};
         const bool dsp = round == 6;
         std::vector<int> planned{3, 7};
         if (round == 4 || round == 5 || round == 7)
@@ -161,7 +163,7 @@ int main() {
             mo.numerics = dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
-        kq::KquantExperts ex(std::move(bs), planned, 2, true, bw);
+        kq::KquantExperts ex(std::move(bs), planned, 2, cpu);
         CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5 || round == 7), "CPU rows only when the boards are full");
         ex.load(7, kq::Part::Down, td, down.data());
         CHECK(!ex.ready(7), "a layer without gate / up is not ready");

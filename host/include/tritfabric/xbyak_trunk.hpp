@@ -54,7 +54,7 @@ void bf16_act(const float* x, int64_t n, float* y, bool lane_paired);
 
 // ---- kernel availability ------------------------------------------------------------------
 // The JIT kernels are generated per row length (n_in); supported() lists the shapes covered:
-//   BF16 n_in % 32 == 0, F32 n_in % 32 == 0, Q4_K / Q6_K n_in % 256 == 0 (n_in <= 16384).
+//   BF16 n_in % 32 == 0, F32 n_in % 32 == 0, Q4_K / Q6_K n_in % 256 == 0 (n_in <= 32768).
 bool supported(GgmlType type, int64_t n_in);
 
 // ---- B = 1 ----------------------------------------------------------------------------------

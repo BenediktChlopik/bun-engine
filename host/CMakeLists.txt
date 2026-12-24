@@ -574,7 +574,10 @@ if (TRITFABRIC_BANTAM_LLAMA)
     find_library(BANTAM_GGML_BASE ggml-base PATHS "${TRITFABRIC_BANTAM_LLAMA}/build/bin" NO_DEFAULT_PATH REQUIRED)
     add_library(ggml-tritfabric MODULE
         src/bantam/ggml_tritfabric.cpp
+        src/bantam/plugin_ops.cpp
+        src/bantam/plugin_service.cpp
         src/bantam/expert_server.cpp
+        src/bantam/board_host.cpp
         src/bantam/kquant_experts.cpp
         src/bantam/dense_ffn.cpp
     )
@@ -586,6 +589,7 @@ if (TRITFABRIC_BANTAM_LLAMA)
     # IQ3 -> Q4_K conversion against ggml's own decoder, and the board path on mock boards
     add_executable(test_kquant_experts
         tests/test_kquant_experts.cpp
+        src/bantam/board_host.cpp
         src/bantam/kquant_experts.cpp
     )
     target_include_directories(test_kquant_experts PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include")
@@ -594,13 +598,22 @@ if (TRITFABRIC_BANTAM_LLAMA)
 endif()
 
 # feed-forward layers of dense models (docs/muse.md) on mock boards against the host's Q4_K kernels; needs no model and no llama.cpp
-add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/dense_ffn.cpp)
+add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/board_host.cpp src/bantam/dense_ffn.cpp)
 target_link_libraries(test_dense_ffn PRIVATE tritfabric_fpga1768)
 add_test(NAME dense_ffn COMMAND test_dense_ffn)
 
 # experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)
 add_executable(test_expert_server EXCLUDE_FROM_ALL
     tests/test_expert_server.cpp
+    src/bantam/board_host.cpp
     src/bantam/expert_server.cpp
 )
 target_link_libraries(test_expert_server PRIVATE tritfabric_fpga1768)
+
+# time that the host needs next to the boards; no model, no board, no CTest
+add_executable(bench_board_host EXCLUDE_FROM_ALL tests/bench_board_host.cpp src/bantam/board_host.cpp src/bantam/kquant_experts.cpp src/bantam/dense_ffn.cpp)
+target_link_libraries(bench_board_host PRIVATE tritfabric_fpga1768)
+
+# GB/s of this CPU on Q4_K rows: scripts/bantam.sh cpu-speed; the launchers use it to share work between CPU and boards
+add_executable(tf_cpu_speed EXCLUDE_FROM_ALL tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
+target_link_libraries(tf_cpu_speed PRIVATE tritfabric_fpga1768)

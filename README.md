@@ -90,7 +90,7 @@ chat and the boards for a second request, such as a background agent.
 **Muse Glimmer 1.5 30B** is where the boards help most: it has no experts and does not fit the GPUs, so the boards replace slow CPU memory.
 Estimate for RTX 2060 + GTX 1660: 3-5 tok/s without boards, 5 with one, 9 with four ([details](docs/muse.md)).
 
-Estimates were re-checked independently; all are model arithmetic.
+The estimates for the boards with today's bitstream were re-checked independently; all are model arithmetic.
 
 Full research (German): [report and notes](<research_notes/Mehr Nutzen für die FPGAs/bericht.md>).
 
@@ -266,6 +266,7 @@ python3 tests/bantam/dual_check.py
 
 ```bash
 scripts/bantam.sh bench --runs 3 --german --json result.json   # median and range, draft acceptance, every run saved
+scripts/bantam.sh cpu-speed                                    # how fast the CPU can help the boards
 python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
@@ -298,7 +299,7 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 | CPU computes a share of the rows (Muse) | 1 board | 3.2-3.6 -> 4.9-5.0 | built, simulated |
 | the same | 2 boards | 5.5-5.6 -> 6.7-6.8 | built, simulated |
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
-| More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | about +10 % / +16-18 %, nothing at 15 GB/s | built, simulated |
+| More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 | built, on by itself if RAM is free |
 | Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
 | **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for drafts, prose | 37-47 -> 59-76 | in work |
 | the same | the same, code | 37-47 -> 107-139 | in work |
@@ -306,7 +307,7 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 
 **Measure first**
 
-- [ ] CPU speed on Q4_K rows (15-30 GB/s is assumed, 4.8 GB/s per thread was seen in the test machine) and the handoff time. **Gain:** none by itself; decides whether the CPU shares pay off.
+- [ ] CPU speed on Q4_K rows: `scripts/bantam.sh cpu-speed` (10.8 GB/s per thread on the test machine, 4.8 before the faster kernel), and the handoff time. **Gain:** none by itself; decides how much the CPU can take over.
 - [ ] GPUs alone on real hardware (`tune`, then `bench --runs 3 --json`). **Gain:** none by itself; replaces the estimates.
 - [ ] One real board, then several; check the UD-IQ3 four-experts layout (simulated only). **Gain:** none by itself; without it no board number is real.
 - [ ] DFlash2 / speculative decoding with and without boards: acceptance rate and tok/s. **Gain:** not estimated.
@@ -316,12 +317,12 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 
 - [ ] Faster quantized matrix-vector kernels: about 70 % of the measured GPU time. **Gain:** not estimated; probably the largest GPU item.
 - [ ] Fuse small kernels. All ten candidates. **Gain:** RTX 2060 36-42 → at best 39-53 tok/s (3 boards with UD-IQ3: 26-29 → 28-34).
-- [ ] Check whether the newer engine's in-graph expert cache costs more launches than it saves. **Gain:** up to 0.7-1.6 ms per token (about +1-3 tok/s), if the cache turns out to cost that much.
+- [x] `tune` now tries the lookup on the host too. Still to measure: whether the newer engine's in-graph expert cache costs more launches than it saves. **Gain:** up to 0.7-1.6 ms per token (about +1-3 tok/s), if the cache turns out to cost that much.
 
 **Speculative decoding with boards**
 
 - [ ] Load board layers at start, not at their first cache miss. **Gain:** first tokens only, no steady tok/s.
-- [ ] Keep draft steps at 32 tokens or fewer, so the boards are not left idle. **Gain:** not estimated.
+- [x] Keep draft steps short, so the boards are not left idle: `tune` now tries repeated-text drafts of at most 7 tokens. **Gain:** not estimated.
 
 **Expert cache**
 
@@ -329,8 +330,9 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 
 **Boards**
 
-- [ ] Muse: measure CPU bandwidth; with a CPU share, 2 boards model at 6.7-6.8 instead of 5.5-5.6 tok/s. **Gain:** 1 board 3.2-3.6 → 4.9-5.0, 2: 5.5-5.6 → 6.7-6.8, 4: 8.4-8.5 → 9.1-9.3 tok/s.
-- [x] UD-IQ3: more of `down` on the CPU. Built, simulated only: set `TRITFABRIC_CPU_BW=<measured GB/s>` (off by default; needs up to 5.6 GiB more RAM, which `cluster` does not plan for). **Gain (estimate):** about +10 % (3 boards) to +18 % (4 boards) at 30 GB/s.
+- [x] Muse: the CPU's speed is measured at the start and sets its share. **Gain (estimate):** 1 board 3.2-3.6 → 4.9-5.0, 2: 5.5-5.6 → 6.7-6.8, 4: 8.4-8.5 → 9.1-9.3 tok/s at 15 GB/s; 6.2 / 7.7 / 9.8 at 30 GB/s.
+- [x] UD-IQ3: more of `down` on the CPU, on by itself when the CPU is fast enough and RAM is free ([how](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)). **Gain (estimate):** 3 boards 26-29 → 29-33, 4 boards 25-27 → 30-33 tok/s at 30 GB/s; nothing with 3 boards at 10 GB/s.
+- [x] Faster CPU kernel, threads that stay awake between layers. **Measured** (boards simulated, 2 cores): our CPU work per token fell to less than half ([table](docs/bantam.md#the-hosts-part-of-the-time)). **Gain:** in tok/s only where the CPU was slower than the boards: 1-2 boards, and Muse.
 - [ ] A better bitstream for the same job (experts only) is not worth it ([why](docs/bitstream-decision.md)). **Gain:** about +12-14 % for Muse, +9-17 % for UD-IQ3 with 3-4 boards, for weeks of work.
 
 ### New FPGA core: the whole model on the boards

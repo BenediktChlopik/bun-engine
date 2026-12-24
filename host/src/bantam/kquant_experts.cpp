@@ -16,7 +16,7 @@ using namespace fpga;
 
 namespace {
 
-constexpr size_t kActX = kE / 256 * 292, kActH = kFF / 256 * 292;  // Q8_K rows of x and h; every job on the boards has rows of kActX bytes
+constexpr size_t kActX = host::act_bytes(kE), kActH = host::act_bytes(kFF);  // Q8_K rows of x and h; every job on the boards has rows of kActX bytes
 static_assert(kActX % 32 == 0 && kActH * kGroup == kActX && kFF * kGroup == kE);
 constexpr int kMaxB = 32;
 static_assert(core_max_batch(kOpGemmQ4k, 0, 512, kE) >= kMaxB && core_max_batch(kOpGemmQ4k, 0, 1024, kE) >= kMaxB);
@@ -115,7 +115,7 @@ double layer_seconds(const RowPlan& p, double cpu_bw) {
 }
 }  // namespace
 
-RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw) {
+RowPlan plan_rows(int n_layers, int n_boards, const CpuOptions& cpu) {
     if (n_layers < 1 || n_boards < 1 || n_boards > 8) throw std::invalid_argument("kquant experts: bad layer / board count");
     const int words = static_cast<int>((kDdrWordsPerCh - kBaseWord) / (static_cast<uint32_t>(n_layers) * kNExp));  // per expert, channel and board
     constexpr int kUnits = kFF / kRowUnit, kGu = static_cast<int>(kGuWords) * kRowUnit, kDn = static_cast<int>(kDnWords) * kRowUnit;
@@ -124,7 +124,7 @@ RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw) {
     p.dn.push_back(0);
     const int most = (kUnits + n_boards - 1) / n_boards;
     const bool all = words >= most * (kGu + kDn);
-    if (!all && !allow_cpu)
+    if (!all && !cpu.allow)
         throw std::invalid_argument("kquant experts: " + std::to_string(n_layers) + " layers do not fit, " + std::to_string(n_boards) + " board(s) hold " +
                                     std::to_string(layer_capacity(n_boards)));
     if (words < kGu) throw std::invalid_argument("kquant experts: too many layers");
@@ -134,13 +134,16 @@ RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw) {
         p.gu.push_back(p.gu.back() + kRowUnit * g);
         p.dn.push_back(p.dn.back() + kRowUnit * d);
     }
-    if (cpu_bw > 0 && allow_cpu) {  // try every cap on the down rows of a board
+    p.cpu_speed = std::max(0.0, cpu.speed);
+    if (p.cpu_speed > 0 && cpu.allow) {  // try every cap on the down rows of a board
         const RowPlan base = p;
-        double best = layer_seconds(base, cpu_bw);
+        double best = layer_seconds(base, p.cpu_speed);
         for (int cap = most - 1; cap >= 0; --cap) {
             RowPlan q = base;
+            q.moved = true;
             for (size_t i = 0; i + 1 < base.dn.size(); ++i) q.dn[i + 1] = q.dn[i] + std::min(base.dn[i + 1] - base.dn[i], cap * kRowUnit);
-            const double t = layer_seconds(q, cpu_bw);
+            if (q.cpu_bytes(n_layers) - base.cpu_bytes(n_layers) > cpu.extra_ram) break;
+            const double t = layer_seconds(q, p.cpu_speed);
             if (t < best) best = t, p = q;
         }
     }
@@ -152,25 +155,16 @@ int layer_capacity(int n_boards, double cpu_share, int max_layers) {
         // all rows on the boards, or a plan with few enough of them on the CPU
         const int most = (kFF / kRowUnit + n_boards - 1) / n_boards * kRowUnit;
         if ((kDdrWordsPerCh - kBaseWord) / static_cast<uint32_t>(l * kNExp) >= static_cast<uint32_t>(most) * kWordsPerRow) return l;
-        if (cpu_share > 0 && plan_rows(l, n_boards, true).cpu_share() <= cpu_share) return l;
+        if (cpu_share > 0 && plan_rows(l, n_boards).cpu_share() <= cpu_share) return l;
     }
     return 0;
 }
 
-namespace {
-ThreadPoolOptions pool_options(int threads) {
-    ThreadPoolOptions o;
-    o.n_threads = std::max(1, threads);
-    o.pin_threads = false;
-    o.spin_us = 200;
-    return o;
-}
-}  // namespace
-
-KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu, double cpu_bw)
-    : pool_(pool_options(threads)) {
+KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, int threads, CpuOptions cpu)
+    : pool_(host::pool_options(threads)) {
     if (boards.empty()) throw std::invalid_argument("kquant experts: no board");
-    plan_ = plan_rows(static_cast<int>(layers.size()), static_cast<int>(boards.size()), allow_cpu, cpu_bw);
+    if (cpu.speed == CpuOptions::kMeasure) cpu.speed = cpu.allow ? host::measure_q4k_speed(pool_) : 0;
+    plan_ = plan_rows(static_cast<int>(layers.size()), static_cast<int>(boards.size()), cpu);
     for (size_t i = 0; i < layers.size(); ++i) {
         const int l = layers[i];
         if (l < 0 || l > 255) throw std::invalid_argument("kquant experts: bad layer");
@@ -178,20 +172,7 @@ KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards,
         if (layers_[static_cast<size_t>(l)].slot >= 0) throw std::invalid_argument("kquant experts: layer listed twice");
         layers_[static_cast<size_t>(l)].slot = static_cast<int>(i);
     }
-    for (auto& t : boards) {
-        auto b = std::make_unique<Board>();
-        b->t = std::move(t);
-        b->t->open();
-        const Bar0Check c = check_bar0_contract(*b->t);
-        if (!c.ok) throw std::runtime_error("board " + std::to_string(b_.size()) + ": BAR0 contract: " + c.error);
-        RingConfig rc;
-        if (b->t->is_mock()) rc.timeout_s = 3600.0;
-        b->ring.open(*b->t, rc);
-        // another program's image check must not mistake this content for its own map
-        b->t->write32(reg::kMapHashLo, 0);
-        b->t->write32(reg::kMapHashHi, 0);
-        b_.push_back(std::move(b));
-    }
+    for (auto& t : boards) b_.push_back(host::open_board(std::move(t), static_cast<int>(b_.size())));
     gu_.resize(size_t{kMaxSlots} * 2 * kFF);
     h_.resize(size_t{kMaxSlots} * kFF);
     dn_.resize(size_t{kMaxSlots} * kE);
@@ -200,13 +181,6 @@ KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards,
     expert_.resize(kMaxSlots);
     token_.resize(kMaxSlots);
     order_.resize(kMaxSlots);
-}
-
-KquantExperts::~KquantExperts() {
-    for (auto& b : b_) {
-        b->ring.close();
-        b->t->close();
-    }
 }
 
 bool KquantExperts::ready(int l) const {
@@ -219,69 +193,26 @@ uint32_t KquantExperts::gu_addr(const Layer& l, int c, int e) const {
 }
 uint32_t KquantExperts::dn_addr(const Layer& l, int c, int group) const { return gu_addr(l, c, group * kGroup) + static_cast<uint32_t>(kGroup * rows(c, false)) * kGuWords; }
 
-// Row 0 of expert e: ch0 / ch1 + e * stride (blocks). Every board takes its own rows and is read back once: a flipped bit would stay
-// for the whole session.
+// Row 0 of expert e: ch0 / ch1 + e * stride (blocks). Every board takes its own rows.
 void KquantExperts::upload(const Layer& l, bool down, const BlockQ4_K* ch0, const BlockQ4_K* ch1, size_t stride) {
-    const int n = boards();
-    std::vector<std::string> err(static_cast<size_t>(n));
-    pool_.parallel_for(n, [&](int64_t b0, int64_t b1, int) {
-        for (int64_t cc = b0; cc < b1; ++cc) try {  // (an exception must not leave a pool thread)
-            const int c = static_cast<int>(cc);
-            if (rows(c, down) == 0) continue;
-            const int wide = down ? kGroup : 1;                                                       // experts per matrix
-            const size_t m = static_cast<size_t>(rows(c, down)) * (down ? 2 : 1), row0 = static_cast<size_t>(cuts(down)[static_cast<size_t>(c)]) * (down ? 2 : 1);
-            const size_t blk = down ? kDnBlk : kGuBlk, bytes = m * blk * static_cast<size_t>(wide) * sizeof(BlockQ4_K);  // per matrix and channel
-            FpgaRing& r = b_[static_cast<size_t>(c)]->ring;
-            struct Sent {
-                int first;
-                const uint8_t *data, *back;
-            };
-            std::vector<Sent> sent;
-            const auto flush = [&] {
-                if (r.pending()) {
-                    const RingResult res = r.wait(r.doorbell());
-                    if (res.err_flags) throw std::runtime_error("expert upload failed, error flags " + std::to_string(res.err_flags));
-                }
-                for (const Sent& s : sent)
-                    if (std::memcmp(s.data, s.back, 2 * bytes)) throw std::runtime_error("DDR4 read-back of expert " + std::to_string(s.first) + " differs");
-                sent.clear();
-                r.arena_reset();
-            };
-            r.arena_reset();
-            for (int e = 0; e < kNExp; e += wide) {
-                FpgaRing::Buf p = r.arena_alloc(2 * bytes), q = r.arena_alloc(2 * bytes);
-                if (!p || !q || r.free_entries() < 2) {
-                    flush();
-                    p = r.arena_alloc(2 * bytes), q = r.arena_alloc(2 * bytes);
-                    if (!p || !q) throw std::runtime_error("pinned arena too small");
-                }
-                for (size_t ch = 0; ch < 2; ++ch) {
-                    const BlockQ4_K* src = (ch ? ch1 : ch0) + static_cast<size_t>(e) * stride + row0 * blk;
-                    if (!down) std::memcpy(p.va + ch * bytes, src, bytes);
-                    else
-                        for (size_t i = 0; i < m * kGroup; ++i)  // row i / 4 of expert e + i % 4
-                            std::memcpy(p.va + ch * bytes + i * blk * sizeof(BlockQ4_K), src + i % kGroup * stride + i / kGroup * blk, blk * sizeof(BlockQ4_K));
-                }
-                TfFpgaDesc d{};
-                d.op = kOpDmaH2dDdr;
-                d.ch0_word_addr = d.ch1_word_addr = down ? dn_addr(l, c, e / kGroup) : gu_addr(l, c, e);
-                d.ch0_word_count = d.ch1_word_count = static_cast<uint32_t>(bytes / kDdrWordBytes);
-                d.host_act_bus_addr = p.bus;
-                r.enqueue(d);
-                d.op = kOpDmaD2hDdr;
-                d.flags = kFlFence;
-                d.host_act_bus_addr = 0;
-                d.host_out_bus_addr = q.bus;
-                r.enqueue(d);
-                sent.push_back({e, p.va, q.va});
+    host::for_each_board(pool_, boards(), "kquant experts", [&](int c) {
+        if (rows(c, down) == 0) return;
+        const int wide = down ? kGroup : 1;  // experts per matrix
+        const size_t mul = down ? 2 : 1, m = static_cast<size_t>(rows(c, down)) * mul, row0 = static_cast<size_t>(cuts(down)[static_cast<size_t>(c)]) * mul;
+        const size_t blk = down ? kDnBlk : kGuBlk, bytes = m * blk * static_cast<size_t>(wide) * sizeof(BlockQ4_K);  // per matrix and channel
+        host::Upload up(b_[static_cast<size_t>(c)]->ring);
+        for (int e = 0; e < kNExp; e += wide) {
+            uint8_t* to = up.add(2 * bytes, down ? dn_addr(l, c, e / kGroup) : gu_addr(l, c, e), 3, e);
+            for (size_t ch = 0; ch < 2; ++ch, to += bytes) {
+                const BlockQ4_K* src = (ch ? ch1 : ch0) + static_cast<size_t>(e) * stride + row0 * blk;
+                if (!down) std::memcpy(to, src, bytes);
+                else
+                    for (size_t i = 0; i < m * kGroup; ++i)  // row i / 4 of expert e + i % 4
+                        std::memcpy(to + i * blk * sizeof(BlockQ4_K), src + i % kGroup * stride + i / kGroup * blk, blk * sizeof(BlockQ4_K));
             }
-            flush();
-        } catch (const std::exception& e) {
-            err[static_cast<size_t>(cc)] = "board " + std::to_string(cc) + ": " + e.what();
         }
+        up.finish();
     });
-    for (const std::string& m : err)
-        if (!m.empty()) throw std::runtime_error("kquant experts: " + m);
 }
 
 void KquantExperts::load(int il, Part part, int type, const uint8_t* data) {
@@ -332,19 +263,17 @@ void KquantExperts::cpu_rows(const Layer& l, bool down, int p0, int p1, const ui
             pieces_.push_back({e, p, q - p, j.n, p - j.first});
         }
     const int64_t half = down ? kE / 2 : kFF, out_n = 2 * half, blk = static_cast<int64_t>(down ? kDnBlk : kGuBlk);
+    const BlockQ4_K* const w = (down ? l.cpu_dn : l.cpu_gu).data();
     constexpr int64_t kChunk = 32;
     const int64_t nc = (R + kChunk - 1) / kChunk, items = static_cast<int64_t>(pieces_.size()) * 2 * nc;
+    // item i: rows [r0, r0 + kChunk) of one half of one piece; the halves of an expert lie behind each other
+    const auto rows_of = [&](int64_t i) { return w + ((2 * pieces_[static_cast<size_t>(i / (2 * nc))].e + i / nc % 2) * R + i % nc * kChunk) * blk; };
     pool_.parallel_for(items, [&](int64_t i0, int64_t i1, int) {
         for (int64_t i = i0; i < i1; ++i) {
             const Piece& j = pieces_[static_cast<size_t>(i / (2 * nc))];
-            const int64_t h = i / nc % 2, r0 = i % nc * kChunk, r1 = std::min(R, r0 + kChunk);
-            kern::WeightRef w;
-            w.type = GgmlType::Q4_K;
-            w.data = (down ? l.cpu_dn : l.cpu_gu).data() + (2 * j.e + h) * R * blk;
-            w.n_in = down ? kFF : kE;
-            w.n_out = R;
-            w.row_bytes = static_cast<size_t>(blk) * sizeof(BlockQ4_K);
-            kern::matmul_rows(w, acts + static_cast<size_t>(j.first) * (down ? kActH : kActX), j.n, r0, r1, out + j.first * out_n + h * half + first, out_n, j.job_n, j.job_off);
+            const int64_t h = i / nc % 2, r0 = i % nc * kChunk;
+            host::q4k_matmul(rows_of(i), down ? kFF : kE, std::min(R - r0, kChunk), acts + static_cast<size_t>(j.first) * (down ? kActH : kActX), j.n, j.job_n, j.job_off,
+                             out + j.first * out_n + h * half + first + r0, out_n, i + 1 < i1 ? rows_of(i + 1) : nullptr);
         }
     });
 }
@@ -390,8 +319,8 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
         cut_jobs(dn_jobs_, kGroup);
         for (int s = 0; s < slots; ++s)
             if (expert_[static_cast<size_t>(s)] >= 0) order_[static_cast<size_t>(start[expert_[static_cast<size_t>(s)]]++)] = s;  // position -> slot
-        const auto* xq = static_cast<const uint8_t*>(kern::quantize_acts(GgmlType::Q4_K, x + b * ldx, ldx, kE, nt, xq_.data(), &pool_));
-        for (int p = 0; p < S; ++p) std::memcpy(xs_.data() + static_cast<size_t>(p) * kActX, xq + static_cast<size_t>(order_[static_cast<size_t>(p)] / n_used) * kActX, kActX);
+        host::quantize(x + b * ldx, ldx, kE, nt, xq_.data(), &pool_);
+        for (int p = 0; p < S; ++p) std::memcpy(xs_.data() + static_cast<size_t>(p) * kActX, xq_.data() + static_cast<size_t>(order_[static_cast<size_t>(p)] / n_used) * kActX, kActX);
 
         // ---- board jobs
         const size_t J = jobs_.size(), D = dn_jobs_.size(), nn = static_cast<size_t>(n);
@@ -448,7 +377,7 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
         };
         const auto activate = [&](int p0, int p1) {  // positions: h = SwiGLU(gate, up), then the Q8_K wire format
             for (int p = p0; p < p1; ++p) kern::swiglu_vec(gu_.data() + size_t{2} * kFF * static_cast<size_t>(p), gu_.data() + size_t{2} * kFF * static_cast<size_t>(p) + kFF, h_.data() + size_t{kFF} * static_cast<size_t>(p), kFF);
-            kern::quantize_acts(GgmlType::Q4_K, h_.data() + size_t{kFF} * static_cast<size_t>(p0), kFF, kFF, p1 - p0, hq_.data() + kActH * static_cast<size_t>(p0), nullptr);
+            host::quantize(h_.data() + size_t{kFF} * static_cast<size_t>(p0), kFF, kFF, p1 - p0, hq_.data() + kActH * static_cast<size_t>(p0));
         };
 
         for (int c = 0; c < n; ++c) {

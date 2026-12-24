@@ -5,6 +5,8 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "tritfabric/board_host.hpp"
+
 namespace tritfabric {
 
 ExpertServer::ExpertServer(const ExpertServerOptions& o) : o_(o) {
@@ -12,11 +14,7 @@ ExpertServer::ExpertServer(const ExpertServerOptions& o) : o_(o) {
     o_.threads = std::max(1, o_.threads);
     o_.max_tokens = std::max(1, o_.max_tokens);
     model_ = std::make_unique<Qwen4Model>(o_.model);
-    ThreadPoolOptions po;
-    po.n_threads = o_.threads;
-    po.pin_threads = false;  // llama.cpp's own threads share the cores
-    po.spin_us = 200;
-    pool_ = std::make_unique<ThreadPool>(po);
+    pool_ = std::make_unique<ThreadPool>(host::pool_options(o_.threads));
     experts_.reserve(cfg::N_LAYERS);
     for (const LayerWeights& lw : model_->w.layers) experts_.push_back(moe::expert_set(*lw.ffn_gate_exps, *lw.ffn_up_exps, *lw.ffn_down_exps));
     moe_ = std::make_unique<moe::RoutedMoe>(o_.max_tokens, o_.threads);

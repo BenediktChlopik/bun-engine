@@ -26,14 +26,14 @@ Here the boards do useful work even for one chat: they replace slow CPU memory, 
 ### The CPU's share
 
 `--cpu-rows F` sets the share (0 to 0.9; 0 = boards only). The default comes from a simple speed model: boards read one word per cycle and
-channel at 175 MHz, the CPU works through 15 GB/s of weights. The share with the shortest time wins, usually the one where both finish
+channel at 175 MHz, the CPU works through its weights at the speed that is measured at every start (0.2 s). The share with the shortest time wins, usually the one where both finish
 together. With one board it is large enough that all remaining layers fit.
 
-- 15 GB/s is a cautious guess, not a measurement. Too low only leaves the CPU waiting; too high makes the boards wait. Set yours with
-  `--cpu-bw GB/S`.
-- The CPU's rows stay in RAM, 0.8 to 2.2 GB in the table below. The plan prints how much. If the CPU is slower than planned for (`--cpu-bw`), a share can be slower than none.
-- The model counts one token at a time. With `--dflash` the CPU may be slower than that, because only the boards compute 1 to 4 tokens in the
-  same time. Then try a smaller share.
+- `scripts/bantam.sh cpu-speed` prints that speed, `--cpu-bw GB/S` replaces it. Without the measuring tool (old build) 15 GB/s are assumed.
+  Too low only leaves the CPU waiting; too high makes the boards wait, and then a share can be slower than none.
+- The CPU's rows stay in RAM, 0.8 to 2.2 GB in the table below, more with a faster CPU. The plan prints how much.
+- With `--dflash` a step has several tokens. 1 to 4 cost the boards the same time but not the CPU, so the speed is measured with that many
+  tokens and the share gets smaller.
 
 ## Expected speed
 
@@ -47,7 +47,8 @@ together. With one board it is large enough that all remaining layers fit.
 | 3 | 28 / 24 / 0 | 7 tok/s | 19 % | 8 tok/s |
 | 4 | 28 / 24 / 0 | 8-9 tok/s | 15 % | 9 tok/s |
 
-- The last column assumes a CPU that reaches at least 15 GB/s next to its other work. The fewer boards, the more the share helps.
+- The last column assumes a CPU with 15 GB/s. With 30 GB/s the same model gives 6 / 8 / 9 / 10 tok/s for 1 / 2 / 3 / 4 boards. The fewer boards, the
+  more the share helps.
 - Without the share, one board is no faster than a good CPU.
 - `--dflash` can help more here than with Qwen4, because a board computes 1 to 4 tokens in the same time. It also takes VRAM from about
   8 layers. Not estimated.

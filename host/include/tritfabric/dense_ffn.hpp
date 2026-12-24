@@ -21,7 +21,7 @@
 #include <memory>
 #include <vector>
 
-#include "tritfabric/fpga_transport.hpp"
+#include "tritfabric/board_host.hpp"
 #include "tritfabric/tensor_types.hpp"
 #include "tritfabric/thread_pool.hpp"
 
@@ -56,7 +56,6 @@ class DenseFfn {
 public:
     // Opened transports are not expected; the object opens and closes them.
     DenseFfn(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads, double cpu_share = kShareFromEnv);
-    ~DenseFfn();
 
     void load(int layer, Part part, const BlockQ4_K* data);  // one whole Q4_K tensor
     bool ready(int layer) const;
@@ -70,8 +69,7 @@ public:
 
 private:
     struct Board {
-        std::unique_ptr<fpga::FpgaTransport> t;
-        fpga::FpgaRing ring;
+        std::unique_ptr<host::Board> io;
         int gu0 = 0, gu1 = 0, dn0 = 0, dn1 = 0;  // rows (per channel)
     };
     struct Op {  // one descriptor of a tile
@@ -87,7 +85,7 @@ private:
     uint32_t addr(const Board& b, int slot, bool down, int seg, int row) const;
     void upload(const Layer& l, int ch, bool down, int first_row, const BlockQ4_K* data);
     void submit(const Layer& l, bool down, const uint8_t* acts, size_t act_row, int n_tok, std::vector<Op>& ops, std::vector<fpga::RingTicket>& tk);
-    void cpu_part(const Layer& l, bool down, const void* acts, int n_tok, float* out);
+    void cpu_part(const Layer& l, bool down, const uint8_t* acts, int n_tok, float* out);
     void collect(bool down, int n_tok, const std::vector<Op>& ops, const std::vector<fpga::RingTicket>& tk, float* sum);
 
     Shape s_;
@@ -95,6 +93,8 @@ private:
     std::vector<std::unique_ptr<Board>> b_;
     std::vector<Layer> layers_;
     ThreadPool pool_;
+    std::vector<uint8_t> xq_, hq_;  // Q8_K activations of the tiles in flight
+    std::vector<float> gu_, h_;
     Stats st_;
 };
 

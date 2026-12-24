@@ -13,11 +13,10 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_trunk_gguf import Reader  # noqa: E402
+from launchlib import field, read_gguf  # noqa: E402
 
-NAMES = {0: "F32", 1: "F16", 2: "Q4_0", 8: "Q8_0", 10: "Q2_K", 11: "Q3_K", 12: "Q4_K", 13: "Q5_0?", 14: "Q6_K", 16: "IQ2_XXS", 17: "IQ2_XS", 18: "IQ3_XXS",
+NAMES = {0: "F32", 1: "F16", 2: "Q4_0", 8: "Q8_0", 10: "Q2_K", 11: "Q3_K", 12: "Q4_K", 13: "Q5_K", 14: "Q6_K", 16: "IQ2_XXS", 17: "IQ2_XS", 18: "IQ3_XXS",
          19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 29: "IQ1_M", 30: "BF16", 41: "Q1_0"}
-NAMES[13] = "Q5_K"
 GOOD = {12, 18, 21}
 WORDS = 2**25 - 8  # per board and channel; per expert, 4 gate / up rows take 64 of them and 4 pairs of down rows 32
 
@@ -46,29 +45,13 @@ def main():
     cards, share = int(args[1]), float(args[2]) if len(args) > 2 else 0.5
     if not 0 <= share <= 0.9:
         raise SystemExit("CPU_SHARE must be 0 .. 0.9")
-    layers, n_layer = {}, None
-    with open(args[0], "rb") as f:
-        r = Reader(f)
-        if r.raw(4) != b"GGUF" or r.u32() != 3:
-            raise SystemExit("not a GGUF v3 file")
-        n_tensors, n_kv = r.u64(), r.u64()
-        nextn = 0
-        for _ in range(n_kv):
-            key, t = r.string().decode(), r.u32()
-            raw, _ = r.value(t)
-            if key.endswith(".block_count"):
-                n_layer = int.from_bytes(raw, "little")
-            elif key.endswith(".nextn_predict_layers"):
-                nextn = int.from_bytes(raw, "little")
-        for _ in range(n_tensors):
-            name = r.string().decode()
-            ne = [r.u64() for _ in range(r.u32())]
-            t = r.u32()
-            r.u64()
-            m = re.fullmatch(r"blk\.(\d+)\.ffn_(gate|up|down)_exps\.weight", name)
-            if m:
-                ok = ne == ([512, 2048, 256] if m[2] == "down" else [2048, 512, 256])
-                layers.setdefault(int(m[1]), {})[m[2]] = t if ok else -1
+    layers, (kv, tensors) = {}, read_gguf(args[0])
+    n_layer, nextn = field(kv, "block_count", None), field(kv, "nextn_predict_layers")
+    for name, shape, t in tensors:
+        m = re.fullmatch(r"blk\.(\d+)\.ffn_(gate|up|down)_exps\.weight", name)
+        if m:
+            ok = shape == ([512, 2048, 256] if m[2] == "down" else [2048, 512, 256])
+            layers.setdefault(int(m[1]), {})[m[2]] = t if ok else -1
     trunk = {il: p for il, p in layers.items() if n_layer is None or il < n_layer - nextn}  # without the MTP block
     kinds = {}
     for il, p in sorted(trunk.items()):

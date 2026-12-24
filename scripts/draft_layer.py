@@ -2,7 +2,8 @@
 """draft_layer.py MODEL.gguf: prints the number of the MTP draft layer and the MiB of its experts; exit code 1 without one"""
 import sys
 
-from cluster import read_model
+sys.dont_write_bytecode = True
+from cluster import read_model  # noqa: E402
 
 n_all, n_trunk, experts = read_model(sys.argv[1])
 if n_all == n_trunk:

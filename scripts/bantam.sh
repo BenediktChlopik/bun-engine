@@ -33,11 +33,13 @@
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 #                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
 #   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
+#   scripts/bantam.sh cpu-speed        GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share
 #   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
 #   CPU_SHARE (UD quants: how much of the expert rows the CPU may take when the boards are full, default 0.5; 0 = none),
+#   CPU_BW (GB/s of the CPU on Q4_K rows; default: measured at the start; 0 = the CPU takes only what the boards cannot hold),
 #   IMAGES, THREADS (CPU threads of the expert path), Q4_DISPLAY_MIB / Q4_HOST (Bantam's)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,6 +64,8 @@ vfio_cards() {
   echo $n
 }
 CARDS="${CARDS:-$(vfio_cards)}"
+physical_cores() { lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l; }
+threads() { echo "${THREADS:-$(physical_cores)}"; }
 [[ "$CARDS" =~ ^[0-8]$ ]] || die "CARDS must be 0..8"
 IMAGES="${IMAGES:-$ROOT/runs/fpga-images-experts-$CARDS}"
 
@@ -82,10 +86,13 @@ hotness() {
 
 need_submodule() { [[ -f "$BANTAM/run.sh" ]] || git -C "$ROOT" submodule update --init third_party/bantam; }
 
-build_plugin() {
-  cmake -S "$ROOT/host" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$LLAMA" >/dev/null
-  ninja -C "$BUILD" ggml-tritfabric fpga_pack_weights
+# build_host DIR LLAMA_TREE TARGET...: our side, built against that llama.cpp
+build_host() {
+  local dir="$1" llama="$2"; shift 2
+  cmake -S "$ROOT/host" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$llama" >/dev/null
+  ninja -C "$dir" ggml-tritfabric tf_cpu_speed "$@"
 }
+build_plugin() { build_host "$BUILD" "$LLAMA" fpga_pack_weights; }
 
 # llama.cpp skips a backend that does not match its ABI version, so ask it which devices it really has
 check() {
@@ -127,7 +134,7 @@ run_ud() {
   fi
   if [[ -n "$layers" ]]; then
     export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_LAYERS="$layers" TRITFABRIC_FPGA="${TRITFABRIC_FPGA:---fpga} --fpga-cards $CARDS"
-    export TRITFABRIC_THREADS="${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}"
+    export TRITFABRIC_THREADS="$(threads)"
     [[ "${CPU_SHARE:-0.5}" =~ ^0*(\.0*)?$ ]] && export TRITFABRIC_CPU_ROWS=0
     # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
     export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=TRITFABRIC"
@@ -138,7 +145,11 @@ run_ud() {
   fi
   # every layer is on the boards: Bantam's expert cache has nothing to hold
   local all=$((40 + mtp))
-  ((n < all)) || extra=(--moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
+  if ((n >= all)); then
+    extra=(--moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
+    # llama.cpp computes no experts on the CPU: our threads may wait for the next layer awake, and take more rows if RAM is free
+    export TRITFABRIC_SPIN_US="${TRITFABRIC_SPIN_US:-2000}" TRITFABRIC_CPU_BW="${CPU_BW:-auto}"
+  elif [[ -n "${CPU_BW:-}" ]]; then export TRITFABRIC_CPU_BW="$CPU_BW"; fi
   if ((mtp)); then
     if [[ -z "$layers" ]]; then
       # -cmoe would leave the draft head's experts on the CPU: 20 - 30 % slower than no draft (Bantam's notebook 5.10)
@@ -179,7 +190,7 @@ run() {
     echo "warning : no FPGA board (CARDS=0): the experts run on the CPU"
   fi
   export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_EXPERTS="$MODEL" TRITFABRIC_FPGA="$fpga" TRITFABRIC_HOTNESS="$hot"
-  export TRITFABRIC_THREADS="${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}"
+  export TRITFABRIC_THREADS="$(threads)" TRITFABRIC_SPIN_US="${TRITFABRIC_SPIN_US:-2000}"  # llama.cpp computes no experts on the CPU
   export Q4_MODELS="$STATE/models" Q4_BIN="$BIN"
 
   local ours=() extra=() dry=0 a
@@ -244,8 +255,7 @@ build_fast() {
 FAST_PLUGIN="$ROOT/build-fast/libggml-tritfabric.so"
 build_fast_plugin() {
   if ! command -v clang++ >/dev/null; then echo "note: no clang++, so no FPGA plugin for this engine"; return; fi
-  cmake -S "$ROOT/host" -B "$ROOT/build-fast" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$FAST" >/dev/null
-  ninja -C "$ROOT/build-fast" ggml-tritfabric
+  build_host "$ROOT/build-fast" "$FAST"
 }
 
 # Muse Glimmer 1.5 30B, a dense model: scripts/muse.py plans the layers and starts llama-server
@@ -264,7 +274,7 @@ muse() {
     else args+=("$a"); fi
   done
   exec python3 "$ROOT/scripts/muse.py" --bin "$bin" --model "$MUSE_MODEL" --plugin "$FAST_PLUGIN" --cards "$CARDS" \
-    --threads "${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}" --host "${Q4_HOST:-127.0.0.1}" ${args[@]+"${args[@]}"}
+    --threads "$(threads)" --host "${Q4_HOST:-127.0.0.1}" ${args[@]+"${args[@]}"}
 }
 
 # Several GPUs + the boards: scripts/cluster.py plans the layers and starts llama-server
@@ -294,7 +304,7 @@ cluster() {
   [[ -x "$BIN/llama-server" && -x "$BIN/llama-fit-params" ]] || die "Bantam is not built (scripts/bantam.sh build)"
   ((CARDS == 0)) || check >/dev/null || exit 1
   exec python3 "$ROOT/scripts/cluster.py" --bin "$BIN" --model "$file" --plugin "$PLUGIN" --cards "$CARDS" --cpu-share "${CPU_SHARE:-0.5}" \
-    --threads "${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}" --host "${Q4_HOST:-127.0.0.1}" "$@"
+    --threads "$(threads)" --host "${Q4_HOST:-127.0.0.1}" "$@"
 }
 
 worker() {
@@ -305,6 +315,23 @@ worker() {
   [[ -x "$BIN/ggml-rpc-server" ]] || die "no RPC support yet: scripts/bantam.sh build --rpc"
   echo "worker  : lending this GPU on $1:${2:-50052} to anyone who can reach that address; stop with Ctrl-C"
   exec "$BIN/ggml-rpc-server" -H "$1" -p "${2:-50052}" -c
+}
+
+# fetch REPO FILE DIR, from Hugging Face
+fetch() {
+  command -v aria2c >/dev/null || die "install aria2c"
+  mkdir -p "$3"
+  "$BANTAM/scripts/dl.sh" "$@"
+}
+
+cpu_speed() {
+  local dir
+  for dir in "$ROOT/build-fast" "$BUILD"; do
+    [[ -x "$dir/tf_cpu_speed" ]] || continue
+    echo "$(threads) threads: $("$dir/tf_cpu_speed" "$(threads)") GB/s with one token per step, $("$dir/tf_cpu_speed" "$(threads)" 4) GB/s with four"
+    return
+  done
+  die "not built (scripts/bantam.sh build-fast or build)"
 }
 
 cmd="${1:-}"; (($#)) && shift
@@ -336,22 +363,15 @@ case "$cmd" in
   serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
   users) python3 "$ROOT/scripts/users.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
+  cpu-speed) cpu_speed ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
-    if [[ "${1:-}" == muse || "${1:-}" == muse-dflash ]]; then
-      command -v aria2c >/dev/null || die "install aria2c"
-      f=Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
-      [[ "$1" == muse ]] || f="dflash-$f"
-      mkdir -p "$MUSE_DIR"
-      "$BANTAM/scripts/dl.sh" meta-models/Muse-Glimmer-1.5-30B-GGUF "$f" "$MUSE_DIR"
-      exit
-    fi
-    if [[ "${1:-}" == dflash2 ]]; then  # small draft model for --dflash
-      command -v aria2c >/dev/null || die "install aria2c"
-      "$BANTAM/scripts/dl.sh" unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")"
-      exit
-    fi
-    (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
+    case "${1:-}" in
+      muse) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
+      muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
+      dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
+      *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
+    esac ;;
   layers)
     ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"
     python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "${1:-UD-IQ3_XXS}")" "$CARDS" "${CPU_SHARE:-0.5}" ;;

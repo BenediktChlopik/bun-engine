@@ -303,7 +303,7 @@ bool supported(GgmlType type, int64_t n_in) {
             return n_in > 0 && n_in % 64 == 0 && n_in <= 65536;
         case GgmlType::Q4_K:
         case GgmlType::Q6_K:
-            return n_in > 0 && n_in % QK_K == 0 && n_in <= 16384;
+            return n_in > 0 && n_in % QK_K == 0 && n_in <= 32768;
         default:
             return false;
     }

@@ -21,7 +21,12 @@ from bench_tps import measure  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
 LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
-KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "TRITFABRIC_FPGA")
+# settings that are not options of "cluster" but variables of the environment
+VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
+        "short_spin": {"TRITFABRIC_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
+        "fixed_rows": {"CPU_BW": "0"}}                     # the CPU takes only the rows that the boards cannot hold
+LOCAL = ("engine", "numa", "short_ngram", *VARS)
+KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "TRITFABRIC_FPGA", "TRITFABRIC_SPIN_US", "CPU_BW")
 
 
 def dflash_file():
@@ -34,11 +39,18 @@ def free_port():
         return s.getsockname()[1]
 
 
+def variables(c):
+    return {k: v for name in VARS if c.get(name) for k, v in VARS[name].items()}
+
+
 def command(c, port=None):
-    args = [x for k, v in c.items() if k not in ("engine", "numa") and v not in (None, False) for x in ([k] if v is True else [k, str(v)])]
+    args = [x for k, v in c.items() if k not in LOCAL and v not in (None, False) for x in ([k] if v is True else [k, str(v)])]
     if port:
         args += ["--port", str(port)]
-    return args + (["--", "--numa", "isolate"] if c.get("numa") else [])
+    extra = ["--numa", "isolate"] if c.get("numa") else []
+    if c.get("short_ngram"):  # drafts of at most 8 tokens: longer ones leave the boards idle (docs/bantam.md)
+        extra += ["--spec-ngram-mod-n-min", "4", "--spec-ngram-mod-n-max", "7"]
+    return args + (["--"] + extra if extra else [])
 
 
 def attempt(c, tokens):
@@ -46,7 +58,7 @@ def attempt(c, tokens):
     port = free_port()
     path = STATE + "/tune.log"
     with open(path, "w") as log:
-        p = subprocess.Popen(LAUNCH + command(c, port), env=dict(os.environ, ENGINE=c["engine"]), stdout=log, stderr=log)
+        p = subprocess.Popen(LAUNCH + command(c, port), env=dict(os.environ, ENGINE=c["engine"], **variables(c)), stdout=log, stderr=log)
     try:
         url, end = "http://127.0.0.1:%d" % port, time.time() + 1800
         while True:
@@ -98,7 +110,7 @@ def main():
     def go(label, **change):
         nonlocal best
         c = dict(best["config"] if best else base)
-        c.update({k if k in ("engine", "numa") else "--" + k.replace("_", "-"): v for k, v in change.items()})
+        c.update({k if k in LOCAL else "--" + k.replace("_", "-"): v for k, v in change.items()})
         if any(r["config"] == c for r in results):
             return
         r = dict(attempt(c, tokens), label=label, config=c)
@@ -138,14 +150,22 @@ def main():
     if best["config"].get("--experts") not in ("place", "misses"):
         for share in (0.5, 0.92, 0.99):
             go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
+    if cards != "0" and best["config"].get("--experts") not in ("cache", "main"):  # the boards work: how much CPU goes with them?
+        go("expert threads sleep sooner", short_spin=True)
+        go("CPU takes only leftover rows", fixed_rows=True)
     if len(glob.glob("/sys/devices/system/node/node[0-9]*")) > 1:
         go("one CPU socket (--numa isolate)", numa=True)
+    if best["config"].get("--mtp") or best["config"].get("--dflash"):
+        go("shorter repeated-text drafts", short_ngram=True)
+    if best["graph"]:  # the lookup within the GPU graph adds kernel launches (docs/gpu-launches.md): is it worth them here?
+        go("cache lookup on the host", host_lookup=True)
     for ub in (1024, 2048):
         go("--ub %d" % ub, ub=ub)
     if base.get("--rpc"):
         go("without the second machine", rpc=None, experts=None)
     env = {k: os.environ[k] for k in KEEP if k in os.environ}
     env["ENGINE"] = best["config"]["engine"]
+    env.update(variables(best["config"]))
     path = STATE + "/start-tuned.sh"
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by scripts/bantam.sh tune: %.1f tok/s\n%s exec %s \"$@\"\n"

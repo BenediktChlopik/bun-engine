@@ -5,17 +5,24 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 def serve(args):
     """the stand-in: --mtp and --cache-cpu-share 0.92 help, --experts main helps most, --ub 2048 reads faster, misses fails"""
     opt = lambda k: args[args.index(k) + 1] if k in args else None
-    if opt("--experts") == "misses":
+    boards = os.environ["CARDS"] != "0"
+    if opt("--experts") == "misses" and not boards:
         sys.exit("--experts misses needs a board")
     gen = 20 if os.environ["ENGINE"] == "bantam" else 24
-    gen += {"main": 6, "cache": 3, "place": -4, None: 0}[opt("--experts")] + 4 * ("--mtp" in args) + 8 * ("--dflash" in args) + 2 * (opt("--cache-cpu-share") == "0.92")
+    gen += {"misses": 9, "main": 6, "cache": 3, "place": -4, None: 0}[opt("--experts")] + 4 * ("--mtp" in args) + 8 * ("--dflash" in args) + 2 * (opt("--cache-cpu-share") == "0.92")
+    gen += 3 * ("--spec-ngram-mod-n-max" in args)
+    if boards:
+        gen += 3 * (os.environ.get("TRITFABRIC_SPIN_US") == "200") - 3 * (os.environ.get("CPU_BW") == "0")
+    if os.environ.get("LLAMA_MOE_CACHE_IN_GRAPH") == "0":
+        gen += 3
+    else:
+        print("fill the cache within the graph", flush=True)
     prompt = {"1024": 130, "2048": 180, None: 100}[opt("--ub")]
 
     class H(BaseHTTPRequestHandler):
@@ -43,14 +50,16 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
         serve(sys.argv[2:])
     here = os.path.dirname(os.path.abspath(__file__))
-    with tempfile.TemporaryDirectory() as d:
-        env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS="0", TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")
-        t = time.time()
-        r = subprocess.run([sys.executable, here + "/../../scripts/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)
-        print(r.stdout + r.stderr[-2000:])
-        start = open(d + "/start-tuned.sh").read() if os.path.exists(d + "/start-tuned.sh") else ""
-        print(start)
-        ok = r.returncode == 0 and all(x in start for x in ("ENGINE=fast", "--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "CARDS=0")) and "--port" not in start
-        ok &= subprocess.run(["bash", "-n", d + "/start-tuned.sh"]).returncode == 0 if start else False
+    ok = True
+    for cards, want, refuse in (("0", ("ENGINE=fast", "--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "LLAMA_MOE_CACHE_IN_GRAPH=0"), "SPIN"),
+                                ("2", ("--experts misses", "TRITFABRIC_SPIN_US=200"), "CPU_BW")):
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS=cards, TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, here + "/../../scripts/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)
+            print(r.stdout + r.stderr[-2000:])
+            start = open(d + "/start-tuned.sh").read() if os.path.exists(d + "/start-tuned.sh") else ""
+            print(start)
+            ok &= r.returncode == 0 and all(x in start for x in want + ("CARDS=" + cards,)) and refuse not in start and "--port" not in start
+            ok &= start != "" and subprocess.run(["bash", "-n", d + "/start-tuned.sh"]).returncode == 0
     print("[PASS] tune" if ok else "[FAIL] tune")
     sys.exit(not ok)

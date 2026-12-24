@@ -60,6 +60,12 @@ No `model` or `pack` step: the original file is used, and the experts are conver
   CPU computes the rows that do not fit, at most half of them, in parallel to the boards: then 2 or more boards serve all 40 layers (CPU part
   47 % with 2 boards, 20 % with 3), and one board serves 21. `CPU_SHARE=0` turns this off, `CPU_SHARE=0.3` sets another limit.
   Layers that are left stay with Bantam (GPU expert cache, then CPU).
+- **CPU speed:** when llama.cpp has no experts of its own on the CPU, the plugin measures at the start how fast the CPU works through Q4_K rows and
+  gives it more `down` rows than the boards leave over, as long as that shortens a layer in the speed model. That takes up to 5.6 GiB of RAM; it
+  stops where less than 20 GiB would stay free (n-gram table, rest of the model). The log says what it chose. `CPU_BW=0` turns it off,
+  `CPU_BW=25` skips the measurement, `scripts/bantam.sh cpu-speed` prints it.
+- **Threads:** in the same case the expert threads stay awake for 2 ms after a layer (`TRITFABRIC_SPIN_US`) instead of 0.2 ms, because waking them in every
+  layer cost 2-3 ms per token on the test machine. `tune` tries both.
 - **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S or Q4_K. Others (IQ4_XS, Q3_K, IQ2_*, ...) stay with
   Bantam. `layers` reads the types from the file; the real UD-IQ3_XXS mix was not known when this was written.
 - **Two trips** per layer (gate + up, then down) instead of one with the ternary experts. They overlap: the second trip of an expert starts
@@ -272,3 +278,23 @@ At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py
 - **Above 8 tokens per step** (users x (1 + draft)) the newer engine leaves its fast expert lookup; `cluster` prints a note.
 - **Tested:** `tests/bantam/users_check.py`; with `--bin` and `--model` also the time split on a CPU (55 % against 12 % of the speed kept with
   two answers and one prompt; two thirds would be ideal). `cluster_check.py --users 2`. Not on a GPU.
+
+## The host's part of the time
+`bench_board_host` (target in `host/CMakeLists.txt`) replaces the boards by ones that answer at once, so only our own work on the CPU is left. **Measured** on
+the test machine (2 cores of a cloud Xeon, 2.1 GHz, 0.4 ms pause between two layers), ms per token over all layers; before = commit ea75fda:
+
+| | before | now | now, threads awake |
+|---|---:|---:|---:|
+| UD-IQ3, 1 board, 73 % of the rows on the CPU | 52 | 25-26 | 21-24 |
+| UD-IQ3, 2 boards, 47 % | 36 | 17 | 14-15 |
+| UD-IQ3, 3 boards, 20 % | 18.6 | 10 | 7-7.5 |
+| UD-IQ3, 4 boards, 0 % | 1.5 | 1.1 | 1.1-1.4 |
+| Muse, 2 boards, 26 % | 159 | 56-64 | 45-46 |
+
+Most of it comes from the Q4_K kernel: the plugin used the reference one, now it uses the generated one that the original engine has had all along
+(`xbyak/q4k_q6k_jit.cpp`): 4.5 -> 10.8 GB/s per thread for one token, bit-identical results (`test_dense_ffn` compares them). A step takes as long as
+the slower of CPU and boards, so this shortens a token only where the CPU was the slower one. Your numbers will differ: run it, and `cpu-speed`.
+
+```bash
+cmake --build build-fast --target bench_board_host && TRITFABRIC_SPIN_US=2000 build-fast/bench_board_host 4
+```

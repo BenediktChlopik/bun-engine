@@ -25,13 +25,16 @@
 //     up = MUL_MAT(ffn_up, x)   gate = SILU(MUL_MAT(ffn_gate, x))   down = MUL_MAT(ffn_down, MUL(gate, up))
 // placed like the experts of the second mode (buffer type TRITFABRIC) and again computed as one op at `down`.
 //
+// Files: plugin_ops (which ops are ours), plugin_service (boards and experts), this one (ggml's backend interface).
+//
 // Environment:
 //   TRITFABRIC_FFN_LAYERS  "20,21,..." selects the dense mode (only TRITFABRIC_FPGA and _THREADS apply besides)
 //   TRITFABRIC_LAYERS    "0,1,2,..." selects the second mode (then TRITFABRIC_EXPERTS / _HOTNESS are not used)
 //   TRITFABRIC_MISSES    1 = third mode
 //   TRITFABRIC_CPU_ROWS  0 = the CPU may not compute any expert rows (default 1: it takes what the boards cannot hold)
-//   TRITFABRIC_CPU_BW    measured CPU speed on Q4_K rows in GB/s (second mode; default 0 = off): the CPU then also takes down rows
-//                        where that is faster; needs more RAM
+//   TRITFABRIC_CPU_BW    CPU speed on Q4_K rows in GB/s, or "auto" to measure it at the start (default 0 = off): the CPU then also takes
+//                        down rows where that is faster and enough RAM is free
+//   TRITFABRIC_SPIN_US   how long the expert threads spin after a job before they sleep (default 200)
 //   TRITFABRIC_EXPERTS   the original AitherZeal GGUF (required)
 //   TRITFABRIC_FPGA      options of tritfabric's --fpga family, e.g. "--fpga --fpga-cards 3 --fpga-images DIR"
 //                        ("" = no board, experts on the host CPU)
@@ -40,252 +43,24 @@
 #include <sys/mman.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
 #include <mutex>
-#include <sstream>
-#include <string>
 #include <vector>
 
 #include "ggml-backend-impl.h"
 #include "ggml-backend.h"
 #include "ggml.h"
-#include "tritfabric/dense_ffn.hpp"
-#include "tritfabric/expert_server.hpp"
-#include "tritfabric/kquant_experts.hpp"
+#include "plugin_ops.hpp"
+#include "plugin_service.hpp"
 
 namespace {
 
-using tritfabric::ExpertServer;
-using tritfabric::ExpertServerOptions;
+using namespace tritfabric;
+using namespace tritfabric::plugin;
 
-constexpr int64_t kEmbd = tritfabric::moe::kE, kFf = tritfabric::moe::kFF, kNExp = tritfabric::moe::kNExp;
-
-std::string env(const char* k, const char* dflt = "") {
-    const char* v = std::getenv(k);
-    return v && *v ? v : dflt;
-}
-
-bool is_view_op(ggml_op op) { return op == GGML_OP_VIEW || op == GGML_OP_RESHAPE || op == GGML_OP_PERMUTE || op == GGML_OP_TRANSPOSE; }
-
-std::vector<int> layer_list(const char* name) {
-    std::vector<int> r;
-    std::istringstream is(env(name));
-    for (std::string w; std::getline(is, w, ',');)
-        if (!w.empty()) r.push_back(std::atoi(w.c_str()));
-    return r;
-}
-// layers of the dense mode
-const std::vector<int>& ffn_layers() {
-    static const std::vector<int> v = layer_list("TRITFABRIC_FFN_LAYERS");
-    return v;
-}
-bool dense_mode() { return !ffn_layers().empty(); }
-// layers of the second mode; empty = PTQ1_0 mode
-const std::vector<int>& kq_layers() {
-    static const std::vector<int> v = dense_mode() ? std::vector<int>{} : layer_list("TRITFABRIC_LAYERS");
-    return v;
-}
-bool kq_mode() { return !kq_layers().empty(); }
-bool miss_mode() {
-    static const bool v = kq_mode() && env("TRITFABRIC_MISSES") == "1";
-    return v;
-}
-static_assert(GGML_TYPE_Q4_K == tritfabric::kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == tritfabric::kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == tritfabric::kq::kTypeIq3S);
-
-// ---- which ops are ours ---------------------------------------------------------------------------
-
-enum class Role { None, Up, Gate, Down };
-
-// dense mode: a 2-D Q4_K tensor blk.N.ffn_{gate,up,down}.weight of a listed layer
-Role ffn_role(const ggml_tensor* w, int* il) {
-    if (!w || w->ne[2] != 1 || w->ne[3] != 1 || w->type != GGML_TYPE_Q4_K) return Role::None;
-    int l = -1, n = 0;
-    char kind[8] = {};
-    if (std::sscanf(w->name, "blk.%d.ffn_%7[a-z].weight%n", &l, kind, &n) != 2 || n == 0 || w->name[n]) return Role::None;
-    if (std::find(ffn_layers().begin(), ffn_layers().end(), l) == ffn_layers().end()) return Role::None;
-    if (il) *il = l;
-    const Role r = !std::strcmp(kind, "up") ? Role::Up : !std::strcmp(kind, "gate") ? Role::Gate : !std::strcmp(kind, "down") ? Role::Down : Role::None;
-    const auto a = static_cast<int>(w->ne[0]), b = static_cast<int>(w->ne[1]);
-    return tritfabric::dense::supported(r == Role::Down ? tritfabric::dense::Shape{b, a} : tritfabric::dense::Shape{a, b}) ? r : Role::None;
-}
-
-Role weight_role(const ggml_tensor* w, int* il) {
-    if (dense_mode()) return ffn_role(w, il);
-    if (!w || w->ne[2] != kNExp) return Role::None;
-    if (kq_mode() ? !tritfabric::kq::convertible(w->type) : w->type != GGML_TYPE_Q1_0) return Role::None;  // (q1_0: the placeholders)
-    int l = -1, n = 0;
-    char kind[8] = {};
-    if (std::sscanf(w->name, "blk.%d.ffn_%7[a-z]_exps.weight%n", &l, kind, &n) != 2 || n == 0 || l < 0 || l >= (kq_mode() ? 256 : tritfabric::cfg::N_LAYERS)) return Role::None;  // (256: room for the MTP draft layer, blk.40)
-    if (kq_mode() && std::find(kq_layers().begin(), kq_layers().end(), l) == kq_layers().end()) return Role::None;
-    if (il) *il = l;
-    const bool in = w->ne[0] == kEmbd && w->ne[1] == kFf;
-    if (in && !std::strcmp(kind, "up")) return Role::Up;
-    if (in && !std::strcmp(kind, "gate")) return Role::Gate;
-    if (w->ne[0] == kFf && w->ne[1] == kEmbd && !std::strcmp(kind, "down")) return Role::Down;
-    return Role::None;
-}
-
-// ids looked up in the cache's map of misses; every other use of a host expert (prompts) belongs to the GPU
-bool are_miss_ids(const ggml_tensor* t) {
-    for (int i = 0; t && i < 8; ++i) {
-        if (!std::strncmp(t->name, "moe_cache.cpu_map", 17)) return true;
-        t = t->view_src ? t->view_src : t->src[0];
-    }
-    return false;
-}
-
-Role op_role(const ggml_tensor* op, int* il = nullptr) {
-    if (dense_mode()) return op && op->op == GGML_OP_MUL_MAT ? ffn_role(op->src[0], il) : Role::None;
-    if (!op || op->op != GGML_OP_MUL_MAT_ID || op->src[3] || op->src[4]) return Role::None;  // no per-expert scales
-    if (miss_mode() && !are_miss_ids(op->src[2])) return Role::None;
-    return weight_role(op->src[0], il);
-}
-
-bool is_expert_glu(const ggml_tensor* op) {
-    if (op->op != GGML_OP_GLU || ggml_get_glu_op(op) != GGML_GLU_OP_SWIGLU || op->op_params[1] != 0) return false;
-    int a = -1, b = -2;
-    return op_role(op->src[0], &a) == Role::Gate && op_role(op->src[1], &b) == Role::Up && a == b;
-}
-
-// dense mode: the ops between gate / up and down; they are part of the fused FFN
-bool is_ffn_silu(const ggml_tensor* op, int* il) { return op && op->op == GGML_OP_UNARY && ggml_get_unary_op(op) == GGML_UNARY_OP_SILU && op_role(op->src[0], il) == Role::Gate; }
-bool is_ffn_mul(const ggml_tensor* op, int* il) {
-    if (!op || op->op != GGML_OP_MUL) return false;
-    int a = -1, b = -2;
-    const bool ok = (is_ffn_silu(op->src[0], &a) && op_role(op->src[1], &b) == Role::Up) || (is_ffn_silu(op->src[1], &a) && op_role(op->src[0], &b) == Role::Up);
-    if (il) *il = a;
-    return ok && a == b;
-}
-bool is_glue(const ggml_tensor* op) { return dense_mode() ? is_ffn_silu(op, nullptr) || is_ffn_mul(op, nullptr) : is_expert_glu(op); }
-
-// ---- the experts (one instance per process, opened on the first MoE layer: llama-fit-params and --list-devices only
-// ---- enumerate devices and must not touch a board)
-
-struct Service {
-    std::mutex mu;
-    std::unique_ptr<ExpertServer> srv;
-    std::unique_ptr<tritfabric::kq::KquantExperts> kq;
-    std::unique_ptr<tritfabric::dense::DenseFfn> ffn;
-    std::string error;
-
-    static tritfabric::fpga::FpgaCliOptions board_options() {
-        tritfabric::fpga::FpgaCliOptions f;
-        std::vector<std::string> words{"tritfabric"};
-        std::istringstream is(env("TRITFABRIC_FPGA"));
-        for (std::string w; is >> w;) words.push_back(w);
-        std::vector<char*> argv;
-        for (std::string& w : words) argv.push_back(w.data());
-        for (int i = 1; i < static_cast<int>(argv.size()); ++i)
-            if (!tritfabric::fpga::parse_fpga_option(static_cast<int>(argv.size()), argv.data(), i, f))
-                throw std::invalid_argument(std::string("TRITFABRIC_FPGA: unknown option ") + argv[static_cast<size_t>(i)]);
-        return f;
-    }
-
-    static std::vector<std::unique_ptr<tritfabric::fpga::FpgaTransport>> open_boards(const tritfabric::fpga::FpgaCliOptions& f) {
-        using namespace tritfabric;
-        if (!f.active()) throw std::runtime_error("TRITFABRIC_LAYERS / _FFN_LAYERS need a board (TRITFABRIC_FPGA=\"--fpga --fpga-cards N\")");
-        std::vector<std::unique_ptr<fpga::FpgaTransport>> t;
-        for (int i = 0; i < f.cards; ++i) {
-            if (f.mode == fpga::FpgaCliOptions::Mode::Mock) {
-                fpga::MockOptions mo;
-                mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
-                mo.compute_threads = 2;
-                mo.unpack_cache_bytes = 0;
-                t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
-            } else {
-                fpga::LinuxVfioOptions lo;
-                lo.index = i;
-                t.push_back(std::make_unique<fpga::LinuxVfioTransport>(lo));
-            }
-        }
-        return t;
-    }
-
-    // Opened by the first FFN tensor llama.cpp loads
-    tritfabric::dense::DenseFfn& dense(tritfabric::dense::Shape s) {
-        if (!ffn) {
-            const auto f = board_options();
-            ffn = std::make_unique<tritfabric::dense::DenseFfn>(open_boards(f), ffn_layers(), s, std::atoi(env("TRITFABRIC_THREADS", "4").c_str()));
-            std::fprintf(stderr, "[tritfabric] %zu feed-forward layers (%d x %d) go to %d FPGA board(s)\n", ffn_layers().size(), s.n_embd, s.n_ff, f.cards);
-        }
-        if (!(ffn->shape() == s)) throw std::runtime_error("feed-forward layers of different shapes");
-        return *ffn;
-    }
-
-    // Opened by the first expert tensor llama.cpp loads. Failing here must stop the program: the weights have no other home.
-    tritfabric::kq::KquantExperts& kquant() {
-        using namespace tritfabric;
-        if (kq) return *kq;
-        const fpga::FpgaCliOptions f = board_options();
-        kq = std::make_unique<kq::KquantExperts>(open_boards(f), kq_layers(), std::atoi(env("TRITFABRIC_THREADS", "4").c_str()), env("TRITFABRIC_CPU_ROWS", "1") != "0",
-                                                 1e9 * std::atof(env("TRITFABRIC_CPU_BW", "0").c_str()));
-        std::fprintf(stderr, "[tritfabric] %zu expert layers go to %d FPGA board(s), %.0f %% of their weights to the CPU\n", kq_layers().size(), f.cards, 100.0 * kq->rows().cpu_share());
-        return *kq;
-    }
-
-    bool has(int il) const { return kq && kq->ready(il); }
-    // third mode: copy a layer from host memory to the boards
-    void adopt(int il, const ggml_tensor* gate, const ggml_tensor* up, const ggml_tensor* down) {
-        using tritfabric::kq::Part;
-        const std::pair<Part, const ggml_tensor*> parts[] = {{Part::Gate, gate}, {Part::Up, up}, {Part::Down, down}};
-        for (const auto& [part, w] : parts) {
-            int l = -1;
-            if (weight_role(w, &l) == Role::None || l != il || !w->data) throw std::runtime_error("the experts of this layer are not in host memory");
-            kquant().load(il, part, w->type, static_cast<const uint8_t*>(w->data));
-        }
-    }
-
-    ~Service() {
-        if (ffn && ffn->stats().calls) {
-            const auto& s = ffn->stats();
-            std::fprintf(stderr, "[tritfabric] FFN: %llu layer calls on the FPGAs, %llu tokens x layers, %.3f ms per call, %.3f ms of it waiting for the boards\n",
-                         static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.tokens), s.ms / static_cast<double>(s.calls), s.wait_ms / static_cast<double>(s.calls));
-        }
-        if (kq) {
-            const auto& s = kq->stats();
-            std::fprintf(stderr, "[tritfabric] experts: %llu MoE layer calls on the FPGAs, %llu expert runs, %.1f ms (%.3f ms per call, %.3f ms of it waiting for the boards)\n",
-                         static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.runs), s.ms, s.calls ? s.ms / static_cast<double>(s.calls) : 0.0,
-                         s.calls ? s.wait_ms / static_cast<double>(s.calls) : 0.0);
-        }
-        if (!srv) return;
-        const auto& s = srv->stats();
-        std::fprintf(stderr, "[tritfabric] experts: %llu MoE layer calls, %llu expert runs, %.1f %% on the FPGAs, %.1f ms (%.3f ms per call)\n",
-                     static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.slots),
-                     s.slots ? 100.0 * static_cast<double>(s.device_slots) / static_cast<double>(s.slots) : 0.0, s.ms,
-                     s.calls ? s.ms / static_cast<double>(s.calls) : 0.0);
-    }
-    ExpertServer* get() {
-        if (srv) return srv.get();
-        if (!error.empty()) return nullptr;
-        try {
-            ExpertServerOptions o;
-            o.model = env("TRITFABRIC_EXPERTS");
-            o.hotness = env("TRITFABRIC_HOTNESS");
-            o.threads = std::atoi(env("TRITFABRIC_THREADS", "4").c_str());
-            o.fpga = board_options();
-            srv = std::make_unique<ExpertServer>(o);
-            if (o.fpga.active())
-                std::fprintf(stderr, "[tritfabric] experts on %d FPGA board(s): %d of %d resident%s\n", o.fpga.cards, srv->resident_experts(),
-                             tritfabric::cfg::N_LAYERS * tritfabric::cfg::N_EXPERTS,
-                             srv->resident_experts() < tritfabric::cfg::N_LAYERS * tritfabric::cfg::N_EXPERTS ? ", the rest runs on the host CPU" : "");
-            else
-                std::fprintf(stderr, "[tritfabric] experts on the host CPU (TRITFABRIC_FPGA is empty: no board in use)\n");
-        } catch (const std::exception& e) {
-            error = e.what();
-            std::fprintf(stderr, "[tritfabric] ERROR: the expert backend did not start: %s\n", error.c_str());
-        }
-        return srv.get();
-    }
-};
-
-Service& service() {
-    static Service s;
-    return s;
-}
+constexpr int64_t kEmbd = moe::kE;
 
 // ---- backend --------------------------------------------------------------------------------------
 
@@ -368,7 +143,7 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
             }
             c.il = -1;  // consumed, also when the computation fails
             std::lock_guard<std::mutex> lock(service().mu);
-            ExpertServer* s = kq_mode() ? nullptr : service().get();
+            ExpertServer* s = kq_mode() ? nullptr : service().ptq1();
             if (!s && !kq_mode()) return GGML_STATUS_FAILED;
             try {
                 if (miss_mode() && !service().has(il)) {
@@ -387,7 +162,7 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
                 std::fprintf(stderr, "[tritfabric] ERROR: layer %d: %s\n", il, e.what());
                 return GGML_STATUS_FAILED;
             }
-        } else if (!is_expert_glu(n)) {
+        } else if (!is_glue(n)) {
             std::fprintf(stderr, "[tritfabric] ERROR: unexpected op %s (%s)\n", ggml_op_name(n->op), n->name);
             return GGML_STATUS_FAILED;
         }
@@ -422,14 +197,14 @@ void buf_set(ggml_backend_buffer_t, ggml_tensor* t, const void* data, size_t off
         return;
     }
     if (off != 0 || n != ggml_nbytes(t)) GGML_ABORT("[tritfabric] %s: expert tensors must be loaded in one piece", t->name);
-    using tritfabric::kq::Part;
+    using kq::Part;
     std::lock_guard<std::mutex> lock(service().mu);
     try {
         if (dense_mode()) {
-            using P = tritfabric::dense::Part;
+            using P = dense::Part;
             const int a = static_cast<int>(t->ne[0]), d = static_cast<int>(t->ne[1]);
-            service().dense(r == Role::Down ? tritfabric::dense::Shape{d, a} : tritfabric::dense::Shape{a, d})
-                .load(il, r == Role::Gate ? P::Gate : r == Role::Up ? P::Up : P::Down, static_cast<const tritfabric::BlockQ4_K*>(data));
+            service().dense(r == Role::Down ? dense::Shape{d, a} : dense::Shape{a, d})
+                .load(il, r == Role::Gate ? P::Gate : r == Role::Up ? P::Up : P::Down, static_cast<const BlockQ4_K*>(data));
             return;
         }
         service().kquant().load(il, r == Role::Gate ? Part::Gate : r == Role::Up ? Part::Up : Part::Down, t->type, static_cast<const uint8_t*>(data));
@@ -439,11 +214,11 @@ void buf_set(ggml_backend_buffer_t, ggml_tensor* t, const void* data, size_t off
     }
 }
 void buf_get(ggml_backend_buffer_t, const ggml_tensor* t, void* data, size_t off, size_t n) {
-    if (weight_role(t, nullptr) != Role::None) GGML_ABORT("[tritfabric] %s lives on the FPGA boards and cannot be read back", t->name);
+    if (weight_role(t) != Role::None) GGML_ABORT("[tritfabric] %s lives on the FPGA boards and cannot be read back", t->name);
     std::memcpy(data, static_cast<const char*>(t->data) + off, n);
 }
 bool buf_cpy(ggml_backend_buffer_t, const ggml_tensor* src, ggml_tensor* dst) {  // router ids / expert inputs from the GPU, without a detour
-    if (weight_role(dst, nullptr) != Role::None) return false;
+    if (weight_role(dst) != Role::None) return false;
     ggml_backend_tensor_get(src, dst->data, 0, ggml_nbytes(src));
     return true;
 }
@@ -504,7 +279,6 @@ ggml_backend_t dev_init(ggml_backend_dev_t d, const char*) {
     i.graph_compute = be_compute;
     return new ggml_backend{be_guid(), i, d, new Context};
 }
-bool weights_on_boards() { return dense_mode() || (kq_mode() && !miss_mode()); }
 // PTQ1_0 mode: plain host memory, like the BLAS backend: no buffer type of our own, `-cmoe` finds the experts where it always puts them
 ggml_backend_buffer_type_t dev_buft(ggml_backend_dev_t) { return weights_on_boards() ? board_buft() : ggml_backend_cpu_buffer_type(); }
 bool dev_supports_buft(ggml_backend_dev_t, ggml_backend_buffer_type_t b) { return ggml_backend_buft_is_host(b) || (weights_on_boards() && b == board_buft()); }
@@ -518,7 +292,7 @@ bool dev_supports_op(ggml_backend_dev_t, const ggml_tensor* op) {
         if (op->type != GGML_TYPE_F32 || x->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 || ids->ne[0] % 8 != 0 || ids->ne[2] != 1) return false;
         return r == Role::Down ? x->ne[1] == ids->ne[0] : x->ne[1] == 1;
     }
-    return is_expert_glu(op);
+    return is_glue(op);
 }
 
 ggml_backend_dev_t device();

@@ -70,8 +70,8 @@ Dec 2026 for the card alone, as are the GPU prices next to it; used prices move,
 
 ### Do I need a Quartus license?
 
-To use the card, no. The repository ships the prebuilt `tf_shell.sof` (compiled with a full license, not
-time-limited); the free stand-alone Quartus Prime Pro Programmer loads it, and so does writing it to the configuration
+To use the card, no. The prebuilt `tf_shell.sof` (compiled with a full license, not time-limited) is in the
+[original project's releases](https://github.com/flufy3d/TritFabric/releases) as `tf_shell-175MHz.sof.zip`, not in this repository; the free stand-alone Quartus Prime Pro Programmer loads it, and so does writing it to the configuration
 flash (below). To rebuild the RTL, yes: Arria 10 needs Quartus Prime Pro with a paid license (the free tier covers
 Cyclone 10 GX, Agilex 3 and Agilex 5 E-Series only); Quartus Pro's 30-day evaluation mode is enough to try a build.
 

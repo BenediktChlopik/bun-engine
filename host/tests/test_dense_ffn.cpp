@@ -88,7 +88,48 @@ static void run(dense::Shape s, std::vector<int> board_counts, std::vector<doubl
     }
 }
 
+// the fast host kernels against the reference ones: every width in use, batches with both rounding orders, pieces out of a batch
+static void check_host_kernels() {
+    std::mt19937 g(7);
+    std::normal_distribution<float> nd;
+    for (int cols : {256, 512, 2048, 6656, 19968}) {
+        constexpr int kRows = 36, kTok = 7;
+        const size_t blk = static_cast<size_t>(cols) / 256;
+        std::vector<BlockQ4_K> w(kRows * blk);
+        for (BlockQ4_K& b : w) {
+            for (size_t i = 0; i < sizeof(b); ++i) reinterpret_cast<uint8_t*>(&b)[i] = static_cast<uint8_t>(g());
+            b.d = kern::fp32_to_fp16(1e-3f * static_cast<float>(1 + g() % 9)), b.dmin = kern::fp32_to_fp16(1e-2f * static_cast<float>(g() % 5));
+        }
+        std::vector<float> x(static_cast<size_t>(cols * kTok));
+        for (float& v : x) v = nd(g);
+        std::fill(x.begin(), x.begin() + 256, 0.0f);  // a block of zeros has a path of its own
+        const size_t row = host::act_bytes(cols);
+        std::vector<uint8_t> a(row * kTok + 64), b(row * kTok);
+        const auto* ref_a = static_cast<const uint8_t*>(kern::quantize_acts(GgmlType::Q4_K, x.data(), cols, cols, kTok, a.data(), nullptr));
+        host::quantize(x.data(), cols, cols, kTok, b.data());
+        if (std::memcmp(ref_a, b.data(), b.size())) throw std::runtime_error("quantize differs, " + std::to_string(cols) + " columns");
+        kern::WeightRef r;
+        r.type = GgmlType::Q4_K, r.data = w.data(), r.n_in = cols, r.n_out = kRows, r.row_bytes = blk * sizeof(BlockQ4_K);
+        for (int total = 1; total <= kTok; ++total)
+            for (int off = 0; off < total; ++off)
+                for (int n = 1; off + n <= total; ++n) {
+                    std::vector<float> y0(kRows * kTok, -1.0f), y1 = y0;
+                    kern::matmul_rows(r, b.data() + row * static_cast<size_t>(off), n, 0, kRows, y0.data(), kRows, total, off);
+                    host::q4k_matmul(w.data(), cols, kRows, b.data() + row * static_cast<size_t>(off), n, total, off, y1.data(), kRows);
+                    if (std::memcmp(y0.data(), y1.data(), y0.size() * sizeof(float)))
+                        throw std::runtime_error("matmul differs: " + std::to_string(cols) + " columns, tokens " + std::to_string(off) + " + " + std::to_string(n) + " of " + std::to_string(total));
+                }
+    }
+    std::printf("host kernels: bit-identical to the reference\n");
+}
+
 int main() {
+    try {
+        check_host_kernels();
+    } catch (const std::exception& e) {
+        std::printf("[FAIL] %s\n", e.what());
+        return 1;
+    }
     const dense::Shape muse{6656, 19968};
     for (int n = 1; n <= 4; ++n) std::printf("Muse Glimmer 1.5 30B: %d board(s) hold %d of 52 layers\n", n, dense::layer_capacity(muse, n));
     CHECK(!dense::supported({6600, 19968}) && dense::layer_capacity(muse, 0) == 0, "shapes that do not fit are refused");

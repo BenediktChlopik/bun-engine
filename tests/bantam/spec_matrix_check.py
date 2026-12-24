@@ -54,7 +54,7 @@ def install(root):
     """the scripts of this repository with everything that they expect next to them"""
     for d in ("scripts", "build-bantam", "build-fast", "third_party/bantam/llama.cpp/build/bin", "runs/bantam/llama.cpp-fast/build/bin"):
         os.makedirs(root + "/" + d)
-    for f in ("bantam.sh", "cluster.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
+    for f in ("bantam.sh", "cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
     for d in ("third_party/bantam/llama.cpp/build/bin", "runs/bantam/llama.cpp-fast/build/bin"):
         for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
@@ -78,7 +78,7 @@ def start(root, engine, cards, *args, ram="64", **env):
     out = root + "/started.json"
     if os.path.exists(out):
         os.remove(out)
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND", "LLAMA_ARG_", "Q4_")) and k not in ("CPU_SHARE", "MTP_N", "DFLASH_N", "THREADS")}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND", "LLAMA_ARG_", "Q4_")) and k not in ("CPU_SHARE", "CPU_BW", "MTP_N", "DFLASH_N", "THREADS")}
     e = dict(clean, ENGINE=engine, CARDS=str(cards), CLUSTER_MODEL=root + "/model.gguf", DFLASH_MODEL=root + "/draft.gguf", SPEC_OUT=out, SPEC_RAM_GIB=ram,
              PYTHONDONTWRITEBYTECODE="1", **env)
     p = subprocess.run(["bash", root + "/scripts/bantam.sh", "cluster", *args], env=e, capture_output=True, text=True, timeout=120)
@@ -144,6 +144,17 @@ def main():
         for mode in ("cache", "main"):
             code, text, run = start(root, "fast", 4, "--dflash", "--experts", mode)
             check("--experts %s says that the boards are idle" % mode, run and boards(run) == "idle" and "boards are not used" in text, text)
+
+        # CPU next to the boards: awake threads and extra rows only where llama.cpp computes no experts on the CPU
+        extras = lambda run: run and (run["env"].get("TRITFABRIC_SPIN_US"), run["env"].get("TRITFABRIC_CPU_BW"))
+        code, text, run = start(root, "fast", 4, "--experts", "misses")
+        check("misses: the expert threads stay awake, CPU speed is measured", extras(run) == ("2000", "auto"), text)
+        code, text, run = start(root, "fast", 4, "--experts", "place", "--ctx", "65536")
+        check("place, nothing on the CPU: the same", "CPU     : experts of 0 layers" in text and extras(run) == ("2000", "auto"), text)
+        code, text, run = start(root, "fast", 1, "--experts", "place", CPU_SHARE="0")
+        check("place, layers on the CPU: neither", "experts of 0 layers" not in text and extras(run) == (None, "0"), text)
+        code, text, run = start(root, "fast", 4, "--experts", "misses", CPU_BW="12", TRITFABRIC_SPIN_US="50")
+        check("CPU_BW and TRITFABRIC_SPIN_US win", extras(run) == ("50", "12"), text)
 
         # refusals
         for name, want, args in (
