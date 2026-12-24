@@ -119,4 +119,22 @@ for name, args in (("Bantam's engine", ((0, 0), 0.2e-3, 0.1e-3)), ("newer engine
     (lo, _), (hi, _) = misses(*args)
     print("  boards take the cache misses, %-27s = %2.0f - %2.0f tok/s, with --mtp %2.0f - %2.0f"
           % (name, 1 / lo, 1 / hi, 1.74 / (1.45 * lo + 2e-3), 1.93 / (1.45 * hi + 1e-3)))
+# 256K window. Bantam's own runs (UD-IQ2_XXS, notebook 5.31 - 5.35), after taking out the uploads that its smaller cache causes there, leave
+# 6.5 .. 7.5 ms per token for a full window with its attention patch; a fresh chat pays only for the smaller cache. The newer engine has a
+# row-list attention of its own (llama.cpp #33007), assumed to cost the same. Cache for two 6 GB cards from cluster.py: 34 % of the experts,
+# 26 % with the draft head; hits read off Bantam's curve (6 % cached: 60 %, 14 %: 76 %, 22 %: 86 %): 89 .. 92 % and 87 .. 90 %.
+print("256K window, UD-IQ3_XXS, no board: fresh chat / full window")
+FULL = (7.5e-3, 6.5e-3)
+for name, save in (("Bantam's engine", (0, 0)), ("newer engine", (0.05e-3, 0.1e-3))):
+    for depth in ((0, 0), FULL):
+        a = [gpu - 40 * s + d + up(m) for s, d, m in zip(save, depth, (0.11, 0.08))]
+        b = [1.45 * (gpu - 40 * s + d) + 2 * up(m) for s, d, m in zip(save, depth, (0.13, 0.10))]
+        # the boards take 80 % of the misses, an exchange per layer with a miss (see misses)
+        h = (0.2e-3, 0.1e-3) if save[0] == 0 else (0.08e-3, 0.03e-3)
+        c = [1.45 * (gpu - 40 * s + d) + 0.4 * up(m) + 1.45 * 27 * 0.65 * x for s, d, m, x in zip(save, depth, (0.13, 0.10), h)]
+        print("  RTX 2060 + GTX 1660, %-16s %-12s %2.0f - %2.0f, --mtp %2.0f - %2.0f, --mtp + boards %2.0f - %2.0f tok/s"
+              % (name, "full window" if depth[0] else "fresh chat", 1 / a[0], 1 / a[1], 1.74 / b[0], 1.93 / b[1], 1.74 / c[0], 1.93 / c[1]))
+one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
+for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
+    print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")

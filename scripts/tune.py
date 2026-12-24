@@ -21,7 +21,11 @@ from bench_tps import measure  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
 LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
-KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "TRITFABRIC_FPGA")
+KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "TRITFABRIC_FPGA")
+
+
+def dflash_file():
+    return os.environ.get("DFLASH_MODEL") or (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 
 
 def free_port():
@@ -80,7 +84,7 @@ def main():
         k = argv.pop(0)
         if k in ("--port", "--dry-run", "--"):
             raise SystemExit("tune: %s is not possible here" % k)
-        v = True if k == "--mtp" else argv.pop(0) if argv else None
+        v = True if k in ("--mtp", "--dflash") else argv.pop(0) if argv else None
         if v is None or not k.startswith("--"):
             raise SystemExit("tune: a value is missing at " + k)
         if k == "--tokens":
@@ -118,8 +122,7 @@ def main():
             print("GPU     : %s  (index, name, PCIe generation, lanes, memory in use)" % line)
     except OSError:
         pass
-    if int(base.get("--ctx", 16384)) <= 65536:  # it lacks Bantam's long-context patches, and a short test would not show that
-        go("newer engine", engine="fast")
+    go("newer engine", engine="fast")
     go("Bantam's engine", engine="bantam")
     if not best:
         raise SystemExit("nothing starts; see %s/tune.log" % STATE)
@@ -127,8 +130,10 @@ def main():
         if base.get("--experts") != mode:
             go("experts: " + mode, experts=mode)
     go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
+    if best["config"]["engine"] == "fast" and not base.get("--dflash") and os.path.exists(dflash_file()):
+        go("DFlash2 draft model", dflash=True, mtp=False)
     if best["config"].get("--experts") not in ("place", "misses"):
-        for share in (0.5, 0.9, 0.99):
+        for share in (0.5, 0.92, 0.99):
             go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
     if len(glob.glob("/sys/devices/system/node/node[0-9]*")) > 1:
         go("one CPU socket (--numa isolate)", numa=True)

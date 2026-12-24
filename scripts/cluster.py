@@ -66,6 +66,27 @@ def read_model(path):
     return n_all, n_all - nextn, {il: (size[il], good[il]) for il in size}
 
 
+def draft_mib(path, ctx, ub):
+    """VRAM of a DFlash2 draft model: its file, its KV cache (q4_0) and room for its graph"""
+    kv = {}
+    with open(path, "rb") as f:
+        r = Reader(f)
+        if r.raw(4) != b"GGUF" or r.u32() != 3:
+            raise SystemExit("not a GGUF v3 file: " + path)
+        r.u64()
+        for _ in range(r.u64()):
+            key, kind = r.string().decode(), r.u32()
+            raw, _ = r.value(kind)
+            if kind in (4, 5, 10, 11):  # integers
+                kv[key.split(".", 1)[-1]] = int.from_bytes(raw, "little")
+    cells = ctx
+    if kv.get("attention.sliding_window"):
+        cells = min(ctx, kv["attention.sliding_window"] + ub)
+    heads = kv.get("attention.head_count_kv", kv.get("attention.head_count", 8))
+    size = kv.get("attention.key_length", 128) + kv.get("attention.value_length", 128)
+    return os.path.getsize(path) / 2**20 + kv.get("block_count", 5) * heads * size * cells * 18 / 32 / 2**20 + 200
+
+
 def devices(a):
     out = subprocess.run([a.bin + "/llama-server"] + rpc(a) + ["--list-devices"], capture_output=True, text=True)
     text = out.stdout + out.stderr
@@ -93,7 +114,7 @@ class Plan:
         self.blocks, self.n_main, self.cache, self.misses = [], 0, None, []
         self.fixed = False  # with a cache: the other GPUs hold their own experts, only the main GPU has a cache
         # the draft layer's experts and its context live on the main GPU; with boards its experts go there
-        self.draft = 0 if not a.mtp else 600 + (0 if cards else sum(self.experts[il][0] for il in range(self.n_trunk, self.n_all)))
+        self.draft = draft_mib(a.dflash, a.ctx, a.ub) if a.dflash else 0 if not a.mtp else 600 + (0 if cards else sum(self.experts[il][0] for il in range(self.n_trunk, self.n_all)))
 
     def place(self):
         if self.cache is not None:
@@ -234,6 +255,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", default="8080")
     ap.add_argument("--mtp", action="store_true")
+    ap.add_argument("--dflash", default="", metavar="GGUF", help="draft with this DFlash2 model instead of the MTP head (newer engine only)")
     ap.add_argument("--board-layers", type=int, default=40, help="at most this many trunk layers on the boards")
     ap.add_argument("--experts", default="auto", choices=("auto", "cache", "main", "misses", "place"),
                     help="cache: one cache over all GPUs; main: the others hold fixed layers, only the main GPU has a cache; misses: main + "
@@ -251,6 +273,8 @@ def main():
 
     a.kv = a.kv or ("q4_0" if a.ctx > 65536 else "f16")
     model = read_model(a.model)
+    if a.dflash and a.mtp:
+        raise SystemExit("--dflash replaces --mtp: use one of them")
     if a.mtp and model[0] == model[1]:
         raise SystemExit("--mtp: this file has no draft head")
     gpus = devices(a)
@@ -337,6 +361,8 @@ def main():
         say("note    : everything fits on the GPUs, the boards stay idle (a longer --ctx would change that)")
     if a.mtp:
         say("draft   : repeated text (ngram-mod), then the MTP head, its experts on %s" % ("the boards" if fpga else main_gpu[0]))
+    if a.dflash:
+        say("draft   : repeated text (ngram-mod), then DFlash2 on %s, %d MiB" % (main_gpu[0], plan.draft))
     if main_gpu[0].startswith("RPC") and (fpga or cpu) and not plan.cache:
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
@@ -346,6 +372,9 @@ def main():
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
+    if a.dflash:
+        cmd += ["--spec-type", "ngram-mod,draft-dflash2", "-md", a.dflash, "-ngld", "all", "-devd", main_gpu[0], "-ctkd", "q4_0", "-ctvd", "q4_0",
+                "--spec-draft-n-max", os.environ.get("DFLASH_N", "3")]
     if plan.cache:
         cmd += ["--moe-cache-mib", str(plan.cache)] + (["-lm", "none"] if pinned else [])
         if a.cache_cpu_share and not plan.misses:

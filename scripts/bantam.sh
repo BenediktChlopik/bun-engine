@@ -20,7 +20,8 @@
 #                                      its expert cache works inside the GPU graph, without a stop at the CPU in every layer
 #   scripts/bantam.sh build --rpc      the same build plus network support, needed on both machines for --rpc
 #   scripts/bantam.sh worker ADDRESS [PORT]   on the second machine: lend its GPU (no login, no encryption: trusted LAN only)
-#   scripts/bantam.sh bench [URL]      measure tok/s of the running server
+#   scripts/bantam.sh bench [URL] [--fill N]   measure tok/s of the running server; --fill: after a prompt of about N tokens
+#   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
 #   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
@@ -89,6 +90,7 @@ check() {
 
 # Ordinary quants: whole expert layers with IQ3 / Q4_K tensors go to the boards while the model loads (kquant_experts.hpp)
 UD_MODELS="${Q4_MODELS:-$BANTAM/models/unsloth}"
+DFLASH="${DFLASH_MODEL:-$UD_MODELS/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf}"
 ud_file() { echo "$UD_MODELS/$1/Qwen4-35B-A3B-$1-00001-of-00002.gguf"; }
 
 run_ud() {
@@ -232,13 +234,17 @@ cluster() {
   local quant="${QUANT_NAME:-UD-IQ3_XXS}"
   local file="${CLUSTER_MODEL:-$(ud_file "$quant")}"
   [[ -f "$file" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
-  # default: the newer engine without boards and up to 64K context, else Bantam's (it has the long-context patches);
-  # ENGINE=fast / ENGINE=bantam decide otherwise
-  local engine="${ENGINE:-}" i ctx=16384
-  for ((i = 1; i < $#; i++)); do
-    [[ "${!i}" != --ctx ]] || { local j=$((i + 1)); ctx="${!j}"; }
+  # default: the newer engine without boards, Bantam's with them; ENGINE=fast / ENGINE=bantam decide otherwise
+  local engine="${ENGINE:-}" a args=()
+  [[ -n "$engine" ]] || { ((CARDS == 0)) && engine=fast || engine=bantam; }
+  for a in "$@"; do
+    if [[ "$a" == --dflash ]]; then
+      [[ "$engine" == fast ]] || die "--dflash needs the newer engine: ENGINE=fast (scripts/bantam.sh build-fast)"
+      [[ -f "$DFLASH" ]] || die "no DFlash2 draft model: scripts/bantam.sh download dflash2"
+      args+=(--dflash "$DFLASH")
+    else args+=("$a"); fi
   done
-  [[ -n "$engine" ]] || { ((CARDS == 0 && ctx <= 65536)) && engine=fast || engine=bantam; }
+  set -- ${args[@]+"${args[@]}"}
   if [[ -z "${Q4_BIN:-}" && "$engine" == fast ]]; then
     if [[ -x "$FAST/build/bin/llama-server" ]]; then BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
     else echo "engine  : Bantam's llama.cpp; scripts/bantam.sh build-fast adds a newer one that should be faster here"; fi
@@ -285,7 +291,13 @@ case "$cmd" in
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
-  download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
+  download) need_submodule
+    if [[ "${1:-}" == dflash2 ]]; then  # small draft model for --dflash
+      command -v aria2c >/dev/null || die "install aria2c"
+      "$BANTAM/scripts/dl.sh" unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")"
+      exit
+    fi
+    (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
   layers)
     ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"
     python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "${1:-UD-IQ3_XXS}")" "$CARDS" "${CPU_SHARE:-0.5}" ;;
