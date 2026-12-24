@@ -190,8 +190,10 @@ Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version
 ```bash
 scripts/bantam.sh build-fast                  # two GPUs, no board: newer engine (check: both cards are listed at the end)
 CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM
-CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed, "CPU : experts of 0 layers" is best
+CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
 CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
+# check in the log: "[tritfabric] experts: N MoE layer calls on the FPGAs" with N > 0
+# optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine (run build-fast first)
 ```
 GPU in a second machine: run `scripts/bantam.sh build --rpc` on both (same commit), then there `scripts/bantam.sh worker <its LAN address>`
 and here `cluster --rpc <that address>:50052`. The link has no login and no encryption: ask the human before opening the port, trusted LAN

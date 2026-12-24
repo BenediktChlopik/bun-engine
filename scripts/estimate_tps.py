@@ -103,4 +103,20 @@ print("  the same + draft head (--mtp)                             = %2.0f - %2.
 f = [gpu - 40 * x for x in (0.05e-3, 0.1e-3)]
 print("  newer engine, shared expert cache                         = %2.0f - %2.0f tok/s" % (1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04))))
 print("  newer engine + draft head                                 = %2.0f - %2.0f tok/s" % (1.74 / (1.45 * f[0] + 2 * up(0.10)), 1.93 / (1.45 * f[1] + 2 * up(0.05))))
+# cluster.py --experts misses: the 1660 holds 13 layers, the 2060 caches the experts of 27 layers, the boards compute 80 % of its
+# misses while it computes the hits. Assumed: 85 .. 92 % hits (the cache covers less than the shared one); each layer with a miss costs
+# one more exchange with the host, 0.1 .. 0.2 ms with Bantam's engine, 0.03 .. 0.08 ms within the graph; board compute hides behind the GPU.
+# The number of boards does not show: they work while the GPU does.
+def misses(gain, slow, fast):
+    res = []
+    for hit, h, save in ((0.85, slow, gain[0]), (0.92, fast, gain[1])):
+        t = gpu - 40 * save + 27 * 8 * (1 - hit) * 0.2 * 306 * 2**20 / 256 / 8.4e9 + 27 * (1 - hit**8) * h
+        res.append((t, 27 * 8 * (1 - hit) * 0.2))
+    return res
+
+
+for name, args in (("Bantam's engine", ((0, 0), 0.2e-3, 0.1e-3)), ("newer engine, patched", ((0.05e-3, 0.1e-3), 0.08e-3, 0.03e-3))):
+    (lo, _), (hi, _) = misses(*args)
+    print("  boards take the cache misses, %-27s = %2.0f - %2.0f tok/s, with --mtp %2.0f - %2.0f"
+          % (name, 1 / lo, 1 / hi, 1.74 / (1.45 * lo + 2e-3), 1.93 / (1.45 * hi + 1e-3)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")

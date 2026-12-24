@@ -10,9 +10,9 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 
 | GPU | No FPGA | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|---:|
-| RTX 2060 + GTX 1660, newer engine, `--mtp` | 40-54 | - | - | - |
-| RTX 2060 + GTX 1660, `--mtp` | 37-46 | - | - | - |
-| RTX 2060 + GTX 1660 | 34-36 | 30-32 | - | - |
+| RTX 2060 + GTX 1660, newer engine, `--mtp` | 40-54 | 44-57 † | 44-57 † | 44-57 † |
+| RTX 2060 + GTX 1660, `--mtp` | 37-46 | 38-47 | 38-47 | 38-47 |
+| RTX 2060 + GTX 1660 | 34-36 | 33-37 | 33-37 | 33-37 |
 | GTX 1660 SUPER | **27-30 (measured)** | 24-27 | 27-30 | 28-32 |
 | RTX 2060 | 27-30 | 24-27 | 27-30 | 28-32 |
 | GTX 1660 | 24-26 | 22-24 | 24-27 | 25-28 |
@@ -25,9 +25,13 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 | GTX 1660 | 25-28 | 25-28 | 26-29 |
 | None (Dell R630, rougher estimate) | 22 | 26-30 | 33-38 |
 
-- **Two GPUs without an FPGA are fastest**, but need ~18 GiB of RAM. With less RAM, add one board.
-- **One GPU + one FPGA** is probably slower than the GPU alone with UD-IQ3_XXS. The boards pay off for AitherZeal or without a GPU.
-- `-` means no estimate or not supported. A GPU plus 3 boards needs 4 PCIe slots.
+- **Two GPUs + FPGA:** the boards compute what the GPU's expert cache misses, instead of waiting for an upload. More boards do not help
+  more. With Bantam's engine that is about a draw with no FPGA; a gain needs the newer engine.
+- **†** `ENGINE=fast` with boards uses our small patch ([patches/fast-engine](patches/fast-engine)). The patch compiles, but **its board path
+  has never run**: it needs CUDA.
+- Both two-GPU setups need ~18 GiB of RAM. With less, the boards hold fixed layers instead: ~30-32 with one board.
+- **One GPU + one FPGA** is probably slower than the GPU alone with UD-IQ3_XXS (rows 4-6 were estimated for boards holding fixed layers).
+- A GPU plus 3 boards needs 4 PCIe slots.
 
 <details>
 <summary>Measured by the original authors, and how we estimate</summary>
@@ -51,6 +55,8 @@ the calculation. Main assumptions:
 - **`--mtp`:** 74 % (prose) to 93 % (code) of the guesses are right, as Bantam measured. On one card with a small cache that gave only
   +4 to +15 %.
 - **Newer engine:** saves 2-4 ms per token (assumed).
+- **Boards on cache misses:** they take 80 % of the misses; each layer with a miss costs 0.1-0.2 ms extra, inside the graph 0.03-0.08 ms
+  (both assumed).
 
 </details>
 
@@ -66,10 +72,11 @@ scripts/bantam.sh download UD-IQ3_XXS              # ~28 GB
 
 CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU
 CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU + 3 FPGAs
-CARDS=1 scripts/bantam.sh cluster                  # two GPUs + 1 FPGA
+CARDS=1 scripts/bantam.sh cluster --mtp            # two GPUs + 1 FPGA (the board takes the cache misses)
 
 scripts/bantam.sh build-fast                       # two GPUs, fastest: newer engine, build once
 CARDS=0 scripts/bantam.sh cluster --mtp
+ENGINE=fast CARDS=1 scripts/bantam.sh cluster --mtp   # † newer engine + FPGA, untested
 
 scripts/bantam.sh bench                            # measures the real tok/s; please send us yours
 ```
@@ -101,7 +108,9 @@ original engine:
 | UD-IQ3 on simulated boards | 9 to 11 of 12, the rest near ties |
 | Two GPUs + 1 board | 16 of 16 |
 | Two GPUs, shared cache, `--mtp`, both engines | 16 of 16 |
-| Two GPUs + 1 board, `--mtp` | 8, then a near tie ended the comparison |
+| Two GPUs + 1 board, `--mtp` | 16 of 16 |
+| Board computes the cache misses, newer engine | 16 of 16 |
+| Board computes the cache misses, Bantam's engine | 10 (with `--mtp`, newer engine: 8), then a near tie |
 
 Not tested: CUDA, real boards, accepted `--mtp` guesses, a real network.
 

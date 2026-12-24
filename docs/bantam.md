@@ -144,3 +144,12 @@ login and no encryption: trusted LAN only, and block the port in the firewall fo
 Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
 (random weights), and pinned loading (`-lm none`) did not fit the test machine. Real GPUs, CUDA
 over RPC and a real network are untested.
+
+### Boards compute the cache misses (`--experts misses`)
+The default with boards when all experts fit pinned in RAM. The other GPUs hold whole layers, the main GPU caches the experts of the rest
+(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8) marks the misses that are not uploaded. The
+plugin (`TRITFABRIC_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
+miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
+with a CPU backend of its own; `patches/fast-engine` hands that part to the boards. That patch is compiled but has never run (CUDA only).
+Without it, or without pinned RAM, check the log for the number of `MoE layer calls on the FPGAs`.
+
