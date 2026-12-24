@@ -1,7 +1,7 @@
 // Tests for the new FPGA core on real boards (fpga/rtl/nc/README.md).
 //
-//   nc_probe --live [--rows N]   one board with the PROBE bitstream (fpga/shell/make_nc_probe.sh): random Q4_K and 8-bit weights, 1 and 8
-//                                tokens per pass; every result is compared with the reference bit for bit. Goal: >= 30 GB/s at 8 tokens.
+//   nc_probe --live [--rows N]   one board with the PROBE bitstream (fpga/shell/make_nc_probe.sh): random weights in Q4_K, 8 bit, IQ3_XXS, IQ3_S
+//                                and IQ4_XS; every result is compared with the reference bit for bit. Goal: >= 30 GB/s with 3 bit, 8 tokens.
 //                                Overwrites the board's DDR4.
 //   nc_probe --p2p               two boards with ANY TritFabric bitstream: board A writes 16 bytes straight into board B. Goal: < 10 us.
 //                                Writes only into B's scratch RAM.
@@ -59,8 +59,8 @@ std::vector<uint8_t> ggml4(const std::vector<nc::Q4K>& w) {
 }
 
 // one job; returns GB/s of the matrix unit, or a negative number if a result is wrong
-double job(FpgaRing& ring, int K, int rows, int B, bool m8, bool mock, double clk) {
-    const int nb = K / 256; auto rnd = [&](uint64_t n) { return uint32_t(rng() % n); };
+double job(FpgaRing& ring, int K, int rows, int B, int f, bool mock, double clk) {
+    const bool m8 = f == nc::kNC8; const int nb = K / 256; auto rnd = [&](uint64_t n) { return uint32_t(rng() % n); };
     std::vector<nc::Act> act(size_t(B) * nb); std::vector<uint8_t> wire(act.size() * 292);
     for (size_t i = 0; i < act.size(); i++) {
         auto& a = act[i]; a.d = std::ldexp(1.f + float(rnd(1 << 23)) / float(1 << 23), -7);
@@ -68,10 +68,15 @@ double job(FpgaRing& ring, int K, int rows, int B, bool m8, bool mock, double cl
         std::memcpy(&wire[i * 292], &a.d, 4); std::memcpy(&wire[i * 292 + 4], a.q, 256);
         for (int k = 0; k < 16; k++) { int16_t s = 0; for (int j = 0; j < 16; j++) s = int16_t(s + a.q[16 * k + j]); std::memcpy(&wire[i * 292 + 260 + 2 * size_t(k)], &s, 2); }
     }
-    std::vector<nc::Q4K> w4[2]; std::vector<nc::Q8> w8[2]; std::vector<uint8_t> mem[2];
+    std::vector<nc::Q4K> w4[2]; std::vector<nc::Q8> w8[2]; std::vector<uint8_t> mem[2], raw[2];
     for (int c = 0; c < 2; c++) {
         if (m8) { w8[c].resize(size_t(rows) * nb); for (auto& w : w8[c]) { w.d = uint16_t(0x1000 + rnd(0x1000)); for (auto& x : w.ls) x = uint8_t(rnd(64)); for (auto& x : w.q) x = int8_t(rnd(256)); } mem[c] = nc::pack8(w8[c], rows, nb); }
-        else { w4[c].resize(size_t(rows) * nb); for (auto& w : w4[c]) { w.d = uint16_t(0x1000 + rnd(0x1000)); w.dmin = uint16_t(0x1000 + rnd(0x1000)); for (auto& x : w.ls) x = uint8_t(rnd(64)); for (auto& x : w.lm) x = uint8_t(rnd(64)); for (auto& x : w.q) x = uint8_t(rnd(16)); } mem[c] = mock ? ggml4(w4[c]) : nc::pack4(w4[c], rows, nb); }
+        else if (f != nc::kQ4K) {
+            const size_t bb = nc::ggml_bytes(f); raw[c].resize(size_t(rows) * nb * bb);
+            for (auto& x : raw[c]) x = uint8_t(rng());
+            for (size_t i = 0; i < raw[c].size(); i += bb) { const uint16_t v = uint16_t(0x1000 + rnd(0x1000)); std::memcpy(&raw[c][i], &v, 2); }
+            mem[c] = nc::pack_ggml(f, raw[c].data(), rows, nb);
+        } else { w4[c].resize(size_t(rows) * nb); for (auto& w : w4[c]) { w.d = uint16_t(0x1000 + rnd(0x1000)); w.dmin = uint16_t(0x1000 + rnd(0x1000)); for (auto& x : w.ls) x = uint8_t(rnd(64)); for (auto& x : w.lm) x = uint8_t(rnd(64)); for (auto& x : w.q) x = uint8_t(rnd(16)); } mem[c] = mock ? ggml4(w4[c]) : nc::pack4(w4[c], rows, nb); }
     }
     upload(ring, 4096, mem);
     ring.arena_reset();
@@ -80,19 +85,20 @@ double job(FpgaRing& ring, int K, int rows, int B, bool m8, bool mock, double cl
     std::memcpy(in.va, wire.data(), wire.size());
     TfFpgaDesc d{};
     d.op = kOpGemmQ4k; d.act_fmt = kActQ8_K; d.batch_B = uint16_t(B);
-    d.aux16 = mock ? 0 : uint16_t(2 | m8); d.rows_per_ch = uint32_t(rows); d.cols_K = uint32_t(K);
+    d.aux16 = mock ? 0 : uint16_t(2 | f << 2); d.rows_per_ch = uint32_t(rows); d.cols_K = uint32_t(K);
     d.ch0_word_addr = d.ch1_word_addr = 4096; d.ch0_word_count = d.ch1_word_count = uint32_t(mem[0].size() / kWord);
     d.host_act_bus_addr = in.bus; d.host_out_bus_addr = out.bus;
     const RingResult r = ring.run1(d);
     if (r.err_flags) throw std::runtime_error("job failed, error flags " + std::to_string(r.err_flags) + (mock ? "" : " (is the PROBE bitstream loaded?)"));
     const float* y = reinterpret_cast<const float*>(out.va); size_t bad = 0; double e2 = 0, s2 = 0;
     for (int b = 0; b < B; b++) for (int c = 0; c < 2; c++) for (int i = 0; i < rows; i++, y++) {
-        const float e = m8 ? nc::row8(&w8[c][size_t(i) * nb], nb, &act[size_t(b) * nb]) : nc::row4(&w4[c][size_t(i) * nb], nb, &act[size_t(b) * nb]);
+        const float e = f > nc::kNC8 ? nc::row_ggml(f, &raw[c][size_t(i) * nb * nc::ggml_bytes(f)], nb, &act[size_t(b) * nb]) : m8 ? nc::row8(&w8[c][size_t(i) * nb], nb, &act[size_t(b) * nb]) : nc::row4(&w4[c][size_t(i) * nb], nb, &act[size_t(b) * nb]);
         bad += std::memcmp(&e, y, 4) != 0; e2 += double(e - *y) * (e - *y); s2 += double(e) * e;
     }
     const double rel = std::sqrt(e2 / s2), gbs = double(mem[0].size() * 2) / (double(r.cycles) / clk) / 1e9;
     const bool ok = mock ? rel < 1e-5 : bad == 0;              // today's core rounds once per row, the new one after every block
-    std::printf("%s, %d tokens, 2 x %d rows x %d: %s (error %.1e)", m8 ? "8 bit" : "Q4_K ", B, rows, K, ok ? "correct" : "WRONG", rel);
+    static const char* name[] = {"Q4_K   ", "8 bit  ", "IQ3_XXS", "IQ3_S  ", "IQ4_XS "};
+    std::printf("%s, %d tokens, 2 x %d rows x %d: %s (error %.1e)", name[f], B, rows, K, ok ? "correct" : "WRONG", rel);
     if (!mock) std::printf(", %.1f GB/s, %.0f GMAC/s", gbs, 2.0 * rows * K * B / (double(r.cycles) / clk) / 1e9);
     std::printf("\n");
     return ok ? gbs : -1;
@@ -147,12 +153,13 @@ int main(int argc, char** argv) {
         if (!t) t = std::make_unique<MockFpgaTransport>(MockOptions{});
         t->open(); FpgaRing ring; ring.open(*t);
         const double clk = t->read32(reg::kClkHz); bool ok = true; double best = 0;
-        if (mock) { ok &= job(ring, 2048, 64, 8, false, true, clk) > 0; ok &= job(ring, 2048, 24, 3, false, true, clk) > 0; }
+        if (mock) { ok &= job(ring, 2048, 64, 8, nc::kQ4K, true, clk) > 0; ok &= job(ring, 2048, 24, 3, nc::kQ4K, true, clk) > 0; }
         else {
             std::printf("core clock %.0f MHz, %.1f C\n", clk / 1e6, t->read_temp_c());
-            for (int B : {1, 8}) { const double g = job(ring, 2048, rows, B, false, false, clk); ok &= g > 0; best = g; }
-            ok &= job(ring, 8192, rows / 8 * 8 / 4, 8, true, false, clk) > 0;
-            std::printf("%.1f C\n%s\n", t->read_temp_c(), best >= 30 ? "goal of 30 GB/s at 8 tokens: met" : "goal of 30 GB/s at 8 tokens: NOT met");
+            ok &= job(ring, 2048, rows, 1, nc::kQ4K, false, clk) > 0; ok &= job(ring, 2048, rows, 8, nc::kQ4K, false, clk) > 0;
+            ok &= job(ring, 8192, rows / 16 * 4, 8, nc::kNC8, false, clk) > 0; ok &= job(ring, 2048, rows, 8, nc::kIQ3S, false, clk) > 0;
+            ok &= job(ring, 2048, rows, 8, nc::kIQ4XS, false, clk) > 0; best = job(ring, 2048, rows, 8, nc::kIQ3XXS, false, clk); ok &= best > 0;
+            std::printf("%.1f C\n%s\n", t->read_temp_c(), best >= 30 ? "goal of 30 GB/s with IQ3_XXS and 8 tokens: met" : "goal of 30 GB/s with IQ3_XXS and 8 tokens: NOT met");
             ok &= best >= 30;
         }
         std::printf(ok ? "[PASS] nc_probe\n" : "[FAIL] nc_probe\n");

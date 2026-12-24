@@ -132,5 +132,18 @@ package nc_pkg;
     if (q > 8'd127) q = 8'd127;
     return x[31] ? -$signed(q) : $signed(q);
   endfunction
+
+  // ---- weight formats of the matrix unit (nc_dec.sv) --------------------------------------------------------------------------------
+  typedef enum logic [2:0] {F_Q4K = 3'd0, F_NC8 = 3'd1, F_IQ3XXS = 3'd2, F_IQ3S = 3'd3, F_IQ4XS = 3'd4} fmt_e;
+  localparam int DEC_LAT = 5;
+  // one row per cycle (8-bit products) instead of two
+  function automatic logic fmt_wide(input logic [2:0] f); return f == F_NC8 || f == F_IQ4XS; endfunction
+  // 3 bit: cycle p of a unit starts at bit p * 784 (880) of the unit's 11 (25) words
+  function automatic logic [4:0] fmt_word(input logic s, input logic [3:0] p);          // first word
+    return s ? 5'((14'(p) * 14'd55) / 14'd36) : 5'((14'(p[2:0]) * 14'd49) / 14'd36);
+  endfunction
+  function automatic logic [1:0] fmt_need(input logic s, input logic [3:0] p);          // words from there on
+    return s ? (p[0] ? 2'd3 : 2'd2) : ((p[2:0] == 3'd2 || p[2:0] == 3'd5) ? 2'd3 : 2'd2);
+  endfunction
 endpackage
 `endif

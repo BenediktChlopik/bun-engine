@@ -9,13 +9,13 @@ awk -v drop="$drop" '
   $0 ~ drop { next }
   { print }
   /SYSTEMVERILOG_FILE .*core\/tf_act_loader.sv/ {
-    n = split("nc_pkg nc_prims nc_mvu_ch nc_mvu nc_probe_core", f, " ")
+    n = split("nc_pkg nc_prims nc_grid_rom nc_dec nc_mvu_ch nc_mvu nc_probe_core", f, " ")
     for (i = 1; i <= n; i++) print "set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/nc/" f[i] ".sv"
   }
   /VERILOG_MACRO "SYNTHESIS=1"/ { print "set_global_assignment -name VERILOG_MACRO \"NC_A10_DSP=1\""; print "set_global_assignment -name VERILOG_MACRO \"NC_PROBE_SHELL=1\"" }
 ' tf_shell.qsf > nc_probe.qsf
 printf 'QUARTUS_VERSION = "25.1"\nPROJECT_REVISION = "nc_probe"\n' > nc_probe.qpf
-[[ $(grep -c "rtl/nc/" nc_probe.qsf) == 5 && $(grep -c "tf_matrix_core.sv" nc_probe.qsf) == 0 ]] || { echo "tf_shell.qsf has changed: check this script"; exit 1; }
+[[ $(grep -c "rtl/nc/" nc_probe.qsf) == 7 && $(grep -c "tf_matrix_core.sv" nc_probe.qsf) == 0 ]] || { echo "tf_shell.qsf has changed: check this script"; exit 1; }
 echo "written: nc_probe.qsf, nc_probe.qpf"
 cat <<'T'
 now, in fpga/shell, with Quartus Prime Pro 25.1:

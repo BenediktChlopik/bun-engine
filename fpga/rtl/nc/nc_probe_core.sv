@@ -3,8 +3,9 @@
 //
 //   OP_NOP                                completion only
 //   OP_GEMM_Q4K, act Q8_K, B = 1 .. 8     Y = W X, output as from tf_matrix_core (token t: channel 0 rows, channel 1 rows; fp32)
-//       K = 2048, 4096, 6144 or 8192 (the old activation loader needs rows of whole 32-byte beats), rows per channel a multiple of 8 (aux16[0] = 1: of 4, 8-bit weights "NC8")
-//       At most 4,096 rows per channel. Weights in the NC order (nc_mvu_ch.sv), NOT ggml's.
+//       K = 2048, 4096, 6144 or 8192 (the old activation loader needs rows of whole 32-byte beats)
+//       aux16[4:2] = weight format (nc_pkg::fmt_e: 0 Q4_K, 1 8 bit, 2 IQ3_XXS, 3 IQ3_S, 4 IQ4_XS); aux16[0] = 1 also means 8 bit
+//       Rows per channel: a multiple of 8 (8 bit, IQ4_XS: of 4), at most 4,096. Weights in the NC order (nc_dec.sv, nc_mvu_ch.sv), NOT ggml's.
 //       aux16[1] = 1: `cycles` counts only the matrix-vector unit (start to last result) instead of the whole descriptor
 //   anything else                         ERR_BAD_OP
 `default_nettype none
@@ -45,13 +46,23 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
   wire logic [3:0]  B    = d.batch_b[3:0];
   wire logic [15:0] K    = d.cols_k[15:0];
   wire logic [15:0] R    = d.rows_per_ch[15:0];
-  wire logic        m8   = d.aux16[0];
-  wire logic [31:0] need = m8 ? 32'(R) * 32'(K[15:8]) * 32'd4 : 32'(R) * 32'(K[15:8]) * 32'd2;       // words per channel
+  wire logic [2:0]  fmt  = d.aux16[0] ? 3'd1 : d.aux16[4:2];
+  wire logic        m8   = fmt_wide(fmt);
+  logic [31:0] rk, need;                                               // words per channel
+  always_ff @(posedge clk) begin
+    rk <= 32'(R) * 32'(K[15:8]);                                       // blocks of 256 weights
+    case (fmt)
+      F_NC8:    need <= rk << 2;
+      F_IQ3XXS: need <= (rk >> 3) * 32'd11;
+      F_IQ3S:   need <= (rk >> 4) * 32'd25;
+      default:  need <= rk << 1;                                       // Q4_K, IQ4_XS
+    endcase
+  end
   logic [31:0] need_q, err_c;
   always_comb begin
     err_c = '0;
     if (d.op != TF_OP_NOP) begin
-      if (d.op != TF_OP_GEMM_Q4K || d.act_fmt != TF_ACT_Q8_K) err_c[TF_ERR_BAD_OP] = 1'b1;
+      if (d.op != TF_OP_GEMM_Q4K || d.act_fmt != TF_ACT_Q8_K || fmt > 3'd4) err_c[TF_ERR_BAD_OP] = 1'b1;
       if (d.batch_b == 0 || d.batch_b > 16'd8 || d.cols_k == 0 || d.cols_k > 32'd8192 || d.cols_k[10:0] != 0) err_c[TF_ERR_BAD_SHAPE] = 1'b1;
       if (d.rows_per_ch == 0 || d.rows_per_ch > 32'd4096 || (m8 ? |R[1:0] : |R[2:0])) err_c[TF_ERR_BAD_SHAPE] = 1'b1;
       if (d.ch0_word_count != need_q || d.ch1_word_count != need_q) err_c[TF_ERR_WORD_COUNT] = 1'b1;
@@ -100,7 +111,7 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
 
   // ---- unit -----------------------------------------------------------------------------------------------------------------------------
   logic or_re, or_ch; logic [2:0] or_tok; logic [11:0] or_row8; logic [255:0] or_data; logic mv_busy;
-  nc_mvu u_mvu (.clk, .rst_n, .aw_v, .aw_tok, .aw_line, .aw_data, .start(mv_start), .mode8(m8), .n_blk(K[13:8]), .n_grp(m8 ? R >> 2 : R >> 3), .ring_base(base),
+  nc_mvu u_mvu (.clk, .rst_n, .aw_v, .aw_tok, .aw_line, .aw_data, .start(mv_start), .fmt, .n_blk(K[13:8]), .n_grp(m8 ? R >> 2 : R >> 3), .ring_base(base),
                 .busy(mv_busy), .done(mv_done), .avail, .win_req, .win_base, .win_valid, .win_data, .rel, .or_re, .or_ch, .or_tok, .or_row8, .or_data);
 
   // ---- results: 8 words per beat, through a small FIFO (read latency 3) --------------------------------------------------------------------

@@ -41,8 +41,8 @@ struct Tb {
     }
 };
 
-static int run(Tb& tb, int K, int R, int B, bool m8, bool extreme, double mhz) {
-    const int nb = K / 256; auto& t = tb.t;
+static int run(Tb& tb, int K, int R, int B, int f, bool extreme, double mhz) {
+    const int nb = K / 256; const bool m8 = f == kNC8; auto& t = tb.t;
     std::vector<Act> act(size_t(B) * nb); std::vector<uint8_t> wire;
     for (auto& a : act) {
         a.d = std::ldexp(1.f + rnd(1 << 23) / float(1 << 23), int(rnd(12)) - 10);
@@ -50,14 +50,18 @@ static int run(Tb& tb, int K, int R, int B, bool m8, bool extreme, double mhz) {
         const size_t at = wire.size(); wire.resize(at + 292); memcpy(&wire[at], &a.d, 4); memcpy(&wire[at + 4], a.q, 256);
         for (int k = 0; k < 16; k++) { int16_t s = 0; for (int j = 0; j < 16; j++) s = int16_t(s + a.q[16 * k + j]); memcpy(&wire[at + 260 + 2 * k], &s, 2); }
     }
-    std::vector<Q4K> w4[2]; std::vector<Q8> w8[2]; std::vector<uint8_t> mem[2];
+    std::vector<Q4K> w4[2]; std::vector<Q8> w8[2]; std::vector<uint8_t> mem[2], raw[2];
     for (int c = 0; c < 2; c++) {
         if (m8) { w8[c].resize(size_t(R) * nb); for (auto& w : w8[c]) { w.d = uint16_t(0x0400 + rnd(0x3000)) | (rnd(2) << 15); for (auto& x : w.ls) x = extreme ? 63 : rnd(64); for (auto& x : w.q) x = extreme ? (rnd(2) ? 127 : -128) : int8_t(rnd(256)); } mem[c] = pack8(w8[c], R, nb); }
-        else { w4[c].resize(size_t(R) * nb); for (auto& w : w4[c]) { w.d = 0x0400 + rnd(0x3000); w.dmin = 0x0400 + rnd(0x3000); for (auto& x : w.ls) x = extreme ? 63 : rnd(64); for (auto& x : w.lm) x = extreme ? 63 : rnd(64); for (auto& x : w.q) x = extreme ? 15 * rnd(2) : rnd(16); } mem[c] = pack4(w4[c], R, nb); }
+        else if (f != kQ4K) {
+            raw[c].resize(size_t(R) * nb * ggml_bytes(f)); for (auto& x : raw[c]) x = uint8_t(rng());
+            for (size_t i = 0; i < raw[c].size(); i += ggml_bytes(f)) { const uint16_t v = uint16_t(0x0400 + rnd(0x3000)) | uint16_t(rnd(2) << 15); memcpy(&raw[c][i], &v, 2); }
+            mem[c] = pack_ggml(f, raw[c].data(), R, nb);
+        } else { w4[c].resize(size_t(R) * nb); for (auto& w : w4[c]) { w.d = 0x0400 + rnd(0x3000); w.dmin = 0x0400 + rnd(0x3000); for (auto& x : w.ls) x = extreme ? 63 : rnd(64); for (auto& x : w.lm) x = extreme ? 63 : rnd(64); for (auto& x : w.q) x = extreme ? 15 * rnd(2) : rnd(16); } mem[c] = pack4(w4[c], R, nb); }
         tb.d[c].base = mem[c].data(); tb.d[c].at = uint32_t(1000 + 77 * c + rnd(1 << 20)); tb.d[c].words = uint32_t(mem[c].size() / 72);
     }
     uint32_t ds[16] = {}; static uint32_t seq = 100; seq++;
-    ds[0] = seq; ds[1] = 0x11 | 2 << 8; ds[2] = uint32_t(B) | uint32_t(m8 | 2) << 16; ds[3] = uint32_t(R); ds[4] = uint32_t(K); ds[5] = tb.d[0].at; ds[6] = tb.d[1].at; ds[7] = tb.d[0].words; ds[8] = tb.d[1].words;
+    ds[0] = seq; ds[1] = 0x11 | 2 << 8; ds[2] = uint32_t(B) | uint32_t(f << 2 | 2) << 16; ds[3] = uint32_t(R); ds[4] = uint32_t(K); ds[5] = tb.d[0].at; ds[6] = tb.d[1].at; ds[7] = tb.d[0].words; ds[8] = tb.d[1].words;
     memcpy(t.desc.data(), ds, 64); t.desc_valid = 1; size_t sent = 0; std::vector<float> out; bool fin = false; bool acc = false; int n = 0;
     while (!fin && n++ < 3000000) {
         const bool take = t.act_wr_valid && t.act_wr_ready, dt = t.desc_valid && t.desc_ready, ov = t.out_rd_valid && t.out_rd_ready;
@@ -73,21 +77,23 @@ static int run(Tb& tb, int K, int R, int B, bool m8, bool extreme, double mhz) {
     if (!fin || t.err_flags || t.done_seq != seq || out.size() != size_t(B) * 2 * R) { printf("  no result: done %d err %08x words %zu\n", fin, t.err_flags, out.size()); return 1; }
     size_t i = 0;
     for (int b = 0; b < B; b++) for (int c = 0; c < 2; c++) for (int r = 0; r < R; r++, i++) {
-        const float e = m8 ? row8(&w8[c][size_t(r) * nb], nb, &act[size_t(b) * nb]) : row4(&w4[c][size_t(r) * nb], nb, &act[size_t(b) * nb]);
+        const float e = f > kNC8 ? row_ggml(f, &raw[c][size_t(r) * nb * ggml_bytes(f)], nb, &act[size_t(b) * nb]) : m8 ? row8(&w8[c][size_t(r) * nb], nb, &act[size_t(b) * nb]) : row4(&w4[c][size_t(r) * nb], nb, &act[size_t(b) * nb]);
         if (memcmp(&e, &out[i], 4)) { if (bad++ < 3) printf("  token %d channel %d row %d: %g, expected %g\n", b, c, r, out[i], e); }
         worst = std::max(worst, double(std::fabs(e)));
     }
     const double bytes = double(mem[0].size() + mem[1].size()), sec = double(t.cycles) / (mhz * 1e6);
-    printf("%s K %4d, 2 x %4d rows, %d token%s%s: %s, %7lld cycles, %5.1f GB/s, %4.0f GMAC/s\n", m8 ? "8 bit" : "Q4_K ", K, R, B, B > 1 ? "s" : " ", extreme ? ", largest values" : "",
+    static const char* name[] = {"Q4_K   ", "8 bit  ", "IQ3_XXS", "IQ3_S  ", "IQ4_XS "};
+    printf("%s K %4d, 2 x %4d rows, %d token%s%s: %s, %7lld cycles, %5.1f GB/s, %4.0f GMAC/s\n", name[f], K, R, B, B > 1 ? "s" : " ", extreme ? ", largest values" : "",
            bad ? "WRONG" : "bit-exact", (long long)t.cycles, bytes / sec / 1e9, 2.0 * R * K * B / sec / 1e9);
     return bad != 0;
 }
 int main(int argc, char** argv) {
     const double mhz = argc > 1 ? atof(argv[1]) : 175; printf("core clock %.0f MHz\n", mhz); Tb tb(mhz); int bad = 0;
     for (int e = 0; e < 2; e++) {
-        bad |= run(tb, 2048, 64, 8, false, e, mhz); bad |= run(tb, 4096, 24, 5, false, e, mhz); bad |= run(tb, 8192, 8, 1, false, e, mhz);
-        bad |= run(tb, 8192, 36, 8, true, e, mhz); bad |= run(tb, 2048, 4, 3, true, e, mhz);
+        bad |= run(tb, 2048, 64, 8, kQ4K, e, mhz); bad |= run(tb, 4096, 24, 5, kQ4K, e, mhz); bad |= run(tb, 8192, 8, 1, kQ4K, e, mhz);
+        bad |= run(tb, 8192, 36, 8, kNC8, e, mhz); bad |= run(tb, 2048, 4, 3, kNC8, e, mhz);
+        for (int f : {kIQ3XXS, kIQ3S, kIQ4XS}) { bad |= run(tb, 2048, 24, 8, f, e, mhz); bad |= run(tb, 6144, 8, 3, f, e, mhz); }
     }
-    if (argc < 3) { bad |= run(tb, 2048, 3072, 8, false, false, mhz); bad |= run(tb, 8192, 512, 8, true, false, mhz); }
+    for (int f = 0; f < 5; f++) if (argc < 3) bad |= f == kNC8 ? run(tb, 8192, 512, 8, f, false, mhz) : run(tb, 2048, 3072, 8, f, false, mhz);
     puts(bad ? "[FAIL] nc_probe" : "[PASS] nc_probe"); return bad;
 }

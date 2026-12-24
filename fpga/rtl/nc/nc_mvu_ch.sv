@@ -10,12 +10,17 @@
 //
 // Value of a row for token t:  sum over blocks of  da * d * I1 - da * dmin * I2,   I1 = sum ls * sum q a,  I2 = sum lm * sum a
 // I1, I2 exact; the rest FP32 in this order: x = I1 * (d * da); y = x - I2 * (dmin * da); acc = acc + y.
+//
+// The compact formats arrive here widened by nc_dec.sv. IQ4_XS looks like NC8. The 3-bit formats (in_m3) look like Q4_K, but a nibble n means
+// 2n + 1, and d comes with half 0 for row r, with half 1 for row r + 1:  I1 = sum ls * (4 sum n a + 2 sum a + C),  scale d / 2,  I2 = 0.
+// C belongs to the outermost level of IQ3_XXS (in_xxs), which is +-15.5 and not +-15: C = sum of +-a over the weights with n = 7 or -8. The code
+// book never has two of them in columns 2k, 2k + 1, so 16 values per 32 columns are enough. That makes the format exact.
 `default_nettype none
 module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
   input  wire logic               clk,
   input  wire logic               rst_n,
   input  wire logic               in_v,
-  input  wire logic               in_mode8,
+  input  wire logic               in_mode8, in_m3, in_xxs,
   input  wire logic               in_h,          // half
   input  wire logic               in_first,      // first / last 256-column block of the row
   input  wire logic               in_last,
@@ -31,9 +36,25 @@ module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
 );
   // ---- integer part ------------------------------------------------------------------------------------------------------
   // latency from in_*: tile 4, sum of 4 tiles 5, bias 6, times ls 8, sum of 4 sub-blocks 9, both halves 10
-  logic v5, v9, v10, h9, m5, m9;
+  logic v5, v9, v10, h9, m5, t5, t9;
   nc_dly #(.W(1), .N(5)) u_v5 (.clk, .d(in_v & rst_n), .q(v5));
-  nc_dly #(.W(1), .N(5)) u_m5 (.clk, .d(in_mode8), .q(m5));
+  nc_dly #(.W(2), .N(5)) u_m5 (.clk, .d({in_mode8, in_m3}), .q({m5, t5}));
+  nc_dly #(.W(1), .N(4)) u_t9 (.clk, .d(t5), .q(t9));
+  // outermost level: where it is, its sign, and how many are negative (the same for all tokens)
+  logic f [2][128]; logic neg [2][64]; logic [4:0] nneg [2][4], nneg2 [2][4], nneg3 [2][4];
+  for (genvar r = 0; r < 2; r++) begin : g_o
+    wire logic [511:0] w = r ? in_w1[511:0] : in_w0[511:0];
+    for (genvar j = 0; j < 128; j++) begin : g_j
+      always_ff @(posedge clk) f[r][j] <= in_xxs && (w[4*j +: 3] == {3{~w[4*j+3]}});
+    end
+    for (genvar k = 0; k < 64; k++) begin : g_k                         // sign of the one that counts, 0 if there is none
+      always_ff @(posedge clk) neg[r][k] <= in_xxs && ((w[8*k +: 3] == {3{~w[8*k+3]}}) ? w[8*k+3] : ((w[8*k+4 +: 3] == {3{~w[8*k+7]}}) & w[8*k+7]));
+    end
+    for (genvar s = 0; s < 4; s++) begin : g_c
+      logic [4:0] n; always_comb begin n = '0; for (int k = 0; k < 16; k++) n = n + 5'(neg[r][16*s + k]); end
+      always_ff @(posedge clk) begin nneg[r][s] <= n; nneg2[r][s] <= nneg[r][s]; nneg3[r][s] <= nneg2[r][s]; end
+    end
+  end
   nc_dly #(.W(2), .N(9)) u_v9 (.clk, .d({in_v & rst_n, in_h}), .q({v9, h9}));
   logic [47:0] hdr0, hdr1;                                  // scales, aligned with the products
   nc_dly #(.W(96), .N(6)) u_hdr (.clk, .d({in_w1[559:512], in_w0[559:512]}), .q({hdr1, hdr0}));
@@ -55,6 +76,22 @@ module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
       logic signed [15:0] s0, s1;
       logic signed [12:0] bs5, bs6;
       nc_dly #(.W(13), .N(5)) u_bs (.clk, .d(in_bs[t][13*s +: 13]), .q(bs5));
+      // C: 16 selected activations per row, one's complement if negative; + number of negatives. Ready at 5.
+      logic signed [12:0] cor [2];
+      logic [255:0] a1;
+      always_ff @(posedge clk) a1 <= in_a[t][256*s +: 256];
+      for (genvar r = 0; r < 2; r++) begin : g_cor
+        logic signed [7:0] x [16]; logic signed [9:0] y [5]; logic signed [7:0] y5; logic signed [12:0] z;
+        for (genvar k = 0; k < 16; k++) begin : g_x
+          always_ff @(posedge clk) x[k] <= $signed((a1[16*k +: 8] & {8{f[r][32*s + 2*k]}} | a1[16*k + 8 +: 8] & {8{f[r][32*s + 2*k + 1]}}) ^ {8{neg[r][16*s + k]}});     // 2
+        end
+        always_ff @(posedge clk) begin
+          for (int k = 0; k < 5; k++) y[k] <= 10'(x[3*k]) + 10'(x[3*k+1]) + 10'(x[3*k+2]);                                                                           // 3
+          y5 <= x[15];
+          z <= 13'(y[0]) + 13'(y[1]) + 13'(y[2]) + 13'(y[3]) + 13'(y[4]) + 13'(y5);                                                                                 // 4
+          cor[r] <= z + 13'($signed({1'b0, nneg3[r][s]}));                                                                                                          // 5
+        end
+      end
       logic signed [20:0] ia, ib, ra, rb;
       logic [5:0] lsa, lsb, lma, lmb;
       logic signed [12:0] bq;
@@ -62,8 +99,8 @@ module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
         s0  <= 16'(t0[0]) + 16'(t0[1]) + 16'(t0[2]) + 16'(t0[3]);            // 5
         s1  <= 16'(t1[0]) + 16'(t1[1]) + 16'(t1[2]) + 16'(t1[3]);
         bs6 <= bs5;                                                          // 6
-        ia  <= 21'(s0) + (21'(bs5) <<< 3) + (m5 ? 21'(s1) <<< 4 : 21'sd0);
-        ib  <= 21'(s1) + (21'(bs5) <<< 3);
+        ia  <= (t5 ? 21'(s0) <<< 2 : 21'(s0)) + (t5 ? 21'(bs5) <<< 1 : 21'(bs5) <<< 3) + (m5 ? 21'(s1) <<< 4 : t5 ? 21'(cor[0]) : 21'sd0);
+        ib  <= (t5 ? 21'(s1) <<< 2 : 21'(s1)) + (t5 ? 21'(bs5) <<< 1 : 21'(bs5) <<< 3) + (t5 ? 21'(cor[1]) : 21'sd0);
         ra  <= ia; rb <= ib; bq <= bs6;                                      // 7
         lsa <= hdr0[12*s +: 6]; lma <= hdr0[12*s+6 +: 6];
         lsb <= hdr1[12*s +: 6]; lmb <= hdr1[12*s+6 +: 6];
@@ -90,11 +127,11 @@ module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
 
   // ---- block scales: d with half 0, dmin with half 1, both at 10 -----------------------------------------------------------
   logic [15:0] d0, d1, dq0, dq1, dm0, dm1;
-  logic [15:0] x0, x1;
+  logic [15:0] x0, x1; logic t10;
   nc_dly #(.W(32), .N(9)) u_x (.clk, .d({in_w1[575:560], in_w0[575:560]}), .q({x1, x0}));
   always_ff @(posedge clk) begin
     if (v9 && !h9) begin d0 <= x0; d1 <= x1; end
-    if (v9 && h9) begin dq0 <= d0; dq1 <= d1; dm0 <= x0; dm1 <= x1; end
+    if (v9 && h9) begin dq0 <= d0; dq1 <= t9 ? x1 : d1; dm0 <= t9 ? 16'd0 : x0; dm1 <= t9 ? 16'd0 : x1; t10 <= t9; end
   end
 
   // ---- FP part: row 0 in the first cycle after a block, row 1 in the next ---------------------------------------------------
@@ -112,7 +149,8 @@ module nc_mvu_ch import nc_pkg::*; #(parameter int RW = 16) (
   wire logic [2:0]    fs = v10 ? (c10_m8 ? {1'b0, c10_pair} : {c10_pair, 1'b0}) : {p11, 1'b1};    // row within the group
   wire logic [RW-1:0] fr = v10 ? c10_row : r11 + RW'(1);
   logic [31:0] fd, fdm;
-  assign fd  = half2fp(v10 ? dq0 : dq1);
+  wire logic [31:0] fd1 = half2fp(v10 ? dq0 : dq1);
+  assign fd  = {fd1[31], (t10 && fd1[30:23] != 0) ? fd1[30:23] - 8'd1 : fd1[30:23], fd1[22:0]};           // 3 bit: d / 2
   assign fdm = half2fp(v10 ? dm0 : dm1);
 
   localparam int L_T = 1 + FP_MUL + FP_MUL + FP_MAD;       // operand register, scale product, x, y
