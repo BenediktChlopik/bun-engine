@@ -158,6 +158,20 @@ The other GPUs hold whole layers with their experts, the main GPU caches the exp
 the default with `--rpc` (when the experts fit pinned in RAM and do not all fit the GPUs). All cached layers are on one GPU, which the
 newer engine needs for its lookup inside the graph. `--cache-cpu-share F` lets the CPU compute part of the misses (cache or main).
 
+## Two servers (`scripts/bantam.sh dual`)
+Within one token the boards can only save expert time: GPU and boards take turns, and the GPU's part is bound by kernel launches.
+`scripts/estimate_tps.py` prints that ceiling. `dual` (`scripts/dual.py`) avoids the turns by running two models side by side:
+
+- **GPUs:** `cluster` with `CARDS=0`, port 8080. All other options go to it (`--ctx`, `--mtp`, `--dflash`, ...).
+- **Boards:** `scripts/start_server.sh` with `BACKEND=fpga` and AitherZeal, port 8081 (`--board-port`). Its variables (`CTX`, `FPGA_IMAGES`,
+  `MODEL`, ...) work as usual.
+- **CPU:** the board server computes about half of the trunk on the CPU. Each physical core belongs to one server only (`--board-cores`,
+  default half; cores on the boards' socket first). RAM bandwidth is still shared.
+- **Stopping:** Ctrl-C stops both; if one server ends, the other is stopped too.
+- **Measuring:** `bench URL --with URL2` measures each server alone and then both at once.
+
+Tested with stand-in servers only (`tests/bantam/dual_check.py`).
+
 ## Tuning (`scripts/bantam.sh tune`)
 Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
 faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. With one

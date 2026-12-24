@@ -37,7 +37,35 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 - **†** The boards need our patch in the newer engine; that path has never run. One to three boards are estimated the same there.
 - **Reading a long prompt takes a while:** 213K tokens took about 14 minutes on a 6 GB card (Bantam). Later turns reuse it.
 - **KV cache:** `q4_0` above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
-- **One GPU + one FPGA** brings little. A GPU plus 3 boards needs 4 PCIe slots.
+- **PCIe slots:** a GPU plus 3 boards needs 4, two GPUs plus 4 boards need 6.
+
+## What the FPGAs are good for
+
+**They do not make a single chat much faster.** The boards compute only the experts, about 5-9 ms of a 30-37 ms token, and take turns with
+the GPU in every layer. Even with experts in no time, an RTX 2060 would stop at 36-42 tok/s. With two GPUs, more than one board adds nothing.
+
+**Better: let them work on their own.** `dual` starts two independent servers, one on the GPUs and one on the boards. Use the GPUs for your
+chat and the boards for a second request, such as a background agent.
+
+| Estimate, 16K, no `--mtp` | GPU server (UD-IQ3_XXS) | Board server (AitherZeal) | Both together, at most |
+|---|---:|---:|---:|
+| RTX 2060 + GTX 1660, 1 board | 37-43 | 20-21 (measured without a GPU) | 57-64 |
+| 2 boards | 37-43 | 26-30 | 63-73 |
+| 3 boards | 37-43 | 33-38 | 70-81 |
+
+- The sum counts two requests at the same time, not one chat. There is no estimate for 4 boards.
+- Both servers share the CPU and RAM. How much that costs is unknown, so the sums are upper limits; `bench --with` measures it.
+- AitherZeal gives weaker answers than UD-IQ3_XXS ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
+- About 43 GiB of RAM keeps everything in memory.
+
+**Much faster without the FPGAs** (reports by others, not checked by us):
+
+- **[Strata](https://github.com/niko1221/strata/issues/9394)**, another engine: one report has 54 tok/s on an RTX 3060 Laptop (6 GB), 75-89 with
+  DFlash2 and system tuning, against 32 with a llama.cpp that had no expert cache. Our FPGA plugin does not work with it.
+- **A used RTX 3090:** [155-314 tok/s](https://github.com/feveromo/qwen4-3090) depending on engine and text; asking price around 925 EUR in
+  December 2026.
+
+Full research (German): [report and notes](<research_notes/Mehr Nutzen für die FPGAs/bericht.md>).
 
 <details>
 <summary>Measured by others, and how we estimate</summary>
@@ -93,9 +121,13 @@ CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144   # ne
 CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU + 3 FPGAs
 CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
 CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
+CARDS=4 scripts/bantam.sh dual --ctx 65536 --mtp                             # GPUs on port 8080, 4 FPGAs as a second server on 8081
+scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # both alone, then at the same time
 scripts/bantam.sh bench                                        # tok/s of the running server; please send us yours
 scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
 ```
+
+`dual` needs AitherZeal and its own FPGA images first: [INSTALLATION.md](INSTALLATION.md#two-servers-gpus-and-boards-side-by-side-dual).
 
 The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`. FPGA setup, AitherZeal, Docker and systemd:
 [INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it.
@@ -132,6 +164,7 @@ original engine:
 | Board computes the cache misses, Bantam's engine | 10, then a near tie |
 | Fixed layers + cache on the main GPU, with and without `--mtp` | 16 of 16 |
 | `tune` against a stand-in server | picks the fastest settings |
+| `dual` and `bench --with` against stand-in servers | start, CPU split, stop and measurement work |
 
 Not tested: CUDA, real boards, accepted `--mtp` guesses, a real network.
 

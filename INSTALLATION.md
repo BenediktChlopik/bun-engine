@@ -204,6 +204,17 @@ CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
 
+### Two servers: GPUs and boards side by side (dual)
+For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`tritfabric_server`), section 4 (AitherZeal),
+section 6 (boards bound; images packed with `--cards N`, which needs the hotness file) and `scripts/bantam.sh build-fast`. The expert-only
+images of `bantam.sh pack` do not work here.
+```bash
+CARDS=4 scripts/bantam.sh dual --dry-run      # check: two "command" lines, no CPU number in both "taskset" lists
+CARDS=4 scripts/bantam.sh dual --ctx 65536    # check: "ready" for the GPUs and for the boards; Ctrl-C stops both
+scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # in a second terminal
+```
+If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half).
+
 #### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
 Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
 same engine. The laptop does not need the model file.

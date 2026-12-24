@@ -69,6 +69,9 @@ for g, bw in GPUS.items():
         show("%d boards, AitherZeal (ternary)" % n, gpu_time(bw), ternary(n))
         show("%d boards, UD-IQ3_XXS, first version" % n, gpu_time(bw), q4k_whole_experts(n))
         show("%d boards, UD-IQ3_XXS, row split + CPU slice" % n, gpu_time(bw), q4k_rows(n))
+print("ceiling for boards that work within the token (experts computed in no time, handoffs remain)")
+for g, bw in GPUS.items():
+    print("  %-46s = %2.0f - %2.0f tok/s" % (g, 1 / (gpu_time(bw) + HANDOFF[1]), 1 / (gpu_time(bw) + HANDOFF[0])))
 # scripts/cluster.py: whole layers per GPU. Experts in VRAM cost the ~2 ms (all 40 layers, 1660 SUPER) of the profile above, more on
 # the slower GTX 1660; only the board's layers need handoffs. Network: two crossings per token, 0.3 .. 1.5 ms each (assumed).
 print("cluster: RTX 2060 (main) + GTX 1660 + 1 board, UD-IQ3_XXS, 16K context")
@@ -138,3 +141,10 @@ one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
 for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
     print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
+# bantam.sh dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards alone: one measured by the TritFabric
+# authors, 2 and 3 from docs/multicard.md (a model for a Dell R630). Plain sums: both servers share CPU and RAM bandwidth, and nobody
+# has measured how much that costs, so these are upper bounds.
+print("two servers (dual), RTX 2060 + GTX 1660 without --mtp at 16K, upper bound, one request on each")
+for n, (lo, hi) in {1: (20.4, 20.9), 2: (26, 30), 3: (33, 38)}.items():
+    print("  %d board(s): GPUs %2.0f - %2.0f + boards %2.0f - %2.0f = up to %2.0f - %2.0f tok/s in total"
+          % (n, 1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04)), lo, hi, 1 / (f[0] + up(0.08)) + lo, 1 / (f[1] + up(0.04)) + hi))

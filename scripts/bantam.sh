@@ -24,6 +24,9 @@
 #   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
+#   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
+#                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
+#   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
 #   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
@@ -290,6 +293,7 @@ case "$cmd" in
   cluster) cluster "$@" ;;
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
+  dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
     if [[ "${1:-}" == dflash2 ]]; then  # small draft model for --dflash
