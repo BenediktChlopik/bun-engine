@@ -277,13 +277,14 @@ def main():
     if a.cards and not fpga and not plan.cache:
         say("note    : everything fits on the GPUs, the boards stay idle (a longer --ctx would change that)")
     if a.mtp:
-        say("draft   : MTP head, experts on %s" % ("the boards" if a.cards and not plan.cache else main_gpu[0]))
+        say("draft   : repeated text (ngram-mod), then the MTP head, its experts on %s" % ("the boards" if a.cards and not plan.cache else main_gpu[0]))
     if main_gpu[0].startswith("RPC") and (fpga or cpu) and not plan.cache:
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "-np", "1", "--jinja", "--host", a.host, "--port", a.port]
     if a.mtp:
-        cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
+        # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
+        cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
     if plan.cache:
         cmd += ["--moe-cache-mib", str(plan.cache)] + (["-lm", "none"] if pinned else [])
     cmd += extra

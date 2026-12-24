@@ -16,8 +16,11 @@
 #                                      experts on the boards too; MTP_N = drafted tokens per step (default 1)
 #   scripts/bantam.sh cluster [--rpc HOST:PORT] [--ctx N] [--mtp] [--dry-run]   several GPUs + the boards for one model, e.g.
 #                                      RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS)
+#   scripts/bantam.sh build-fast       a newer llama.cpp next to Bantam's (pinned below); "cluster" uses it when no board is in use:
+#                                      its expert cache works inside the GPU graph, without a stop at the CPU in every layer
 #   scripts/bantam.sh build --rpc      the same build plus network support, needed on both machines for --rpc
 #   scripts/bantam.sh worker ADDRESS [PORT]   on the second machine: lend its GPU (no login, no encryption: trusted LAN only)
+#   scripts/bantam.sh bench [URL]      measure tok/s of the running server
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
@@ -192,11 +195,31 @@ run() {
 
 build_rpc() { cmake -B "$LLAMA/build" -S "$LLAMA" -DGGML_RPC=ON >/dev/null && cmake --build "$LLAMA/build" -j "$(nproc)" --target llama-server llama-cli llama-fit-params ggml-rpc-server; }
 
+# A second, unpatched llama.cpp for "cluster" without boards. The commit is pinned: change it only together with
+# tests/bantam/cluster_check.py --cache --mtp
+FAST_COMMIT=38eff1303a14f3a2e8fd0f8a3258622b5d633299
+FAST="$STATE/llama.cpp-fast"
+build_fast() {
+  mkdir -p "$STATE"
+  [[ -d "$FAST" ]] || git clone -q --filter=blob:none https://github.com/ggml-org/llama.cpp "$FAST"
+  git -C "$FAST" cat-file -e "$FAST_COMMIT^{commit}" 2>/dev/null || git -C "$FAST" fetch -q origin
+  git -C "$FAST" checkout -q --detach "$FAST_COMMIT"
+  cmake -B "$FAST/build" -S "$FAST" -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_RPC=ON -DLLAMA_BUILD_TESTS=OFF \
+    -DGGML_CUDA_FORCE_MMQ=ON -DCMAKE_CUDA_ARCHITECTURES="61-virtual;80-virtual" "$@"  # Bantam's settings for Turing
+  cmake --build "$FAST/build" -j "$(nproc)" --target llama-server llama-fit-params ggml-rpc-server
+  "$FAST/build/bin/llama-server" --list-devices
+}
+
 # Several GPUs + the boards: scripts/cluster.py plans the layers and starts llama-server
 cluster() {
   local quant="${QUANT_NAME:-UD-IQ3_XXS}"
   local file="${CLUSTER_MODEL:-$(ud_file "$quant")}"
   [[ -f "$file" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
+  # the plugin is built for Bantam's llama.cpp, so boards need that one; ENGINE=bantam forces it
+  if ((CARDS == 0)) && [[ -z "${Q4_BIN:-}" && "${ENGINE:-fast}" == fast ]]; then
+    if [[ -x "$FAST/build/bin/llama-server" ]]; then BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
+    else echo "engine  : Bantam's llama.cpp; scripts/bantam.sh build-fast adds a newer one that should be faster here"; fi
+  fi
   [[ -x "$BIN/llama-server" && -x "$BIN/llama-fit-params" ]] || die "Bantam is not built (scripts/bantam.sh build)"
   ((CARDS == 0)) || check >/dev/null || exit 1
   exec python3 "$ROOT/scripts/cluster.py" --bin "$BIN" --model "$file" --plugin "$PLUGIN" --cards "$CARDS" --cpu-share "${CPU_SHARE:-0.5}" \
@@ -206,6 +229,8 @@ cluster() {
 worker() {
   [[ -n "${1:-}" ]] || die "usage: scripts/bantam.sh worker ADDRESS [PORT]   (this machine's LAN address)"
   [[ "$1" != 0.0.0.0 && "$1" != :: ]] || die "give the address of the trusted LAN interface: llama.cpp's RPC has no login and no encryption"
+  # both machines must run the same build
+  [[ "${ENGINE:-bantam}" != fast ]] || BIN="$FAST/build/bin"
   [[ -x "$BIN/ggml-rpc-server" ]] || die "no RPC support yet: scripts/bantam.sh build --rpc"
   echo "worker  : lending this GPU on $1:${2:-50052} to anyone who can reach that address; stop with Ctrl-C"
   exec "$BIN/ggml-rpc-server" -H "$1" -p "${2:-50052}" -c
@@ -232,8 +257,10 @@ case "$cmd" in
       --hc-up-fpga-frac 0 --q4k-fpga-frac 0 --q6k-fpga-frac 0 --lm-fpga-frac 0 --bf16-fpga-frac 0 --f32-fpga-frac 0 "$@" ;;
   check) check ;;
   run) run "$@" ;;
+  build-fast) build_fast "$@" ;;
   cluster) cluster "$@" ;;
   worker) worker "$@" ;;
+  bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
   layers)
     ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"

@@ -127,6 +127,13 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
   share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
   `--experts place` gives every layer a fixed home instead.
+- **Newer engine (`scripts/bantam.sh build-fast`):** an unpatched llama.cpp at the commit pinned in `bantam.sh`, used by `cluster` when
+  `CARDS=0`. With pinned experts and CUDA it looks up the cache within the GPU graph for up to 8 tokens
+  ([its docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
+  comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it: compare both beyond ~64K. With `--rpc`,
+  run `build-fast` on both machines and start `ENGINE=fast scripts/bantam.sh worker ...`; the lookup within the graph then does not apply
+  to the remote GPU. The in-graph path needs CUDA and is untested here.
+- **`scripts/bantam.sh bench`** measures the running server (prose, code, editing).
 - **Memory:** `llama-fit-params` estimates every candidate plan; `cluster.py` keeps Bantam's reserve for CUDA free on each card.
 - **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
   `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
