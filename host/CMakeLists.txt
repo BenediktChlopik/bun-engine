@@ -114,6 +114,12 @@ add_executable(test_multicard
 target_link_libraries(test_multicard PRIVATE tritfabric_fpga1768)
 add_test(NAME multicard COMMAND test_multicard)
 
+add_executable(test_ctx256k
+    tests/test_ctx256k.cpp
+)
+target_link_libraries(test_ctx256k PRIVATE tritfabric_core)
+add_test(NAME ctx256k COMMAND test_ctx256k)
+
 add_executable(test_gpu_pool
     tests/test_gpu_pool.cpp
 )

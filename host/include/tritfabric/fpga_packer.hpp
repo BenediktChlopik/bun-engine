@@ -139,6 +139,10 @@ int64_t device_row_granule(PackFmt fmt);
 // Device fraction of the trunk / lm_head classes that balances host and `n_cards` cards in the bandwidth model
 // (n_cards 1 = the frozen 50/50 map). A starting point; calibrate with the telemetry (docs/multicard.md).
 SplitConfig default_split_for_cards(int n_cards);
+// Pool with a GPU: experts stay on the boards (the GPU holds none), everything else that may leave the host goes to the
+// devices - the host keeps only a sliver (3 % of the big streaming classes, 5 % when the GPU is slow), the GPU's row
+// share inside the devices follows --gpu-weight. Small latency-bound classes (router, hc_up) keep the frozen 0.5.
+SplitConfig default_split_for_gpu_pool(int n_cards, double gpu_weight);
 // Device rows of an M-row matrix at FPGA fraction f in [0, 1]: exactly M / 2 at f = 0.5 (frozen map),
 // otherwise round(M * f) to a multiple of 2 (Q6_K: 6, i.e. whole 3-row bundles on both channels),
 // clamped to [0, M - M % g].

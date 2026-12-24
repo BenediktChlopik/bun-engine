@@ -282,7 +282,7 @@ int main(int argc, char** argv) {
             }
             const bool gpu = o.gpu_weight > 0.0;
             if (po.split.is_default())  // same default as --fpga-cards [--gpu] without split options
-                po.split = default_split_for_cards(std::min(8, static_cast<int>(std::lround(o.cards + (gpu ? o.gpu_weight : 0.0)))));
+                po.split = gpu ? default_split_for_gpu_pool(o.cards, o.gpu_weight) : default_split_for_cards(o.cards);
             po.shard_count = o.cards + (gpu ? 1 : 0);
             if (gpu) {
                 po.shard_weights.assign(static_cast<size_t>(o.cards), 1.0);

@@ -475,6 +475,14 @@ ShardRange shard_rows_weighted(int64_t D, int64_t g, int index, const std::vecto
     return r;
 }
 
+SplitConfig default_split_for_gpu_pool(int n_cards, double gpu_weight) {
+    if (n_cards < 1 || !(gpu_weight > 0.0)) throw std::invalid_argument("fpga_packer: default_split_for_gpu_pool: bad arguments");
+    SplitConfig s;
+    const double host = n_cards + gpu_weight >= 6.0 ? 0.03 : 0.05;
+    for (SplitClass c : {SplitClass::Hc, SplitClass::Q4K, SplitClass::Q6K, SplitClass::LmHead, SplitClass::Bf16}) s[c] = 1.0 - host;
+    return s;
+}
+
 SplitConfig default_split_for_cards(int n_cards) {
     if (n_cards < 1) throw std::invalid_argument("fpga_packer: default_split_for_cards: n_cards < 1");
     SplitConfig s;  // 0.5 everywhere = frozen map
@@ -680,6 +688,9 @@ uint64_t fnv1a64(const void* data, size_t n, uint64_t h) {
 
 namespace {
 
+// Types only the GPU can multiply (no host kernel, no FPGA format): the pool's GPU shard owns all rows of such a matrix.
+bool gpu_only_type(GgmlType t) { return t == GgmlType::IQ3_XXS; }
+
 PackFmt fmt_of(GgmlType t, PackFmt bf16_fmt, const std::string& name) {
     switch (t) {
         case GgmlType::Q4_K: return PackFmt::Q4_K;
@@ -735,6 +746,11 @@ void place_experts(DdrMap& m, const HotnessData& hot, uint32_t expert_base, uint
 ShardSplit shard_row_split(const std::string& nm, GgmlType type, int64_t M, bool lm_head, const PlanOptions& opt) {
     if (opt.shard_count < 1 || opt.shard_index < 0 || opt.shard_index >= opt.shard_count)
         throw std::invalid_argument("fpga_packer: shard_row_split: bad shard");
+    if (gpu_only_type(type)) {
+        const bool is_gpu = opt.expert_shards > 0 && opt.shard_index >= opt.expert_shards;
+        if (opt.expert_shards <= 0) fail("no GPU in the pool, but " + nm + " is " + ggml_type_name(type) + " (GPU-only)");
+        return is_gpu ? ShardSplit{0, 0, M} : ShardSplit{M, M, M};  // the GPU computes every row, the host and the boards none
+    }
     const PackFmt f = fmt_of(type, opt.bf16_fmt, nm);
     double frac = opt.split[split_class_of(nm, type, lm_head)];
     if (opt.split.out_frac >= 0.0 && (type == GgmlType::Q4_K || type == GgmlType::Q6_K) &&
@@ -799,6 +815,10 @@ DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOpt
         if (!t) return;
         const std::string nm(t->name);
         const int64_t M = t->n_dims >= 2 ? t->ne[1] : 1;
+        if (gpu_only_type(t->type)) {  // never on a board: the GPU shard owns it (shard_row_split)
+            ents.push_back(Entry{kind, t, layer, true, {}, {}, {}});
+            return;
+        }
         const PackFmt f = fmt_of(t->type, opt.bf16_fmt, nm);
         double frac = opt.split[split_class_of(nm, t->type, kind == RegionKind::LmHead)];
         if (opt.split.out_frac >= 0.0 && (t->type == GgmlType::Q4_K || t->type == GgmlType::Q6_K) &&

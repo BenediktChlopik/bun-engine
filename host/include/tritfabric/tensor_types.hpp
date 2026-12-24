@@ -30,6 +30,7 @@ enum class GgmlType : uint32_t {
     Q5_K   = 13,
     Q6_K   = 14,
     Q8_K   = 15,
+    IQ3_XXS = 18,  // llama.cpp 3.06 bpw i-quant (GPU-only here: no host kernels, docs/gpu-pool.md)
     I8     = 24,
     I16    = 25,
     I32    = 26,
@@ -75,6 +76,12 @@ static_assert(sizeof(BlockQ6_K) == 210);
 static_assert(offsetof(BlockQ6_K, qh) == 128 && offsetof(BlockQ6_K, scales) == 192 &&
               offsetof(BlockQ6_K, d) == 208);
 
+struct BlockIQ3_XXS {
+    ggml_half d;
+    uint8_t   qs[3 * QK_K / 8];  // 64 B grid indices + 32 B (4 x uint32: 4 x 7 sign bits + 4-bit scale)
+};
+static_assert(sizeof(BlockIQ3_XXS) == 98);
+
 struct BlockQ5_0 {
     ggml_half d;
     uint8_t   qh[4];
@@ -103,6 +110,7 @@ constexpr int64_t ggml_type_block_size(GgmlType t) {
         case GgmlType::Q2_K: case GgmlType::Q3_K: case GgmlType::Q4_K:
         case GgmlType::Q5_K: case GgmlType::Q6_K: case GgmlType::Q8_K:
         case GgmlType::TQ1_0: case GgmlType::TQ2_0:
+        case GgmlType::IQ3_XXS:
             return QK_K;
         case GgmlType::PTQ1_0:
             return QK_PTQ1_0;
@@ -135,6 +143,7 @@ constexpr int64_t ggml_type_byte_size(GgmlType t) {
         case GgmlType::Q8_K:   return 292;
         case GgmlType::TQ1_0:  return 54;
         case GgmlType::TQ2_0:  return 66;
+        case GgmlType::IQ3_XXS: return sizeof(BlockIQ3_XXS);
         case GgmlType::PTQ1_0: return sizeof(BlockPTQ1_0);
     }
     return 0;
@@ -147,7 +156,7 @@ constexpr const char* ggml_type_name(GgmlType t) {
         case GgmlType::Q4_1: return "Q4_1";   case GgmlType::Q5_0: return "Q5_0";
         case GgmlType::Q5_1: return "Q5_1";   case GgmlType::Q8_0: return "Q8_0";
         case GgmlType::Q8_1: return "Q8_1";   case GgmlType::Q2_K: return "Q2_K";
-        case GgmlType::Q3_K: return "Q3_K";   case GgmlType::Q4_K: return "Q4_K";
+        case GgmlType::IQ3_XXS: return "IQ3_XXS"; case GgmlType::Q3_K: return "Q3_K";   case GgmlType::Q4_K: return "Q4_K";
         case GgmlType::Q5_K: return "Q5_K";   case GgmlType::Q6_K: return "Q6_K";
         case GgmlType::Q8_K: return "Q8_K";   case GgmlType::I8: return "I8";
         case GgmlType::I16: return "I16";     case GgmlType::I32: return "I32";

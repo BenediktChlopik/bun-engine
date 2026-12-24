@@ -16,12 +16,23 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "tritfabric/iq3_tables.hpp"
 #include "tritfabric/tensor_types.hpp"
 
 #if defined(__CUDACC__)
 #define TF_GPU_HD __host__ __device__ __forceinline__
 #else
 #define TF_GPU_HD inline
+#endif
+
+#if defined(__CUDACC__)
+// device copies of the IQ3_XXS tables in constant memory (the host path reads iq3::kGrid / kSigns directly)
+__constant__ uint32_t kIq3GridDev[256] = {
+#include "tritfabric/iq3_grid_dev.inc"
+};
+__constant__ uint8_t kIq3SignsDev[128] = {
+#include "tritfabric/iq3_signs_dev.inc"
+};
 #endif
 
 namespace tritfabric::gpu {
@@ -112,6 +123,29 @@ TF_GPU_HD float weight_at(GgmlType type, const uint8_t* row, int64_t e) {
             const int q = (nib | (((qh[l] >> (2 * quarter)) & 3) << 4)) - 32;
             return (d * static_cast<float>(sc[is + 2 * quarter])) * static_cast<float>(q);
         }
+        case GgmlType::IQ3_XXS: {
+            const uint8_t* b = row + (e / 256) * 98;
+            const int r = static_cast<int>(e % 256);
+            const int ib32 = r / 32, l = (r % 32) / 8, half = (r % 8) / 4, j = r % 4;
+            const uint8_t* qs = b + 2;
+            const uint8_t* sas = qs + 64 + 4 * ib32;
+            const uint32_t aux = static_cast<uint32_t>(sas[0]) | (static_cast<uint32_t>(sas[1]) << 8) | (static_cast<uint32_t>(sas[2]) << 16) |
+                                 (static_cast<uint32_t>(sas[3]) << 24);
+            const float d = half_bits_to_float(static_cast<uint16_t>(b[0] | (b[1] << 8)));
+            const float db = d * (0.5f + static_cast<float>(aux >> 28)) * 0.5f;
+            const int gi = qs[8 * ib32 + 2 * l + half];
+            const int sg = (aux >> (7 * l)) & 127;
+#if defined(__CUDA_ARCH__)
+            const uint32_t g = kIq3GridDev[gi];
+            const uint8_t signs = kIq3SignsDev[sg];
+#else
+            const uint32_t g = iq3::kGrid[gi];
+            const uint8_t signs = iq3::kSigns[sg];
+#endif
+            const float mag = static_cast<float>((g >> (8 * j)) & 0xFF);
+            const bool neg = (signs & (1u << (half * 4 + j))) != 0;
+            return db * mag * (neg ? -1.0f : 1.0f);
+        }
         default:
             return 0.0f;
     }
@@ -123,12 +157,13 @@ TF_GPU_HD int64_t row_bytes(GgmlType type, int64_t k) {
         case GgmlType::BF16: return 2 * k;
         case GgmlType::Q4_K: return (k / 256) * 144;
         case GgmlType::Q6_K: return (k / 256) * 210;
+        case GgmlType::IQ3_XXS: return (k / 256) * 98;
         default: return 0;
     }
 }
 
 TF_GPU_HD bool supported(GgmlType t) {
-    return t == GgmlType::F32 || t == GgmlType::BF16 || t == GgmlType::Q4_K || t == GgmlType::Q6_K;
+    return t == GgmlType::F32 || t == GgmlType::BF16 || t == GgmlType::Q4_K || t == GgmlType::Q6_K || t == GgmlType::IQ3_XXS;
 }
 
 // One lane's partial sum for token `act` (k floats): elements lane, lane+32, ...

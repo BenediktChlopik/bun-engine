@@ -218,7 +218,7 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
         o_.split = man.sig.split;
         o_.bf16_fmt = man.sig.bf16_fmt;
     } else if (pooled && !o.split_given) {
-        o_.split = default_split_for_cards(std::min(8, static_cast<int>(std::lround(n_cards + (o.gpu ? o.gpu_weight : 0.0)))));  // bandwidth-model starting point; calibrate with the telemetry
+        o_.split = o.gpu ? default_split_for_gpu_pool(n_cards, o.gpu_weight) : default_split_for_cards(n_cards);  // bandwidth-model starting point; calibrate with the telemetry
     }
     // WP-3.2 (ADR 0007): the prefill phase map is planned as the decode map's partner (shared expert region)
     FpgaCliOptions::Prefill pmode = o.prefill;

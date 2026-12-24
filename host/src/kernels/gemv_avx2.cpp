@@ -813,6 +813,7 @@ size_t act_row_bytes(GgmlType wt, int64_t n_in) {
     switch (wt) {
         case GgmlType::Q4_K:
         case GgmlType::Q6_K:
+        case GgmlType::IQ3_XXS:  // GPU-only type: sized like the K-quants so the engine can allocate; the host never multiplies it
             return static_cast<size_t>(n_in / QK_K) * sizeof(BlockQ8_K);
         case GgmlType::Q8_0:
         case GgmlType::Q5_0:
