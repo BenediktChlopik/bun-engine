@@ -98,11 +98,19 @@ ternary AitherZeal cannot use the second GPU, because its experts only run on th
 | GTX 1660 SUPER | **27-30, measured** | ~24-27 |
 | RTX 2060 | ~27-30 | ~24-27 |
 | GTX 1660 | ~24-26 | ~22-24 |
-| RTX 2060 + GTX 1660, one PC | ~22-32, depends on the CPU | ~30-32 |
+| RTX 2060 + GTX 1660, one PC | **~34-36** | ~30-32 |
+| RTX 2060 + GTX 1660, one PC, `--mtp` | **~37-46** | not estimated |
 
 In tok/s; everything but the measured value is an estimate. **With one 6 GB card, one FPGA is probably slower than none:** Bantam's
-expert cache is quicker than the trip to the board. The board pays off once a second GPU holds the other layers' experts: it then
-replaces the CPU.
+expert cache is quicker than the trip to the board. With two cards the cache wins as well, if the PC has the RAM for all experts
+(about 18 GiB). With less RAM, one board is the better home for the experts that do not fit the cards.
+
+**Why two cards help so much:** they share one expert cache. It holds ~56 % of all experts at 16K context instead of ~11 %, so far fewer
+have to be uploaded for each token. `--mtp` then drafts one token ahead, with the draft head on the RTX 2060 (cache: ~47 %).
+
+```bash
+CARDS=0 scripts/bantam.sh cluster --mtp                        # fastest plan for RTX 2060 + GTX 1660
+```
 
 ### Drafting with the model's own head (`--mtp`, new)
 
@@ -185,7 +193,8 @@ Checked with random-weight models that have the real model's shapes, on a CPU bu
 | AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
 | UD-IQ3 imitation, simulated boards vs. plain Bantam | 9 to 11 of 12 identical, the rest near ties |
 | Cluster: two stand-in GPUs (CPU, over RPC) + one simulated board vs. plain Bantam | **16 of 16 tokens identical** |
-| The same cluster with `--mtp` | 8 tokens identical, then a near tie ended the comparison |
+| Two stand-in GPUs with a shared expert cache, with and without `--mtp` | **16 of 16 tokens identical** |
+| The cluster with a board and `--mtp` | 8 tokens identical, then a near tie ended the comparison |
 | UD-IQ3 experts on 1, 2 or 3 simulated boards, with and without CPU rows | bit-identical to each other |
 
 ## Try it

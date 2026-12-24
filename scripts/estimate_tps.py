@@ -90,4 +90,12 @@ t = gpu_time(336e9) * 27 / 40 + gpu_time(192e9) * 13 / 40 + 2e-3 * (8 + 13 * 336
 # 19 layers' IQ3 experts on the CPU: 8 * 306 MiB / 256 each, at 10 .. 30 GB/s (assumed; IQ3 is slow on CPUs)
 lo, hi = (1 / (t + 19 * (8 * 306 * 2**20 / 256 / bw + h / 40)) for bw, h in ((10e9, 8e-3), (30e9, 4e-3)))
 print("  RTX 2060 + GTX 1660, 19 layers' experts on the CPU        = %2.0f - %2.0f tok/s" % (lo, hi))
+# Both GPUs share Bantam's expert cache (cluster.py --experts cache). Measured by Bantam on one card: 73 % hits with 11 % of the experts
+# cached, 87 % with 22 % (UD-IQ2_XXS); the hottest half carries 93 % of the routed weight. Assumed for 47 .. 56 % cached: 92 .. 96 % hits.
+# Uploads at the measured 8.4 GB/s. Draft head, one token: a two-token step with drafting took ~1.45 x the GPU time of a plain one
+# (derived from notebook 5.10, both runs at cache 600) and needs twice the uploads; measured acceptance 0.74 (prose) .. 0.93 (code).
+gpu = gpu_time(336e9) * 17 / 40 + gpu_time(192e9) * 23 / 40 + 2e-3 * (17 + 23 * 336 / 192) / 40
+up = lambda miss: 320 * miss * 306 * 2**20 / 256 / 8.4e9
+print("  RTX 2060 + GTX 1660, shared expert cache                  = %2.0f - %2.0f tok/s" % (1 / (gpu + up(0.08)), 1 / (gpu + up(0.04))))
+print("  the same + draft head (--mtp)                             = %2.0f - %2.0f tok/s" % (1.74 / (1.45 * gpu + 2 * up(0.10)), 1.93 / (1.45 * gpu + 2 * up(0.05))))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
