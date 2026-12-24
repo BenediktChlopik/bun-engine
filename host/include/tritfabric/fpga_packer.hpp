@@ -124,6 +124,16 @@ struct ShardRange {
     int64_t offset = 0, rows = 0;
 };
 ShardRange shard_rows(int64_t D, int64_t g, int index, int count);
+// Same with per-shard weights (slice i gets weights[i] / sum(weights) of the D / g units, boundaries rounded down;
+// the last shard takes the remainder). Empty / equal weights are NOT identical to shard_rows (which spreads the
+// remainder over the first shards), so a plan uses one or the other consistently.
+ShardRange shard_rows_weighted(int64_t D, int64_t g, int index, const std::vector<double>& weights);
+// Row split of one matrix for shard `opt.shard_index` of the shard set, without any DDR4 planning (used by the GPU
+// shard and by plan_ddr_map itself, so both agree by construction): host rows [0, M - D), device rows this shard's slice.
+// A shard that holds no row of the matrix returns {0, M, M, M}.
+struct ShardSplit {
+    int64_t host_end = 0, dev_begin = 0, dev_end = 0;
+};
 // Granule (rows) a device slice of format `fmt` must be a multiple of: 2 (two lockstep channels), Q6_K: 6 (bundles).
 int64_t device_row_granule(PackFmt fmt);
 // Device fraction of the trunk / lm_head classes that balances host and `n_cards` cards in the bandwidth model
@@ -197,7 +207,13 @@ struct PlanOptions {
     // single-card maps, bit-identical to before.
     int shard_index = 0;
     int shard_count = 1;
+    // Heterogeneous pool (docs/gpu-pool.md): relative speed of each shard (empty = all equal). A faster shard (the GPU)
+    // gets a proportionally longer slice of every matrix's device rows. Only the first `expert_shards` shards hold
+    // routed experts (0 = all); the others (the GPU) get none, the experts are dealt round-robin over the first ones.
+    std::vector<double> shard_weights;
+    int expert_shards = 0;
 };
+ShardSplit shard_row_split(const std::string& tensor_name, GgmlType type, int64_t M, bool lm_head, const PlanOptions& opt);
 
 struct DdrMap {
     std::vector<Region> regions;   // ascending word_addr: header, trunk, lm_head, scratch (experts separate)
@@ -218,6 +234,7 @@ struct DdrMap {
     uint64_t expert_src_bytes = 0, expert_packed_bytes = 0;
     uint64_t hash = 0;  // FNV-1a-64 over every region / slot record (+ the split rows when not 50/50)
     SplitConfig split;  // the device row shares this map was planned with
+    int expert_shards = 0;                 // heterogeneous pool: shards >= this hold no experts (0 = all hold)
     int shard_index = 0, shard_count = 1;  // multi-card: which slice of the device rows / experts this map holds
     PackFmt bf16_fmt = PackFmt::BF16_FOR32;
 };

@@ -14,6 +14,7 @@ option(TRITFABRIC_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 set(TRITFABRIC_LLAMA_DIR "E:/Projects/llama.cpp" CACHE PATH "External llama.cpp oracle checkout")
 set(TRITFABRIC_LLAMA_BUILD_DIR "E:/Projects/llama.cpp/build-tf-qsa" CACHE PATH "External llama.cpp build dir")
 option(TRITFABRIC_BUILD_ORACLE_TOOLS "Build oracle/hotness extraction tools linked against llama.dll" ON)
+option(TRITFABRIC_CUDA "Build the NVIDIA GPU backend (--gpu, docs/gpu-pool.md); needs the CUDA toolkit" OFF)
 option(TRITFABRIC_BUILD_FPGA_TOOLS "Build FPGA 1768 Hardware Lab probe/driver tools" ON)
 set(TRITFABRIC_LAB_DIR "E:/Projects/MS-FPGA1768-Hardware-Lab" CACHE PATH "External MS-FPGA1768-Hardware-Lab checkout")
 
@@ -112,6 +113,12 @@ add_executable(test_multicard
 )
 target_link_libraries(test_multicard PRIVATE tritfabric_fpga1768)
 add_test(NAME multicard COMMAND test_multicard)
+
+add_executable(test_gpu_pool
+    tests/test_gpu_pool.cpp
+)
+target_link_libraries(test_gpu_pool PRIVATE tritfabric_fpga1768)
+add_test(NAME gpu_pool COMMAND test_gpu_pool)
 
 add_executable(test_toolchain_smoke
     tests/test_toolchain_smoke.cpp
@@ -356,6 +363,18 @@ add_library(tritfabric_fpga1768 STATIC
     src/fpga/fpga_session.cpp
 )
 target_link_libraries(tritfabric_fpga1768 PUBLIC tritfabric_fpga)
+if (TRITFABRIC_CUDA)
+    enable_language(CUDA)
+    if (NOT CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES 75)  # GTX 1660 / 1660 Ti / 1660 Super (Turing TU116)
+    endif()
+    add_library(tritfabric_cuda STATIC src/cuda/cuda_backend.cu)
+    set_target_properties(tritfabric_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_include_directories(tritfabric_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(tritfabric_cuda PUBLIC tritfabric_fpga)
+    target_link_libraries(tritfabric_fpga1768 PUBLIC tritfabric_cuda)
+    target_compile_definitions(tritfabric_fpga1768 PUBLIC TRITFABRIC_HAVE_CUDA=1)
+endif()
 if (EXISTS "${TRITFABRIC_LAB_DIR}/projects/02_pcie_pio/driver/pcie_bar.h")
     target_include_directories(tritfabric_fpga1768 SYSTEM PRIVATE "${TRITFABRIC_LAB_DIR}/projects/02_pcie_pio/driver")
     target_compile_definitions(tritfabric_fpga1768 PRIVATE TRITFABRIC_HAVE_PCIE_BAR_H)

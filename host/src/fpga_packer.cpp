@@ -453,6 +453,28 @@ ShardRange shard_rows(int64_t D, int64_t g, int index, int count) {
     return r;
 }
 
+ShardRange shard_rows_weighted(int64_t D, int64_t g, int index, const std::vector<double>& w) {
+    const int count = static_cast<int>(w.size());
+    if (count < 1 || index < 0 || index >= count || g < 1 || D < 0 || D % g != 0)
+        throw std::invalid_argument("fpga_packer: shard_rows_weighted: bad arguments");
+    double total = 0;
+    for (double x : w) {
+        if (!(x > 0.0)) throw std::invalid_argument("fpga_packer: shard_rows_weighted: weights must be > 0");
+        total += x;
+    }
+    const int64_t units = D / g;
+    const auto bound = [&](int i) -> int64_t {
+        if (i >= count) return units;
+        double c = 0;
+        for (int j = 0; j < i; ++j) c += w[static_cast<size_t>(j)];
+        return std::min<int64_t>(units, static_cast<int64_t>(std::floor(static_cast<double>(units) * c / total)));
+    };
+    ShardRange r;
+    r.offset = bound(index) * g;
+    r.rows = (index + 1 == count ? units : bound(index + 1)) * g - r.offset;
+    return r;
+}
+
 SplitConfig default_split_for_cards(int n_cards) {
     if (n_cards < 1) throw std::invalid_argument("fpga_packer: default_split_for_cards: n_cards < 1");
     SplitConfig s;  // 0.5 everywhere = frozen map
@@ -710,6 +732,28 @@ void place_experts(DdrMap& m, const HotnessData& hot, uint32_t expert_base, uint
 
 }  // namespace
 
+ShardSplit shard_row_split(const std::string& nm, GgmlType type, int64_t M, bool lm_head, const PlanOptions& opt) {
+    if (opt.shard_count < 1 || opt.shard_index < 0 || opt.shard_index >= opt.shard_count)
+        throw std::invalid_argument("fpga_packer: shard_row_split: bad shard");
+    const PackFmt f = fmt_of(type, opt.bf16_fmt, nm);
+    double frac = opt.split[split_class_of(nm, type, lm_head)];
+    if (opt.split.out_frac >= 0.0 && (type == GgmlType::Q4_K || type == GgmlType::Q6_K) &&
+        (nm.find("ssm_out.weight") != std::string::npos || nm.find("attn_output.weight") != std::string::npos))
+        frac = opt.split.out_frac;
+    const int64_t D = device_rows(M, frac, f);
+    const int64_t g = device_row_granule(f);
+    ShardRange sr;
+    if (!opt.shard_weights.empty()) {
+        if (static_cast<int>(opt.shard_weights.size()) != opt.shard_count)
+            throw std::invalid_argument("fpga_packer: shard_weights size != shard_count");
+        sr = shard_rows_weighted(D, g, opt.shard_index, opt.shard_weights);
+    } else {
+        sr = shard_rows(D, g, opt.shard_index, opt.shard_count);
+    }
+    if (sr.rows == 0) return ShardSplit{M, M, M};
+    return ShardSplit{M - D, M - D + sr.offset, M - D + sr.offset + sr.rows};
+}
+
 DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOptions& opt) {
     DdrMap m;
     uint32_t cur = 0;
@@ -726,6 +770,7 @@ DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOpt
     m.split = opt.split;
     m.shard_index = opt.shard_index;
     m.shard_count = opt.shard_count;
+    m.expert_shards = opt.expert_shards;
     m.bf16_fmt = opt.bf16_fmt;
     const auto host_region = [](const TensorView* t, int layer) {
         Region h;
@@ -762,19 +807,19 @@ DdrMap plan_ddr_map(const Qwen4Weights& w, const HotnessData& hot, const PlanOpt
         Entry e{kind, t, layer, false, {}, {}, {}};
         if (opt.shard_count > 1) {
             // multi-card: card shard_index owns one consecutive slice of the device rows [M - D, M); the host keeps [0, M - D)
-            const int64_t D = device_rows(M, frac, f);
-            const ShardRange sr = shard_rows(D, device_row_granule(f), opt.shard_index, opt.shard_count);
-            e.host_only = sr.rows == 0;  // this card holds nothing of the matrix (other cards do)
-            if (sr.rows > 0) {
+            const ShardSplit ss = shard_row_split(nm, t->type, M, kind == RegionKind::LmHead, opt);
+            const int64_t rows = ss.dev_end - ss.dev_begin;
+            e.host_only = rows == 0;  // this card holds nothing of the matrix (other cards do)
+            if (rows > 0) {
                 ChannelSplit& c = e.split;
                 c.M = M;
                 c.host_begin = 0;
-                c.host_end = M - D;
-                c.dev_begin = c.host_end + sr.offset;
-                c.dev_end = c.dev_begin + sr.rows;
-                c.ch_rows[0] = c.ch_rows[1] = sr.rows / 2;
+                c.host_end = ss.host_end;
+                c.dev_begin = ss.dev_begin;
+                c.dev_end = ss.dev_end;
+                c.ch_rows[0] = c.ch_rows[1] = rows / 2;
                 c.ch_begin[0] = c.dev_begin;
-                c.ch_begin[1] = c.dev_begin + sr.rows / 2;
+                c.ch_begin[1] = c.dev_begin + rows / 2;
             }
         } else if (frac == 0.5) {
             e.split = device_split(M);  // frozen WP-2.1 split
@@ -854,9 +899,11 @@ void place_experts(DdrMap& m, const HotnessData& hot, uint32_t expert_base, uint
     if (m.shard_count > 1) {
         // multi-card: the global ranking fills shard_count * n_slots slots; card i takes ranks i, i + N, i + 2N, ...
         // (every card gets the same share of the hottest experts, and each expert lives on exactly one card)
-        const size_t total = std::min<size_t>(rank.size(), static_cast<size_t>(m.n_slots) * static_cast<size_t>(m.shard_count));
+        const int ex = m.expert_shards > 0 ? m.expert_shards : m.shard_count;  // GPU shards (index >= ex) hold no experts
+        const size_t total = std::min<size_t>(rank.size(), static_cast<size_t>(m.n_slots) * static_cast<size_t>(ex));
         std::vector<LE> mine;
-        for (size_t j = static_cast<size_t>(m.shard_index); j < total; j += static_cast<size_t>(m.shard_count)) mine.push_back(rank[j]);
+        if (m.shard_index < ex)
+            for (size_t j = static_cast<size_t>(m.shard_index); j < total; j += static_cast<size_t>(ex)) mine.push_back(rank[j]);
         rank = std::move(mine);
         m.n_slots = static_cast<uint32_t>(rank.size());
     }

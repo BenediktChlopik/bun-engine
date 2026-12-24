@@ -21,6 +21,8 @@ CTX="${CTX:-65536}"; BACKEND="${BACKEND:-auto}"; EFFORT="${EFFORT:-high}"; SPEC_
 MODEL="${MODEL:-${TRITFABRIC_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
 FPGA_IMAGES="${FPGA_IMAGES:-$ROOT/runs/fpga-images-rebal}"
 CARDS="${CARDS:-1}"
+GPU="${GPU:-0}"            # GPU=1 adds the NVIDIA GPU to the pool (build with -DTRITFABRIC_CUDA=ON, docs/gpu-pool.md)
+GPU_WEIGHT="${GPU_WEIGHT:-5}"
 BIN="${BIN:-$ROOT/build-linux/tritfabric_server}"
 PRIORITY="${PRIORITY:-high}"; NUMA="${NUMA:-auto}"; EXTRA_ARGS="${EXTRA_ARGS:-}"
 phys_cores() { lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l; }
@@ -64,7 +66,8 @@ args=(--model "$MODEL" --host "$HOST" --port "$PORT" --alias "$ALIAS" --n-ctx "$
       --cache-dir "$ROOT/runs/server-cache" --cache-max-gb "$CACHE_GB" --priority "$PRIORITY")
 [[ -n "$API_KEY" ]] && args+=(--api-key "$API_KEY")
 if (( use_fpga )); then
-  if (( CARDS > 1 )); then args+=(--fpga --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
+  if (( GPU )); then args+=(--gpu --gpu-weight "$GPU_WEIGHT"); fi
+  if (( CARDS > 1 || GPU )); then args+=(--fpga --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
   else args+=(--fpga --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
 fi
 # shellcheck disable=SC2206

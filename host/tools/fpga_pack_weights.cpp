@@ -33,11 +33,13 @@
 //                          [--out-dir DIR] [--<class>-fpga-frac F ...] [--threads N] [--bf16-raw]
 //                          [--prefill [--prefill-q4k-frac F] [--prefill-q6k-frac F]]
 #ifdef _WIN32
+#include <cmath>
 #include <windows.h>
 #endif
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -73,6 +75,7 @@ struct Options {
     std::filesystem::path out = std::filesystem::path(TRITFABRIC_GOLDEN_DIR) / "ddr4_map.json";
     std::filesystem::path images;
     std::filesystem::path out_dir;  // WP-3.1b image cache
+    double gpu_weight = 0.0;        // --gpu-weight W: pack for a pool of --cards boards + one GPU of weight W (no GPU image is written)
     int cards = 1;                  // --cards N: write DIR/card0 .. cardN-1 (multi-card shards, docs/multicard.md)
     bool cards_default_split = false;
     bool out_given = false;
@@ -218,6 +221,7 @@ int main(int argc, char** argv) {
             o.out_given = true;
         } else if (a == "--images") o.images = next();
         else if (a == "--out-dir") o.out_dir = next();
+        else if (a == "--gpu-weight") o.gpu_weight = std::atof(next().c_str());
         else if (a == "--cards") o.cards = std::max(1, std::min(8, std::atoi(next().c_str())));
         else if (a == "--verify") o.verify = true;
         else if (a == "--bf16-raw") o.bf16_raw = true;
@@ -271,13 +275,20 @@ int main(int argc, char** argv) {
         if (o.bf16_raw) po.bf16_fmt = PackFmt::BF16_RAW;
         po.split = o.split;
         po.pool = &pool;
-        if (o.cards > 1) {  // multi-card: one image directory per card, same split / hotness, different shard of rows and experts
+        if (o.cards > 1 || o.gpu_weight > 0.0) {  // multi-card: one image directory per card, same split / hotness, different shard of rows and experts
             if (o.out_dir.empty() || o.prefill || o.prefill_only) {
                 std::fprintf(stderr, "--cards N needs --out-dir and does not combine with --prefill (single-card phase maps)\n");
                 return 2;
             }
-            if (po.split.is_default()) po.split = default_split_for_cards(o.cards);  // same default as --fpga-cards without split options
-            po.shard_count = o.cards;
+            const bool gpu = o.gpu_weight > 0.0;
+            if (po.split.is_default())  // same default as --fpga-cards [--gpu] without split options
+                po.split = default_split_for_cards(std::min(8, static_cast<int>(std::lround(o.cards + (gpu ? o.gpu_weight : 0.0)))));
+            po.shard_count = o.cards + (gpu ? 1 : 0);
+            if (gpu) {
+                po.shard_weights.assign(static_cast<size_t>(o.cards), 1.0);
+                po.shard_weights.push_back(o.gpu_weight);
+                po.expert_shards = o.cards;
+            }
             for (int ci = 0; ci < o.cards; ++ci) {
                 po.shard_index = ci;
                 const DdrMap m = plan_ddr_map(w, hot, po);

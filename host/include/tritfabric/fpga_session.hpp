@@ -64,6 +64,10 @@ struct FpgaCliOptions {
     uint32_t chunks = 16;                      // --fpga-chunks N (pinned 4 MiB chunks, 3..64)
     uint32_t verify_every = 16;                // --fpga-verify-every N (read-back sample)
     std::string temp_log;                      // --fpga-temp-log FILE (CSV t_s,temp_c,tokens)
+    bool gpu = false;                          // --gpu: add the NVIDIA GPU to the pool (docs/gpu-pool.md; needs -DTRITFABRIC_CUDA=ON)
+    int gpu_device = 0;                        // --gpu-device N
+    double gpu_weight = 5.0;                   // --gpu-weight W: GPU speed relative to ONE board (rows are cut in this ratio)
+    int64_t gpu_vram_mb = 0;                   // --gpu-vram-mb N (0 = 85 % of free VRAM)
     int cards = 1;                             // --fpga-cards N (1..8): N boards, rows / experts sharded over them (docs/multicard.md)
     bool any_given = false;                    // some --fpga* option was parsed
     double hc_all = -1, hc_down = -1, hc_up = -1;  // --fpga-hc-frac sets both HC classes; the specific ones win
@@ -184,6 +188,7 @@ private:
         UploadReport up;
     };
     std::vector<ExtraCard> extra_;
+    std::unique_ptr<accel::AcceleratorBackend> gpu_;  // optional GPU shard (last in the pool)
     std::unique_ptr<accel::MultiAcceleratorBackend> multi_;
     HotnessData hot_;
     PhaseMaps maps_;  // decode map (+ prefill partner when pf_enabled_)

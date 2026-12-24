@@ -1,5 +1,8 @@
 // TritFabric — WP-3.1b FPGA 1768 integration for the CLI tools. See tritfabric/fpga_session.hpp.
 #include "tritfabric/fpga_session.hpp"
+#ifdef TRITFABRIC_HAVE_CUDA
+#include "tritfabric/cuda_backend.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -64,6 +67,10 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o) {
     else if (a == "--fpga-f32-frac") o.split[SplitClass::F32] = parse_frac(a, val());
     else if (a == "--fpga-bf16-raw") o.bf16_fmt = PackFmt::BF16_RAW;
     else if (a == "--fpga-moe-host-share") o.moe_host_share = static_cast<int>(parse_long(a, val(), 0, cfg::N_EXPERTS_USED));
+    else if (a == "--gpu") o.gpu = true;
+    else if (a == "--gpu-device") o.gpu_device = static_cast<int>(parse_long(a, val(), 0, 15));
+    else if (a == "--gpu-weight") o.gpu_weight = std::atof(val().c_str());
+    else if (a == "--gpu-vram-mb") o.gpu_vram_mb = parse_long(a, val(), 64, 1 << 20);
     else if (a == "--fpga-cards") o.cards = static_cast<int>(parse_long(a, val(), 1, 8));
     else if (a == "--fpga-no-tp") o.no_tp = true;
     else if (a == "--fpga-no-moe") o.no_moe = true;
@@ -110,6 +117,8 @@ const char* fpga_options_usage() {
            "    --fpga-moe-host-share K    host expert budget per layer: takes resident experts while < K (default 0)\n"
            "    --fpga-reload --fpga-images-strict --fpga-chunks N --fpga-verify-every N --fpga-temp-log FILE\n"
            "    --fpga-no-tp --fpga-no-moe (diagnostics)\n"
+           "    --gpu [--gpu-device N] [--gpu-weight W] [--gpu-vram-mb N]\n"
+           "                               add the NVIDIA GPU to the pool (W = speed vs one board, default 5; not bit-identical, docs/gpu-pool.md)\n"
            "    --fpga-cards N             use N boards (1..8): each holds 1/N of the device rows and every N-th hot expert; images live in\n"
            "                               --fpga-images DIR/card0 .. cardN-1; no prefill phase map (decode map for prefill too)\n"
            "  WP-3.2 (ADR 0007) phase-level DDR4 residency for long prefills:\n"
@@ -137,12 +146,18 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
     FpgaCliOptions o = o_in;  // multi-card: card 0 reads its images from DIR/card0 (o_ keeps DIR for the other cards)
     if (!o.active()) throw std::logic_error("FpgaSession: no --fpga / --fpga-mock mode");
     const int n_cards = o.cards;
-    if (n_cards > 1) {
+    const bool pooled = n_cards > 1 || o.gpu;  // more than one device behind the backend
+    const int n_shards = n_cards + (o.gpu ? 1 : 0);
+    if (o.gpu && !(o.gpu_weight > 0.0)) throw std::invalid_argument("FpgaSession: --gpu-weight must be > 0");
+#ifndef TRITFABRIC_HAVE_CUDA
+    if (o.gpu) throw std::runtime_error("FpgaSession: --gpu needs a build with -DTRITFABRIC_CUDA=ON");
+#endif
+    if (pooled) {
         if (!o.images.empty()) o.images /= "card0";
         o.prefill = FpgaCliOptions::Prefill::Off;  // the phase-switch machinery (ADR 0007) is single-card
         o_.prefill = FpgaCliOptions::Prefill::Off;
 #ifdef _WIN32
-        throw std::runtime_error("FpgaSession: --fpga-cards > 1 needs the Linux VFIO transport");
+        throw std::runtime_error("FpgaSession: --fpga-cards > 1 / --gpu need the Linux build");
 #endif
     }
     const auto make_transport = [&](int index) -> std::unique_ptr<FpgaTransport> {
@@ -202,8 +217,8 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
     if (man_err.empty() && !o.split_given) {
         o_.split = man.sig.split;
         o_.bf16_fmt = man.sig.bf16_fmt;
-    } else if (n_cards > 1 && !o.split_given) {
-        o_.split = default_split_for_cards(n_cards);  // bandwidth-model starting point; calibrate with the telemetry
+    } else if (pooled && !o.split_given) {
+        o_.split = default_split_for_cards(std::min(8, static_cast<int>(std::lround(n_cards + (o.gpu ? o.gpu_weight : 0.0)))));  // bandwidth-model starting point; calibrate with the telemetry
     }
     // WP-3.2 (ADR 0007): the prefill phase map is planned as the decode map's partner (shared expert region)
     FpgaCliOptions::Prefill pmode = o.prefill;
@@ -228,7 +243,12 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
     plo.bf16_fmt = o_.bf16_fmt;
     plo.pool = &pool;
     plo.shard_index = 0;
-    plo.shard_count = n_cards;
+    plo.shard_count = n_shards;
+    if (o.gpu) {  // weighted shards: n_cards boards at weight 1, the GPU (last shard) at gpu_weight, experts on the boards only
+        plo.shard_weights.assign(static_cast<size_t>(n_cards), 1.0);
+        plo.shard_weights.push_back(o.gpu_weight);
+        plo.expert_shards = n_cards;
+    }
     if (pf_enabled_) {
         maps_ = plan_phase_maps(model.w, hot_, plo, pf_split);
     } else {
@@ -338,7 +358,7 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
     sample_temp(0);
 
     // ---- multi-card: cards 1 .. N-1, each with its own shard of the map and of the images (DIR/cardI) ----
-    if (n_cards > 1) {
+    if (pooled) {
         std::vector<accel::AcceleratorBackend*> all{be_.get()};
         for (int ci = 1; ci < n_cards; ++ci) {
             ExtraCard ec;
@@ -383,6 +403,21 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
             all.push_back(ec.be.get());
             extra_.push_back(std::move(ec));
         }
+#ifdef TRITFABRIC_HAVE_CUDA
+        if (o.gpu) {
+            accel::CudaOptions co;
+            co.device = o.gpu_device;
+            co.vram_budget_mb = o.gpu_vram_mb;
+            co.plan = plo;
+            co.plan.shard_index = n_cards;  // the GPU is the last shard
+            auto g = std::make_unique<accel::CudaBackend>(co);
+            std::printf("[gpu] %s: weight %.2f (vs one board), planned %.0f MiB of %.0f MiB VRAM budget; slices upload lazily on first use\n",
+                        g->device_name().c_str(), o.gpu_weight, static_cast<double>(g->planned_bytes()) / 1048576.0,
+                        static_cast<double>(g->budget_bytes()) / 1048576.0);
+            all.push_back(g.get());
+            gpu_ = std::move(g);
+        }
+#endif
         multi_ = std::make_unique<accel::MultiAcceleratorBackend>(std::move(all));
         uint64_t hits = 0, tot = 0;  // combined decode hit rate of all cards' resident experts
         for (size_t l = 0; l < hot_.decode.size(); ++l)
@@ -393,8 +428,8 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
                 if (res) hits += hot_.decode[l][e];
             }
         const double hit = tot ? static_cast<double>(hits) / static_cast<double>(tot) : 0.0;
-        std::printf("[fpga] %d cards: device rows sharded {%s}; combined expert residency decode hit %.2f%% (card 0 alone %.2f%%)\n", n_cards,
-                    o_.split.describe().c_str(), 100.0 * hit, 100.0 * hit_decode_);
+        std::printf("[fpga] %d card(s)%s: device rows sharded {%s}; combined expert residency decode hit %.2f%% (card 0 alone %.2f%%)\n", n_cards,
+                    o.gpu ? " + GPU" : "", o_.split.describe().c_str(), 100.0 * hit, 100.0 * hit_decode_);
         std::fflush(stdout);
     }
 }
@@ -403,6 +438,7 @@ FpgaSession::~FpgaSession() {
     stop_temp_sampler();
     if (temp_log_) std::fclose(temp_log_);
     multi_.reset();
+    gpu_.reset();
     for (ExtraCard& ec : extra_) {
         ec.be.reset();
         if (ec.t) ec.t->close();
