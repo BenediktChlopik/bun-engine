@@ -38,21 +38,43 @@ flowchart LR
 Sources: [TritFabric](https://github.com/flufy3d/TritFabric) (Windows, [reports](reports/)) and
 [Bantam](https://github.com/mohamed-rabee3/bantam) ([lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md)).
 
-### Estimated for this fork, not measured
+### 1, 2 or 3 FPGAs (estimated for this fork, not measured)
 
-| Setup | AitherZeal | UD-IQ3_XXS |
-|---|---:|---:|
-| RTX 2060 or GTX 1660 SUPER + 3 FPGAs | ~30-34 tok/s | ~28-32 tok/s |
-| GTX 1660 + 3 FPGAs | ~26-29 tok/s | ~25-28 tok/s |
-| Dell R630, 1 / 2 / 3 FPGAs, no GPU (older, rougher estimate) | ~22 / 26-30 / 33-38 tok/s | - |
+| GPU and model | 1 FPGA | 2 FPGAs | 3 FPGAs |
+|---|---:|---:|---:|
+| RTX 2060 / GTX 1660 SUPER, AitherZeal | ~28-32 | ~29-33 | ~30-34 |
+| RTX 2060 / GTX 1660 SUPER, UD-IQ3_XXS | ~24-27 | ~27-30 | ~28-32 |
+| GTX 1660, AitherZeal | ~25-28 | ~25-28 | ~26-29 |
+| GTX 1660, UD-IQ3_XXS | ~22-24 | ~24-27 | ~25-28 |
+| Dell R630 without a GPU, AitherZeal (older, rougher) | ~22 | ~26-30 | ~33-38 |
 
-**The honest part:** Bantam alone already reaches 27-30 tok/s on a 1660 SUPER, so for UD-IQ3_XXS three boards add little speed on such
-a card. They free VRAM (no expert cache) and most of the RAM the experts would need. The GPU's own work is now the bottleneck.
+All values in tok/s. What changes with each board:
+
+| | 1 FPGA | 2 FPGAs | 3 FPGAs |
+|---|---|---|---|
+| AitherZeal experts on the boards | 68 %, rest on the CPU | **all** | **all** |
+| UD-IQ3_XXS expert layers served | 21 of 40, half of their rows on the CPU; rest in the GPU cache | **40 of 40**, 47 % of the rows on the CPU | **40 of 40**, 20 % on the CPU |
+
+**The honest part:** with a GPU, more boards add only a few tok/s, because the GPU's own work is the bottleneck. Bantam alone already
+reaches 27-30 tok/s on a 1660 SUPER with UD-IQ3_XXS; there the boards mainly free VRAM and RAM. A GPU plus 3 boards needs 4 PCIe
+slots: check your server before buying.
+
+### Drafting with the model's own head (`--mtp`, new)
+
+UD-IQ3_XXS ships a small draft model that guesses the next token, so one pass can yield two. Its experts now go to the boards too:
+
+```bash
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --mtp
+```
+
+**Its speed gain is unknown.** Bantam measured +4 to +15 % with the draft experts on the GPU (same cache size), and a loss with them
+on the CPU. It has only run here with simulated boards and a random-weight model, where no draft was accepted, so the path for
+accepted drafts is untested. AitherZeal has no draft head.
 
 <details>
 <summary>Where the estimates come from</summary>
 
-`python3 scripts/estimate_tps.py` prints the whole calculation. Time per token with 3 boards:
+`python3 scripts/estimate_tps.py` prints the whole calculation (also for 4 boards). Time per token with 3 boards:
 
 | Part | Basis | AitherZeal | UD-IQ3_XXS |
 |---|---|---:|---:|

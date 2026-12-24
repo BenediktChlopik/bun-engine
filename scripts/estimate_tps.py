@@ -35,6 +35,8 @@ def mean_max_load(n):       # experts on the busiest board when every expert liv
 
 
 def ternary(n):
+    if n == 1:  # 68 % of the experts fit one board, the rest runs on the CPU meanwhile (assumed CPU speed)
+        return 40 * max(0.68 * 8 * 5614 / CLK + TRIP, 0.32 * 8 * 688128 / CPU_BW), 0
     return 40 * (mean_max_load(n) * 5614 / CLK + TRIP), 0
 
 
@@ -61,6 +63,8 @@ def show(name, gpu, t):
 
 for g, bw in GPUS.items():
     print(g)
+    show("1 board, AitherZeal (ternary)", gpu_time(bw), ternary(1))
+    show("1 board, UD-IQ3_XXS, 21 layers on the board", gpu_time(bw), q4k_rows(1, 21))
     for n in (2, 3, 4):
         show("%d boards, AitherZeal (ternary)" % n, gpu_time(bw), ternary(n))
         show("%d boards, UD-IQ3_XXS, first version" % n, gpu_time(bw), q4k_whole_experts(n))
