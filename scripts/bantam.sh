@@ -24,6 +24,9 @@
 #   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
+#   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B (Q4_K, 15.7 GB) / its draft model (1.9 GB)
+#   scripts/bantam.sh muse [--ctx N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
+#                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 #                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
 #   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
@@ -230,6 +233,34 @@ build_fast() {
     -DGGML_CUDA_FORCE_MMQ=ON -DCMAKE_CUDA_ARCHITECTURES="61-virtual;80-virtual" "$@"  # Bantam's settings for Turing
   cmake --build "$FAST/build" -j "$(nproc)" --target llama-server llama-fit-params ggml-rpc-server
   "$FAST/build/bin/llama-server" --list-devices
+  build_fast_plugin
+}
+
+# The boards' plugin, built against the newer engine (for "muse")
+FAST_PLUGIN="$ROOT/build-fast/libggml-tritfabric.so"
+build_fast_plugin() {
+  if ! command -v clang++ >/dev/null; then echo "note: no clang++, so no FPGA plugin for this engine"; return; fi
+  cmake -S "$ROOT/host" -B "$ROOT/build-fast" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$FAST" >/dev/null
+  ninja -C "$ROOT/build-fast" ggml-tritfabric
+}
+
+# Muse Glimmer 1.5 30B, a dense model: scripts/muse.py plans the layers and starts llama-server
+MUSE_DIR="$ROOT/models/muse-glimmer-1.5"
+MUSE_MODEL="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf}"
+MUSE_DFLASH="${MUSE_DFLASH:-$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf}"
+muse() {
+  local a args=() bin="${Q4_BIN:-$FAST/build/bin}"
+  [[ -f "$MUSE_MODEL" ]] || die "model not found: $MUSE_MODEL (scripts/bantam.sh download muse, or set MUSE_MODEL)"
+  [[ -x "$bin/llama-server" && -x "$bin/llama-fit-params" ]] || die "the newer engine is not built: scripts/bantam.sh build-fast"
+  ((CARDS == 0)) || [[ -f "$FAST_PLUGIN" ]] || die "no FPGA plugin for this engine: scripts/bantam.sh build-fast"
+  for a in "$@"; do
+    if [[ "$a" == --dflash ]]; then
+      [[ -f "$MUSE_DFLASH" ]] || die "no draft model: scripts/bantam.sh download muse-dflash"
+      args+=(--dflash "$MUSE_DFLASH")
+    else args+=("$a"); fi
+  done
+  exec python3 "$ROOT/scripts/muse.py" --bin "$bin" --model "$MUSE_MODEL" --plugin "$FAST_PLUGIN" --cards "$CARDS" \
+    --threads "${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}" --host "${Q4_HOST:-127.0.0.1}" ${args[@]+"${args[@]}"}
 }
 
 # Several GPUs + the boards: scripts/cluster.py plans the layers and starts llama-server
@@ -293,9 +324,18 @@ case "$cmd" in
   cluster) cluster "$@" ;;
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
+  muse) muse "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
+    if [[ "${1:-}" == muse || "${1:-}" == muse-dflash ]]; then
+      command -v aria2c >/dev/null || die "install aria2c"
+      f=Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+      [[ "$1" == muse ]] || f="dflash-$f"
+      mkdir -p "$MUSE_DIR"
+      "$BANTAM/scripts/dl.sh" meta-models/Muse-Glimmer-1.5-30B-GGUF "$f" "$MUSE_DIR"
+      exit
+    fi
     if [[ "${1:-}" == dflash2 ]]; then  # small draft model for --dflash
       command -v aria2c >/dev/null || die "install aria2c"
       "$BANTAM/scripts/dl.sh" unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")"

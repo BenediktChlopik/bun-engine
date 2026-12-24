@@ -176,4 +176,5 @@ def main():
     print("wrote %s: %d tensors, seed %d" % (out, len(ts), seed))
 
 
-main()
+if __name__ == "__main__":
+    main()

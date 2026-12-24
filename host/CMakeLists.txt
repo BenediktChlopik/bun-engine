@@ -567,6 +567,7 @@ if (TRITFABRIC_BANTAM_LLAMA)
         src/bantam/ggml_tritfabric.cpp
         src/bantam/expert_server.cpp
         src/bantam/kquant_experts.cpp
+        src/bantam/dense_ffn.cpp
     )
     target_include_directories(ggml-tritfabric PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include" "${TRITFABRIC_BANTAM_LLAMA}/ggml/src")
     target_link_libraries(ggml-tritfabric PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
@@ -582,6 +583,11 @@ if (TRITFABRIC_BANTAM_LLAMA)
     target_link_libraries(test_kquant_experts PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
     add_test(NAME kquant_experts COMMAND test_kquant_experts)
 endif()
+
+# feed-forward layers of dense models (docs/muse.md) on mock boards against the host's Q4_K kernels; needs no model and no llama.cpp
+add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/dense_ffn.cpp)
+target_link_libraries(test_dense_ffn PRIVATE tritfabric_fpga1768)
+add_test(NAME dense_ffn COMMAND test_dense_ffn)
 
 # experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)
 add_executable(test_expert_server EXCLUDE_FROM_ALL

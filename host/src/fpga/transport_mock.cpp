@@ -340,6 +340,8 @@ struct MockFpgaTransport::Impl {
         // non-Top-K B * rows_per_ch (fused B * 1024) <= OUT_WORDS_CH, K <= 8192
         if (K > 8192 || static_cast<uint32_t>(B) > core_max_batch(d.op, d.flags, static_cast<uint32_t>(R), static_cast<uint32_t>(K)))
             throw OpError{kErrBadShape};
+        // Q4_K / Q6_K: K a multiple of 256 up to 4,096, activation rows in whole 32-byte beats (K / 256 * 292 bytes: K a multiple of 2,048)
+        if ((d.op == kOpGemmQ4k || d.op == kOpGemmQ6k) && (K % 256 != 0 || K > 4096 || (opt.strict_act_rows && K / 256 * 292 % 32 != 0))) throw OpError{kErrBadShape};
         check_range(d.ch0_word_addr, d.ch0_word_count);
         check_range(d.ch1_word_addr, d.ch1_word_count);
         // streamer reads (core_stream_words): word_count once, x NT for the Top-K lm_head, 1,600 for a slot gate / up

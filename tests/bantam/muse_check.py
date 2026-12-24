@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""scripts/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
+
+usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--n 16]
+Makes a random-weight Muse Glimmer with 5 instead of 52 layers but the real matrix sizes in DIR (1.5 GB; needs numpy and ~7 GB of RAM).
+Exit code 0: the same tokens up to a near tie of the reference, with FFN layers on the boards.
+"""
+import argparse
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+
+import numpy as np
+
+ap = argparse.ArgumentParser()
+for x in ("bin", "plugin", "work"):
+    ap.add_argument("--" + x, required=True)
+ap.add_argument("--cards", default="2")
+ap.add_argument("--n", type=int, default=16)
+ap.add_argument("--vram", default="RPC0=1050,RPC1=1050")
+o = ap.parse_args()
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, HERE)
+argv, sys.argv = sys.argv, sys.argv[:1]
+from make_synthetic_model import ARR, BLK, BOOL, F32, FL, I32, Q4_K, Q6_K, STR, U32, fill, kv, s  # noqa: E402
+sys.argv = argv
+E, FF, VOCAB, LAYERS, PORT = 6656, 19968, 1024, 5, 18097
+
+
+def make(path):
+    P = "muse-glimmer."
+    k = [kv("general.architecture", STR, "muse-glimmer"), kv("general.name", STR, "synthetic")]
+    k += [kv(P + a, U32, b) for a, b in [("block_count", LAYERS), ("context_length", 1048576), ("embedding_length", E), ("feed_forward_length", FF),
+                                         ("attention.head_count", 32), ("attention.head_count_kv", 2), ("attention.key_length", 128),
+                                         ("attention.value_length", 128), ("attention.sliding_window", 2048), ("rope.dimension_count", 128)]]
+    k += [kv(P + a, FL, b) for a, b in [("attention.layer_norm_rms_epsilon", 1e-5), ("rope.freq_base", 5e5), ("logit_scale", 0.2), ("final_logit_softcapping", 20.0)]]
+    k += [kv(P + "attention.sliding_window_pattern", ARR, (BOOL, [i % 4 != 3 for i in range(LAYERS)])), kv("tokenizer.ggml.model", STR, "gpt2"),
+          kv("tokenizer.ggml.pre", STR, "gpt-2"), kv("tokenizer.ggml.tokens", ARR, (STR, ["<f%d>" % i for i in range(VOCAB)])),
+          kv("tokenizer.ggml.token_type", ARR, (I32, [1] * VOCAB)), kv("tokenizer.ggml.merges", ARR, (STR, ["\u0120 \u0120"])), kv("tokenizer.ggml.eos_token_id", U32, 0)]
+    t = [("token_embd.weight", Q4_K, [E, VOCAB]), ("output_norm.weight", F32, [E]), ("output.weight", Q6_K, [E, VOCAB])]
+    for i in range(LAYERS):
+        t += [("blk.%d.%s.weight" % (i, n), ty, ne) for n, ty, ne in [
+            ("attn_norm", F32, [E]), ("post_attention_norm", F32, [E]), ("attn_q", Q4_K, [E, 4096]), ("attn_k", Q4_K, [E, 256]), ("attn_v", Q4_K, [E, 256]),
+            ("attn_output", Q4_K, [4096, E]), ("attn_q_norm", F32, [128]), ("attn_k_norm", F32, [128]), ("attn_gate", Q4_K, [E, 4096]), ("ffn_norm", F32, [E]),
+            ("post_ffw_norm", F32, [E]), ("ffn_gate", Q4_K, [E, FF]), ("ffn_up", Q4_K, [E, FF]),
+            ("ffn_down", Q6_K if i == 1 else Q4_K, [FF, E])]]  # layer 1: a type the boards cannot take
+    size = lambda ty, ne: int(np.prod(ne)) // BLK[ty][0] * BLK[ty][1]
+    head, off = [struct.pack("<IIQQ", 0x46554747, 3, len(t), len(k))] + k, 0
+    for n, ty, ne in t:
+        head.append(s(n) + struct.pack("<I%dQIQ" % len(ne), len(ne), *ne, ty, off))
+        off += -(-size(ty, ne) // 32) * 32
+    head = b"".join(head)
+    rng = np.random.default_rng(3)
+    with open(path + ".part", "wb") as f:
+        f.write(head + b"\0" * (-len(head) % 32))
+        for n, ty, ne in t:
+            b = fill(rng, n, ty, ne)
+            f.write(b + b"\0" * (-len(b) % 32))
+    os.replace(path + ".part", path)
+
+
+clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
+rng = np.random.default_rng(4)
+prompt = [int(x) for x in rng.integers(1, VOCAB, 45)]
+
+
+def run(name, cmd, env):
+    path = os.path.join(o.work, name + ".log")
+    with open(path, "w") as log:
+        p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
+    try:
+        for _ in range(900):
+            try:
+                if json.load(urllib.request.urlopen("http://127.0.0.1:%d/health" % PORT, timeout=2)).get("status") == "ok":
+                    break
+            except Exception:
+                pass
+            if p.poll() is not None:
+                sys.exit("%s exited:\n%s" % (name, open(path).read()[-3000:]))
+            time.sleep(1)
+        body = {"prompt": prompt, "n_predict": o.n, "temperature": 0, "return_tokens": True, "cache_prompt": False, "ignore_eos": True, "n_probs": 20}
+        req = urllib.request.Request("http://127.0.0.1:%d/completion" % PORT, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        r = json.load(urllib.request.urlopen(req, timeout=1800))
+    finally:
+        p.terminate()
+        p.wait()
+    print("%-8s %s" % (name, r["tokens"]), flush=True)
+    return r["tokens"], [{t["id"]: t["logprob"] for t in c["top_logprobs"]} for c in r["completion_probabilities"]], open(path).read()
+
+
+os.makedirs(o.work, exist_ok=True)
+model = os.path.join(o.work, "muse-synthetic.gguf")
+if not os.path.exists(model):
+    make(model)
+small = ["--cache-ram", "0", "--no-repack"]
+ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", model, "-c", "512", "-np", "1", "-t", "2", "--fit", "off", "-ub", "64", "-b", "64", "--port", str(PORT)] + small, clean)
+workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18073", "18074")]
+try:
+    time.sleep(2)
+    cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--threads", "2",
+           "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", "512", "--ub", "64", "--port", str(PORT), "--"] + small
+    tok, _, log = run("muse", cmd, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
+finally:
+    for w in workers:
+        w.terminate()
+print("\n".join("  " + x[:170] for x in log.splitlines() if "[tritfabric]" in x or x.startswith(("RPC", "FPGA", "CPU", "note"))))
+first = next((i for i, (a, b) in enumerate(zip(ref, tok)) if a != b), None)
+bad = len(ref) != len(tok) or "layer calls on the FPGAs" not in log
+if first is not None:
+    margin = prob[first][ref[first]] - prob[first].get(tok[first], -99)
+    print("first difference at token %d, margin %.4f" % (first, margin))
+    bad |= margin > 0.05
+print("[FAIL] muse" if bad else "[PASS] muse: %d of %d tokens compared equal" % (first if first is not None else len(ref), len(ref)))
+sys.exit(bad)

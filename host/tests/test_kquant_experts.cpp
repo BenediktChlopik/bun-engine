@@ -114,6 +114,7 @@ int main() {
             fpga::MockOptions mo;
             mo.compute_threads = 2;
             mo.unpack_cache_bytes = 0;
+            mo.strict_act_rows = false;  // KNOWN ISSUE: the silicon refuses the 512-column down matrices (docs/muse.md)
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
         kq::KquantExperts ex(std::move(bs), planned, 2);

@@ -1,10 +1,29 @@
 # TritFabric Linux: a 35B model on small GPUs and $50 FPGAs
 
 Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old Microsoft FPGA 1768 boards.
+Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
+
+**Status:** tested only in simulation so far. No real GPU, board or model file has been used with this fork yet.
+
+> **Known issue:** UD-IQ3_XXS **with FPGAs** will probably stop with an error on real boards: the bitstream refuses the size of one matrix
+> ([details](docs/muse.md#known-issue-experts-of-ud-iq3_xxs-on-real-boards)). Not affected: everything without FPGAs, AitherZeal, `dual`, Muse.
+
+## Which setup fits?
+
+| You have | Use | Why |
+|---|---|---|
+| One GPU | `run`, no FPGA | easiest start |
+| Two GPUs | `cluster --mtp`, no FPGA | fastest single chat without untested FPGA parts |
+| Two GPUs + boards, one chat | `cluster --mtp` with `CARDS=1` | a few tok/s more at best; blocked by the known issue above |
+| GPUs + boards, two requests at a time | `dual` | GPUs and boards work independently |
+| Muse Glimmer 1.5 30B | `muse` | a dense model; from two boards on, the FPGAs help even a single chat |
+| Only boards | `start_server.sh` | works without a GPU, with the weaker AitherZeal model |
+
+Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start)).
 
 ## Speed estimates with a 256K window (tok/s)
 
-> **Estimates, not measurements.** This fork has so far run only in simulation: no real GPU, FPGA or model file.
+> **Estimates, not measurements.**
 > First number pair: a fresh chat. Second: the window is nearly full.
 
 **UD-IQ3_XXS** (3-bit)
@@ -34,6 +53,7 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 4. Behind a nearly full window 40 is **not** expected without boards. Ways up: `QUANT_NAME=UD-IQ2_XXS` (faster, weaker answers) or a third
    GPU.
 
+- **With FPGA** (UD-IQ3_XXS): only once the known issue above is fixed.
 - **†** The boards need our patch in the newer engine; that path has never run. One to three boards are estimated the same there.
 - **Reading a long prompt takes a while:** 213K tokens took about 14 minutes on a 6 GB card (Bantam). Later turns reuse it.
 - **KV cache:** `q4_0` above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
@@ -42,7 +62,9 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 ## What the FPGAs are good for
 
 **They do not make a single chat much faster.** The boards compute only the experts, about 5-9 ms of a 30-37 ms token, and take turns with
-the GPU in every layer. Even with experts in no time, an RTX 2060 would stop at 36-42 tok/s. With two GPUs, more than one board adds nothing.
+the GPU in every layer. Even with experts in no time, an RTX 2060 is
+estimated to stop at 36-42 tok/s. With two GPUs, more than
+one board is estimated to add nothing.
 
 **Better: let them work on their own.** `dual` starts two independent servers, one on the GPUs and one on the boards. Use the GPUs for your
 chat and the boards for a second request, such as a background agent.
@@ -64,6 +86,9 @@ chat and the boards for a second request, such as a background agent.
   DFlash2 and system tuning, against 32 with a llama.cpp that had no expert cache. Our FPGA plugin does not work with it.
 - **A used RTX 3090:** [155-314 tok/s](https://github.com/feveromo/qwen4-3090) depending on engine and text; asking price around 925 EUR in
   December 2026.
+
+**Muse Glimmer 1.5 30B** is where the boards help most: it has no experts and does not fit the GPUs, so the boards replace slow CPU memory.
+Estimate for RTX 2060 + GTX 1660: 3-5 tok/s without boards, 8-9 with four ([details](docs/muse.md)).
 
 Full research (German): [report and notes](<research_notes/Mehr Nutzen für die FPGAs/bericht.md>).
 
@@ -96,7 +121,15 @@ Sources: [qwen4-turing-lab](https://github.com/luisfelrib/qwen4-turing-lab), [qw
 
 ## Start
 
-Needs Linux, an NVIDIA GPU (RTX 20 / GTX 16 or newer), the CUDA 12 toolkit, clang, cmake and ninja.
+| | Needed |
+|---|---|
+| System | x86-64 Linux (built on Ubuntu 24.04), CPU with AVX2 |
+| GPU | NVIDIA RTX 20 / GTX 16 or newer, driver 525.60.13 or newer, CUDA 12 toolkit |
+| Tools | clang 17 or newer, cmake, ninja, git, Python 3, aria2 |
+| RAM | 32 GB; about 43 GiB for `dual` |
+| Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 15.7 GB for Muse |
+
+### GPUs
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
@@ -113,7 +146,7 @@ runs/bantam/start-tuned.sh               # starts that one
 `tune` tries both engines, where the experts live, `--mtp` and DFlash2, how much the CPU takes over, the CPU socket and the prompt
 block size. Every try loads the model again, so it takes a while. For one of two GPUs: `CUDA_VISIBLE_DEVICES=0`.
 
-By hand instead:
+### By hand
 
 ```bash
 CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU
@@ -122,17 +155,38 @@ CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # on
 CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
 CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
 CARDS=4 scripts/bantam.sh dual --ctx 65536 --mtp                             # GPUs on port 8080, 4 FPGAs as a second server on 8081
+CARDS=4 scripts/bantam.sh muse --ctx 16384                                   # Muse Glimmer 1.5 30B, first: download muse
 scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # both alone, then at the same time
-scripts/bantam.sh bench                                        # tok/s of the running server; please send us yours
+scripts/bantam.sh bench                                        # tok/s of the running server; please open an issue with yours
 scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
 ```
 
-`dual` needs AitherZeal and its own FPGA images first: [INSTALLATION.md](INSTALLATION.md#two-servers-gpus-and-boards-side-by-side-dual).
+The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`:
 
-The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`. FPGA setup, AitherZeal, Docker and systemd:
-[INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it.
+```bash
+curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":64}'
+```
 
-**A laptop as a third GPU** (e.g. Legion 5 with RTX 2060): `scripts/bantam.sh worker <its address>` there, `--rpc <address>:50052` here
+Docker and systemd: [INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it.
+
+### FPGAs
+
+1. Get the bitstream: it is not in this repository, but in the [original project's releases](https://github.com/flufy3d/TritFabric/releases)
+   as `tf_shell-175MHz.sof.zip`. Load `tf_shell.sof` into every board over JTAG, then reboot warm. Our scripts never program a board
+   ([FAQ](docs/faq.md#the-fpga-1768-card)).
+2. Turn on VT-d and "MMIO above 4 GB" in the BIOS and add `intel_iommu=on iommu=pt` to the kernel command line.
+3. `sudo scripts/setup_linux_fpga.sh` hands the boards to the server. Every board must show `link 8.0 GT/s PCIe x8`.
+4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way, but see the known issue.
+5. **`dual` and boards without a GPU** need AitherZeal and packed images. Packing needs the measured expert ranking `hotness_3domain.json`,
+   which is **not in this repository** ([how it was measured](reports/m2b-expert-hotness.md)).
+
+Every step with its check: [FPGA setup](INSTALLATION.md#6-optional-fpga-1768-boards) ·
+[`dual`](INSTALLATION.md#two-servers-gpus-and-boards-side-by-side-dual).
+
+### Laptop as a third GPU
+
+For example a Legion 5 with RTX 2060: `scripts/bantam.sh worker <its address>` there, `--rpc <address>:50052` here
 ([steps](INSTALLATION.md#a-laptop-with-a-gpu-as-second-machine-eg-lenovo-legion-5-rtx-2060-6-gb)). It can also make things slower, so let
 `tune --rpc ...` compare. The link has no login and no encryption: trusted LAN only.
 
@@ -140,6 +194,7 @@ The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`. FPGA setup, Aith
 
 The model has 10,240 small "expert" networks and uses 8 per layer for each token. The GPU computes everything else. The experts are cached
 on the GPUs, with the rest in RAM, or sit in the FPGAs' own memory.
+With `dual`, the boards run a second model of their own, together with the CPU.
 
 What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 
@@ -147,6 +202,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 - **3-bit models on the FPGAs** without a new bitstream (IQ3_XXS weights change by ~1.9 %).
 - **Several boards and several GPUs** for one model, with automatic planning.
 - **Linux** instead of Windows, using the kernel's VFIO.
+- **Two servers side by side** (`dual`), so that GPUs and boards do not wait for each other.
 
 ## Tests
 
@@ -164,13 +220,41 @@ original engine:
 | Board computes the cache misses, Bantam's engine | 10, then a near tie |
 | Fixed layers + cache on the main GPU, with and without `--mtp` | 16 of 16 |
 | `tune` against a stand-in server | picks the fastest settings |
+| Muse Glimmer (5 layers), two GPUs + 2 or 4 boards | 16 of 16 |
 | `dual` and `bench --with` against stand-in servers | start, CPU split, stop and measurement work |
 
 Not tested: CUDA, real boards, accepted `--mtp` guesses, a real network.
 
+The script tests need no model, GPU or board:
+
+```bash
+python3 tests/bantam/tune_check.py
+python3 tests/bantam/dual_check.py
+```
+
+## Problems?
+
+| What you see | What to do |
+|---|---|
+| `tune` prints `failed` for a setting | normal for settings that do not fit; the last log is `runs/bantam/tune.log` |
+| Out of GPU memory | smaller `--ctx`, or use less of a card: `cluster --vram CUDA0=5000` |
+| Very slow answers | model on a hard disk or too little RAM: use an SSD, close other programs |
+| `no 1172:E003 device found` | bitstream not loaded, or no warm reboot afterwards |
+| `IOMMU inactive` | VT-d is off or the kernel option is missing |
+| `dual`: the GPU server gets much slower | fewer CPU cores for the boards: `--board-cores N` |
+
+More: [troubleshooting](INSTALLATION.md#9-troubleshooting).
+
+## Next steps
+
+1. Measure the GPUs alone on real hardware (`tune`, then `bench`).
+2. Fix the known issue, then test one real board and after that several.
+3. Measure how much the two servers of `dual` slow each other down (`bench --with`).
+4. Replace the estimates above with measured numbers.
+
 ## More
 
-[GPU + FPGA in detail](docs/bantam.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
+[GPU + FPGA in detail](docs/bantam.md) · [Muse Glimmer](docs/muse.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
 [FAQ](docs/faq.md) · [architecture](docs/architecture.md) · [answer quality](reports/quality-benchmarks.md) ·
 [original README](docs/README-upstream-windows.md)
 

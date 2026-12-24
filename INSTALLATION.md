@@ -204,6 +204,16 @@ CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
 
+### Muse Glimmer 1.5 30B
+Dense model, other files and another planner than Qwen4. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`.
+```bash
+scripts/bantam.sh build-fast                  # check: ends with "Linking CXX shared module libggml-tritfabric.so" (or "no work to do")
+scripts/bantam.sh download muse
+CARDS=4 scripts/bantam.sh muse --dry-run      # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
+CARDS=4 scripts/bantam.sh muse                # check in the log: "[tritfabric] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
+```
+Details and limits: `docs/muse.md`.
+
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`tritfabric_server`), section 4 (AitherZeal),
 section 6 (boards bound; images packed with `--cards N`, which needs the hotness file) and `scripts/bantam.sh build-fast`. The expert-only

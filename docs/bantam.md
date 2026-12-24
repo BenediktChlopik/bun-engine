@@ -36,6 +36,8 @@ update of Bantam never touches a file of ours. What *can* change is llama.cpp's 
 - **Model choice:** this section is about AitherZeal; ordinary quants such as UD-IQ3_XXS work differently, see the next section.
 
 ## UD-IQ3_XXS and other ordinary quants
+> **Known issue:** the shipped bitstream should refuse the 512-column down matrices of this path ([details](muse.md#known-issue-experts-of-ud-iq3_xxs-on-real-boards)).
+
 ```bash
 scripts/bantam.sh download UD-IQ3_XXS                 # Bantam's own setup script
 CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # which layers can go to the boards

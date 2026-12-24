@@ -148,3 +148,20 @@ print("two servers (dual), RTX 2060 + GTX 1660 without --mtp at 16K, upper bound
 for n, (lo, hi) in {1: (20.4, 20.9), 2: (26, 30), 3: (33, 38)}.items():
     print("  %d board(s): GPUs %2.0f - %2.0f + boards %2.0f - %2.0f = up to %2.0f - %2.0f tok/s in total"
           % (n, 1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04)), lo, hi, 1 / (f[0] + up(0.08)) + lo, 1 / (f[1] + up(0.04)) + hi))
+# scripts/bantam.sh muse: Muse Glimmer 1.5 30B, dense, Q4_K. Bytes from the shapes at 4.5 bits per weight: feed-forward 3 x 6656 x 19968 per
+# layer; attention with its gate and the output go to the GPUs. Boards: 1 word per cycle and channel, columns padded to 8192 / 20480
+# (dense_ffn.hpp). Assumed: 4.8 GB of weights fit a 6 GB card at 16K context, GPUs reach 75 % of their memory bandwidth, a handoff per
+# layer outside the GPUs 0.1 .. 0.2 ms, the CPU 20 .. 40 GB/s. Nobody has measured any of it.
+print("Muse Glimmer 1.5 30B, RTX 2060 + GTX 1660, 16K, no draft model")
+FFN = 3 * 6656 * 19968 * 4.5 / 8
+REST = 52 * (3 * 6656 * 4096 + 2 * 6656 * 256) * 4.5 / 8 + 6656 * 202048 * 4.5 / 8
+on_gpu = int((2 * 4.8e9 - REST) / FFN)
+gpus = sum((REST + on_gpu * FFN) / 2 / (0.75 * bw) for bw in (336e9, 192e9))
+WORDS_CH = lambda n: -(-19968 // n) * 64 + -(-3328 // n) * 160  # words per layer, board and channel
+for n in range(5):
+    left = 52 - on_gpu
+    b = min(left, (2**25 - 8) // WORDS_CH(n)) if n else 0
+    board = b * (WORDS_CH(n) / CLK + 10 * JOB / CLK + 2 * TRIP) if n else 0
+    t = [gpus + board + left * h / 40 + (left - b) * FFN / bw for h, bw in ((HANDOFF[1], 20e9), (HANDOFF[0], 40e9))]
+    print("  %d board(s): %d layers on the GPUs, %d on the boards, %d on the CPU: GPUs %.0f + boards %.0f ms = %4.1f - %4.1f tok/s"
+          % (n, on_gpu, b, left - b, gpus * 1e3, board * 1e3, 1 / t[0], 1 / t[1]))
