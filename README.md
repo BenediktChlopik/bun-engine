@@ -2,56 +2,67 @@
 
 Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old Microsoft FPGA 1768 boards.
 
-## Speed estimates at 256K context (tok/s)
+## Speed estimates with a 256K window (tok/s)
 
-> **Estimates, not measurements.** This fork has so far run only in simulation: no real GPU, FPGA or model file. The values hold for a
-> nearly full 256K window; a short chat is faster.
+> **Estimates, not measurements.** This fork has so far run only in simulation: no real GPU, FPGA or model file.
+> First number pair: a fresh chat. Second: the window is nearly full.
 
 **UD-IQ3_XXS** (3-bit)
 
-| GPU | No FPGA | 1 FPGA | 2 FPGAs | 3 FPGAs |
-|---|---:|---:|---:|---:|
-| RTX 2060 + GTX 1660, `--mtp` | 23-30 | 23-30 | 23-30 | 23-30 |
-| RTX 2060 + GTX 1660 | 22-25 | 21-26 | 21-26 | 21-26 |
-| GTX 1660 SUPER | 19-22 | 17-20 | 19-22 | 19-23 |
-| RTX 2060 | 19-22 | 17-20 | 19-22 | 19-23 |
-| GTX 1660 | 17-20 | 16-19 | 17-20 | 18-21 |
+| GPU | No FPGA | With FPGA |
+|---|---:|---:|
+| **RTX 2060 + GTX 1660, newer engine, `--mtp`** | **37-47** / 30-38 | 45-57 / 35-45 † |
+| RTX 2060 + GTX 1660, newer engine | 35-39 / 28-31 | - |
+| RTX 2060 + GTX 1660, Bantam's engine, `--mtp` | 35-41 / 29-34 | 39-46 / 31-38 |
+| RTX 2060 or GTX 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 28-32 / 23-26 |
+| GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 25-28 / 21-24 |
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
 
 | GPU | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|
-| RTX 2060 / GTX 1660 SUPER | 19-23 | 19-24 | 20-24 |
-| GTX 1660 | 18-21 | 18-21 | 18-22 |
-| None (Dell R630, rougher estimate) | 21 | 25-29 | 32-37 |
+| RTX 2060 / GTX 1660 SUPER | 28-32 / 23-26 | 29-33 / 24-27 | 30-34 / 24-28 |
+| GTX 1660 | 25-28 / 21-24 | 25-28 / 21-24 | 26-29 / 22-24 |
+| None (Dell R630, rougher, full window) | 21 | 25-29 | 32-37 |
 
-- **Reading a long prompt takes a while:** filling 213K tokens took about 14 minutes on a 6 GB card (249 tok/s, measured by Bantam).
-- **Use Bantam's engine above 64K.** It has a patch for long contexts; without it Bantam measured 6 instead of 25 tok/s at 256K. The
-  newer engine (`build-fast`) does not have that patch, so the launcher picks Bantam there by itself.
-- **KV cache:** `q4_0` at 256K, which is the default above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
-- **Two GPUs** need ~18 GiB of RAM. The boards compute what the expert cache misses; with Bantam's engine that is about a draw.
-- **One GPU + one FPGA** is probably slower than the GPU alone. A GPU plus 3 boards needs 4 PCIe slots.
+**How to get 40 tok/s or more**
+
+1. Two GPUs, the newer engine and ~18 GiB of free RAM.
+2. Let the CPU compute most of the cache misses. On a GTX 1660 SUPER others measured 42 instead of 29 tok/s from that alone (short chat).
+   It depends on CPU and RAM, so `tune` tries it.
+3. A draft model: `--mtp`, or `--dflash` (DFlash2, strongest on code). `tune` tries both.
+4. Behind a nearly full window 40 is **not** expected without boards. Ways up: `QUANT_NAME=UD-IQ2_XXS` (faster, weaker answers) or a third
+   GPU.
+
+- **†** The boards need our patch in the newer engine; that path has never run. One to three boards are estimated the same there.
+- **Reading a long prompt takes a while:** 213K tokens took about 14 minutes on a 6 GB card (Bantam). Later turns reuse it.
+- **KV cache:** `q4_0` above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
+- **One GPU + one FPGA** brings little. A GPU plus 3 boards needs 4 PCIe slots.
 
 <details>
 <summary>Measured by others, and how we estimate</summary>
 
-| Measured | Model | Context | tok/s |
+| Measured on one card | Model | Window | tok/s |
 |---|---|---:|---:|
-| 6 GB card, Bantam | UD-IQ2_XXS | 256K | 24.6 |
-| 6 GB card, Bantam | UD-IQ2_M | 256K | 21.9 |
+| GTX 1660 SUPER, ik_llama.cpp, 92 % of the misses on the CPU | UD-IQ4_XS | short | 41.8 |
+| the same, all misses uploaded | UD-IQ4_XS | short | 29.2 |
+| GTX 1060 6 GB, patched llama.cpp, DFlash2 | not stated | 256K, short chat | 35-38 |
+| 6 GB card, Bantam | UD-IQ2_XXS | 256K, 213K filled | 24.6 |
+| 6 GB card, Bantam | UD-IQ2_M | 256K, 213K filled | 21.9 |
 | GTX 1660 SUPER, Bantam | UD-IQ3_XXS | 16K | 27-30 |
-| i7-5820K, CPU only | AitherZeal | 64K | 15.3 |
-| + 1 FPGA | AitherZeal | 64K | 20.9 |
-| + 1 FPGA | AitherZeal | 128K | 20.4 |
+| i7-5820K + 1 FPGA, no GPU | AitherZeal | 128K | 20.4 |
 
-Sources: [TritFabric reports](reports/),
-[Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md). Nobody has measured UD-IQ3_XXS at 256K.
+Sources: [qwen4-turing-lab](https://github.com/luisfelrib/qwen4-turing-lab), [qwen4-6gb](https://github.com/cloudwithax/qwen4-6gb),
+[Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md), [TritFabric reports](reports/).
 
-- **256K:** the 16K estimate (`python3 scripts/estimate_tps.py`) plus 12-17 ms per token for long-context attention and a smaller expert
-  cache. That matches the step Bantam measured with UD-IQ2 models.
-- **GPU:** Bantam's profile of a 1660 SUPER. The RTX 2060 counts as equal, the GTX 1660 as 4.7 ms slower.
-- **Boards:** cycle counts measured on a real board, plus 4-8 ms per token for handoffs (assumed).
-- **Two GPUs:** shared expert cache; `--mtp` draft guesses right 74-93 % of the time, as Bantam measured at short contexts.
+`python3 scripts/estimate_tps.py` prints the calculation:
+
+- **Full window:** 6.5-7.5 ms more per token, from Bantam's runs after taking out the effect of the smaller cache.
+- **Newer engine:** reads only the selected cells of a long context ([llama.cpp #33007](https://github.com/ggml-org/llama.cpp/pull/33007)).
+  Assumed as good as Bantam's patch, and 2-4 ms faster per token.
+- **Two GPUs:** the shared cache holds about a third of the experts at 256K; 87-92 % hits (read off Bantam's curve).
+- **GPU:** Bantam's profile of a 1660 SUPER; RTX 2060 counted as equal, GTX 1660 as slower.
+- **`--mtp`:** 74-93 % of the guesses are right, as Bantam measured. **`--dflash`** and the CPU's share are not in the estimates.
 
 </details>
 
@@ -65,23 +76,25 @@ scripts/gpu_driver.sh                    # checks card, driver and toolkit
 scripts/bantam.sh build                  # engine 1 (Bantam)
 scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
 scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
+scripts/bantam.sh download dflash2       # small draft model (optional)
 
 CARDS=0 scripts/bantam.sh tune --ctx 262144   # tries the settings, keeps the fastest (CARDS = number of FPGAs)
 runs/bantam/start-tuned.sh               # starts that one
 ```
 
-`tune` tries both engines, where the experts live, the draft head (`--mtp`), how much the CPU takes over, the CPU socket and the prompt
+`tune` tries both engines, where the experts live, `--mtp` and DFlash2, how much the CPU takes over, the CPU socket and the prompt
 block size. Every try loads the model again, so it takes a while. For one of two GPUs: `CUDA_VISIBLE_DEVICES=0`.
 
 By hand instead:
 
 ```bash
 CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU
-CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   # newer engine, short contexts only
+CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144   # newer engine
 CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU + 3 FPGAs
 CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
 CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
 scripts/bantam.sh bench                                        # tok/s of the running server; please send us yours
+scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
 ```
 
 The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`. FPGA setup, AitherZeal, Docker and systemd:

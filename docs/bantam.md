@@ -130,7 +130,7 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Newer engine (`scripts/bantam.sh build-fast`):** an unpatched llama.cpp at the commit pinned in `bantam.sh`, used by `cluster` when
   `CARDS=0`. With pinned experts and CUDA it looks up the cache within the GPU graph for up to 8 tokens
   ([its docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
-  comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it: compare both beyond ~64K. With `--rpc`,
+  comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it, but it has an equivalent (row lists, llama.cpp #33007). With `--rpc`,
   run `build-fast` on both machines and start `ENGINE=fast scripts/bantam.sh worker ...`; the lookup within the graph then does not apply
   to the remote GPU. The in-graph path needs CUDA and is untested here.
 - **`scripts/bantam.sh bench`** measures the running server (prose, code, editing).
@@ -163,3 +163,7 @@ Starts `cluster` with one change after another and keeps a change if generation 
 faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. With one
 GPU, Bantam's own `run.sh` plan (`scripts/bantam.sh run`) is not part of it: compare with `bench` while that server runs.
 
+## DFlash2 draft model (`cluster --dflash`)
+`scripts/bantam.sh download dflash2` fetches it (`DFLASH_MODEL` picks another file), `DFLASH_N` sets the drafted tokens (default 3). Newer
+engine only, instead of `--mtp`. It sits on the main GPU and takes its VRAM from the expert cache. Planned and started with a stand-in file
+only: neither the real draft model nor the download has been tried.
