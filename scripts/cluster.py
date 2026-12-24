@@ -91,12 +91,13 @@ class Plan:
         self.a, self.order, self.cards = a, order, cards
         self.n_all, self.n_trunk, self.experts = model
         self.blocks, self.n_main, self.cache, self.misses = [], 0, None, []
+        self.fixed = False  # with a cache: the other GPUs hold their own experts, only the main GPU has a cache
         # the draft layer's experts and its context live on the main GPU; with boards its experts go there
         self.draft = 0 if not a.mtp else 600 + (0 if cards else sum(self.experts[il][0] for il in range(self.n_trunk, self.n_all)))
 
     def place(self):
         if self.cache is not None:
-            return [], [], list(range(sum(self.blocks) if self.misses is None or self.misses else 0, self.n_trunk))  # "CPU" = pinned RAM behind the GPUs' cache
+            return [], [], list(range(sum(self.blocks) if self.fixed else 0, self.n_trunk))  # "CPU" = pinned RAM behind the GPUs' cache
         start = sum(self.blocks)
         rest = list(range(start, self.n_trunk))
         cap = min(capacity(self.cards, self.a.cpu_share) - self.a.mtp, self.a.board_layers) if self.cards else 0
@@ -169,17 +170,18 @@ class Plan:
         return spare
 
 
-    def solve_misses(self):
-        cards = self.cards
+    def solve_main(self, boards=True):
+        """the other GPUs hold their layers' experts, the main GPU caches the rest; the boards (if any) compute its misses"""
+        cards = self.cards if boards else 0
         self.__init__(self.a, (self.n_all, self.n_trunk, self.experts), self.order, 0)
         self.solve()
         blocks = self.blocks
-        self.cache, self.misses = 0, None
+        self.cache, self.fixed = 0, True
         spare = self.fits(blocks, 0)
         self.cache = spare[-1]
         # rows that do not fit the boards are computed by the CPU at the same time; a miss is one expert, so it may take more of them here
         mine = [il for il in range(sum(blocks), self.n_trunk) if self.experts[il][1]]
-        self.misses = mine[:min(capacity(cards, max(self.a.cpu_share, 0.75) if self.a.cpu_share else 0), self.a.board_layers)]
+        self.misses = [] if not cards else mine[:min(capacity(cards, max(self.a.cpu_share, 0.75) if self.a.cpu_share else 0), self.a.board_layers)]
         return spare
 
     def solve_cache(self):
@@ -233,7 +235,10 @@ def main():
     ap.add_argument("--port", default="8080")
     ap.add_argument("--mtp", action="store_true")
     ap.add_argument("--board-layers", type=int, default=40, help="at most this many trunk layers on the boards")
-    ap.add_argument("--experts", default="auto", choices=("auto", "cache", "misses", "place"))
+    ap.add_argument("--experts", default="auto", choices=("auto", "cache", "main", "misses", "place"),
+                    help="cache: one cache over all GPUs; main: the others hold fixed layers, only the main GPU has a cache; misses: main + "
+                         "the boards compute its misses; place: fixed layers everywhere")
+    ap.add_argument("--cache-cpu-share", type=float, default=0, help="cache / main: part of the misses that the CPU computes instead of uploading them")
     ap.add_argument("--miss-share", type=float, default=0.8, help="--experts misses: part of the misses for the boards, the rest refreshes the cache")
     ap.add_argument("--dry-run", action="store_true")
     argv = sys.argv[1:]
@@ -260,27 +265,42 @@ def main():
     ram = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 1024
     pinned = need + 6 * 1024 <= ram  # Bantam's margin: 2.5 GiB for host buffers, 3.5 GiB for the system
     spare = None
-    if a.rpc and a.experts == "auto":
-        a.experts = "place"  # cache and misses would upload experts over the network token by token
     if a.experts == "misses" and not a.cards:
         raise SystemExit("--experts misses needs a board")
-    if a.cards and (a.experts == "misses" or (a.experts == "auto" and pinned)):
-        spare = plan.solve_misses()
-        if plan.cache < 300 or not plan.misses:  # everything fits the GPUs, or nothing is left for a cache
-            if a.experts == "misses":
-                raise SystemExit("no expert cache with misses for the boards here (%d MiB of cache left)" % plan.cache)
+    if not 0 <= a.cache_cpu_share <= 1:
+        raise SystemExit("--cache-cpu-share must be 0 .. 1")
+    mode = a.experts
+    if mode == "auto":
+        if main_gpu[0].startswith("RPC"):
+            mode = "place"  # a cache on a remote GPU would send experts over the network for every token
+        elif a.cards:
+            mode = "misses" if pinned else "place"
+        elif a.rpc:  # no shared cache: its remote part would do the same
+            mode = "main" if pinned else "place"
+            if pinned:
+                spare = plan.solve()
+                if not plan.place()[2]:
+                    mode = "place"  # no expert is left for the CPU: nothing to cache
+                else:
+                    spare = None
+        else:
+            mode = "cache" if need > sum(d[2] for d in order) * 0.75 else "place"  # otherwise try to hold all of them for good
+    if mode in ("main", "misses"):
+        spare = plan.solve_main(mode == "misses")
+        if plan.cache < 300 or (mode == "misses" and not plan.misses):  # everything fits the GPUs, or nothing is left for a cache
+            if a.experts != "auto":
+                raise SystemExit("--experts %s does not work here: %d MiB left for a cache, %d layers for the boards" % (mode, plan.cache, len(plan.misses)))
             spare, plan = None, Plan(a, model, order, a.cards)
-    elif a.experts != "place" and not (a.experts == "auto" and a.cards):
-        if need > sum(d[2] for d in order) * 0.75 or a.experts == "cache":  # otherwise try to hold all of them for good
-            spare = plan.solve_cache()
-            if plan.cache < 300:
-                if a.experts == "cache":
-                    raise SystemExit("no room for an expert cache: use a smaller --ctx or --ub")
-                plan.cache = spare = None
+    elif mode == "cache":
+        spare = plan.solve_cache()
+        if plan.cache < 300:
+            if a.experts == "cache":
+                raise SystemExit("no room for an expert cache: use a smaller --ctx or --ub")
+            spare, plan = None, Plan(a, model, order, a.cards)
     if spare is None:
         spare = plan.solve()
     on_main, fpga, cpu = plan.place()
-    if plan.misses:
+    if plan.fixed:
         first = 0
         for (dev, name, free), n in zip(order, plan.blocks):
             say("%-8s: %s, %d MiB free: layers %d-%d with their experts" % (dev, name, free, first, first + n - 1))
@@ -288,9 +308,10 @@ def main():
         rest = sum(model[2][il][0] for il in range(first, model[1]))
         say("%-8s: %s, %d MiB free: layers %d-%d + output, expert cache %d of %d MiB (%.0f %%)"
             % (*main_gpu, first, model[1] - 1, min(plan.cache, rest), rest, min(100, 100 * plan.cache / rest)))
-        say("FPGA    : %d board(s): cache misses of %d layers, %.0f %% of the misses" % (a.cards, len(plan.misses), 100 * a.miss_share))
+        if plan.misses:
+            say("FPGA    : %d board(s): cache misses of %d layers, %.0f %% of the misses" % (a.cards, len(plan.misses), 100 * a.miss_share))
         if not pinned:
-            say("warning : not enough RAM to pin the experts: slower, and the boards cannot work inside the GPU graph")
+            say("warning : not enough RAM to pin the experts: slower, and the cache cannot work inside the GPU graph")
     elif plan.cache:
         first, share = 0, [n / (model[0] + 1) for n in plan.blocks + [model[0] + 1 - sum(plan.blocks)]]
         for (dev, name, free), n, s in zip(order, plan.blocks + [model[1] - sum(plan.blocks)], share):
@@ -319,13 +340,15 @@ def main():
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
     # the lookup within the GPU graph needs two free CPU threads when the host or a board computes misses
-    threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses else a.threads
+    threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "-np", "1", "--jinja", "--host", a.host, "--port", a.port]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
     if plan.cache:
         cmd += ["--moe-cache-mib", str(plan.cache)] + (["-lm", "none"] if pinned else [])
+        if a.cache_cpu_share and not plan.misses:
+            cmd += ["--moe-cache-cpu-share", str(a.cache_cpu_share)]
     cmd += extra
     env = dict(os.environ)
     if plan.misses:

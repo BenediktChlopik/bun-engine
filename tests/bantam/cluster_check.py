@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/cluster.py end to end: two CPU RPC servers stand in for the GPUs, a mock board for the FPGA; greedy tokens vs. llama.cpp alone.
 
-usage: cluster_check.py --bin LLAMA_BIN --plugin SO --model MODEL.gguf --tokens PROMPT.json [--n 16] [--vram RPC0=2100,RPC1=2700] [--board-layers 2] [--mtp] [--cache]
+usage: cluster_check.py --bin LLAMA_BIN --plugin SO --model MODEL.gguf --tokens PROMPT.json [--n 16] [--vram RPC0=2100,RPC1=2700] [--board-layers 2] [--mtp] [--cache | --fixed | --misses]
 Small --vram / --board-layers keep it within 8 GB of RAM. Exit code 0: equal up to a near tie of the reference.
 """
 import argparse
@@ -20,6 +20,7 @@ ap.add_argument("--vram", default="RPC0=2100,RPC1=2700")
 ap.add_argument("--board-layers", default="2")
 ap.add_argument("--mtp", action="store_true")
 ap.add_argument("--misses", action="store_true", help="the board computes cache misses")
+ap.add_argument("--fixed", action="store_true", help="no board: fixed layers on one GPU, an expert cache on the main GPU")
 ap.add_argument("--cache", action="store_true", help="no board: the GPUs' shared expert cache instead")
 o = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
@@ -51,21 +52,21 @@ def run(name, cmd, env):
 
 
 small = ["--cache-ram", "0", "--no-repack"]
-if o.cache or o.misses:
+if o.cache or o.misses or o.fixed:
     small += ["-lv", "4"]  # shows the cache size and hit rate
 ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", o.model, "-cmoe", "-c", "512", "-np", "1", "-t", "2", "--fit", "off", "-ub", "64", "-b", "64", "--port", "18096"] + small, clean)
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18071", "18072")]
 try:
     time.sleep(2)
-    cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "1", "--threads", "2",
+    cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "0" if o.fixed else "1", "--threads", "2",
            "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", "512", "--ub", "64", "--port", "18096"]
-    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
+    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
 finally:
     for w in workers:
         w.terminate()
 print("\n".join("  " + line[:150] for line in log.splitlines() if "tritfabric]" in line or line.startswith(("RPC", "FPGA", "CPU", "cache", "draft")) or "hit rate" in line or "MoE cache size" in line))
 first = next((i for i, (a, b) in enumerate(zip(ref, tok)) if a != b), None)
-bad = len(ref) != len(tok) or ("hit rate" if o.cache else "MoE layer calls on the FPGAs") not in log
+bad = len(ref) != len(tok) or ("hit rate" if o.cache or o.fixed else "MoE layer calls on the FPGAs") not in log
 if first is not None:
     margin = prob[first][ref[first]] - prob[first].get(tok[first], -99)
     print("first difference at token %d, margin %.4f" % (first, margin))

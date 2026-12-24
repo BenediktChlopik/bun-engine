@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""draft_layer.py MODEL.gguf: prints the number of the MTP draft layer and the MiB of its experts; exit code 1 without one"""
+import sys
+
+from cluster import read_model
+
+n_all, n_trunk, experts = read_model(sys.argv[1])
+if n_all == n_trunk:
+    sys.exit(1)
+print(n_trunk, int(sum(experts[il][0] for il in range(n_trunk, n_all))) + 1)

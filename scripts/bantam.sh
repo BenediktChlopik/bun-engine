@@ -21,6 +21,9 @@
 #   scripts/bantam.sh build --rpc      the same build plus network support, needed on both machines for --rpc
 #   scripts/bantam.sh worker ADDRESS [PORT]   on the second machine: lend its GPU (no login, no encryption: trusted LAN only)
 #   scripts/bantam.sh bench [URL]      measure tok/s of the running server
+#   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
+#                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
+#   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
@@ -99,6 +102,11 @@ run_ud() {
     shift
   done
   [[ -f "$(ud_file "$quant")" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
+  if [[ "${ENGINE:-bantam}" == fast ]]; then  # Bantam's run.sh plans for its own build only: cluster.py plans one GPU as well
+    export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+    ((mtp)) && args+=(--mtp)
+    QUANT_NAME="$quant" cluster ${args[@]+"${args[@]}"} -- ${extra[@]+"${extra[@]}"}
+  fi
   export Q4_BIN="$BIN" Q4_MODELS="$UD_MODELS"
   ((mtp)) && flags=(--mtp)
   if ((CARDS > 0)); then
@@ -121,7 +129,14 @@ run_ud() {
   local all=$((40 + mtp))
   ((n < all)) || extra=(--moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
   if ((mtp)); then
-    [[ -n "$layers" ]] || echo "warning : --mtp without a board: the draft head's experts run on the CPU; Bantam measured that as slower"
+    if [[ -z "$layers" ]]; then
+      # -cmoe would leave the draft head's experts on the CPU: 20 - 30 % slower than no draft (Bantam's notebook 5.10)
+      local draft mib
+      read -r draft mib < <(python3 "$ROOT/scripts/draft_layer.py" "$(ud_file "$quant")") || die "--mtp: $quant has no draft head"
+      export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.${draft}\\.ffn_(gate|up|down)_exps\\.weight\$=CUDA0"
+      export Q4_DISPLAY_MIB=$((${Q4_DISPLAY_MIB:-500} + mib))  # Bantam's planner does not count them
+      echo "draft   : its experts on the GPU ($mib MiB less for the cache; compare with a run without --mtp)"
+    fi
     extra=(--spec-type draft-mtp --spec-draft-n-max "${MTP_N:-1}" ${extra[@]+"${extra[@]}"})
     # the draft context needs VRAM that Bantam does not plan for: keep that much more free, unless its cache is off anyway
     ((n >= all)) || export Q4_DISPLAY_MIB=$((${Q4_DISPLAY_MIB:-500} + 600))
@@ -264,6 +279,7 @@ case "$cmd" in
   build-fast) build_fast "$@" ;;
   cluster) cluster "$@" ;;
   worker) worker "$@" ;;
+  tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
   layers)
