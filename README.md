@@ -91,6 +91,19 @@ The planner reads the free memory of each card and works with other GPUs and up 
 only once, so gigabit Ethernet should do. The network link has **no login and no encryption**: use it only in a trusted LAN. The
 ternary AitherZeal cannot use the second GPU, because its experts only run on the boards or the CPU.
 
+### With and without an FPGA (UD-IQ3_XXS, 16K context)
+
+| GPU | No FPGA | 1 FPGA |
+|---|---:|---:|
+| GTX 1660 SUPER | **27-30, measured** | ~24-27 |
+| RTX 2060 | ~27-30 | ~24-27 |
+| GTX 1660 | ~24-26 | ~22-24 |
+| RTX 2060 + GTX 1660, one PC | ~22-32, depends on the CPU | ~30-32 |
+
+In tok/s; everything but the measured value is an estimate. **With one 6 GB card, one FPGA is probably slower than none:** Bantam's
+expert cache is quicker than the trip to the board. The board pays off once a second GPU holds the other layers' experts: it then
+replaces the CPU.
+
 ### Drafting with the model's own head (`--mtp`, new)
 
 UD-IQ3_XXS ships a small draft model that guesses the next token, so one pass can yield two. Its experts now go to the boards too:

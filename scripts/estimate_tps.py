@@ -84,4 +84,10 @@ def cluster(n1660, n2060, board, net):
 
 for name, net in (("same PC", (0, 0)), ("1660 over the network", (0.6e-3, 3e-3))):
     print("  %-24s GPUs %4.1f + board %3.1f ms + handoff = %2.0f - %2.0f tok/s" % (name, *cluster(13, 8, 19, net)))
+print("without any board, UD-IQ3_XXS")
+print("  GTX 1660 alone (measured 1660 SUPER + slower memory)      = %2.0f - %2.0f tok/s" % tuple(1 / (1 / v + gpu_time(192e9) - gpu_time(336e9)) for v in (27, 30)))
+t = gpu_time(336e9) * 27 / 40 + gpu_time(192e9) * 13 / 40 + 2e-3 * (8 + 13 * 336 / 192) / 40
+# 19 layers' IQ3 experts on the CPU: 8 * 306 MiB / 256 each, at 10 .. 30 GB/s (assumed; IQ3 is slow on CPUs)
+lo, hi = (1 / (t + 19 * (8 * 306 * 2**20 / 256 / bw + h / 40)) for bw, h in ((10e9, 8e-3), (30e9, 4e-3)))
+print("  RTX 2060 + GTX 1660, 19 layers' experts on the CPU        = %2.0f - %2.0f tok/s" % (lo, hi))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
