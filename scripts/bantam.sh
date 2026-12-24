@@ -20,7 +20,7 @@
 #                                      its expert cache works inside the GPU graph, without a stop at the CPU in every layer
 #   scripts/bantam.sh build --rpc      the same build plus network support, needed on both machines for --rpc
 #   scripts/bantam.sh worker ADDRESS [PORT]   on the second machine: lend its GPU (no login, no encryption: trusted LAN only)
-#   scripts/bantam.sh bench [URL] [--fill N]   measure tok/s of the running server; --fill: after a prompt of about N tokens
+#   scripts/bantam.sh bench [URL] [--fill N] [--runs N] [--german] [--json FILE]   measure tok/s of the running server; --fill: after a prompt of about N tokens
 #   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
@@ -185,6 +185,7 @@ run() {
     case "$a" in
       --) extra=("$@"); break ;;
       --mtp) die "AitherZeal ships without a draft head (MTP); --mtp needs --quant UD-IQ3_XXS or another Unsloth quant" ;;
+      --dflash) die "AitherZeal has no DFlash2 draft model; --dflash needs ENGINE=fast and --quant UD-IQ3_XXS or another Unsloth quant" ;;
       --quality) die "--quality does not apply here; use --quant UD-IQ3_XXS for an ordinary quant" ;;
       --quant) shift ;;
       --dry-run) dry=1 ;;
@@ -280,7 +281,11 @@ cluster() {
   done
   set -- ${args[@]+"${args[@]}"}
   if [[ -z "${Q4_BIN:-}" && "$engine" == fast ]]; then
-    if [[ -x "$FAST/build/bin/llama-server" ]]; then BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
+    if [[ -x "$FAST/build/bin/llama-server" ]]; then
+      BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
+      PLUGIN="$FAST_PLUGIN"  # built against this engine; Bantam's build may be missing
+      ((CARDS == 0)) || [[ -f "$PLUGIN" ]] || die "no FPGA plugin for this engine: scripts/bantam.sh build-fast (needs clang++)"
+    elif [[ " $* " == *" --dflash "* ]]; then die "--dflash needs the newer engine: scripts/bantam.sh build-fast"
     else echo "engine  : Bantam's llama.cpp; scripts/bantam.sh build-fast adds a newer one that should be faster here"; fi
   fi
   [[ -x "$BIN/llama-server" && -x "$BIN/llama-fit-params" ]] || die "Bantam is not built (scripts/bantam.sh build)"

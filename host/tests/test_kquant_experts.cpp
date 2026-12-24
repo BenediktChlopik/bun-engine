@@ -1,10 +1,12 @@
 // UD-IQ3_XXS experts on the boards' Q4_K engine: (1) the conversion against ggml's own decoder, (2) 1..3 mock boards against a
-// plain float expert FFN computed from ggml's decoding of the ORIGINAL 3-bit weights.
+// plain float expert FFN computed from ggml's decoding of the ORIGINAL 3-bit weights. The mock refuses what tf_matrix_core refuses.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "ggml.h"
@@ -32,7 +34,33 @@ static std::vector<uint8_t> random_blocks(ggml_type t, int64_t n_blocks, std::mt
     return v;
 }
 
+// The rule that the layout of the down matrices is about: 512 columns are refused, 2,048 are not (tf_matrix_core.sv, row_bytes[4:0]).
+static void check_column_rule() {
+    fpga::MockFpgaTransport t;
+    t.open();
+    fpga::FpgaRing r;
+    r.open(t);
+    for (const uint32_t cols : {512u, 1024u, 2048u, 4096u}) {
+        const auto a = r.arena_alloc(cols / 256 * 292), o = r.arena_alloc(64);
+        std::memset(a.va, 0, a.bytes);
+        fpga::TfFpgaDesc d{};
+        d.op = fpga::kOpGemmQ4k;
+        d.act_fmt = fpga::kActQ8_K;
+        d.batch_B = 1;
+        d.rows_per_ch = 8;
+        d.cols_K = cols;
+        d.ch0_word_count = d.ch1_word_count = 8 * cols / 128;
+        d.host_act_bus_addr = a.bus;
+        d.host_out_bus_addr = o.bus;
+        const uint32_t err = r.run1(d).err_flags;
+        CHECK(cols >= 2048 ? err == 0 : (err & fpga::kErrBadShape) != 0, "%u columns: error flags %x", cols, err);
+    }
+    r.close();
+    t.close();
+}
+
 int main() {
+    check_column_rule();
     std::mt19937 rng(11);
     for (const ggml_type t : {GGML_TYPE_IQ3_S, GGML_TYPE_IQ3_XXS, GGML_TYPE_Q4_K}) {
         const int64_t nb = 4000, n = nb * 256;
@@ -90,23 +118,32 @@ int main() {
                 ref[static_cast<size_t>((t * K + k) * kq::kE + r)] = static_cast<float>(a);
             }
         }
-    for (int n : {1, 2, 3, 4, 5}) {
+    for (int n : {1, 2, 3, 4, 5, 6, 7, 8}) {
         const kq::RowPlan full = kq::plan_rows(kq::layer_capacity(n), n, false), all = kq::plan_rows(40, n, true);
-        std::printf("%d board(s): %d layers without the CPU; all 40 layers with %.1f %% of the rows on the CPU\n", n, kq::layer_capacity(n), 100 * all.cpu_share());
-        CHECK(full.cpu_rows() == 0, "the capacity needs no CPU rows");
+        std::printf("%d board(s): %d layers without the CPU; all 40 layers with %.1f %% of the weights on the CPU (%d gate / up rows, %d of 512 down row pairs)\n", n, kq::layer_capacity(n),
+                    100 * all.cpu_share(), all.cpu_gu(), all.cpu_dn());
+        CHECK(full.cpu_gu() == 0 && full.cpu_dn() == 0 && full.cpu_share() == 0, "the capacity needs no CPU rows");
+        CHECK(all.cpu_gu() == 0 || all.cpu_dn() > 480, "down rows go to the CPU before gate / up rows");
         for (const auto* p : {&full, &all})
             for (int c = 0; c < n; ++c) {
-                const int r = p->begin[static_cast<size_t>(c) + 1] - p->begin[static_cast<size_t>(c)];
-                CHECK(r > 0 && r % 4 == 0 && static_cast<uint64_t>(p == &all ? 40 : kq::layer_capacity(n)) * 256 * 24 * static_cast<uint64_t>(r) + 8 <= fpga::kDdrWordsPerCh, "rows fit the board");
+                const int g = p->gu[static_cast<size_t>(c) + 1] - p->gu[static_cast<size_t>(c)], d = p->dn[static_cast<size_t>(c) + 1] - p->dn[static_cast<size_t>(c)];
+                CHECK(g > 0 && d >= 0 && g % 4 == 0 && d % 4 == 0 &&
+                          static_cast<uint64_t>(p == &all ? 40 : kq::layer_capacity(n)) * 256 * static_cast<uint64_t>(16 * g + 8 * d) + 8 <= fpga::kDdrWordsPerCh, "rows fit the board");
             }
+        // the same table comes from scripts/bantam_layers.py (capacity(n, share), 41 = 40 layers + the MTP layer)
+        static constexpr int kCap[3][8] = {{10, 21, 31, 41, 41, 41, 41, 41}, {21, 41, 41, 41, 41, 41, 41, 41}, {41, 41, 41, 41, 41, 41, 41, 41}};
+        static constexpr double kShare[3] = {0, 0.5, 0.75};
+        for (int i = 0; i < 3; ++i)
+            CHECK(kq::layer_capacity(n, kShare[i], 41) == kCap[i][n - 1], "%d boards, CPU share %.2f: %d layers", n, kShare[i], kq::layer_capacity(n, kShare[i], 41));
     }
     CHECK(kq::layer_capacity(1) == 10 && kq::layer_capacity(2) == 21 && kq::layer_capacity(3) == 31 && kq::layer_capacity(4) == 40, "layer capacity");
-    std::vector<float> first;
-    // the last round plans 40 layers (2 loaded), so the CPU computes its share of the rows
-    for (int round = 1; round <= 5; ++round) {
-        const int n = round <= 3 ? round : round == 4 ? 3 : 1;
+    std::vector<float> first, first_one;
+    // rounds 4 and 5 plan 40 layers (2 loaded), so the CPU computes its share of the rows; round 6 uses the arithmetic of the RTL
+    for (int round = 1; round <= 6; ++round) {
+        const int n = round <= 3 ? round : round == 5 ? 1 : 3;
+        const bool dsp = round == 6;
         std::vector<int> planned{3, 7};
-        if (round >= 4)
+        if (round == 4 || round == 5)
             for (int l = 0; l < 40; ++l)
                 if (l != 3 && l != 7) planned.push_back(l);
         std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
@@ -114,11 +151,11 @@ int main() {
             fpga::MockOptions mo;
             mo.compute_threads = 2;
             mo.unpack_cache_bytes = 0;
-            mo.strict_act_rows = false;  // KNOWN ISSUE: the silicon refuses the 512-column down matrices (docs/muse.md)
+            mo.numerics = dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
         kq::KquantExperts ex(std::move(bs), planned, 2);
-        CHECK((ex.rows().cpu_rows() > 0) == (round >= 4), "CPU rows only when the boards are full");
+        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5), "CPU rows only when the boards are full");
         ex.load(7, kq::Part::Down, td, down.data());
         CHECK(!ex.ready(7), "a layer without gate / up is not ready");
         ex.load(7, kq::Part::Up, tg, up.data());
@@ -132,9 +169,11 @@ int main() {
         std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original IQ3 weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
         CHECK(rel < 0.04, "%d boards: outputs differ", n);
         if (round == 1) first = out;
-        else CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
+        else if (!dsp) CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
         std::vector<float> one(static_cast<size_t>(K) * kq::kE);
         ex.compute(7, 1, x.data() + 5 * kq::kE, kq::kE, sel.data() + 5 * 256, 256, K, one.data());
+        if (round == 1) first_one = one;
+        else if (!dsp) CHECK(one == first_one, "round %d: one token differs from one board", round);
         double w = 0;
         for (size_t i = 0; i < one.size(); ++i) w = std::max(w, std::fabs(static_cast<double>(one[i]) - out[static_cast<size_t>(5 * K * kq::kE) + i]));
         std::vector<int32_t> some(sel);  // cache misses only: the other slots are -1 and must come back as zero
@@ -157,7 +196,37 @@ int main() {
         std::fill(some.begin(), some.end(), -1);
         ex.compute(7, 1, x.data(), kq::kE, some.data(), 256, K, one.data());
         CHECK(std::all_of(one.begin(), one.end(), [](float v) { return v == 0.0f; }), "no miss at all");
+        // experts of one group share a down job: all four, two, and single ones; each must come out as if it were alone
+        const int32_t mix[8] = {7, 4, 200, 6, 5, 201, 255, 0};
+        std::vector<float> together(one.size()), alone(one.size());
+        ex.compute(7, 1, x.data(), kq::kE, mix, 8, K, together.data());
+        double apart = 0;
+        for (int k = 0; k < K; ++k) {
+            std::vector<int32_t> s(static_cast<size_t>(K), -1);
+            s[static_cast<size_t>(k)] = mix[k];
+            ex.compute(7, 1, x.data(), kq::kE, s.data(), K, K, alone.data());
+            for (size_t i = static_cast<size_t>(k) * kq::kE; i < static_cast<size_t>(k + 1) * kq::kE; ++i) apart = std::max(apart, std::fabs(static_cast<double>(together[i]) - alone[i]));
+        }
+        CHECK(apart < tol, "experts that share a down job: worst difference %.3g (tolerance %.3g)", apart, tol);
+        std::printf("  shared down jobs: worst difference %.3g\n", apart);
         CHECK(w < 1e-3 * std::sqrt(s2 / static_cast<double>(ref.size())) * 10, "decode and batch agree");
+    }
+    // one wrong bit in board memory must stop the upload, wherever it is
+    for (const int64_t word : {int64_t{8 + 24 * 512 * 77 + 3}, int64_t{8 + 24 * 512 * 77 + 4 * 16 * 512 + 5}}) {  // a gate / up row, a down row
+        fpga::MockOptions mo;
+        mo.flip_ch1_word = word;
+        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
+        bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
+        kq::KquantExperts ex(std::move(bs), {3}, 2);
+        std::string what;
+        try {
+            ex.load(3, kq::Part::Down, td, down.data());
+            ex.load(3, kq::Part::Up, tg, up.data());
+            ex.load(3, kq::Part::Gate, tg, gate.data());
+        } catch (const std::runtime_error& e) {
+            what = e.what();
+        }
+        CHECK(what.find("read-back") != std::string::npos && !ex.ready(3), "a wrong bit at word %lld was not noticed (%s)", static_cast<long long>(word), what.c_str());
     }
     std::printf("%s kquant experts\n", g_fail ? "[FAIL]" : "[PASS]");
     return g_fail != 0;

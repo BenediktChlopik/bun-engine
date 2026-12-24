@@ -193,7 +193,6 @@ struct Service {
                 mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
                 mo.compute_threads = 2;
                 mo.unpack_cache_bytes = 0;
-                mo.strict_act_rows = dense_mode();  // KNOWN ISSUE of the expert path, see kquant()
                 t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
             } else {
                 fpga::LinuxVfioOptions lo;
@@ -220,12 +219,8 @@ struct Service {
         using namespace tritfabric;
         if (kq) return *kq;
         const fpga::FpgaCliOptions f = board_options();
-        auto t = open_boards(f);
-        if (f.mode != fpga::FpgaCliOptions::Mode::Mock)
-            std::fprintf(stderr, "[tritfabric] WARNING: the shipped bitstream should refuse the 512-column down matrices of these experts (error flags with bit 2 set); "
-                                 "see \"Known issue\" in docs/muse.md\n");
-        kq = std::make_unique<kq::KquantExperts>(std::move(t), kq_layers(), std::atoi(env("TRITFABRIC_THREADS", "4").c_str()), env("TRITFABRIC_CPU_ROWS", "1") != "0");
-        std::fprintf(stderr, "[tritfabric] %zu expert layers go to %d FPGA board(s), %.0f %% of their rows to the CPU\n", kq_layers().size(), f.cards, 100.0 * kq->rows().cpu_share());
+        kq = std::make_unique<kq::KquantExperts>(open_boards(f), kq_layers(), std::atoi(env("TRITFABRIC_THREADS", "4").c_str()), env("TRITFABRIC_CPU_ROWS", "1") != "0");
+        std::fprintf(stderr, "[tritfabric] %zu expert layers go to %d FPGA board(s), %.0f %% of their weights to the CPU\n", kq_layers().size(), f.cards, 100.0 * kq->rows().cpu_share());
         return *kq;
     }
 

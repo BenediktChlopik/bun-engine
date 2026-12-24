@@ -128,8 +128,11 @@ def main():
         raise SystemExit("nothing starts; see %s/tune.log" % STATE)
     for mode in ["cache", "main", "place"] + ["misses"] * (cards != "0"):
         if base.get("--experts") != mode:
-            go("experts: " + mode, experts=mode)
-    go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
+            go("experts: " + mode, experts=mode, **({"cache_cpu_share": None} if mode == "misses" else {}))  # misses has --miss-share instead
+    if best["config"].get("--dflash"):
+        go("--mtp instead of --dflash", mtp=True, dflash=False)  # only one of them at a time
+    else:
+        go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
     if best["config"]["engine"] == "fast" and not base.get("--dflash") and os.path.exists(dflash_file()):
         go("DFlash2 draft model", dflash=True, mtp=False)
     if best["config"].get("--experts") not in ("place", "misses"):

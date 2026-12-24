@@ -3,7 +3,7 @@
 
 usage: bantam_layers.py [--mtp] MODEL.gguf CARDS [CPU_SHARE]   prints the layer list ("0,1,...") on stdout, a summary on stderr
 A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S or Q4_K (docs/bantam.md); every
-expert is split by rows over the boards and, when they are full, the CPU. CPU_SHARE (default 0.5) limits the CPU's part.
+expert is split by rows over the boards and, when they are full, the CPU. CPU_SHARE (default 0.5) limits the CPU's part of the weights.
 With --mtp the draft head's layer (MTP) goes to the boards first: on the CPU it would eat the speculation gain.
 Exit code 3: no layer qualifies. Exit code 4: --mtp, but the file has no MTP layer the boards can take.
 """
@@ -19,12 +19,23 @@ NAMES = {0: "F32", 1: "F16", 2: "Q4_0", 8: "Q8_0", 10: "Q2_K", 11: "Q3_K", 12: "
          19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 29: "IQ1_M", 30: "BF16", 41: "Q1_0"}
 NAMES[13] = "Q5_K"
 GOOD = {12, 18, 21}
-WORDS = 2**25 - 8  # per board and channel; one expert row takes 24
+WORDS = 2**25 - 8  # per board and channel; per expert, 4 gate / up rows take 64 of them and 4 pairs of down rows 32
 
 
-def capacity(cards, share):  # layers that fit when the CPU computes at most `share` of the rows (kquant_experts.cpp: plan_rows)
-    need = -(-128 * (1 - share) // cards) * 4  # rows per board
-    return min(41, int(WORDS / (24 * max(need, 4))) // 256)  # 40 trunk layers + the MTP layer
+def cpu_share(layers, cards):  # kquant_experts.cpp: plan_rows, in units of 4 rows (128 per expert)
+    words = WORDS // (layers * 256)
+    if words >= -(-128 // cards) * 96:
+        return 0.0
+    gu = dn = 0
+    for c in range(cards):  # gate / up rows first: a down row costs the boards 4 x the time of its words
+        g = min(128 // cards + (c < 128 % cards), words // 64)
+        gu += g
+        dn += min((words - g * 64) // 32, 128 - dn)
+    return (2 * (128 - gu) + 128 - dn) / 384
+
+
+def capacity(cards, share):  # layers that fit when the CPU computes at most `share` of the weights (kquant_experts.cpp: layer_capacity)
+    return next((n for n in range(41, 0, -1) if cpu_share(n, cards) <= share), 0)  # 40 trunk layers + the MTP layer
 
 
 def main():
@@ -76,7 +87,7 @@ def main():
             print("  --mtp: this file has no MTP layer with IQ3_XXS / IQ3_S / Q4_K experts", file=sys.stderr)
             raise SystemExit(4)
     take = good[:cap - len(draft)] + draft
-    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the rows): %d layers go to the boards%s"
+    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the weights): %d layers go to the boards%s"
           % (len(good), len(trunk), cards, cap, 100 * share, len(take), ", %d of them the MTP draft layer" % len(draft) if draft else ""), file=sys.stderr)
     print(",".join(map(str, take)))
 

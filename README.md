@@ -5,8 +5,7 @@ Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
 
 **Status:** tested only in simulation so far. No real GPU, board or model file has been used with this fork yet.
 
-> **Known issue:** UD-IQ3_XXS **with FPGAs** will probably stop with an error on real boards: the bitstream refuses the size of one matrix
-> ([details](docs/muse.md#known-issue-experts-of-ud-iq3_xxs-on-real-boards)). Not affected: everything without FPGAs, AitherZeal, `dual`, Muse.
+> **UD-IQ3_XXS with FPGAs:** the bitstream refused one matrix size of this path. Fixed in simulation, not tested on a real board ([details](docs/muse.md#experts-of-ud-iq3_xxs-on-real-boards)).
 
 ## Which setup fits?
 
@@ -14,9 +13,9 @@ Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
 |---|---|---|
 | One GPU | `run`, no FPGA | easiest start |
 | Two GPUs | `cluster --mtp`, no FPGA | fastest single chat without untested FPGA parts |
-| Two GPUs + boards, one chat | `cluster --mtp` with `CARDS=1` | a few tok/s more at best; blocked by the known issue above |
+| Two GPUs + boards, one chat | `cluster --mtp` with `CARDS=1` | a few tok/s more at best; not tested on a real board |
 | GPUs + boards, two requests at a time | `dual` | GPUs and boards work independently |
-| Muse Glimmer 1.5 30B | `muse` | a dense model; from two boards on, the FPGAs help even a single chat |
+| Muse Glimmer 1.5 30B | `muse` | a dense model; the FPGAs help even a single chat |
 | Only boards | `start_server.sh` | works without a GPU, with the weaker AitherZeal model |
 
 Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start)).
@@ -33,8 +32,8 @@ Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start))
 | **RTX 2060 + GTX 1660, newer engine, `--mtp`** | **37-47** / 30-38 | 45-57 / 35-45 † |
 | RTX 2060 + GTX 1660, newer engine | 35-39 / 28-31 | - |
 | RTX 2060 + GTX 1660, Bantam's engine, `--mtp` | 35-41 / 29-34 | 39-46 / 31-38 |
-| RTX 2060 or GTX 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 28-32 / 23-26 |
-| GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 25-28 / 21-24 |
+| RTX 2060 or GTX 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 26-29 / 22-24 |
+| GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 23-25 / 20-22 |
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
 
@@ -53,7 +52,7 @@ Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start))
 4. Behind a nearly full window 40 is **not** expected without boards. Ways up: `QUANT_NAME=UD-IQ2_XXS` (faster, weaker answers) or a third
    GPU.
 
-- **With FPGA** (UD-IQ3_XXS): only once the known issue above is fixed.
+- **With FPGA** (UD-IQ3_XXS): fixed in simulation, not tested on a real board. A 4th board does not help: the CPU then has nothing left to compute.
 - **†** The boards need our patch in the newer engine; that path has never run. One to three boards are estimated the same there.
 - **Reading a long prompt takes a while:** 213K tokens took about 14 minutes on a 6 GB card (Bantam). Later turns reuse it.
 - **KV cache:** `q4_0` above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
@@ -88,7 +87,9 @@ chat and the boards for a second request, such as a background agent.
   December 2026.
 
 **Muse Glimmer 1.5 30B** is where the boards help most: it has no experts and does not fit the GPUs, so the boards replace slow CPU memory.
-Estimate for RTX 2060 + GTX 1660: 3-5 tok/s without boards, 8-9 with four ([details](docs/muse.md)).
+Estimate for RTX 2060 + GTX 1660: 3-5 tok/s without boards, 5 with one, 9 with four ([details](docs/muse.md)).
+
+Estimates were re-checked independently; all are model arithmetic.
 
 Full research (German): [report and notes](<research_notes/Mehr Nutzen für die FPGAs/bericht.md>).
 
@@ -177,7 +178,7 @@ Docker and systemd: [INSTALLATION.md](INSTALLATION.md), written so that an AI ag
    ([FAQ](docs/faq.md#the-fpga-1768-card)).
 2. Turn on VT-d and "MMIO above 4 GB" in the BIOS and add `intel_iommu=on iommu=pt` to the kernel command line.
 3. `sudo scripts/setup_linux_fpga.sh` hands the boards to the server. Every board must show `link 8.0 GT/s PCIe x8`.
-4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way, but see the known issue.
+4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way.
 5. **`dual` and boards without a GPU** need AitherZeal and packed images. Packing needs the measured expert ranking `hotness_3domain.json`,
    which is **not in this repository** ([how it was measured](reports/m2b-expert-hotness.md)).
 
@@ -229,8 +230,22 @@ The script tests need no model, GPU or board:
 
 ```bash
 python3 tests/bantam/tune_check.py
+python3 tests/bantam/bench_check.py
+python3 tests/bantam/spec_matrix_check.py
+python3 tests/bantam/cache_sim_check.py
 python3 tests/bantam/dual_check.py
 ```
+
+## Measuring and analysis tools
+
+```bash
+scripts/bantam.sh bench --runs 3 --german --json result.json   # median and range, draft acceptance, every run saved
+python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
+python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
+python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
+```
+
+Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).
 
 ## Problems?
 
@@ -245,12 +260,40 @@ python3 tests/bantam/dual_check.py
 
 More: [troubleshooting](INSTALLATION.md#9-troubleshooting).
 
-## Next steps
+## TODO: more tok/s
 
-1. Measure the GPUs alone on real hardware (`tune`, then `bench`).
-2. Fix the known issue, then test one real board and after that several.
-3. Measure how much the two servers of `dual` slow each other down (`bench --with`).
-4. Replace the estimates above with measured numbers.
+All gains are estimates from models; nothing has run on a real GPU or board yet.
+
+**Measure first**
+
+- [ ] CPU speed on Q4_K rows (15-30 GB/s is assumed, 4.8 GB/s per thread was seen in the test machine) and the handoff time.
+- [ ] GPUs alone on real hardware (`tune`, then `bench --runs 3 --json`).
+- [ ] One real board, then several; check the UD-IQ3 four-experts layout (simulated only).
+- [ ] DFlash2 / speculative decoding with and without boards: acceptance rate and tok/s.
+- [ ] Slowdown of the two `dual` servers on each other (`bench --with`).
+
+**Fewer GPU kernel launches** (about 2,500 per token, [details](docs/gpu-launches.md))
+
+- [ ] Faster quantized matrix-vector kernels: about 70 % of the measured GPU time.
+- [ ] Fuse small kernels. All ten candidates: RTX 2060 from 36-42 to at best 39-53 tok/s.
+- [ ] Check whether the newer engine's in-graph expert cache costs more launches than it saves.
+
+**Speculative decoding with boards**
+
+- [ ] Load board layers at start, not at their first cache miss.
+- [ ] Keep draft steps at 32 tokens or fewer, so the boards are not left idle.
+
+**Expert cache**
+
+- [ ] Record router traces of the real model and compare cache policies (`scripts/cache_sim.py`).
+
+**Boards**
+
+- [ ] Muse: measure CPU bandwidth; with a CPU share, 2 boards model at 6.7-6.8 instead of 5.5-5.6 tok/s.
+- [ ] UD-IQ3 with 3-4 boards: put more of `down` on the CPU, so a 4th board does not slow things down.
+- [ ] A new bitstream is not worth it for now ([why](docs/bitstream-decision.md)).
+
+All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 
 ## More
 

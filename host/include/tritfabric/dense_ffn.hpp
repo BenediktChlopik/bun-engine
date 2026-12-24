@@ -12,6 +12,9 @@
 // up rows [a, b) and down rows [p, q) of each half (words per channel):
 //   for every segment of n_embd:  Ch0 gate rows [a, b), Ch1 up rows [a, b)
 //   for every segment of n_ff:    Ch0 down rows [p, q), Ch1 down rows n_embd / 2 + [p, q)
+//
+// CPU share F (0 = boards only): the last F of the gate / up rows and of each half of the down rows stay in host memory as Q4_K. The host's
+// kernels compute them while the boards compute theirs, so both work on every layer and the boards hold more layers.
 #pragma once
 
 #include <cstdint>
@@ -35,20 +38,24 @@ struct Shape {
     bool operator==(const Shape&) const = default;
 };
 bool supported(const Shape& s);  // columns in whole Q4_K blocks, rows that can be cut into units of 4
+// Rows of `rows` (per channel) that the CPU computes: whole units of 4, at least one unit stays on the boards.
+int cpu_rows(int rows, double cpu_share);
 // Layers that n boards hold together (0 = not supported). scripts/muse.py has the same formula.
-int layer_capacity(const Shape& s, int n_boards);
+int layer_capacity(const Shape& s, int n_boards, double cpu_share = 0);
+inline constexpr double kMaxCpuShare = 0.9;
+inline constexpr double kShareFromEnv = -1;  // TRITFABRIC_FFN_CPU_ROWS, 0 if it is not set
 
 enum class Part { Gate, Up, Down };
 
 struct Stats {
     uint64_t calls = 0, tokens = 0;
-    double ms = 0, wait_ms = 0;
+    double ms = 0, wait_ms = 0, cpu_ms = 0;  // total, waiting for the boards, computing the CPU's rows
 };
 
 class DenseFfn {
 public:
     // Opened transports are not expected; the object opens and closes them.
-    DenseFfn(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads);
+    DenseFfn(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads, double cpu_share = kShareFromEnv);
     ~DenseFfn();
 
     void load(int layer, Part part, const BlockQ4_K* data);  // one whole Q4_K tensor
@@ -59,6 +66,7 @@ public:
     const Shape& shape() const { return s_; }
     int boards() const { return static_cast<int>(b_.size()); }
     const Stats& stats() const { return st_; }
+    size_t cpu_bytes() const;  // host memory for the CPU's rows of all planned layers
 
 private:
     struct Board {
@@ -73,14 +81,17 @@ private:
     struct Layer {
         int slot = -1;
         unsigned have = 0;  // bit per Part
+        std::vector<BlockQ4_K> cpu[3];  // per Part: the CPU's rows, Down: of the first half, then of the second
     };
     uint32_t words(const Board& b) const;  // per layer and channel
     uint32_t addr(const Board& b, int slot, bool down, int seg, int row) const;
     void upload(const Layer& l, int ch, bool down, int first_row, const BlockQ4_K* data);
     void submit(const Layer& l, bool down, const uint8_t* acts, size_t act_row, int n_tok, std::vector<Op>& ops, std::vector<fpga::RingTicket>& tk);
+    void cpu_part(const Layer& l, bool down, const void* acts, int n_tok, float* out);
     void collect(bool down, int n_tok, const std::vector<Op>& ops, const std::vector<fpga::RingTicket>& tk, float* sum);
 
     Shape s_;
+    int gu_cpu_ = 0, dn_cpu_ = 0;  // the CPU's rows at the end of gate / up and of each half of down
     std::vector<std::unique_ptr<Board>> b_;
     std::vector<Layer> layers_;
     ThreadPool pool_;

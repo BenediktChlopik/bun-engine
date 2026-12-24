@@ -36,7 +36,7 @@ update of Bantam never touches a file of ours. What *can* change is llama.cpp's 
 - **Model choice:** this section is about AitherZeal; ordinary quants such as UD-IQ3_XXS work differently, see the next section.
 
 ## UD-IQ3_XXS and other ordinary quants
-> **Known issue:** the shipped bitstream should refuse the 512-column down matrices of this path ([details](muse.md#known-issue-experts-of-ud-iq3_xxs-on-real-boards)).
+> The first layout of the down matrices was refused by the shipped bitstream. Fixed in simulation, not tested on a real board ([details](muse.md#experts-of-ud-iq3_xxs-on-real-boards)).
 
 ```bash
 scripts/bantam.sh download UD-IQ3_XXS                 # Bantam's own setup script
@@ -50,6 +50,12 @@ No `model` or `pack` step: the original file is used, and the experts are conver
   weights. The effect on answer quality has not been measured.
 - **Row split:** every expert is cut by rows over all boards, so all boards finish together. With whole experts per board, 3 boards would
   wait for the busiest one, which gets about 4 of the 8 experts.
+- **Down matrices:** the core takes activation rows in whole 32-byte beats, so columns in steps of 2,048; `down` has 512. Four neighbouring
+  experts lie side by side as one matrix, and the activation has zeros outside the quarter of its expert. No extra memory, but 4 times the
+  words per job. Selected experts of one group share a job (up to 4 rows cost the same).
+  Address of a layer's expert `e` on a board with `g` gate / up rows and `2d` down rows per channel, in 72-byte words:
+  `S = 8 + (256 slot + e - e % 4) (16 g + 8 d)`; gate / up at `S + (e % 4) 16 g`, the group's down matrix at `S + 64 g`.
+  Example: 4 boards, `g = d = 128`, slot 0, expert 6: `S = 8 + 4 * 3072 = 12296`, gate / up at 16392, down at 20488.
 - **Capacity:** Q4_K needs 4.5 bits per weight. Without the CPU, 1 / 2 / 3 / 4 boards hold 10 / 21 / 31 / 40 of the 40 layers. By default the
   CPU computes the rows that do not fit, at most half of them, in parallel to the boards: then 2 or more boards serve all 40 layers (CPU part
   47 % with 2 boards, 20 % with 3), and one board serves 21. `CPU_SHARE=0` turns this off, `CPU_SHARE=0.3` sets another limit.
@@ -135,7 +141,12 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
   comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it, but it has an equivalent (row lists, llama.cpp #33007). With `--rpc`,
   run `build-fast` on both machines and start `ENGINE=fast scripts/bantam.sh worker ...`; the lookup within the graph then does not apply
   to the remote GPU. The in-graph path needs CUDA and is untested here.
-- **`scripts/bantam.sh bench`** measures the running server (prose, code, editing).
+- **`scripts/bantam.sh bench`** measures the running server (prose, code, editing). `--runs 3` counts three rounds and prints median and
+  range, `--german` adds a German text (never part of the mean), `--json FILE` keeps commit, model, GPUs and every single run. If the server
+  drafts, it prints per text how many drafted tokens were accepted and the tokens per step. A step is one pass of the model:
+  `predicted_n - 1 - draft_n_accepted`. The "mean len" in the server's log is higher, it leaves out the passes without a draft.
+  Commit and GPUs are those of the machine that runs `bench`. `/props` does not tell the draft type (it always says `none`) or the other
+  start options: note the start command next to the file.
 - **Memory:** `llama-fit-params` estimates every candidate plan; `cluster.py` keeps Bantam's reserve for CUDA free on each card.
 - **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
   `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
@@ -183,3 +194,68 @@ GPU, Bantam's own `run.sh` plan (`scripts/bantam.sh run`) is not part of it: com
 `scripts/bantam.sh download dflash2` fetches it (`DFLASH_MODEL` picks another file), `DFLASH_N` sets the drafted tokens (default 3). Newer
 engine only, instead of `--mtp`. It sits on the main GPU and takes its VRAM from the expert cache. Planned and started with a stand-in file
 only: neither the real draft model nor the download has been tried.
+
+### Which combinations work (`scripts/bantam.sh cluster`)
+From the launcher's command lines (`tests/bantam/spec_matrix_check.py --table`, stand-in binaries, two 6 GB GPUs) and the engine's source.
+No GPU or board was involved. "Boards" means `CARDS` of 1 or more.
+
+| Engine | Draft | `--experts` | Without boards | With boards |
+|---|---|---|---|---|
+| any | any | `misses` | refused | see below |
+| any | `--mtp` and `--dflash` | any | refused | refused: one of them |
+| `bantam` | `--dflash` | any | refused: needs the newer engine | refused |
+| `bantam` | none, `--mtp` | `cache`, `main` | works | starts, **boards idle** (a note says so) |
+| `bantam` | none, `--mtp` | `misses` | - | boards compute misses, with a stop at the CPU in every layer |
+| `bantam` | none, `--mtp` | `place` | works | boards hold fixed layers and, with `--mtp`, the draft head |
+| `fast` | none, `--mtp`, `--dflash` | `cache`, `main` | works | starts, **boards idle** (a note says so) |
+| `fast` | none, `--mtp`, `--dflash` | `misses` | - | boards compute misses, within the GPU graph if the conditions below hold |
+| `fast` | none, `--mtp`, `--dflash` | `place` | works | boards hold fixed layers (and the MTP draft head) |
+
+`--experts auto` takes `misses` with boards and enough RAM, otherwise `place`. With `misses`, the MTP draft head's experts are on the main GPU
+and take their VRAM from the cache. `misses` and `main` are refused when less than 300 MiB are left for the cache.
+
+What the newer engine does with one step (ubatch) of N tokens, `--experts misses`:
+
+| Tokens | Cache lookup | Misses |
+|---|---|---|
+| 1-8 | within the GPU graph | about 80 % to the boards, the rest is uploaded |
+| 9-31 | on the host, one stop per layer | the same split |
+| 32 | on the host | all uploaded, **boards idle** |
+| 33 and more | no cache | needed experts are uploaded, **boards idle** |
+
+- `DFLASH_N` / `MTP_N` up to 7 stay in the first row (N = drafted + 1). `cluster` prints a note above that.
+- `ngram-mod`, which `cluster` puts before both drafts, proposes 48-64 tokens for repeated text: such a step is in the last row.
+- Within the graph also needs: CUDA, pinned experts (`-lm none`), all cached layers on one GPU, two free CPU threads. Otherwise the host looks up.
+
+## Router traces and the cache simulator
+Which experts does the model pick, and what would another cache policy gain? Two ways to record, neither changes llama.cpp:
+
+**1. From real chats, with the server.** llama.cpp writes a trace itself when `LLAMA_MOE_CACHE_TRACE` is set (format MCT1):
+
+    mkdir -p runs/traces
+    CARDS=0 LLAMA_MOE_CACHE_TRACE=$PWD/runs/traces/chat.mct scripts/bantam.sh cluster
+    # chat as usual, one topic per file (German, code, chat); then Ctrl-C, not kill -9
+
+Only batches of at most 32 tokens and layers that use the expert cache are in it, so generated tokens but not long prompts. The lookup inside the
+GPU graph is off while recording: slower, and not a speed measurement. Every start replaces the file.
+
+**2. From a text file**, with every token of the prompt, all layers and optionally the router weights (format RTR1, 24 bytes per token and layer):
+
+    LC=$PWD/runs/bantam/llama.cpp-fast          # after scripts/bantam.sh build-fast
+    g++ -std=c++17 -O2 scripts/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
+        -L$LC/build/bin -lllama-common -lllama -lggml -lggml-base -Wl,-rpath,$LC/build/bin
+    runs/router_trace runs/traces/code.rtr -m MODEL.gguf -f code.txt -n 2000 -c 16384 -ngl 99 -cmoe -lm none --moe-cache-mib 1000 --fit off
+    # without a GPU: leave out everything from -ngl on. --weights after the output file adds the router weights.
+
+**Read them:**
+
+    python3 scripts/cache_sim.py sim runs/traces/chat.mct --cache 1000MiB,1967MiB   # MiB only with MCT1; else 11%,22% or a number of experts
+    python3 scripts/cache_sim.py sim runs/traces/code.rtr --max-batch 32 --step 1   # the prompt's tokens too, as if generated one by one
+    python3 scripts/cache_sim.py sim runs/traces/chat.mct --train runs/traces/code.mct --policies static,engine,belady   # ranking from another topic
+    python3 scripts/cache_sim.py sim runs/traces/chat.mct --cpu-share 0.8           # --experts misses: how many misses go to the boards
+    python3 scripts/cache_sim.py steps runs/traces/chat.mct                         # steps of 1, 2, 4, 8 tokens
+    python3 scripts/cache_sim.py predict runs/traces/chat.mct --cache 22%           # next-layer guesses
+
+Check first: `sim FILE --cache <the server's --moe-cache-mib>MiB --policies engine --skip 0` should give the hit rate that the server logs when it
+stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent layers to the compute buffer (log: `moved N layers`); the trace does not say so.
+At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py` tests the simulator without a model.

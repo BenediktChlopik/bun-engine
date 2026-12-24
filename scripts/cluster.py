@@ -294,6 +294,10 @@ def main():
         raise SystemExit("--experts misses needs a board")
     if not 0 <= a.cache_cpu_share <= 1:
         raise SystemExit("--cache-cpu-share must be 0 .. 1")
+    if not 0 < a.miss_share <= 1:
+        raise SystemExit("--miss-share must be above 0 (the boards would be idle: use --experts main) and at most 1")
+    if a.experts == "misses" and a.cache_cpu_share:
+        raise SystemExit("--cache-cpu-share does not apply to --experts misses: use --miss-share")
     mode = a.experts
     if mode == "auto":
         if main_gpu[0].startswith("RPC"):
@@ -335,6 +339,8 @@ def main():
             % (*main_gpu, first, model[1] - 1, min(plan.cache, rest), rest, min(100, 100 * plan.cache / rest)))
         if plan.misses:
             say("FPGA    : %d board(s): cache misses of %d layers, %.0f %% of the misses" % (a.cards, len(plan.misses), 100 * a.miss_share))
+        elif a.cards:
+            say("note    : the boards are not used with --experts main")
         if not pinned:
             say("warning : not enough RAM to pin the experts: slower, and the cache cannot work inside the GPU graph")
     elif plan.cache:
@@ -363,6 +369,9 @@ def main():
         say("draft   : repeated text (ngram-mod), then the MTP head, its experts on %s" % ("the boards" if fpga else main_gpu[0]))
     if a.dflash:
         say("draft   : repeated text (ngram-mod), then DFlash2 on %s, %d MiB" % (main_gpu[0], plan.draft))
+    step = 1 + int(os.environ.get("DFLASH_N", "3") if a.dflash else os.environ.get("MTP_N", "1") if a.mtp else 0)
+    if plan.cache and step > 8:
+        say("note    : %d tokens per step: the newer engine looks up the cache within the GPU graph for at most 8, use %s=7 or less" % (step, "DFLASH_N" if a.dflash else "MTP_N"))
     if main_gpu[0].startswith("RPC") and (fpga or cpu) and not plan.cache:
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
@@ -386,7 +395,7 @@ def main():
         fpga = plan.misses
         env["TRITFABRIC_MISSES"] = "1"
     if fpga:
-        env.update(GGML_BACKEND_PATH=a.plugin, TRITFABRIC_LAYERS=",".join(map(str, sorted(fpga))), TRITFABRIC_THREADS=a.threads,
+        env.update(GGML_BACKEND_PATH=a.plugin, TRITFABRIC_LAYERS=",".join(map(str, sorted(fpga))), TRITFABRIC_THREADS=threads,
                    TRITFABRIC_FPGA="%s --fpga-cards %d" % (os.environ.get("TRITFABRIC_FPGA") or "--fpga", a.cards))
         if a.cpu_share == 0:
             env["TRITFABRIC_CPU_ROWS"] = "0"

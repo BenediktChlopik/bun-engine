@@ -18,23 +18,37 @@ Q4_K_M a part of the layers. Image input: `--mmproj FILE` (the vision encoder ru
 
 - **GPUs:** attention, KV cache and output, plus as many feed-forward layers as fit.
 - **Boards:** the other feed-forward layers. All boards work on the same layer, each on its own rows.
-- **CPU:** what fits neither. One board holds 18 layers, two 37, three or more all 52.
+- **CPU:** a share of the rows of the boards' layers, computed while the boards compute theirs, and whole layers that fit nowhere else.
+  With the boards alone, one holds 18 layers, two 37, three or more all 52. A CPU share makes room for more.
 
 Here the boards do useful work even for one chat: they replace slow CPU memory, not fast GPU memory.
+
+### The CPU's share
+
+`--cpu-rows F` sets the share (0 to 0.9; 0 = boards only). The default comes from a simple speed model: boards read one word per cycle and
+channel at 175 MHz, the CPU works through 15 GB/s of weights. The share with the shortest time wins, usually the one where both finish
+together. With one board it is large enough that all remaining layers fit.
+
+- 15 GB/s is a cautious guess, not a measurement. Too low only leaves the CPU waiting; too high makes the boards wait. Set yours with
+  `--cpu-bw GB/S`.
+- The CPU's rows stay in RAM, 0.8 to 2.2 GB in the table below. The plan prints how much. If the CPU is slower than planned for (`--cpu-bw`), a share can be slower than none.
+- The model counts one token at a time. With `--dflash` the CPU may be slower than that, because only the boards compute 1 to 4 tokens in the
+  same time. Then try a smaller share.
 
 ## Expected speed
 
 **Estimates, nothing measured** (`scripts/estimate_tps.py`): RTX 2060 + GTX 1660, 16K, no draft model.
 
-| Boards | Layers on GPUs / boards / CPU | tok/s |
-|---:|---:|---:|
-| 0 | 28 / 0 / 24 | 3-5 |
-| 1 | 28 / 18 / 6 | 3-4 |
-| 2 | 28 / 24 / 0 | 5-6 |
-| 3 | 28 / 24 / 0 | 7 |
-| 4 | 28 / 24 / 0 | 8-9 |
+| Boards | Layers on GPUs / boards / CPU alone | Boards only (`--cpu-rows 0`) | CPU share (default) | With the CPU share |
+|---:|---:|---:|---:|---:|
+| 0 | 28 / 0 / 24 | 3-5 tok/s | - | - |
+| 1 | 28 / 24 / 0 (without share: 28 / 18 / 6) | 3-4 tok/s | 41 % | 5 tok/s |
+| 2 | 28 / 24 / 0 | 5-6 tok/s | 26 % | 7 tok/s |
+| 3 | 28 / 24 / 0 | 7 tok/s | 19 % | 8 tok/s |
+| 4 | 28 / 24 / 0 | 8-9 tok/s | 15 % | 9 tok/s |
 
-- One board is no faster than a good CPU. From two on it pays off.
+- The last column assumes a CPU that reaches at least 15 GB/s next to its other work. The fewer boards, the more the share helps.
+- Without the share, one board is no faster than a good CPU.
 - `--dflash` can help more here than with Qwen4, because a board computes 1 to 4 tokens in the same time. It also takes VRAM from about
   8 layers. Not estimated.
 - Qwen4-35B-A3B stays several times faster on this hardware.
@@ -45,23 +59,23 @@ Here the boards do useful work even for one chat: they replace slow CPU memory, 
 32-byte beats, i.e. columns in steps of 2,048. So the matrices are cut into column segments, the last one padded with zeros, and the host
 adds the partial sums. The padding costs 16 % of the boards' time and memory.
 
+The CPU's share is the end of the gate and up rows and the end of each half of the down rows. The boards get their jobs first, then the
+CPU starts on its rows of the same tokens. `muse.py` passes the share as `TRITFABRIC_FFN_CPU_ROWS`.
+
 Every weight is read back once after the upload, so loading takes longer than without boards.
 
 ## Tested
 
 | Check | Result |
 |---|---|
-| `test_dense_ffn`: 1 to 4 simulated boards vs. the host's Q4_K kernels, real matrix sizes | equal up to rounding |
-| `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, 2 and 4 simulated boards vs. llama.cpp alone | 16 of 16 tokens |
+| `test_dense_ffn`: 1 to 4 simulated boards, CPU shares 0, 0.2 and 0.5, vs. the host's Q4_K kernels; real matrix sizes with 1 and 3 boards, shares 0 and 0.21 | equal up to rounding |
+| `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
 
 **Not tested:** the real model file, CUDA, real boards, `--dflash`, `--mmproj`, any speed.
 
-## Known issue: experts of UD-IQ3_XXS on real boards
+## Experts of UD-IQ3_XXS on real boards
 
-The 32-byte rule also hits the older path for ordinary Qwen4 quants (`kquant_experts.cpp`). Its down matrices have 512 columns, which makes
-584-byte rows. `tf_matrix_core.sv` refuses that (`row_bytes[4:0] != 0` gives `ERR_BAD_SHAPE`), and
-[its README](../fpga/rtl/core/README.md) asks for 32-byte aligned rows. The simulator did not check this rule, so all earlier tests passed.
-Expect UD-IQ3_XXS with boards to stop with an error on real hardware until this path is changed. Not affected: AitherZeal, Muse, and
-everything without boards.
-
-The simulator now applies the rule everywhere except in that path (`MockOptions::strict_act_rows`).
+The 32-byte rule also hit the older path for ordinary Qwen4 quants (`kquant_experts.cpp`): 512-column down matrices make 584-byte rows, which
+`tf_matrix_core.sv` refuses (`row_bytes[4:0] != 0` gives `ERR_BAD_SHAPE`). Now four experts share one 2,048-column matrix
+([layout](bantam.md#ud-iq3_xxs-and-other-ordinary-quants)). **Fixed in simulation, not tested on a real board.** The simulator applies the rule to every
+path; the switch that turned it off is gone. Price: with 3 boards the experts take an estimated 10.6 instead of 7.6 ms per token.

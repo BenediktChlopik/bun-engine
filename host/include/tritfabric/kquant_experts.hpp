@@ -6,14 +6,20 @@
 // The price is size: 4.5 instead of 3.06 / 3.44 bits per weight in board memory.
 //
 // Every expert is cut by ROWS over all boards, so 8 experts load N boards equally (whole experts per board would leave the
-// boards waiting for the unluckiest one). When the boards cannot hold all layers, the host CPU keeps a fixed tail of the rows
-// of every expert and computes it while the boards work: with ~20 % on the CPU, 3 boards serve all 40 layers.
+// boards waiting for the unluckiest one). What the boards cannot hold stays in host memory; the CPU computes it while they work.
 //
-// Slot of one expert on board c, which owns r rows per channel (words per channel; 24 r in total):
-//   [0, 16 r)      Ch0 gate rows [a, a + r), Ch1 up rows [a, a + r)         -> ONE Q4_K matmul returns [gate | up]
-//   [16 r, 24 r)   down rows [2a, 2a + 2r) on Ch0, 1024 + the same on Ch1
-// An expert FFN takes two trips (gate + up, SwiGLU on the host, down). They overlap: the down job of an expert is queued as
-// soon as its own gate + up is back, while the boards still work on the next experts.
+// The core accepts activation rows in whole 32-byte beats only (tf_matrix_core.sv, S_DEC4), i.e. columns in steps of 2,048, but the
+// down matrices have 512. So the down matrices of four consecutive experts lie side by side as ONE 2,048-column matrix, and an
+// activation row carries h of one expert in its quarter and zeros elsewhere. That costs no memory, but a down job streams 4 x the
+// words that it needs. Up to 4 rows take the same time, so selected experts of one group share a job. Because board time is that
+// expensive for down, the rows that do not fit the boards are down rows first, gate / up rows only after that.
+//
+// Slot of one GROUP of 4 experts on board c, which owns g gate / up rows and 2 d down rows per channel of each of them
+// (words per channel; 4 (16 g + 8 d) in total):
+//   16 g i .. + 16 g   expert 4k + i: Ch0 gate rows [a, a + g), Ch1 up rows [a, a + g)      -> ONE Q4_K matmul returns [gate | up]
+//   64 g   .. + 32 d   down rows of experts 4k .. 4k + 3 side by side (4 x 4 words): Ch0 rows [2b, 2b + 2d), Ch1 1024 + the same
+// An expert FFN takes two trips (gate + up, SwiGLU on the host, down). They overlap: the down job of a group is queued as soon as
+// the gate + up of its selected experts is back, while the boards still work on the next experts.
 #pragma once
 
 #include <cstdint>
@@ -27,8 +33,11 @@
 namespace tritfabric::kq {
 
 inline constexpr int kE = 2048, kFF = 512, kNExp = 256;
-inline constexpr uint32_t kBaseWord = 8, kWordsPerRow = 24;  // one gate / up row per channel + two down rows per channel
-inline constexpr int kRowUnit = 4;                           // the core writes 32-byte lines: 2 r floats, r a multiple of 4
+inline constexpr int kGroup = 4;                          // experts whose down matrices lie side by side
+inline constexpr uint32_t kBaseWord = 8;
+inline constexpr uint32_t kGuWords = 16, kDnWords = 8;    // per expert and channel: one gate / up row, one PAIR of down rows
+inline constexpr uint32_t kWordsPerRow = kGuWords + kDnWords;
+inline constexpr int kRowUnit = 4;                        // the core writes 32-byte lines
 
 inline constexpr int kTypeQ4K = 12, kTypeIq3Xxs = 18, kTypeIq3S = 21;  // ggml type ids
 constexpr bool convertible(int ggml_type) { return ggml_type == kTypeQ4K || ggml_type == kTypeIq3Xxs || ggml_type == kTypeIq3S; }
@@ -36,18 +45,21 @@ size_t block_bytes(int ggml_type);  // per 256 weights
 // n_blocks blocks of 256 weights -> Q4_K (a copy for Q4_K itself)
 void to_q4k(int ggml_type, const uint8_t* src, BlockQ4_K* dst, int64_t n_blocks);
 
-// Row split of every expert: board c owns gate / up rows [begin[c], begin[c + 1]) (down rows: twice that per channel), the CPU
-// the rest [begin[n], 512).
+// Row split of every expert, each half counted from 0 to 512: board c owns gate / up rows [gu[c], gu[c + 1]) and the down row pairs
+// [dn[c], dn[c + 1]) of each channel; the CPU has the rest, [gu[n], 512) and [dn[n], 512).
 struct RowPlan {
-    std::vector<int> begin;  // n_boards + 1 entries, multiples of kRowUnit
-    int board_rows() const { return begin.back(); }
-    int cpu_rows() const { return kFF - begin.back(); }
-    double cpu_share() const { return static_cast<double>(cpu_rows()) / kFF; }
+    std::vector<int> gu, dn;  // n_boards + 1 entries each, multiples of kRowUnit
+    int cpu_gu() const { return kFF - gu.back(); }
+    int cpu_dn() const { return kFF - dn.back(); }
+    double cpu_share() const {  // of the weights
+        return static_cast<double>(static_cast<int>(kGuWords) * cpu_gu() + static_cast<int>(kDnWords) * cpu_dn()) / (static_cast<int>(kWordsPerRow) * kFF);
+    }
 };
-// The largest board share that fits; throws when it leaves rows to the CPU and allow_cpu is false.
+// Fills the boards: gate / up rows first, then down rows. Throws when that leaves rows to the CPU and allow_cpu is false.
 RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu);
-// Layers the boards hold without the CPU's help: 10, 21, 31, 40 for 1..4 boards.
-int layer_capacity(int n_boards);
+// Layers (at most max_layers) that n boards serve while the CPU computes at most cpu_share of the weights: 10, 21, 31, 40 for
+// 1..4 boards without the CPU. scripts/bantam_layers.py has the same formula.
+int layer_capacity(int n_boards, double cpu_share = 0, int max_layers = 40);
 
 enum class Part { Gate, Up, Down };
 
@@ -84,20 +96,26 @@ private:
         std::vector<BlockQ4_K> cpu_gu, cpu_dn;     // the CPU's rows: per expert [gate tail | up tail] and [down tail Ch0 | Ch1]
         bool gu = false, down = false;
     };
-    struct Job {  // one expert applied to up to 32 slots
-        int e, first, n;
+    struct Job {  // up to 32 positions: gate / up of expert `id`, or down of group `id`
+        int id, first, n;
     };
-    int rows(int c) const { return plan_.begin[static_cast<size_t>(c) + 1] - plan_.begin[static_cast<size_t>(c)]; }
-    uint32_t slot_addr(const Layer& l, int c, int e) const;
+    struct Piece {  // positions of one expert within a job
+        int e, first, n, job_n, job_off;
+    };
+    const std::vector<int>& cuts(bool down) const { return down ? plan_.dn : plan_.gu; }
+    int rows(int c, bool down) const { return cuts(down)[static_cast<size_t>(c) + 1] - cuts(down)[static_cast<size_t>(c)]; }
+    uint32_t gu_addr(const Layer& l, int c, int e) const;
+    uint32_t dn_addr(const Layer& l, int c, int group) const;
     void upload(const Layer& l, bool down, const BlockQ4_K* ch0, const BlockQ4_K* ch1, size_t stride);
-    void cpu_rows(const Layer& l, bool down, const uint8_t* acts, float* out);
+    void cpu_rows(const Layer& l, bool down, int p0, int p1, const uint8_t* acts, float* out);
 
     std::vector<std::unique_ptr<Board>> b_;
     std::vector<Layer> layers_;
     ThreadPool pool_;
     RowPlan plan_;
-    std::vector<Job> jobs_;
-    std::vector<uint8_t> xq_, xs_, hq_;  // Q8_K activations: per token, per slot (grouped by expert), of h
+    std::vector<Job> jobs_, dn_jobs_;  // both in the order of positions
+    std::vector<Piece> pieces_;
+    std::vector<uint8_t> xq_, xs_, hq_;  // Q8_K activations: per token, per position (slots grouped by expert), of h
     std::vector<float> gu_, h_, dn_;
     std::vector<int32_t> expert_, token_, order_;
     Stats st_;

@@ -1,7 +1,10 @@
 #include "tritfabric/dense_ffn.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -26,6 +29,18 @@ int cut(int rows, int n, int c) { return static_cast<int>(int64_t{rows / kUnit} 
 uint32_t row_words(int cols) { return static_cast<uint32_t>(cols) / 256 * 2; }
 int stored(int cols) { return (cols + kColUnit - 1) / kColUnit * kColUnit; }
 
+// Not strtod: llama.cpp's programs may set a locale with a decimal comma.
+double share_from_env() {
+    const char* v = std::getenv("TRITFABRIC_FFN_CPU_ROWS");
+    if (!v || !*v) return 0;
+    double f = 0;
+    const char* end = v + std::strlen(v);
+    const auto r = std::from_chars(v, end, f);
+    if (r.ec != std::errc{} || r.ptr != end || !(f >= 0 && f <= kMaxCpuShare))
+        throw std::invalid_argument("dense FFN: TRITFABRIC_FFN_CPU_ROWS=" + std::string(v) + " is not a share from 0 to 0.9");
+    return f;
+}
+
 ThreadPoolOptions pool_options(int threads) {
     ThreadPoolOptions o;
     o.n_threads = std::max(1, threads);
@@ -40,18 +55,27 @@ bool supported(const Shape& s) {
     return s.n_embd >= 256 && s.n_ff >= 256 && s.n_embd % 256 == 0 && s.n_ff % 256 == 0;
 }
 
-int layer_capacity(const Shape& s, int n) {
-    if (!supported(s) || n < 1 || n > 8) return 0;
+int cpu_rows(int rows, double share) {
+    const int units = rows / kUnit;
+    return std::min(static_cast<int>(share * units + 0.5), units - 1) * kUnit;
+}
+
+int layer_capacity(const Shape& s, int n, double share) {
+    if (!supported(s) || n < 1 || n > 8 || !(share >= 0 && share <= kMaxCpuShare)) return 0;
+    const int gu = s.n_ff - cpu_rows(s.n_ff, share), dn = s.n_embd / 2 - cpu_rows(s.n_embd / 2, share);  // rows of the boards
     uint64_t worst = 0;
     for (int c = 0; c < n; ++c)
-        worst = std::max(worst, uint64_t{static_cast<uint32_t>(cut(s.n_ff, n, c + 1) - cut(s.n_ff, n, c))} * row_words(stored(s.n_embd)) +
-                                    uint64_t{static_cast<uint32_t>(cut(s.n_embd / 2, n, c + 1) - cut(s.n_embd / 2, n, c))} * row_words(stored(s.n_ff)));
+        worst = std::max(worst, uint64_t{static_cast<uint32_t>(cut(gu, n, c + 1) - cut(gu, n, c))} * row_words(stored(s.n_embd)) +
+                                    uint64_t{static_cast<uint32_t>(cut(dn, n, c + 1) - cut(dn, n, c))} * row_words(stored(s.n_ff)));
     return static_cast<int>((kDdrWordsPerCh - kBaseWord) / worst);
 }
 
-DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads) : s_(shape), pool_(pool_options(threads)) {
-    const int n = static_cast<int>(boards.size()), cap = layer_capacity(shape, n);
-    if (cap == 0) throw std::invalid_argument("dense FFN: this shape or board count is not supported");
+DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads, double cpu_share) : s_(shape), pool_(pool_options(threads)) {
+    const bool from_env = cpu_share == kShareFromEnv;
+    if (from_env) cpu_share = share_from_env();
+    const int n = static_cast<int>(boards.size()), cap = layer_capacity(shape, n, cpu_share);
+    if (cap == 0) throw std::invalid_argument("dense FFN: this shape, board count or CPU share is not supported");
+    gu_cpu_ = cpu_rows(s_.n_ff, cpu_share), dn_cpu_ = cpu_rows(s_.n_embd / 2, cpu_share);
     if (static_cast<int>(layers.size()) > cap)
         throw std::invalid_argument("dense FFN: " + std::to_string(layers.size()) + " layers do not fit, " + std::to_string(n) + " board(s) hold " + std::to_string(cap));
     for (size_t i = 0; i < layers.size(); ++i) {
@@ -64,8 +88,8 @@ DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vect
     for (int c = 0; c < n; ++c) {
         auto b = std::make_unique<Board>();
         b->t = std::move(boards[static_cast<size_t>(c)]);
-        b->gu0 = cut(s_.n_ff, n, c), b->gu1 = cut(s_.n_ff, n, c + 1);
-        b->dn0 = cut(s_.n_embd / 2, n, c), b->dn1 = cut(s_.n_embd / 2, n, c + 1);
+        b->gu0 = cut(s_.n_ff - gu_cpu_, n, c), b->gu1 = cut(s_.n_ff - gu_cpu_, n, c + 1);
+        b->dn0 = cut(s_.n_embd / 2 - dn_cpu_, n, c), b->dn1 = cut(s_.n_embd / 2 - dn_cpu_, n, c + 1);
         b->t->open();
         const Bar0Check k = check_bar0_contract(*b->t);
         if (!k.ok) throw std::runtime_error("board " + std::to_string(c) + ": BAR0 contract: " + k.error);
@@ -77,6 +101,8 @@ DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vect
         b->t->write32(reg::kMapHashHi, 0);
         b_.push_back(std::move(b));
     }
+    if (from_env && gu_cpu_ > 0)
+        std::fprintf(stderr, "[tritfabric] the CPU computes %.1f %% of the rows of these layers (%.2f GB of RAM)\n", 100.0 * gu_cpu_ / s_.n_ff, static_cast<double>(cpu_bytes()) / 1e9);
 }
 
 DenseFfn::~DenseFfn() {
@@ -84,6 +110,12 @@ DenseFfn::~DenseFfn() {
         b->ring.close();
         b->t->close();
     }
+}
+
+size_t DenseFfn::cpu_bytes() const {
+    size_t n = 0;
+    for (const Layer& l : layers_) n += l.slot >= 0;
+    return n * 2 * (static_cast<size_t>(gu_cpu_) * static_cast<size_t>(s_.n_embd / 256) + static_cast<size_t>(dn_cpu_) * static_cast<size_t>(s_.n_ff / 256)) * sizeof(BlockQ4_K);
 }
 
 bool DenseFfn::ready(int l) const { return l >= 0 && static_cast<size_t>(l) < layers_.size() && layers_[static_cast<size_t>(l)].have == 7; }
@@ -155,6 +187,12 @@ void DenseFfn::load(int il, Part part, const BlockQ4_K* data) {
     } else {
         upload(l, part == Part::Up, false, 0, data);
     }
+    // the caller's memory is gone after this call: keep a copy of the CPU's rows
+    const bool down = part == Part::Down;
+    const size_t blk = static_cast<size_t>(down ? s_.n_ff : s_.n_embd) / 256, R = static_cast<size_t>(down ? dn_cpu_ : gu_cpu_), half = static_cast<size_t>(down ? s_.n_embd / 2 : s_.n_ff);
+    auto& keep = l.cpu[static_cast<int>(part)];
+    keep.resize((down ? 2 : 1) * R * blk);
+    for (size_t h = 0; h < (down ? 2u : 1u) && R; ++h) std::memcpy(keep.data() + h * R * blk, data + ((h + 1) * half - R) * blk, R * blk * sizeof(BlockQ4_K));
     l.have |= 1u << static_cast<int>(part);
 }
 
@@ -199,6 +237,28 @@ void DenseFfn::submit(const Layer& l, bool down, const uint8_t* acts, size_t act
     }
 }
 
+// The CPU's rows of one tile while the boards compute theirs. out: as sum of collect()
+void DenseFfn::cpu_part(const Layer& l, bool down, const void* acts, int n_tok, float* out) {
+    const int64_t R = down ? dn_cpu_ : gu_cpu_, half = down ? s_.n_embd / 2 : s_.n_ff, cols = down ? s_.n_ff : s_.n_embd;
+    if (R == 0) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    constexpr int64_t kChunk = 32;
+    const int64_t nc = (R + kChunk - 1) / kChunk;
+    pool_.parallel_for(2 * nc, [&](int64_t i0, int64_t i1, int) {
+        for (int64_t i = i0; i < i1; ++i) {
+            const int64_t h = i / nc, r0 = i % nc * kChunk, r1 = std::min(R, r0 + kChunk);
+            kern::WeightRef w;
+            w.type = GgmlType::Q4_K;
+            w.data = down ? l.cpu[2].data() + h * R * (cols / 256) : l.cpu[h].data();
+            w.n_in = cols;
+            w.n_out = R;
+            w.row_bytes = static_cast<size_t>(cols / 256) * sizeof(BlockQ4_K);
+            kern::matmul_rows(w, acts, n_tok, r0, r1, out + (h + 1) * half - R, 2 * half);
+        }
+    });
+    st_.cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
 // sum: per token [Ch0 rows | Ch1 rows]
 void DenseFfn::collect(bool down, int n_tok, const std::vector<Op>& ops, const std::vector<RingTicket>& tk, float* sum) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -231,28 +291,34 @@ void DenseFfn::compute(int il, int T, const float* x, int64_t ldx, float* out) {
         std::vector<RingTicket> tg, td;
     };
     std::vector<Tile> tiles(kTilesInFlight);
-    std::vector<uint8_t> xq(ax * kTile + 64), hq(ah * kTile + 64);
+    // the activations of all tiles in flight: the CPU needs them after the boards got their copy
+    const size_t xs = ax * kTile + 64, hs = ah * kTile + 64, laps = static_cast<size_t>(std::min(kTilesInFlight, (T + kTile - 1) / kTile));
+    std::vector<uint8_t> xq(xs * laps), hq(hs * laps);
+    const void *xp[kTilesInFlight], *hp[kTilesInFlight];
     std::vector<float> gu(2 * ff * kTile), h(ff * kTile);
     for (int b = 0; b < T; b += kTile * kTilesInFlight) {
         const int nt = std::min(T - b, kTile * kTilesInFlight), n_tiles = (nt + kTile - 1) / kTile;
         const auto count = [&](int j) { return std::min(kTile, nt - j * kTile); };
         for (auto& bd : b_) bd->ring.arena_reset();
         for (int j = 0; j < n_tiles; ++j) {
-            const void* q = kern::quantize_acts(GgmlType::Q4_K, x + (b + j * kTile) * ldx, ldx, s_.n_embd, count(j), xq.data(), &pool_);
+            const void* q = xp[j] = kern::quantize_acts(GgmlType::Q4_K, x + (b + j * kTile) * ldx, ldx, s_.n_embd, count(j), xq.data() + xs * static_cast<size_t>(j), &pool_);
             Tile& t = tiles[static_cast<size_t>(j)];
             submit(l, false, static_cast<const uint8_t*>(q), ax, count(j), t.gu, t.tg);
         }
         // the down job of a tile is queued as soon as its gate + up is back, while the boards work on the next tiles
         for (int j = 0; j < n_tiles; ++j) {
             Tile& t = tiles[static_cast<size_t>(j)];
+            cpu_part(l, false, xp[j], count(j), gu.data());
             collect(false, count(j), t.gu, t.tg, gu.data());
             for (int i = 0; i < count(j); ++i) kern::swiglu_vec(gu.data() + 2 * ff * static_cast<size_t>(i), gu.data() + 2 * ff * static_cast<size_t>(i) + ff, h.data() + ff * static_cast<size_t>(i), s_.n_ff);
-            const void* q = kern::quantize_acts(GgmlType::Q4_K, h.data(), s_.n_ff, s_.n_ff, count(j), hq.data(), &pool_);
+            const void* q = hp[j] = kern::quantize_acts(GgmlType::Q4_K, h.data(), s_.n_ff, s_.n_ff, count(j), hq.data() + hs * static_cast<size_t>(j), &pool_);
             submit(l, true, static_cast<const uint8_t*>(q), ah, count(j), t.dn, t.td);
         }
         for (int j = 0; j < n_tiles; ++j) {
             const Tile& t = tiles[static_cast<size_t>(j)];
-            collect(true, count(j), t.dn, t.td, out + static_cast<size_t>(b + j * kTile) * e);
+            float* dst = out + static_cast<size_t>(b + j * kTile) * e;
+            cpu_part(l, true, hp[j], count(j), dst);
+            collect(true, count(j), t.dn, t.td, dst);
         }
     }
     ++st_.calls;

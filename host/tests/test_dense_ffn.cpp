@@ -33,7 +33,7 @@ static double rel(const std::vector<float>& a, const std::vector<float>& b) {
     return std::sqrt(e / s);
 }
 
-static void run(dense::Shape s, std::vector<int> board_counts, int T) {
+static void run(dense::Shape s, std::vector<int> board_counts, std::vector<double> shares, int T) {
     std::mt19937 rng(5);
     const int64_t e = s.n_embd, ff = s.n_ff;
     const auto gate = random_matrix(e * ff, rng, 0.0008f), up = random_matrix(e * ff, rng, 0.0008f), down = random_matrix(e * ff, rng, 0.0008f);
@@ -57,7 +57,7 @@ static void run(dense::Shape s, std::vector<int> board_counts, int T) {
     std::vector<float> h(g.size());
     for (int t = 0; t < T; ++t) kern::swiglu_vec(g.data() + t * ff, u.data() + t * ff, h.data() + t * ff, s.n_ff);
     ref = mul(down, ff, e, h);
-    for (const int n : board_counts) {
+    for (const int n : board_counts) for (const double share : shares) {
         std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
         for (int i = 0; i < n; ++i) {
             fpga::MockOptions mo;
@@ -67,23 +67,24 @@ static void run(dense::Shape s, std::vector<int> board_counts, int T) {
         }
         // layer 9 sits in the last slot that fits: its addresses reach the end of the board
         std::vector<int> layers;
-        const int cap = dense::layer_capacity(s, n);
-        for (int l = 100; static_cast<int>(layers.size()) < cap - 1; ++l) layers.push_back(l);
+        const int cap = dense::layer_capacity(s, n, share);
+        for (int l = 10; static_cast<int>(layers.size()) < cap - 1 && l < 1024; ++l) layers.push_back(l);  // (1,023 is the highest layer number)
         layers.push_back(9);
-        dense::DenseFfn f(std::move(bs), layers, s, 2);
+        dense::DenseFfn f(std::move(bs), layers, s, 2, share);
         f.load(9, dense::Part::Down, down.data());
         f.load(9, dense::Part::Gate, gate.data());
         CHECK(!f.ready(9), "a layer without up is not ready");
         f.load(9, dense::Part::Up, up.data());
-        CHECK(f.ready(9) && !f.ready(100), "only layer 9 is ready");
+        CHECK(f.ready(9) && !f.ready(10), "only layer 9 is ready");
         std::vector<float> out(x.size()), one(static_cast<size_t>(e));
         f.compute(9, T, x.data(), e, out.data());
         const double r = rel(out, ref);
         const int t1 = T - 1;
         f.compute(9, 1, x.data() + t1 * e, e, one.data());
         const double r1 = rel(one, std::vector<float>(ref.begin() + t1 * e, ref.end()));
-        std::printf("%d x %d, %d board(s), %d layers fit: %d tokens %.2g, 1 token %.2g relative difference to the host's Q4_K kernels\n", s.n_embd, s.n_ff, n, cap, T, r, r1);
+        std::printf("%d x %d, %d board(s), CPU share %.2f, %d layers fit: %d tokens %.2g, 1 token %.2g relative difference to the host's Q4_K kernels\n", s.n_embd, s.n_ff, n, share, cap, T, r, r1);
         CHECK(r < 2e-3 && r1 < 2e-3, "outputs differ");
+        CHECK((f.stats().cpu_ms > 0) == (share > 0) && (f.cpu_bytes() > 0) == (share > 0), "the CPU works only with a share");
     }
 }
 
@@ -91,8 +92,12 @@ int main() {
     const dense::Shape muse{6656, 19968};
     for (int n = 1; n <= 4; ++n) std::printf("Muse Glimmer 1.5 30B: %d board(s) hold %d of 52 layers\n", n, dense::layer_capacity(muse, n));
     CHECK(!dense::supported({6600, 19968}) && dense::layer_capacity(muse, 0) == 0, "shapes that do not fit are refused");
-    run({2560, 4608}, {1, 2, 3, 4}, 35);  // more than one arena lap, last tile not full
-    run(muse, {1, 3}, 5);
+    CHECK(dense::layer_capacity(muse, 1, -0.1) == 0 && dense::layer_capacity(muse, 1, 0.95) == 0, "shares outside 0 .. 0.9 are refused");
+    // the values of capacity() in scripts/muse.py
+    const struct { int boards; double share; int layers; } want[] = {{1, 0, 18}, {1, 0.2, 23}, {1, 0.24, 24}, {1, 0.5, 37}, {2, 0, 37}, {2, 0.33, 55}, {3, 0.2, 69}, {4, 0.17, 89}};
+    for (const auto& w : want) CHECK(dense::layer_capacity(muse, w.boards, w.share) == w.layers, "%d board(s), CPU share %.2f: %d layers", w.boards, w.share, dense::layer_capacity(muse, w.boards, w.share));
+    run({2560, 4608}, {1, 2, 3, 4}, {0, 0.2, 0.5}, 35);  // more than one arena lap, last tile not full
+    run(muse, {1, 3}, {0, 0.21}, 5);
     std::printf("%s dense FFN\n", g_fail ? "[FAIL]" : "[PASS]");
     return g_fail != 0;
 }

@@ -181,10 +181,8 @@ struct MockOptions {
     MockNumerics numerics = MockNumerics::kM3;
     uint32_t clk_hz = 300'000'000;               // reported matrix-core clock (cycle model)
     int worker_spin_us = 500;                    // doorbell poll budget before the worker sleeps
-    // Refuse Q8_K activation rows that do not fill whole 32-byte beats, as tf_matrix_core does (K a multiple of 2,048). false only for
-    // kquant_experts: its 512-column down matrices break this rule, so the shipped bitstream should refuse them (docs/muse.md, "Known issue").
-    bool strict_act_rows = true;
     bool fail_calibration = false;               // test hook: DDR_STATUS reports Ch1 cal fail
+    int64_t flip_ch1_word = -1;                  // test hook: uploads store this Ch1 word with one wrong bit
     uint64_t unpack_cache_bytes = 3ull << 30;    // decoded trunk / lm_head rows kept across descriptors
 };
 struct MockStats {

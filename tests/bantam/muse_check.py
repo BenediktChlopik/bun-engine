@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """scripts/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
 
-usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--n 16]
+usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16]
 Makes a random-weight Muse Glimmer with 5 instead of 52 layers but the real matrix sizes in DIR (1.5 GB; needs numpy and ~7 GB of RAM).
 Exit code 0: the same tokens up to a near tie of the reference, with FFN layers on the boards.
 """
 import argparse
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -20,6 +21,7 @@ ap = argparse.ArgumentParser()
 for x in ("bin", "plugin", "work"):
     ap.add_argument("--" + x, required=True)
 ap.add_argument("--cards", default="2")
+ap.add_argument("--cpu-rows", default="auto", help="as muse.py: share of the rows of the boards' layers that the CPU computes")
 ap.add_argument("--n", type=int, default=16)
 ap.add_argument("--vram", default="RPC0=1050,RPC1=1050")
 o = ap.parse_args()
@@ -102,7 +104,7 @@ ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", model, "-c", "512", 
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18073", "18074")]
 try:
     time.sleep(2)
-    cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--threads", "2",
+    cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
            "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", "512", "--ub", "64", "--port", str(PORT), "--"] + small
     tok, _, log = run("muse", cmd, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
 finally:
@@ -111,6 +113,10 @@ finally:
 print("\n".join("  " + x[:170] for x in log.splitlines() if "[tritfabric]" in x or x.startswith(("RPC", "FPGA", "CPU", "note"))))
 first = next((i for i, (a, b) in enumerate(zip(ref, tok)) if a != b), None)
 bad = len(ref) != len(tok) or "layer calls on the FPGAs" not in log
+share = re.search(r"^CPU rows: (\d+) %", log, re.M)
+if not share or (int(share[1]) > 0) != ("[tritfabric] the CPU computes" in log):
+    print("the CPU's share of the plan did not arrive")
+    bad = True
 if first is not None:
     margin = prob[first][ref[first]] - prob[first].get(tok[first], -99)
     print("first difference at token %d, margin %.4f" % (first, margin))

@@ -3,70 +3,156 @@
 Three kinds of text, 512 tokens each, twice; the first round also fills the expert cache and is not counted. Then one long prompt.
 --with URL2: measure both servers alone and then at the same time (scripts/bantam.sh dual).
 --fill N: instead, read a prompt of about N tokens and measure generation behind it: the speed with a full context window.
+--runs N: count N rounds instead of one, so that median and spread mean something. --german: then a German text too, never part of the mean.
+--json FILE: write commit, server, GPUs, every single run, and median, spread and draft acceptance per text.
 """
+import argparse
 import json
-import sys
+import os
+import statistics
+import subprocess
 import threading
+import time
 import urllib.request
 
 TASKS = {"prose": "Write a long short story about a lighthouse keeper in winter.",
          "code": "Write a complete Python module with a binary search tree: insert, delete, search, iteration, and unit tests.",
          "edit": "Repeat this function three times, each time renaming one variable:\n\ndef total(items):\n    result = 0\n    for item in items:\n        result += item.price * item.count\n    return result\n"}
+GERMAN = {"german": "Schreibe eine lange Kurzgeschichte über einen Leuchtturmwärter im Winter."}  # not in TASKS: the mean must stay comparable
 
 
 def ask(url, text, n, cache=False):
     body = {"messages": [{"role": "user", "content": text}], "max_tokens": n, "temperature": 0, "cache_prompt": cache}
     req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(req, timeout=7200))["timings"]
+    r = json.load(urllib.request.urlopen(req, timeout=7200))
+    return dict(r["timings"], finish_reason=(r.get("choices") or [{}])[0].get("finish_reason"))
+
+
+def record(runs, url, phase, text, t, counted=True):
+    """keep one request for --json"""
+    if runs is not None:
+        runs.append({"url": url, "phase": phase, "text": text, "counted": counted, "timings": t})
+
+
+def speculation(timings):
+    """(accepted share of the drafted tokens, tokens per step) over some requests; (None, None) if nothing was drafted
+
+    llama.cpp, tools/server/server-context.cpp: draft_n counts every token the draft proposed, draft_n_accepted those the model confirmed.
+    Every pass of the model adds one token of its own to the accepted ones, and the first token of an answer comes from the prompt's last
+    pass. So passes = predicted_n - 1 - draft_n_accepted. This also holds where a partly accepted draft is computed again from a checkpoint:
+    two passes, two tokens more than accepted. The server's own "mean len" leaves out the passes without a draft and is therefore higher.
+    If the text ends inside a draft (finish_reason "stop"), the accepted tokens behind the end count too: a few passes too few at most.
+    """
+    timings = [t for t in timings if t["predicted_n"] > 1]
+    drafted, accepted = (sum(t.get(k, 0) for t in timings) for k in ("draft_n", "draft_n_accepted"))
+    tokens = sum(t["predicted_n"] - 1 for t in timings)
+    if not drafted:
+        return None, None
+    return accepted / drafted, tokens / (tokens - accepted) if tokens > accepted else None
+
+
+def summary(runs):
+    """one entry per server, phase and text, from the counted runs"""
+    groups = {}
+    for r in runs:
+        if r["counted"] and r["text"] != "log":
+            groups.setdefault((r["url"], r["phase"], r["text"]), []).append(r["timings"])
+    out = []
+    for (url, phase, text), ts in groups.items():
+        v = [t["predicted_per_second"] for t in ts]
+        rate, per_step = speculation(ts)
+        out.append({"url": url, "phase": phase, "text": text, "in_mean": text in TASKS, "runs": len(v), "median": statistics.median(v), "min": min(v),
+                    "max": max(v), "stdev": statistics.stdev(v) if len(v) > 1 else None, "draft_acceptance": rate, "tokens_per_step": per_step})
+    return out
+
+
+def output(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def server_info(url):
+    """what /props tells; its "speculative.types" is left out: the server fills it with the default, not with its options"""
+    try:
+        p = json.load(urllib.request.urlopen(url + "/props", timeout=30))
+        d = p.get("default_generation_settings") or {}
+        sampling = {k: v for k, v in (d.get("params") or {}).items() if not k.startswith("speculative")}
+        return dict({k: p.get(k) for k in ("model_alias", "model_path", "model_ftype", "build_info", "total_slots", "modalities")},
+                    n_ctx=d.get("n_ctx"), default_params=sampling)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def environment(urls):
+    """commit and GPUs are those of the machine that runs this script"""
+    git = ["git", "-C", os.path.dirname(os.path.abspath(__file__))]
+    changes = output(git + ["status", "--porcelain", "--untracked-files=no"])
+    gpus = output(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"])
+    return {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "commit": output(git + ["rev-parse", "HEAD"]), "modified": None if changes is None else bool(changes),
+            "gpus": None if gpus is None else [dict(zip(("name", "driver"), x.rsplit(", ", 1))) for x in gpus.splitlines()],
+            "servers": [{"url": u, "props": server_info(u)} for u in urls]}
 
 
 def lines(n):
     return "".join("%d: station %d reports wind %d and rain %d\n" % (i, i * 7 % 31, i * 13 % 47, i * 5 % 19) for i in range(n))
 
 
-def filled(url, tokens):
+def filled(url, tokens, runs=None):
     """speed behind a long prompt; the size of a line in tokens is measured first"""
     per_line = ask(url, lines(400), 1)["prompt_n"] / 400
     log = lines(int(tokens / per_line))
     t = ask(url, log + "Say OK.", 4, True)
+    record(runs, url, "filled", "log", t)
     print("read    %d tokens in %.0f s, %.0f tok/s" % (t["prompt_n"], t["prompt_ms"] / 1000, t["prompt_per_second"]), flush=True)
     speeds = []
     for name, task in TASKS.items():
         t = ask(url, log + "Ignore the log above. " + task, 256, True)
+        record(runs, url, "filled", name, t)
         speeds.append(t["predicted_per_second"])
         print("%-7s %6.1f tok/s behind about %d tokens" % (name, speeds[-1], tokens), flush=True)
     print("mean    %.1f tok/s with a filled window" % (sum(speeds) / len(speeds)))
 
 
-def measure(url, tokens=512, show=True, prompt_lines=250):
-    """(generation, prompt) tok/s"""
+def rounds(url, texts, tokens, show, repeat, runs):
+    """tok/s of every counted run, after one round of warm-up"""
     speeds = []
-    for rnd in range(2):
-        for name, text in TASKS.items():
+    for rnd in range(1 + repeat):
+        for name, text in texts.items():
             t = ask(url, text, tokens)
+            record(runs, url, "alone", name, t, rnd > 0)
             n, ok = t.get("draft_n", 0), t.get("draft_n_accepted", 0)
             if show:
                 print("%-7s %-5s %6.1f tok/s, %4d tokens%s" % ("warm-up" if rnd == 0 else "", name, t["predicted_per_second"], t["predicted_n"],
                                                               ", %d of %d drafted accepted" % (ok, n) if n else ""), flush=True)
             if rnd:
                 speeds.append(t["predicted_per_second"])
+    return speeds
+
+
+def measure(url, tokens=512, show=True, prompt_lines=250, repeat=1, runs=None):
+    """(generation, prompt) tok/s"""
+    speeds = rounds(url, TASKS, tokens, show, repeat, runs)
     t = ask(url, "Summarize this log in one word.\n" + lines(prompt_lines), 4)
+    record(runs, url, "alone", "log", t)
     return sum(speeds) / len(speeds), t["prompt_per_second"]
 
 
-def together(urls, tokens=512):
+def together(urls, tokens=512, runs=None):
     """{url: tok/s} while all servers generate: a server that is done early goes on until the slowest one has finished its tasks"""
     speeds, errors, done, lock = {u: [] for u in urls}, [], threading.Event(), threading.Lock()
 
     def lane(url):
         try:
             while not done.is_set():
-                for text in TASKS.values():
-                    v = ask(url, text, tokens)["predicted_per_second"]
+                for name, text in TASKS.items():
+                    t = ask(url, text, tokens)
                     with lock:
+                        record(runs, url, "together", name, t, not done.is_set())
                         if done.is_set():  # the end of this one ran without the other server
                             return
-                        speeds[url].append(v)
+                        speeds[url].append(t["predicted_per_second"])
                         if all(len(s) >= len(TASKS) for s in speeds.values()):
                             done.set()
         except Exception as e:
@@ -83,32 +169,58 @@ def together(urls, tokens=512):
     return {u: sum(s) / len(s) for u, s in speeds.items()}
 
 
-def compare(urls, tokens=512):
-    alone = {u: measure(u, tokens, show=False)[0] for u in urls}
-    both = together(urls, tokens)
+def compare(urls, tokens=512, repeat=1, runs=None):
+    alone = {u: measure(u, tokens, show=False, repeat=repeat, runs=runs)[0] for u in urls}
+    both = together(urls, tokens, runs)
     for u in urls:
         print("%-28s alone %6.1f tok/s, together %6.1f tok/s (%.0f %%)" % (u, alone[u], both[u], 100 * both[u] / alone[u]))
     print("sum     %.1f tok/s with one request on each server, best single server %.1f tok/s" % (sum(both.values()), max(alone.values())))
 
 
+def details(runs):
+    """what one line per run does not show; nothing with one run and no draft"""
+    for x in summary(runs):
+        if x["runs"] > 1:
+            print("median  %-5s %6.1f tok/s, %.1f to %.1f in %d runs" % (x["text"], x["median"], x["min"], x["max"], x["runs"]))
+        if x["draft_acceptance"] is not None:
+            print("draft   %-5s %5.1f %% accepted%s" % (x["text"], 100 * x["draft_acceptance"],
+                                                       ", %.2f tokens per step" % x["tokens_per_step"] if x["tokens_per_step"] else ""))
+
+
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    fill = 0
-    if "--fill" in args:
-        i = args.index("--fill")
-        fill = int(args[i + 1])
-        del args[i:i + 2]
-    second = ""
-    if "--with" in args:
-        i = args.index("--with")
-        if len(args) < i + 2 or fill:
-            raise SystemExit("bench: --with needs a URL and does not go together with --fill")
-        second = args[i + 1].rstrip("/")
-        del args[i:i + 2]
-    server = (args[0] if args else "http://127.0.0.1:8080").rstrip("/")
-    if second:
-        compare([server, second])
-    elif fill:
-        filled(server, fill)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("url", nargs="?", default="http://127.0.0.1:8080")
+    ap.add_argument("--with", dest="second", metavar="URL2")
+    ap.add_argument("--fill", type=int, default=0, metavar="N")
+    ap.add_argument("--runs", type=int, default=1, metavar="N")
+    ap.add_argument("--german", action="store_true")
+    ap.add_argument("--json", metavar="FILE")
+    o = ap.parse_args()
+    if o.second and o.fill:
+        ap.error("--with does not go together with --fill")
+    if o.runs < 1 or o.fill and o.runs > 1:
+        ap.error("--runs needs at least 1 and does not go together with --fill")
+    if o.german and (o.second or o.fill):
+        ap.error("--german goes with neither --with nor --fill")
+    if o.json and not os.access(os.path.dirname(os.path.abspath(o.json)), os.W_OK):  # before the long measurement, not after it
+        ap.error("cannot write " + o.json)
+    urls, runs = [u.rstrip("/") for u in (o.url, o.second) if u], []
+    env = environment(urls) if o.json else {}
+    if o.second:
+        compare(urls, repeat=o.runs, runs=runs)
+    elif o.fill:
+        filled(urls[0], o.fill, runs)
     else:
-        print("mean    %.1f tok/s, reading a long prompt %.0f tok/s" % measure(server))
+        print("mean    %.1f tok/s, reading a long prompt %.0f tok/s" % measure(urls[0], repeat=o.runs, runs=runs))
+        if o.german:  # last, so that it changes nothing for the numbers above
+            rounds(urls[0], GERMAN, 512, True, o.runs, runs)
+        details(runs)
+    if o.json:
+        means = {}
+        for r in runs:
+            if r["counted"] and r["text"] in TASKS:
+                means.setdefault((r["url"], r["phase"]), []).append(r["timings"]["predicted_per_second"])
+        with open(o.json, "w") as f:
+            json.dump(dict(env, fill=o.fill, mean=[{"url": u, "phase": p, "tok_s": sum(v) / len(v)} for (u, p), v in means.items()],
+                           texts=summary(runs), runs=runs), f, indent=1, ensure_ascii=False)
+            f.write("\n")

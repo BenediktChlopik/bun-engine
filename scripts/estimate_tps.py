@@ -8,6 +8,7 @@ Measured on a GTX 1660 SUPER by Bantam's author (lab notebook 5.18, 5.20): ~22 m
 Assumed (nobody has measured this combination): the other GPUs scaled from that, GPU <-> CPU handoff, CPU speed, and the time
 for expert layers that stay in Bantam's GPU cache.
 """
+import math
 import random
 
 CLK, JOB, TRIP = 175e6, 400, 2.7e-6
@@ -40,19 +41,25 @@ def ternary(n):
     return 40 * (mean_max_load(n) * 5614 / CLK + TRIP), 0
 
 
-def q4k_whole_experts(n):   # first version: whole experts per board, second trip after the slowest board
+GROUPS = 64 * (1 - math.comb(252, 8) / math.comb(256, 8))  # groups of 4 neighbouring experts that 8 of 256 experts fall into: 7.7
+
+
+def q4k_whole_experts(n):   # for comparison: whole experts per board, second trip after the slowest board; down streams 4 x its words
     layers = {1: 10, 2: 21, 3: 31, 4: 40}[n]
     m = mean_max_load(n)
-    return layers * (m * (8192 + JOB + 4096 + JOB) / CLK + 2 * TRIP), 40 - layers
+    return layers * (m * (8192 + JOB + 4 * 4096 + JOB) / CLK + 2 * TRIP), 40 - layers
 
 
-def q4k_rows(n, layers=40):  # now: rows of every expert over all boards, overlapped trips, the rest on the CPU
-    unit = (2**25 - 8) // (layers * 256) // 24 // 4 * 4
-    r = min(unit, -(-128 // n) * 4)
-    cpu_rows = max(0, 512 - n * r)
-    board = 8 * (24 * r + 2 * JOB) / CLK + 2 * TRIP
-    cpu = 8 * 1769472 * cpu_rows / 512 / CPU_BW
-    return layers * max(board, cpu), 40 - layers
+def q4k_rows(n, layers=40):  # now: rows of every expert over all boards, overlapped trips, the rest on the CPU (kquant_experts.cpp: plan_rows)
+    words, board, gu, dn = (2**25 - 8) // (layers * 256), 0, 0, 0
+    for c in range(n):  # gate / up rows (16 words), then pairs of down rows (8 words stored, 4 x 8 streamed per group of 4 experts)
+        even = (128 // n + (c < 128 % n)) * 4
+        g = min(even, words // 64 * 4)
+        d = even if words >= -(-128 // n) * 96 else min((words - 16 * g) // 32 * 4, 512 - dn)
+        gu, dn = gu + g, dn + d
+        board = max(board, 8 * (16 * g + JOB) + (GROUPS * (32 * d + JOB) if d else 0))
+    cpu = 8 * (2304 * (512 - gu) + 1152 * (512 - dn)) / CPU_BW
+    return layers * max(board / CLK + 2 * TRIP, cpu), 40 - layers
 
 
 def show(name, gpu, t):
@@ -67,7 +74,7 @@ for g, bw in GPUS.items():
     show("1 board, UD-IQ3_XXS, 21 layers on the board", gpu_time(bw), q4k_rows(1, 21))
     for n in (2, 3, 4):
         show("%d boards, AitherZeal (ternary)" % n, gpu_time(bw), ternary(n))
-        show("%d boards, UD-IQ3_XXS, first version" % n, gpu_time(bw), q4k_whole_experts(n))
+        show("%d boards, UD-IQ3_XXS, whole experts" % n, gpu_time(bw), q4k_whole_experts(n))
         show("%d boards, UD-IQ3_XXS, row split + CPU slice" % n, gpu_time(bw), q4k_rows(n))
 print("ceiling for boards that work within the token (experts computed in no time, handoffs remain)")
 for g, bw in GPUS.items():
@@ -165,3 +172,15 @@ for n in range(5):
     t = [gpus + board + left * h / 40 + (left - b) * FFN / bw for h, bw in ((HANDOFF[1], 20e9), (HANDOFF[0], 40e9))]
     print("  %d board(s): %d layers on the GPUs, %d on the boards, %d on the CPU: GPUs %.0f + boards %.0f ms = %4.1f - %4.1f tok/s"
           % (n, on_gpu, b, left - b, gpus * 1e3, board * 1e3, 1 / t[0], 1 / t[1]))
+
+
+# With the CPU share of muse.py (--cpu-rows auto, planned for its cautious 15 GB/s) the boards' layers run on boards and CPU together.
+from muse import best_share, capacity, ffn_seconds  # noqa: E402
+print("Muse Glimmer 1.5 30B, the same with the CPU computing a share of the rows of the boards' layers")
+for n in range(1, 5):
+    left = 52 - on_gpu
+    f = best_share(6656, 19968, n, left, 15e9)
+    b = min(left, capacity(6656, 19968, n, f))
+    t = [gpus + left * h / 40 + ffn_seconds(6656, 19968, n, f, left, bw) for h, bw in ((HANDOFF[1], 20e9), (HANDOFF[0], 40e9))]
+    print("  %d board(s): CPU share %.0f %% (%.1f GB of RAM), %d layers on boards + CPU, %d on the CPU alone: %4.1f - %4.1f tok/s"
+          % (n, f * 100, f * b * FFN / 1e9, b, left - b, 1 / t[0], 1 / t[1]))
