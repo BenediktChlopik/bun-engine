@@ -348,13 +348,15 @@ checks 8 guessed tokens for every pass over the weights, because DDR4 is the lim
 | Code (3.9 tokens accepted per step) | 57-74 | 80-105 | 101-133 |
 
 - [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
+  `scripts/bantam.sh bench URL` now measures any engine the same way ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
 - [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
 - [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s. Built and simulated (bit-exact, 36 GB/s
   at 175 MHz); still needs a Quartus build and a board.
 - [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
   `build-linux/nc_probe --p2p`.
-- [ ] **4. Building blocks** in simulation, each checked against a reference: matrix engine
-  (done), GDN state (done), board-to-board exchange, norms and activations, router, attention, experts, output.
+- [ ] **4. Building blocks** in simulation, each checked against a reference: 
+  - [x] matrix engine, GDN state, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
+  - [ ] attention, router, experts, output, sequencer with its compiler, second PCIe window in the shell
 - [ ] **5. One whole layer** in simulation, same numbers as the reference.
 - [ ] **6. All 40 layers** on one board, then 2 to 4 boards.
 - [ ] **7. Quality:** weights outside the experts at about 4 bits instead of BF16 / Q6_K. Loss unknown.

@@ -160,6 +160,26 @@ CARDS=3 BACKEND=fpga scripts/start_server.sh fg        # three boards; images mu
 The first live run is the first real test of the VFIO transport. If `open()` fails its BAR0 contract check, stop and
 report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/multicard.md`.
 
+### Before the new FPGA core: three measurements
+
+The new core ([README](README.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
+
+1. **Another engine on the RTX 2060.** Install [Strata](https://github.com/Niko1221/Strata) as its own README says, start Qwen4-35B-A3B in it, then:
+   ```bash
+   scripts/bantam.sh bench http://127.0.0.1:PORT --runs 3 --json strata.json     # PORT: where its OpenAI-compatible API listens
+   scripts/bantam.sh bench --runs 3 --json tritfabric.json                       # ours, started before; never both at once
+   ```
+2. **Board to board**, two boards, today's bitstream, both bound to vfio-pci:
+   ```bash
+   build-linux/nc_probe --p2p          # goal: below 10 us. An IOMMU error means that the mainboard blocks direct writes: report it
+   ```
+3. **Probe bitstream**, one board. Needs Quartus Prime Pro 25.1 with a licence (ask the human) and several hours:
+   ```bash
+   fpga/shell/make_nc_probe.sh         # writes nc_probe.qsf and prints the build commands
+   build-linux/nc_probe --live         # after the HUMAN has loaded nc_probe.sof and rebooted warm. Goal: "PASS" and at least 30 GB/s
+   ```
+   The build has never been tried. If Quartus reports an error in `nc_prims.sv` (DSP blocks), report the message word for word.
+
 ## 7. Optional: NVIDIA GPU through Bantam (recommended for GPUs)
 
 Bantam runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,
