@@ -22,7 +22,7 @@ model on the GPU. Accepted guesses are free tokens. Numbers and assumptions: `py
 |---|---|---|---|
 | Matrix unit | `nc_mvu.sv`, `nc_mvu_ch.sv` | Y = W X, 4- or 8-bit weights, 8 tokens per pass | simulated, bit-exact, keeps up with DDR4 |
 | Probe | `nc_probe_core.sv` | the matrix unit behind today's shell, to measure it on a board | simulated |
-| GDN unit | - | linear attention, one pass over the state for 8 tokens | open |
+| GDN unit | `nc_gdn.sv` | linear attention, one pass over the state for 8 tokens | simulated |
 | Vector unit | - | norms, SiLU, sigmoid, hyper-connections | open |
 | Attention | - | sparse attention over the selected KV rows, indexer | open |
 | Experts | - | router top 8, ternary experts with Hadamard transform | open |
@@ -39,10 +39,20 @@ model on the GPU. Accepted guesses are free tokens. Numbers and assumptions: `py
 - Simulation at 175 MHz: 36 GB/s, the limit of the DDR4 model (refresh, 1 % random stalls); today's core reaches 24 GB/s on Q4_K with 4 tokens.
 - Area from yosys, not Quartus: about 60-70K of 427K ALMs, 1,104 of 1,518 DSP blocks.
 
+## GDN unit
+
+- The state of a head (128 x 128, fp32) is read and written **once** per step, not once per token. The effect of the 8 tokens on each other comes
+  from 8 x 8 small products (`k_n k_t`, `k_n q_t`), see the header of `nc_gdn.sv`.
+- The write-back contains only the tokens accepted in the step before, so a rejected guess never reaches the state.
+- Dot products use 18-bit fixed point with a shared exponent (two per DSP block), the recurrence fp32.
+- Simulation, 400 steps with random acceptance against double precision: relative error 1e-5 on average, 8e-5 at most (fp32 token by token:
+  2e-7). The 8-bit activations that follow are coarser than that. The effect on real text has not been measured.
+- 2,491 cycles per head and step. That is twice what the first speed model assumed; the model now uses the simulated number.
+
 ## Test
 
 ```bash
-fpga/sim/nc/run.sh                      # Verilator; every result against the reference, bit for bit
+fpga/sim/nc/run.sh                      # Verilator; all units (or name them: probe, gdn)
 build-linux/nc_probe --mock             # the board tool without a board
 ```
 

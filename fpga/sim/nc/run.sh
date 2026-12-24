@@ -9,10 +9,11 @@ build() {  # TOP TB
     || { grep -E "%Error|error:" "$OUT/$1.log" | head -20; exit 1; }
 }
 mkdir -p "$OUT"
-[[ $# -gt 0 ]] || set -- probe
+[[ $# -gt 0 ]] || set -- probe gdn
 for t in "$@"; do
   case $t in
     probe) build nc_probe_core tb_probe.cpp; "$OUT/nc_probe_core/sim" 175; "$OUT/nc_probe_core/sim" 200 short ;;
+    gdn) build nc_gdn tb_gdn.cpp; "$OUT/nc_gdn/sim" 400 ;;
     *) echo "unknown test $t"; exit 2 ;;
   esac
 done

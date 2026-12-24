@@ -8,4 +8,5 @@ rtl/nc/nc_pkg.sv
 rtl/nc/nc_prims.sv
 rtl/nc/nc_mvu_ch.sv
 rtl/nc/nc_mvu.sv
+rtl/nc/nc_gdn.sv
 rtl/nc/nc_probe_core.sv

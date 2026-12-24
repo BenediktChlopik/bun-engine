@@ -35,7 +35,9 @@ W = {g: v[0] for g, v in groups.items()}
 EXP = 3 * 2048 * 512            # weights of one expert
 DISTINCT = {1: 1.0, 2: .9, 3: .85, 4: .8, 6: .74, 8: .70}      # assumed, 0.8 for 4 tokens as in estimate_bitstream.py
 
-def step(N, B, fmt="new", ebits=1.75, ctx=16384, eff=.85, clk=200e6, macs=3072, fpmac=256, lat=2e-6, drafter=0.0, spare=False):
+GDN_CYCLES = 2491              # per head and step of up to 8 tokens, simulated (fpga/sim/nc/run.sh gdn); one unit per board
+
+def step(N, B, fmt="new", ebits=1.75, ctx=16384, eff=.85, clk=200e6, macs=3072, lat=2e-6, drafter=0.0, spare=False):
     """seconds for one step of B tokens. fmt shipped: BF16 packed without loss (0.787), Q6_K, Q4_K; new: hc 8 bit, the rest 4.5 bit"""
     bw = 36.47e9 * eff
     bits = {"shipped": {"hc": 16 * .787, "lm_head": 6.5625, "router": 32, "matvec": groups["matvec"][1] * 8 / W["matvec"], "small": 16},
@@ -48,8 +50,7 @@ def step(N, B, fmt="new", ebits=1.75, ctx=16384, eff=.85, clk=200e6, macs=3072, 
         parts[g] = max(ddr, cmp)
     ex = 40 * 8 * B * DISTINCT[B] * EXP
     parts["experts"] = max(ex * ebits / 8 / N / bw, 40 * 8 * B * EXP / N / (macs * clk) if ebits > 2 else ex / N / (960 * clk))
-    el = 30 * 32 * 128 * 128
-    parts["gdn"] = max(2 * el * 4 / N / bw, el * 2.5 * B / N / (fpmac * clk))
+    parts["gdn"] = max(2 * 30 * 32 * 128 * 128 * 4 / N / bw, 30 * 32 * GDN_CYCLES / N / clk)
     kv = 10 * 2048 * 2 * 512 * 17 / 16 * (1 + .04 * (B - 1))
     idx = 10 * ctx / 4 * 128
     parts["attention"] = max(kv / N / bw, 10 * B * 16 * 2048 * 512 / N / (macs * clk)) + max(idx * 17 / 16 / N / bw, idx * 4 * B / N / (macs * clk))

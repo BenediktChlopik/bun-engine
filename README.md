@@ -301,8 +301,8 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 | built, on by itself if RAM is free |
 | Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
-| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for drafts, prose | 37-47 -> 59-76 | in work |
-| the same | the same, code | 37-47 -> 107-139 | in work |
+| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for drafts, prose | 37-47 -> 55-71 | in work |
+| the same | the same, code | 37-47 -> 101-133 | in work |
 | Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**
@@ -343,9 +343,9 @@ checks 8 guessed tokens for every pass over the weights, because DDR4 is the lim
 
 | Estimate (tok/s), ternary experts | 2 boards | 3 boards | 4 boards |
 |---|---:|---:|---:|
-| No guessing | 27-33 | 40-49 | 52-64 |
-| Prose (1.8 tokens accepted per step) | 34-43 | 47-60 | 59-76 |
-| Code (3.9 tokens accepted per step) | 61-78 | 86-110 | 107-139 |
+| No guessing | 24-30 | 36-44 | 46-58 |
+| Prose (1.8 tokens accepted per step) | 31-39 | 44-56 | 55-71 |
+| Code (3.9 tokens accepted per step) | 57-74 | 80-105 | 101-133 |
 
 - [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
 - [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
@@ -353,7 +353,8 @@ checks 8 guessed tokens for every pass over the weights, because DDR4 is the lim
   at 175 MHz); still needs a Quartus build and a board.
 - [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
   `build-linux/nc_probe --p2p`.
-- [ ] **4. Building blocks** in simulation, each checked against a reference: matrix engine, GDN state, attention, norms, router, experts, output.
+- [ ] **4. Building blocks** in simulation, each checked against a reference: matrix engine
+  (done), GDN state (done), board-to-board exchange, norms and activations, router, attention, experts, output.
 - [ ] **5. One whole layer** in simulation, same numbers as the reference.
 - [ ] **6. All 40 layers** on one board, then 2 to 4 boards.
 - [ ] **7. Quality:** weights outside the experts at about 4 bits instead of BF16 / Q6_K. Loss unknown.

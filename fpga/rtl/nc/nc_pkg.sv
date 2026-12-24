@@ -85,5 +85,40 @@ package nc_pkg;
     m = 10'(h[9:0] << k);
     return {h[15], 8'(113 - k), m, 13'd0};
   endfunction
+
+  // ---- shared-exponent fixed point (18 bit) for long dot products: two 18x19 multipliers fit one DSP block ----------------------
+  // x -> m with x ~ m * 2^(emax - 127 - 16), |m| < 2^17, round to nearest (ties away from zero); emax >= exponent of x
+  function automatic logic signed [17:0] fp2m18(input logic [31:0] x, input logic [7:0] emax);
+    logic [7:0] d; logic [25:0] m; logic [17:0] r;
+    d = emax - x[30:23];
+    if (x[30:23] == 0 || d > 8'd18) return 18'sd0;
+    m = {1'b1, x[22:0], 2'b0} >> d;                  // 26 bits, the result is m / 2^9
+    r = {1'b0, m[25:9]} + 18'(m[8]);
+    if (r[17]) r = 18'h1FFFF;
+    return x[31] ? -$signed(r) : $signed(r);
+  endfunction
+
+  // v * 2^e -> fp32, round to nearest even
+  function automatic logic [31:0] int2fpe(input logic signed [41:0] v, input logic signed [10:0] e);
+    logic s; logic [41:0] m; int lz; logic [24:0] r; logic signed [11:0] x;
+    s = v[41];
+    m = s ? 42'(-v) : 42'(v);
+    if (m == 0) return 32'd0;
+    lz = 0;
+    for (int i = 0; i < 42; i++) if (m[i]) lz = 41 - i;
+    m = m << lz;
+    x = 12'(e) + 12'sd168 - 12'(lz);                 // exponent of bit 41
+    r = {1'b0, m[41:18]} + 25'((m[17] & ((|m[16:0]) | m[18])) ? 1 : 0);
+    if (r[24]) begin r = r >> 1; x = x + 12'sd1; end
+    if (x <= 0) return {s, 31'd0};
+    if (x >= 255) return {s, 8'hFF, 23'd0};
+    return {s, x[7:0], r[22:0]};
+  endfunction
+
+  // x (|x| <= 1) -> 1.17 fixed point; +1 saturates to 1 - 2^-17
+  function automatic logic signed [17:0] fp2q17(input logic [31:0] x);
+    if (x[30:23] > 8'd126) return x[31] ? -18'sd131071 : 18'sd131071;
+    return fp2m18(x, 8'd126);
+  endfunction
 endpackage
 `endif
