@@ -12,3 +12,5 @@
 /tmp-clearbox/
 /*.csv
 /serv_req_info.txt
+/nc_probe.qsf
+/nc_probe.qpf

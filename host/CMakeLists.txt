@@ -478,6 +478,15 @@ add_executable(fpga_gate_g4_verify
 target_link_libraries(fpga_gate_g4_verify PRIVATE tritfabric_fpga1768)
 target_compile_definitions(fpga_gate_g4_verify PRIVATE "TRITFABRIC_GOLDEN_DIR=\"${TRITFABRIC_GOLDEN_DIR}\"")
 
+# new core (fpga/rtl/nc): speed of the probe bitstream, board-to-board latency
+if (NOT WIN32)
+    add_executable(nc_probe tools/nc_probe.cpp)
+    target_link_libraries(nc_probe PRIVATE tritfabric_fpga1768)
+    target_include_directories(nc_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../fpga/sim/nc")
+    target_compile_options(nc_probe PRIVATE -ffp-contract=off)
+    add_test(NAME nc_probe_mock COMMAND nc_probe --mock)
+endif()
+
 add_executable(test_fpga1768_backend
     tests/test_fpga1768_backend.cpp
 )

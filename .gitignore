@@ -77,3 +77,4 @@ transcript
 tmp/
 /build-linux/
 build-*/
+build-nc

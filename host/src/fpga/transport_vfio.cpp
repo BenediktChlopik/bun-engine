@@ -195,6 +195,20 @@ std::span<const DmaChunk> LinuxVfioTransport::dma_alloc(uint32_t n_chunks) {
     return chunks_;
 }
 
+uint64_t LinuxVfioTransport::map_peer(const LinuxVfioTransport& peer) {
+    if (!is_open() || !peer.is_open()) throw std::logic_error("LinuxVfioTransport::map_peer: both boards must be open");
+    if (&peer == this) throw std::invalid_argument("LinuxVfioTransport::map_peer: a board is not its own peer");
+    vfio_iommu_type1_dma_map mp{};
+    mp.argsz = sizeof(mp);
+    mp.flags = VFIO_DMA_MAP_FLAG_READ | VFIO_DMA_MAP_FLAG_WRITE;
+    mp.vaddr = reinterpret_cast<uintptr_t>(const_cast<uint32_t*>(peer.bar0_));
+    mp.iova = next_iova_;
+    mp.size = peer.bar0_len_;
+    if (ioctl(container_, VFIO_IOMMU_MAP_DMA, &mp) != 0) fail("VFIO_IOMMU_MAP_DMA of the other board's BAR0");
+    next_iova_ += kChunkBytes;
+    return mp.iova;
+}
+
 void LinuxVfioTransport::dma_free() noexcept {
     if (chunks_.empty()) return;
     if (container_ >= 0) {

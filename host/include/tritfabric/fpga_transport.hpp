@@ -155,6 +155,9 @@ public:
     void dma_free() noexcept override;
     std::span<const DmaChunk> dma_chunks() const noexcept override { return chunks_; }
     const std::string& bdf() const noexcept { return bdf_; }
+    // Makes the other board's BAR0 (registers and 32 KiB scratch RAM at 0x8000) writable for THIS board's DMA, without the CPU in between.
+    // Returns its bus address. Valid until close(). Whether the PCIe root complex forwards such writes depends on the mainboard.
+    uint64_t map_peer(const LinuxVfioTransport& peer);
 
 private:
     LinuxVfioOptions opt_;
@@ -291,7 +294,9 @@ public:
     // Free ring entries for the next batch.
     uint32_t free_entries() const;
     // Copies d into the ring (assigns seq_id and the status address); returns the seq_id.
-    uint32_t enqueue(const TfFpgaDesc& d, const RefHint* hint = nullptr);
+    // status_bus != 0: the completion record goes there instead of to this host's memory (e.g. into another board, see
+    // LinuxVfioTransport::map_peer); such a descriptor must not be the last one of a batch.
+    uint32_t enqueue(const TfFpgaDesc& d, const RefHint* hint = nullptr, uint64_t status_bus = 0);
     uint32_t pending() const { return tail_ - batch_first_; }  // enqueued, not yet published
     // Publishes everything enqueued since the last doorbell with ONE WRITE32.
     RingTicket doorbell();

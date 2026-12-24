@@ -1,0 +1,89 @@
+// TritFabric new core (NC) - shared parameters and IEEE-754 binary32 helpers. Design: fpga/rtl/nc/README.md
+//
+// FP32 here follows the Arria 10 floating-point DSP: round to nearest even after the multiplier AND after the adder
+// (not fused), subnormal inputs and results are zero.
+`ifndef NC_PKG_SV
+`define NC_PKG_SV
+package nc_pkg;
+  localparam int TOK     = 8;    // tokens computed per pass over the weights
+  localparam int COLS    = 128;  // columns per cycle and row
+  localparam int GROUP   = 8;    // cycles between two blocks of the same row (> latency of the accumulator loop)
+  localparam int FP_MUL  = 3;    // latencies of nc_fp_mul / nc_fp_add / nc_fp_mad / nc_int2fp
+  localparam int FP_ADD  = 3;
+  localparam int FP_MAD  = 4;
+  localparam int FP_CNV  = 3;
+
+  function automatic logic [31:0] fp_mul(input logic [31:0] a, input logic [31:0] b);
+    logic s; logic [47:0] p; logic signed [10:0] e; logic [23:0] m; logic g, st; logic [24:0] r;
+    s = a[31] ^ b[31];
+    if (a[30:23] == 0 || b[30:23] == 0) return {s, 31'd0};
+    if (a[30:23] == 8'hFF || b[30:23] == 8'hFF) return {s, 8'hFF, 23'd0};
+    p = {24'd0, 1'b1, a[22:0]} * {24'd0, 1'b1, b[22:0]};
+    e = $signed({3'b0, a[30:23]}) + $signed({3'b0, b[30:23]}) - 11'sd127;
+    if (p[47]) begin m = p[47:24]; g = p[23]; st = |p[22:0]; e = e + 11'sd1; end
+    else       begin m = p[46:23]; g = p[22]; st = |p[21:0]; end
+    r = {1'b0, m} + 25'((g & (st | m[0])) ? 1 : 0);
+    if (r[24]) begin r = r >> 1; e = e + 11'sd1; end
+    if (e <= 0) return {s, 31'd0};
+    if (e >= 255) return {s, 8'hFF, 23'd0};
+    return {s, e[7:0], r[22:0]};
+  endfunction
+
+  function automatic logic [31:0] fp_add(input logic [31:0] a, input logic [31:0] b);
+    logic [31:0] x, y; logic [7:0] d; logic [49:0] mx, my, sum; logic signed [10:0] e; logic s; int lz; logic [24:0] r; logic g, st;
+    if (a[30:23] == 0) a = {a[31], 31'd0};
+    if (b[30:23] == 0) b = {b[31], 31'd0};
+    if (a[30:0] >= b[30:0]) begin x = a; y = b; end else begin x = b; y = a; end
+    if (x[30:23] == 8'hFF) return x;
+    if (y[30:23] == 0) return (x[30:23] == 0) ? {a[31] & b[31], 31'd0} : x;
+    d = x[30:23] - y[30:23];
+    mx = {1'b0, 1'b1, x[22:0], 25'd0};
+    my = {1'b0, 1'b1, y[22:0], 25'd0};
+    if (d > 8'd49) my = 50'd1;                       // only a sticky bit is left
+    else begin
+      st = 1'b0;
+      for (int i = 0; i < 50; i++) if (8'(i) < d && my[i]) st = 1'b1;
+      my = (my >> d) | 50'(st);
+    end
+    s = x[31];
+    sum = (x[31] == y[31]) ? mx + my : mx - my;
+    if (sum == 0) return 32'd0;
+    lz = 0;
+    for (int i = 0; i < 50; i++) if (sum[i]) lz = 49 - i;
+    e = $signed({3'b0, x[30:23]}) + 11'sd1 - 11'(lz);
+    sum = sum << lz;
+    g = sum[25]; st = |sum[24:0];
+    r = {1'b0, sum[49:26]} + 25'((g & (st | sum[26])) ? 1 : 0);
+    if (r[24]) begin r = r >> 1; e = e + 11'sd1; end
+    if (e <= 0) return {s, 31'd0};
+    if (e >= 255) return {s, 8'hFF, 23'd0};
+    return {s, e[7:0], r[22:0]};
+  endfunction
+
+  function automatic logic [31:0] int2fp(input logic signed [31:0] v);
+    logic s; logic [31:0] m; int lz; logic [24:0] r; logic [8:0] e;
+    s = v[31];
+    m = s ? 32'(-v) : 32'(v);
+    if (m == 0) return 32'd0;
+    lz = 0;
+    for (int i = 0; i < 32; i++) if (m[i]) lz = 31 - i;
+    m = m << lz;
+    e = 9'(158 - lz);
+    r = {1'b0, m[31:8]} + 25'((m[7] & ((|m[6:0]) | m[8])) ? 1 : 0);
+    if (r[24]) begin r = r >> 1; e = e + 9'd1; end
+    return {s, e[7:0], r[22:0]};
+  endfunction
+
+  // fp16 scale of a weight block -> fp32 (block scales are never subnormal in fp32; fp16 subnormals are kept)
+  function automatic logic [31:0] half2fp(input logic [15:0] h);
+    logic [9:0] m; int k;
+    if (h[14:10] == 5'd31) return {h[15], 8'hFF, 23'd0};
+    if (h[14:10] != 0) return {h[15], 8'(h[14:10]) + 8'd112, h[9:0], 13'd0};
+    if (h[9:0] == 0) return {h[15], 31'd0};
+    k = 0;
+    for (int i = 0; i < 10; i++) if (h[i]) k = 10 - i;
+    m = 10'(h[9:0] << k);
+    return {h[15], 8'(113 - k), m, 13'd0};
+  endfunction
+endpackage
+`endif

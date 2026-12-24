@@ -346,9 +346,11 @@ checks 8 guessed tokens for every pass over the weights, because DDR4 is the lim
 | Code (3.9 tokens accepted per step) | 61-78 | 86-110 | 107-139 |
 
 - [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
-- [ ] **1. Speed model and design** in the repo, so that every number above can be recomputed.
-- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s, 200 MHz.
-- [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. Needs two boards.
+- [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
+- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s. Built and simulated (bit-exact, 36 GB/s
+  at 175 MHz); still needs a Quartus build and a board.
+- [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
+  `build-linux/nc_probe --p2p`.
 - [ ] **4. Building blocks** in simulation, each checked against a reference: matrix engine, GDN state, attention, norms, router, experts, output.
 - [ ] **5. One whole layer** in simulation, same numbers as the reference.
 - [ ] **6. All 40 layers** on one board, then 2 to 4 boards.

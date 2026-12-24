@@ -221,14 +221,14 @@ FpgaRing::Buf FpgaRing::arena_alloc(size_t bytes, size_t align) {
 
 uint32_t FpgaRing::free_entries() const { return entries_ - 1 - (tail_ - completed_); }
 
-uint32_t FpgaRing::enqueue(const TfFpgaDesc& d, const RefHint* hint) {
+uint32_t FpgaRing::enqueue(const TfFpgaDesc& d, const RefHint* hint, uint64_t status_bus) {
     if (!t_) throw std::logic_error("FpgaRing::enqueue: ring not open");
     if (free_entries() == 0) throw std::runtime_error("FpgaRing::enqueue: ring full (wait for the outstanding batch)");
     const uint32_t idx = tail_ & (entries_ - 1);
     TfFpgaDesc x = d;
     x.seq_id = seq_++;
     if (seq_ == kSeqIdle) seq_ = 1;
-    x.host_status_bus_addr = status_bus_ + static_cast<uint64_t>(idx) * sizeof(TfFpgaStatus);
+    x.host_status_bus_addr = status_bus ? status_bus : status_bus_ + static_cast<uint64_t>(idx) * sizeof(TfFpgaStatus);
     if (!cfg_.status_per_desc) x.flags = static_cast<uint16_t>(x.flags | kFlNoStatus);
     TfFpgaStatus* st = status_slot(idx);
     st->cycles_lo = st->cycles_hi = st->err_flags = 0;
