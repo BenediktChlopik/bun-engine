@@ -186,15 +186,24 @@ CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[tritfabric] N e
 ```
 Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
+### Find the fastest settings (do this first on real hardware)
+```bash
+scripts/bantam.sh build-fast           # newer engine next to Bantam's (check: the GPUs are listed at the end)
+CARDS=0 scripts/bantam.sh tune         # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
+runs/bantam/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
+```
+Every try loads the model again. Report the whole output and `runs/bantam/tune.json` to the human; the log of the last try is
+`runs/bantam/tune.log`.
+
 ### Several GPUs and boards together (cluster)
 ```bash
-scripts/bantam.sh build-fast                  # two GPUs, no board: newer engine (check: both cards are listed at the end)
 CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM
 CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
 CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
 # check in the log: "[tritfabric] experts: N MoE layer calls on the FPGAs" with N > 0
-# optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine (run build-fast first)
+# optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
+
 #### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
 Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
 same engine. The laptop does not need the model file.
@@ -205,16 +214,12 @@ ENGINE=fast scripts/bantam.sh worker <laptop LAN address>
 # main PC (two GPUs):
 scripts/bantam.sh build-fast
 CARDS=0 scripts/bantam.sh cluster --rpc <laptop LAN address>:50052 --mtp --dry-run   # check: an "RPC0" line with the laptop's GPU
-CARDS=0 scripts/bantam.sh cluster --rpc <laptop LAN address>:50052 --mtp
-scripts/bantam.sh bench                                                             # compare with the run without --rpc
+CARDS=0 scripts/bantam.sh tune --rpc <laptop LAN address>:50052                      # also measures without the laptop
 ```
-With an FPGA use `scripts/bantam.sh build --rpc` and `worker` without `ENGINE=fast` instead. With `--rpc` the planner gives every GPU fixed
-layers with their experts (no shared cache, no cache misses on the boards). Keep the faster variant: a third GPU is not automatically a gain.
+With `--rpc` the other GPUs (the laptop too) hold fixed layers with their experts, and only the main GPU caches experts, so that no expert
+crosses the network. A board in the main PC needs Bantam's engine: then `scripts/bantam.sh build --rpc` on both and `worker` without
+`ENGINE=fast`. The link has no login and no encryption: ask the human before opening the port, trusted LAN only.
 A report of crashes with MoE offload on this laptop type is open in llama.cpp (issue #33480): run a long test before relying on it.
-
-GPU in a second machine: run `scripts/bantam.sh build --rpc` on both (same commit), then there `scripts/bantam.sh worker <its LAN address>`
-and here `cluster --rpc <that address>:50052`. The link has no login and no encryption: ask the human before opening the port, trusted LAN
-only. Details: `docs/bantam.md`, "Cluster".
 
 ## 7b. Old alternative: TritFabric's own CUDA shard (experimental, not recommended)
 

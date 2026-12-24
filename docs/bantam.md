@@ -153,3 +153,13 @@ miss. The rest of the misses keeps the cache up to date. Bantam's engine needs n
 with a CPU backend of its own; `patches/fast-engine` hands that part to the boards. That patch is compiled but has never run (CUDA only).
 Without it, or without pinned RAM, check the log for the number of `MoE layer calls on the FPGAs`.
 
+### Cache on the main GPU only (`--experts main`)
+The other GPUs hold whole layers with their experts, the main GPU caches the experts of the rest. No expert moves between GPUs, so this is
+the default with `--rpc` (when the experts fit pinned in RAM and do not all fit the GPUs). All cached layers are on one GPU, which the
+newer engine needs for its lookup inside the graph. `--cache-cpu-share F` lets the CPU compute part of the misses (cache or main).
+
+## Tuning (`scripts/bantam.sh tune`)
+Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
+faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. With one
+GPU, Bantam's own `run.sh` plan (`scripts/bantam.sh run`) is not part of it: compare with `bench` while that server runs.
+

@@ -32,6 +32,8 @@ Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old
 - Both two-GPU setups need ~18 GiB of RAM. With less, the boards hold fixed layers instead: ~30-32 with one board.
 - **One GPU + one FPGA** is probably slower than the GPU alone with UD-IQ3_XXS (rows 4-6 were estimated for boards holding fixed layers).
 - A GPU plus 3 boards needs 4 PCIe slots.
+- Take the upper ends with caution, above all 40-54: the newer engine's gain was measured only on much newer cards (+3 to +26 %).
+  **`scripts/bantam.sh tune` measures what your machine really does.**
 
 <details>
 <summary>Measured by the original authors, and how we estimate</summary>
@@ -66,24 +68,35 @@ Needs Linux, an NVIDIA GPU (RTX 20 / GTX 16 or newer), the CUDA 12 toolkit, clan
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
-scripts/gpu_driver.sh                              # checks card, driver and toolkit
-scripts/bantam.sh build
-scripts/bantam.sh download UD-IQ3_XXS              # ~28 GB
+scripts/gpu_driver.sh                    # checks card, driver and toolkit
+scripts/bantam.sh build                  # engine 1 (Bantam)
+scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
+scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
 
-CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU + 3 FPGAs
-CARDS=1 scripts/bantam.sh cluster --mtp            # two GPUs + 1 FPGA (the board takes the cache misses)
+CARDS=0 scripts/bantam.sh tune           # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+runs/bantam/start-tuned.sh               # starts that one
+```
 
-scripts/bantam.sh build-fast                       # two GPUs, fastest: newer engine, build once
-CARDS=0 scripts/bantam.sh cluster --mtp
-ENGINE=fast CARDS=1 scripts/bantam.sh cluster --mtp   # † newer engine + FPGA, untested
+`tune` tries both engines, where the experts live, the draft head (`--mtp`), how much the CPU takes over, the CPU socket and the prompt
+block size. Every try loads the model again, so it takes a while. For one of two GPUs: `CUDA_VISIBLE_DEVICES=0`.
 
-scripts/bantam.sh bench                            # measures the real tok/s; please send us yours
+By hand instead:
+
+```bash
+CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS               # one GPU
+CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU, newer engine
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS               # one GPU + 3 FPGAs
+CARDS=0 scripts/bantam.sh cluster --mtp                        # two GPUs
+CARDS=1 scripts/bantam.sh cluster --mtp                        # two GPUs + 1 FPGA
+scripts/bantam.sh bench                                        # tok/s of the running server; please send us yours
 ```
 
 The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`. FPGA setup, AitherZeal, Docker and systemd:
-[INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it. The second GPU can also sit in another PC
-([how](docs/bantam.md)); that link has no login and no encryption, so use it only in a trusted LAN.
+[INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it.
+
+**A laptop as a third GPU** (e.g. Legion 5 with RTX 2060): `scripts/bantam.sh worker <its address>` there, `--rpc <address>:50052` here
+([steps](INSTALLATION.md#a-laptop-with-a-gpu-as-second-machine-eg-lenovo-legion-5-rtx-2060-6-gb)). It can also make things slower, so let
+`tune --rpc ...` compare. The link has no login and no encryption: trusted LAN only.
 
 ## How it works
 
@@ -110,7 +123,9 @@ original engine:
 | Two GPUs, shared cache, `--mtp`, both engines | 16 of 16 |
 | Two GPUs + 1 board, `--mtp` | 16 of 16 |
 | Board computes the cache misses, newer engine | 16 of 16 |
-| Board computes the cache misses, Bantam's engine | 10 (with `--mtp`, newer engine: 8), then a near tie |
+| Board computes the cache misses, Bantam's engine | 10, then a near tie |
+| Fixed layers + cache on the main GPU, with and without `--mtp` | 16 of 16 |
+| `tune` against a stand-in server | picks the fastest settings |
 
 Not tested: CUDA, real boards, accepted `--mtp` guesses, a real network.
 
