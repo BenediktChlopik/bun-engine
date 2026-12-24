@@ -14,6 +14,10 @@
 #                                      layers' experts in Bantam's GPU cache; no model / pack step
 #   scripts/bantam.sh run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (speculative decoding), its
 #                                      experts on the boards too; MTP_N = drafted tokens per step (default 1)
+#   scripts/bantam.sh cluster [--rpc HOST:PORT] [--ctx N] [--mtp] [--dry-run]   several GPUs + the boards for one model, e.g.
+#                                      RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS)
+#   scripts/bantam.sh build --rpc      the same build plus network support, needed on both machines for --rpc
+#   scripts/bantam.sh worker ADDRESS [PORT]   on the second machine: lend its GPU (no login, no encryption: trusted LAN only)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
@@ -186,11 +190,35 @@ run() {
   exec "$BANTAM/run.sh" --quant $QUANT ${ours[@]+"${ours[@]}"} -- "${extra[@]}" > >(sed -u "$quiet") 2> >(sed -u "$quiet" >&2)
 }
 
+build_rpc() { cmake -B "$LLAMA/build" -S "$LLAMA" -DGGML_RPC=ON >/dev/null && cmake --build "$LLAMA/build" -j "$(nproc)" --target llama-server llama-cli llama-fit-params ggml-rpc-server; }
+
+# Several GPUs + the boards: scripts/cluster.py plans the layers and starts llama-server
+cluster() {
+  local quant="${QUANT_NAME:-UD-IQ3_XXS}"
+  local file="${CLUSTER_MODEL:-$(ud_file "$quant")}"
+  [[ -f "$file" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
+  [[ -x "$BIN/llama-server" && -x "$BIN/llama-fit-params" ]] || die "Bantam is not built (scripts/bantam.sh build)"
+  ((CARDS == 0)) || check >/dev/null || exit 1
+  exec python3 "$ROOT/scripts/cluster.py" --bin "$BIN" --model "$file" --plugin "$PLUGIN" --cards "$CARDS" --cpu-share "${CPU_SHARE:-0.5}" \
+    --threads "${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}" --host "${Q4_HOST:-127.0.0.1}" "$@"
+}
+
+worker() {
+  [[ -n "${1:-}" ]] || die "usage: scripts/bantam.sh worker ADDRESS [PORT]   (this machine's LAN address)"
+  [[ "$1" != 0.0.0.0 && "$1" != :: ]] || die "give the address of the trusted LAN interface: llama.cpp's RPC has no login and no encryption"
+  [[ -x "$BIN/ggml-rpc-server" ]] || die "no RPC support yet: scripts/bantam.sh build --rpc"
+  echo "worker  : lending this GPU on $1:${2:-50052} to anyone who can reach that address; stop with Ctrl-C"
+  exec "$BIN/ggml-rpc-server" -H "$1" -p "${2:-50052}" -c
+}
+
 cmd="${1:-}"; (($#)) && shift
 case "$cmd" in
   build)
     need_submodule
+    rpc=0
+    [[ "${1:-}" != --rpc ]] || { rpc=1; shift; }
     (cd "$BANTAM" && ./build.sh "$@")
+    ((rpc == 0)) || build_rpc
     build_plugin
     check ;;
   model)
@@ -204,6 +232,8 @@ case "$cmd" in
       --hc-up-fpga-frac 0 --q4k-fpga-frac 0 --q6k-fpga-frac 0 --lm-fpga-frac 0 --bf16-fpga-frac 0 --f32-fpga-frac 0 "$@" ;;
   check) check ;;
   run) run "$@" ;;
+  cluster) cluster "$@" ;;
+  worker) worker "$@" ;;
   download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
   layers)
     ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"

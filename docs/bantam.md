@@ -75,7 +75,7 @@ build/bin/ggml-rpc-server -H <LAN address> -p 50052          # on the GPU machin
 ```
 - Both machines need the same llama.cpp commit.
 - The RPC protocol has no login and no encryption: use it only in a trusted network, never on a public address.
-- For every token, each layer sends its expert inputs and results (about 72 KB) over the network and waits for them. That is about 0.6 ms per
+- With a remote GPU for the whole trunk, each layer sends its expert inputs and results (about 72 KB) over the network and waits for them. That is about 0.6 ms per
   layer of transfer time on 1 Gbit/s, or 24 ms per token for 40 layers, before any latency; about 2.5 ms on 10 Gbit/s.
 
 ## What has been tested
@@ -115,3 +115,20 @@ python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bi
 `scripts/bantam.sh run --quant UD-IQ3_XXS --mtp` adds llama.cpp's `--spec-type draft-mtp` (one token per step, `MTP_N` to change) and
 puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `tests/bantam/mtp_check.py` checks with simulated
 boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
+
+## Cluster: several GPUs + the boards
+`scripts/bantam.sh cluster` runs `scripts/cluster.py`, which plans the layers and starts `llama-server` directly (not through Bantam's
+`run.sh`, which plans for one GPU). Ordinary quants only.
+
+- **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
+- **Every other GPU:** a block of whole layers with their experts, as many as fit. So data crosses to it once per token, not per layer.
+- **Boards:** the layers whose experts fit no GPU. Whatever is still left runs on the CPU.
+- **Memory:** `llama-fit-params` estimates every candidate plan; `cluster.py` keeps Bantam's reserve for CUDA free on each card.
+- **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
+  `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
+
+Second machine: `scripts/bantam.sh build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
+login and no encryption: trusted LAN only, and block the port in the firewall for everyone else.
+
+Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board, all on one machine. Real GPUs, CUDA
+over RPC and a real network are untested.
