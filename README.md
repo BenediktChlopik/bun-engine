@@ -1,6 +1,6 @@
 # TritFabric Linux: a 35B model on a small GPU and $50 FPGAs
 
-**A used GTX 1660 runs the model. Old Microsoft datacenter FPGAs run its experts. No patches to either engine.**
+**A used RTX 2060 or GTX 1660 runs the model. Old Microsoft datacenter FPGAs run its experts. No patches to either engine.**
 
 Qwen4-35B-A3B is a mixture-of-experts model: 10,240 small "expert" networks take up most of the file, but each token uses only
 8 per layer. That splits well across cheap hardware. The part every token needs fits on a 6 GB GPU. The experts sit in the
@@ -9,7 +9,7 @@ FPGAs' own memory, and only small intermediate results travel between the two.
 ```mermaid
 flowchart LR
     P[Prompt] --> G
-    subgraph G["GPU: Bantam (llama.cpp)"]
+    subgraph G["RTX 2060 / GTX 1660: Bantam (llama.cpp)"]
         A[Attention, router, KV cache, output]
     end
     G -- "8 KB per layer" --> F
@@ -91,6 +91,22 @@ In the speed model this cuts the gap to the ternary model from 4-5 tok/s to 1-2.
 
 **5. GPU over the network.** Works with llama.cpp's RPC, so the GPU can sit in another machine. Use 10 Gbit/s or faster, and only
 a trusted network: RPC has no login and no encryption.
+
+**6. RTX 2060 setup.** `scripts/gpu_driver.sh` recognises the RTX 2060 and GTX 1660 cards, checks the NVIDIA driver and CUDA toolkit,
+and can install the driver on Ubuntu. The driver itself is NVIDIA's.
+
+## Which GPU?
+
+| | RTX 2060 | GTX 1660 SUPER | GTX 1660 |
+|---|---:|---:|---:|
+| VRAM | 6 GB (also sold with 12 GB) | 6 GB | 6 GB |
+| Memory bandwidth | 336 GB/s | 336 GB/s | 192 GB/s |
+| Bantam alone, UD-IQ3_XXS | no measurement known to us | **27-30 tok/s, measured** | no measurement known to us |
+| + 3 FPGAs, AitherZeal (estimate) | ~30-34 tok/s | ~30-34 tok/s | ~26-29 tok/s |
+| + 3 FPGAs, UD-IQ3_XXS (estimate) | ~28-32 tok/s | ~28-32 tok/s | ~25-28 tok/s |
+
+All three are Turing cards and use the same build and the same commands. Bantam plans its memory from the VRAM it finds, so the 12 GB
+RTX 2060 gets a larger expert cache or context without any setting. We have not run this fork on any of them yet.
 
 ## Does it compute the right thing?
 
