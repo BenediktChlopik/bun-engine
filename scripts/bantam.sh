@@ -12,6 +12,8 @@
 #   scripts/bantam.sh layers [QUANT]         which of its expert layers go to the CARDS boards
 #   scripts/bantam.sh run --quant UD-IQ3_XXS [bantam options]   that model: experts on the boards as far as they fit, the other
 #                                      layers' experts in Bantam's GPU cache; no model / pack step
+#   scripts/bantam.sh run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (speculative decoding), its
+#                                      experts on the boards too; MTP_N = drafted tokens per step (default 1)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
@@ -80,12 +82,22 @@ UD_MODELS="${Q4_MODELS:-$BANTAM/models/unsloth}"
 ud_file() { echo "$UD_MODELS/$1/Qwen4-35B-A3B-$1-00001-of-00002.gguf"; }
 
 run_ud() {
-  local quant="$1" layers=""; shift
+  local quant="$1" layers="" mtp=0 rc=0 n=0 args=() extra=() flags=(); shift
+  while (($#)); do
+    case "$1" in
+      --mtp) mtp=1 ;;
+      --) shift; extra=("$@"); break ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
   [[ -f "$(ud_file "$quant")" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
   export Q4_BIN="$BIN" Q4_MODELS="$UD_MODELS"
+  ((mtp)) && flags=(--mtp)
   if ((CARDS > 0)); then
     check >/dev/null || exit 1
-    layers="$(python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "$quant")" "$CARDS" "${CPU_SHARE:-0.5}")" || { [[ $? == 3 ]] || exit 1; }
+    layers="$(python3 "$ROOT/scripts/bantam_layers.py" ${flags[@]+"${flags[@]}"} "$(ud_file "$quant")" "$CARDS" "${CPU_SHARE:-0.5}")" || rc=$?
+    ((rc == 0 || rc == 3)) || exit 1
   fi
   if [[ -n "$layers" ]]; then
     export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_LAYERS="$layers" TRITFABRIC_FPGA="${TRITFABRIC_FPGA:---fpga} --fpga-cards $CARDS"
@@ -93,11 +105,22 @@ run_ud() {
     [[ "${CPU_SHARE:-0.5}" =~ ^0*(\.0*)?$ ]] && export TRITFABRIC_CPU_ROWS=0
     # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
     export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=TRITFABRIC"
-    echo "experts : $(tr ',' '\n' <<<"$layers" | wc -l) layers on $CARDS FPGA board(s), the others in Bantam's GPU cache / CPU"
+    n="$(tr ',' '\n' <<<"$layers" | wc -l)"
+    echo "experts : $n layers on $CARDS FPGA board(s), the others in Bantam's GPU cache / CPU"
   else
     echo "experts : no FPGA board in use, plain Bantam"
   fi
-  exec "$BANTAM/run.sh" --quant "$quant" "$@"
+  # every layer is on the boards: Bantam's expert cache has nothing to hold
+  local all=$((40 + mtp))
+  ((n < all)) || extra=(--moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
+  if ((mtp)); then
+    [[ -n "$layers" ]] || echo "warning : --mtp without a board: the draft head's experts run on the CPU; Bantam measured that as slower"
+    extra=(--spec-type draft-mtp --spec-draft-n-max "${MTP_N:-1}" ${extra[@]+"${extra[@]}"})
+    # the draft context needs VRAM that Bantam does not plan for: keep that much more free, unless its cache is off anyway
+    ((n >= all)) || export Q4_DISPLAY_MIB=$((${Q4_DISPLAY_MIB:-500} + 600))
+    echo "draft   : MTP head, ${MTP_N:-1} token(s) per step"
+  fi
+  exec "$BANTAM/run.sh" --quant "$quant" ${args[@]+"${args[@]}"} -- ${extra[@]+"${extra[@]}"}
 }
 
 run() {
@@ -131,6 +154,7 @@ run() {
     a="$1"; shift
     case "$a" in
       --) extra=("$@"); break ;;
+      --mtp) die "AitherZeal ships without a draft head (MTP); --mtp needs --quant UD-IQ3_XXS or another Unsloth quant" ;;
       --quality) die "--quality does not apply here; use --quant UD-IQ3_XXS for an ordinary quant" ;;
       --quant) shift ;;
       --dry-run) dry=1 ;;

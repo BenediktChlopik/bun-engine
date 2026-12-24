@@ -3,8 +3,9 @@
 
 It talks nonsense, but every engine must compute the SAME nonsense from it, so it can check the Bantam integration end to end
 without the 22 GB download. The 13 GiB n-gram table is a hole in the file (zeros). ~10 GB on disk. Needs numpy.
-usage: make_synthetic_model.py OUT.gguf [SEED [iq3]]
+usage: make_synthetic_model.py OUT.gguf [SEED [iq3|iq3mtp]]
 With "iq3" it imitates UD-IQ3_XXS instead: IQ3_XXS gate / up and IQ3_S down experts (layer 2: IQ4_XS, which the boards cannot take).
+"iq3mtp" also appends the MTP draft block (blk.40, Q4_K experts), as the UD files carry it; blk.0 .. 39 are the same.
 """
 import struct
 import sys
@@ -13,8 +14,10 @@ import numpy as np
 
 F32, Q4_K, Q5_0, Q6_K, BF16, PTQ1_0 = 0, 12, 6, 14, 30, 143
 BLK = {F32: (1, 4), Q4_K: (256, 144), Q5_0: (32, 22), Q6_K: (256, 210), BF16: (1, 2), PTQ1_0: (128, 28), 18: (256, 98), 21: (256, 110), 23: (256, 136)}
-IQ3 = len(sys.argv) > 3 and sys.argv[3] == "iq3"
+IQ3 = len(sys.argv) > 3 and sys.argv[3] in ("iq3", "iq3mtp")
+MTP = int(len(sys.argv) > 3 and sys.argv[3] == "iq3mtp")
 E, VOCAB, LAYERS = 2048, 248320, 40
+FULL = [(i + 1) % 4 == 0 for i in range(LAYERS)] + [True] * MTP  # the MTP block has full attention
 U32, I32, FL, BOOL, STR, ARR, U64 = 4, 5, 6, 7, 8, 9, 10
 
 
@@ -39,8 +42,8 @@ def metadata():
     heads = [10000019, 10000079, 10000103, 10000121, 10000139, 10000141, 10000169, 10000189,
              10000223, 10000229, 10000247, 10000253, 10000261, 10000271, 10000303, 10000339]
     offs = [sum(heads[:i]) for i in range(16)]
-    full = [(i + 1) % 4 == 0 for i in range(LAYERS)]
-    u = [("block_count", LAYERS), ("embedding_length", E), ("context_length", 1048576), ("attention.head_count", 16),
+    full = FULL
+    u = [("block_count", LAYERS + MTP), ("embedding_length", E), ("context_length", 1048576), ("attention.head_count", 16),
          ("attention.head_count_kv", 2), ("attention.key_length", 256), ("attention.value_length", 256), ("rope.dimension_count", 64),
          ("expert_count", 256), ("expert_used_count", 8), ("expert_feed_forward_length", 512), ("expert_shared_feed_forward_length", 512),
          ("feed_forward_length", 512), ("hyper_connection.count", 4), ("hyper_connection.low_rank", 256), ("ssm.conv_kernel", 4),
@@ -58,6 +61,8 @@ def metadata():
           kv("prism.hadamard.version", U32, 1), kv("prism.hadamard.block_size", U32, 512), kv("awzeal.ptq1.group_size", U32, 128),
           kv("prism.hadamard.block_size", U32, 512), kv("awzeal.ptq1.group_size", U32, 128),  # the release repeats these keys
           kv("prism.hadamard.weight_names", ARR, (STR, ["blk.%d.ffn_%s_exps.weight" % (i, n) for i in range(LAYERS) for n in ("gate", "up", "down")]))]
+    if MTP:
+        k.append(kv(P + "nextn_predict_layers", U32, 1))
     if IQ3:
         k = [x for x in k if b"prism." not in x[:40] and b"awzeal." not in x[:40]]
     # GPT-2 byte alphabet, then filler tokens
@@ -80,7 +85,7 @@ def metadata():
 def tensors():
     t = [("token_embd.weight", Q4_K, [E, VOCAB]), ("per_layer_token_embd.weight", Q5_0, [128, 160003584]), ("output_hc_norm.weight", F32, [8192]),
          ("output_hc_down.weight", BF16, [8192, 256]), ("output_hc_up.weight", BF16, [256, 8192]), ("output.weight", Q6_K, [E, VOCAB])]
-    for i in range(LAYERS):
+    for i in range(LAYERS + MTP):
         b = "blk.%d." % i
         t += [(b + n, ty, ne) for n, ty, ne in [
             ("hc_attn_norm.weight", F32, [8192]), ("hc_attn_up.weight", BF16, [256, 8192]), ("hc_attn_down_inject.weight", BF16, [8192, 260]),
@@ -88,7 +93,7 @@ def tensors():
             ("ffn_gate_inp.weight", F32, [E, 256]), ("ffn_gate_inp_shexp.weight", F32, [E]), ("ffn_gate_shexp.weight", Q4_K, [E, 512]),
             ("ffn_up_shexp.weight", Q4_K, [E, 512]), ("ffn_down_shexp.weight", Q6_K if i % 2 else Q4_K, [512, E]),
             ("ffn_gate_exps.weight", PTQ1_0, [E, 512, 256]), ("ffn_up_exps.weight", PTQ1_0, [E, 512, 256]), ("ffn_down_exps.weight", PTQ1_0, [512, E, 256])]]
-        if (i + 1) % 4:
+        if not FULL[i]:
             t += [(b + n, ty, ne) for n, ty, ne in [
                 ("attn_qkv_gate.weight", Q6_K if i % 3 else Q4_K, [E, 12288]), ("ssm_a", F32, [32]), ("ssm_beta_alpha.weight", BF16, [E, 64]),
                 ("ssm_conv1d.weight", F32, [4, 8192]), ("ssm_dt.bias", F32, [32]), ("ssm_norm.weight", F32, [128]), ("ssm_out.weight", Q4_K, [4096, E])]]
@@ -102,7 +107,13 @@ def tensors():
                 ("ple_conv1d.weight", BF16, [4, 8192]), ("ple_key.weight", Q4_K, [E, 8192]), ("ple_value.weight", Q4_K, [E, E]),
                 ("ple_norm_conv.weight", F32, [8192]), ("ple_norm_key.weight", F32, [8192]), ("ple_norm_query.weight", F32, [8192])]]
     if IQ3:
-        t = [(n, ty if ty != PTQ1_0 else 23 if n.startswith("blk.2.") else 21 if "down" in n else 18, ne) for n, ty, ne in t]
+        t = [(n, ty if ty != PTQ1_0 else Q4_K if n.startswith("blk.%d." % LAYERS) else 23 if n.startswith("blk.2.") else 21 if "down" in n else 18, ne)
+             for n, ty, ne in t]
+    if MTP:
+        b = "blk.%d.nextn." % LAYERS
+        t += [(b + n, ty, ne) for n, ty, ne in [
+            ("eh_proj.weight", BF16, [2 * E, E]), ("enorm.weight", F32, [E]), ("hnorm.weight", F32, [8192]), ("hc_head_norm.weight", F32, [8192]),
+            ("hc_head_down.weight", BF16, [8192, 256]), ("hc_head_up.weight", BF16, [256, 8192])]]
     return t
 
 

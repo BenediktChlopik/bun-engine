@@ -109,3 +109,9 @@ python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bi
 - Prompt processing sends every token's experts to the boards; expect it to be slower than Bantam's GPU-only prefill numbers.
 - Check the PCIe slots, space and power of the server: three boards and a GPU need four slots.
 - The `Dockerfile` does not cover this mode yet.
+
+## Draft head (MTP)
+
+`scripts/bantam.sh run --quant UD-IQ3_XXS --mtp` adds llama.cpp's `--spec-type draft-mtp` (one token per step, `MTP_N` to change) and
+puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `tests/bantam/mtp_check.py` checks with simulated
+boards that the greedy tokens stay those of llama.cpp alone, up to near ties.

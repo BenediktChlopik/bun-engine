@@ -81,7 +81,7 @@ Role weight_role(const ggml_tensor* w, int* il) {
     if (kq_mode() ? !tritfabric::kq::convertible(w->type) : w->type != GGML_TYPE_Q1_0) return Role::None;  // (q1_0: the placeholders)
     int l = -1, n = 0;
     char kind[8] = {};
-    if (std::sscanf(w->name, "blk.%d.ffn_%7[a-z]_exps.weight%n", &l, kind, &n) != 2 || n == 0 || l < 0 || l >= tritfabric::cfg::N_LAYERS) return Role::None;
+    if (std::sscanf(w->name, "blk.%d.ffn_%7[a-z]_exps.weight%n", &l, kind, &n) != 2 || n == 0 || l < 0 || l >= (kq_mode() ? 256 : tritfabric::cfg::N_LAYERS)) return Role::None;  // (256: room for the MTP draft layer, blk.40)
     if (kq_mode() && std::find(kq_layers().begin(), kq_layers().end(), l) == kq_layers().end()) return Role::None;
     if (il) *il = l;
     const bool in = w->ne[0] == kEmbd && w->ne[1] == kFf;

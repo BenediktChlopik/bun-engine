@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Which expert layers of a Bantam model can the FPGA boards take?
 
-usage: bantam_layers.py MODEL.gguf CARDS [CPU_SHARE]     prints the layer list ("0,1,...") on stdout, a summary on stderr
+usage: bantam_layers.py [--mtp] MODEL.gguf CARDS [CPU_SHARE]   prints the layer list ("0,1,...") on stdout, a summary on stderr
 A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S or Q4_K (docs/bantam.md); every
 expert is split by rows over the boards and, when they are full, the CPU. CPU_SHARE (default 0.5) limits the CPU's part.
-Exit code 3: no layer qualifies.
+With --mtp the draft head's layer (MTP) goes to the boards first: on the CPU it would eat the speculation gain.
+Exit code 3: no layer qualifies. Exit code 4: --mtp, but the file has no MTP layer the boards can take.
 """
 import os
 import re
@@ -23,17 +24,19 @@ WORDS = 2**25 - 8  # per board and channel; one expert row takes 24
 
 def capacity(cards, share):  # layers that fit when the CPU computes at most `share` of the rows (kquant_experts.cpp: plan_rows)
     need = -(-128 * (1 - share) // cards) * 4  # rows per board
-    return min(40, int(WORDS / (24 * max(need, 4))) // 256)
+    return min(41, int(WORDS / (24 * max(need, 4))) // 256)  # 40 trunk layers + the MTP layer
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
+    args = [a for a in sys.argv[1:] if a != "--mtp"]
+    mtp = len(args) != len(sys.argv) - 1
+    if len(args) not in (2, 3):
         raise SystemExit(__doc__)
-    cards, share = int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 0.5
+    cards, share = int(args[1]), float(args[2]) if len(args) > 2 else 0.5
     if not 0 <= share <= 0.9:
         raise SystemExit("CPU_SHARE must be 0 .. 0.9")
     layers, n_layer = {}, None
-    with open(sys.argv[1], "rb") as f:
+    with open(args[0], "rb") as f:
         r = Reader(f)
         if r.raw(4) != b"GGUF" or r.u32() != 3:
             raise SystemExit("not a GGUF v3 file")
@@ -66,9 +69,15 @@ def main():
         print("  no layer has only IQ3_XXS / IQ3_S / Q4_K experts: the boards cannot help with this file", file=sys.stderr)
         raise SystemExit(3)
     cap = capacity(cards, share)
-    take = good[:cap]
-    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the rows): %d layers go to the boards"
-          % (len(good), len(trunk), cards, cap, 100 * share, len(take)), file=sys.stderr)
+    draft = []
+    if mtp:
+        draft = [il for il, p in sorted(layers.items()) if il not in trunk and len(p) == 3 and set(p.values()) <= GOOD]
+        if not draft:
+            print("  --mtp: this file has no MTP layer with IQ3_XXS / IQ3_S / Q4_K experts", file=sys.stderr)
+            raise SystemExit(4)
+    take = good[:cap - len(draft)] + draft
+    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the rows): %d layers go to the boards%s"
+          % (len(good), len(trunk), cards, cap, 100 * share, len(take), ", %d of them the MTP draft layer" % len(draft) if draft else ""), file=sys.stderr)
     print(",".join(map(str, take)))
 
 
