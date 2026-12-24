@@ -186,6 +186,15 @@ CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[tritfabric] N e
 ```
 Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
+### Several GPUs and boards together (cluster)
+```bash
+CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed, "CPU : experts of 0 layers" is best
+CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
+```
+GPU in a second machine: run `scripts/bantam.sh build --rpc` on both (same commit), then there `scripts/bantam.sh worker <its LAN address>`
+and here `cluster --rpc <that address>:50052`. The link has no login and no encryption: ask the human before opening the port, trusted LAN
+only. Details: `docs/bantam.md`, "Cluster".
+
 ## 7b. Old alternative: TritFabric's own CUDA shard (experimental, not recommended)
 
 Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DTRITFABRIC_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.

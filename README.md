@@ -59,6 +59,38 @@ All values in tok/s. What changes with each board:
 reaches 27-30 tok/s on a 1660 SUPER with UD-IQ3_XXS; there the boards mainly free VRAM and RAM. A GPU plus 3 boards needs 4 PCIe
 slots: check your server before buying.
 
+### Cluster: RTX 2060 + GTX 1660 + 1 FPGA (new)
+
+All three work on one UD-IQ3_XXS. Most experts then sit in graphics memory, and one board takes the rest.
+
+```mermaid
+flowchart LR
+    P[Prompt] --> A["GTX 1660<br/>layers 0-12 with all their experts"]
+    A --> B["RTX 2060<br/>layers 13-39, output, experts of 8 layers"]
+    B <--> F["1 FPGA 1768<br/>experts of 19 layers"]
+    B --> T[Next token]
+```
+
+| Setup, UD-IQ3_XXS, 16K context | Estimate, not measured |
+|---|---:|
+| RTX 2060 + 1 FPGA | ~24-27 tok/s |
+| **RTX 2060 + GTX 1660 + 1 FPGA, one PC** | **~30-32 tok/s** |
+| RTX 2060 + 1 FPGA, GTX 1660 in a second PC | ~27-31 tok/s |
+
+```bash
+# both GPUs in one PC
+CARDS=1 scripts/bantam.sh cluster --dry-run      # shows who gets which layers
+CARDS=1 scripts/bantam.sh cluster
+
+# GTX 1660 in a second PC: "scripts/bantam.sh build --rpc" on both, the same commit on both
+scripts/bantam.sh worker 192.168.1.20            # on the 1660 machine: its own LAN address
+CARDS=1 scripts/bantam.sh cluster --rpc 192.168.1.20:50052     # on the machine with the 2060 and the FPGA
+```
+
+The planner reads the free memory of each card and works with other GPUs and up to 8 boards too. A token enters and leaves the 1660
+only once, so gigabit Ethernet should do. The network link has **no login and no encryption**: use it only in a trusted LAN. The
+ternary AitherZeal cannot use the second GPU, because its experts only run on the boards or the CPU.
+
 ### Drafting with the model's own head (`--mtp`, new)
 
 UD-IQ3_XXS ships a small draft model that guesses the next token, so one pass can yield two. Its experts now go to the boards too:
@@ -139,6 +171,8 @@ Checked with random-weight models that have the real model's shapes, on a CPU bu
 | AitherZeal, experts on the CPU: Bantam + plugin vs. the original engine | **12 of 12 tokens identical** |
 | AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
 | UD-IQ3 imitation, simulated boards vs. plain Bantam | 9 to 11 of 12 identical, the rest near ties |
+| Cluster: two stand-in GPUs (CPU, over RPC) + one simulated board vs. plain Bantam | **16 of 16 tokens identical** |
+| The same cluster with `--mtp` | 8 tokens identical, then a near tie ended the comparison |
 | UD-IQ3 experts on 1, 2 or 3 simulated boards, with and without CPU rows | bit-identical to each other |
 
 ## Try it

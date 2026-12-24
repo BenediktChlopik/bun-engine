@@ -69,4 +69,19 @@ for g, bw in GPUS.items():
         show("%d boards, AitherZeal (ternary)" % n, gpu_time(bw), ternary(n))
         show("%d boards, UD-IQ3_XXS, first version" % n, gpu_time(bw), q4k_whole_experts(n))
         show("%d boards, UD-IQ3_XXS, row split + CPU slice" % n, gpu_time(bw), q4k_rows(n))
+# scripts/cluster.py: whole layers per GPU. Experts in VRAM cost the ~2 ms (all 40 layers, 1660 SUPER) of the profile above, more on
+# the slower GTX 1660; only the board's layers need handoffs. Network: two crossings per token, 0.3 .. 1.5 ms each (assumed).
+print("cluster: RTX 2060 (main) + GTX 1660 + 1 board, UD-IQ3_XXS, 16K context")
+
+
+def cluster(n1660, n2060, board, net):
+    f, s = gpu_time(336e9), gpu_time(192e9)
+    t = f * (40 - n1660) / 40 + s * n1660 / 40 + 2e-3 * (n2060 + n1660 * 336 / 192) / 40
+    b = q4k_rows(1, board)[0]
+    lo, hi = (t + b + board * h / 40 + n for h, n in zip(HANDOFF, net))
+    return t * 1e3, b * 1e3, 1 / hi, 1 / lo
+
+
+for name, net in (("same PC", (0, 0)), ("1660 over the network", (0.6e-3, 3e-3))):
+    print("  %-24s GPUs %4.1f + board %3.1f ms + handoff = %2.0f - %2.0f tok/s" % (name, *cluster(13, 8, 19, net)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
