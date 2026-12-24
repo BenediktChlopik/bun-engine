@@ -232,9 +232,13 @@ cluster() {
   local quant="${QUANT_NAME:-UD-IQ3_XXS}"
   local file="${CLUSTER_MODEL:-$(ud_file "$quant")}"
   [[ -f "$file" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
-  # default: the newer engine without boards, Bantam's with them; ENGINE=fast / ENGINE=bantam decide otherwise
-  local engine="${ENGINE:-}"
-  [[ -n "$engine" ]] || { ((CARDS == 0)) && engine=fast || engine=bantam; }
+  # default: the newer engine without boards and up to 64K context, else Bantam's (it has the long-context patches);
+  # ENGINE=fast / ENGINE=bantam decide otherwise
+  local engine="${ENGINE:-}" i ctx=16384
+  for ((i = 1; i < $#; i++)); do
+    [[ "${!i}" != --ctx ]] || { local j=$((i + 1)); ctx="${!j}"; }
+  done
+  [[ -n "$engine" ]] || { ((CARDS == 0 && ctx <= 65536)) && engine=fast || engine=bantam; }
   if [[ -z "${Q4_BIN:-}" && "$engine" == fast ]]; then
     if [[ -x "$FAST/build/bin/llama-server" ]]; then BIN="$FAST/build/bin"; echo "engine  : llama.cpp ${FAST_COMMIT:0:10} (build-fast)"
     else echo "engine  : Bantam's llama.cpp; scripts/bantam.sh build-fast adds a newer one that should be faster here"; fi

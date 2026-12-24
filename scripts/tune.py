@@ -118,7 +118,8 @@ def main():
             print("GPU     : %s  (index, name, PCIe generation, lanes, memory in use)" % line)
     except OSError:
         pass
-    go("newer engine", engine="fast")
+    if int(base.get("--ctx", 16384)) <= 65536:  # it lacks Bantam's long-context patches, and a short test would not show that
+        go("newer engine", engine="fast")
     go("Bantam's engine", engine="bantam")
     if not best:
         raise SystemExit("nothing starts; see %s/tune.log" % STATE)

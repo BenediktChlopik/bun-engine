@@ -230,7 +230,7 @@ def main():
     ap.add_argument("--vram", default="")
     ap.add_argument("--ctx", type=int, default=16384)
     ap.add_argument("--ub", type=int, default=512)
-    ap.add_argument("--kv", default="f16", choices=("f16", "q8_0", "q4_0"))
+    ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16, above 64K context q4_0")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", default="8080")
     ap.add_argument("--mtp", action="store_true")
@@ -249,6 +249,7 @@ def main():
     if not 0 <= a.cpu_share <= 0.9:
         raise SystemExit("CPU_SHARE must be 0 .. 0.9")
 
+    a.kv = a.kv or ("q4_0" if a.ctx > 65536 else "f16")
     model = read_model(a.model)
     if a.mtp and model[0] == model[1]:
         raise SystemExit("--mtp: this file has no draft head")
