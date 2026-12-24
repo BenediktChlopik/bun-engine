@@ -34,6 +34,7 @@ measurements: [`docs/multicard.md`](docs/multicard.md), [`docs/gpu-pool.md`](doc
 
 ## Updates (this port, newest first)
 
+- **UD-IQ3_XXS on the boards:** `scripts/bantam.sh run --quant UD-IQ3_XXS` sends 3-bit experts to the FPGAs' Q4_K engine (3 boards: up to 31 of 40 layers); works with llama.cpp RPC too. Simulated only.
 - **Bantam integration:** [Bantam](https://github.com/BenediktChlopik/bantam) computes everything but the experts on the GPU, the FPGAs compute the experts. Unmodified submodule + external ggml backend, no patches ([docs/bantam.md](docs/bantam.md)).
 - **Docker:** `Dockerfile`, host-only / CUDA / FPGA run commands (INSTALLATION.md section 11).
 - **GPU-only auto-balance:** `--gpu-share auto` measures host and GPU at start-up and balances the row split; small matrices stay on the host.

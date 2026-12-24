@@ -8,6 +8,10 @@
 #   scripts/bantam.sh pack             pack experts-only DDR4 images for CARDS boards
 #   scripts/bantam.sh check            is the plugin accepted by this Bantam build?
 #   scripts/bantam.sh run [bantam options]   start (same options as Bantam's run.sh: --ctx N --port P --dry-run -- llama args)
+#   scripts/bantam.sh download [QUANT]       ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
+#   scripts/bantam.sh layers [QUANT]         which of its expert layers go to the CARDS boards
+#   scripts/bantam.sh run --quant UD-IQ3_XXS [bantam options]   that model: experts on the boards as far as they fit, the other
+#                                      layers' experts in Bantam's GPU cache; no model / pack step
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
@@ -70,7 +74,40 @@ check() {
   grep '^ *[A-Z]*[0-9]*:' <<<"$out"
 }
 
+# Ordinary quants: whole expert layers with IQ3 / Q4_K tensors go to the boards while the model loads (kquant_experts.hpp)
+UD_MODELS="${Q4_MODELS:-$BANTAM/models/unsloth}"
+ud_file() { echo "$UD_MODELS/$1/Qwen4-35B-A3B-$1-00001-of-00002.gguf"; }
+
+run_ud() {
+  local quant="$1" layers=""; shift
+  [[ -f "$(ud_file "$quant")" ]] || die "$quant is not downloaded: scripts/bantam.sh download $quant"
+  export Q4_BIN="$BIN" Q4_MODELS="$UD_MODELS"
+  if ((CARDS > 0)); then
+    check >/dev/null || exit 1
+    layers="$(python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "$quant")" "$CARDS")" || { [[ $? == 3 ]] || exit 1; }
+  fi
+  if [[ -n "$layers" ]]; then
+    export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_LAYERS="$layers" TRITFABRIC_FPGA="${TRITFABRIC_FPGA:---fpga} --fpga-cards $CARDS"
+    export TRITFABRIC_THREADS="${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}"
+    # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
+    export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=TRITFABRIC"
+    echo "experts : $(tr ',' '\n' <<<"$layers" | wc -l) layers on $CARDS FPGA board(s), the others in Bantam's GPU cache / CPU"
+  else
+    echo "experts : no FPGA board in use, plain Bantam"
+  fi
+  exec "$BANTAM/run.sh" --quant "$quant" "$@"
+}
+
 run() {
+  local i args=("$@")
+  for ((i = 0; i + 1 < ${#args[@]}; i++)); do
+    [[ "${args[i]}" == -- ]] && break
+    if [[ "${args[i]}" == --quant && "${args[i + 1]}" != "$QUANT" ]]; then
+      local q="${args[i + 1]}"
+      unset "args[i]" "args[i+1]"
+      run_ud "$q" ${args[@]+"${args[@]}"}
+    fi
+  done
   check >/dev/null || exit 1
   [[ -f "$MODEL" ]] || die "model not found: $MODEL (set MODEL=...)"
   [[ -f "$TRUNK" ]] || die "no trunk file yet: scripts/bantam.sh model"
@@ -92,7 +129,8 @@ run() {
     a="$1"; shift
     case "$a" in
       --) extra=("$@"); break ;;
-      --quant | --quality) die "$a does not apply: the model is AitherZeal" ;;
+      --quality) die "--quality does not apply here; use --quant UD-IQ3_XXS for an ordinary quant" ;;
+      --quant) shift ;;
       --dry-run) dry=1 ;;
       *) ours+=("$a") ;;
     esac
@@ -140,6 +178,10 @@ case "$cmd" in
       --hc-up-fpga-frac 0 --q4k-fpga-frac 0 --q6k-fpga-frac 0 --lm-fpga-frac 0 --bf16-fpga-frac 0 --f32-fpga-frac 0 "$@" ;;
   check) check ;;
   run) run "$@" ;;
+  download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
+  layers)
+    ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"
+    python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "${1:-UD-IQ3_XXS}")" "$CARDS" ;;
   update)
     need_submodule
     [[ -z "$(git -C "$BANTAM" status --porcelain)" ]] || die "third_party/bantam has local changes"
@@ -160,5 +202,5 @@ case "$cmd" in
       if [[ -d "$STATE/llama.cpp.old" ]]; then mv "$STATE/llama.cpp.old" "$LLAMA"; build_plugin >/dev/null || true; fi
       die "Bantam ${new:0:10} does not work with the plugin; back at ${old:0:10}"
     fi ;;
-  *) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set -/{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac

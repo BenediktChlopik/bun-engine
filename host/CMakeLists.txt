@@ -566,12 +566,21 @@ if (TRITFABRIC_BANTAM_LLAMA)
     add_library(ggml-tritfabric MODULE
         src/bantam/ggml_tritfabric.cpp
         src/bantam/expert_server.cpp
+        src/bantam/kquant_experts.cpp
     )
     target_include_directories(ggml-tritfabric PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include" "${TRITFABRIC_BANTAM_LLAMA}/ggml/src")
     target_link_libraries(ggml-tritfabric PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
     # only ggml_backend_init is exported: no symbol of ours can clash with llama.cpp's
     set_target_properties(ggml-tritfabric PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     target_link_options(ggml-tritfabric PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
+    # IQ3 -> Q4_K conversion against ggml's own decoder, and the board path on mock boards
+    add_executable(test_kquant_experts
+        tests/test_kquant_experts.cpp
+        src/bantam/kquant_experts.cpp
+    )
+    target_include_directories(test_kquant_experts PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include")
+    target_link_libraries(test_kquant_experts PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
+    add_test(NAME kquant_experts COMMAND test_kquant_experts)
 endif()
 
 # experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)

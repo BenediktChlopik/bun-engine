@@ -177,6 +177,12 @@ With boards (after section 6 up to the vfio setup; the images here are different
 CARDS=3 scripts/bantam.sh pack
 CARDS=3 scripts/bantam.sh run    # check: "[tritfabric] experts on 3 FPGA board(s): 10240 of 10240 resident"
 ```
+Unsloth's UD-IQ3_XXS instead of AitherZeal (no `model` / `pack` step):
+```bash
+scripts/bantam.sh download UD-IQ3_XXS
+CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # check: "... layers go to the boards"; report the type list
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[tritfabric] N expert layers go to 3 FPGA board(s)"
+```
 Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
 ## 7b. Old alternative: TritFabric's own CUDA shard (experimental, not recommended)

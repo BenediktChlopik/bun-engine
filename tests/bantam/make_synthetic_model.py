@@ -3,7 +3,8 @@
 
 It talks nonsense, but every engine must compute the SAME nonsense from it, so it can check the Bantam integration end to end
 without the 22 GB download. The 13 GiB n-gram table is a hole in the file (zeros). ~10 GB on disk. Needs numpy.
-usage: make_synthetic_model.py OUT.gguf [SEED]
+usage: make_synthetic_model.py OUT.gguf [SEED [iq3]]
+With "iq3" it imitates UD-IQ3_XXS instead: IQ3_XXS gate / up and IQ3_S down experts (layer 2: IQ4_XS, which the boards cannot take).
 """
 import struct
 import sys
@@ -11,7 +12,8 @@ import sys
 import numpy as np
 
 F32, Q4_K, Q5_0, Q6_K, BF16, PTQ1_0 = 0, 12, 6, 14, 30, 143
-BLK = {F32: (1, 4), Q4_K: (256, 144), Q5_0: (32, 22), Q6_K: (256, 210), BF16: (1, 2), PTQ1_0: (128, 28)}
+BLK = {F32: (1, 4), Q4_K: (256, 144), Q5_0: (32, 22), Q6_K: (256, 210), BF16: (1, 2), PTQ1_0: (128, 28), 18: (256, 98), 21: (256, 110), 23: (256, 136)}
+IQ3 = len(sys.argv) > 3 and sys.argv[3] == "iq3"
 E, VOCAB, LAYERS = 2048, 248320, 40
 U32, I32, FL, BOOL, STR, ARR, U64 = 4, 5, 6, 7, 8, 9, 10
 
@@ -56,6 +58,8 @@ def metadata():
           kv("prism.hadamard.version", U32, 1), kv("prism.hadamard.block_size", U32, 512), kv("awzeal.ptq1.group_size", U32, 128),
           kv("prism.hadamard.block_size", U32, 512), kv("awzeal.ptq1.group_size", U32, 128),  # the release repeats these keys
           kv("prism.hadamard.weight_names", ARR, (STR, ["blk.%d.ffn_%s_exps.weight" % (i, n) for i in range(LAYERS) for n in ("gate", "up", "down")]))]
+    if IQ3:
+        k = [x for x in k if b"prism." not in x[:40] and b"awzeal." not in x[:40]]
     # GPT-2 byte alphabet, then filler tokens
     keep = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
     toks, n = [], 0
@@ -97,6 +101,8 @@ def tensors():
             t += [(b + n, ty, ne) for n, ty, ne in [
                 ("ple_conv1d.weight", BF16, [4, 8192]), ("ple_key.weight", Q4_K, [E, 8192]), ("ple_value.weight", Q4_K, [E, E]),
                 ("ple_norm_conv.weight", F32, [8192]), ("ple_norm_key.weight", F32, [8192]), ("ple_norm_query.weight", F32, [8192])]]
+    if IQ3:
+        t = [(n, ty if ty != PTQ1_0 else 23 if n.startswith("blk.2.") else 21 if "down" in n else 18, ne) for n, ty, ne in t]
     return t
 
 
@@ -126,6 +132,8 @@ def fill(rng, name, ty, ne):
         scale(2, std / 200 * 7.5)
     elif ty == Q6_K:    # ql, qh, scales (int8), d
         scale(208, std / 1300)
+    elif ty in (18, 21, 23):  # IQ3_XXS: d/4 (2s+1) grid(4..62), IQ3_S: d (2s+1) grid(1..15), IQ4_XS: d (s-32) (+-127)
+        scale(0, std / {18: 160, 21: 160, 23: 1300}[ty])
     else:               # PTQ1_0: 5 (then 4) base-3 digits per byte, stored as ceil(v * 256 / 243)
         b[:, :24] = (rng.integers(0, 243, (nb, 24), "u2") * 256 + 242) // 243
         b[:, 24:26] = (rng.integers(0, 81, (nb, 2), "u2") * 3 * 256 + 242) // 243

@@ -33,7 +33,39 @@ update of Bantam never touches a file of ours. What *can* change is llama.cpp's 
   With one board the CPU computes the missing ones, and the ranking file (`HOTNESS`) matters.
 - **VRAM:** Bantam reserves about 1 GB for an expert cache that is not needed here; the launcher gives it to the context and
   micro-batch when Bantam's own plan confirms that it fits.
-- **Model choice:** only AitherZeal. Bantam's default UD-IQ3_XXS file has no ternary experts, and the boards compute nothing else.
+- **Model choice:** this section is about AitherZeal; ordinary quants such as UD-IQ3_XXS work differently, see the next section.
+
+## UD-IQ3_XXS and other ordinary quants
+```bash
+scripts/bantam.sh download UD-IQ3_XXS                 # Bantam's own setup script
+CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # which layers can go to the boards
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # CARDS=0: plain Bantam
+```
+No `model` or `pack` step: the original file is used, and the experts are converted and sent to the boards while it loads (at every start).
+
+- **Conversion:** the boards have no 3-bit engine, so the experts run on their Q4_K engine. IQ3_S has the same evenly spaced 16 levels and
+  converts without loss (0.04 % RMS, rounding). IQ3_XXS differs only in its outermost level (62 becomes 60): 1.9 % RMS change on random
+  weights. The effect on answer quality has not been measured.
+- **Capacity:** Q4_K needs 4.5 bits per weight, so 1 / 2 / 3 / 4 boards hold 10 / 21 / 31 / 40 of the 40 layers. The experts of a layer are
+  spread over all boards. Layers that do not fit stay with Bantam (GPU expert cache, then CPU), whose cache then serves fewer layers.
+- **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S or Q4_K. Others (IQ4_XS, Q3_K, IQ2_*, ...) stay with
+  Bantam. `layers` reads the types from the file; the real UD-IQ3_XXS mix was not known when this was written.
+- **Two round trips** per layer (gate + up, then down) instead of one with the ternary experts.
+
+## Sharing a GPU over the network (llama.cpp RPC)
+The plugin works with llama.cpp's RPC backend: the trunk runs on the remote GPU, the experts on the boards of the machine that runs
+`llama-server`. Tested with an RPC server on the same machine (CPU) and mock boards, not over a real network and not with a GPU.
+
+Bantam does not build or plan for RPC. Build it in addition on both machines, and start `llama-server` yourself:
+```bash
+cd third_party/bantam/llama.cpp && cmake -B build -DGGML_RPC=ON && cmake --build build -j --target llama-server ggml-rpc-server
+build/bin/ggml-rpc-server -H <LAN address> -p 50052          # on the GPU machine
+# on the FPGA machine: take the command that `bantam.sh run --dry-run` prints and add  --rpc <LAN address>:50052
+```
+- Both machines need the same llama.cpp commit.
+- The RPC protocol has no login and no encryption: use it only in a trusted network, never on a public address.
+- For every token, each layer sends its expert inputs and results (about 72 KB) over the network and waits for them. That is about 0.6 ms per
+  layer of transfer time on 1 Gbit/s, or 24 ms per token for 40 layers, before any latency; about 2.5 ms on 10 Gbit/s.
 
 ## What has been tested
 On a random-weight model with the real shapes (`tests/bantam/make_synthetic_model.py`), CPU build of Bantam's llama.cpp:
@@ -44,6 +76,9 @@ On a random-weight model with the real shapes (`tests/bantam/make_synthetic_mode
 | The same with one *mock* board (69 % of the expert runs on it), low-memory flags | same numbers as with CPU experts and those flags |
 | Mock board vs. CPU experts, decode / batches / warm-up shape (`test_expert_server`) | bit-identical |
 | Two mock boards | 10,240 of 10,240 experts resident; the generation run did not fit into the test machine's 8 GB |
+| UD-IQ3 imitation (IQ3_XXS / IQ3_S experts), 4 and 10 layers on 1 or 3 mock boards vs. plain Bantam | 11 of 12 tokens equal, the other a near tie (margin 0.006) |
+| The same in the mock's RTL arithmetic, 2 layers | 10 of 12 equal, two near ties (margins below 0.02) |
+| IQ3 to Q4_K against ggml's decoder; 1, 2, 3 boards against each other (`test_kquant_experts`) | within the limits above; boards bit-identical |
 | `update`: good commit adopted, broken commit rolled back | works (with stub commits) |
 
 **Not tested:** any GPU, any real board, the real model, any speed. The trunk's small differences come from llama.cpp's own
