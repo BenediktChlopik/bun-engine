@@ -103,7 +103,19 @@ void to_q4k(int type, const uint8_t* src, BlockQ4_K* dst, int64_t n) {
 
 // ---------------------------------------------------------------------------------------------------
 
-RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu) {
+namespace {
+// One decode token, one layer, 8 experts: 175 MHz, 400 cycles per job, 2.7 us per trip, 7.7 down jobs (groups of 4).
+double layer_seconds(const RowPlan& p, double cpu_bw) {
+    double cycles = 0;
+    for (size_t c = 0; c + 1 < p.gu.size(); ++c) {
+        const int g = p.gu[c + 1] - p.gu[c], d = p.dn[c + 1] - p.dn[c];
+        cycles = std::max(cycles, 8.0 * (16 * g + 400) + (d ? 7.7 * (32 * d + 400) : 0.0));
+    }
+    return std::max(cycles / 175e6 + 2 * 2.7e-6, 8.0 * (2304.0 * p.cpu_gu() + 1152.0 * p.cpu_dn()) / cpu_bw);
+}
+}  // namespace
+
+RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw) {
     if (n_layers < 1 || n_boards < 1 || n_boards > 8) throw std::invalid_argument("kquant experts: bad layer / board count");
     const int words = static_cast<int>((kDdrWordsPerCh - kBaseWord) / (static_cast<uint32_t>(n_layers) * kNExp));  // per expert, channel and board
     constexpr int kUnits = kFF / kRowUnit, kGu = static_cast<int>(kGuWords) * kRowUnit, kDn = static_cast<int>(kDnWords) * kRowUnit;
@@ -121,6 +133,16 @@ RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu) {
         const int d = all ? even : std::min((words - g * kGu) / kDn, kUnits - p.dn.back() / kRowUnit);
         p.gu.push_back(p.gu.back() + kRowUnit * g);
         p.dn.push_back(p.dn.back() + kRowUnit * d);
+    }
+    if (cpu_bw > 0 && allow_cpu) {  // try every cap on the down rows of a board
+        const RowPlan base = p;
+        double best = layer_seconds(base, cpu_bw);
+        for (int cap = most - 1; cap >= 0; --cap) {
+            RowPlan q = base;
+            for (size_t i = 0; i + 1 < base.dn.size(); ++i) q.dn[i + 1] = q.dn[i] + std::min(base.dn[i + 1] - base.dn[i], cap * kRowUnit);
+            const double t = layer_seconds(q, cpu_bw);
+            if (t < best) best = t, p = q;
+        }
     }
     return p;
 }
@@ -145,10 +167,10 @@ ThreadPoolOptions pool_options(int threads) {
 }
 }  // namespace
 
-KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu)
+KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu, double cpu_bw)
     : pool_(pool_options(threads)) {
     if (boards.empty()) throw std::invalid_argument("kquant experts: no board");
-    plan_ = plan_rows(static_cast<int>(layers.size()), static_cast<int>(boards.size()), allow_cpu);
+    plan_ = plan_rows(static_cast<int>(layers.size()), static_cast<int>(boards.size()), allow_cpu, cpu_bw);
     for (size_t i = 0; i < layers.size(); ++i) {
         const int l = layers[i];
         if (l < 0 || l > 255) throw std::invalid_argument("kquant experts: bad layer");

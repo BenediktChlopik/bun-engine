@@ -56,7 +56,9 @@ struct RowPlan {
     }
 };
 // Fills the boards: gate / up rows first, then down rows. Throws when that leaves rows to the CPU and allow_cpu is false.
-RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu);
+// cpu_bw > 0 (measured Q4_K speed of the CPU in bytes/s): down rows also move to the CPU while that shortens a layer in the model of
+// scripts/estimate_tps.py (board time and CPU time run side by side). That needs more host RAM (up to 5.6 GiB for 40 layers).
+RowPlan plan_rows(int n_layers, int n_boards, bool allow_cpu, double cpu_bw = 0);
 // Layers (at most max_layers) that n boards serve while the CPU computes at most cpu_share of the weights: 10, 21, 31, 40 for
 // 1..4 boards without the CPU. scripts/bantam_layers.py has the same formula.
 int layer_capacity(int n_boards, double cpu_share = 0, int max_layers = 40);
@@ -71,7 +73,7 @@ struct Stats {
 class KquantExperts {
 public:
     // Opened transports are not expected; the object opens and closes them.
-    KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu = true);
+    KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, bool allow_cpu = true, double cpu_bw = 0);
     ~KquantExperts();
 
     // Uploads one whole expert tensor [n_in, n_out, 256] (gate and up of a layer are sent together).

@@ -136,14 +136,21 @@ int main() {
         for (int i = 0; i < 3; ++i)
             CHECK(kq::layer_capacity(n, kShare[i], 41) == kCap[i][n - 1], "%d boards, CPU share %.2f: %d layers", n, kShare[i], kq::layer_capacity(n, kShare[i], 41));
     }
+    for (int n : {2, 3, 4}) {  // with a measured CPU speed, down rows move to the CPU only where that helps
+        const kq::RowPlan a = kq::plan_rows(40, n, true), slow = kq::plan_rows(40, n, true, 1e6), fast = kq::plan_rows(40, n, true, 30e9);
+        CHECK(fast.gu == a.gu && fast.cpu_dn() >= a.cpu_dn(), "only down rows move");
+        CHECK(n < 3 || (slow.dn == a.dn && fast.cpu_dn() > a.cpu_dn()), "%d boards: a slow CPU gets nothing more, a fast one does", n);
+        std::printf("%d board(s): down row pairs on the CPU: %d, with 30 GB/s %d\n", n, a.cpu_dn(), fast.cpu_dn());
+    }
     CHECK(kq::layer_capacity(1) == 10 && kq::layer_capacity(2) == 21 && kq::layer_capacity(3) == 31 && kq::layer_capacity(4) == 40, "layer capacity");
     std::vector<float> first, first_one;
     // rounds 4 and 5 plan 40 layers (2 loaded), so the CPU computes its share of the rows; round 6 uses the arithmetic of the RTL
-    for (int round = 1; round <= 6; ++round) {
+    for (int round = 1; round <= 7; ++round) {  // 7: round 3 with down rows moved to the CPU
         const int n = round <= 3 ? round : round == 5 ? 1 : 3;
+        const double bw = round == 7 ? 1e12 : 0;
         const bool dsp = round == 6;
         std::vector<int> planned{3, 7};
-        if (round == 4 || round == 5)
+        if (round == 4 || round == 5 || round == 7)
             for (int l = 0; l < 40; ++l)
                 if (l != 3 && l != 7) planned.push_back(l);
         std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
@@ -154,8 +161,8 @@ int main() {
             mo.numerics = dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
-        kq::KquantExperts ex(std::move(bs), planned, 2);
-        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5), "CPU rows only when the boards are full");
+        kq::KquantExperts ex(std::move(bs), planned, 2, true, bw);
+        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5 || round == 7), "CPU rows only when the boards are full");
         ex.load(7, kq::Part::Down, td, down.data());
         CHECK(!ex.ready(7), "a layer without gate / up is not ready");
         ex.load(7, kq::Part::Up, tg, up.data());

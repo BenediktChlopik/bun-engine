@@ -262,36 +262,48 @@ More: [troubleshooting](INSTALLATION.md#9-troubleshooting).
 
 ## TODO: more tok/s
 
-All gains are estimates from models; nothing has run on a real GPU or board yet.
+All gains are estimates from models; nothing has run on a real GPU or board yet. Gains do not simply add up.
+
+**Possible tok/s upgrades**
+
+| Upgrade | Setup | tok/s now -> possible | State |
+|---|---|---|---|
+| Newer engine + all ten kernel fusions | RTX 2060, boards with free experts | 36-42 -> at best 39-53 | idea |
+| CPU computes a share of the rows (Muse) | 1 board | 3.2-3.6 -> 4.9-5.0 | built, simulated |
+| the same | 2 boards | 5.5-5.6 -> 6.7-6.8 | built, simulated |
+| the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
+| More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | about +10 % / +16-18 %, nothing at 15 GB/s | built, simulated |
+| New bitstream | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it for now |
+| Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**
 
-- [ ] CPU speed on Q4_K rows (15-30 GB/s is assumed, 4.8 GB/s per thread was seen in the test machine) and the handoff time.
-- [ ] GPUs alone on real hardware (`tune`, then `bench --runs 3 --json`).
-- [ ] One real board, then several; check the UD-IQ3 four-experts layout (simulated only).
-- [ ] DFlash2 / speculative decoding with and without boards: acceptance rate and tok/s.
-- [ ] Slowdown of the two `dual` servers on each other (`bench --with`).
+- [ ] CPU speed on Q4_K rows (15-30 GB/s is assumed, 4.8 GB/s per thread was seen in the test machine) and the handoff time. **Gain:** none by itself; decides whether the CPU shares pay off.
+- [ ] GPUs alone on real hardware (`tune`, then `bench --runs 3 --json`). **Gain:** none by itself; replaces the estimates.
+- [ ] One real board, then several; check the UD-IQ3 four-experts layout (simulated only). **Gain:** none by itself; without it no board number is real.
+- [ ] DFlash2 / speculative decoding with and without boards: acceptance rate and tok/s. **Gain:** not estimated.
+- [ ] Slowdown of the two `dual` servers on each other (`bench --with`). **Gain:** none by itself; shows how much of the `dual` sum is left.
 
 **Fewer GPU kernel launches** (about 2,500 per token, [details](docs/gpu-launches.md))
 
-- [ ] Faster quantized matrix-vector kernels: about 70 % of the measured GPU time.
-- [ ] Fuse small kernels. All ten candidates: RTX 2060 from 36-42 to at best 39-53 tok/s.
-- [ ] Check whether the newer engine's in-graph expert cache costs more launches than it saves.
+- [ ] Faster quantized matrix-vector kernels: about 70 % of the measured GPU time. **Gain:** not estimated; probably the largest GPU item.
+- [ ] Fuse small kernels. All ten candidates. **Gain:** RTX 2060 36-42 → at best 39-53 tok/s (3 boards with UD-IQ3: 26-29 → 28-34).
+- [ ] Check whether the newer engine's in-graph expert cache costs more launches than it saves. **Gain:** up to 0.7-1.6 ms per token (about +1-3 tok/s), if the cache turns out to cost that much.
 
 **Speculative decoding with boards**
 
-- [ ] Load board layers at start, not at their first cache miss.
-- [ ] Keep draft steps at 32 tokens or fewer, so the boards are not left idle.
+- [ ] Load board layers at start, not at their first cache miss. **Gain:** first tokens only, no steady tok/s.
+- [ ] Keep draft steps at 32 tokens or fewer, so the boards are not left idle. **Gain:** not estimated.
 
 **Expert cache**
 
-- [ ] Record router traces of the real model and compare cache policies (`scripts/cache_sim.py`).
+- [ ] Record router traces of the real model and compare cache policies (`scripts/cache_sim.py`). **Gain:** not estimated in tok/s; on synthetic traces an ideal policy had 42-50 % fewer misses (Bantam: at most 35 % better).
 
 **Boards**
 
-- [ ] Muse: measure CPU bandwidth; with a CPU share, 2 boards model at 6.7-6.8 instead of 5.5-5.6 tok/s.
-- [ ] UD-IQ3 with 3-4 boards: put more of `down` on the CPU, so a 4th board does not slow things down.
-- [ ] A new bitstream is not worth it for now ([why](docs/bitstream-decision.md)).
+- [ ] Muse: measure CPU bandwidth; with a CPU share, 2 boards model at 6.7-6.8 instead of 5.5-5.6 tok/s. **Gain:** 1 board 3.2-3.6 → 4.9-5.0, 2: 5.5-5.6 → 6.7-6.8, 4: 8.4-8.5 → 9.1-9.3 tok/s.
+- [x] UD-IQ3: more of `down` on the CPU. Built, simulated only: set `TRITFABRIC_CPU_BW=<measured GB/s>` (off by default; needs up to 5.6 GiB more RAM, which `cluster` does not plan for). **Gain (estimate):** about +10 % (3 boards) to +18 % (4 boards) at 30 GB/s.
+- [ ] A new bitstream is not worth it for now ([why](docs/bitstream-decision.md)). **Gain:** about +12-14 % for Muse, +9-17 % for UD-IQ3 with 3-4 boards, for weeks of work.
 
 All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 
