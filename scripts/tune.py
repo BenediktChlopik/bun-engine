@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""scripts/bantam.sh tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
+
+Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
+CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.
+Writes runs/bantam/start-tuned.sh (the fastest command) and runs/bantam/tune.json (all results).
+"""
+import glob
+import json
+import os
+import shlex
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_tps import measure  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
+LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
+KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "TRITFABRIC_FPGA")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def command(c, port=None):
+    args = [x for k, v in c.items() if k not in ("engine", "numa") and v not in (None, False) for x in ([k] if v is True else [k, str(v)])]
+    if port:
+        args += ["--port", str(port)]
+    return args + (["--", "--numa", "isolate"] if c.get("numa") else [])
+
+
+def attempt(c, tokens):
+    """{gen, prompt, graph} or {error}"""
+    port = free_port()
+    path = STATE + "/tune.log"
+    with open(path, "w") as log:
+        p = subprocess.Popen(LAUNCH + command(c, port), env=dict(os.environ, ENGINE=c["engine"]), stdout=log, stderr=log)
+    try:
+        url, end = "http://127.0.0.1:%d" % port, time.time() + 1800
+        while True:
+            if p.poll() is not None:
+                lines = [x for x in open(path, errors="replace").read().splitlines() if x.strip()]
+                why = [x for x in lines if any(w in x.lower() for w in ("error", "failed", "does not", "no room", "not "))] or lines
+                return {"error": why[-1][:200] if why else "no output"}
+            try:
+                if json.load(urllib.request.urlopen(url + "/health", timeout=2)).get("status") == "ok":
+                    break
+            except Exception:
+                pass
+            if time.time() > end:
+                return {"error": "not ready after 30 minutes"}
+            time.sleep(1)
+        gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)))
+        return {"gen": gen, "prompt": prompt, "graph": "fill the cache within the graph" in open(path, errors="replace").read()}
+    except Exception as e:  # the server died or hung in the middle: a result as well
+        return {"error": "%s: %s" % (type(e).__name__, e)}
+    finally:
+        p.terminate()
+        try:
+            p.wait(60)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+def main():
+    argv = sys.argv[1:]
+    if "-h" in argv or "--help" in argv:
+        raise SystemExit(__doc__)
+    base, tokens = {}, 256
+    while argv:
+        k = argv.pop(0)
+        if k in ("--port", "--dry-run", "--"):
+            raise SystemExit("tune: %s is not possible here" % k)
+        v = True if k == "--mtp" else argv.pop(0) if argv else None
+        if v is None or not k.startswith("--"):
+            raise SystemExit("tune: a value is missing at " + k)
+        if k == "--tokens":
+            tokens = int(v)
+        else:
+            base[k] = v
+    os.makedirs(STATE, exist_ok=True)
+    cards = os.environ.get("CARDS", "")
+    results, best = [], None
+
+    def go(label, **change):
+        nonlocal best
+        c = dict(best["config"] if best else base)
+        c.update({k if k in ("engine", "numa") else "--" + k.replace("_", "-"): v for k, v in change.items()})
+        if any(r["config"] == c for r in results):
+            return
+        r = dict(attempt(c, tokens), label=label, config=c)
+        results.append(r)
+        if "error" in r:
+            print("%-34s failed: %s" % (label, r["error"]), flush=True)
+        else:
+            old = best
+            better = not old or r["gen"] > old["gen"] * 1.02
+            # a bigger micro-batch is for the prompt: it only must not cost generation speed
+            if old and "ub" in change:
+                better = r["gen"] >= old["gen"] * 0.98 and r["prompt"] > old["prompt"] * 1.1
+            print("%-34s %6.1f tok/s, prompt %5.0f tok/s%s%s" % (label, r["gen"], r["prompt"], ", cache in the graph" if r["graph"] else "", "   <- best" if better else ""), flush=True)
+            if better:
+                best = r
+        json.dump(results, open(STATE + "/tune.json", "w"), indent=1)
+
+    try:
+        smi = subprocess.run(["nvidia-smi", "--query-gpu=index,name,pcie.link.gen.max,pcie.link.width.current,memory.used", "--format=csv,noheader"], capture_output=True, text=True)
+        for line in smi.stdout.splitlines():
+            print("GPU     : %s  (index, name, PCIe generation, lanes, memory in use)" % line)
+    except OSError:
+        pass
+    go("newer engine", engine="fast")
+    go("Bantam's engine", engine="bantam")
+    if not best:
+        raise SystemExit("nothing starts; see %s/tune.log" % STATE)
+    for mode in ["cache", "main", "place"] + ["misses"] * (cards != "0"):
+        if base.get("--experts") != mode:
+            go("experts: " + mode, experts=mode)
+    go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
+    if best["config"].get("--experts") not in ("place", "misses"):
+        for share in (0.5, 0.9, 0.99):
+            go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
+    if len(glob.glob("/sys/devices/system/node/node[0-9]*")) > 1:
+        go("one CPU socket (--numa isolate)", numa=True)
+    for ub in (1024, 2048):
+        go("--ub %d" % ub, ub=ub)
+    if base.get("--rpc"):
+        go("without the second machine", rpc=None, experts=None)
+    env = {k: os.environ[k] for k in KEEP if k in os.environ}
+    env["ENGINE"] = best["config"]["engine"]
+    path = STATE + "/start-tuned.sh"
+    with open(path, "w") as f:
+        f.write("#!/usr/bin/env bash\n# written by scripts/bantam.sh tune: %.1f tok/s\n%s exec %s \"$@\"\n"
+                % (best["gen"], " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(best["config"])))))
+    os.chmod(path, 0o755)
+    print("best    : %s, %.1f tok/s (first try: %s)\nstart it: %s" % (best["label"], best["gen"], "%.1f" % results[0]["gen"] if "gen" in results[0] else "failed", path))
+
+
+if __name__ == "__main__":
+    main()
