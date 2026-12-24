@@ -1,10 +1,22 @@
-# TritFabric Linux: a 35B model on a small GPU and $50 FPGAs
+# TritFabric Linux: a 35B model on small GPUs and $50 FPGAs
 
-**A used RTX 2060 or GTX 1660 runs the model. Old Microsoft datacenter FPGAs run its experts. No patches to either engine.**
+**Run Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old Microsoft datacenter FPGAs.**
+
+| Your hardware | Fastest setup | tok/s |
+|---|---|---:|
+| One GTX 1660 SUPER | GPU only (Bantam) | **27-30, measured** |
+| RTX 2060 + GTX 1660, 18 GiB RAM or more | [both GPUs, no FPGA](#two-gpus-no-fpga-the-fastest-setup) | ~40-54, estimate |
+| RTX 2060 + GTX 1660, less RAM, 1 FPGA | [both GPUs + the board](#two-gpus--1-fpga) | ~30-32, estimate |
+| Server without a GPU, 1 to 3 FPGAs | [AitherZeal on the boards](#1-2-or-3-fpgas) | ~22 to 33-38, estimate |
+
+> **Read this first:** the original projects were measured on real hardware. What this fork adds has so far run **only in
+> simulation**: no real GPU, no real board, no real model file. Every estimate is marked as one.
+
+## How it works
 
 Qwen4-35B-A3B is a mixture-of-experts model: 10,240 small "expert" networks take up most of the file, but each token uses only
-8 per layer. That splits well across cheap hardware. The part every token needs fits on a 6 GB GPU. The experts sit in the
-FPGAs' own memory, and only small intermediate results travel between the two.
+8 per layer. The part that every token needs fits on a 6 GB GPU. The experts can wait in RAM, with the popular ones cached on the GPU,
+or sit in the FPGAs' own memory. With FPGAs, only small intermediate results travel:
 
 ```mermaid
 flowchart LR
@@ -19,9 +31,6 @@ flowchart LR
     F -- "64 KB per layer" --> G
     G --> T[Next token]
 ```
-
-> **Read this first:** the original projects were measured on real hardware. What this fork adds has so far run **only in
-> simulation**: no real GPU, no real board, no real model file. The tables below keep the two apart.
 
 ## Tokens per second
 
@@ -38,30 +47,32 @@ flowchart LR
 Sources: [TritFabric](https://github.com/flufy3d/TritFabric) (Windows, [reports](reports/)) and
 [Bantam](https://github.com/mohamed-rabee3/bantam) ([lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md)).
 
-### 1, 2 or 3 FPGAs (estimated for this fork, not measured)
+### Two GPUs, no FPGA: the fastest setup
 
-| GPU and model | 1 FPGA | 2 FPGAs | 3 FPGAs |
-|---|---:|---:|---:|
-| RTX 2060 / GTX 1660 SUPER, AitherZeal | ~28-32 | ~29-33 | ~30-34 |
-| RTX 2060 / GTX 1660 SUPER, UD-IQ3_XXS | ~24-27 | ~27-30 | ~28-32 |
-| GTX 1660, AitherZeal | ~25-28 | ~25-28 | ~26-29 |
-| GTX 1660, UD-IQ3_XXS | ~22-24 | ~24-27 | ~25-28 |
-| Dell R630 without a GPU, AitherZeal (older, rougher) | ~22 | ~26-30 | ~33-38 |
+RTX 2060 + GTX 1660 in one PC, UD-IQ3_XXS, 16K context. All estimates:
 
-All values in tok/s. What changes with each board:
+| | tok/s |
+|---|---:|
+| RTX 2060 alone, for comparison | ~27-30 |
+| Both, shared expert cache | ~34-36 |
+| + `--mtp` (guesses the next token) | ~37-46 |
+| + newer engine (`build-fast`) | **~40-54** |
 
-| | 1 FPGA | 2 FPGAs | 3 FPGAs |
-|---|---|---|---|
-| AitherZeal experts on the boards | 68 %, rest on the CPU | **all** | **all** |
-| UD-IQ3_XXS expert layers served | 21 of 40, half of their rows on the CPU; rest in the GPU cache | **40 of 40**, 47 % of the rows on the CPU | **40 of 40**, 20 % on the CPU |
+```bash
+scripts/bantam.sh build-fast                    # once: a newer llama.cpp, pinned, next to Bantam's
+CARDS=0 scripts/bantam.sh cluster --mtp
+scripts/bantam.sh bench                         # in a second terminal: measures the real tok/s
+```
 
-**The honest part:** with a GPU, more boards add only a few tok/s, because the GPU's own work is the bottleneck. Bantam alone already
-reaches 27-30 tok/s on a 1660 SUPER with UD-IQ3_XXS; there the boards mainly free VRAM and RAM. A GPU plus 3 boards needs 4 PCIe
-slots: check your server before buying.
+- **Shared cache:** two cards hold ~56 % of all experts instead of ~11 % on one, so far fewer are uploaded per token. All experts wait in
+  RAM: about 18 GiB in total.
+- **`--mtp`:** the model's own small draft head guesses the next token, and repeated text is predicted for free. Good for code, weaker for prose.
+- **Newer engine:** it looks up the cache inside the GPU graph instead of stopping at the CPU in each of the 40 layers. The 2-4 ms per token
+  this should save are our assumption.
 
-### Cluster: RTX 2060 + GTX 1660 + 1 FPGA (new)
+### Two GPUs + 1 FPGA
 
-All three work on one UD-IQ3_XXS. Most experts then sit in graphics memory, and one board takes the rest.
+For PCs without the RAM for all experts. Most experts sit in graphics memory, and the board takes the rest.
 
 ```mermaid
 flowchart LR
@@ -71,14 +82,12 @@ flowchart LR
     B --> T[Next token]
 ```
 
-| Setup, UD-IQ3_XXS, 16K context | Estimate, not measured |
+| UD-IQ3_XXS, 16K context | Estimate |
 |---|---:|
-| RTX 2060 + 1 FPGA | ~24-27 tok/s |
-| **RTX 2060 + GTX 1660 + 1 FPGA, one PC** | **~30-32 tok/s** |
-| RTX 2060 + 1 FPGA, GTX 1660 in a second PC | ~27-31 tok/s |
+| One PC | ~30-32 tok/s |
+| GTX 1660 in a second PC | ~27-31 tok/s |
 
 ```bash
-# both GPUs in one PC
 CARDS=1 scripts/bantam.sh cluster --dry-run      # shows who gets which layers
 CARDS=1 scripts/bantam.sh cluster
 
@@ -87,60 +96,42 @@ scripts/bantam.sh worker 192.168.1.20            # on the 1660 machine: its own 
 CARDS=1 scripts/bantam.sh cluster --rpc 192.168.1.20:50052     # on the machine with the 2060 and the FPGA
 ```
 
-The planner reads the free memory of each card and works with other GPUs and up to 8 boards too. A token enters and leaves the 1660
-only once, so gigabit Ethernet should do. The network link has **no login and no encryption**: use it only in a trusted LAN. The
-ternary AitherZeal cannot use the second GPU, because its experts only run on the boards or the CPU.
+The planner reads the free memory of each card and splits the layers itself. A token enters and leaves the second PC only once, so gigabit
+Ethernet should do. The link has **no login and no encryption**: trusted LAN only. AitherZeal cannot use a second GPU, because its experts
+only run on the boards or the CPU.
 
-### With and without an FPGA (UD-IQ3_XXS, 16K context)
+### 1, 2 or 3 FPGAs
 
-| GPU | No FPGA | 1 FPGA |
-|---|---:|---:|
-| GTX 1660 SUPER | **27-30, measured** | ~24-27 |
-| RTX 2060 | ~27-30 | ~24-27 |
-| GTX 1660 | ~24-26 | ~22-24 |
-| RTX 2060 + GTX 1660, one PC | **~34-36** | ~30-32 |
-| RTX 2060 + GTX 1660, one PC, `--mtp` | ~37-46 | not estimated |
-| The same with the newer engine (`build-fast`) | **~40-54** | not supported |
+With at most one GPU. All estimates, in tok/s:
 
-In tok/s; everything but the measured value is an estimate. **With one 6 GB card, one FPGA is probably slower than none:** Bantam's
-expert cache is quicker than the trip to the board. With two cards the cache wins as well, if the PC has the RAM for all experts
-(about 18 GiB). With less RAM, one board is the better home for the experts that do not fit the cards.
+| GPU and model | No FPGA | 1 FPGA | 2 FPGAs | 3 FPGAs |
+|---|---:|---:|---:|---:|
+| RTX 2060 / GTX 1660 SUPER, UD-IQ3_XXS | 27-30 (SUPER: measured) | ~24-27 | ~27-30 | ~28-32 |
+| RTX 2060 / GTX 1660 SUPER, AitherZeal | - | ~28-32 | ~29-33 | ~30-34 |
+| GTX 1660, UD-IQ3_XXS | ~24-26 | ~22-24 | ~24-27 | ~25-28 |
+| GTX 1660, AitherZeal | - | ~25-28 | ~25-28 | ~26-29 |
+| Dell R630 without a GPU, AitherZeal (older, rougher) | - | ~22 | ~26-30 | ~33-38 |
 
-**Why two cards help so much:** they share one expert cache. It holds ~56 % of all experts at 16K context instead of ~11 %, so far fewer
-have to be uploaded for each token. `--mtp` then drafts one token ahead, with the draft head on the RTX 2060 (cache: ~47 %).
+**The honest part:** with a GPU, boards add little, because the GPU's own work is the bottleneck. For UD-IQ3_XXS on one 6 GB card, one
+board is probably slower than none: Bantam's expert cache beats the trip to the board. The boards pay off for AitherZeal, without a GPU,
+or when RAM is short.
 
-```bash
-scripts/bantam.sh build-fast                    # once: a newer llama.cpp, pinned, next to Bantam's
-CARDS=0 scripts/bantam.sh cluster --mtp         # fastest plan for RTX 2060 + GTX 1660
-scripts/bantam.sh bench                         # in a second terminal: measures the real tok/s
-```
-
-**The newer engine** looks up its expert cache inside the GPU graph instead of stopping at the CPU in each of the 40 layers, and it runs
-several steps of this model as one GPU job. This needs all experts in pinned RAM (~18 GiB). How much time that saves on these cards is our
-assumption (2-4 ms per token). `--mtp` now also predicts repeated text, which is free and helps most when editing code.
-
-### Drafting with the model's own head (`--mtp`, new)
-
-UD-IQ3_XXS ships a small draft model that guesses the next token, so one pass can yield two. Its experts now go to the boards too:
-
-```bash
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --mtp
-```
-
-**Its speed gain is unknown.** Bantam measured +4 to +15 % with the draft experts on the GPU (same cache size), and a loss with them
-on the CPU. It has only run here with simulated boards and a random-weight model, where no draft was accepted, so the path for
-accepted drafts is untested. AitherZeal has no draft head.
+`--mtp` also works with boards (`CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --mtp`); we have no estimate for that.
 
 <details>
 <summary>Where the estimates come from</summary>
 
-`python3 scripts/estimate_tps.py` prints the whole calculation (also for 4 boards). Time per token with 3 boards:
+`python3 scripts/estimate_tps.py` prints the whole calculation, also for 4 boards and the two-GPU setups. Time per token with one GPU and 3 boards:
 
 | Part | Basis | AitherZeal | UD-IQ3_XXS |
 |---|---|---:|---:|
 | Everything but the experts, RTX 2060 / 1660 SUPER | Bantam's measured profile of a 1660 SUPER | ~20 ms | ~20 ms |
 | Experts on the boards | cycles measured on a real board by TritFabric's author | ~5.3 ms | ~7.6 ms |
 | Handoffs between GPU, CPU and boards | assumed, 0.1-0.2 ms per layer | 4-8 ms | 4-8 ms |
+
+The two-GPU numbers assume that 92-96 % of the experts come from the cache; Bantam measured 73 % with 11 % of the experts cached and 87 %
+with 22 %. For `--mtp` they use Bantam's measured hit rates of the draft head, 74 % for prose and 93 % for code. On one card with a small
+cache, Bantam gained only 4-15 % that way.
 
 An earlier version of this README claimed ~30-40 tok/s for a GTX 1660. That assumed too fast a GPU and too fast a 4-bit engine on the
 boards. The RTX 2060 is counted like the 1660 SUPER: same memory bandwidth, and the extra compute does not help where the time goes.
@@ -171,10 +162,13 @@ In the speed model this cuts the gap to the ternary model from 4-5 tok/s to 1-2.
 
 **4. Linux.** The original runs on Windows with its own driver. This fork uses the kernel's standard VFIO interface.
 
-**5. GPU over the network.** Works with llama.cpp's RPC, so the GPU can sit in another machine. Use 10 Gbit/s or faster, and only
-a trusted network: RPC has no login and no encryption.
+**5. GPU over the network.** Through llama.cpp's RPC a GPU can sit in another machine. As a second GPU (`cluster`) gigabit should do. If the
+only GPU is remote, every layer crosses the network: use 10 Gbit/s or faster. Trusted networks only.
 
-**6. RTX 2060 setup.** `scripts/gpu_driver.sh` recognises the RTX 2060 and GTX 1660 cards, checks the NVIDIA driver and CUDA toolkit,
+**6. Several GPUs for one model.** `scripts/bantam.sh cluster` plans the layers for all cards and either shares one expert cache between
+them or places experts on GPUs and boards.
+
+**7. RTX 2060 setup.** `scripts/gpu_driver.sh` recognises the RTX 2060 and GTX 1660 cards, checks the NVIDIA driver and CUDA toolkit,
 and can install the driver on Ubuntu. The driver itself is NVIDIA's.
 
 ## Which GPU?
@@ -184,8 +178,6 @@ and can install the driver on Ubuntu. The driver itself is NVIDIA's.
 | VRAM | 6 GB (also sold with 12 GB) | 6 GB | 6 GB |
 | Memory bandwidth | 336 GB/s | 336 GB/s | 192 GB/s |
 | Bantam alone, UD-IQ3_XXS | no measurement known to us | **27-30 tok/s, measured** | no measurement known to us |
-| + 3 FPGAs, AitherZeal (estimate) | ~30-34 tok/s | ~30-34 tok/s | ~26-29 tok/s |
-| + 3 FPGAs, UD-IQ3_XXS (estimate) | ~28-32 tok/s | ~28-32 tok/s | ~25-28 tok/s |
 
 All three are Turing cards and use the same build and the same commands. Bantam plans its memory from the VRAM it finds, so the 12 GB
 RTX 2060 gets a larger expert cache or context without any setting. We have not run this fork on any of them yet.
@@ -200,9 +192,11 @@ Checked with random-weight models that have the real model's shapes, on a CPU bu
 | AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
 | UD-IQ3 imitation, simulated boards vs. plain Bantam | 9 to 11 of 12 identical, the rest near ties |
 | Cluster: two stand-in GPUs (CPU, over RPC) + one simulated board vs. plain Bantam | **16 of 16 tokens identical** |
-| Two stand-in GPUs with a shared expert cache, with and without `--mtp`, old and new engine | **16 of 16 tokens identical** |
+| Two stand-in GPUs with a shared expert cache (Bantam's engine with and without `--mtp`, newer engine with `--mtp`) | **16 of 16 tokens identical** |
 | The cluster with a board and `--mtp` | 8 tokens identical, then a near tie ended the comparison |
 | UD-IQ3 experts on 1, 2 or 3 simulated boards, with and without CPU rows | bit-identical to each other |
+
+Not tested: CUDA, the cache lookup inside the GPU graph, accepted drafts (random weights never produce one) and a real network.
 
 ## Try it
 
