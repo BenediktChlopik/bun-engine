@@ -61,7 +61,7 @@ Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start))
 
 ## What the FPGAs are good for
 
-**They do not make a single chat much faster.** The boards compute only the experts, about 5-9 ms of a 30-37 ms token, and take turns with
+**With today's bitstream they do not make a single chat much faster** (a [new core](#new-fpga-core-the-whole-model-on-the-boards) is in work). The boards compute only the experts, about 5-9 ms of a 30-37 ms token, and take turns with
 the GPU in every layer. Even with experts in no time, an RTX 2060 is
 estimated to stop at 36-42 tok/s. With two GPUs, more than
 one board is estimated to add nothing.
@@ -299,7 +299,9 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 | the same | 2 boards | 5.5-5.6 -> 6.7-6.8 | built, simulated |
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | about +10 % / +16-18 %, nothing at 15 GB/s | built, simulated |
-| New bitstream | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it for now |
+| Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
+| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for drafts, prose | 37-47 -> 59-76 | in work |
+| the same | the same, code | 37-47 -> 107-139 | in work |
 | Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**
@@ -329,7 +331,30 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 
 - [ ] Muse: measure CPU bandwidth; with a CPU share, 2 boards model at 6.7-6.8 instead of 5.5-5.6 tok/s. **Gain:** 1 board 3.2-3.6 → 4.9-5.0, 2: 5.5-5.6 → 6.7-6.8, 4: 8.4-8.5 → 9.1-9.3 tok/s.
 - [x] UD-IQ3: more of `down` on the CPU. Built, simulated only: set `TRITFABRIC_CPU_BW=<measured GB/s>` (off by default; needs up to 5.6 GiB more RAM, which `cluster` does not plan for). **Gain (estimate):** about +10 % (3 boards) to +18 % (4 boards) at 30 GB/s.
-- [ ] A new bitstream is not worth it for now ([why](docs/bitstream-decision.md)). **Gain:** about +12-14 % for Muse, +9-17 % for UD-IQ3 with 3-4 boards, for weeks of work.
+- [ ] A better bitstream for the same job (experts only) is not worth it ([why](docs/bitstream-decision.md)). **Gain:** about +12-14 % for Muse, +9-17 % for UD-IQ3 with 3-4 boards, for weeks of work.
+
+### New FPGA core: the whole model on the boards
+
+Today the boards compute only the experts, 0.22 of the 2.3 GB of weights that a token reads. The new core computes everything on the boards and
+checks 8 guessed tokens for every pass over the weights, because DDR4 is the limit and not the arithmetic. The RTX 2060 only guesses
+(DFlash2). It is built from scratch, next to today's bitstream, which stays.
+
+| Estimate (tok/s), ternary experts | 2 boards | 3 boards | 4 boards |
+|---|---:|---:|---:|
+| No guessing | 27-33 | 40-49 | 52-64 |
+| Prose (1.8 tokens accepted per step) | 34-43 | 47-60 | 59-76 |
+| Code (3.9 tokens accepted per step) | 61-78 | 86-110 | 107-139 |
+
+- [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
+- [ ] **1. Speed model and design** in the repo, so that every number above can be recomputed.
+- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s, 200 MHz.
+- [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. Needs two boards.
+- [ ] **4. Building blocks** in simulation, each checked against a reference: matrix engine, GDN state, attention, norms, router, experts, output.
+- [ ] **5. One whole layer** in simulation, same numbers as the reference.
+- [ ] **6. All 40 layers** on one board, then 2 to 4 boards.
+- [ ] **7. Quality:** weights outside the experts at about 4 bits instead of BF16 / Q6_K. Loss unknown.
+
+Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 
 All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 
