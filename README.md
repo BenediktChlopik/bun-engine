@@ -2,63 +2,56 @@
 
 Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old Microsoft FPGA 1768 boards.
 
-## Speed estimates (tok/s)
+## Speed estimates at 256K context (tok/s)
 
-> **Estimates, not measurements**, except the value in bold. This fork has so far run only in simulation: no real GPU, FPGA or model file.
+> **Estimates, not measurements.** This fork has so far run only in simulation: no real GPU, FPGA or model file. The values hold for a
+> nearly full 256K window; a short chat is faster.
 
-**UD-IQ3_XXS** (3-bit, 16K context)
+**UD-IQ3_XXS** (3-bit)
 
 | GPU | No FPGA | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|---:|
-| RTX 2060 + GTX 1660, newer engine, `--mtp` | 40-54 | 44-57 † | 44-57 † | 44-57 † |
-| RTX 2060 + GTX 1660, `--mtp` | 37-46 | 38-47 | 38-47 | 38-47 |
-| RTX 2060 + GTX 1660 | 34-36 | 33-37 | 33-37 | 33-37 |
-| GTX 1660 SUPER | **27-30 (measured)** | 24-27 | 27-30 | 28-32 |
-| RTX 2060 | 27-30 | 24-27 | 27-30 | 28-32 |
-| GTX 1660 | 24-26 | 22-24 | 24-27 | 25-28 |
+| RTX 2060 + GTX 1660, `--mtp` | 23-30 | 23-30 | 23-30 | 23-30 |
+| RTX 2060 + GTX 1660 | 22-25 | 21-26 | 21-26 | 21-26 |
+| GTX 1660 SUPER | 19-22 | 17-20 | 19-22 | 19-23 |
+| RTX 2060 | 19-22 | 17-20 | 19-22 | 19-23 |
+| GTX 1660 | 17-20 | 16-19 | 17-20 | 18-21 |
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
 
 | GPU | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|
-| RTX 2060 / GTX 1660 SUPER | 28-32 | 29-33 | 30-34 |
-| GTX 1660 | 25-28 | 25-28 | 26-29 |
-| None (Dell R630, rougher estimate) | 22 | 26-30 | 33-38 |
+| RTX 2060 / GTX 1660 SUPER | 19-23 | 19-24 | 20-24 |
+| GTX 1660 | 18-21 | 18-21 | 18-22 |
+| None (Dell R630, rougher estimate) | 21 | 25-29 | 32-37 |
 
-- **Two GPUs + FPGA:** the boards compute what the GPU's expert cache misses, instead of waiting for an upload. More boards do not help
-  more. With Bantam's engine that is about a draw with no FPGA; a gain needs the newer engine.
-- **†** `ENGINE=fast` with boards uses our small patch ([patches/fast-engine](patches/fast-engine)). The patch compiles, but **its board path
-  has never run**: it needs CUDA.
-- Both two-GPU setups need ~18 GiB of RAM. With less, the boards hold fixed layers instead: ~30-32 with one board.
-- **One GPU + one FPGA** is probably slower than the GPU alone with UD-IQ3_XXS (rows 4-6 were estimated for boards holding fixed layers).
-- A GPU plus 3 boards needs 4 PCIe slots.
-- Take the upper ends with caution, above all 40-54: the newer engine's gain was measured only on much newer cards (+3 to +26 %).
-  **`scripts/bantam.sh tune` measures what your machine really does.**
+- **Reading a long prompt takes a while:** filling 213K tokens took about 14 minutes on a 6 GB card (249 tok/s, measured by Bantam).
+- **Use Bantam's engine above 64K.** It has a patch for long contexts; without it Bantam measured 6 instead of 25 tok/s at 256K. The
+  newer engine (`build-fast`) does not have that patch, so the launcher picks Bantam there by itself.
+- **KV cache:** `q4_0` at 256K, which is the default above 64K. 256K is about the limit of a 6 GB card with the KV on the GPU.
+- **Two GPUs** need ~18 GiB of RAM. The boards compute what the expert cache misses; with Bantam's engine that is about a draw.
+- **One GPU + one FPGA** is probably slower than the GPU alone. A GPU plus 3 boards needs 4 PCIe slots.
 
 <details>
-<summary>Measured by the original authors, and how we estimate</summary>
+<summary>Measured by others, and how we estimate</summary>
 
 | Measured | Model | Context | tok/s |
 |---|---|---:|---:|
+| 6 GB card, Bantam | UD-IQ2_XXS | 256K | 24.6 |
+| 6 GB card, Bantam | UD-IQ2_M | 256K | 21.9 |
+| GTX 1660 SUPER, Bantam | UD-IQ3_XXS | 16K | 27-30 |
 | i7-5820K, CPU only | AitherZeal | 64K | 15.3 |
 | + 1 FPGA | AitherZeal | 64K | 20.9 |
-| + 1 FPGA, n-gram speculation | AitherZeal | 64K | 30.4 |
 | + 1 FPGA | AitherZeal | 128K | 20.4 |
-| GTX 1660 SUPER, Bantam | UD-IQ3_XXS | 16K | 27-30 |
 
 Sources: [TritFabric reports](reports/),
-[Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md). `python3 scripts/estimate_tps.py` prints
-the calculation. Main assumptions:
+[Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md). Nobody has measured UD-IQ3_XXS at 256K.
 
-- **GPU:** Bantam's profile of a 1660 SUPER, ~20 ms per token. The RTX 2060 counts as equal, the GTX 1660 as 4.7 ms slower.
+- **256K:** the 16K estimate (`python3 scripts/estimate_tps.py`) plus 12-17 ms per token for long-context attention and a smaller expert
+  cache. That matches the step Bantam measured with UD-IQ2 models.
+- **GPU:** Bantam's profile of a 1660 SUPER. The RTX 2060 counts as equal, the GTX 1660 as 4.7 ms slower.
 - **Boards:** cycle counts measured on a real board, plus 4-8 ms per token for handoffs (assumed).
-- **Two GPUs:** 92-96 % of the experts come from the shared cache. Bantam measured 73 % with 11 % of the experts cached and 87 % with
-  22 %; two cards hold ~56 %.
-- **`--mtp`:** 74 % (prose) to 93 % (code) of the guesses are right, as Bantam measured. On one card with a small cache that gave only
-  +4 to +15 %.
-- **Newer engine:** saves 2-4 ms per token (assumed).
-- **Boards on cache misses:** they take 80 % of the misses; each layer with a miss costs 0.1-0.2 ms extra, inside the graph 0.03-0.08 ms
-  (both assumed).
+- **Two GPUs:** shared expert cache; `--mtp` draft guesses right 74-93 % of the time, as Bantam measured at short contexts.
 
 </details>
 
@@ -73,7 +66,7 @@ scripts/bantam.sh build                  # engine 1 (Bantam)
 scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
 scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
 
-CARDS=0 scripts/bantam.sh tune           # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+CARDS=0 scripts/bantam.sh tune --ctx 262144   # tries the settings, keeps the fastest (CARDS = number of FPGAs)
 runs/bantam/start-tuned.sh               # starts that one
 ```
 
@@ -83,11 +76,11 @@ block size. Every try loads the model again, so it takes a while. For one of two
 By hand instead:
 
 ```bash
-CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS               # one GPU
-CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   # one GPU, newer engine
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS               # one GPU + 3 FPGAs
-CARDS=0 scripts/bantam.sh cluster --mtp                        # two GPUs
-CARDS=1 scripts/bantam.sh cluster --mtp                        # two GPUs + 1 FPGA
+CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU
+CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   # newer engine, short contexts only
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU + 3 FPGAs
+CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
+CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
 scripts/bantam.sh bench                                        # tok/s of the running server; please send us yours
 ```
 
