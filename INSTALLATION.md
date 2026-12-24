@@ -1,0 +1,216 @@
+# INSTALLATION.md - TritFabric on Linux (guide for AI agents)
+
+Audience: an AI agent (or a script) that must install the TritFabric inference engine end to end on a Linux machine.
+Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
+around a failed check: report it.
+
+TritFabric runs ONE model: `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary, GGUF, 23.5 GB). Other models and
+other quantisations do not load. The engine runs host-only (CPU) or with Microsoft FPGA 1768 boards (PCI `1172:E003`)
+and optionally an NVIDIA GPU. **Host-only is the baseline: get it working first.**
+
+Status of this port: built and unit-tested on Ubuntu 24.04 + clang 18 without the model and without any card. The VFIO
+transport, the CUDA backend and all tok/s numbers are NOT verified on real hardware. Say so in your report.
+
+## 0. Ground rules for the agent
+
+- Ask the human before: installing system packages with `sudo`, changing kernel command line / BIOS settings, binding
+  PCI devices to `vfio-pci`, downloading the 23.5 GB model, opening network ports, creating a systemd service.
+- Never program, flash or reset the FPGA board (the scripts never do). Never write the user's secrets (API keys,
+  HF tokens) into files in the repo or into your replies.
+- Verify downloads with the SHA-256 given below; never disable TLS verification.
+- Work in a clone of this repository; all paths below are relative to the repo root (`$ROOT`).
+
+## 1. Requirements
+
+| Item | Need | Check |
+|---|---|---|
+| OS | Linux x86-64, glibc (tested: Ubuntu 24.04) | `uname -m` prints `x86_64` |
+| CPU | AVX2 + FMA + F16C + BMI2 (Haswell or newer) | `grep -o -w -E 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo \| sort -u` lists all four |
+| RAM | 32 GB minimum, 64 GB+ comfortable (128 GB for 256K context / pinned caches) | `free -g` |
+| Disk | 30 GB free **on an SSD** (the 13 GB PLE table is read at random; HDD is 2.5-4x slower) | `lsblk -d -o NAME,ROTA` shows `0` for the model disk |
+| Compiler | **clang >= 17** (required: the numerics rely on `#pragma clang fp contract`; gcc is not supported) | `clang++ --version` |
+| Build | cmake >= 3.20, ninja, git, python3 | `cmake --version; ninja --version` |
+| Optional FPGA | Microsoft FPGA 1768 with `tf_shell.sof` loaded, VT-d/IOMMU on | section 6 |
+| Optional GPU | NVIDIA, CUDA toolkit 12.x with `nvcc` (built for sm_75 = GTX 1660) | `nvcc --version` |
+
+Ubuntu/Debian packages (needs sudo, ask first):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y clang lld cmake ninja-build git python3 python3-pip curl pciutils numactl
+```
+
+## 2. Get the source
+
+```bash
+git clone https://github.com/BenediktChlopik/tritfabric-linux.git
+cd tritfabric-linux
+export ROOT="$PWD"
+git log --oneline | head -3
+```
+
+Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exist.
+
+## 3. Build (host-only, always)
+
+```bash
+cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+ninja -C build-linux
+```
+
+- The full build takes a while on 2 cores; build only what you need first:
+  `ninja -C build-linux tritfabric tritfabric_server fpga_pack_weights`.
+- The oracle-dump tools are optional (`-DTRITFABRIC_BUILD_ORACLE_TOOLS=OFF` skips them if they fail to configure).
+- Optional speedups, same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
+
+Checks (no model needed; all must print PASS / PASSED):
+
+```bash
+./build-linux/test_toolchain_smoke
+./build-linux/test_qsa_kernels
+./build-linux/test_multicard
+./build-linux/test_gpu_pool
+./build-linux/test_ctx256k
+./build-linux/fpga_gate_g4_verify --mock --skip-golden
+./build-linux/test_fpga1768_backend --skip-engine --skip-golden
+```
+
+If `test_trunk_xbyak` is run without the model it passes its model-free blocks and then stops at the first GGUF open;
+that is expected.
+
+## 4. Get the model
+
+Model: Hugging Face `Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE`, file `AitherZeal-35B-v2-PTQ1_0-MoTE.gguf`,
+**23,550,832,512 bytes**. Ask the human before downloading (23.5 GB).
+
+```bash
+pip install -U huggingface_hub            # use a venv or --break-system-packages as the system requires
+mkdir -p models/qwen4-ternary
+hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE AitherZeal-35B-v2-PTQ1_0-MoTE.gguf --local-dir models/qwen4-ternary
+stat -c %s models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf     # must print 23550832512
+```
+
+Optional image input (614 MB), same directory:
+
+```bash
+hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE mmproj-Qwen4-35B-A3B-Q8_0.gguf --local-dir models/qwen4-ternary
+sha256sum models/qwen4-ternary/mmproj-Qwen4-35B-A3B-Q8_0.gguf
+# a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491
+```
+
+Other mirrors and the 13-part release are described in `models/README.md`. Check: the file size matches exactly; if
+it does not, delete and re-download.
+
+## 5. Run host-only (baseline) and verify
+
+```bash
+scripts/start_server.sh                     # background; BACKEND=host forces host-only
+scripts/start_server.sh status              # prints /stats JSON
+curl -s http://127.0.0.1:8080/v1/models
+curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"aitherzeal-35b","messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'
+scripts/start_server.sh stop
+```
+
+Useful environment variables (all optional): `PORT` (8080), `HOST` (127.0.0.1; set `0.0.0.0` only with the human's
+OK and set `API_KEY`), `CTX` (65536; 256K = `262144`), `THREADS`, `MODEL`, `BACKEND=auto|fpga|host`, `CACHE_GB`.
+Full option list: `docs/server.md`. Command line without the script: `build-linux/tritfabric --help`.
+
+First start is slow (13 GB table + 23 GB mapping, page cache cold). Wait for `/stats`; do not restart it in a loop.
+
+Check: the chat request returns a JSON with non-empty `choices[0].message.content`. Record the reported tok/s from
+`/stats`; do not invent numbers.
+
+Optional hardening for memory pinning: raise the limit (`ulimit -l unlimited`, or `LimitMEMLOCK=infinity` in systemd)
+and reserve hugepages (`sudo sysctl vm.nr_hugepages=256`).
+
+## 6. Optional: FPGA 1768 boards
+
+Prerequisites (human, hardware side; you cannot do these): board installed, `tf_shell.sof` loaded into the board (the
+project never flashes it), BIOS: VT-d on, PCIe Gen3, MMIO above 4 GB; kernel command line contains
+`intel_iommu=on iommu=pt`; warm reboot after loading the bitstream.
+
+```bash
+lspci -nn | grep -i 1172:e003                 # every board must be listed
+sudo scripts/setup_linux_fpga.sh              # binds every 1172:E003 to vfio-pci (ask first), prints link speed + NUMA node
+```
+
+Check: each board prints `-> vfio-pci, link 8.0 GT/s PCIe x8`. If the link is lower, report it, do not continue.
+
+Pack the weight images. They need the expert **hotness file** `runs/oracle/hotness_3domain.json`, which is NOT in the
+repository (it is a measured artifact, see `reports/m2b-expert-hotness.md`). Ask the human for it; do not generate or
+fake one.
+
+```bash
+build-linux/fpga_pack_weights --model models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf \
+    --hotness runs/oracle/hotness_3domain.json --verify --out-dir runs/fpga-images-rebal \
+    --hc-fpga-frac 0.88 --q4k-fpga-frac 0.88 --q6k-fpga-frac 0.88 --lm-fpga-frac 0.88 --bf16-fpga-frac 0.88   # single board, rebalanced
+# N boards:   add --cards N          (writes runs/fpga-images-rebal/card0 .. cardN-1)
+```
+
+Check: `--verify` ends with `[PASS]`; each image dir has `manifest.json`, `ch0.bin`, `ch1.bin` (~2.3 GB each).
+
+Run (the script uses FPGA automatically when a board is bound to vfio-pci and the image dir exists):
+
+```bash
+BACKEND=fpga scripts/start_server.sh fg                # one board
+CARDS=3 BACKEND=fpga scripts/start_server.sh fg        # three boards; images must be packed with --cards 3
+```
+
+The first live run is the first real test of the VFIO transport. If `open()` fails its BAR0 contract check, stop and
+report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/multicard.md`.
+
+## 7. Optional: NVIDIA GPU in the pool (experimental)
+
+Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DTRITFABRIC_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.
+
+Needs `nvcc` and a sm_75 card (GTX 1660 family; other cards: set `-DCMAKE_CUDA_ARCHITECTURES=<sm>`). Requires at least
+one FPGA board (the GPU is an additional shard, not a replacement). **Never compiled or run on a GPU so far**: expect
+first-build errors and report them verbatim.
+
+```bash
+cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON
+ninja -C build-linux
+build-linux/fpga_pack_weights ... --out-dir runs/fpga-images-rebal --cards 3 --gpu-weight 5
+GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh fg
+```
+
+Limits: results are not bit-identical to host-only (about 1e-3 on GPU rows); the planner aborts when the GPU slices do
+not fit the VRAM budget (lower `GPU_WEIGHT` or set `--gpu-vram-mb`). Details: `docs/gpu-pool.md`.
+
+## 8. Optional: systemd service
+
+The unit file expects the repo at `/opt/tritfabric`. Ask first, then:
+
+```bash
+sudo cp -r "$ROOT" /opt/tritfabric            # or symlink
+sudo cp scripts/tritfabric-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tritfabric-server
+systemctl status tritfabric-server --no-pager
+```
+
+Configure through `Environment=` lines (override with `systemctl edit tritfabric-server`): `PORT`, `HOST`, `API_KEY`,
+`CTX`, `CARDS`, `GPU`. The unit runs `setup_linux_fpga.sh` before the server (the `-` prefix ignores its failure on
+machines without a board).
+
+## 9. Troubleshooting
+
+| Symptom | Likely cause / action |
+|---|---|
+| `clang++: not found`, or cmake picks gcc | Install clang; pass `-DCMAKE_CXX_COMPILER=clang++` on a **fresh** build dir. |
+| Segfault in JIT tests | Must not happen: JIT is called through `ms_abi` (`jit_abi.hpp`). Report with the failing test name; do not change the ABI. |
+| `model not found` (rc 2) | Model path wrong: set `MODEL=/path/file.gguf` or put it in `models/qwen4-ternary/`. |
+| Very slow first tokens | Model on HDD or cold page cache. Move to SSD; wait for warm-up. |
+| `IOMMU inactive` | VT-d off in BIOS or kernel lacks `intel_iommu=on`; needs a reboot (human). |
+| `no 1172:E003 device found` | Bitstream not loaded / no warm reboot after loading / board not seated. |
+| `image cache ... not usable` | Images packed with different flags / model / hotness. Re-pack with the exact run flags, or run with live packing. |
+| `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
+| `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
+
+## 10. What to report back to the human
+
+1. Which sections you completed and the output of every check.
+2. What was NOT verified (anything FPGA / GPU / tok/s unless you ran it on real hardware).
+3. Exact versions: `clang++ --version`, `cmake --version`, kernel (`uname -r`), `git rev-parse HEAD`.
+4. Any deviation from this guide and why.

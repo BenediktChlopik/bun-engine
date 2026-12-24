@@ -48,12 +48,11 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 - `test_gguf_and_pool` and `test_vision` still use Win32 calls and are not ported.
 - `test_ptq1_xbyak` stops at the first GGUF open (model missing), earlier blocks pass.
 
-## Multi-card (plan phases 6 to 11): not started, on purpose
+## Multi-card and GPU pool
 
-Phase 6 is a measurement gate on one real card (is the card really only half busy, and does moving rows to it help?).
-Phases 7 to 11 change `RowSplit`, the packer, the DDR4 images and MoE residency, and their value depends on that
-measurement. Doing them without a card would be refactoring blind. `LinuxVfioOptions::index` and
-`find_fpga_bdfs()` already exist so that N transports can be opened once the abstraction is added.
+Implemented since the first port, still without a real board: `--fpga-cards N` (docs/multicard.md) and the optional
+GPU shard `--gpu` (docs/gpu-pool.md). Phase 6 (the measurement gate on one real card) is still open, so the default
+split for N cards and the GPU weight are model estimates. Step-by-step install for agents: `INSTALLATION.md`.
 
 ## HDL simulation
 
