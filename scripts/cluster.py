@@ -260,6 +260,8 @@ def main():
     ram = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 1024
     pinned = need + 6 * 1024 <= ram  # Bantam's margin: 2.5 GiB for host buffers, 3.5 GiB for the system
     spare = None
+    if a.rpc and a.experts == "auto":
+        a.experts = "place"  # cache and misses would upload experts over the network token by token
     if a.experts == "misses" and not a.cards:
         raise SystemExit("--experts misses needs a board")
     if a.cards and (a.experts == "misses" or (a.experts == "auto" and pinned)):

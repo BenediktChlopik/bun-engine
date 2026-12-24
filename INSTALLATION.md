@@ -195,6 +195,23 @@ CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0
 # check in the log: "[tritfabric] experts: N MoE layer calls on the FPGAs" with N > 0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine (run build-fast first)
 ```
+#### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
+Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
+same engine. The laptop does not need the model file.
+```bash
+# laptop (no board in use):
+scripts/bantam.sh build-fast
+ENGINE=fast scripts/bantam.sh worker <laptop LAN address>
+# main PC (two GPUs):
+scripts/bantam.sh build-fast
+CARDS=0 scripts/bantam.sh cluster --rpc <laptop LAN address>:50052 --mtp --dry-run   # check: an "RPC0" line with the laptop's GPU
+CARDS=0 scripts/bantam.sh cluster --rpc <laptop LAN address>:50052 --mtp
+scripts/bantam.sh bench                                                             # compare with the run without --rpc
+```
+With an FPGA use `scripts/bantam.sh build --rpc` and `worker` without `ENGINE=fast` instead. With `--rpc` the planner gives every GPU fixed
+layers with their experts (no shared cache, no cache misses on the boards). Keep the faster variant: a third GPU is not automatically a gain.
+A report of crashes with MoE offload on this laptop type is open in llama.cpp (issue #33480): run a long test before relying on it.
+
 GPU in a second machine: run `scripts/bantam.sh build --rpc` on both (same commit), then there `scripts/bantam.sh worker <its LAN address>`
 and here `cluster --rpc <that address>:50052`. The link has no login and no encryption: ask the human before opening the port, trusted LAN
 only. Details: `docs/bantam.md`, "Cluster".
