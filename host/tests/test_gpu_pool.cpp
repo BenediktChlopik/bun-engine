@@ -203,6 +203,19 @@ int main() {
             }
             CHECK(ok && (pos < 0 || pos == 4096 + 12), "shard splits of the pool are consecutive and end at M");
         }
+    {   // GPU alone: one shard that is the GPU; it takes `share` of the rows of the big classes, none of the tiny ones
+        fpga::PlanOptions o;
+        o.split = fpga::default_split_for_gpu_only(0.8);
+        o.shard_count = 1;
+        o.gpu_shard = 0;
+        const fpga::ShardSplit big = fpga::shard_row_split("blk.3.attn_q.weight", GgmlType::Q4_K, 8192, false, o);
+        CHECK(big.host_end + (big.dev_end - big.dev_begin) == 8192 && big.dev_begin == big.host_end && std::fabs((8192.0 - big.host_end) / 8192.0 - 0.8) < 0.01,
+              "GPU-only: the GPU takes ~80 % of a big matrix");
+        const fpga::ShardSplit tiny = fpga::shard_row_split("blk.3.ffn_gate_inp.weight", GgmlType::F32, 256, false, o);
+        CHECK(tiny.dev_end == tiny.dev_begin, "GPU-only: tiny F32 matrices stay on the host");
+        const fpga::ShardSplit iq = fpga::shard_row_split("blk.3.x.weight", GgmlType::IQ3_XXS, 1000, false, o);
+        CHECK(iq.host_end == 0 && iq.dev_end == 1000, "GPU-only: IQ3_XXS rows are all on the GPU");
+    }
     {
         const fpga::SplitConfig sp = fpga::default_split_for_gpu_pool(3, 5.0);
         CHECK(sp[fpga::SplitClass::Q4K] > 0.96 && sp[fpga::SplitClass::LmHead] > 0.96 && sp[fpga::SplitClass::F32] == 0.5,

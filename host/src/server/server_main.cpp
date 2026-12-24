@@ -317,7 +317,7 @@ bool parse_args(int argc, char** argv, Options& o) {
         std::fprintf(stderr, "invalid numeric option (n-ctx: multiple of 4, >= 256; spec-ngram K in 0..15; port 1..65535; loop-guard >= 0)\n");
         return false;
     }
-    if (o.fpga.any_given && !o.fpga.active()) {
+    if (o.fpga.any_given && !o.fpga.active() && !o.fpga.gpu_only()) {
         std::fprintf(stderr, "--fpga-* options need --fpga (live board) or --fpga-mock\n");
         return false;
     }
@@ -404,6 +404,7 @@ public:
     const SamplerParams& default_sampling(Effort e) const { return sampling_.of(e); }
     std::timed_mutex& mutex() { return mu_; }
     bool fpga() const { return fsess_ != nullptr; }
+    bool gpu_only() const { return gpu_only_ != nullptr; }
     VisionService* vision() { return vision_.get(); }  // nullptr: a text-only server
     std::string describe() const;
 
@@ -451,6 +452,7 @@ private:
     std::unique_ptr<Qwen4Model> model_;
     std::unique_ptr<Tokenizer> tok_;
     std::unique_ptr<fpga::FpgaSession> fsess_;  // must outlive the engine
+    std::unique_ptr<accel::AcceleratorBackend> gpu_only_;  // --gpu without --fpga (host + GPU); must outlive the engine
     std::unique_ptr<Qwen4Engine> eng_;
     std::unique_ptr<PrefixCache> cache_;
     std::unique_ptr<VisionService> vision_;  // --mmproj
@@ -496,6 +498,8 @@ Session::Session(const Options& o) : o_(o) {
         logf("FPGA ready in %.0f ms: %s", now_ms() - tf, fsess_->describe().c_str());
     }
 
+    if (o.fpga.gpu_only()) gpu_only_ = fpga::make_gpu_only_backend(o.fpga);
+
     EngineOptions eo;
     eo.max_ctx = o.n_ctx;
     eo.max_chunk = o.chunk;
@@ -503,7 +507,7 @@ Session::Session(const Options& o) : o_(o) {
     eo.max_verify = o.spec_k > 0 ? o.spec_k + 1 : 0;
     eo.n_threads = std::max(o.threads, o.threads_prefill);
     eo.fast_math = o.fast_math;
-    eo.accel = fsess_ ? fsess_->accel() : nullptr;
+    eo.accel = fsess_ ? fsess_->accel() : gpu_only_.get();
     t0 = now_ms();
     eng_ = std::make_unique<Qwen4Engine>(*model_, eo);
     if (fsess_) fsess_->backend().set_pool(&eng_->pool());
@@ -673,7 +677,7 @@ std::string Session::describe() const {
     std::snprintf(buf, sizeof(buf),
                   "%s, n_ctx %d, threads %d decode / %d prefill, %s priority, spec K=%d, sampling temp %.2f top-p %.2f top-k %d (effort off: temp %.2f "
                   "top-p %.2f top-k %d), effort %s",
-                  fsess_ ? "Host + FPGA 1768" : "host-only", o_.n_ctx, o_.threads, o_.threads_prefill, o_.high_priority ? "high" : "normal", o_.spec_k,
+                  fsess_ ? "Host + FPGA 1768" : gpu_only_ ? "Host + GPU" : "host-only", o_.n_ctx, o_.threads, o_.threads_prefill, o_.high_priority ? "high" : "normal", o_.spec_k,
                   sampling_.thinking.temp, sampling_.thinking.top_p, sampling_.thinking.top_k, sampling_.off.temp, sampling_.off.top_p, sampling_.off.top_k,
                   effort_name(o_.effort));
     std::string d = buf;
@@ -1197,7 +1201,7 @@ void Api::stats_json(HttpResponse& res) {
     js::Value o = js::Value::object();
     std::lock_guard<std::mutex> lk(stats_.mu);
     o.set("model", js::Value::string(s_.opt().alias));
-    o.set("backend", js::Value::string(s_.fpga() ? "host+fpga1768" : "host"));
+    o.set("backend", js::Value::string(s_.fpga() ? "host+fpga1768" : s_.gpu_only() ? "host+gpu" : "host"));
     o.set("n_ctx", js::Value::number(s_.opt().n_ctx));
     o.set("uptime_s", js::Value::number(std::floor((now_ms() - stats_.started_ms) / 1000.0)));
     o.set("busy", js::Value::boolean(stats_.busy.load()));

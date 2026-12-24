@@ -17,6 +17,28 @@
 
 namespace tritfabric::fpga {
 
+std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o) {
+#ifdef TRITFABRIC_HAVE_CUDA
+    if (!(o.gpu_share > 0.0 && o.gpu_share <= 1.0)) throw std::invalid_argument("--gpu-share must be in (0, 1]");
+    accel::CudaOptions co;
+    co.device = o.gpu_device;
+    co.vram_budget_mb = o.gpu_vram_mb;
+    co.plan.split = o.split_given ? o.split : default_split_for_gpu_only(o.gpu_share);
+    co.plan.bf16_fmt = o.bf16_fmt;
+    co.plan.shard_index = 0;
+    co.plan.shard_count = 1;
+    co.plan.gpu_shard = 0;
+    auto g = std::make_unique<accel::CudaBackend>(co);
+    std::printf("[gpu] GPU-only mode on %s: share %.2f of the big classes, VRAM budget %.0f MiB; slices upload lazily on first use\n",
+                g->device_name().c_str(), o.split_given ? -1.0 : o.gpu_share, static_cast<double>(g->budget_bytes()) / 1048576.0);
+    return g;
+#else
+    (void)o;
+    throw std::runtime_error("--gpu needs a build with -DTRITFABRIC_CUDA=ON");
+#endif
+}
+
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -68,6 +90,7 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o) {
     else if (a == "--fpga-bf16-raw") o.bf16_fmt = PackFmt::BF16_RAW;
     else if (a == "--fpga-moe-host-share") o.moe_host_share = static_cast<int>(parse_long(a, val(), 0, cfg::N_EXPERTS_USED));
     else if (a == "--gpu") o.gpu = true;
+    else if (a == "--gpu-share") o.gpu_share = std::atof(val().c_str());
     else if (a == "--gpu-device") o.gpu_device = static_cast<int>(parse_long(a, val(), 0, 15));
     else if (a == "--gpu-weight") o.gpu_weight = std::atof(val().c_str());
     else if (a == "--gpu-vram-mb") o.gpu_vram_mb = parse_long(a, val(), 64, 1 << 20);
@@ -119,6 +142,7 @@ const char* fpga_options_usage() {
            "    --fpga-no-tp --fpga-no-moe (diagnostics)\n"
            "    --gpu [--gpu-device N] [--gpu-weight W] [--gpu-vram-mb N]\n"
            "                               add the NVIDIA GPU to the pool (W = speed vs one board, default 5; not bit-identical, docs/gpu-pool.md)\n"
+           "    --gpu-share F              GPU alone (no --fpga): GPU row share of the big classes (default 0.8 = equal finish with the host)\n"
            "    --fpga-cards N             use N boards (1..8): each holds 1/N of the device rows and every N-th hot expert; images live in\n"
            "                               --fpga-images DIR/card0 .. cardN-1; no prefill phase map (decode map for prefill too)\n"
            "  WP-3.2 (ADR 0007) phase-level DDR4 residency for long prefills:\n"

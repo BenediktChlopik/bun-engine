@@ -247,7 +247,7 @@ bool parse_args(int argc, char** argv, Options& o) {
         std::fprintf(stderr, "invalid numeric option (n-ctx must be a multiple of 4, spec-ngram K in 1..15)\n");
         return false;
     }
-    if (o.fpga.any_given && !o.fpga.active()) {
+    if (o.fpga.any_given && !o.fpga.active() && !o.fpga.gpu_only()) {
         std::fprintf(stderr, "--fpga-* options need --fpga (live board) or --fpga-mock\n");
         return false;
     }
@@ -506,6 +506,8 @@ int run(const Options& o) {
         std::printf("[tritfabric] FPGA ready in %.0f ms: %s\n", now_ms() - tf, fsess->describe().c_str());
         std::fflush(stdout);
     }
+    std::unique_ptr<accel::AcceleratorBackend> gpu_only;  // --gpu without --fpga: host + GPU (declared before the engine: it must outlive it)
+    if (o.fpga.gpu_only()) gpu_only = fpga::make_gpu_only_backend(o.fpga);
     const double clk = fsess ? fsess->clk_hz() : 0.0;
 
     if (o.prefill_gemm >= 0 || o.tb_group > 0 || o.tb_kc > 0) {  // WP-3.3 kernel options (before any kernel runs)
@@ -525,7 +527,7 @@ int run(const Options& o) {
     eo.n_threads = std::max(o.threads, o.threads_prefill);
     eo.host_for32 = o.host_for32;
     eo.fast_math = o.fast_math;
-    eo.accel = fsess ? fsess->accel() : nullptr;
+    eo.accel = fsess ? fsess->accel() : gpu_only.get();
     t0 = now_ms();
     Qwen4Engine eng(model, eo);
     const double engine_ms = now_ms() - t0;

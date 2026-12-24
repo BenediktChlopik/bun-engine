@@ -68,6 +68,7 @@ struct FpgaCliOptions {
     int gpu_device = 0;                        // --gpu-device N
     double gpu_weight = 5.0;                   // --gpu-weight W: GPU speed relative to ONE board (rows are cut in this ratio)
     int64_t gpu_vram_mb = 0;                   // --gpu-vram-mb N (0 = 85 % of free VRAM)
+    double gpu_share = 0.8;                    // --gpu-share F: GPU-only mode, GPU row share of the big classes
     int cards = 1;                             // --fpga-cards N (1..8): N boards, rows / experts sharded over them (docs/multicard.md)
     bool any_given = false;                    // some --fpga* option was parsed
     double hc_all = -1, hc_down = -1, hc_up = -1;  // --fpga-hc-frac sets both HC classes; the specific ones win
@@ -84,6 +85,7 @@ struct FpgaCliOptions {
                                                // shares; default: the image's prefill split, else kPrefillOutShare)
     bool fast_math = false;  // WP-3.3: the engine's numerics (set by the caller): selects the measured prefill defaults
     bool active() const { return mode != Mode::Off; }
+    bool gpu_only() const { return mode == Mode::Off && gpu; }  // --gpu without --fpga / --fpga-mock
     void resolve();  // folds hc_all / hc_down / hc_up into split (call after parsing)
 };
 
@@ -93,6 +95,10 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o);
 const char* fpga_options_usage();
 // runs/oracle/hotness_3domain.json relative to the working directory if present, else under build_root.
 std::filesystem::path default_hotness_path(const std::filesystem::path& build_oracle_root);
+
+// GPU alone, no board (--gpu without --fpga): the CudaBackend plans its slice of every trunk / lm_head matrix against the
+// host (host + GPU only, all experts on the host). `--gpu-share F` = GPU row share of the big classes (default 0.8).
+std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o);
 
 struct FpgaWindow {
     FpgaTelemetry tel;

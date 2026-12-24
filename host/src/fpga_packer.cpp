@@ -483,6 +483,15 @@ SplitConfig default_split_for_gpu_pool(int n_cards, double gpu_weight) {
     return s;
 }
 
+SplitConfig default_split_for_gpu_only(double gpu_share) {
+    if (!(gpu_share > 0.0 && gpu_share <= 1.0)) throw std::invalid_argument("fpga_packer: default_split_for_gpu_only: share outside (0, 1]");
+    SplitConfig s;
+    for (SplitClass c : {SplitClass::Hc, SplitClass::Q4K, SplitClass::Q6K, SplitClass::LmHead, SplitClass::Bf16}) s[c] = gpu_share;
+    s[SplitClass::F32] = 0.0;
+    s[SplitClass::HcUp] = 0.0;
+    return s;
+}
+
 SplitConfig default_split_for_cards(int n_cards) {
     if (n_cards < 1) throw std::invalid_argument("fpga_packer: default_split_for_cards: n_cards < 1");
     SplitConfig s;  // 0.5 everywhere = frozen map
@@ -747,8 +756,9 @@ ShardSplit shard_row_split(const std::string& nm, GgmlType type, int64_t M, bool
     if (opt.shard_count < 1 || opt.shard_index < 0 || opt.shard_index >= opt.shard_count)
         throw std::invalid_argument("fpga_packer: shard_row_split: bad shard");
     if (gpu_only_type(type)) {
-        const bool is_gpu = opt.expert_shards > 0 && opt.shard_index >= opt.expert_shards;
-        if (opt.expert_shards <= 0) fail("no GPU in the pool, but " + nm + " is " + ggml_type_name(type) + " (GPU-only)");
+        const bool have_gpu = opt.gpu_shard >= 0 || opt.expert_shards > 0;
+        const bool is_gpu = opt.gpu_shard >= 0 ? opt.shard_index == opt.gpu_shard : opt.shard_index >= opt.expert_shards;
+        if (!have_gpu) fail("no GPU in the pool, but " + nm + " is " + ggml_type_name(type) + " (GPU-only)");
         return is_gpu ? ShardSplit{0, 0, M} : ShardSplit{M, M, M};  // the GPU computes every row, the host and the boards none
     }
     const PackFmt f = fmt_of(type, opt.bf16_fmt, nm);

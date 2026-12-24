@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <chrono>
+#include <cstdio>
 #include <deque>
 #include <stdexcept>
 #include <string>
@@ -80,6 +82,9 @@ struct CudaBackend::Impl {
     std::vector<Job> pending;
     std::deque<Batch> inflight;
     uint64_t next_ticket = 1;
+    double wait_ms = 0;  // host time blocked on the GPU (the balance indicator: large = the GPU side is the slower one)
+    uint64_t waits = 0, submits = 0;
+    static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
     void grow_arena(size_t need_act, size_t need_out) {
         if (need_act <= cap && need_out <= cap) return;
@@ -135,6 +140,8 @@ CudaBackend::CudaBackend(const CudaOptions& o) : p_(new Impl) {
 
 CudaBackend::~CudaBackend() {
     if (!p_) return;
+    std::printf("[gpu] %s: %llu submits, host blocked %.1f ms over %llu waits, %.0f MiB of weights uploaded\n", p_->dev_name.c_str(),
+                static_cast<unsigned long long>(p_->submits), p_->wait_ms, static_cast<unsigned long long>(p_->waits), static_cast<double>(p_->uploaded) / 1048576.0);
     try {
         p_->drain_all();
     } catch (...) {
@@ -172,6 +179,7 @@ RowSplit CudaBackend::plan_rows(const char* nm, int32_t id, GgmlType type, int64
 void CudaBackend::submit(const MatmulDescriptor* d, int n) {
     Impl& P = *p_;
     TF_CUDA(cudaSetDevice(P.o.device));
+    P.submits += static_cast<uint64_t>(n);
     for (int i = 0; i < n; ++i) {
         const MatmulDescriptor& x = d[i];
         if (x.matrix_id < 0 || static_cast<size_t>(x.matrix_id) >= P.mats.size()) throw std::logic_error("CudaBackend::submit: unknown matrix");
@@ -208,7 +216,12 @@ void CudaBackend::submit(const MatmulDescriptor* d, int n) {
     }
 }
 
-void CudaBackend::wait() { p_->drain_all(); }
+void CudaBackend::wait() {
+    const double t = Impl::now_ms();
+    p_->drain_all();
+    p_->wait_ms += Impl::now_ms() - t;
+    ++p_->waits;
+}
 
 uint64_t CudaBackend::take_ticket() {
     Impl& P = *p_;
@@ -226,10 +239,13 @@ uint64_t CudaBackend::take_ticket() {
 void CudaBackend::wait_ticket(uint64_t t) {
     Impl& P = *p_;
     if (t == 0) return;
+    const double t0 = Impl::now_ms();
     while (!P.inflight.empty() && P.inflight.front().ticket <= t) {
         P.finish_batch(P.inflight.front());
         P.inflight.pop_front();
     }
+    P.wait_ms += Impl::now_ms() - t0;
+    ++P.waits;
     if (P.inflight.empty() && P.pending.empty()) P.used_act = P.used_out = 0;
 }
 

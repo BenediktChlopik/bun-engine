@@ -143,6 +143,10 @@ SplitConfig default_split_for_cards(int n_cards);
 // devices - the host keeps only a sliver (3 % of the big streaming classes, 5 % when the GPU is slow), the GPU's row
 // share inside the devices follows --gpu-weight. Small latency-bound classes (router, hc_up) keep the frozen 0.5.
 SplitConfig default_split_for_gpu_pool(int n_cards, double gpu_weight);
+// GPU alone (no board): the host and the GPU should finish together, so the GPU takes `gpu_share` of the rows of the big
+// classes (default 0.8 ~ 192 GB/s GPU vs ~50 GB/s host DDR4). The tiny latency-bound classes (router, hc_up, F32) stay on
+// the host. Calibrate with the "[gpu] ... blocked" line: large = the GPU side is the slower one, lower the share.
+SplitConfig default_split_for_gpu_only(double gpu_share = 0.8);
 // Device rows of an M-row matrix at FPGA fraction f in [0, 1]: exactly M / 2 at f = 0.5 (frozen map),
 // otherwise round(M * f) to a multiple of 2 (Q6_K: 6, i.e. whole 3-row bundles on both channels),
 // clamped to [0, M - M % g].
@@ -216,6 +220,7 @@ struct PlanOptions {
     // routed experts (0 = all); the others (the GPU) get none, the experts are dealt round-robin over the first ones.
     std::vector<double> shard_weights;
     int expert_shards = 0;
+    int gpu_shard = -1;  // index of the GPU shard (-1 = derive: shards >= expert_shards); GPU-only mode: shard_count 1, gpu_shard 0
 };
 ShardSplit shard_row_split(const std::string& tensor_name, GgmlType type, int64_t M, bool lm_head, const PlanOptions& opt);
 

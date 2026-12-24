@@ -41,3 +41,18 @@ Gain shrinks with more boards (trunk already well served) and with PCIe latency.
 - **QSA gather attention (patch 04):** already how TritFabric works (`qsa_sparse_fa.cpp` reads only the Top-K selected rows) - nothing to port.
 - **VRAM expert cache + prefetch (patches 01/03):** not applicable with experts on the boards only; would need a CUDA PTQ1_0 expert kernel (+ FWHT-512, Q8_0) - possible later if you want hot experts on the GPU too.
 - **Pinned host memory:** the GPU backend already stages activations/outputs in pinned memory.
+
+## GPU first, boards later (GPU-only mode)
+`--gpu` without `--fpga` runs host + GPU only (all experts on the host):
+
+```
+cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON && ninja -C build-linux
+BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/tritfabric --gpu --gpu-share 0.8 ...
+```
+No FPGA image, hotness file or vfio setup is needed. Later add the boards: pack images with `--cards N --gpu-weight W`, then `GPU=1 CARDS=N scripts/start_server.sh` (`BACKEND=auto`).
+
+**Making the engines about equally fast** (nobody should wait for the other):
+- GPU-only: the GPU takes `--gpu-share` (default 0.8, from ~192 GB/s GPU vs ~50 GB/s host DDR4) of the rows of the big classes.
+- With boards: `--gpu-weight` (default 5 = GPU bandwidth / one board's 36.4 GB/s; a 1660 Super is nearer 9).
+- Calibrate with the line the GPU prints at shutdown: `[gpu] ...: N submits, host blocked X ms over M waits`. Blocked time that is a large part of the run = the GPU side is the slow one: lower `--gpu-share` / `--gpu-weight`. Near zero = the GPU finishes first: raise it. These are starting values from a bandwidth model, not measurements.
+- 6 GB VRAM caps the GPU's share (the planner aborts when the slices do not fit, `--gpu-vram-mb`).
