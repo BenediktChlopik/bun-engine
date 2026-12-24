@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,6 +78,48 @@ def server(draft, props=True):
     return "http://127.0.0.1:%d" % s.server_port, asked, truth
 
 
+def other_server(rate, need_model):
+    """an OpenAI-compatible server that is not llama.cpp: no "timings"; two tokens per piece, `rate` tok/s; may insist on the right model name"""
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, body, code=200):
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+        def do_GET(self):
+            self.reply({"data": [{"id": "their-model"}]}) if self.path == "/v1/models" else self.reply({}, 404)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            if need_model and body.get("model") != "their-model":
+                return self.reply({"error": "model"}, 400)
+            if not body.get("stream"):
+                return self.reply({"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}]})
+            n = min(body["max_tokens"], 101)
+            self.send_response(200)
+            self.end_headers()
+            out = lambda x: (self.wfile.write(b"data: " + json.dumps(x).encode() + b"\n\n"), self.wfile.flush())
+            out({"choices": [{"delta": {"role": "assistant"}}]})
+            time.sleep(0.2)                                    # reads the prompt
+            out({"choices": [{"delta": {"reasoning_content": "a"}}]})
+            t0 = time.time()
+            for i in range(2, n + 1, 2):
+                time.sleep(max(0, t0 + i / rate - time.time()))
+                out({"choices": [{"delta": {"content": "b c"}, "finish_reason": "stop" if i + 2 > n else None}]})
+            out({"choices": [], "usage": {"completion_tokens": n, "prompt_tokens": 50}})
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d" % s.server_port, seen
+
+
 def main():
     results = []
 
@@ -143,6 +186,14 @@ def main():
               and [x["text"] for x in j["runs"]] == ["log", "prose", "code", "edit"])
         url, asked, _ = server(False)
         check("a file that cannot be written is refused before the measurement", bench(url, "--json", d + "/none/x.json").returncode != 0 and not asked)
+        for need_model in (False, True):
+            url, seen = other_server(200, need_model)
+            r = bench(url, "--json", d + "/other.json")
+            j = result("other.json") if r.returncode == 0 else {"texts": []}
+            v = [x["median"] for x in j["texts"]]
+            print(r.stderr[-300:], v)
+            check("another engine without timings%s: measured from the stream, tokens and not pieces" % (", model name required" if need_model else ""),
+                  len(v) == 3 and all(180 < x < 210 for x in v) and sum(not b.get("stream") for b in seen) == 1)
     sys.exit(not all(results))
 
 

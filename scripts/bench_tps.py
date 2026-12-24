@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Measure tok/s of a running llama-server: scripts/bantam.sh bench [URL] [--fill N]   (default http://127.0.0.1:8080)
+Other OpenAI-compatible servers (Strata, vLLM) work too: without llama.cpp's own timings the stream is measured from outside.
 Three kinds of text, 512 tokens each, twice; the first round also fills the expert cache and is not counted. Then one long prompt.
 --with URL2: measure both servers alone and then at the same time (scripts/bantam.sh dual).
 --users N: N requests at the same time, speed of each and in total; the key comes from BENCH_KEYS (comma-separated, one per user).
@@ -14,6 +15,7 @@ import statistics
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 
 TASKS = {"prose": "Write a long short story about a lighthouse keeper in winter.",
@@ -25,8 +27,51 @@ GERMAN = {"german": "Schreibe eine lange Kurzgeschichte Ã¼ber einen LeuchtturmwÃ
 def ask(url, text, n, cache=False, key=None):
     body = {"messages": [{"role": "user", "content": text}], "max_tokens": n, "temperature": 0, "cache_prompt": cache}
     req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), dict({"Content-Type": "application/json"}, **({"Authorization": "Bearer " + key} if key else {})))
-    r = json.load(urllib.request.urlopen(req, timeout=7200))
-    return dict(r["timings"], finish_reason=(r.get("choices") or [{}])[0].get("finish_reason"))
+    if url not in OTHER:
+        try:
+            r = json.load(urllib.request.urlopen(req, timeout=7200))
+            if "timings" in r:
+                return dict(r["timings"], finish_reason=(r.get("choices") or [{}])[0].get("finish_reason"))
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404, 422):              # e.g. "model is missing"
+                raise
+        OTHER[url] = first_model(url, key)
+        print("not a llama-server: tok/s measured here, from the first to the last piece of the stream", flush=True)
+    return ask_stream(url, body, key)
+
+
+OTHER = {}  # servers without llama.cpp's "timings": url -> name of their model
+
+
+def first_model(url, key):
+    try:
+        req = urllib.request.Request(url + "/v1/models", headers={"Authorization": "Bearer " + key} if key else {})
+        return json.load(urllib.request.urlopen(req, timeout=30))["data"][0]["id"]
+    except (OSError, ValueError, LookupError):
+        return "default"
+
+
+def ask_stream(url, body, key):
+    """the same numbers for any OpenAI-compatible server (Strata, vLLM, ...), by the clock of this program"""
+    body = {k: v for k, v in body.items() if k != "cache_prompt"} | {"model": OTHER[url], "stream": True, "stream_options": {"include_usage": True}}
+    req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), dict({"Content-Type": "application/json"}, **({"Authorization": "Bearer " + key} if key else {})))
+    t0, first, last, pieces, usage, reason = time.time(), None, None, 0, {}, None
+    with urllib.request.urlopen(req, timeout=7200) as f:
+        for line in f:
+            if not line.startswith(b"data:") or line[5:].strip() == b"[DONE]":
+                continue
+            r = json.loads(line[5:])
+            usage = r.get("usage") or usage
+            for c in r.get("choices") or []:
+                reason = c.get("finish_reason") or reason
+                if any(v for k, v in (c.get("delta") or {}).items() if k != "role"):
+                    last = time.time()
+                    first, pieces = first or last, pieces + 1
+    if first is None:
+        raise SystemExit("%s sent no text" % url)
+    n, n_prompt = usage.get("completion_tokens") or pieces, usage.get("prompt_tokens") or 0
+    return {"prompt_n": n_prompt, "prompt_ms": 1000 * (first - t0), "prompt_per_second": n_prompt / max(first - t0, 1e-6), "predicted_n": n,
+            "predicted_ms": 1000 * (last - first), "predicted_per_second": (n - 1) / max(last - first, 1e-6), "finish_reason": reason}
 
 
 def record(runs, url, phase, text, t, counted=True):
