@@ -9,10 +9,11 @@ build() {  # TOP TB
     || { grep -E "%Error|error:" "$OUT/$1.log" | head -20; exit 1; }
 }
 mkdir -p "$OUT"
-[[ $# -gt 0 ]] || set -- probe mvu gdn func xchg hc quant
+[[ $# -gt 0 ]] || set -- probe mvu moe gdn func xchg hc quant
 for t in "$@"; do
   case $t in
     probe) build nc_probe_core tb_probe.cpp; "$OUT/nc_probe_core/sim" 175; "$OUT/nc_probe_core/sim" 200 ;;
+    moe) build nc_moe tb_moe.cpp; "$OUT/nc_moe/sim" full; "$OUT/nc_moe/sim" share 4 ;;
     mvu) build nc_mvu tb_mvu.cpp; "$OUT/nc_mvu/sim" ;;
     gdn) build nc_gdn tb_gdn.cpp; "$OUT/nc_gdn/sim" 400 ;;
     func) build nc_func tb_func.cpp; "$OUT/nc_func/sim" ;;

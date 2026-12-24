@@ -10,9 +10,11 @@ rtl/nc/nc_grid_rom.sv
 rtl/nc/nc_dec.sv
 rtl/nc/nc_mvu_ch.sv
 rtl/nc/nc_mvu.sv
+rtl/nc/nc_stream.sv
 rtl/nc/nc_gdn.sv
 rtl/nc/nc_func_rom.sv
 rtl/nc/nc_func.sv
+rtl/nc/nc_moe.sv
 rtl/nc/nc_xchg.sv
 rtl/nc/nc_hc.sv
 rtl/nc/nc_quant.sv

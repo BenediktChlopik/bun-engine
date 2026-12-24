@@ -134,16 +134,59 @@ package nc_pkg;
   endfunction
 
   // ---- weight formats of the matrix unit (nc_dec.sv) --------------------------------------------------------------------------------
-  typedef enum logic [2:0] {F_Q4K = 3'd0, F_NC8 = 3'd1, F_IQ3XXS = 3'd2, F_IQ3S = 3'd3, F_IQ4XS = 3'd4} fmt_e;
+  typedef enum logic [2:0] {F_Q4K = 3'd0, F_Q8 = 3'd1, F_IQ3XXS = 3'd2, F_IQ3S = 3'd3, F_IQ4XS = 3'd4, F_Q6K = 3'd5} fmt_e;
   localparam int DEC_LAT = 5;
-  // one row per cycle (8-bit products) instead of two
-  function automatic logic fmt_wide(input logic [2:0] f); return f == F_NC8 || f == F_IQ4XS; endfunction
-  // 3 bit: cycle p of a unit starts at bit p * 784 (880) of the unit's 11 (25) words
-  function automatic logic [4:0] fmt_word(input logic s, input logic [3:0] p);          // first word
-    return s ? 5'((14'(p) * 14'd55) / 14'd36) : 5'((14'(p[2:0]) * 14'd49) / 14'd36);
+  // one row per half block (8-bit products) instead of two
+  function automatic logic fmt_wide(input logic [2:0] f); return f == F_Q8 || f == F_IQ4XS || f == F_Q6K; endfunction
+  // A half block (128 columns of one or two rows) is one "phase". 8 phases are a unit (IQ3_S: 16) of fmt_unit() words.
+  function automatic logic [4:0] fmt_unit(input logic [2:0] f);
+    case (f)
+      F_IQ3XXS: return 5'd11;
+      F_IQ3S:   return 5'd25;
+      F_IQ4XS:  return 5'd8;
+      F_Q6K:    return 5'd12;
+      default:  return 5'd16;
+    endcase
   endfunction
-  function automatic logic [1:0] fmt_need(input logic s, input logic [3:0] p);          // words from there on
-    return s ? (p[0] ? 2'd3 : 2'd2) : ((p[2:0] == 3'd2 || p[2:0] == 3'd5) ? 2'd3 : 2'd2);
+  function automatic logic [4:0] fmt_word(input logic [2:0] f, input logic [3:0] p);    // first word of phase p in its unit
+    case (f)
+      F_IQ3XXS: return 5'((14'(p[2:0]) * 14'd49) / 14'd36);          // bit p * 784
+      F_IQ3S:   return 5'((14'(p) * 14'd55) / 14'd36);               // bit p * 880
+      F_IQ4XS:  return {2'b00, p[2:0]};
+      F_Q6K:    return 5'(p[2:1]) * 5'd3 + 5'(p[0]);
+      default:  return {1'b0, p[2:0], 1'b0};
+    endcase
   endfunction
+  function automatic logic [1:0] fmt_need(input logic [2:0] f, input logic [3:0] p);    // words from there on
+    case (f)
+      F_IQ3XXS: return (p[2:0] == 3'd2 || p[2:0] == 3'd5) ? 2'd3 : 2'd2;
+      F_IQ3S:   return p[0] ? 2'd3 : 2'd2;
+      F_IQ4XS:  return 2'd1;
+      default:  return 2'd2;
+    endcase
+  endfunction
+  // a decoded phase as the multipliers want it: two rows (wide: low and high nibbles of one row)
+  typedef struct packed {
+    logic [511:0]    n1, n0;                                          // 128 x signed 4 bit
+    logic [3:0][8:0] lsb, lsa;                                        // signed factors of the 32-column sub-blocks (Q6_K: of 16 columns)
+    logic [3:0][5:0] lmb, lma;
+    logic [15:0]     db, da;                                          // fp16
+  } half_t;
+
+  // ---- one matrix (nc_mvu.sv) -----------------------------------------------------------------------------------------------------------
+  typedef struct packed {
+    logic [2:0]      fmt;
+    logic            x2;                                              // two phases per cycle, for at most one token of every pair (p, p + 4)
+    logic [5:0]      n_blk;                                           // 256-column blocks per row (IQ3_S: even)
+    logic [12:0]     n_grp;                                           // groups of 8 rows (wide formats: 4) per channel
+    logic [3:0]      sel;                                             // x2: pair p computes token {sel[p], p}
+    logic [7:0]      en;                                              // tokens that want the result
+    logic [7:0]      old;                                             // tokens whose result is added to what the result memory holds
+    logic            mem, strm;                                       // where the results go: result memory, stream
+    logic            fence;                                           // wait for fence_ok before the first cycle
+    logic [7:0][7:0] line;                                            // first activation line of every token
+    logic [8:0]      obase;                                           // first row / 8 in the result memory
+    logic [9:0]      tag;
+  } job_t;
 endpackage
 `endif

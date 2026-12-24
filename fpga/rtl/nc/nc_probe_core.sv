@@ -4,8 +4,8 @@
 //   OP_NOP                                completion only
 //   OP_GEMM_Q4K, act Q8_K, B = 1 .. 8     Y = W X, output as from tf_matrix_core (token t: channel 0 rows, channel 1 rows; fp32)
 //       K = 2048, 4096, 6144 or 8192 (the old activation loader needs rows of whole 32-byte beats)
-//       aux16[4:2] = weight format (nc_pkg::fmt_e: 0 Q4_K, 1 8 bit, 2 IQ3_XXS, 3 IQ3_S, 4 IQ4_XS); aux16[0] = 1 also means 8 bit
-//       Rows per channel: a multiple of 8 (8 bit, IQ4_XS: of 4), at most 4,096. Weights in the NC order (nc_dec.sv, nc_mvu_ch.sv), NOT ggml's.
+//       aux16[4:2] = weight format (nc_pkg::fmt_e: 0 Q4_K, 1 Q8_0, 2 IQ3_XXS, 3 IQ3_S, 4 IQ4_XS, 5 Q6_K); aux16[5] = 1: x2 mode, B <= 4
+//       Rows per channel: a multiple of 8 (Q8_0, IQ4_XS, Q6_K: of 4), at most 4,096. Weights in the NC order (nc_dec.sv, nc_mvu_ch.sv), NOT ggml's.
 //       aux16[1] = 1: `cycles` counts only the matrix-vector unit (start to last result) instead of the whole descriptor
 //   anything else                         ERR_BAD_OP
 `default_nettype none
@@ -46,13 +46,15 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
   wire logic [3:0]  B    = d.batch_b[3:0];
   wire logic [15:0] K    = d.cols_k[15:0];
   wire logic [15:0] R    = d.rows_per_ch[15:0];
-  wire logic [2:0]  fmt  = d.aux16[0] ? 3'd1 : d.aux16[4:2];
+  wire logic [2:0]  fmt  = d.aux16[4:2];
+  wire logic        x2   = d.aux16[5];
   wire logic        m8   = fmt_wide(fmt);
   logic [31:0] rk, need;                                               // words per channel
   always_ff @(posedge clk) begin
     rk <= 32'(R) * 32'(K[15:8]);                                       // blocks of 256 weights
     case (fmt)
-      F_NC8:    need <= rk << 2;
+      F_Q8:     need <= rk << 2;
+      F_Q6K:    need <= rk * 32'd3;
       F_IQ3XXS: need <= (rk >> 3) * 32'd11;
       F_IQ3S:   need <= (rk >> 4) * 32'd25;
       default:  need <= rk << 1;                                       // Q4_K, IQ4_XS
@@ -62,8 +64,8 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
   always_comb begin
     err_c = '0;
     if (d.op != TF_OP_NOP) begin
-      if (d.op != TF_OP_GEMM_Q4K || d.act_fmt != TF_ACT_Q8_K || fmt > 3'd4) err_c[TF_ERR_BAD_OP] = 1'b1;
-      if (d.batch_b == 0 || d.batch_b > 16'd8 || d.cols_k == 0 || d.cols_k > 32'd8192 || d.cols_k[10:0] != 0) err_c[TF_ERR_BAD_SHAPE] = 1'b1;
+      if (d.op != TF_OP_GEMM_Q4K || d.act_fmt != TF_ACT_Q8_K || fmt > 3'd5) err_c[TF_ERR_BAD_OP] = 1'b1;
+      if (d.batch_b == 0 || d.batch_b > (x2 ? 16'd4 : 16'd8) || d.cols_k == 0 || d.cols_k > 32'd8192 || d.cols_k[10:0] != 0) err_c[TF_ERR_BAD_SHAPE] = 1'b1;
       if (d.rows_per_ch == 0 || d.rows_per_ch > 32'd4096 || (m8 ? |R[1:0] : |R[2:0])) err_c[TF_ERR_BAD_SHAPE] = 1'b1;
       if (d.ch0_word_count != need_q || d.ch1_word_count != need_q) err_c[TF_ERR_WORD_COUNT] = 1'b1;
       if (64'(d.ch0_word_addr) + 64'(d.ch0_word_count) > 64'(TF_DDR_WORDS_PER_CH) || 64'(d.ch1_word_addr) + 64'(d.ch1_word_count) > 64'(TF_DDR_WORDS_PER_CH))
@@ -85,16 +87,16 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
   tf_act_loader u_ld (.clk, .rst_n, .start(ld_start), .lmode(3'd1), .K, .n_tok({3'b0, B}), .act_base(9'd0), .lpt,
                       .act_valid(act_wr_valid), .act_data(act_wr_data), .act_ready(act_wr_ready), .lw_valid(lw_v), .lw_bank, .lw_addr, .lw_data,
                       .em_we(), .em_tok(), .em_val(), .fx_valid(), .fx_data(), .fx_tag(), .busy(ld_busy));
-  logic aw_v; logic [2:0] aw_tok; logic [5:0] aw_line; logic [1183:0] aw_data;
+  logic aw_v; logic [2:0] aw_tok; logic [7:0] aw_line; logic [1183:0] aw_data;
   always_ff @(posedge clk) begin
     aw_v <= lw_v & rst_n;
     aw_tok <= {lw_addr >= lpt, lw_bank};
-    aw_line <= 6'(lw_addr >= lpt ? lw_addr - lpt : lw_addr);
+    aw_line <= 8'(lw_addr >= lpt ? lw_addr - lpt : lw_addr);
     aw_data <= lw_data[1183:0];
   end
 
   // ---- DDR4 ---------------------------------------------------------------------------------------------------------------------------
-  logic [24:0] cfg_base [2]; logic [31:0] cfg_words [2]; logic [31:0] avail [2], rel [2], win_base [2], base [2];
+  logic [24:0] cfg_base [2]; logic [31:0] cfg_words [2]; logic [31:0] avail [2], rel [2], win_base [2];
   logic win_req [2], win_valid [2]; logic [2303:0] win_data [2];
   logic ch_clk [2], ch_rst_n [2], ch_read [2], ch_ready [2], ch_rvalid [2]; logic [24:0] ch_addr [2]; logic [575:0] ch_rdata [2]; logic [31:0] ch_w [2];
   assign ch_clk[0] = ch0_clk; assign ch_clk[1] = ch1_clk; assign ch_rst_n[0] = ch0_rst_n; assign ch_rst_n[1] = ch1_rst_n;
@@ -111,11 +113,18 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
 
   // ---- unit -----------------------------------------------------------------------------------------------------------------------------
   logic or_re, or_ch; logic [2:0] or_tok; logic [11:0] or_row8; logic [255:0] or_data; logic mv_busy;
-  nc_mvu u_mvu (.clk, .rst_n, .aw_v, .aw_tok, .aw_line, .aw_data, .start(mv_start), .fmt, .n_blk(K[13:8]), .n_grp(m8 ? R >> 2 : R >> 3), .ring_base(base),
-                .busy(mv_busy), .done(mv_done), .avail, .win_req, .win_base, .win_valid, .win_data, .rel, .or_re, .or_ch, .or_tok, .or_row8, .or_data);
+  job_t job;
+  always_comb begin
+    job = '0;
+    job.fmt = fmt; job.x2 = x2; job.n_blk = K[13:8]; job.n_grp = m8 ? 13'(R >> 2) : 13'(R >> 3); job.en = 8'((9'd1 << B) - 9'd1); job.mem = 1'b1;
+  end
+  logic mv_r;
+  nc_mvu u_mvu (.clk, .rst_n, .aw_v, .aw_tok, .aw_line, .aw_data, .job_v(mv_start), .job_r(mv_r), .job, .fence_ok(1'b1), .stall(1'b0), .idle(mv_busy),
+                .avail, .win_req, .win_base, .win_valid, .win_data, .rel, .st_v(), .st_two(), .st_end(), .st_row(), .st_en(), .st_tok(), .st_tag(), .st_y(),
+                .jd_v(mv_done), .jd_tag(), .or_re, .or_ch, .or_tok, .or_row8, .or_data);
 
-  // ---- results: 8 words per beat, through a small FIFO (read latency 3) --------------------------------------------------------------------
-  logic [15:0] orow; logic [3:0] on; logic oend; logic oissue; logic [3:0] infl; logic [2:0] ov; logic [4:0] otag [3];
+  // ---- results: 8 words per beat, through a small FIFO (read latency 4) --------------------------------------------------------------------
+  logic [15:0] orow; logic [3:0] on; logic oend; logic oissue; logic [3:0] infl; logic [3:0] ov; logic [4:0] otag [4];
   logic fe; logic [260:0] fq; logic [3:0] fcnt;
   assign on = (R - orow >= 16'd8) ? 4'd8 : 4'(R - orow);
   assign oend = (4'(or_tok) == B - 4'd1) && or_ch && (orow + 16'(on) == R);
@@ -123,13 +132,13 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
   logic ov_all;
   assign or_re = oissue;
   assign or_row8 = 12'(orow >> 3);
-  assign infl = 4'(ov[0]) + 4'(ov[1]) + 4'(ov[2]);
-  tf_fifo_reg #(.W(261), .D(8)) u_of (.clk, .rst_n, .push(ov[2]), .din({otag[2], or_data}), .pop(out_rd_valid & out_rd_ready), .dout(fq), .empty(fe), .full(), .count(fcnt));
+  assign infl = 4'(ov[0]) + 4'(ov[1]) + 4'(ov[2]) + 4'(ov[3]);
+  tf_fifo_reg #(.W(261), .D(8)) u_of (.clk, .rst_n, .push(ov[3]), .din({otag[3], or_data}), .pop(out_rd_valid & out_rd_ready), .dout(fq), .empty(fe), .full(), .count(fcnt));
   assign out_rd_valid = !fe;
   assign {out_rd_last, out_rd_nwords, out_rd_data} = fq;
   always_ff @(posedge clk) begin
-    ov <= {ov[1:0], oissue};
-    otag[0] <= {oend, on}; otag[1] <= otag[0]; otag[2] <= otag[1];
+    ov <= {ov[2:0], oissue};
+    otag[0] <= {oend, on}; otag[1] <= otag[0]; otag[2] <= otag[1]; otag[3] <= otag[2];
     if (st != OUT) begin
       or_tok <= '0; or_ch <= 1'b0; orow <= '0; ov_all <= 1'b0;
     end else if (oissue) begin
@@ -164,7 +173,6 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
       end
       RUN: if (mv_done) begin
         t_run <= cycle_counter - t_run;
-        for (int c = 0; c < 2; c++) base[c] <= base[c] + need_q;
         st <= OUT;
       end
       OUT: if (ov_all && ov == 0 && fe) st <= FIN;
@@ -172,7 +180,7 @@ module nc_probe_core import nc_pkg::*, tf_abi_pkg::*; #(parameter int RING_WORDS
       default: st <= IDLE;
     endcase
     if (!rst_n) begin
-      st <= IDLE; cycle_counter <= '0; base[0] <= '0; base[1] <= '0; err_flags <= '0; done_seq <= '0; cycles <= '0;
+      st <= IDLE; cycle_counter <= '0; err_flags <= '0; done_seq <= '0; cycles <= '0;
     end
   end
 endmodule
