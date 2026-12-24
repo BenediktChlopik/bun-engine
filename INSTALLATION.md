@@ -218,6 +218,30 @@ machines without a board).
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
 
+## 11. Docker (Linux host only)
+
+The image holds the binaries, not the model. Needs Docker on a Linux host (`docker build` compiles inside; the host CPU needs AVX2).
+
+```bash
+docker build -t tritfabric .                                   # host-only
+docker run --rm -p 8080:8080 -v /path/to/models:/models:ro tritfabric
+curl -s localhost:8080/v1/models                               # verify
+```
+GPU only (host + NVIDIA, needs nvidia-container-toolkit on the host):
+```bash
+docker build -t tritfabric-cuda --build-arg BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 --build-arg CUDA=1 .
+docker run --rm --gpus all -e BACKEND=gpu -p 8080:8080 -v /path/to/models:/models:ro tritfabric-cuda
+```
+FPGA boards (after section 6 on the host: boards bound to `vfio-pci`, images packed): pass the VFIO devices through.
+```bash
+docker run --rm -p 8080:8080 -v /path/to/models:/models:ro -v $PWD/runs/fpga-images-rebal:/fpga-images:ro \
+  --device /dev/vfio/vfio --device /dev/vfio/<group> --ulimit memlock=-1 --cap-add IPC_LOCK \
+  -v /sys/bus/pci:/sys/bus/pci:ro -e BACKEND=fpga tritfabric
+```
+Settings are the same env vars as `scripts/start_server.sh` (`-e CARDS=3 -e GPU=1 -e GPU_SHARE=auto -e API_KEY=...`).
+Notes: the server listens on 0.0.0.0 inside the container, so set `API_KEY` before publishing the port beyond localhost.
+Hugepages / the host's IOMMU setup stay on the host. **The image was written but not built or run in this session**; report the first build error verbatim.
+
 ## 10. What to report back to the human
 
 1. Which sections you completed and the output of every check.

@@ -1,0 +1,4 @@
+build*/
+runs/
+models/
+.git/
