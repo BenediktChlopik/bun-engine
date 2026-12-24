@@ -188,6 +188,7 @@ Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version
 
 ### Several GPUs and boards together (cluster)
 ```bash
+scripts/bantam.sh build-fast                  # two GPUs, no board: newer engine (check: both cards are listed at the end)
 CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM
 CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed, "CPU : experts of 0 layers" is best
 CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080

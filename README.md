@@ -99,7 +99,8 @@ ternary AitherZeal cannot use the second GPU, because its experts only run on th
 | RTX 2060 | ~27-30 | ~24-27 |
 | GTX 1660 | ~24-26 | ~22-24 |
 | RTX 2060 + GTX 1660, one PC | **~34-36** | ~30-32 |
-| RTX 2060 + GTX 1660, one PC, `--mtp` | **~37-46** | not estimated |
+| RTX 2060 + GTX 1660, one PC, `--mtp` | ~37-46 | not estimated |
+| The same with the newer engine (`build-fast`) | **~40-54** | not supported |
 
 In tok/s; everything but the measured value is an estimate. **With one 6 GB card, one FPGA is probably slower than none:** Bantam's
 expert cache is quicker than the trip to the board. With two cards the cache wins as well, if the PC has the RAM for all experts
@@ -109,8 +110,14 @@ expert cache is quicker than the trip to the board. With two cards the cache win
 have to be uploaded for each token. `--mtp` then drafts one token ahead, with the draft head on the RTX 2060 (cache: ~47 %).
 
 ```bash
-CARDS=0 scripts/bantam.sh cluster --mtp                        # fastest plan for RTX 2060 + GTX 1660
+scripts/bantam.sh build-fast                    # once: a newer llama.cpp, pinned, next to Bantam's
+CARDS=0 scripts/bantam.sh cluster --mtp         # fastest plan for RTX 2060 + GTX 1660
+scripts/bantam.sh bench                         # in a second terminal: measures the real tok/s
 ```
+
+**The newer engine** looks up its expert cache inside the GPU graph instead of stopping at the CPU in each of the 40 layers, and it runs
+several steps of this model as one GPU job. This needs all experts in pinned RAM (~18 GiB). How much time that saves on these cards is our
+assumption (2-4 ms per token). `--mtp` now also predicts repeated text, which is free and helps most when editing code.
 
 ### Drafting with the model's own head (`--mtp`, new)
 
@@ -193,7 +200,7 @@ Checked with random-weight models that have the real model's shapes, on a CPU bu
 | AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
 | UD-IQ3 imitation, simulated boards vs. plain Bantam | 9 to 11 of 12 identical, the rest near ties |
 | Cluster: two stand-in GPUs (CPU, over RPC) + one simulated board vs. plain Bantam | **16 of 16 tokens identical** |
-| Two stand-in GPUs with a shared expert cache, with and without `--mtp` | **16 of 16 tokens identical** |
+| Two stand-in GPUs with a shared expert cache, with and without `--mtp`, old and new engine | **16 of 16 tokens identical** |
 | The cluster with a board and `--mtp` | 8 tokens identical, then a near tie ended the comparison |
 | UD-IQ3 experts on 1, 2 or 3 simulated boards, with and without CPU rows | bit-identical to each other |
 

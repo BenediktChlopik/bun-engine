@@ -98,4 +98,9 @@ gpu = gpu_time(336e9) * 17 / 40 + gpu_time(192e9) * 23 / 40 + 2e-3 * (17 + 23 * 
 up = lambda miss: 320 * miss * 306 * 2**20 / 256 / 8.4e9
 print("  RTX 2060 + GTX 1660, shared expert cache                  = %2.0f - %2.0f tok/s" % (1 / (gpu + up(0.08)), 1 / (gpu + up(0.04))))
 print("  the same + draft head (--mtp)                             = %2.0f - %2.0f tok/s" % (1.74 / (1.45 * gpu + 2 * up(0.10)), 1.93 / (1.45 * gpu + 2 * up(0.05))))
+# bantam.sh build-fast: the lookup runs inside the GPU graph, no stop at the CPU per layer, plus fused kernels. Assumed: 0.05 .. 0.1 ms
+# saved per layer (nobody has published a number for this model on these cards).
+f = [gpu - 40 * x for x in (0.05e-3, 0.1e-3)]
+print("  newer engine, shared expert cache                         = %2.0f - %2.0f tok/s" % (1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04))))
+print("  newer engine + draft head                                 = %2.0f - %2.0f tok/s" % (1.74 / (1.45 * f[0] + 2 * up(0.10)), 1.93 / (1.45 * f[1] + 2 * up(0.05))))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
