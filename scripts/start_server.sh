@@ -8,7 +8,7 @@
 #   scripts/start_server.sh fg         run in this terminal (Ctrl+C stops it)
 #
 # CARDS=N uses N boards (images in $FPGA_IMAGES/card0..cardN-1, see docs/multicard.md)
-# BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=0.8 = GPU row share of the big classes); build with -DTRITFABRIC_CUDA=ON
+# BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=auto (default) measures host and GPU at start-up, or a fixed row share such as 0.8); build with -DTRITFABRIC_CUDA=ON
 # Environment: PORT HOST API_KEY ALIAS CTX THREADS PREFILL_THREADS BACKEND(auto|fpga|host) EFFORT SPEC_K CACHE_GB
 #              MODEL FPGA_IMAGES BIN EXTRA_ARGS NUMA(auto|off) PRIORITY(high|normal)
 # Backend auto = FPGA when a 1172:E003 card is bound to vfio-pci and FPGA_IMAGES exists, else host only.
@@ -74,7 +74,7 @@ if (( use_fpga )); then
   if (( CARDS > 1 || GPU )); then args+=(--fpga --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
   else args+=(--fpga --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
 fi
-(( use_gpu_only )) && args+=(--gpu --gpu-share "${GPU_SHARE:-0.8}")
+(( use_gpu_only )) && args+=(--gpu --gpu-share "${GPU_SHARE:-auto}")
 # shellcheck disable=SC2206
 [[ -n "$EXTRA_ARGS" ]] && args+=($EXTRA_ARGS)
 
@@ -87,7 +87,7 @@ fi
 command -v cpupower >/dev/null && cpupower frequency-set -g performance >/dev/null 2>&1 || true
 ulimit -l unlimited 2>/dev/null || echo "note: RLIMIT_MEMLOCK not raised, hot weights will not be pinned (see --no-lock-weights)"
 
-echo "backend: $([[ $use_fpga == 1 ]] && echo "FPGA 1768 ($BDF)" || { [[ $use_gpu_only == 1 ]] && echo "host + GPU (share ${GPU_SHARE:-0.8})" || echo host-only; })"
+echo "backend: $([[ $use_fpga == 1 ]] && echo "FPGA 1768 ($BDF)" || { [[ $use_gpu_only == 1 ]] && echo "host + GPU (share ${GPU_SHARE:-auto})" || echo host-only; })"
 if [[ "$cmd" == fg ]]; then exec "${pre[@]}" "$BIN" "${args[@]}"; fi
 LOG="$RUN/server-$(date +%Y%m%d-%H%M%S).log"
 nohup "${pre[@]}" "$BIN" "${args[@]}" --log-file "$LOG" >/dev/null 2>&1 &

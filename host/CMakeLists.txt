@@ -126,6 +126,12 @@ add_executable(test_gpu_pool
 target_link_libraries(test_gpu_pool PRIVATE tritfabric_fpga1768)
 add_test(NAME gpu_pool COMMAND test_gpu_pool)
 
+add_executable(test_balance
+    tests/test_balance.cpp
+)
+target_link_libraries(test_balance PRIVATE tritfabric_fpga1768)
+add_test(NAME balance COMMAND test_balance)
+
 add_executable(test_toolchain_smoke
     tests/test_toolchain_smoke.cpp
 )
@@ -367,6 +373,7 @@ add_library(tritfabric_fpga1768 STATIC
     src/fpga/gate_g4.cpp
     # WP-3.1b CLI integration (--fpga / --fpga-mock / --fpga-images, telemetry, temperature)
     src/fpga/fpga_session.cpp
+    src/balance.cpp
 )
 target_link_libraries(tritfabric_fpga1768 PUBLIC tritfabric_fpga)
 if (TRITFABRIC_CUDA)

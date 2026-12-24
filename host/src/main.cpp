@@ -507,7 +507,7 @@ int run(const Options& o) {
         std::fflush(stdout);
     }
     std::unique_ptr<accel::AcceleratorBackend> gpu_only;  // --gpu without --fpga: host + GPU (declared before the engine: it must outlive it)
-    if (o.fpga.gpu_only()) gpu_only = fpga::make_gpu_only_backend(o.fpga);
+    if (o.fpga.gpu_only()) gpu_only = fpga::make_gpu_only_backend(o.fpga, o.threads);
     const double clk = fsess ? fsess->clk_hz() : 0.0;
 
     if (o.prefill_gemm >= 0 || o.tb_group > 0 || o.tb_kc > 0) {  // WP-3.3 kernel options (before any kernel runs)

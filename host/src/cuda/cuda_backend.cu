@@ -140,7 +140,7 @@ CudaBackend::CudaBackend(const CudaOptions& o) : p_(new Impl) {
 
 CudaBackend::~CudaBackend() {
     if (!p_) return;
-    std::printf("[gpu] %s: %llu submits, host blocked %.1f ms over %llu waits, %.0f MiB of weights uploaded\n", p_->dev_name.c_str(),
+    if (!p_->o.quiet) std::printf("[gpu] %s: %llu submits, host blocked %.1f ms over %llu waits, %.0f MiB of weights uploaded\n", p_->dev_name.c_str(),
                 static_cast<unsigned long long>(p_->submits), p_->wait_ms, static_cast<unsigned long long>(p_->waits), static_cast<double>(p_->uploaded) / 1048576.0);
     try {
         p_->drain_all();
@@ -247,6 +247,54 @@ void CudaBackend::wait_ticket(uint64_t t) {
     P.wait_ms += Impl::now_ms() - t0;
     ++P.waits;
     if (P.inflight.empty() && P.pending.empty()) P.used_act = P.used_out = 0;
+}
+
+GpuRates probe_gpu_rates(int device, const uint8_t* w, int64_t rows, int64_t k, int reps) {
+    CudaOptions co;
+    co.device = device;
+    co.quiet = true;
+    co.plan.split = fpga::default_split_for_gpu_only(1.0);
+    co.plan.shard_index = 0;
+    co.plan.shard_count = 1;
+    co.plan.gpu_shard = 0;
+    CudaBackend b(co);
+    const int64_t small_rows = 64;
+    const RowSplit big = b.plan_rows("blk.3.attn_q.weight", 0, GgmlType::Q4_K, rows, k);
+    const RowSplit sml = b.plan_rows("blk.3.attn_k.weight", 1, GgmlType::Q4_K, small_rows, k);
+    std::vector<float> act(static_cast<size_t>(k), 0.25f), out(static_cast<size_t>(rows));
+    auto run = [&](const RowSplit& rs, int id, int64_t n_out, int n_calls) {
+        MatmulDescriptor d;
+        d.batch = 1;
+        d.m = rs.dev_end - rs.dev_begin;
+        d.n = 1;
+        d.k = k;
+        d.row_begin = rs.dev_begin;
+        d.row_end = rs.dev_end;
+        d.n_total = 1;
+        d.matrix_id = id;
+        d.act = act.data();
+        d.ld_act = k;
+        d.out = out.data();
+        d.ld_out = n_out;
+        d.type = GgmlType::Q4_K;
+        d.weight_host = w;
+        d.n_out_full = n_out;
+        for (int i = 0; i < n_calls; ++i) {
+            b.submit(&d, 1);
+            b.wait();
+        }
+    };
+    auto timed = [&](const RowSplit& rs, int id, int64_t n_out, int n_calls) {
+        run(rs, id, n_out, 2);  // warm-up: lazy weight upload, arena allocation
+        const auto t0 = std::chrono::steady_clock::now();
+        run(rs, id, n_out, n_calls);
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / n_calls;
+    };
+    GpuRates r;
+    const double t_big = timed(big, 0, rows, reps);
+    r.rows_per_s = static_cast<double>(big.dev_end - big.dev_begin) / t_big;
+    r.latency_s = timed(sml, 1, small_rows, reps * 10);
+    return r;
 }
 
 }  // namespace tritfabric::accel

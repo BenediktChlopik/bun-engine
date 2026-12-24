@@ -14,23 +14,40 @@
 
 #include "tritfabric/engine.hpp"
 #include "tritfabric/thread_pool.hpp"
+#include "tritfabric/balance.hpp"
 
 namespace tritfabric::fpga {
 
-std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o) {
+std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o, int threads) {
 #ifdef TRITFABRIC_HAVE_CUDA
     if (!(o.gpu_share > 0.0 && o.gpu_share <= 1.0)) throw std::invalid_argument("--gpu-share must be in (0, 1]");
     accel::CudaOptions co;
     co.device = o.gpu_device;
     co.vram_budget_mb = o.gpu_vram_mb;
-    co.plan.split = o.split_given ? o.split : default_split_for_gpu_only(o.gpu_share);
+    double share = o.gpu_share;
+    if (o.gpu_share_auto && !o.split_given) {  // measure host and GPU once, balance the row share so that both finish together
+        ThreadPoolOptions to;
+        to.n_threads = std::max(1, threads);
+        ThreadPool pool(to);
+        const balance::Calibration c = balance::calibrate(pool, [&](const uint8_t* w, int64_t rows, int64_t k) {
+            const accel::GpuRates r = accel::probe_gpu_rates(o.gpu_device, w, rows, k);
+            return std::make_pair(r.rows_per_s, r.latency_s);
+        });
+        share = c.result.base_share;
+        co.plan.gpu_lat_rows = c.result.lat_rows;
+        std::printf("[gpu] balance: host %.2f Mrows/s (%d threads), GPU %.2f Mrows/s (%.1fx), call latency %.0f us (= %.0f host rows) -> share %.2f"
+                    " (a 4096-row matrix: %.2f; below ~%.0f rows everything stays on the host)\n",
+                    c.rates.host_rows_per_s / 1e6, std::max(1, threads), c.rates.gpu_rows_per_s / 1e6, c.result.speedup, c.rates.gpu_latency_s * 1e6,
+                    c.result.lat_rows, share, balance::share_for_rows(c.result, 4096), c.result.lat_rows / (1.0 - 0.05 / c.result.base_share));
+    }
+    co.plan.split = o.split_given ? o.split : default_split_for_gpu_only(share);
     co.plan.bf16_fmt = o.bf16_fmt;
     co.plan.shard_index = 0;
     co.plan.shard_count = 1;
     co.plan.gpu_shard = 0;
     auto g = std::make_unique<accel::CudaBackend>(co);
     std::printf("[gpu] GPU-only mode on %s: share %.2f of the big classes, VRAM budget %.0f MiB; slices upload lazily on first use\n",
-                g->device_name().c_str(), o.split_given ? -1.0 : o.gpu_share, static_cast<double>(g->budget_bytes()) / 1048576.0);
+                g->device_name().c_str(), o.split_given ? -1.0 : share, static_cast<double>(g->budget_bytes()) / 1048576.0);
     return g;
 #else
     (void)o;
@@ -90,7 +107,11 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o) {
     else if (a == "--fpga-bf16-raw") o.bf16_fmt = PackFmt::BF16_RAW;
     else if (a == "--fpga-moe-host-share") o.moe_host_share = static_cast<int>(parse_long(a, val(), 0, cfg::N_EXPERTS_USED));
     else if (a == "--gpu") o.gpu = true;
-    else if (a == "--gpu-share") o.gpu_share = std::atof(val().c_str());
+    else if (a == "--gpu-share") {
+        const std::string v = val();
+        o.gpu_share_auto = v == "auto";
+        if (!o.gpu_share_auto) o.gpu_share = std::atof(v.c_str());
+    }
     else if (a == "--gpu-device") o.gpu_device = static_cast<int>(parse_long(a, val(), 0, 15));
     else if (a == "--gpu-weight") o.gpu_weight = std::atof(val().c_str());
     else if (a == "--gpu-vram-mb") o.gpu_vram_mb = parse_long(a, val(), 64, 1 << 20);
@@ -142,7 +163,8 @@ const char* fpga_options_usage() {
            "    --fpga-no-tp --fpga-no-moe (diagnostics)\n"
            "    --gpu [--gpu-device N] [--gpu-weight W] [--gpu-vram-mb N]\n"
            "                               add the NVIDIA GPU to the pool (W = speed vs one board, default 5; not bit-identical, docs/gpu-pool.md)\n"
-           "    --gpu-share F              GPU alone (no --fpga): GPU row share of the big classes (default 0.8 = equal finish with the host)\n"
+           "    --gpu-share auto|F         GPU alone (no --fpga): auto (default) measures host and GPU at start-up and balances them so both finish\n"
+           "                               together; F = fixed GPU row share of the big classes (0.8 = what auto gives for a 4x faster GPU)\n"
            "    --fpga-cards N             use N boards (1..8): each holds 1/N of the device rows and every N-th hot expert; images live in\n"
            "                               --fpga-images DIR/card0 .. cardN-1; no prefill phase map (decode map for prefill too)\n"
            "  WP-3.2 (ADR 0007) phase-level DDR4 residency for long prefills:\n"

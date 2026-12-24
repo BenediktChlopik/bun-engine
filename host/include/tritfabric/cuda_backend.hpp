@@ -21,6 +21,7 @@ namespace tritfabric::accel {
 struct CudaOptions {
     int device = 0;
     int64_t vram_budget_mb = 0;  // 0 = 85 % of the free VRAM at construction
+    bool quiet = false;          // no statistics line on destruction (calibration probes)
     fpga::PlanOptions plan;      // the pool's plan (split, shard_index = this GPU's shard, shard_count, shard_weights)
 };
 
@@ -47,5 +48,13 @@ private:
     struct Impl;
     std::unique_ptr<Impl> p_;
 };
+
+// Measured speed of the GPU on a Q4_K matrix of `rows` x `k` (host weights `w`, 1 token): rows per second for a large
+// matrix and the fixed cost of one call (a 64-row matrix), both including the activation / output transfers.
+struct GpuRates {
+    double rows_per_s = 0.0;
+    double latency_s = 0.0;
+};
+GpuRates probe_gpu_rates(int device, const uint8_t* w, int64_t rows, int64_t k, int reps = 20);
 
 }  // namespace tritfabric::accel

@@ -766,6 +766,10 @@ ShardSplit shard_row_split(const std::string& nm, GgmlType type, int64_t M, bool
     if (opt.split.out_frac >= 0.0 && (type == GgmlType::Q4_K || type == GgmlType::Q6_K) &&
         (nm.find("ssm_out.weight") != std::string::npos || nm.find("attn_output.weight") != std::string::npos))
         frac = opt.split.out_frac;
+    if (opt.gpu_lat_rows > 0.0 && frac > 0.0 && M > 0) {  // GPU-only: small matrices do not repay the call latency
+        frac *= std::max(0.0, 1.0 - opt.gpu_lat_rows / static_cast<double>(M));
+        if (frac < 0.05) frac = 0.0;
+    }
     const int64_t D = device_rows(M, frac, f);
     const int64_t g = device_row_granule(f);
     ShardRange sr;

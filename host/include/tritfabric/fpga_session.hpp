@@ -68,6 +68,7 @@ struct FpgaCliOptions {
     int gpu_device = 0;                        // --gpu-device N
     double gpu_weight = 5.0;                   // --gpu-weight W: GPU speed relative to ONE board (rows are cut in this ratio)
     int64_t gpu_vram_mb = 0;                   // --gpu-vram-mb N (0 = 85 % of free VRAM)
+    bool gpu_share_auto = true;                // --gpu-share auto (default): measure host and GPU at start-up and balance them
     double gpu_share = 0.8;                    // --gpu-share F: GPU-only mode, GPU row share of the big classes
     int cards = 1;                             // --fpga-cards N (1..8): N boards, rows / experts sharded over them (docs/multicard.md)
     bool any_given = false;                    // some --fpga* option was parsed
@@ -98,7 +99,8 @@ std::filesystem::path default_hotness_path(const std::filesystem::path& build_or
 
 // GPU alone, no board (--gpu without --fpga): the CudaBackend plans its slice of every trunk / lm_head matrix against the
 // host (host + GPU only, all experts on the host). `--gpu-share F` = GPU row share of the big classes (default 0.8).
-std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o);
+// `threads` = the engine's decode thread count (the auto-balance measures the host with the same pool size).
+std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o, int threads);
 
 struct FpgaWindow {
     FpgaTelemetry tel;

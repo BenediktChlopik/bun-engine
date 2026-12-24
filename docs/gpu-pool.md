@@ -47,12 +47,14 @@ Gain shrinks with more boards (trunk already well served) and with PCIe latency.
 
 ```
 cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON && ninja -C build-linux
-BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/tritfabric --gpu --gpu-share 0.8 ...
+BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/tritfabric --gpu ... (share: auto)
 ```
 No FPGA image, hotness file or vfio setup is needed. Later add the boards: pack images with `--cards N --gpu-weight W`, then `GPU=1 CARDS=N scripts/start_server.sh` (`BACKEND=auto`).
 
 **Making the engines about equally fast** (nobody should wait for the other):
-- GPU-only: the GPU takes `--gpu-share` (default 0.8, from ~192 GB/s GPU vs ~50 GB/s host DDR4) of the rows of the big classes.
+- GPU-only, automatic (default, `--gpu-share auto`): at start-up the engine times the real kernels on a synthetic 75 MiB Q4_K matrix, the host on the engine's decode threads and the GPU through its real submit path, plus the fixed cost of one GPU call (a 64-row matrix). It then solves "host time = GPU time": the GPU takes `rg / (rg + rh)` of a large matrix, scaled by `1 - L*rh/M` for a matrix of M rows (L = call latency, rh/rg = rows per second), and matrices where that falls below 5 % stay entirely on the host. The line `[gpu] balance: host ... GPU ... -> share ...` shows what it measured. `src/balance.cpp`, `tests/test_balance.cpp` (the solver and the split are tested; the CUDA probe `probe_gpu_rates` needs a GPU and has never run).
+- GPU-only, fixed: `--gpu-share 0.8` (what auto gives for a GPU 4x faster than the host). Only for comparing.
+- Limit: the routed experts (PTQ1_0) have no GPU kernel and stay on the host, and they depend on the attention output, so they run while the GPU idles. Balancing makes both finish together *inside each matmul*; it cannot overlap the expert phase. The host also measures with its caches warm, so real decode can be a little slower than the measured rate.
 - With boards: `--gpu-weight` (default 5 = GPU bandwidth / one board's 36.4 GB/s; a 1660 Super is nearer 9).
-- Calibrate with the line the GPU prints at shutdown: `[gpu] ...: N submits, host blocked X ms over M waits`. Blocked time that is a large part of the run = the GPU side is the slow one: lower `--gpu-share` / `--gpu-weight`. Near zero = the GPU finishes first: raise it. These are starting values from a bandwidth model, not measurements.
+- Check the result with the line the GPU prints at shutdown: `[gpu] ...: N submits, host blocked X ms over M waits`. Blocked time that is a large part of the run = the GPU side is the slow one: lower `--gpu-share` / `--gpu-weight`. Near zero = the GPU finishes first: raise it. These are starting values from a bandwidth model, not measurements.
 - 6 GB VRAM caps the GPU's share (the planner aborts when the slices do not fit, `--gpu-vram-mb`).

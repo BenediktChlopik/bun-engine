@@ -498,7 +498,7 @@ Session::Session(const Options& o) : o_(o) {
         logf("FPGA ready in %.0f ms: %s", now_ms() - tf, fsess_->describe().c_str());
     }
 
-    if (o.fpga.gpu_only()) gpu_only_ = fpga::make_gpu_only_backend(o.fpga);
+    if (o.fpga.gpu_only()) gpu_only_ = fpga::make_gpu_only_backend(o.fpga, o.threads);
 
     EngineOptions eo;
     eo.max_ctx = o.n_ctx;

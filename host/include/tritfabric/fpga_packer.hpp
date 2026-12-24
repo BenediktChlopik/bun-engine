@@ -220,6 +220,9 @@ struct PlanOptions {
     // routed experts (0 = all); the others (the GPU) get none, the experts are dealt round-robin over the first ones.
     std::vector<double> shard_weights;
     int expert_shards = 0;
+    // GPU-only mode: a call costs the GPU a fixed latency, worth `gpu_lat_rows` host rows of work. The class share is
+    // scaled by (1 - gpu_lat_rows / M) per matrix, and a matrix whose scaled share drops below 5 % stays on the host.
+    double gpu_lat_rows = 0.0;
     int gpu_shard = -1;  // index of the GPU shard (-1 = derive: shards >= expert_shards); GPU-only mode: shard_count 1, gpu_shard 0
 };
 ShardSplit shard_row_split(const std::string& tensor_name, GgmlType type, int64_t M, bool lm_head, const PlanOptions& opt);

@@ -164,9 +164,19 @@ report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/mul
 
 Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DTRITFABRIC_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.
 
-Needs `nvcc` and a sm_75 card (GTX 1660 family; other cards: set `-DCMAKE_CUDA_ARCHITECTURES=<sm>`). Requires at least
-one FPGA board (the GPU is an additional shard, not a replacement). **Never compiled or run on a GPU so far**: expect
-first-build errors and report them verbatim.
+Needs `nvcc` and a sm_75 card (GTX 1660 family; other cards: set `-DCMAKE_CUDA_ARCHITECTURES=<sm>`). **Never compiled or run
+on a GPU so far**: expect first-build errors and report them verbatim.
+
+GPU only, no boards yet (host + GPU; `--gpu` without `--fpga`):
+
+```bash
+cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON && ninja -C build-linux
+BACKEND=gpu scripts/start_server.sh fg
+```
+At start-up it prints `[gpu] balance: host ... GPU ... -> share ...` (it measures both and balances the row split so they
+finish together; `GPU_SHARE=0.8` forces a fixed share). Boards later: see below.
+
+With boards (the GPU is an additional shard):
 
 ```bash
 cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON
