@@ -1,110 +1,144 @@
-# TritFabric (Linux)
+# TritFabric Linux: a 35B model on a small GPU and $50 FPGAs
 
-Inference engine for **`AitherZeal-35B-v2-PTQ1_0-MoTE`** (Qwen4-35B-A3B, ternary MoE) on **CPU + Microsoft FPGA 1768**
-(Arria 10), optionally with an **NVIDIA GPU**. This repository is the Linux port of
-[flufy3d/TritFabric](https://github.com/flufy3d/TritFabric): C++20 / clang / AVX2 / Xbyak host engine, OpenAI-compatible
-server, FPGA runtime over VFIO, multi-card pool, GPU shard.
+**A used GTX 1660 runs the model. Old Microsoft datacenter FPGAs run its experts. No patches to either engine.**
 
-> **Install (humans and AI agents): [`INSTALLATION.md`](INSTALLATION.md).** Linux only. The original Windows README is kept
-> in [`docs/README-upstream-windows.md`](docs/README-upstream-windows.md).
+Qwen4-35B-A3B is a mixture-of-experts model: 10,240 small "expert" networks take up most of the file, but each token uses only
+8 per layer. That splits well across cheap hardware. The part every token needs fits on a 6 GB GPU. The experts sit in the
+FPGAs' own memory, and only small intermediate results travel between the two.
 
-## What works, and what has been verified
+```mermaid
+flowchart LR
+    P[Prompt] --> G
+    subgraph G["GPU: Bantam (llama.cpp)"]
+        A[Attention, router, KV cache, output]
+    end
+    G -- "8 KB per layer" --> F
+    subgraph F["1 to 4 FPGA 1768 boards"]
+        E[Experts in 4.5 GB DDR4 per board]
+    end
+    F -- "64 KB per layer" --> G
+    G --> T[Next token]
+```
 
-| Part | State |
+> **Read this first:** the original projects were measured on real hardware. What this fork adds has so far run **only in
+> simulation**: no real GPU, no real board, no real model file. The tables below keep the two apart.
+
+## Tokens per second
+
+### Measured, by the original authors
+
+| Setup | Model | Context | Decode |
+|---|---|---:|---:|
+| 2014 i7-5820K, CPU only | AitherZeal (ternary) | 64K | 15.3 tok/s |
+| Same PC + 1 FPGA | AitherZeal | 64K | **20.9 tok/s** |
+| Same PC + 1 FPGA, n-gram speculation | AitherZeal | 64K | **30.4 tok/s** |
+| Same PC + 1 FPGA | AitherZeal | 128K | 20.4 tok/s |
+| GTX 1660 **SUPER**, Bantam, no FPGA | UD-IQ3_XXS | 16K | **27-30 tok/s** |
+
+Sources: [TritFabric](https://github.com/flufy3d/TritFabric) (Windows, [reports](reports/)) and
+[Bantam](https://github.com/mohamed-rabee3/bantam) ([lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md)).
+
+### Estimated for this fork, not measured
+
+| Setup | Model | Decode (estimate) |
+|---|---|---:|
+| Dell R630, 1 / 2 / 3 FPGAs, no GPU | AitherZeal | ~22 / 26-30 / 33-38 tok/s |
+| GTX 1660 + 3 FPGAs | AitherZeal | ~30-40 tok/s |
+| GTX 1660 + 3 FPGAs | UD-IQ3_XXS | ~25-32 tok/s |
+
+<details>
+<summary>Where the GPU + FPGA estimates come from</summary>
+
+Time per token, from memory bandwidth and an assumed handoff cost:
+
+| Part | AitherZeal | UD-IQ3_XXS |
+|---|---:|---:|
+| GPU reads ~2.1 GB of trunk weights (192 GB/s, ~65 % efficiency assumed) | ~17 ms | ~17 ms |
+| 3 boards at 36.4 GB/s read the experts; the busiest board gets ~4 of 8 | ~3 ms | ~6 ms |
+| Handoffs between GPU, CPU and boards (0.1-0.2 ms each, assumed) | 4-8 ms | 6-12 ms |
+| Experts of the 9 layers that do not fit on 3 boards | none | ~3 ms (guess) |
+
+The handoff cost is the big unknown. For UD-IQ3_XXS the result may be no faster than Bantam alone; what the boards then save is
+VRAM and RAM. Ran it? Please open an issue with your numbers.
+
+</details>
+
+## What this fork changed
+
+**1. Bantam computes everything but the experts.** [Bantam](https://github.com/BenediktChlopik/bantam) is an unmodified git
+submodule. TritFabric plugs in as an external llama.cpp backend, so there is no patch that could conflict.
+`scripts/bantam.sh update` pulls a newer Bantam and rolls back if it does not build or does not accept the plugin.
+
+**2. Ordinary 3-bit models on the FPGAs.** The boards were built for one ternary model. Unsloth's UD-IQ3_XXS experts now run on
+them too, without a new bitstream: the 3-bit weight levels line up almost exactly with the boards' existing 4-bit engine.
+IQ3_S converts practically without loss, IQ3_XXS weights change by about 1.9 %.
+
+**3. More than one board.** Experts are spread over all cards, so the cards work on every layer in parallel.
+
+| Boards | AitherZeal experts on the boards | UD-IQ3_XXS layers on the boards, at most |
+|---:|---:|---:|
+| 1 | 68 % | 10 of 40 |
+| 2 | **100 %** | 21 of 40 |
+| 3 | 100 % | 31 of 40 |
+| 4 | 100 % | **40 of 40** |
+
+**4. Linux.** The original runs on Windows with its own driver. This fork uses the kernel's standard VFIO interface.
+
+**5. GPU over the network.** Works with llama.cpp's RPC, so the GPU can sit in another machine. Use 10 Gbit/s or faster, and only
+a trusted network: RPC has no login and no encryption.
+
+## Does it compute the right thing?
+
+Checked with random-weight models that have the real model's shapes, on a CPU build of Bantam with simulated boards:
+
+| Test | Result |
 |---|---|
-| Host engine, bit-exact to the llama.cpp oracle (rel L2 = 0) | Upstream, measured on Windows. Linux build compiles, unit tests pass here. |
-| Linux port (`compat_linux`, POSIX platform layer, `ms_abi` JIT calls) | Builds; host tests pass. **The model itself was never run in this port.** |
-| FPGA over VFIO (`LinuxVfioTransport`) | Written against the mock transport. **Never run on a real board.** |
-| Multi-card (N boards, row and expert sharding, bit-identical sums) | Tested with mocks (`test_multicard`). Not on hardware. |
-| **Bantam on the GPU + experts on the FPGAs** | Full generation matches the tritfabric engine on a random-weight model (CPU build, mock board). **Never run on a real GPU or board.** |
-| Old: own GPU shard and GPU-only mode (CUDA, auto-balance) | Written, host side tested. **`cuda_backend.cu` was never compiled (no nvcc here) and never run on a GPU.** |
-| IQ3_XXS and 256K context | IQ3_XXS dequant verified against ggml tables; no such model exists. 256K: state sizing tested (`test_ctx256k`), not end to end. |
-| Docker image | Written, not built. |
+| AitherZeal, experts on the CPU: Bantam + plugin vs. the original engine | **12 of 12 tokens identical** |
+| AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
+| UD-IQ3 imitation, 1 and 3 simulated boards vs. plain Bantam | 11 of 12 identical, one near tie |
+| 1, 2 and 3 simulated boards against each other (UD-IQ3) | bit-identical |
 
-Speeds below are **upstream's** numbers (Windows, i7-5820K, one board, no GPU). Estimates for other setups are models, not
-measurements: [`docs/multicard.md`](docs/multicard.md), [`docs/gpu-pool.md`](docs/gpu-pool.md).
+## Try it
 
-| Setup | tok/s | Source |
-|---|---:|---|
-| Host-only, 64K context | 15.3 | upstream, measured |
-| Host + 1 FPGA, 64K | 20.9 (30.4 with n-gram speculation) | upstream, measured |
-| 128K context | 20.4 | upstream, measured |
-| R630 (128 GB DDR4) with 1 / 2 / 3 boards | ~22 / 26-30 / 33-38 | estimate |
-| Host + GPU only (GTX 1660) | not estimated | needs a measurement |
-
-## Updates (this port, newest first)
-
-- **UD-IQ3_XXS on the boards:** `scripts/bantam.sh run --quant UD-IQ3_XXS` sends 3-bit experts to the FPGAs' Q4_K engine (3 boards: up to 31 of 40 layers); works with llama.cpp RPC too. Simulated only.
-- **Bantam integration:** [Bantam](https://github.com/BenediktChlopik/bantam) computes everything but the experts on the GPU, the FPGAs compute the experts. Unmodified submodule + external ggml backend, no patches ([docs/bantam.md](docs/bantam.md)).
-- **Docker:** `Dockerfile`, host-only / CUDA / FPGA run commands (INSTALLATION.md section 11).
-- **GPU-only auto-balance:** `--gpu-share auto` measures host and GPU at start-up and balances the row split; small matrices stay on the host.
-- **GPU-only mode:** `--gpu` without `--fpga`, `BACKEND=gpu`: test the GPU first, add boards later.
-- **INSTALLATION.md:** Linux install guide for AI agents.
-- **GPU shard + IQ3_XXS + 256K context** (GPU never run, see table above).
-- **Multi-card:** N boards with sharded rows and experts.
-- **Linux port:** VFIO transport, build scripts, `start_server.sh`.
-
-## Quick start
+Needs Linux, an NVIDIA GPU with the CUDA toolkit, clang, cmake and ninja. Start without any FPGA:
 
 ```bash
-git clone https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
-cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
-ninja -C build-linux tritfabric_server
-# model (21.9 GiB) from https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE -> models/qwen4-ternary/
-scripts/start_server.sh fg
-curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model":"aitherzeal-35b","messages":[{"role":"user","content":"Hello!"}]}'
+git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+scripts/bantam.sh build
+scripts/bantam.sh download UD-IQ3_XXS                   # ~28 GB
+CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS        # GPU only, plain Bantam
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS        # later, with 3 boards
 ```
-clang is required (the bit-exact kernels need `-ffp-contract=fast-honor-pragmas`); a Haswell-or-newer CPU (AVX2/FMA) and
-32 GB RAM; keep the model on an SSD.
+This starts an OpenAI-compatible server on `http://127.0.0.1:8080/v1`. For board setup, the ternary model, systemd and Docker, see
+[INSTALLATION.md](INSTALLATION.md); it is written so that an AI agent can follow it.
 
-Choose the backend with `scripts/start_server.sh` environment variables:
+**Which model?**
 
-| Command | Runs on |
-|---|---|
-| `scripts/bantam.sh run` | **GPU (Bantam) + experts on the boards** (`CARDS=0`: experts on the CPU); see [docs/bantam.md](docs/bantam.md) |
-| `scripts/start_server.sh fg` | auto: boards if bound to `vfio-pci`, else host only |
-| `BACKEND=host ...` | CPU only |
-| `BACKEND=gpu ...` | CPU + NVIDIA GPU, no boards (build with `-DTRITFABRIC_CUDA=ON`); host/GPU row split is auto-balanced at start-up |
-| `CARDS=3 ...` | CPU + 3 FPGA boards |
-| `GPU=1 CARDS=3 GPU_WEIGHT=5 ...` | CPU + 3 boards + GPU (experts only on the boards) |
-| Docker | [`INSTALLATION.md` section 11](INSTALLATION.md) |
+| | AitherZeal (ternary) | UD-IQ3_XXS |
+|---|---|---|
+| Suits the FPGAs | best: 2 boards hold every expert | good: 4 boards for all layers |
+| Answer quality | clearly weaker at code and knowledge ([tests](reports/quality-benchmarks.md)) | closer to the original model |
+| Setup | extra split and pack steps, ~16 GB more disk | the downloaded file is used as is |
 
-The server is OpenAI-compatible (`/v1`, streaming, tool calls, reasoning efforts `off|low|high|xhigh`, prefix cache,
-image input). Reference: [`docs/server.md`](docs/server.md).
+**Before you buy hardware:** three boards and a GPU need four PCIe slots, plus space, cooling and power for the GPU. Check your
+server's manual, or put the GPU into another machine.
 
-## How it works
-
-- **Host** keeps state and control: Q8 KV, f32 GDN state, QSA indexer + exact top-k, cold experts, its share of every
-  trunk matrix. Xbyak kernels reproduce llama.cpp's arithmetic bit for bit.
-- **FPGA boards** hold hot routed experts (PTQ1_0) and a row share of every trunk matrix in their own DDR4; per token only
-  activations and partial sums cross PCIe. With N boards the rows and experts are sharded and the host sums in router
-  order, so results stay bit-identical.
-- **GPU** (optional) is one more weighted shard of the trunk rows, or the only accelerator in GPU-only mode. Not
-  bit-identical (about 1e-3 relative). Routed experts have no GPU kernel and stay on the boards or the host.
-- **Model:** 40 layers (30 Gated-DeltaNet, 10 QSA sparse attention), 256 experts (8 active), 2.35 GB of active weights per
-  token. Quality is below the 4-bit base model (code and broad knowledge most): [`reports/quality-benchmarks.md`](reports/quality-benchmarks.md).
-
-## Documentation
+## More
 
 | | |
 |---|---|
-| [`INSTALLATION.md`](INSTALLATION.md) | Full Linux install for AI agents: build, model, FPGA/VFIO, GPU, systemd, Docker, troubleshooting |
-| [`docs/linux.md`](docs/linux.md) | Linux port details: VFIO transport, setup scripts |
-| [`docs/multicard.md`](docs/multicard.md) | Multi-board operation and tok/s estimates |
-| [`docs/bantam.md`](docs/bantam.md) | GPU through Bantam, experts on the FPGAs |
-| [`docs/gpu-pool.md`](docs/gpu-pool.md) | GPU shard, GPU-only mode, auto-balance, IQ3_XXS, 256K |
-| [`docs/server.md`](docs/server.md), [`docs/faq.md`](docs/faq.md), [`docs/architecture.md`](docs/architecture.md) | Server API, FAQ, dataflow (upstream) |
-| [`AGENTS.md`](AGENTS.md) | Rules for agents working in this repo (the GPU path is an opt-in exception to "no GPU dependency") |
+| [docs/bantam.md](docs/bantam.md) | GPU + FPGA: how it works, limits, how to repeat the tests, RPC |
+| [docs/multicard.md](docs/multicard.md) | several boards, how the R630 estimates were made |
+| [docs/linux.md](docs/linux.md) | the Linux port and VFIO setup |
+| [docs/server.md](docs/server.md), [docs/faq.md](docs/faq.md), [docs/architecture.md](docs/architecture.md) | TritFabric's own engine and server (runs without a GPU) |
+| [docs/gpu-pool.md](docs/gpu-pool.md) | older GPU code, never compiled, replaced by Bantam |
+| [docs/README-upstream-windows.md](docs/README-upstream-windows.md) | the original README |
 
-## Layout
+## Credits
 
-`host/` engine, server, FPGA runtime, CUDA backend, tests · `fpga/` RTL and Quartus project · `scripts/` start, setup and
-verify scripts · `docs/` · `reports/` upstream measurements · `Dockerfile`. `models/` and `runs/` are git-ignored.
+[flufy3d/TritFabric](https://github.com/flufy3d/TritFabric) built the engine, the FPGA design and the measurements this fork stands on.
+[mohamed-rabee3/bantam](https://github.com/mohamed-rabee3/bantam) made a 35B model usable on a 6 GB card. Thanks also to the Qwen team
+(model), [Aitherium](https://github.com/Aitherium/aitherkvcache) (ternary model), Unsloth (quants), llama.cpp and Xbyak.
 
-## Credits and license
-
-[flufy3d/TritFabric](https://github.com/flufy3d/TritFabric) (engine, RTL, measurements), Qwen team (base model, Apache-2.0),
-[Aitherium](https://github.com/Aitherium/aitherkvcache) (ternary quantization), llama.cpp (numerical oracle, IQ3_XXS
-tables, MIT), Xbyak. Original TritFabric code and docs are MIT ([`LICENSE`](LICENSE)); third-party licenses stay with their
-projects ([`third_party/README.md`](third_party/README.md)).
+TritFabric code and docs are MIT ([LICENSE](LICENSE)); third-party parts keep their own licenses
+([third_party/README.md](third_party/README.md)).
