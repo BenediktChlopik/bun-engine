@@ -40,26 +40,29 @@ Sources: [TritFabric](https://github.com/flufy3d/TritFabric) (Windows, [reports]
 
 ### Estimated for this fork, not measured
 
-| Setup | Model | Decode (estimate) |
-|---|---|---:|
-| Dell R630, 1 / 2 / 3 FPGAs, no GPU | AitherZeal | ~22 / 26-30 / 33-38 tok/s |
-| GTX 1660 + 3 FPGAs | AitherZeal | ~30-40 tok/s |
-| GTX 1660 + 3 FPGAs | UD-IQ3_XXS | ~25-32 tok/s |
+| Setup | AitherZeal | UD-IQ3_XXS |
+|---|---:|---:|
+| RTX 2060 or GTX 1660 SUPER + 3 FPGAs | ~30-34 tok/s | ~28-32 tok/s |
+| GTX 1660 + 3 FPGAs | ~26-29 tok/s | ~25-28 tok/s |
+| Dell R630, 1 / 2 / 3 FPGAs, no GPU (older, rougher estimate) | ~22 / 26-30 / 33-38 tok/s | - |
+
+**The honest part:** Bantam alone already reaches 27-30 tok/s on a 1660 SUPER, so for UD-IQ3_XXS three boards add little speed on such
+a card. They free VRAM (no expert cache) and most of the RAM the experts would need. The GPU's own work is now the bottleneck.
 
 <details>
-<summary>Where the GPU + FPGA estimates come from</summary>
+<summary>Where the estimates come from</summary>
 
-Time per token, from memory bandwidth and an assumed handoff cost:
+`python3 scripts/estimate_tps.py` prints the whole calculation. Time per token with 3 boards:
 
-| Part | AitherZeal | UD-IQ3_XXS |
-|---|---:|---:|
-| GPU reads ~2.1 GB of trunk weights (192 GB/s, ~65 % efficiency assumed) | ~17 ms | ~17 ms |
-| 3 boards at 36.4 GB/s read the experts; the busiest board gets ~4 of 8 | ~3 ms | ~6 ms |
-| Handoffs between GPU, CPU and boards (0.1-0.2 ms each, assumed) | 4-8 ms | 6-12 ms |
-| Experts of the 9 layers that do not fit on 3 boards | none | ~3 ms (guess) |
+| Part | Basis | AitherZeal | UD-IQ3_XXS |
+|---|---|---:|---:|
+| Everything but the experts, RTX 2060 / 1660 SUPER | Bantam's measured profile of a 1660 SUPER | ~20 ms | ~20 ms |
+| Experts on the boards | cycles measured on a real board by TritFabric's author | ~5.3 ms | ~7.6 ms |
+| Handoffs between GPU, CPU and boards | assumed, 0.1-0.2 ms per layer | 4-8 ms | 4-8 ms |
 
-The handoff cost is the big unknown. For UD-IQ3_XXS the result may be no faster than Bantam alone; what the boards then save is
-VRAM and RAM. Ran it? Please open an issue with your numbers.
+An earlier version of this README claimed ~30-40 tok/s for a GTX 1660. That assumed too fast a GPU and too fast a 4-bit engine on the
+boards. The RTX 2060 is counted like the 1660 SUPER: same memory bandwidth, and the extra compute does not help where the time goes.
+Ran it? Please open an issue with your numbers.
 
 </details>
 
@@ -73,14 +76,16 @@ submodule. TritFabric plugs in as an external llama.cpp backend, so there is no 
 them too, without a new bitstream: the 3-bit weight levels line up almost exactly with the boards' existing 4-bit engine.
 IQ3_S converts practically without loss, IQ3_XXS weights change by about 1.9 %.
 
-**3. More than one board.** Experts are spread over all cards, so the cards work on every layer in parallel.
+**3. More than one board, evenly loaded.** For UD-IQ3_XXS every expert is cut by rows across all boards, so no board waits for another,
+and an expert's second half starts as soon as its first half is back. What the boards cannot hold, the CPU computes at the same time.
+In the speed model this cuts the gap to the ternary model from 4-5 tok/s to 1-2.
 
-| Boards | AitherZeal experts on the boards | UD-IQ3_XXS layers on the boards, at most |
-|---:|---:|---:|
-| 1 | 68 % | 10 of 40 |
-| 2 | **100 %** | 21 of 40 |
-| 3 | 100 % | 31 of 40 |
-| 4 | 100 % | **40 of 40** |
+| Boards | AitherZeal experts on the boards | UD-IQ3_XXS layers served | of which rows on the CPU |
+|---:|---:|---:|---:|
+| 1 | 68 % | 21 of 40 | 50 % |
+| 2 | **100 %** | **40 of 40** | 47 % |
+| 3 | 100 % | **40 of 40** | 20 % |
+| 4 | 100 % | **40 of 40** | none |
 
 **4. Linux.** The original runs on Windows with its own driver. This fork uses the kernel's standard VFIO interface.
 
@@ -95,15 +100,17 @@ Checked with random-weight models that have the real model's shapes, on a CPU bu
 |---|---|
 | AitherZeal, experts on the CPU: Bantam + plugin vs. the original engine | **12 of 12 tokens identical** |
 | AitherZeal, one simulated board vs. experts on the CPU | bit-identical |
-| UD-IQ3 imitation, 1 and 3 simulated boards vs. plain Bantam | 11 of 12 identical, one near tie |
-| 1, 2 and 3 simulated boards against each other (UD-IQ3) | bit-identical |
+| UD-IQ3 imitation, simulated boards vs. plain Bantam | 9 to 11 of 12 identical, the rest near ties |
+| UD-IQ3 experts on 1, 2 or 3 simulated boards, with and without CPU rows | bit-identical to each other |
 
 ## Try it
 
-Needs Linux, an NVIDIA GPU with the CUDA toolkit, clang, cmake and ninja. Start without any FPGA:
+Needs Linux, an NVIDIA GPU from the RTX 20 / GTX 16 series or newer (6 GB: RTX 2060, GTX 1660), the CUDA 12 toolkit, clang, cmake and
+ninja. Start without any FPGA:
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+scripts/gpu_driver.sh                                   # checks card, driver and toolkit; "install" sets up the driver on Ubuntu
 scripts/bantam.sh build
 scripts/bantam.sh download UD-IQ3_XXS                   # ~28 GB
 CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS        # GPU only, plain Bantam
@@ -116,7 +123,7 @@ This starts an OpenAI-compatible server on `http://127.0.0.1:8080/v1`. For board
 
 | | AitherZeal (ternary) | UD-IQ3_XXS |
 |---|---|---|
-| Suits the FPGAs | best: 2 boards hold every expert | good: 4 boards for all layers |
+| Suits the FPGAs | best: 2 boards hold every expert | good: 4 boards, or 2-3 plus some CPU |
 | Answer quality | clearly weaker at code and knowledge ([tests](reports/quality-benchmarks.md)) | closer to the original model |
 | Setup | extra split and pack steps, ~16 GB more disk | the downloaded file is used as is |
 

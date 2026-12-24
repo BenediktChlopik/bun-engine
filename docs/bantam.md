@@ -46,11 +46,22 @@ No `model` or `pack` step: the original file is used, and the experts are conver
 - **Conversion:** the boards have no 3-bit engine, so the experts run on their Q4_K engine. IQ3_S has the same evenly spaced 16 levels and
   converts without loss (0.04 % RMS, rounding). IQ3_XXS differs only in its outermost level (62 becomes 60): 1.9 % RMS change on random
   weights. The effect on answer quality has not been measured.
-- **Capacity:** Q4_K needs 4.5 bits per weight, so 1 / 2 / 3 / 4 boards hold 10 / 21 / 31 / 40 of the 40 layers. The experts of a layer are
-  spread over all boards. Layers that do not fit stay with Bantam (GPU expert cache, then CPU), whose cache then serves fewer layers.
+- **Row split:** every expert is cut by rows over all boards, so all boards finish together. With whole experts per board, 3 boards would
+  wait for the busiest one, which gets about 4 of the 8 experts.
+- **Capacity:** Q4_K needs 4.5 bits per weight. Without the CPU, 1 / 2 / 3 / 4 boards hold 10 / 21 / 31 / 40 of the 40 layers. By default the
+  CPU computes the rows that do not fit, at most half of them, in parallel to the boards: then 2 or more boards serve all 40 layers (CPU part
+  47 % with 2 boards, 20 % with 3), and one board serves 21. `CPU_SHARE=0` turns this off, `CPU_SHARE=0.3` sets another limit.
+  Layers that are left stay with Bantam (GPU expert cache, then CPU).
 - **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S or Q4_K. Others (IQ4_XS, Q3_K, IQ2_*, ...) stay with
   Bantam. `layers` reads the types from the file; the real UD-IQ3_XXS mix was not known when this was written.
-- **Two round trips** per layer (gate + up, then down) instead of one with the ternary experts.
+- **Two trips** per layer (gate + up, then down) instead of one with the ternary experts. They overlap: the second trip of an expert starts
+  as soon as its first one is back, while the boards work on the next expert.
+- **Speed model:** `python3 scripts/estimate_tps.py`, based on measured board cycles and Bantam's measured GPU profile. Not a measurement.
+
+## GPUs
+Bantam runs on NVIDIA cards from Pascal on. `scripts/gpu_driver.sh` checks the card, the driver (525.60.13 or newer for CUDA 12.x) and the
+toolkit; `scripts/gpu_driver.sh install` installs Ubuntu's recommended driver after asking. The RTX 2060 needs no special build: it is a
+Turing card like the GTX 1660 family, and Bantam sizes its memory plan from the VRAM it finds (6 or 12 GB). Not tested on a real card.
 
 ## Sharing a GPU over the network (llama.cpp RPC)
 The plugin works with llama.cpp's RPC backend: the trunk runs on the remote GPU, the experts on the boards of the machine that runs
@@ -76,9 +87,9 @@ On a random-weight model with the real shapes (`tests/bantam/make_synthetic_mode
 | The same with one *mock* board (69 % of the expert runs on it), low-memory flags | same numbers as with CPU experts and those flags |
 | Mock board vs. CPU experts, decode / batches / warm-up shape (`test_expert_server`) | bit-identical |
 | Two mock boards | 10,240 of 10,240 experts resident; the generation run did not fit into the test machine's 8 GB |
-| UD-IQ3 imitation (IQ3_XXS / IQ3_S experts), 4 and 10 layers on 1 or 3 mock boards vs. plain Bantam | 11 of 12 tokens equal, the other a near tie (margin 0.006) |
-| The same in the mock's RTL arithmetic, 2 layers | 10 of 12 equal, two near ties (margins below 0.02) |
-| IQ3 to Q4_K against ggml's decoder; 1, 2, 3 boards against each other (`test_kquant_experts`) | within the limits above; boards bit-identical |
+| UD-IQ3 imitation (IQ3_XXS / IQ3_S experts) vs. plain Bantam: 4 layers on 3 mock boards; 12 layers on 1 board with CPU rows | 11 and 9 of 12 tokens equal, the others near ties (margins below 0.02) |
+| The mock's RTL arithmetic, 2 layers on 3 boards (before the row split) | 10 of 12 equal, two near ties (margins below 0.02) |
+| IQ3 to Q4_K against ggml's decoder; 1, 2, 3 boards with and without CPU rows (`test_kquant_experts`) | within the limits above; all layouts bit-identical |
 | `update`: good commit adopted, broken commit rolled back | works (with stub commits) |
 
 **Not tested:** any GPU, any real board, the real model, any speed. The trunk's small differences come from llama.cpp's own

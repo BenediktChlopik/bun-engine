@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Which expert layers of a Bantam model can the FPGA boards take?
 
-usage: bantam_layers.py MODEL.gguf CARDS     prints the layer list ("0,1,...") on stdout, a summary on stderr
-A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S or Q4_K (docs/bantam.md); the boards hold whole layers.
+usage: bantam_layers.py MODEL.gguf CARDS [CPU_SHARE]     prints the layer list ("0,1,...") on stdout, a summary on stderr
+A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S or Q4_K (docs/bantam.md); every
+expert is split by rows over the boards and, when they are full, the CPU. CPU_SHARE (default 0.5) limits the CPU's part.
 Exit code 3: no layer qualifies.
 """
 import os
@@ -17,13 +18,20 @@ NAMES = {0: "F32", 1: "F16", 2: "Q4_0", 8: "Q8_0", 10: "Q2_K", 11: "Q3_K", 12: "
          19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 29: "IQ1_M", 30: "BF16", 41: "Q1_0"}
 NAMES[13] = "Q5_K"
 GOOD = {12, 18, 21}
-SLOTS = (2**25 - 8) // 12288  # experts per board
+WORDS = 2**25 - 8  # per board and channel; one expert row takes 24
+
+
+def capacity(cards, share):  # layers that fit when the CPU computes at most `share` of the rows (kquant_experts.cpp: plan_rows)
+    need = -(-128 * (1 - share) // cards) * 4  # rows per board
+    return min(40, int(WORDS / (24 * max(need, 4))) // 256)
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
-    cards = int(sys.argv[2])
+    cards, share = int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 0.5
+    if not 0 <= share <= 0.9:
+        raise SystemExit("CPU_SHARE must be 0 .. 0.9")
     layers, n_layer = {}, None
     with open(sys.argv[1], "rb") as f:
         r = Reader(f)
@@ -57,9 +65,10 @@ def main():
     if not good:
         print("  no layer has only IQ3_XXS / IQ3_S / Q4_K experts: the boards cannot help with this file", file=sys.stderr)
         raise SystemExit(3)
-    cap = SLOTS // -(-256 // cards)
+    cap = capacity(cards, share)
     take = good[:cap]
-    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) hold %d: %d layers go to the boards" % (len(good), len(trunk), cards, cap, len(take)), file=sys.stderr)
+    print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the rows): %d layers go to the boards"
+          % (len(good), len(trunk), cards, cap, 100 * share, len(take)), file=sys.stderr)
     print(",".join(map(str, take)))
 
 

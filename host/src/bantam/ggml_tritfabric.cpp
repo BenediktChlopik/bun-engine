@@ -19,6 +19,7 @@
 //
 // Environment:
 //   TRITFABRIC_LAYERS    "0,1,2,..." selects the second mode (then TRITFABRIC_EXPERTS / _HOTNESS are not used)
+//   TRITFABRIC_CPU_ROWS  0 = the CPU may not compute any expert rows (default 1: it takes what the boards cannot hold)
 //   TRITFABRIC_EXPERTS   the original AitherZeal GGUF (required)
 //   TRITFABRIC_FPGA      options of tritfabric's --fpga family, e.g. "--fpga --fpga-cards 3 --fpga-images DIR"
 //                        ("" = no board, experts on the host CPU)
@@ -143,8 +144,8 @@ struct Service {
                 t.push_back(std::make_unique<fpga::LinuxVfioTransport>(lo));
             }
         }
-        kq = std::make_unique<kq::KquantExperts>(std::move(t), kq_layers(), std::atoi(env("TRITFABRIC_THREADS", "4").c_str()));
-        std::fprintf(stderr, "[tritfabric] %zu expert layers go to %d FPGA board(s)\n", kq_layers().size(), f.cards);
+        kq = std::make_unique<kq::KquantExperts>(std::move(t), kq_layers(), std::atoi(env("TRITFABRIC_THREADS", "4").c_str()), env("TRITFABRIC_CPU_ROWS", "1") != "0");
+        std::fprintf(stderr, "[tritfabric] %zu expert layers go to %d FPGA board(s), %.0f %% of their rows to the CPU\n", kq_layers().size(), f.cards, 100.0 * kq->rows().cpu_share());
         return *kq;
     }
 

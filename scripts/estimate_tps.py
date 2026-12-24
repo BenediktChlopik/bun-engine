@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Decode speed model for GPU (Bantam) + FPGA boards. A model, not a measurement: python3 scripts/estimate_tps.py
+
+Measured on one real board by the TritFabric authors (reports/m4-gate-g4-onboard.md, 175 MHz): ternary expert 5,614 cycles;
+Q4_K engine 1 word per cycle and channel plus ~400 cycles per job; board round trip 2.7 us.
+Measured on a GTX 1660 SUPER by Bantam's author (lab notebook 5.18, 5.20): ~22 ms per token without expert uploads, limited by
+~2,550 kernel launches rather than by memory bandwidth; ~2 ms of it are the expert matmuls that move to the boards.
+Assumed (nobody has measured this combination): the other GPUs scaled from that, GPU <-> CPU handoff, CPU speed, and the time
+for expert layers that stay in Bantam's GPU cache.
+"""
+import random
+
+CLK, JOB, TRIP = 175e6, 400, 2.7e-6
+TRUNK = 2.1e9               # bytes the GPU reads per token
+GPUS = {                    # memory bandwidth in bytes/s; time = 1660 SUPER time + the extra time to read the weights
+    "GTX 1660": 192e9,
+    "GTX 1660 SUPER / RTX 2060": 336e9,  # the 2060 has more compute, which does not shorten the launches: counted as equal
+}
+gpu_time = lambda bw: 20e-3 + TRUNK / bw - TRUNK / 336e9
+HANDOFF = (4e-3, 8e-3)      # 40 layers, 0.1 .. 0.2 ms each
+CPU_BW = 30e9               # Q4_K rows on the CPU, bytes/s
+CACHE_LAYER = 0.33e-3       # one layer's experts in Bantam's GPU cache, including misses
+N_TRIALS = 20000
+random.seed(1)
+
+
+def mean_max_load(n):       # experts on the busiest board when every expert lives on one board
+    t = 0
+    for _ in range(N_TRIALS):
+        c = [0] * n
+        for _ in range(8):
+            c[random.randrange(n)] += 1
+        t += max(c)
+    return t / N_TRIALS
+
+
+def ternary(n):
+    return 40 * (mean_max_load(n) * 5614 / CLK + TRIP), 0
+
+
+def q4k_whole_experts(n):   # first version: whole experts per board, second trip after the slowest board
+    layers = {1: 10, 2: 21, 3: 31, 4: 40}[n]
+    m = mean_max_load(n)
+    return layers * (m * (8192 + JOB + 4096 + JOB) / CLK + 2 * TRIP), 40 - layers
+
+
+def q4k_rows(n, layers=40):  # now: rows of every expert over all boards, overlapped trips, the rest on the CPU
+    unit = (2**25 - 8) // (layers * 256) // 24 // 4 * 4
+    r = min(unit, -(-128 // n) * 4)
+    cpu_rows = max(0, 512 - n * r)
+    board = 8 * (24 * r + 2 * JOB) / CLK + 2 * TRIP
+    cpu = 8 * 1769472 * cpu_rows / 512 / CPU_BW
+    return layers * max(board, cpu), 40 - layers
+
+
+def show(name, gpu, t):
+    lo, hi = (gpu + t[0] + h + t[1] * CACHE_LAYER for h in HANDOFF)
+    print("  %-46s GPU %4.1f + experts %4.1f + GPU cache %3.1f + handoff 4 .. 8 ms = %2.0f - %2.0f tok/s"
+          % (name, gpu * 1e3, t[0] * 1e3, t[1] * CACHE_LAYER * 1e3, 1 / hi, 1 / lo))
+
+
+for g, bw in GPUS.items():
+    print(g)
+    for n in (2, 3, 4):
+        show("%d boards, AitherZeal (ternary)" % n, gpu_time(bw), ternary(n))
+        show("%d boards, UD-IQ3_XXS, first version" % n, gpu_time(bw), q4k_whole_experts(n))
+        show("%d boards, UD-IQ3_XXS, row split + CPU slice" % n, gpu_time(bw), q4k_rows(n))
+print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")

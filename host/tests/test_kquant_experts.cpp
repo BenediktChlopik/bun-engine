@@ -89,8 +89,25 @@ int main() {
                 ref[static_cast<size_t>((t * K + k) * kq::kE + r)] = static_cast<float>(a);
             }
         }
+    for (int n : {1, 2, 3, 4, 5}) {
+        const kq::RowPlan full = kq::plan_rows(kq::layer_capacity(n), n, false), all = kq::plan_rows(40, n, true);
+        std::printf("%d board(s): %d layers without the CPU; all 40 layers with %.1f %% of the rows on the CPU\n", n, kq::layer_capacity(n), 100 * all.cpu_share());
+        CHECK(full.cpu_rows() == 0, "the capacity needs no CPU rows");
+        for (const auto* p : {&full, &all})
+            for (int c = 0; c < n; ++c) {
+                const int r = p->begin[static_cast<size_t>(c) + 1] - p->begin[static_cast<size_t>(c)];
+                CHECK(r > 0 && r % 4 == 0 && static_cast<uint64_t>(p == &all ? 40 : kq::layer_capacity(n)) * 256 * 24 * static_cast<uint64_t>(r) + 8 <= fpga::kDdrWordsPerCh, "rows fit the board");
+            }
+    }
+    CHECK(kq::layer_capacity(1) == 10 && kq::layer_capacity(2) == 21 && kq::layer_capacity(3) == 31 && kq::layer_capacity(4) == 40, "layer capacity");
     std::vector<float> first;
-    for (int n = 1; n <= 3; ++n) {
+    // the last round plans 40 layers (2 loaded), so the CPU computes its share of the rows
+    for (int round = 1; round <= 5; ++round) {
+        const int n = round <= 3 ? round : round == 4 ? 3 : 1;
+        std::vector<int> planned{3, 7};
+        if (round >= 4)
+            for (int l = 0; l < 40; ++l)
+                if (l != 3 && l != 7) planned.push_back(l);
         std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
         for (int i = 0; i < n; ++i) {
             fpga::MockOptions mo;
@@ -98,7 +115,8 @@ int main() {
             mo.unpack_cache_bytes = 0;
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
-        kq::KquantExperts ex(std::move(bs), {3, 7}, 2);
+        kq::KquantExperts ex(std::move(bs), planned, 2);
+        CHECK((ex.rows().cpu_rows() > 0) == (round >= 4), "CPU rows only when the boards are full");
         ex.load(7, kq::Part::Down, td, down.data());
         CHECK(!ex.ready(7), "a layer without gate / up is not ready");
         ex.load(7, kq::Part::Up, tg, up.data());
@@ -109,10 +127,10 @@ int main() {
         double e2 = 0, s2 = 0;
         for (size_t i = 0; i < ref.size(); ++i) e2 += (out[i] - ref[i]) * (out[i] - ref[i]), s2 += ref[i] * ref[i];
         const double rel = std::sqrt(e2 / s2);
-        std::printf("%d board(s): expert outputs vs float FFN on the original IQ3 weights: relative error %.4f\n", n, rel);
+        std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original IQ3 weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
         CHECK(rel < 0.04, "%d boards: outputs differ", n);
-        if (n == 1) first = out;
-        else CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "%d boards differ from one board", n);
+        if (round == 1) first = out;
+        else CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
         std::vector<float> one(static_cast<size_t>(K) * kq::kE);
         ex.compute(7, 1, x.data() + 5 * kq::kE, kq::kE, sel.data() + 5 * 256, 256, K, one.data());
         double w = 0;

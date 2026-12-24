@@ -15,6 +15,7 @@
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
+#   CPU_SHARE (UD quants: how much of the expert rows the CPU may take when the boards are full, default 0.5; 0 = none),
 #   IMAGES, THREADS (CPU threads of the expert path), Q4_DISPLAY_MIB / Q4_HOST (Bantam's)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -84,11 +85,12 @@ run_ud() {
   export Q4_BIN="$BIN" Q4_MODELS="$UD_MODELS"
   if ((CARDS > 0)); then
     check >/dev/null || exit 1
-    layers="$(python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "$quant")" "$CARDS")" || { [[ $? == 3 ]] || exit 1; }
+    layers="$(python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "$quant")" "$CARDS" "${CPU_SHARE:-0.5}")" || { [[ $? == 3 ]] || exit 1; }
   fi
   if [[ -n "$layers" ]]; then
     export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_LAYERS="$layers" TRITFABRIC_FPGA="${TRITFABRIC_FPGA:---fpga} --fpga-cards $CARDS"
     export TRITFABRIC_THREADS="${THREADS:-$(lscpu -p=core,socket | grep -v '^#' | sort -u | wc -l)}"
+    [[ "${CPU_SHARE:-0.5}" =~ ^0*(\.0*)?$ ]] && export TRITFABRIC_CPU_ROWS=0
     # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
     export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=TRITFABRIC"
     echo "experts : $(tr ',' '\n' <<<"$layers" | wc -l) layers on $CARDS FPGA board(s), the others in Bantam's GPU cache / CPU"
@@ -181,7 +183,7 @@ case "$cmd" in
   download) need_submodule; (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
   layers)
     ((CARDS > 0)) || die "no board bound to vfio-pci; set CARDS=N"
-    python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "${1:-UD-IQ3_XXS}")" "$CARDS" ;;
+    python3 "$ROOT/scripts/bantam_layers.py" "$(ud_file "${1:-UD-IQ3_XXS}")" "$CARDS" "${CPU_SHARE:-0.5}" ;;
   update)
     need_submodule
     [[ -z "$(git -C "$BANTAM" status --porcelain)" ]] || die "third_party/bantam has local changes"

@@ -167,6 +167,7 @@ cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or
 
 ```bash
 git submodule update --init
+scripts/gpu_driver.sh           # check: last line "result    ready"; otherwise ask the human before: scripts/gpu_driver.sh install
 scripts/bantam.sh build          # check: the last line starts with "TRITFABRIC:"
 scripts/bantam.sh model          # MODEL=... if the GGUF is elsewhere
 CARDS=0 scripts/bantam.sh run --dry-run   # check: a line "plan    : AitherZeal ..."
