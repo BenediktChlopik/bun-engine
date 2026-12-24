@@ -1,6 +1,7 @@
 // UD-IQ3_XXS experts on the boards' Q4_K engine: (1) the conversion against ggml's own decoder, (2) 1..3 mock boards against a
 // plain float expert FFN computed from ggml's decoding of the ORIGINAL 3-bit weights. The mock refuses what tf_matrix_core refuses.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -59,7 +60,7 @@ static void check_column_rule() {
     t.close();
 }
 
-int main() {
+int main(int argc, char**) {
     check_column_rule();
     std::mt19937 rng(11);
     for (const ggml_type t : {GGML_TYPE_IQ3_S, GGML_TYPE_IQ3_XXS, GGML_TYPE_Q4_K}) {
@@ -82,11 +83,44 @@ int main() {
         std::printf("%-8s -> q4_k: relative RMS change %.5f, %.2f %% of the weights moved by more than 2 %%\n", ggml_type_name(t), rel, 100.0 * static_cast<double>(outer) / static_cast<double>(n));
         CHECK(rel < (t == GGML_TYPE_Q4_K ? 1e-12 : t == GGML_TYPE_IQ3_S ? 5e-4 : 0.02), "%s: conversion error too large", ggml_type_name(t));
     }
-    CHECK(!kq::convertible(GGML_TYPE_IQ4_XS) && !kq::convertible(GGML_TYPE_Q3_K), "types without an evenly spaced 32-block grid are refused");
+    CHECK(!kq::convertible(GGML_TYPE_Q3_K) && !kq::convertible(GGML_TYPE_IQ2_XS), "types that the conversion does not know are refused");
+    {   // IQ4_XS is quantized a second time. Bell-shaped weights, quantized by ggml itself, so that the numbers can be compared
+        const int64_t nb = 4000, n = nb * 256;
+        std::vector<float> w(static_cast<size_t>(n)), y(w);
+        std::normal_distribution<float> nd;
+        for (int64_t i = 0; i < nb; ++i) {
+            const float s = 0.01f * std::exp(0.3f * nd(rng));
+            for (int64_t j = 0; j < 256; ++j) w[static_cast<size_t>(i * 256 + j)] = s * nd(rng);
+        }
+        const auto rms = [&](const std::vector<float>& a) {
+            double e = 0, s = 0;
+            for (size_t i = 0; i < w.size(); ++i) e += std::pow(double(a[i]) - w[i], 2), s += double(w[i]) * w[i];
+            return 100 * std::sqrt(e / s);
+        };
+        double err[4];
+        std::vector<uint8_t> src;
+        const ggml_type types[] = {GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S, GGML_TYPE_Q4_K, GGML_TYPE_IQ4_XS};
+        for (int k = 0; k < 4; ++k) {
+            src.resize(ggml_row_size(types[k], n));
+            ggml_quantize_chunk(types[k], w.data(), src.data(), 0, 1, n, nullptr);
+            ggml_get_type_traits(types[k])->to_float(src.data(), y.data(), n);
+            err[k] = rms(y);
+        }
+        std::vector<BlockQ4_K> q(static_cast<size_t>(nb));
+        const auto t0 = std::chrono::steady_clock::now();
+        kq::to_q4k(GGML_TYPE_IQ4_XS, src.data(), q.data(), nb);
+        const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        ggml_get_type_traits(GGML_TYPE_Q4_K)->to_float(q.data(), y.data(), n);
+        const double conv = rms(y);
+        std::printf("quantization error on bell-shaped weights: iq3_xxs %.1f %%, iq3_s %.1f %%, q4_K %.1f %%, iq4_xs %.1f %%, iq4_xs converted for the boards %.1f %% (%.0f M weights/s per thread)\n",
+                    err[0], err[1], err[2], err[3], conv, static_cast<double>(n) / dt / 1e6);
+        CHECK(conv < 1.4 * err[3] && conv < err[1], "iq4_xs: conversion error too large");
+    }
 
     // one expert set, layers 3 and 7
     const int64_t ne = int64_t{kq::kNExp} * kq::kE * kq::kFF;
-    const ggml_type tg = GGML_TYPE_IQ3_XXS, td = GGML_TYPE_IQ3_S;
+    // the layers 0-23 of the UD-IQ3_XXS file, or with an argument the layers 24-31
+    const ggml_type tg = argc > 1 ? GGML_TYPE_IQ4_XS : GGML_TYPE_IQ3_XXS, td = argc > 1 ? GGML_TYPE_Q4_K : GGML_TYPE_IQ3_S;
     const auto gate = random_blocks(tg, ne / 256, rng, 0.0008f), up = random_blocks(tg, ne / 256, rng, 0.0008f), down = random_blocks(td, ne / 256, rng, 0.0008f);
     const int T = 70, K = 8;
     std::vector<float> x(static_cast<size_t>(T) * kq::kE), ref(static_cast<size_t>(T * K) * kq::kE);
@@ -175,8 +209,8 @@ int main() {
         double e2 = 0, s2 = 0;
         for (size_t i = 0; i < ref.size(); ++i) e2 += (out[i] - ref[i]) * (out[i] - ref[i]), s2 += ref[i] * ref[i];
         const double rel = std::sqrt(e2 / s2);
-        std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original IQ3 weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
-        CHECK(rel < 0.04, "%d boards: outputs differ", n);
+        std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
+        CHECK(rel < (argc > 1 ? 0.12 : 0.04), "%d boards: outputs differ", n);
         if (round == 1) first = out;
         else if (!dsp) CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
         std::vector<float> one(static_cast<size_t>(K) * kq::kE);

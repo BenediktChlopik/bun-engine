@@ -4,7 +4,7 @@
 It talks nonsense, but every engine must compute the SAME nonsense from it, so it can check the Bantam integration end to end
 without the 22 GB download. The 13 GiB n-gram table is a hole in the file (zeros). ~10 GB on disk. Needs numpy.
 usage: make_synthetic_model.py OUT.gguf [SEED [iq3|iq3mtp]]
-With "iq3" it imitates UD-IQ3_XXS instead: IQ3_XXS gate / up and IQ3_S down experts (layer 2: IQ4_XS, which the boards cannot take).
+With "iq3" it imitates UD-IQ3_XXS instead: IQ3_XXS gate / up and IQ3_S down experts (layer 2: IQ4_XS, which is quantized a second time for the boards).
 "iq3mtp" also appends the MTP draft block (blk.40, Q4_K experts), as the UD files carry it; blk.0 .. 39 are the same.
 """
 import struct

@@ -595,6 +595,7 @@ if (TRITFABRIC_BANTAM_LLAMA)
     target_include_directories(test_kquant_experts PRIVATE "${TRITFABRIC_BANTAM_LLAMA}/ggml/include")
     target_link_libraries(test_kquant_experts PRIVATE tritfabric_fpga1768 "${BANTAM_GGML_BASE}")
     add_test(NAME kquant_experts COMMAND test_kquant_experts)
+    add_test(NAME kquant_experts_iq4 COMMAND test_kquant_experts iq4)
 endif()
 
 # feed-forward layers of dense models (docs/muse.md) on mock boards against the host's Q4_K kernels; needs no model and no llama.cpp

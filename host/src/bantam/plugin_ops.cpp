@@ -11,7 +11,7 @@
 
 namespace tritfabric::plugin {
 
-static_assert(GGML_TYPE_Q4_K == kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == kq::kTypeIq3S);
+static_assert(GGML_TYPE_Q4_K == kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == kq::kTypeIq3S && GGML_TYPE_IQ4_XS == kq::kTypeIq4Xs);
 
 std::string env(const char* k, const char* dflt) {
     const char* v = std::getenv(k);

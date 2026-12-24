@@ -5,6 +5,10 @@
 // rounding of one offset); IQ3_XXS stores 15.5 instead of 15 as its outermost magnitude, which becomes 15 (-3.2 % there).
 // The price is size: 4.5 instead of 3.06 / 3.44 bits per weight in board memory.
 //
+// IQ4_XS (layers 24-39 of Unsloth's UD-IQ3_XXS file use it) has 16 levels that are NOT evenly spaced, so this conversion is a second
+// quantization: the best evenly spaced levels for the range that each group of 32 weights uses. On bell-shaped weights the error grows from
+// 7.7 % to 10.1 % RMS in these layers (Q4_K 7.1 %, IQ3_S 16.6 %, IQ3_XXS 21.3 %). The new core (fpga/rtl/nc) needs no conversion.
+//
 // Every expert is cut by ROWS over all boards, so 8 experts load N boards equally (whole experts per board would leave the
 // boards waiting for the unluckiest one). What the boards cannot hold stays in host memory; the CPU computes it while they work.
 //
@@ -41,8 +45,8 @@ inline constexpr size_t kLayerBytes = size_t{3} * kE * kFF * kNExp / 256 * sizeo
 inline constexpr size_t kReservedRam = size_t{20} << 30;  // stays free: the n-gram table in the page cache (13 GiB), the rest of the model, the system
 inline constexpr int kRowUnit = 4;                        // the core writes 32-byte lines
 
-inline constexpr int kTypeQ4K = 12, kTypeIq3Xxs = 18, kTypeIq3S = 21;  // ggml type ids
-constexpr bool convertible(int ggml_type) { return ggml_type == kTypeQ4K || ggml_type == kTypeIq3Xxs || ggml_type == kTypeIq3S; }
+inline constexpr int kTypeQ4K = 12, kTypeIq3Xxs = 18, kTypeIq3S = 21, kTypeIq4Xs = 23;  // ggml type ids
+constexpr bool convertible(int ggml_type) { return ggml_type == kTypeQ4K || ggml_type == kTypeIq3Xxs || ggml_type == kTypeIq3S || ggml_type == kTypeIq4Xs; }
 size_t block_bytes(int ggml_type);  // per 256 weights
 // n_blocks blocks of 256 weights -> Q4_K (a copy for Q4_K itself)
 void to_q4k(int ggml_type, const uint8_t* src, BlockQ4_K* dst, int64_t n_blocks);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -25,19 +26,25 @@ constexpr int kMaxSlots = 1024;  // (token, expert) pairs per device batch
 static_assert(kRowUnit * kGuWords % kDdrBurstWords == 0 && kRowUnit * kDnWords % kDdrBurstWords == 0 && kBaseWord % kDdrBurstWords == 0);
 static_assert(kNExp % kGroup == 0);
 
+// ggml's packing of the 6-bit scales and of the 4-bit levels
+void put_scales(const uint8_t ls[8], const uint8_t lm[8], uint8_t* s) {
+    for (int j = 0; j < 4; ++j) {
+        s[j] = static_cast<uint8_t>(ls[j] | (ls[j + 4] >> 4) << 6);
+        s[j + 4] = static_cast<uint8_t>(lm[j] | (lm[j + 4] >> 4) << 6);
+        s[j + 8] = static_cast<uint8_t>((ls[j + 4] & 15) | (lm[j + 4] & 15) << 4);
+    }
+}
+void put_levels(const uint8_t q[256], uint8_t* qs) {
+    for (int j = 0; j < 256; j += 64)
+        for (int l = 0; l < 32; ++l) qs[j / 2 + l] = static_cast<uint8_t>(q[j + l] | (q[j + 32 + l] << 4));
+}
+
 // w = d (2s + 1) * m with odd m in [-15, 15]  ==  D * ls * q - M * lm,  D = 2 d, M = 15 d, ls = lm = 2s + 1, q = (m + 15) / 2
 void put_block(float d, const uint8_t ls[8], const uint8_t q[256], BlockQ4_K* o) {
     o->d = kern::fp32_to_fp16(2.0f * d);
     o->dmin = kern::fp32_to_fp16(15.0f * d);
-    uint8_t* s = o->scales;
-    for (int j = 0; j < 4; ++j) s[j] = s[j + 4] = ls[j];
-    for (int j = 4; j < 8; ++j) {
-        s[j + 4] = static_cast<uint8_t>((ls[j] & 15) | ((ls[j] & 15) << 4));
-        s[j - 4] |= static_cast<uint8_t>((ls[j] >> 4) << 6);
-        s[j] |= static_cast<uint8_t>((ls[j] >> 4) << 6);
-    }
-    for (int j = 0; j < 256; j += 64)
-        for (int l = 0; l < 32; ++l) o->qs[j / 2 + l] = static_cast<uint8_t>(q[j + l] | (q[j + 32 + l] << 4));
+    put_scales(ls, ls, o->scales);
+    put_levels(q, o->qs);
 }
 
 struct BlockIq3S {
@@ -45,6 +52,75 @@ struct BlockIq3S {
     uint8_t qs[64], qh[8], signs[32], scales[4];
 };
 static_assert(sizeof(BlockIq3S) == 110);
+struct BlockIq4Xs {
+    uint16_t d, scales_h;
+    uint8_t scales_l[4], qs[128];
+};
+static_assert(sizeof(BlockIq4Xs) == 136);
+
+// ggml's kvalues_iq4nl, and for every range a..b of them the 16 evenly spaced levels lo + st q with the smallest error. A level counts by how
+// often it occurs in bell-shaped weights.
+constexpr int kNl[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
+struct EvenLevels {
+    float lo[16][16], st[16][16];
+    EvenLevels() {
+        double w[16];
+        for (int i = 0; i < 16; ++i) w[i] = std::exp(-0.5 * kNl[i] * kNl[i] / 2500.0) * (i == 0 ? 23 : i == 15 ? 24 : (kNl[i + 1] - kNl[i - 1]) / 2.0);
+        for (int a = 0; a < 16; ++a)
+            for (int b = a; b < 16; ++b) {
+                double best = 1e300;
+                lo[a][b] = static_cast<float>(kNl[a]), st[a][b] = 1;
+                for (double s = 1; b > a && s <= 17; s += 0.125)
+                    for (double l = kNl[a] - s; l <= kNl[a] + s; l += s / 8) {
+                        double e = 0;
+                        for (int i = a; i <= b; ++i) {
+                            const double x = l + s * std::clamp(std::round((kNl[i] - l) / s), 0.0, 15.0) - kNl[i];
+                            e += w[i] * x * x;
+                        }
+                        if (e < best) best = e, lo[a][b] = static_cast<float>(l), st[a][b] = static_cast<float>(s);
+                    }
+            }
+    }
+};
+
+void iq4xs_block(const uint8_t* src, BlockQ4_K* o) {
+    static const EvenLevels ev;
+    BlockIq4Xs x;
+    std::memcpy(&x, src, sizeof x);
+    float d = kern::fp16_to_fp32(x.d);
+    const bool flip = d < 0;
+    d = std::fabs(d);
+    float scale[8], lo[8], st[8];
+    uint8_t n[256];
+    float mst = 0, mlo = 0;
+    for (int b = 0; b < 8; ++b) {
+        int s = static_cast<int>(((x.scales_l[b / 2] >> (4 * (b & 1))) & 15) | (((x.scales_h >> (2 * b)) & 3) << 4)) - 32;
+        if (flip) s = -s;
+        int mn = 15, mx = 0;
+        for (int j = 0; j < 16; ++j) {
+            const uint8_t v = x.qs[16 * b + j];
+            n[32 * b + j] = v & 15, n[32 * b + 16 + j] = v >> 4;
+            mn = std::min({mn, v & 15, v >> 4}), mx = std::max({mx, v & 15, v >> 4});
+        }
+        scale[b] = static_cast<float>(s);
+        const float u = std::fabs(scale[b]);
+        st[b] = u * ev.st[mn][mx];
+        lo[b] = s < 0 ? u * (ev.lo[mn][mx] + 15 * ev.st[mn][mx]) : -u * ev.lo[mn][mx];  // -(lowest level), Q4_K can only subtract
+        lo[b] = std::max(lo[b], 0.0f);
+        mst = std::max(mst, st[b]), mlo = std::max(mlo, lo[b]);
+    }
+    o->d = kern::fp32_to_fp16(mst / 63 * d), o->dmin = kern::fp32_to_fp16(mlo / 63 * d);
+    uint8_t ls[8], lm[8], q[256];
+    for (int b = 0; b < 8; ++b) {
+        ls[b] = static_cast<uint8_t>(mst > 0 ? std::lround(63 * st[b] / mst) : 0), lm[b] = static_cast<uint8_t>(mlo > 0 ? std::lround(63 * lo[b] / mlo) : 0);
+        const float step = mst / 63 * ls[b], off = mlo / 63 * lm[b];
+        uint8_t map[16];
+        for (int i = 0; i < 16; ++i) map[i] = static_cast<uint8_t>(step > 0 ? std::clamp(std::lround((scale[b] * static_cast<float>(kNl[i]) + off) / step), 0L, 15L) : 0);
+        for (int j = 32 * b; j < 32 * b + 32; ++j) q[j] = map[n[j]];
+    }
+    put_scales(ls, lm, o->scales);
+    put_levels(q, o->qs);
+}
 
 inline void put8(uint32_t g1, uint32_t g2, uint8_t sign, bool xxs, uint8_t* q) {
     for (int j = 0; j < 8; ++j) {
@@ -61,6 +137,7 @@ size_t block_bytes(int t) {
         case kTypeQ4K: return sizeof(BlockQ4_K);
         case kTypeIq3Xxs: return sizeof(BlockIQ3_XXS);
         case kTypeIq3S: return sizeof(BlockIq3S);
+        case kTypeIq4Xs: return sizeof(BlockIq4Xs);
         default: throw std::invalid_argument("kquant experts: ggml type " + std::to_string(t) + " does not fit the boards' Q4_K engine");
     }
 }
@@ -69,6 +146,10 @@ void to_q4k(int type, const uint8_t* src, BlockQ4_K* dst, int64_t n) {
     const size_t bb = block_bytes(type);
     if (type == kTypeQ4K) {
         std::memcpy(dst, src, bb * static_cast<size_t>(n));
+        return;
+    }
+    if (type == kTypeIq4Xs) {
+        for (int64_t i = 0; i < n; ++i, src += bb) iq4xs_block(src, dst + i);
         return;
     }
     uint8_t q[256], ls[8];
