@@ -123,6 +123,10 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
 - **Every other GPU:** a block of whole layers with their experts, as many as fit. So data crosses to it once per token, not per layer.
 - **Boards:** the layers whose experts fit no GPU. Whatever is still left runs on the CPU.
+- **Without boards (`--experts cache`, the default for `CARDS=0`):** no expert has a fixed place. They wait in pinned RAM, and all GPUs
+  share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
+  ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
+  `--experts place` gives every layer a fixed home instead.
 - **Memory:** `llama-fit-params` estimates every candidate plan; `cluster.py` keeps Bantam's reserve for CUDA free on each card.
 - **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
   `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
@@ -130,5 +134,6 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 Second machine: `scripts/bantam.sh build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
 login and no encryption: trusted LAN only, and block the port in the firewall for everyone else.
 
-Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board, all on one machine. Real GPUs, CUDA
+Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
+(random weights), and pinned loading (`-lm none`) did not fit the test machine. Real GPUs, CUDA
 over RPC and a real network are untested.

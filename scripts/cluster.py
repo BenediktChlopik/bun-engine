@@ -2,11 +2,13 @@
 """Run one ordinary quant (UD-IQ3_XXS ...) on several GPUs plus the FPGA boards. Started by: scripts/bantam.sh cluster
 
   scripts/bantam.sh cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P]
-                            [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--dry-run] [-- extra llama-server args]
+                            [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--experts auto|cache|place] [--dry-run] [-- extra llama-server args]
 
 Every GPU gets whole layers. The "main" GPU (the fastest one in this machine) has the last layers and the output; each other GPU
 gets a block of layers WITH their experts, so a token enters and leaves it once, also over the network (--rpc). The main GPU
 fills its memory with experts too, the boards take what is left, and only what does not fit there either goes to the CPU.
+Without boards the GPUs instead share Bantam's expert cache (--experts cache): all experts wait in pinned RAM, and every GPU keeps the
+ones its own layers use most. About half of all experts fit on two 6 GB cards, so few have to be uploaded per token.
 llama.cpp itself estimates the memory (llama-fit-params, a dry run without allocation). See docs/bantam.md, "Cluster".
 """
 import argparse
@@ -86,9 +88,13 @@ class Plan:
     def __init__(self, a, model, order, cards):
         self.a, self.order, self.cards = a, order, cards
         self.n_all, self.n_trunk, self.experts = model
-        self.blocks, self.n_main = [], 0
+        self.blocks, self.n_main, self.cache = [], 0, None
+        # the draft layer's experts and its context live on the main GPU; with boards its experts go there
+        self.draft = 0 if not a.mtp else 600 + (0 if cards else sum(self.experts[il][0] for il in range(self.n_trunk, self.n_all)))
 
     def place(self):
+        if self.cache is not None:
+            return [], [], list(range(self.n_trunk))  # "CPU" = pinned RAM behind the GPUs' cache
         start = sum(self.blocks)
         rest = list(range(start, self.n_trunk))
         cap = min(capacity(self.cards, self.a.cpu_share) - self.a.mtp, self.a.board_layers) if self.cards else 0
@@ -100,12 +106,12 @@ class Plan:
         draft = list(range(self.n_trunk, self.n_all))
         if self.a.mtp and self.cards:
             fpga += draft
-        elif draft:
-            cpu += draft  # not loaded without --mtp
         return main, fpga, cpu
 
     def args(self, dry):
         main, fpga, cpu = self.place()
+        if dry and self.a.mtp:
+            fpga = [il for il in fpga if il < self.n_trunk]
         if dry:
             cpu, fpga = cpu + fpga, []  # the dry run needs no plugin: both are outside the GPUs
         ot = [PATTERN % (ranges(x), b) for x, b in ((fpga, "TRITFABRIC"), (cpu, "CPU")) if x]
@@ -127,7 +133,7 @@ class Plan:
             raise SystemExit("llama-fit-params failed:\n" + r.stdout[-800:] + r.stderr[-1500:])
         # Bantam's reserve for the CUDA context and graphs (lab notebook 5.20); the draft context lives on the main GPU
         slack = 650 + self.a.ub // 8 + self.a.ctx // 2048
-        return [d[2] - used.get(d[0], 0) - slack - (600 if self.a.mtp and d is self.order[-1] else 0) for d in self.order]
+        return [d[2] - used.get(d[0], 0) - slack - (int(self.draft) if d is self.order[-1] else 0) for d in self.order]
 
     def fits(self, blocks, n_main):
         self.blocks, self.n_main = list(blocks), n_main
@@ -161,6 +167,39 @@ class Plan:
         return spare
 
 
+    def solve_cache(self):
+        """llama.cpp splits the cache budget like the layers (-ts): find the split whose common budget is largest"""
+        n, total, seen = len(self.order), self.n_all + 1, {}
+        self.__init__(self.a, (self.n_all, self.n_trunk, self.experts), self.order, 0)  # the boards take no part
+        self.cache = 0
+
+        def budget(blocks):
+            key = tuple(blocks)
+            if key not in seen:
+                spare = self.fits(blocks, 0)
+                share = blocks + [total - sum(blocks)]
+                room = [s * total / k for s, k in zip(spare, share)]
+                seen[key] = (min(room), room)
+            return seen[key]
+
+        free = [d[2] for d in self.order]
+        blocks = [max(1, min(self.n_trunk - n, round(self.n_trunk * f / sum(free)))) for f in free[:-1]]
+        while True:
+            best, room = budget(blocks)
+            tight, loose = room.index(min(room)), room.index(max(room))
+            new = list(blocks)  # one layer from the tightest to the loosest GPU
+            if tight < n - 1:
+                new[tight] -= 1
+            if loose < n - 1:
+                new[loose] += 1
+            if tight == loose or min(new, default=1) < 1 or sum(new) >= self.n_trunk or budget(new)[0] <= best:
+                break
+            blocks = new
+        spare = self.fits(blocks, 0)
+        self.cache = int(best)
+        return spare
+
+
 def main():
     ap = argparse.ArgumentParser(usage=__doc__)
     ap.add_argument("--bin", required=True)
@@ -179,6 +218,7 @@ def main():
     ap.add_argument("--port", default="8080")
     ap.add_argument("--mtp", action="store_true")
     ap.add_argument("--board-layers", type=int, default=40, help="at most this many trunk layers on the boards")
+    ap.add_argument("--experts", default="auto", choices=("auto", "cache", "place"))
     ap.add_argument("--dry-run", action="store_true")
     argv = sys.argv[1:]
     extra = []
@@ -200,25 +240,52 @@ def main():
     main_gpu = next((d for d in gpus if d[0] == a.main), None) or max(gpus, key=lambda d: (d[0].startswith("CUDA"), speed(d), d[2]))
     order = [d for d in gpus if d is not main_gpu] + [main_gpu]
     plan = Plan(a, model, order, a.cards)
-    spare = plan.solve()
+    need = sum(model[2][il][0] for il in range(model[1]))
+    ram = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 1024
+    pinned = need + 6 * 1024 <= ram  # Bantam's margin: 2.5 GiB for host buffers, 3.5 GiB for the system
+    spare = None
+    if a.experts != "place" and not (a.experts == "auto" and a.cards):
+        if need > sum(d[2] for d in order) * 0.75 or a.experts == "cache":  # otherwise try to hold all of them for good
+            spare = plan.solve_cache()
+            if plan.cache < 300:
+                if a.experts == "cache":
+                    raise SystemExit("no room for an expert cache: use a smaller --ctx or --ub")
+                plan.cache = spare = None
+    if spare is None:
+        spare = plan.solve()
     on_main, fpga, cpu = plan.place()
+    if plan.cache:
+        first, share = 0, [n / (model[0] + 1) for n in plan.blocks + [model[0] + 1 - sum(plan.blocks)]]
+        for (dev, name, free), n, s in zip(order, plan.blocks + [model[1] - sum(plan.blocks)], share):
+            say("%-8s: %s, %d MiB free: layers %d-%d%s, expert cache %d MiB" % (dev, name, free, first, first + n - 1, " + output" * (dev == main_gpu[0]), plan.cache * s))
+            first += n
+        say("cache   : %d of %d MiB of experts (%.0f %%), the rest in %s RAM" % (min(plan.cache, need), need, min(100, 100 * plan.cache / need), "pinned" if pinned else "file-backed"))
+        if a.cards:
+            say("note    : the boards are not used with --experts cache")
+        if not pinned:
+            say("warning : these experts want %.0f GiB of RAM, this machine has %.0f: misses will be slow. Try QUANT_NAME=UD-IQ2_XXS" % (need / 1024 + 6, ram / 1024))
     trunk_fpga, cpu = [il for il in fpga if il < model[1]], [il for il in cpu if il < model[1]]
 
     first = 0
-    for (dev, name, free), n, s in zip(order, plan.blocks + [0], spare):
+    for (dev, name, free), n, s in zip(order, plan.blocks + [0], spare) if not plan.cache else ():
         what = "layers %d-%d with their experts" % (first, first + n - 1) if n else "layers %d-%d + output, experts of %d of them" % (first, model[1] - 1, len(on_main))
         say("%-8s: %s, %d MiB free: %s, %d MiB left over" % (dev, name, free, what, s))
         first += n
-    say("FPGA    : %d board(s): experts of %d layers%s" % (a.cards, len(trunk_fpga), " + the draft head" if a.mtp and a.cards else ""))
-    say("CPU     : experts of %d layers" % len(cpu))
-    if a.cards and not fpga:
+    if not plan.cache:
+        say("FPGA    : %d board(s): experts of %d layers%s" % (a.cards, len(trunk_fpga), " + the draft head" if a.mtp and a.cards else ""))
+        say("CPU     : experts of %d layers" % len(cpu))
+    if a.cards and not fpga and not plan.cache:
         say("note    : everything fits on the GPUs, the boards stay idle (a longer --ctx would change that)")
-    if main_gpu[0].startswith("RPC") and (fpga or cpu):
+    if a.mtp:
+        say("draft   : MTP head, experts on %s" % ("the boards" if a.cards and not plan.cache else main_gpu[0]))
+    if main_gpu[0].startswith("RPC") and (fpga or cpu) and not plan.cache:
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "-np", "1", "--jinja", "--host", a.host, "--port", a.port]
     if a.mtp:
         cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
+    if plan.cache:
+        cmd += ["--moe-cache-mib", str(plan.cache)] + (["-lm", "none"] if pinned else [])
     cmd += extra
     env = dict(os.environ)
     if fpga:
