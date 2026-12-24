@@ -62,7 +62,7 @@ model on the GPU. Accepted guesses are free tokens. Numbers and assumptions: `py
 
 ## Does it fit?
 
-DSP blocks per board, of 1,518 (counted in the netlist from yosys, not by Quartus): matrix unit 1,104, GDN 150, hyper-connections 132,
+DSP blocks per board, of 1,518 (netlist from yosys, the quantizer by hand; not from Quartus): matrix unit 1,104, GDN 150, hyper-connections 132,
 quantizer 22 = **1,408**. The 110 left have to do for attention and experts. That is tight: the experts must share the matrix unit's multipliers.
 
 ## Test

@@ -354,7 +354,7 @@ checks 8 guessed tokens for every pass over the weights, because DDR4 is the lim
   at 175 MHz); still needs a Quartus build and a board.
 - [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
   `build-linux/nc_probe --p2p`.
-- [ ] **4. Building blocks** in simulation, each checked against a reference: 
+- [ ] **4. Building blocks** in simulation, each checked against a reference:
   - [x] matrix engine, GDN state, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
   - [ ] attention, router, experts, output, sequencer with its compiler, second PCIe window in the shell
 - [ ] **5. One whole layer** in simulation, same numbers as the reference.
