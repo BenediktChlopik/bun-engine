@@ -14,6 +14,7 @@ Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
 | One GPU | `run`, no FPGA | easiest start |
 | Two GPUs | `cluster --mtp`, no FPGA | fastest single chat without untested FPGA parts |
 | Two GPUs + boards, one chat | `cluster --mtp` with `CARDS=1` | a few tok/s more at best; not tested on a real board |
+| Several people, one model | `serve --users N` | everybody gets the same share of the speed |
 | GPUs + boards, two requests at a time | `dual` | GPUs and boards work independently |
 | Muse Glimmer 1.5 30B | `muse` | a dense model; the FPGAs help even a single chat |
 | Only boards | `start_server.sh` | works without a GPU, with the weaker AitherZeal model |
@@ -171,6 +172,26 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
 
 Docker and systemd: [INSTALLATION.md](INSTALLATION.md), written so that an AI agent can follow it.
 
+### Several users
+
+```bash
+scripts/bantam.sh users add anna                                          # prints anna's key; one per person
+CARDS=0 Q4_HOST=192.168.1.10 scripts/bantam.sh serve --users 4 --mtp      # your LAN address; port 8080
+```
+
+Everybody uses `http://192.168.1.10:8080/v1` with their own key in any app that speaks the OpenAI API.
+
+- **Equal shares:** every user gets one step in turn. While someone sends a long text, the others keep about half of their speed instead of
+  nearly stopping (simulated: 55 % instead of 12 %).
+- **More requests do not mean more speed:** one request per person runs, a second one only while a place stays free. When more than N people
+  write, the one who has waited longest since their last turn is next.
+- **The speed is shared, not multiplied.** Two users together should get a bit more than one alone; how much has not been measured.
+  `scripts/bantam.sh bench --users 4` shows it (on a server without keys, or with `BENCH_KEYS=key1,key2,...`).
+- **Context:** `--ctx` is per person here, default 16384. More users or more context leave less room for the expert cache.
+- **No encryption:** trusted LAN only, or behind a VPN or an HTTPS proxy. Without keys it listens on this machine only.
+
+After an update run `scripts/bantam.sh build-fast` once more: the equal split is a patch in that engine.
+
 ### FPGAs
 
 1. Get the bitstream: it is not in this repository, but in the [original project's releases](https://github.com/flufy3d/TritFabric/releases)
@@ -203,6 +224,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 - **3-bit models on the FPGAs** without a new bitstream (IQ3_XXS weights change by ~1.9 %).
 - **Several boards and several GPUs** for one model, with automatic planning.
 - **Linux** instead of Windows, using the kernel's VFIO.
+- **Several users at once** (`serve`): equal shares of the speed and a key per person ([how](#several-users)).
 - **Two servers side by side** (`dual`), so that GPUs and boards do not wait for each other.
 
 ## Tests
@@ -221,6 +243,9 @@ original engine:
 | Board computes the cache misses, Bantam's engine | 10, then a near tie |
 | Fixed layers + cache on the main GPU, with and without `--mtp` | 16 of 16 |
 | `tune` against a stand-in server | picks the fastest settings |
+| Two users at once, two GPUs, newer engine | 16 of 16 for both |
+| Two users at once, two GPUs, Bantam's engine | 7, then a near tie |
+| `serve` against a stand-in server | keys, turns, closed paths and hang-ups work |
 | Muse Glimmer (5 layers), two GPUs + 2 or 4 boards | 16 of 16 |
 | `dual` and `bench --with` against stand-in servers | start, CPU split, stop and measurement work |
 
@@ -230,6 +255,7 @@ The script tests need no model, GPU or board:
 
 ```bash
 python3 tests/bantam/tune_check.py
+python3 tests/bantam/users_check.py
 python3 tests/bantam/bench_check.py
 python3 tests/bantam/spec_matrix_check.py
 python3 tests/bantam/cache_sim_check.py

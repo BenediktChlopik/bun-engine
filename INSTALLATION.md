@@ -204,6 +204,17 @@ CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
 
+### Several people at the same time (serve)
+Ask the human before you open a port to the network: plain HTTP, no encryption.
+```bash
+scripts/bantam.sh build-fast                                       # needed once after an update: contains the equal time split
+scripts/bantam.sh users add NAME                                   # one key per person; hand it over privately
+CARDS=0 scripts/bantam.sh serve --users 4 --mtp --dry-run          # check: "users   : 4 at a time" and no note about a missing time split
+CARDS=0 Q4_HOST=<LAN address> scripts/bantam.sh serve --users 4 --mtp   # check: "ready   : http://..."
+BENCH_KEYS=<key1>,<key2> scripts/bantam.sh bench http://<LAN address>:8080 --users 2   # check: similar tok/s for every user
+```
+Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works while the server runs.
+
 ### Muse Glimmer 1.5 30B
 Dense model, other files and another planner than Qwen4. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`.
 ```bash

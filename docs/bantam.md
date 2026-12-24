@@ -259,3 +259,16 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 Check first: `sim FILE --cache <the server's --moe-cache-mib>MiB --policies engine --skip 0` should give the hit rate that the server logs when it
 stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent layers to the compute buffer (log: `moved N layers`); the trace does not say so.
 At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py` tests the simulator without a model.
+
+## Several users (`scripts/bantam.sh serve`)
+`scripts/users.py` starts `cluster --users N` on a local port and a gate in front of it.
+- **Engine:** `-np N -kvu --kv-unified-per-slot CTX/N`. llama.cpp puts all answers into one batch, so every slot gets a step in turn. With a
+  draft (`--mtp`) a step brings more tokens where the draft is right, so users can differ a little.
+- **Time split** (`patches/fast-engine/02-equal-shares-for-users.patch`, `LLAMA_FAIR_PROMPT` = prompt tokens per step, 256 with
+  `--users`, off otherwise): after a step with prompt tokens, the answering slots get steps of their own until the time is split like the
+  number of people on each side. Several prompts share the room in a step. Bantam's engine lacks it: there only `-b` is made smaller.
+- **Gate:** keys in `runs/bantam/users.txt`; only the OpenAI and Anthropic generation paths, `/v1/models` and `/health` are open, because
+  `/slots` shows the chats of others. No web page.
+- **Above 8 tokens per step** (users x (1 + draft)) the newer engine leaves its fast expert lookup; `cluster` prints a note.
+- **Tested:** `tests/bantam/users_check.py`; with `--bin` and `--model` also the time split on a CPU (55 % against 12 % of the speed kept with
+  two answers and one prompt; two thirds would be ideal). `cluster_check.py --users 2`. Not on a GPU.
