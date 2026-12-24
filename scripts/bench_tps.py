@@ -2,6 +2,7 @@
 """Measure tok/s of a running llama-server: scripts/bantam.sh bench [URL] [--fill N]   (default http://127.0.0.1:8080)
 Three kinds of text, 512 tokens each, twice; the first round also fills the expert cache and is not counted. Then one long prompt.
 --with URL2: measure both servers alone and then at the same time (scripts/bantam.sh dual).
+--users N: N requests at the same time, speed of each and in total; the key comes from BENCH_KEYS (comma-separated, one per user).
 --fill N: instead, read a prompt of about N tokens and measure generation behind it: the speed with a full context window.
 --runs N: count N rounds instead of one, so that median and spread mean something. --german: then a German text too, never part of the mean.
 --json FILE: write commit, server, GPUs, every single run, and median, spread and draft acceptance per text.
@@ -21,9 +22,9 @@ TASKS = {"prose": "Write a long short story about a lighthouse keeper in winter.
 GERMAN = {"german": "Schreibe eine lange Kurzgeschichte über einen Leuchtturmwärter im Winter."}  # not in TASKS: the mean must stay comparable
 
 
-def ask(url, text, n, cache=False):
+def ask(url, text, n, cache=False, key=None):
     body = {"messages": [{"role": "user", "content": text}], "max_tokens": n, "temperature": 0, "cache_prompt": cache}
-    req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), dict({"Content-Type": "application/json"}, **({"Authorization": "Bearer " + key} if key else {})))
     r = json.load(urllib.request.urlopen(req, timeout=7200))
     return dict(r["timings"], finish_reason=(r.get("choices") or [{}])[0].get("finish_reason"))
 
@@ -177,6 +178,37 @@ def compare(urls, tokens=512, repeat=1, runs=None):
     print("sum     %.1f tok/s with one request on each server, best single server %.1f tok/s" % (sum(both.values()), max(alone.values())))
 
 
+def crowd(url, users, tokens=256, runs=None):
+    """N people with a text each at the same time"""
+    keys = [k for k in os.environ.get("BENCH_KEYS", "").split(",") if k] or [None]
+    text = lambda i: "You are user %d. " % i + list(TASKS.values())[i % len(TASKS)]
+    ask(url, text(0), tokens, key=keys[0])  # fills the expert cache
+    alone = ask(url, text(0), tokens, key=keys[0])["predicted_per_second"]
+    got, errors = [None] * users, []
+
+    def one(i):
+        try:
+            t0 = time.time()
+            got[i] = t = ask(url, text(i), tokens, key=keys[i % len(keys)])
+            t["wall_s"] = time.time() - t0
+            record(runs, url, "users", list(TASKS)[i % len(TASKS)], t)
+        except Exception as e:
+            errors.append("user %d: %s" % (i, e))
+
+    t0 = time.time()
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(users)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise SystemExit("bench: " + errors[0])
+    speeds = [t["predicted_per_second"] for t in got]
+    for i, t in enumerate(got):
+        print("user %-3d %6.1f tok/s, answer after %.0f s" % (i, speeds[i], t["wall_s"]))
+    print("alone %.1f, together %.1f to %.1f tok/s each, %.1f in total" % (alone, min(speeds), max(speeds), sum(t["predicted_n"] for t in got) / (time.time() - t0)))
+
+
 def details(runs):
     """what one line per run does not show; nothing with one run and no draft"""
     for x in summary(runs):
@@ -192,12 +224,15 @@ if __name__ == "__main__":
     ap.add_argument("url", nargs="?", default="http://127.0.0.1:8080")
     ap.add_argument("--with", dest="second", metavar="URL2")
     ap.add_argument("--fill", type=int, default=0, metavar="N")
+    ap.add_argument("--users", type=int, default=0, metavar="N")
     ap.add_argument("--runs", type=int, default=1, metavar="N")
     ap.add_argument("--german", action="store_true")
     ap.add_argument("--json", metavar="FILE")
     o = ap.parse_args()
     if o.second and o.fill:
         ap.error("--with does not go together with --fill")
+    if o.users and (o.second or o.fill or o.german or o.runs > 1):
+        ap.error("--users goes only with --json")
     if o.runs < 1 or o.fill and o.runs > 1:
         ap.error("--runs needs at least 1 and does not go together with --fill")
     if o.german and (o.second or o.fill):
@@ -208,6 +243,8 @@ if __name__ == "__main__":
     env = environment(urls) if o.json else {}
     if o.second:
         compare(urls, repeat=o.runs, runs=runs)
+    elif o.users:
+        crowd(urls[0], o.users, runs=runs)
     elif o.fill:
         filled(urls[0], o.fill, runs)
     else:

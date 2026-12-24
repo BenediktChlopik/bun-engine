@@ -87,6 +87,16 @@ def draft_mib(path, ctx, ub):
     return os.path.getsize(path) / 2**20 + kv.get("block_count", 5) * heads * size * cells * 18 / 32 / 2**20 + 200
 
 
+def shares_time(bin_dir):
+    """is patches/fast-engine/02 in this build?"""
+    for f in os.scandir(bin_dir):
+        if "server" in f.name and f.is_file():
+            with open(f.path, "rb") as x:
+                if b"LLAMA_FAIR_PROMPT" in x.read():
+                    return True
+    return False
+
+
 def devices(a):
     out = subprocess.run([a.bin + "/llama-server"] + rpc(a) + ["--list-devices"], capture_output=True, text=True)
     text = out.stdout + out.stderr
@@ -141,7 +151,9 @@ class Plan:
         ot = [PATTERN % (ranges(x), b) for x, b in ((fpga, "TRITFABRIC"), (cpu, "CPU")) if x]
         start = sum(self.blocks)
         v = rpc(self.a) + ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv",
-                           self.a.kv, "-b", "2048", "-ub", str(self.a.ub)]
+                           self.a.kv, "-b", "2048", "-ub", str(self.a.ub), "-np", str(self.a.users)]
+        if self.a.users > 1 and not dry:  # llama-fit-params does not know it
+            v += ["-kvu"]  # one pool of cells: the newer engine's long-context attention and pausing a request need it
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks + [self.n_all + 1 - start]))]
         for x in ot:
@@ -250,6 +262,7 @@ def main():
     ap.add_argument("--main", default="")
     ap.add_argument("--vram", default="")
     ap.add_argument("--ctx", type=int, default=16384)
+    ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally (scripts/bantam.sh serve)")
     ap.add_argument("--ub", type=int, default=512)
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16, above 64K context q4_0")
     ap.add_argument("--host", default="127.0.0.1")
@@ -271,6 +284,8 @@ def main():
     if not 0 <= a.cpu_share <= 0.9:
         raise SystemExit("CPU_SHARE must be 0 .. 0.9")
 
+    if a.users < 1:
+        raise SystemExit("--users must be at least 1")
     a.kv = a.kv or ("q4_0" if a.ctx > 65536 else "f16")
     model = read_model(a.model)
     if a.dflash and a.mtp:
@@ -370,6 +385,10 @@ def main():
     if a.dflash:
         say("draft   : repeated text (ngram-mod), then DFlash2 on %s, %d MiB" % (main_gpu[0], plan.draft))
     step = 1 + int(os.environ.get("DFLASH_N", "3") if a.dflash else os.environ.get("MTP_N", "1") if a.mtp else 0)
+    if a.users > 1:
+        say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
+        if plan.cache and step <= 8 < step * a.users:
+            say("note    : %d users x %d tokens per step: above 8 the newer engine looks up the expert cache outside the GPU graph, which is slower" % (a.users, step))
     if plan.cache and step > 8:
         say("note    : %d tokens per step: the newer engine looks up the cache within the GPU graph for at most 8, use %s=7 or less" % (step, "DFLASH_N" if a.dflash else "MTP_N"))
     if main_gpu[0].startswith("RPC") and (fpga or cpu) and not plan.cache:
@@ -377,7 +396,7 @@ def main():
 
     # the lookup within the GPU graph needs two free CPU threads when the host or a board computes misses
     threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
-    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "-np", "1", "--jinja", "--host", a.host, "--port", a.port]
+    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
@@ -388,8 +407,16 @@ def main():
         cmd += ["--moe-cache-mib", str(plan.cache)] + (["-lm", "none"] if pinned else [])
         if a.cache_cpu_share and not plan.misses:
             cmd += ["--moe-cache-cpu-share", str(a.cache_cpu_share)]
-    cmd += extra
     env = dict(os.environ)
+    if a.users > 1:
+        cmd += ["--kv-unified-per-slot", str(a.ctx // a.users)]
+        if shares_time(a.bin):
+            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
+        else:
+            cmd += ["-b", str(a.ub)]
+            say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow. "
+                "Run scripts/bantam.sh build-fast again and use ENGINE=fast")
+    cmd += extra
     if plan.misses:
         cmd += ["--moe-cache-cpu-share", str(a.miss_share)]
         fpga = plan.misses

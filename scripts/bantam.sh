@@ -27,6 +27,9 @@
 #   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B (Q4_K, 15.7 GB) / its draft model (1.9 GB)
 #   scripts/bantam.sh muse [--ctx N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
+#   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
+#   scripts/bantam.sh users add|remove NAME, users list   their keys (scripts/users.py)
+#   scripts/bantam.sh bench URL --users N    N requests at once: speed of each one and in total
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 #                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
 #   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
@@ -330,6 +333,8 @@ case "$cmd" in
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   muse) muse "$@" ;;
+  serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
+  users) python3 "$ROOT/scripts/users.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule

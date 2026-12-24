@@ -1,0 +1,78 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index f554d7f..779577f 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1174,6 +1174,12 @@ private:
+ 
+     server_batch batch;
+ 
++    // TritFabric: time split between slots that generate and slots that read a prompt, see update_slots()
++    const int32_t n_fair_prompt = getenv("LLAMA_FAIR_PROMPT") ? std::max(0, atoi(getenv("LLAMA_FAIR_PROMPT"))) : 0;
++    int64_t t_fair_last  = 0;
++    int64_t t_fair_debt  = 0; // us that the generating slots still get for themselves
++    bool    fair_reading = false;
++
+     llama_model   * model_dft = nullptr;
+     llama_context * ctx_dft   = nullptr;
+ 
+@@ -4287,8 +4293,32 @@ private:
+         auto & alora_scale       = batch.alora_scale;
+         auto & alora_disabled_id = batch.alora_disabled_id;
+ 
++        // TritFabric: equal shares for all users (env LLAMA_FAIR_PROMPT = most prompt tokens per step while others generate).
++        // A step with prompt tokens makes the generating slots wait for its whole duration. Afterwards they get steps of their own until
++        // the time is split like the number of slots on each side. Slots that read prompts at the same time share the room in the batch.
++        int32_t n_fair_reading = 0;
++        int32_t n_fair_room    = n_batch;
++        bool    fair_skip      = false;
++        if (n_fair_prompt > 0) {
++            for (const auto & slot : slots) {
++                n_fair_reading += slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED || slot.state == SLOT_STATE_PREEMPTED;
++            }
++            const int64_t t_now = ggml_time_us();
++            if (generating.empty() || n_fair_reading == 0) {
++                t_fair_debt  = 0;
++                fair_reading = false;
++            } else {
++                const int64_t t_step = t_now - t_fair_last;
++                t_fair_debt = fair_reading ? t_step * (int64_t) generating.size() / n_fair_reading : std::max<int64_t>(0, t_fair_debt - t_step);
++                fair_skip    = t_fair_debt > 0;
++                fair_reading = !fair_skip;
++                n_fair_room  = n_fair_prompt;
++            }
++            t_fair_last = t_now;
++        }
++
+         // next, batch any pending prompts without exceeding n_batch
+-        if (params_base.cont_batching || batch.size() == 0) {
++        if ((params_base.cont_batching || batch.size() == 0) && !fair_skip) {
+             bool add_ok = true; // false means the batch is full, skip remaining slots
+ 
+             iterate(slots, [&](server_slot & slot) {
+@@ -4780,8 +4810,16 @@ private:
+ 
+                     const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
+ 
++                    // this slot's part of the room, what it leaves goes to the next ones
++                    int32_t n_batch_slot = n_batch;
++                    if (n_fair_prompt > 0) {
++                        n_batch_slot = std::min(n_batch, batch.size() + std::max(1, n_fair_room / std::max(1, n_fair_reading)));
++                        n_fair_reading--;
++                    }
++                    const int32_t n_fair_before = batch.size();
++
+                     // add prompt tokens for processing in the current batch
+-                    while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
++                    while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch_slot) {
+                         // get next token to process
+                         llama_token cur_tok = input_tokens[slot.prompt.n_tokens()];
+                         if (cur_tok == LLAMA_TOKEN_NULL) {
+@@ -4854,6 +4892,8 @@ private:
+                         }
+                     }
+ 
++                    n_fair_room -= std::min(n_fair_room, batch.size() - n_fair_before);
++
+                     // the number of tokens added to the batch for the current slot
+                     const auto n_tokens_cur = batch.size() - n_tokens_prev;
+ 

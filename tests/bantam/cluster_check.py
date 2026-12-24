@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -22,13 +23,14 @@ ap.add_argument("--mtp", action="store_true")
 ap.add_argument("--misses", action="store_true", help="the board computes cache misses")
 ap.add_argument("--fixed", action="store_true", help="no board: fixed layers on one GPU, an expert cache on the main GPU")
 ap.add_argument("--cache", action="store_true", help="no board: the GPUs' shared expert cache instead")
+ap.add_argument("--users", type=int, default=1, help="send the prompt this many times at once; every answer has to match")
 o = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
 prompt = json.load(open(o.tokens))
 clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
 
 
-def run(name, cmd, env):
+def run(name, cmd, env, users=1):
     log = open("/tmp/cluster_check_%s.log" % name, "w")
     p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
     try:
@@ -43,7 +45,18 @@ def run(name, cmd, env):
             time.sleep(1)
         body = {"prompt": prompt, "n_predict": o.n, "temperature": 0, "return_tokens": True, "cache_prompt": False, "ignore_eos": True, "n_probs": 20}
         req = urllib.request.Request("http://127.0.0.1:18096/completion", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        r = json.load(urllib.request.urlopen(req, timeout=1800))
+        rs = [None] * users
+
+        def ask(i):
+            rs[i] = json.load(urllib.request.urlopen(req, timeout=1800))
+
+        ts = [threading.Thread(target=ask, args=(i,)) for i in range(users)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        # the answer that leaves the reference first
+        r = min(rs, key=lambda x: next((i for i, (a, b) in enumerate(zip(x["tokens"], ref)) if a != b), 10**6)) if users > 1 else rs[0]
     finally:
         p.terminate()
         p.wait()
@@ -59,8 +72,8 @@ workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p"
 try:
     time.sleep(2)
     cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "0" if o.fixed else "1", "--threads", "2",
-           "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", "512", "--ub", "64", "--port", "18096"]
-    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
+           "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", "18096"]
+    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"), o.users)
 finally:
     for w in workers:
         w.terminate()
