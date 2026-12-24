@@ -31,6 +31,16 @@ measurements: [`docs/multicard.md`](docs/multicard.md), [`docs/gpu-pool.md`](doc
 | R630 (128 GB DDR4) with 1 / 2 / 3 boards | ~22 / 26-30 / 33-38 | estimate |
 | Host + GPU only (GTX 1660) | not estimated | needs a measurement |
 
+## Updates (this port, newest first)
+
+- **Docker:** `Dockerfile`, host-only / CUDA / FPGA run commands (INSTALLATION.md section 11).
+- **GPU-only auto-balance:** `--gpu-share auto` measures host and GPU at start-up and balances the row split; small matrices stay on the host.
+- **GPU-only mode:** `--gpu` without `--fpga`, `BACKEND=gpu`: test the GPU first, add boards later.
+- **INSTALLATION.md:** Linux install guide for AI agents.
+- **GPU shard + IQ3_XXS + 256K context** (GPU never run, see table above).
+- **Multi-card:** N boards with sharded rows and experts.
+- **Linux port:** VFIO transport, build scripts, `start_server.sh`.
+
 ## Quick start
 
 ```bash
