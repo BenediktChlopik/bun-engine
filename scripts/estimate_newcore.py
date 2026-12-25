@@ -105,3 +105,19 @@ if __name__ == "__main__":
                  ("60 % of the DDR4 speed", dict(bw=.6)), ("guessing in 2 ms", dict(drafter=2e-3)), ("256K window", dict(ctx=262144)), ("GPUs compute hot experts*, half their bandwidth", dict(gpu=.5)),
                  ("the same with 3 boards", dict(gpu=.5, N=3)), ("the same with 2 boards", dict(gpu=.5, N=2))):
         print("  %-50s %4.0f" % (n, code(**k)))
+    # Two people: one pass over the weights, 4 of the 8 tokens each. Each has its own linear-attention state and window, so "states" and
+    # "attention" are paid twice; 8 tokens of two texts share fewer experts (80 % different instead of 70 %, assumed). The unit for two is not built.
+    print("\nTwo people at once, 16K window each: tok/s per person / both")
+    for title, boards, gpus in (("boards compute, RTX 2060 guesses", 4, (None, None)), ("GPUs compute hot experts too*", 3, (.4, .57)), ("GPUs compute hot experts too*", 4, (.4, .57))):
+        out = []
+        for text in ("prose", "code"):
+            v = []
+            for r, g in zip((LOW, HIGH), gpus):
+                t, p = step(boards, 8, gpu=g, **r)
+                t += p["states"] + p["attention*"] + p["experts"] * (.80 / DISTINCT[8] - 1)
+                v.append(accepted(ACCEPT[text], 4) / t)
+            out.append("%s %.0f-%.0f / %.0f-%.0f" % (text, v[0], v[1], 2 * v[0], 2 * v[1]))
+        print("  %-34s %d boards: " % (title, boards) + ", ".join(out))
+    one = (10 * 16384 * 2 * 512 * 9 / 8 + STATES / 2 + 10 * 16384 / 4 * 144) / 2**30
+    print("  memory for the second person: %.2f GiB per board with 4 boards, %.2f with 3 (4.5 there, %.1f / %.1f used by one)"
+          % (one / 4, one / 3, gib("UD-IQ3_XXS", 4, 16384), gib("UD-IQ3_XXS", 3, 16384, hot=.62)))
