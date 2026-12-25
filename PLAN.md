@@ -9,7 +9,8 @@ Roadmap and background. All tok/s are estimates unless marked as measured. Using
 
 ## Priority 1: LuckySpec expert pruning in Strata
 
-**State: idea, nothing built.** This comes before everything else in this plan.
+**State: the tools to measure are built and tested without a GPU. Nothing measured, no engine change.** This comes before everything else in this plan.
+[Notes and how to measure](research_notes/luckyspec/README.md)
 
 **Goal:** faster coding and agent work on the RTX cards, by loading fewer experts while Strata checks drafted tokens. Small changes in the output are accepted,
 so it is **opt-in and off by default**.
@@ -22,18 +23,22 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 
 **Steps**
 
+- [x] **Look first:** where Strata routes, what it already skips (`STRATA_ROUTE_TAIL_SKIP`, not active with a helper card) and what it can already log.
+- [x] **Tools:** `hardware/collect.sh`, `profiler/analyze.py` (experts per check with and without pruning), event schema; `tests/bantam/luckyspec_check.py`.
 - [ ] **1. Build Strata from source.** `strata setup` installs a ready-made engine; the source of the pinned commit is in `runs/strata/src/engine`. **Goal:** an unchanged build of our own, as fast as the ready-made one.
-- [ ] **2. Baseline.** `strata tune`, then `bench --runs 3 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
+- [ ] **2. Baseline.** `strata tune`, then `bench --runs 5 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
       `strata tune` already tries `STRATA_SPEC_COST` (draft length follows cost), so measure with the tuned setting.
-- [ ] **3. Count first.** Log which experts each drafted token picks and their router weights. **Goal:** see how many distinct experts pruning could remove. Stop if it is few.
+- [ ] **3. Count first.** `analyze.py summary` on Strata's route dump, `analyze.py prune` on a llama.cpp trace with router weights (Strata writes none for checks).
+      **Goal:** see how many distinct experts pruning could remove beyond Strata's own skip. Stop if it is few.
 - [ ] **4. CoPrune as a switch,** off by default: per check window, skip the experts that matter least, before their weights are loaded. Kept as a patch against the pinned commit.
+      It must first hand the router weights of a check to the host. The authors' Strata patch (for an L4) is the place to look.
 - [ ] **5. Compare** on and off: speed, coding tasks, `benchmarks/run_quality_bench.py` if it can talk to the Strata server.
 - [ ] **6. Optional:** the CoPrune-Cost variant, then the paper's guard (DriftGuard) if answers get worse.
 
 **Keep it if** decode is at least 5 % faster on our own coding tasks and no task that passed before fails. Otherwise drop it and try
 [LibraSpec](https://arxiv.org/abs/2608.08721) or [AgSpec](https://arxiv.org/abs/2610.01108).
 
-**Open:** whether the authors published code has not been checked.
+**The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
 ## TODO: more tok/s
 
@@ -218,6 +223,6 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata board; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata board luckyspec; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 ```
 

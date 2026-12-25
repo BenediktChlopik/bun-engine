@@ -34,10 +34,12 @@ STEP_MAX = 32  # llama_moe_cache::impl::max_batch: larger batches do not go thro
 # ---- traces ----
 
 class Trace:
-    """tokens[t] = {layer: (expert ids)}; batches = tokens per batch, in order; groups = lists of layers that share their slots"""
+    """tokens[t] = {layer: (expert ids)}; batches = tokens per batch, in order; groups = lists of layers that share their slots;
+    weights[t] = {layer: (router probabilities of these ids)}, only from an RTR1 file recorded with them"""
 
-    def __init__(self, n_expert, k, tokens, batches=None, groups=None, synthetic=False, budget=None):
+    def __init__(self, n_expert, k, tokens, batches=None, groups=None, synthetic=False, budget=None, weights=None):
         self.n_expert, self.k, self.tokens, self.synthetic = n_expert, k, tokens, synthetic
+        self.weights = weights
         self.batches = batches or [1] * len(tokens)
         self.layers = sorted(set().union(*tokens)) if tokens else []
         self.groups = groups or [self.layers]
@@ -45,15 +47,16 @@ class Trace:
 
     def only(self, max_batch):
         """without the batches of more tokens (prompts)"""
-        tokens, batches, at = [], [], 0
+        tokens, weights, batches, at = [], [], [], 0
         for n in self.batches:
             if n <= max_batch:
                 tokens += self.tokens[at:at + n]
+                weights += self.weights[at:at + n] if self.weights else []
                 batches.append(n)
             at += n
         if not tokens:
             sys.exit("no batch of at most %d tokens in this trace (--max-batch)" % max_batch)
-        return Trace(self.n_expert, self.k, tokens, batches, self.groups, self.synthetic, self.budget)
+        return Trace(self.n_expert, self.k, tokens, batches, self.groups, self.synthetic, self.budget, weights or None)
 
 
 def read_rtr(data):
@@ -61,17 +64,20 @@ def read_rtr(data):
     row = struct.Struct("<IHH%dH%s" % (k, "%df" % k if flags & 1 else ""))
     if (len(data) - 20) % row.size:
         sys.exit("the trace is cut off")
-    tokens, batches, last, first = [], [], None, 0
+    tokens, weights, batches, last, first = [], [], [], None, 0
     for r in row.iter_unpack(memoryview(data)[20:]):
         token, layer, n = r[:3]
         if last is None or layer < last[1] or (layer == last[1] and token != last[0] + 1):  # rows: batch, layer, token
             first = len(tokens)
             tokens += [{} for _ in range(n)]
+            weights += [{} for _ in range(n)]
             batches.append(n)
             base = token
         tokens[first + token - base][layer] = r[3:3 + k]
+        if flags & 1:
+            weights[first + token - base][layer] = r[3 + k:]
         last = token, layer
-    return Trace(n_expert, k, tokens, batches, synthetic=bool(flags & 2))
+    return Trace(n_expert, k, tokens, batches, synthetic=bool(flags & 2), weights=weights if flags & 1 else None)
 
 
 def write_rtr(path, trace):

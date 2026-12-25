@@ -1,0 +1,6 @@
+# raw traces are big; summaries, bench JSON and hardware.txt are committed
+*.bin
+*.rtr
+*.mct
+*.jsonl
+route*.txt

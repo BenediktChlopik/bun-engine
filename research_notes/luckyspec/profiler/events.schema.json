@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LuckySpec routing event",
+  "description": "One line of a JSON-lines file: one expert that one token routed to in one layer. A value that was not measured is null. Where router_weight is null, the lines of one token and layer are in rank order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request_id", "layer", "token_idx", "expert_id", "router_weight", "placement", "cache_hit", "load_ms", "compute_ms", "transfer_bytes"],
+  "properties": {
+    "request_id": { "type": "string" },
+    "layer": { "type": "integer", "minimum": 0 },
+    "token_idx": { "type": "integer", "minimum": 0, "description": "Position of the token. From Strata's --dump-routing: position inside the check." },
+    "expert_id": { "type": "integer", "minimum": 0 },
+    "router_weight": { "type": ["number", "null"], "minimum": 0, "description": "Router probability over all experts, not yet normalized over the chosen ones." },
+    "placement": { "enum": ["vram", "host", "disk", "unknown"] },
+    "cache_hit": { "type": ["boolean", "null"] },
+    "load_ms": { "type": ["number", "null"], "minimum": 0 },
+    "compute_ms": { "type": ["number", "null"], "minimum": 0 },
+    "transfer_bytes": { "type": ["integer", "null"], "minimum": 0 },
+    "phase": { "enum": ["prompt", "generate"], "description": "Optional. Missing: generate." },
+    "window": { "type": ["integer", "null"], "description": "Optional. Number of the check that computed the token, where the engine says it." }
+  }
+}
