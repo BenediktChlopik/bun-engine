@@ -46,7 +46,8 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
       example was run up to the resource estimates. For embeddings on this PC, use the GPU or CPU.
 - [x] **[Coding LoRA](research_notes/fable5_lora/README.md), phase 1:** llama.cpp can switch an adapter on and off today (tested on a tiny model), Strata has no general
       adapter loader. No training on the FABLE-5 traces, which are Claude outputs.
-- [ ] **Coding LoRA, next:** choose a dataset that may be trained on, then train on a rented GPU.
+- [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
+- [ ] **Coding LoRA, next (issue #2, open):** choose a dataset that may be trained on, then train on a rented GPU.
 
 ## TODO: more tok/s
 
