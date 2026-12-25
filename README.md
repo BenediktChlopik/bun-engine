@@ -31,10 +31,15 @@ Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start))
 | GPU | No FPGA | With FPGA |
 |---|---:|---:|
 | **RTX 2060 + GTX 1660, newer engine, `--mtp`** | **37-47** / 30-38 | 45-57 / 35-45 † |
+| ↳ writing code | **41-47** / 34-38 | 50-57 / 39-45 † |
 | RTX 2060 + GTX 1660, newer engine | 35-39 / 28-31 | - |
 | RTX 2060 + GTX 1660, Bantam's engine, `--mtp` | 35-41 / 29-34 | 39-46 / 31-38 |
+| ↳ writing code | 39-41 / 32-34 | 43-46 / 35-38 |
 | RTX 2060 or GTX 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 26-29 / 22-24 |
 | GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 23-25 / 20-22 |
+
+**Code:** only `--mtp` makes it faster than other text (1.93 instead of 1.74 accepted tokens per step, as measured with Bantam). All other
+rows are the same for code. `--dflash` and repeated text when editing (`ngram-mod`) may add more; not estimated.
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
 
@@ -43,6 +48,8 @@ Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start))
 | RTX 2060 / GTX 1660 SUPER | 28-32 / 23-26 | 29-33 / 24-27 | 30-34 / 24-28 |
 | GTX 1660 | 25-28 / 21-24 | 25-28 / 21-24 | 26-29 / 22-24 |
 | None (Dell R630, rougher, full window) | 21 | 25-29 | 32-37 |
+
+Code: the same numbers (estimated without a draft model).
 
 **How to get 40 tok/s or more**
 
@@ -75,6 +82,7 @@ chat and the boards for a second request, such as a background agent.
 | 2 boards | 37-43 | 26-30 | 63-73 |
 | 3 boards | 37-43 | 33-38 | 70-81 |
 
+- Code: the same numbers (no `--mtp` here).
 - The sum counts two requests at the same time, not one chat. There is no estimate for 4 boards.
 - Both servers share the CPU and RAM. How much that costs is unknown, so the sums are upper limits; `bench --with` measures it.
 - AitherZeal gives weaker answers than UD-IQ3_XXS ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
@@ -290,7 +298,8 @@ More: [troubleshooting](INSTALLATION.md#9-troubleshooting).
 
 ## TODO: more tok/s
 
-All gains are estimates from models; nothing has run on a real GPU or board yet. Gains do not simply add up.
+All gains are estimates from models; nothing has run on a real GPU or board yet. Gains do not simply add up. Rows that do not name prose or
+code count the same for both.
 
 **Possible tok/s upgrades**
 
@@ -302,9 +311,9 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 | built, on by itself if RAM is free |
 | Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
-| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for guesses, prose / code | 37-47 -> 45-57 / 82-101 | in work |
-| New core + both GPUs compute the most used experts | 3 boards, prose / code | 37-47 -> 46-60 / 93-121 | the boards' side is simulated, no GPU program yet |
-| the same | 4 boards, prose / code | 37-47 -> 56-73 / 112-146 | the same |
+| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for guesses, prose / code | 37-47 / 41-47 -> 45-57 / 82-101 | in work |
+| New core + both GPUs compute the most used experts | 3 boards, prose / code | 37-47 / 41-47 -> 46-60 / 93-121 | the boards' side is simulated, no GPU program yet |
+| the same | 4 boards, prose / code | 37-47 / 41-47 -> 56-73 / 112-146 | the same |
 | Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**

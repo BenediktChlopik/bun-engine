@@ -144,6 +144,8 @@ for name, save in (("Bantam's engine", (0, 0)), ("newer engine", (0.05e-3, 0.1e-
         c = [1.45 * (gpu - 40 * s + d) + 0.4 * up(m) + 1.45 * 27 * 0.65 * x for s, d, m, x in zip(save, depth, (0.13, 0.10), h)]
         print("  RTX 2060 + GTX 1660, %-16s %-12s %2.0f - %2.0f, --mtp %2.0f - %2.0f, --mtp + boards %2.0f - %2.0f tok/s"
               % (name, "full window" if depth[0] else "fresh chat", 1 / a[0], 1 / a[1], 1.74 / b[0], 1.93 / b[1], 1.74 / c[0], 1.93 / c[1]))
+        # code: the ranges above run from prose (1.74 tokens per step) to code (1.93); here both ends with code
+        print("    code only%31s--mtp %2.0f - %2.0f, --mtp + boards %2.0f - %2.0f tok/s" % ("", 1.93 / b[0], 1.93 / b[1], 1.93 / c[0], 1.93 / c[1]))
 one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
 for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
     print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
