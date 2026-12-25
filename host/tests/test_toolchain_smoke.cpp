@@ -7,6 +7,8 @@
 #include "xbyak/xbyak.h"
 #include "xbyak/xbyak_util.h"
 
+#include "tritfabric/jit_abi.hpp"
+
 namespace {
 
 // Minimal Xbyak AVX2/FMA kernel: float dot(const float* a, const float* b, size_t n_vec8)
@@ -80,7 +82,7 @@ int main() {
     const float intr = dot_avx2_intrinsics(a.data(), b.data(), N);
 
     DotAvx2Jit jit;
-    using DotFn = float (*)(const float*, const float*, size_t);
+    using DotFn = float (TF_JIT_ABI*)(const float*, const float*, size_t);
     auto fn = jit.getCode<DotFn>();
     const float jitted = fn(a.data(), b.data(), N / 8);
 

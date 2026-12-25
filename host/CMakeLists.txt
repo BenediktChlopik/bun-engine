@@ -618,3 +618,12 @@ target_link_libraries(bench_board_host PRIVATE tritfabric_fpga1768)
 # GB/s of this CPU on Q4_K rows: scripts/bantam.sh cpu-speed; the launchers use it to share work between CPU and boards
 add_executable(tf_cpu_speed EXCLUDE_FROM_ALL tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
 target_link_libraries(tf_cpu_speed PRIVATE tritfabric_fpga1768)
+
+# Linux: these need the Win32 API or the original author's llama.cpp build. "ninja" without a target name skips them.
+if (NOT WIN32)
+    foreach(_t test_gguf_and_pool test_vision oracle_dumper)
+        if (TARGET ${_t})
+            set_target_properties(${_t} PROPERTIES EXCLUDE_FROM_ALL ON)
+        endif()
+    endforeach()
+endif()
