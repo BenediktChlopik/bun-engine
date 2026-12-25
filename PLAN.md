@@ -8,6 +8,8 @@ Roadmap and background. All tok/s are estimates unless marked as measured. Using
 
 - [ ] **Muse ternary hybrid:** run it on the GPUs (`download muse`, `CARDS=0`), then `bench`.
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
+- [ ] **Muse IQ3_XXS on one RTX 3060:** `download muse-iq3`, then `bench` with and without `--no-ngram`. Built: a faster 3-bit kernel and drafting
+      from repeated text ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
 
 ## Priority 1: LuckySpec expert pruning in Strata
 
@@ -59,6 +61,7 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 |---|---|---|
 | Strata instead of llama.cpp | 37-47 -> 55-79, code 41-47 -> 69-98 | built, needs your PC |
 | Strata speed switches (`strata tune`) | not estimated | built, needs your PC |
+| Muse on one RTX 3060: 3-bit file, faster kernel, drafts from repeated text ([details](docs/muse.md#one-rtx-3060-alone)) | 21 -> about 25, rewriting code 146-202 (measured by others, older llama.cpp) | built, needs your PC |
 | Drafts from project files and earlier requests (`strata lookup`, [measured](docs/lookup.md#what-it-saves)) | 1-6 % fewer steps on code edits and new files; time not measured | built, needs your PC |
 | Board as second server (`dual --strata`) | +15-21 for a second request, 0 for the first | built, needs your PC |
 | Its work divided for your CPU (`board pack`, `board tune`), CPU 0.5-0.6 x an i7-5820K | 11-13 -> 13-15 | built, simulated |
@@ -239,5 +242,6 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 
 ```bash
 for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 ```
 

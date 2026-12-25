@@ -4,6 +4,8 @@
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
 - **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers.
+- **One RTX 3060 alone:** for speed, Muse as IQ3_XXS with drafting from repeated text ([docs/muse.md](docs/muse.md#one-rtx-3060-alone)). The
+  ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
@@ -59,7 +61,9 @@
 - `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
-- `scripts/` — one-click server (`start_server.ps1`), one-click verification (`verify_bun_engine.ps1`) and utilities.
+- `scripts/` — `bantam.sh` and the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server (`start_server.ps1`) and
+  verification (`verify_bun_engine.ps1`) of the ternary path.
+- `patches/` — changes to the pinned engines. Code ported from others keeps their licence next to it (`patches/fast-engine/LICENSE-0xVirlx`).
 - `tests/` — CTest suite documentation (executables in `host/tests/`).
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.

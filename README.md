@@ -34,7 +34,7 @@ The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4
 
 ### Muse Glimmer 1.5 30B
 
-By HCHs, llama.cpp, 16K window, no draft model, chat and code alike. The boards cannot take these files.
+By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The boards cannot take these files.
 
 | Your hardware | Hybrid tok/s | Pure ternary tok/s |
 |---|---:|---:|
@@ -53,6 +53,10 @@ By HCHs, llama.cpp, 16K window, no draft model, chat and code alike. The boards 
 |---|---|---:|---|
 | **Hybrid** (default) | `download muse` | 11.7 GB | worse than 4-bit |
 | Pure ternary | `download muse-ternary` | 8.8 GB | [much worse](docs/muse.md#the-model-files) |
+| 3 bit, IQ3_XXS (one 12 GB card) | `download muse-iq3` | 11.1 GB | worse than 4-bit |
+
+**One RTX 3060:** the 3-bit file fits the card whole. [0xVirlx measured](docs/muse.md#one-rtx-3060-alone) 21 tok/s with it, and 146-202 tok/s
+when the model rewrites code (greedy; drafting from repeated text, on by default for one user). Not measured with our build.
 
 With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
 
@@ -81,6 +85,14 @@ scripts/bantam.sh download muse         # 11.7 GB
 scripts/bantam.sh muse --ctx 16384
 ```
 
+One RTX 3060 alone: the 3-bit file ([details](docs/muse.md#one-rtx-3060-alone); untested with our build):
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse-iq3     # 11.1 GB
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf scripts/bantam.sh muse --ctx 16384
+```
+
 Pure ternary instead:
 
 ```bash
@@ -95,7 +107,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **A second model on an FPGA board:** `board pack`, then `dual --strata`
 - **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
-- **Muse Glimmer 30B:** `download muse`, then `muse`
+- **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Qwen4 and Muse with an added RTX 3060** (needs 24 GB RAM or more; with 16 GB start one of them): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)

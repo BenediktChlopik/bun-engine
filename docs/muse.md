@@ -45,6 +45,7 @@ scripts/bantam.sh muse --ctx 16384
 tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude and
 assumes enough RAM, so with 16 GB expect less.
 
+- **The figures of the 3060 are probably too high.** The same simple model gives 26 tok/s for the IQ3_XXS file below, where 21 were measured.
 - **All three cards for Muse** add nothing over 3060 + 2060 in this estimate. The third card is better used for a second model.
 - **16 GB RAM (the target PC): do not run both models at once.** Delete one pool from the file, or use 24 GB or more.
 - **Qwen4 on the 2060, Muse on the 3060 + 1660:** [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json). It assumes card 0 = 2060,
@@ -58,7 +59,38 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # needs Qwen4 set up t
 ```
 
 Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 scripts/bantam.sh muse --ctx 16384`.
-`--dflash` may fit the 3060 as well; not estimated, not tested.
+`--dflash` needs 1.9 GB more, which a single 3060 does not have beside these files; with a second card not tested.
+
+## One RTX 3060 alone
+
+For the most tok/s on one card. Measured figures are those of [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) on a 3060 with
+16 GB of RAM and an older llama.cpp. **Nobody has measured our build on a card.**
+
+1. **The 3-bit file IQ3_XXS** ([AtomicChat](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF), 11.1 GB, Apache 2.0 and Meta's usage
+   policy). All 52 layers fit the card; only the input embedding stays in RAM. Measured: **21 tok/s** without drafting. Its uploader reports
+   the full model's top choice in 90 % of positions (Q4_K_M: 95 %), a test that does not compare with the ternary table above.
+2. **A faster kernel** for IQ3_XXS and IQ3_S (`patches/fast-engine/03`, ported from their patch, part of `build-fast`): they measured **12 % more**
+   on their llama.cpp. The sums are the same bits. Not measured on our newer one.
+3. **Drafting from repeated text** (llama.cpp's `ngram-mod`): on by default for one user when no board computes layers, `--no-ngram` turns it
+   off, no extra VRAM. They measured **146-202 tok/s on a code refactoring prompt** and 32-41 on their prose test, both with greedy sampling, but
+   only 4 % more at temperature 1.0 (our default) while the model thinks at the highest effort. Expect the large gain only where it repeats text,
+   such as rewriting a file.
+
+```bash
+scripts/bantam.sh build-fast                        # also after an update: the kernel is a patch
+scripts/bantam.sh download muse-iq3                 # 11.1 GB, checksum checked
+export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
+scripts/bantam.sh muse --ctx 16384 --dry-run        # check: "CPU     : feed-forward weights of 0 layers"
+scripts/bantam.sh muse --ctx 16384
+```
+
+- **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so. In a dry run with llama.cpp's own
+  memory estimate everything fits with 11,900 MiB free and 16K (0.4 GB to spare). With 11,200 MiB free (a desktop on the card) 2 layers move to
+  the CPU; `--ub 256 --kv q8_0` brings them back.
+- Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
+  '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
+- **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
+  in their data).
 
 ## Q4_K with the boards
 
@@ -142,6 +174,7 @@ Every weight is read back once after the upload, so loading takes longer than wi
 |---|---|
 | `test_dense_ffn`: 1 to 4 simulated boards, CPU shares 0, 0.2 and 0.5, vs. the host's Q4_K kernels; real matrix sizes with 1 and 3 boards, shares 0 and 0.21 | equal up to rounding |
 | `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
+| `tests/bantam/iq3_kernel_check.py`: the new IQ3 kernel code against llama.cpp's, compiled for the CPU: 200,000 random blocks x 8 x each type | equal bits |
 | `muse_check.py --users 3`: three prompts at the same time on 2 simulated boards, each against llama.cpp answering it alone; with and without the equal time split | 48 of 48 tokens |
 
 **Not tested:** the real model file, CUDA, real boards, `--dflash`, `--mmproj`, any speed.
