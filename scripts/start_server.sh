@@ -82,7 +82,7 @@ if (( use_fpga )); then
   if (( CARDS > 1 || GPU )); then args+=("$live" --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
   else args+=("$live" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
   # what "scripts/bantam.sh board pack / tune" found for this PC, one argument per line; later options win
-  if [[ -f "$FPGA_IMAGES/server.args" ]]; then mapfile -t fitted < "$FPGA_IMAGES/server.args"; args+=("${fitted[@]}"); fi
+  if [[ -f "$FPGA_IMAGES/server.args" ]]; then mapfile -t fitted < "$FPGA_IMAGES/server.args"; args+=("${fitted[@]/#@/$FPGA_IMAGES}"); fi
 fi
 (( use_gpu_only )) && args+=(--gpu --gpu-share "${GPU_SHARE:-auto}")
 # shellcheck disable=SC2206

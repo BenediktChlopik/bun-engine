@@ -200,7 +200,8 @@ def pack_command(shares, k, cpu, cards, hot, images):
 
 
 def settings(images, shares, k, cards, **more):
-    args = ["--fpga-hotness", images + "/ranking.json"] + (["--fpga-moe-host-share", str(k)] if cards == 1 else [])
+    # "@" = this folder, also when it is moved or mounted into a container (start_server.sh)
+    args = ["--fpga-hotness", "@/ranking.json"] + (["--fpga-moe-host-share", str(k)] if cards == 1 else [])
     with open(images + "/server.args", "w") as f:
         f.write("\n".join(args) + "\n")
     with open(images + "/board.json", "w") as f:

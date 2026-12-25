@@ -104,7 +104,7 @@ out, code = run("pack", "--alone")
 args = open(images + "/server.args").read().split("\n")
 want = board.balanced(20.0 / board.REF_CPU)
 check("pack: shares for the measured CPU, its own copy of the ranking, both maps", code == 0 and plan()["shares"] == want and "--prefill " in log()[0]
-      and args == ["--fpga-hotness", images + "/ranking.json", "--fpga-moe-host-share", str(plan()["cpu_experts"]), ""], out)
+      and args == ["--fpga-hotness", "@/ranking.json", "--fpga-moe-host-share", str(plan()["cpu_experts"]), ""], out)
 ranks = json.load(open(images + "/ranking.json"))["counts"]["total"]
 first = sorted(((-ranks[l][e], l, e) for l in range(40) for e in range(256)))[:5400]
 check("no ranking: every layer keeps the same number of experts on the board", {sum(1 for x in first if x[1] == l) for l in range(40)} == {135})
@@ -165,7 +165,7 @@ check("rank: missing file", code != 0 and "no such file" in out)
 # several boards
 out, code = run("pack", "--alone", CARDS="3", FPGA_IMAGES=tmp + "/three")
 check("three boards: --cards, no second map, no experts for the CPU", code == 0 and "--cards 3" in log()[-1] and "--prefill" not in log()[-1]
-      and open(tmp + "/three/server.args").read() == "--fpga-hotness\n%s/three/ranking.json\n" % tmp, out)
+      and open(tmp + "/three/server.args").read() == "--fpga-hotness\n@/ranking.json\n", out)
 out, code = run("tune", "--alone", CARDS="2", FPGA_IMAGES=tmp + "/three")
 check("tune: images for another number of boards are refused", code != 0 and "for 3 board(s)" in out, out)
 
