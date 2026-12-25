@@ -1,6 +1,7 @@
 # A coding LoRA for Qwen4: phase 1 report and proposal (issue #2)
 
-**State, 2026-12-25:** report and proposal. No engine or script source changed, no dataset downloaded, nothing trained.
+**State, 2026-12-25:** the tools are built and tested on the CPU with a tiny model ([docs/lora.md](../../docs/lora.md)). No dataset downloaded,
+no adapter trained, nothing run on a GPU. The report below is phase 1, from before the tools.
 
 ## The FABLE-5 data: preparation and training are not built
 
@@ -10,8 +11,8 @@ Claude's outputs as training targets for a competing model, or helping someone e
 model, so it stops before that step. The dataset's CC BY 4.0 does not change Anthropic's terms; whether they bind you as a downloader is a legal question
 that this report cannot answer.
 
-The rest of the plan works unchanged with other data: traces of an open-weight model whose license allows training, your own sessions and code, or FABLE-5 with
-Anthropic's written permission.
+The rest of the plan works unchanged with other data: traces of an open-weight model whose license allows training, your own code and sessions (without
+Claude's answers in them), or FABLE-5 with Anthropic's written permission.
 
 ## What an adapter meets in this engine
 
@@ -45,8 +46,8 @@ it lists `attn_qkv_gate`:
    `ENGINE=fast CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS -- --lora-scaled adapter.gguf:0` (one GPU, no boards), and switch it per request.
    The launcher passes options after `--` on to llama.cpp, so no code change (read in its code; this command was not run).
 4. **Cost:** this is the llama.cpp path, which is slower than Strata (estimates in [PLAN.md](../../PLAN.md): 37-47 against 55-79 tok/s).
-5. **Strata, only if the adapter proves worth it:** merge it into the base model and quantize that again (no engine change, but one model file per adapter and no
-   switching while it runs), or patch Strata's GPU and CPU kernels (much more work).
+5. **Strata:** built since as `lora merge`, which adds the adapter to the weights in a copy of the model files (no engine change; switching is a restart,
+   and part of a small change can get lost in rounding). Patching Strata's GPU and CPU kernels would be much more work and is not done.
 6. **Test:** base against adapter on coding, debugging and tool tasks; time to first token, tok/s, VRAM, load and switch; the repository's tests.
 
 The ternary AitherZeal path and the FPGA path stay untouched.

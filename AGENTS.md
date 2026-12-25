@@ -7,6 +7,7 @@
 - **One RTX 3060 alone:** for speed, Muse as IQ3_XXS with drafting from repeated text ([docs/muse.md](docs/muse.md#one-rtx-3060-alone)). The
   ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
+- **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. Which data they may not be trained on: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
 ## Target machine: 16 GB of system RAM
@@ -61,14 +62,15 @@
 - `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
-- `scripts/` — `bantam.sh` and the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server (`start_server.ps1`) and
-  verification (`verify_bun_engine.ps1`) of the ternary path.
+- `scripts/` — on Linux everything starts through `bantam.sh` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
+  (`start_server.ps1`) and verification (`verify_bun_engine.ps1`) of the ternary path. List: [scripts/README.md](scripts/README.md).
 - `patches/` — changes to the pinned engines. Code ported from others keeps their licence next to it (`patches/fast-engine/LICENSE-0xVirlx`).
-- `tests/` — CTest suite documentation (executables in `host/tests/`).
+- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
+- `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
 
-## Environment
+## Environment (ternary path, the original project's machine; not the 16 GB target)
 
 - Host: i7-5820K (6C/12T Haswell-E AVX2/FMA/F16C/BMI2), 32 GB DDR4-2133 4-channel.
 - Toolchain: LLVM 23.1.7 (`clang-cl`, `lld-link`, `llvm-profdata`), CMake/Ninja, Xbyak v7.46.
@@ -79,5 +81,6 @@
 ## Build, test, and commits
 
 - Zero compiler/linker warnings under `clang-cl /W4` (`scripts/verify_bun_engine.ps1 -Mode build`).
+- Linux, without model, GPU or board: the Python checks listed in [PLAN.md](PLAN.md#tests).
 - Report `bytes/token`, `tok/s` (3-rep median), peak RAM, FPGA DDR4 bytes, and die temp together.
 - One logical change per commit; prefixes: `docs:`, `host:`, `fpga:`, `bench:`, `fix:`, `chore:`.

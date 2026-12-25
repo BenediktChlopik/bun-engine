@@ -108,6 +108,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
+- **Your own coding adapter (LoRA):** `lora` ([how](docs/lora.md)); nothing trained yet, never run on a GPU
 - **Qwen4 and Muse with an added RTX 3060** (needs 24 GB RAM or more; with 16 GB start one of them): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
@@ -484,6 +485,7 @@ An agent alternates between writing and waiting for tools.
 
 - [Install step by step](INSTALLATION.md)
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
+- [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](INSTALLATION.md#several-users)
 - [Roadmap](PLAN.md) · [new FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)
 - Notes: [LuckySpec](research_notes/luckyspec/README.md) · [embeddings with Brainsmith](research_notes/brainsmith/README.md) · [coding LoRA](research_notes/fable5_lora/README.md)

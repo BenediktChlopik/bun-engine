@@ -338,6 +338,15 @@ scripts/bantam.sh strata lookup build                        # check: the last l
 scripts/bantam.sh strata run --lookup /path/to/your/project  # check: the log says "strata store: workspace ... files"
 ```
 
+**Optional: a LoRA adapter** (a small trained add-on, for example for coding; [every step](docs/lora.md)). No adapter comes with this repository, and
+nothing of it has run on a GPU. With an `adapter.gguf` for Qwen4:
+
+```bash
+scripts/bantam.sh lora merge adapter.gguf --name coder      # a copy of the model files with the adapter added; needs build-fast
+Q4_MODELS=$PWD/models/lora/coder scripts/bantam.sh strata setup --label coder
+scripts/bantam.sh strata run --label coder                  # without --label: the model as it was
+```
+
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 
 ## 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)
@@ -785,7 +794,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":64}'
 ```
 
-Docker and systemd: This file is written so that an AI agent can follow it.
+To run it as a service or in a container: [systemd](#8-optional-systemd-service), [Docker](#11-docker-linux-host-only).
 
 #### Several users
 
@@ -850,6 +859,7 @@ python3 scripts/count_launches.py --help                       # GPU kernel laun
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
 scripts/bantam.sh board table                                  # the boards' own server: slower and faster CPUs, 1 to 4 boards
+scripts/bantam.sh lora compare tasks.jsonl --json result.json  # tasks with and without a LoRA adapter (docs/lora.md)
 ```
 
 Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).

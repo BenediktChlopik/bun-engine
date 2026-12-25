@@ -51,7 +51,10 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 - [x] **[Coding LoRA](research_notes/fable5_lora/README.md), phase 1:** llama.cpp can switch an adapter on and off today (tested on a tiny model), Strata has no general
       adapter loader. No training on the FABLE-5 traces, which are Claude outputs.
 - [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
-- [ ] **Coding LoRA, next (issue #2, open):** choose a dataset that may be trained on, then train on a rented GPU.
+- [x] **[Coding LoRA tools](docs/lora.md):** data check and split, training (PEFT/TRL), conversion, on/off in llama.cpp, a merged copy of the model for Strata,
+      comparison with and without. Run on the CPU with a tiny random model; not on a GPU or real Qwen4.
+- [ ] **Coding LoRA, next (issue #2, open):** choose a dataset that may be trained on, train on a rented GPU, then on your PC: does it answer better, and how much
+      of it survives the rounding into UD-IQ3_XXS?
 
 ## TODO: more tok/s
 
@@ -241,7 +244,8 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
+python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
 
