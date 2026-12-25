@@ -30,19 +30,22 @@ The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4
 
 ### Muse Glimmer 1.5 30B
 
-Ternary hybrid by HCHs, llama.cpp, 16K window, no draft model. The boards cannot take this file.
+By HCHs, llama.cpp, 16K window, no draft model, chat and code alike. The boards cannot take these files.
 
-| Your hardware | Chat tok/s | Code tok/s |
+| Your hardware | Hybrid tok/s | Pure ternary tok/s |
 |---|---:|---:|
-| **RTX 2060 + GTX 1660** | **9-12** | **9-12** |
-| RTX 2060 | 3-6 | 3-6 |
-| GTX 1660 | 3-5 | 3-5 |
-| Both GPUs + 1 board | 9-12 | 9-12 |
-| Both GPUs + 2 boards | 9-12 | 9-12 |
-| Both GPUs + 3 boards | 9-12 | 9-12 |
-| Both GPUs + 4 boards | 9-12 | 9-12 |
+| **RTX 2060 + GTX 1660** | **9-12** | **~23** |
+| RTX 2060 | 3-6 | 6-10 |
+| GTX 1660 | 3-5 | 5-9 |
+| Both GPUs + 1 board | 9-12 | ~23 |
+| Both GPUs + 2 boards | 9-12 | ~23 |
+| Both GPUs + 3 boards | 9-12 | ~23 |
+| Both GPUs + 4 boards | 9-12 | ~23 |
 
-The all-ternary file (`download muse-ternary`, 8.8 GB) fits both GPUs: ~23 tok/s, but [much worse answers](docs/muse.md#the-model-files).
+| File | Get it | Size | Answers |
+|---|---|---:|---|
+| **Hybrid** (default) | `download muse` | 11.7 GB | worse than 4-bit |
+| Pure ternary | `download muse-ternary` | 8.8 GB | [much worse](docs/muse.md#the-model-files) |
 
 Different file format and window: do not read the two tables as a fair model comparison.
 
@@ -65,6 +68,13 @@ Muse Glimmer (GPUs + CPU; untested with the real file):
 scripts/bantam.sh build-fast
 scripts/bantam.sh download muse         # 11.7 GB
 scripts/bantam.sh muse --ctx 16384
+```
+
+Pure ternary instead:
+
+```bash
+scripts/bantam.sh download muse-ternary   # 8.8 GB
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf scripts/bantam.sh muse --ctx 16384
 ```
 
 ## 🧩 Pick your setup
