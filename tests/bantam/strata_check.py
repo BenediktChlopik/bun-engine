@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""scripts/strata.py without Strata, model and GPU: does it write the right run config, and does "tune" keep the right settings?
+
+A stand-in takes the place of Strata's server. It reads the config like the real one and answers with a speed that depends on it. The names of
+the options and of the config keys come from Strata's source at the pinned commit; this test cannot see whether a newer Strata still knows them.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SMI = """#!/bin/sh
+case "$*" in
+  *index,name,memory.total,memory.used*) printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n1, NVIDIA GeForce RTX 2060, 6144, 412\\n' ;;
+  *driver_version*) echo ${DRIVER:-590.48.01} ;;
+  *) echo 7.5 ;;
+esac
+"""
+
+
+def serve(argv):
+    """the stand-in: speed and answers follow the config"""
+    opt = lambda k: argv[argv.index(k) + 1]
+    cfg = json.load(open(opt("--config")))
+    args, env = cfg["args"], cfg.get("env", {})
+    value = lambda k: args[args.index(k) + 1] if k in args else None
+    if env.get("STRATA_GU_SWIGLU"):
+        sys.exit("strata: error: a kernel of this switch is missing")
+    gen = 40.0
+    if "--expert-cache-device1" in args:
+        gen += {"auto": 10, "3000": 12, "2200": 13, "1500": 9}[value("--expert-cache-device1")]
+    gen += 4 * ("--peer-device" in args)
+    if len(cfg["gpu"]) == 2 and "--peer-device" not in args:  # layers shared: 12 is best, together with the pipeline
+        gen += {"8": 14, "12": 16, "16": 11}[cfg["layer_split"]] - (6 if value("--pipeline-windows") != "2" else 0) if os.environ.get("SPLIT") else 2
+    if cfg.get("mtp") is not False:
+        gen += {2: 3, 3: 5, 4: 4}[cfg["qwen4_mtp_spec"]] + 3 * (cfg.get("qwen4_draft_vocab") == "latin") + 1.5 * cfg["qwen4_mtp"].endswith("mtp-rt-small")
+    gen += 6 * (env.get("STRATA_EXP_MODE") == "8") - 20 * (env.get("STRATA_SIDE_MIXER") == "2") + 0.1 * (env.get("STRATA_L3_PF") == "1")
+    rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + {"16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")] + 9 * (value("--kv") == "q4_0")
+    state = {"read": 0}
+    changed = env.get("STRATA_EXP_MODE") == "8" and os.environ.get("BREAK") == "1"
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, body):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def do_GET(self):
+            self.reply({"data": [{"id": "qwen4"}]} if self.path == "/v1/models" else {"status": "ok", "loaded": True})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text = body["messages"][0]["content"]
+            n = len(text) // 4
+            speed = gen - 15 + rows if n > 20000 else gen
+            self.reply({"choices": [{"message": {"content": "%s %s" % (changed, text)}}],
+                        "timings": {"predicted_per_second": speed, "predicted_n": body["max_tokens"], "prompt_per_second": 900, "prompt_n": n, "prompt_ms": n / 0.9}})
+
+    HTTPServer(("127.0.0.1", int(opt("--port"))), H).serve_forever()
+
+
+def main():
+    ok = True
+
+    def check(name, good, detail=""):
+        nonlocal ok
+        ok = ok and good
+        print("[%s] %s%s" % ("PASS" if good else "FAIL", name, "" if good else "\n" + str(detail)))
+
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(d + "/bin")
+        with open(d + "/bin/nvidia-smi", "w") as f:
+            f.write(SMI)
+        os.chmod(d + "/bin/nvidia-smi", 0o755)
+        term, prepared = d + "/strata/src/terminal", d + "/strata/data/prepared"
+        for x in (term + "/.venv/bin", term + "/serve", prepared + "/mtp-rt", prepared + "/mtp-rt-small", d + "/models/UD-IQ3_XXS"):
+            os.makedirs(x)
+        open(prepared + "/mtp-rt-small/dense.bin", "w").close()
+        with open(term + "/.venv/bin/python", "w") as f:
+            f.write("#!/bin/sh\nexec %s \"$@\"\n" % sys.executable)
+        os.chmod(term + "/.venv/bin/python", 0o755)
+        with open(term + "/serve/server.py", "w") as f:
+            f.write("import sys\nsys.path.insert(0, %r)\nimport strata_check\nstrata_check.serve(sys.argv[1:])\n" % HERE)
+        # as Strata's setup writes it (terminal/setup.py, install_qwen4_gguf)
+        base = {"exe": "component:strata-engine", "arch": "qwen4exp_q4_lite", "model_name": "qwen4-35b-a3b-ud-iq3_xxs", "drafting": "off", "gpu": 1, "gpus_asked": True,
+                "lib_dirs": ["/official/lib"], "qwen4_mtp": prepared + "/mtp-rt", "qwen4_mtp_mode": "on", "qwen4_mtp_spec": 3,
+                "args": ["--pack", "/p", "--native", prepared + "/trunk40.gguf", "--native-dense-gguf", prepared + "/trunk40.gguf", "--ple-gguf", "/s2", "--expert-profile", "/e",
+                         "--expert-cache", "auto", "--prefill", "4096", "--vram-reserve-mib", "512", "--kv", "int8", "--spec", "2", "--max-context", "262144", "--kv-resident", "8192"]}
+        with open(term + "/strata-qwen4-35b-a3b-ud-iq3_xxs.json", "w") as f:
+            json.dump(base, f)
+        env = {k: v for k, v in os.environ.items() if k not in ("THREADS", "Q4_HOST", "QUANT_NAME", "BREAK")}
+        env.update(PATH=d + "/bin:" + os.environ["PATH"], STRATA_DIR=d + "/strata", Q4_MODELS=d + "/models", PYTHONDONTWRITEBYTECODE="1",
+                   STRATA_LAUNCH="%s %s/scripts/strata.py run" % (sys.executable, ROOT))
+
+        def strata(*args, **more):
+            return subprocess.run([sys.executable, ROOT + "/scripts/strata.py", *args], env=dict(env, **more), capture_output=True, text=True, timeout=600)
+
+        def config(*args, **more):
+            r = strata("run", "--dry-run", *args, **more)
+            if r.returncode:
+                return r.stdout + r.stderr, []
+            cfg = json.load(open(d + "/strata/run.json"))
+            return cfg, cfg["args"]
+
+        opt = lambda a, k: a[a.index(k) + 1] if k in a else None
+        c, a = config()
+        check("two cards: the RTX 2060 computes, the GTX 1660 holds experts, no layer split",
+              c["gpu"] == [1] and c["env"] == {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": "1,0"} and opt(a, "--expert-cache-device1") == "auto"
+              and "--remote-expert-opt" in a and "--expert-cache-device2" not in a, c)
+        check("256K window, old part in RAM, drafts with the small word table",
+              opt(a, "--max-context") == "262144" and opt(a, "--kv-resident") == "32768" and c["qwen4_draft_vocab"] == "latin" and c["qwen4_mtp_spec"] == 3 and c["exe"].startswith("component:"), c)
+        check("every option once", len([x for x in a if x.startswith("--")]) == len({x for x in a if x.startswith("--")}), a)
+        c, a = config("--ctx", "32768", "--helpers", "none", "--draft", "mtp:2", "--vocab", "full", "--set", "STRATA_QSA_ROWS=1", "--", "--stats")
+        check("one card, 32K window", opt(a, "--max-context") == "32768" and "--kv-resident" not in a and "--remote-expert-opt" not in a and "CUDA_VISIBLE_DEVICES" not in c["env"]
+              and c["env"]["STRATA_QSA_ROWS"] == "1" and "qwen4_draft_vocab" not in c and c["qwen4_mtp_spec"] == 2 and a[-1] == "--stats", c)
+        c, a = config("--helpers", "peer:0", "--draft", "off")
+        check("second card also computes prompts", c["gpu"] == [1, 0] and opt(a, "--peer-device") == "1" and "--expert-cache-device1" not in a and c["mtp"] is False and "CUDA_VISIBLE_DEVICES" not in c.get("env", {}), c)
+        c, a = config("--main", "0", "--experts", "900", "--small-draft", "--draft-q4", "--kv", "q4_0", "--kv-resident", "65536", THREADS="4")
+        check("other choices", c["env"]["CUDA_VISIBLE_DEVICES"] == "0,1" and opt(a, "--expert-cache-device1") == "900" and c["qwen4_mtp"].endswith("/mtp-rt-small") and c["qwen4_mtp_q4"] == "all"
+              and opt(a, "--kv") == "q4_0" and opt(a, "--kv-resident") == "65536" and opt(a, "--pool-workers") == "3", c)
+        c, a = config("--draft", "dflash2", "--vocab", "en")
+        check("the second kind of draft model", c["drafting"] == "dflash2" and opt(a, "--mtp-draft-vocab").endswith("/terminal/data/draft_vocab_en.bin") and "qwen4_draft_vocab" not in c, c)
+        for bad in (["--helpers", "7"], ["--main", "5"], ["--draft", "mtp:x"], ["--split", "40"], ["--pipeline"], ["--split", "9", "--helpers", "none"], ["--set", "X"], ["--experts", "many"]):
+            c, _ = config(*bad)
+            check("refused: " + " ".join(bad), isinstance(c, str) and "strata:" in c, c)
+        c, a = config("--split", "12", "--pipeline")
+        check("layers shared: the GTX 1660 first, the RTX 2060 last, both at the same time", c["gpu"] == [0, 1] and c["gpu_order"] == "as_given" and c["layer_split"] == "12"
+              and opt(a, "--pipeline-windows") == "2" and "--remote-expert-opt" not in a and "CUDA_VISIBLE_DEVICES" not in c.get("env", {}), c)
+        r = strata("run", "--dry-run")
+        check("memory in use on the main card is pointed out", "412 MiB of card 1" in r.stdout, r.stdout)
+        for i in (1, 2):
+            open(d + "/models/UD-IQ3_XXS/x-0000%d-of-00002.gguf" % i, "w").close()
+        git = lambda *x: subprocess.run(["git", "-C", d + "/up", *x], check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "init", "-q", d + "/up"], check=True)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        code = "import sys; sys.path.insert(0, %r); import strata as S; S.PIN = %r; S.SRC = %r; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
+        r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
+        check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
+              and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout, r.stdout + r.stderr)
+
+        r = strata("tune", "--tokens", "8", "--fill", "30000")
+        line = open(d + "/strata/start-tuned.sh").read() if os.path.exists(d + "/strata/start-tuned.sh") else ""
+        want = ("--experts 2200", "--small-draft", "STRATA_EXP_MODE=8", "STRATA_SELECT_LONG=1", "--kv-resident 65536")
+        bad = ("GU_SWIGLU", "SIDE_MIXER", "L3_PF", "mtp:4", "q4_0", "peer", "--draft-q4")
+        check("tune keeps what is faster, and only that", r.returncode == 0 and all(x in line for x in want) and not any(x in line for x in bad), line + r.stdout + r.stderr)
+        r2 = strata("tune", "--tokens", "8", "--fill", "0", SPLIT="1")
+        line = open(d + "/strata/start-tuned.sh").read()
+        check("tune finds shared layers where they are faster", "--split 12 --pipeline" in line and "--experts" not in line, line + r2.stdout + r2.stderr)
+        strata("tune", "--tokens", "8", "--fill", "0")
+        check("tune: a try that fails is only a result", "failed: strata: error: a kernel of this switch is missing" in r.stdout, r.stdout)
+        check("tune: what changes the answers is offered, not taken", "changes the answers a little" in r.stdout, r.stdout)
+        print(r.stdout) if "-v" in sys.argv else None
+        r = strata("check")
+        check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
+        r = strata("check", BREAK="1")
+        check("check: other answers are found", r.returncode == 1 and "DIFFERENT" in r.stdout, r.stdout + r.stderr)
+    print("[%s] strata" % ("PASS" if ok else "FAIL"))
+    raise SystemExit(not ok)
+
+
+if __name__ == "__main__":
+    main()

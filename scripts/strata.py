@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""scripts/bantam.sh strata setup | run | tune | check   Qwen4-35B-A3B on the GPU engine Strata (MIT, github.com/Niko1221/Strata)
+
+setup   once: fetch the pinned Strata, let its own setup install the engine and prepare the model (about 20 GB beside the download)
+        Takes the files of "scripts/bantam.sh download" if they are there.   --ctx N   --dflash2 (its second kind of draft model as well)
+run     server on http://127.0.0.1:8080/v1. The fastest card computes the model, every other card holds experts for it.
+        --ctx N        window in tokens (262144)            --port N       (8080; address: Q4_HOST)
+        --main N       card, as nvidia-smi counts           --helpers X    all | none | 1 | 1,2 | peer:1
+        --experts N    on the first helper card (auto: as many as fit; fewer leave more to the CPU)
+        --split N      instead: the helper card computes the first N of the 40 layers with their experts, the main card the rest
+        --pipeline     with --split: the helper starts the next step while the main card still checks this one
+        --draft X      mtp:N (mtp:3) | dflash2 | off        --vocab X      words that drafts may use: latin | en | cjk | full
+        --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
+        --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
+        --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
+        --dry-run      only write the config                options behind "--" go to the engine unchanged
+tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
+        write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens; 0 = never)
+check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launchlib import SPEED  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
+SRC = STATE + "/src"
+URL = "https://github.com/Niko1221/Strata"
+PIN = "64056e7d70b1a39ab2a69bb5bb33896e881a7bfd"  # 2026-12-24, engine 0.1.94; change it only together with tests/bantam/strata_check.py
+LONG = 65536  # from this window on the engine keeps old context in RAM
+ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config")  # its settings stay in our folder, also next to another Strata on this PC
+
+# Switches that change how the engine computes, not what: its documentation calls each of them exact (same bits). It turns them on by itself for
+# the card generations before and after RTX 20 / GTX 16, where they were measured; on these cards nobody has, so "tune" does.
+SWITCHES = [("experts: decoded in one go", {"STRATA_EXP_MODE": "8"}),
+            ("experts: inputs in shared memory", {"STRATA_EXPDEC": "1"}),
+            ("experts: gate and up in one kernel", {"STRATA_GU_SWIGLU": "1"}),
+            ("layers: independent work side by side", {"STRATA_SIDE_MIXER": "2"}),
+            ("layers: fewer launches", {"STRATA_LFUSE": "1", "STRATA_QFUSE": "1"}),
+            ("tables: inputs loaded once", {"STRATA_B6_MMVQ_ROWS": "1"}),
+            ("tables: unrolled loops", {"STRATA_SMALL_UNR": "3"}),
+            ("attention: two cells per step", {"STRATA_ATTN_DAILY": "1"}),
+            ("attention: queries in registers", {"STRATA_QSA_ROWS": "1"}),
+            ("GPU: priorities in the graph", {"STRATA_GRAPH_PRIO": "1"}),
+            ("cache: new experts one step later", {"STRATA_ADAPT_LAG": "2"}),
+            ("drafts: length follows their cost", {"STRATA_SPEC_COST": "1"}),
+            ("CPU: 3-bit rows with AVX2", {"STRATA_CPU_IQ_ALL_EXACT1": "1"}),
+            ("CPU: read likely experts ahead", {"STRATA_L3_PF": "1"})]
+LONG_SWITCHES = [("long window: queries in registers", {"STRATA_QSA_ROWS": "1"}),
+                 ("long window: search on many units", {"STRATA_SELECT_LONG": "1"})]
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def die(text):
+    raise SystemExit("strata: " + text)
+
+
+def cards():
+    """[(number as nvidia-smi counts, name, MiB, MiB in use)], the fastest first"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True)
+    except OSError:
+        return []
+    rows = (re.split(r"\s*,\s*", x.strip()) for x in r.stdout.splitlines())
+    found = [(int(p[0]), p[1], int(float(p[2])), int(float(p[3]))) for p in rows if len(p) == 4 and p[0].isdigit()]
+    speed = lambda c: next((s for k, s in SPEED if k in c[1].lower()), 0)
+    return sorted(found, key=lambda c: ("rtx" not in c[1].lower(), -speed(c), -c[2], c[0]))
+
+
+def ram_gib():
+    return int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 2**20
+
+
+def quant():
+    return os.environ.get("QUANT_NAME", "UD-IQ3_XXS")
+
+
+def base_config():
+    """the run config that Strata's own setup wrote for this model"""
+    for path in sorted(glob.glob(SRC + "/terminal/strata-*.json")):
+        if quant().lower() in os.path.basename(path).lower():
+            cfg = json.load(open(path))
+            if isinstance(cfg.get("args"), list) and cfg.get("exe"):
+                return cfg
+    die("%s is not set up yet: scripts/bantam.sh strata setup" % quant())
+
+
+def with_options(args, change):
+    """engine arguments with other values: {"--x": "1"}, {"--flag": True}, {"--x": None} takes it out"""
+    out, skip = [], False
+    for a in map(str, args):
+        if a.startswith("--"):
+            skip = a in change
+        if not skip:
+            out.append(a)
+    for k, v in change.items():
+        out += [] if v is None or v is False else [k] if v is True else [k, str(v)]
+    return out
+
+
+def option(args, name, default=None):
+    args = list(map(str, args))
+    return args[args.index(name) + 1] if name in args[:-1] else default
+
+
+def options():
+    ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    ap.add_argument("--ctx", type=int, default=262144)
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--main", type=int)
+    ap.add_argument("--helpers", default="all")
+    ap.add_argument("--experts", default="auto")
+    ap.add_argument("--draft", default="mtp:3")
+    ap.add_argument("--vocab", default="latin", choices=("latin", "en", "cjk", "fr", "cyrillic", "arabic", "full"))
+    ap.add_argument("--small-draft", action="store_true")
+    ap.add_argument("--draft-q4", action="store_true")
+    ap.add_argument("--kv", default="int8", choices=("int8", "q4_0", "fp16"))  # k8v4: less than half the speed once old context is in RAM
+    ap.add_argument("--kv-resident", type=int, default=32768)
+    ap.add_argument("--parallel", type=int, default=1)
+    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
+    ap.add_argument("--split", default="")
+    ap.add_argument("--pipeline", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--tokens", type=int, default=256)
+    ap.add_argument("--fill", type=int, default=70000)
+    ap.add_argument("--dflash2", action="store_true")
+    return ap
+
+
+def parse(argv):
+    argv, extra = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
+    a = options().parse_args(argv)
+    a.extra = extra
+    if any("=" not in x for x in a.set):
+        die("--set wants NAME=VALUE")
+    if not re.fullmatch(r"mtp(:[1-8])?|dflash2|off", a.draft):
+        die("--draft wants mtp:N, dflash2 or off")
+    if a.experts != "auto" and not a.experts.isdigit():
+        die("--experts wants a number or auto")
+    if a.split and not (a.split.isdigit() and 2 <= int(a.split) <= 38):
+        die("--split wants a number of layers, 2 to 38")
+    if a.pipeline and (not a.split or a.draft in ("off", "dflash2")):
+        die("--pipeline goes with --split and --draft mtp:N")
+    return a
+
+
+def helpers(a, gpus):
+    """(main card, further cards, peer?)"""
+    numbers = [g[0] for g in gpus]
+    main = a.main if a.main is not None else numbers[0]
+    text, peer = a.helpers, a.helpers.startswith("peer:")
+    rest = [n for n in numbers if n != main]
+    if peer or text not in ("all", "none"):
+        rest = [int(x) for x in text.split(":")[-1].split(",") if x.strip().isdigit()]
+        if not rest or main in rest or any(n not in numbers for n in rest):
+            die("--helpers %s: this PC has the cards %s, the main one is %d" % (text, ", ".join(map(str, numbers)), main))
+    elif text == "none":
+        rest = []
+    if main not in numbers:
+        die("--main %d: this PC has the cards %s" % (main, ", ".join(map(str, numbers))))
+    return main, rest[:1] if peer else rest[:3], peer
+
+
+def configure(base, a, gpus):
+    """Strata's run config for this PC, out of the one its setup wrote"""
+    cfg, env = json.loads(json.dumps(base)), dict(base.get("env") or {})
+    main, rest, peer = helpers(a, gpus)
+    cfg.pop("gpu_roles", None)
+    cfg.update(gpu=[main], gpus_asked=True, open_browser=False)
+    # Strata's setup keeps only 8,192 tokens on a 6 GB card; a report on an RTX 4070 had 77 % hits with 4,096 and 99 % with 32,768
+    change = {"--max-context": a.ctx, "--kv": a.kv, "--kv-resident": a.kv_resident if a.ctx >= LONG and 0 < a.kv_resident < a.ctx else None}
+    if a.split:  # the last card in the list also has the output, the draft layer and the check of its guesses
+        if not rest:
+            die("--split needs a second card")
+        cfg.update(gpu=[rest[0], main], gpu_order="as_given", layer_split=a.split)
+        change["--pipeline-windows"] = 2 if a.pipeline else None
+    elif peer:  # this card also computes experts for the prompt
+        cfg.update(gpu=[main] + rest, gpu_order="as_given")
+        change["--peer-device"] = 1
+    elif rest:
+        # one card in "gpu", all of them visible: two entries in "gpu" would split the layers
+        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=",".join(map(str, [main] + rest)))
+        for i in range(len(rest)):
+            change["--expert-cache-device%d" % (i + 1)] = a.experts if i == 0 else "auto"
+        change["--remote-expert-opt"] = True
+    if os.environ.get("THREADS", "").isdigit():  # "dual" gives the other server its own cores
+        change["--pool-workers"] = max(1, int(os.environ["THREADS"]) - 1)  # the engine's main thread computes too
+    cfg.pop("qwen4_draft_vocab", None)
+    if a.draft == "off":
+        cfg.update(mtp=False, drafting="off")
+    elif a.draft == "dflash2":
+        cfg.update(drafting="dflash2")
+    else:
+        cfg.update(qwen4_mtp_mode="on", qwen4_mtp_spec=int((a.draft + ":3").split(":")[1]))
+        if a.small_draft:
+            small = small_draft_dir(base)
+            if not os.path.exists(small + "/dense.bin"):
+                die("no small draft layer in %s: run scripts/bantam.sh strata setup again" % small)
+            cfg["qwen4_mtp"] = small
+        elif not cfg.get("qwen4_mtp"):
+            die("the setup made no draft layer; run it again, or use --draft off")
+        if a.draft_q4:
+            cfg["qwen4_mtp_q4"] = "all"
+    if a.vocab != "full" and a.draft != "off":
+        # Without a subset every draft reads the whole word table (0.4 GB): about 2 ms on an RTX 2060
+        if a.draft == "dflash2":
+            change["--mtp-draft-vocab"] = SRC + "/terminal/data/draft_vocab%s.bin" % ("" if a.vocab == "cjk" else "_" + a.vocab)
+        else:
+            cfg["qwen4_draft_vocab"] = a.vocab
+    env.update(x.split("=", 1) for x in a.set)
+    if env:
+        cfg["env"] = env
+    cfg["args"] = with_options(base["args"], change) + a.extra
+    return cfg
+
+
+def small_draft_dir(base):
+    return os.path.join(os.path.dirname(base.get("qwen4_mtp") or option(base["args"], "--native", STATE + "/x")), "mtp-rt-small")
+
+
+def python():
+    exe = SRC + "/terminal/.venv/bin/python"
+    return exe if os.path.exists(exe) else die("no Python environment: scripts/bantam.sh strata setup")
+
+
+def server(a, cfg, path):
+    """command of Strata's server for a config, which is written to `path`"""
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=1)
+    cmd = [python(), SRC + "/terminal/serve/server.py", "--engine", "strata", "--config", path, "--port", str(a.port), "--host", os.environ.get("Q4_HOST", "127.0.0.1")]
+    return cmd + (["--parallel", str(a.parallel)] if a.parallel > 1 else [])
+
+
+def large_pages(cfg):
+    """hint on 2 MB pages: the engine takes them for its copy of the experts if enough of them are reserved"""
+    model, need = option(cfg["args"], "--native"), 0
+    try:  # after the first start the engine's log tells the number
+        need = int(re.findall(r"needed (\d+) 2 MiB pages", open(cfg.get("log") or "", errors="replace").read())[-1])
+    except (OSError, IndexError):
+        if model and os.path.exists(model):
+            need = os.path.getsize(model) // 2**21  # the whole file, a little more than its experts
+    free = int((re.search(r"HugePages_Free:\s+(\d+)", open("/proc/meminfo").read()) or [0, 0])[1])
+    if need and free < need and ram_gib() > need / 512 + 12:
+        say("faster  : reserve 2 MB pages for the experts, best right after booting: sudo sysctl vm.nr_hugepages=%d   (0 gives them back)" % need)
+
+
+def run(argv):
+    a = parse(argv)
+    gpus = cards()
+    if not gpus:
+        die("nvidia-smi finds no card")
+    base = base_config()
+    cfg = configure(base, a, gpus)
+    main, rest, peer = helpers(a, gpus)
+    name = dict((g[0], "%d (%s, %.0f GB)" % (g[0], g[1], g[2] / 1024)) for g in gpus)
+    if a.split:
+        say("cards   : %s computes layers 0 to %d, %s the other %d and the output" % (name[rest[0]], int(a.split) - 1, name[main], 40 - int(a.split)))
+    else:
+        say("cards   : %s computes the model%s" % (name[main], "; %s %s" % (", ".join(name[r] for r in rest), "computes experts, also for prompts" if peer else "holds experts for it") if rest else ""))
+    used = next(g[3] for g in gpus if g[0] == main)
+    if used > 250:
+        say("faster  : other programs use %d MiB of card %d, room for %d experts. A monitor on another card or on the CPU's graphics frees it" % (used, main, int(used / 1.32)))
+    say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
+    if ram_gib() < 24:
+        say("warning : %.0f GB of RAM; the experts alone take 14 GB of it, with less than 24 GB they are read from disk again and again" % ram_gib())
+    large_pages(cfg)
+    os.makedirs(STATE, exist_ok=True)
+    cmd = server(a, cfg, STATE + "/run.json")
+    say("engine  : %s\nconfig  : %s/run.json\ncommand : %s" % (cfg["exe"], STATE, shlex.join(cmd)))
+    if a.dry_run:
+        return
+    os.chdir(SRC + "/terminal")
+    os.execve(cmd[0], cmd, ENV)
+
+
+def fetch():
+    """the pinned Strata, unchanged, in runs/strata/src"""
+    git = lambda *x, **k: subprocess.run(["git", "-C", SRC, *x], text=True, **k)
+    if not os.path.isdir(SRC + "/.git"):
+        os.makedirs(SRC, exist_ok=True)
+        subprocess.run(["git", "init", "-q", SRC], check=True)
+        git("remote", "add", "origin", os.environ.get("STRATA_URL", URL), check=True)
+    if git("rev-parse", "-q", "--verify", "HEAD", capture_output=True).stdout.strip() != PIN:
+        say("fetching Strata %s (about 100 MB)" % PIN[:10])
+        git("fetch", "-q", "--depth", "1", "origin", PIN, check=True)
+        git("checkout", "-q", "--force", "--detach", PIN, check=True)
+    if git("rev-parse", "HEAD", capture_output=True).stdout.strip() != PIN:
+        die("%s is not at the pinned commit" % SRC)
+
+
+def model_files():
+    """folder with both files of the model from "scripts/bantam.sh download", or None"""
+    folder = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/" + quant()
+    return folder if all(glob.glob("%s/*-0000%d-of-00002.gguf" % (folder, i)) for i in (1, 2)) else None
+
+
+def setup(argv):
+    a = parse(argv)
+    gpus = cards()
+    if not gpus:
+        die("nvidia-smi finds no card")
+    fetch()
+    main = a.main if a.main is not None else gpus[0][0]
+    cmd = ["sh", SRC + "/setup.sh", "--family", "qwen4-35b-a3b", "--model", quant(), "--context", str(a.ctx), "--kv", a.kv, "--vision", "no", "--mtp", "on",
+           "--gpu", str(main), "--data-dir", STATE + "/data", "--yes", "--no-start"]
+    driver = subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True).stdout.split(".")[0]
+    if driver.strip().isdigit() and int(driver) < 580:
+        say("note    : driver %s is too old for the engine's CUDA 13 build, so the CUDA 12 one is used; better: update the driver to 580 or newer" % driver)
+        cmd += ["--cuda", "12"]
+    folder = model_files()
+    if folder:
+        say("model   : %s (yours, not changed)" % folder)
+        cmd += ["--gguf-dir", folder]
+    say("command : " + shlex.join(cmd))
+    if a.dry_run:
+        return
+    if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
+        die("Strata's setup stopped, see above")
+    base = base_config()
+    shard = (glob.glob((folder or "") + "/*-00001-of-00002.gguf") if folder else glob.glob(STATE + "/data/models/*/*%s-00001-of-00002.gguf" % quant()))
+    small = small_draft_dir(base)
+    if shard and not os.path.exists(small + "/dense.bin"):
+        say("making a second, smaller draft layer from the model file")
+        if subprocess.run([python(), SRC + "/terminal/tools/qwen4_mtp_rt.py", "--gguf", shard[0], "--out", small, "--experts", "native"], cwd=SRC + "/terminal", env=ENV).returncode:
+            shutil.rmtree(small, ignore_errors=True)
+            say("note    : that did not work, so there is no --small-draft; everything else does")
+    if a.dflash2:
+        cfg = STATE + "/dflash2.json"
+        json.dump(dict(base, drafting="dflash2"), open(cfg, "w"))
+        if subprocess.run([python(), SRC + "/terminal/strata.py", "drafting", "fetch", "--config", cfg, "--mode", "dflash2"], cwd=SRC + "/terminal", env=ENV).returncode:
+            say("note    : no DFlash2 draft model, see above; everything else works")
+    say("ready   : scripts/bantam.sh strata run     (then: scripts/bantam.sh strata tune)")
+
+
+if __name__ == "__main__":
+    what, rest = (sys.argv[1:2] or [""])[0], sys.argv[2:]
+    if what in ("setup", "run"):
+        {"setup": setup, "run": run}[what](rest)
+    elif what in ("tune", "check"):
+        sys.modules["strata"] = sys.modules["__main__"]
+        import strata_tune
+        getattr(strata_tune, what)(rest)
+    else:
+        raise SystemExit(__doc__)

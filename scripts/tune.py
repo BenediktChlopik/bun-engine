@@ -16,7 +16,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bench_tps import measure  # noqa: E402
+from bench_tps import filled, measure  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
@@ -53,12 +53,10 @@ def command(c, port=None):
     return args + (["--"] + extra if extra else [])
 
 
-def attempt(c, tokens):
-    """{gen, prompt, graph} or {error}"""
-    port = free_port()
-    path = STATE + "/tune.log"
+def run_once(cmd, env, path, port, tokens, fill=0):
+    """starts a server and measures it: {gen, prompt, graph, filled} or {error}; path: its output; fill: also behind a prompt of that many tokens"""
     with open(path, "w") as log:
-        p = subprocess.Popen(LAUNCH + command(c, port), env=dict(os.environ, ENGINE=c["engine"], **variables(c)), stdout=log, stderr=log)
+        p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
     try:
         url, end = "http://127.0.0.1:%d" % port, time.time() + 1800
         while True:
@@ -67,15 +65,17 @@ def attempt(c, tokens):
                 why = [x for x in lines if any(w in x.lower() for w in ("error", "failed", "does not", "no room", "not "))] or lines
                 return {"error": why[-1][:200] if why else "no output"}
             try:
-                if json.load(urllib.request.urlopen(url + "/health", timeout=2)).get("status") == "ok":
+                health = json.load(urllib.request.urlopen(url + "/health", timeout=2))
+                if health.get("status") == "ok" and health.get("loaded", True):
                     break
             except Exception:
                 pass
             if time.time() > end:
                 return {"error": "not ready after 30 minutes"}
-            time.sleep(1)
+            time.sleep(0.2)
         gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)))
-        return {"gen": gen, "prompt": prompt, "graph": "fill the cache within the graph" in open(path, errors="replace").read()}
+        long = {"filled": filled(url, fill, show=False)} if fill else {}
+        return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in open(path, errors="replace").read())
     except Exception as e:  # the server died or hung in the middle: a result as well
         return {"error": "%s: %s" % (type(e).__name__, e)}
     finally:
@@ -85,6 +85,11 @@ def attempt(c, tokens):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+
+
+def attempt(c, tokens):
+    port = free_port()
+    return run_once(LAUNCH + command(c, port), dict(os.environ, ENGINE=c["engine"], **variables(c)), STATE + "/tune.log", port, tokens)
 
 
 def main():

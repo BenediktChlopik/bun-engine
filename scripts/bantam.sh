@@ -24,6 +24,8 @@
 #   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
+#   scripts/bantam.sh strata setup|run|build|tune|check   Qwen4-35B-A3B on Strata, a second engine made for this model: usually the
+#                                      fastest way with GPUs only; the slower cards hold experts (scripts/strata.py -h, INSTALLATION.md)
 #   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B (Q4_K, 15.7 GB) / its draft model (1.9 GB)
 #   scripts/bantam.sh muse [--ctx N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
@@ -360,6 +362,7 @@ case "$cmd" in
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   muse) muse "$@" ;;
+  strata) exec python3 "$ROOT/scripts/strata.py" "$@" ;;
   serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
   users) python3 "$ROOT/scripts/users.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;

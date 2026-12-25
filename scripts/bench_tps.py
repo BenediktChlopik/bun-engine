@@ -145,20 +145,24 @@ def lines(n):
     return "".join("%d: station %d reports wind %d and rain %d\n" % (i, i * 7 % 31, i * 13 % 47, i * 5 % 19) for i in range(n))
 
 
-def filled(url, tokens, runs=None):
-    """speed behind a long prompt; the size of a line in tokens is measured first"""
+def filled(url, tokens, runs=None, show=True):
+    """tok/s behind a long prompt; the size of a line in tokens is measured first"""
     per_line = ask(url, lines(400), 1)["prompt_n"] / 400
     log = lines(int(tokens / per_line))
     t = ask(url, log + "Say OK.", 4, True)
     record(runs, url, "filled", "log", t)
-    print("read    %d tokens in %.0f s, %.0f tok/s" % (t["prompt_n"], t["prompt_ms"] / 1000, t["prompt_per_second"]), flush=True)
+    if show:
+        print("read    %d tokens in %.0f s, %.0f tok/s" % (t["prompt_n"], t["prompt_ms"] / 1000, t["prompt_per_second"]), flush=True)
     speeds = []
     for name, task in TASKS.items():
         t = ask(url, log + "Ignore the log above. " + task, 256, True)
         record(runs, url, "filled", name, t)
         speeds.append(t["predicted_per_second"])
-        print("%-7s %6.1f tok/s behind about %d tokens" % (name, speeds[-1], tokens), flush=True)
-    print("mean    %.1f tok/s with a filled window" % (sum(speeds) / len(speeds)))
+        if show:
+            print("%-7s %6.1f tok/s behind about %d tokens" % (name, speeds[-1], tokens), flush=True)
+    if show:
+        print("mean    %.1f tok/s with a filled window" % (sum(speeds) / len(speeds)))
+    return sum(speeds) / len(speeds)
 
 
 def rounds(url, texts, tokens, show, repeat, runs):
