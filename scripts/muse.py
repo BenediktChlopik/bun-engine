@@ -2,7 +2,10 @@
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
   scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv f16|q8_0|q4_0] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
-                         [--vram DEV=MIB,...] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
+                         [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
+
+Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
+same probabilities). It helps most where the model repeats text, as in code edits. On by default for one user when no board computes layers.
 
 --users N answers N requests at the same time; --ctx is shared equally. A board computes up to 4 tokens in the time of one, so the
 total speed grows with the users while each one gets less than alone. "scripts/bantam.sh serve --muse" adds keys and equal turns.
@@ -196,6 +199,7 @@ def options():
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), default="f16")
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
+    ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
     ap.add_argument("--mmproj", default="", metavar="GGUF", help="image input; the vision encoder runs on the CPU")
     ap.add_argument("--board-layers", type=int, default=1000, help="at most this many feed-forward layers on the boards")
     ap.add_argument("--cpu-rows", default="auto", metavar="F", help="share of the rows of the boards' layers that the CPU computes, 0 .. 0.9 (default: from a speed model)")
@@ -233,6 +237,8 @@ def main():
     seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
     plan.set_share(best_share(plan.n_embd, plan.n_ff, a.cards, n_out, a.cpu_bw * 1e9, a.board_layers) if a.share is None else a.share)
     fpga, cpu = plan.place()
+    if a.ngram is None:
+        a.ngram = a.users == 1 and not fpga  # a board computes up to 4 tokens in one pass, so long drafts that miss would cost there
     start = 0
     for (dev, name, free), n, k, s in zip(plan.order, plan.blocks, plan.keep, spare):
         say("%-8s: %s, %d MiB free: layers %d-%d%s, feed-forward weights of %d of them, %d MiB spare"
@@ -246,17 +252,26 @@ def main():
             % (100 * plan.share, "auto" if a.share is None else "--cpu-rows", len(fpga) * rows / 256 * 144 / 1e9, a.cpu_bw, seconds(plan.share) * 1e3,
                "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
+    if cpu and not fpga:
+        say("note    : these %d layers are much slower on the CPU; free the cards, or try --ub 256 --kv q8_0, a smaller --ctx or a smaller file" % len(cpu))
     if a.cards and not fpga:
         say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))  # also for ternary (TQ1_0) files
     if a.dflash:
         say("draft   : DFlash2 on %s, %d MiB" % (main_gpu, plan.draft))
+    if a.ngram:
+        say("ngram   : drafts up to 32 tokens from text that came up before (--no-ngram: off)")
     if a.users > 1:
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
     # Meta's recommended sampling; a request can override it
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port]
+    drafts = (["ngram-mod"] if a.ngram else []) + (["draft-dflash2"] if a.dflash else [])  # ngram-mod goes first where it has a draft
+    if drafts:
+        cmd += ["--spec-type", ",".join(drafts)]
+    if a.ngram:  # n-min 0: also short continuations; n-max 32 was the best of 16, 32 and llama.cpp's defaults for code on an RTX 3060 (0xVirlx)
+        cmd += ["--spec-ngram-mod-n-min", "0", "--spec-ngram-mod-n-max", "32"]
     if a.dflash:
-        cmd += ["--spec-type", "draft-dflash2", *lib.dflash_args(a, main_gpu)]  # 3 drafted tokens: a board computes up to 4 tokens in the time of one
+        cmd += lib.dflash_args(a, main_gpu)  # 3 drafted tokens: a board computes up to 4 tokens in the time of one
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
     env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
