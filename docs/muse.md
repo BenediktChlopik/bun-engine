@@ -88,7 +88,7 @@ scripts/bantam.sh muse --ctx 16384
 - **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so and names the programs.
 - Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
-- **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
+- **Not taken over:** their mixed KV cache for a 256K window (we keep q4_0 everywhere) and their kernel for IQ2_S (no gain
   in their data).
 
 ### `--fast`: drafting with a small model
@@ -140,12 +140,31 @@ scripts/bantam.sh muse --ctx 262144 --plan-compare
 scripts/bantam.sh bench --runs 3 --json muse.json    # the running server: tok/s, drafts accepted
 ```
 
+### `--kv-host`: the big part of the KV cache in RAM
+
+```bash
+scripts/bantam.sh build-fast                                   # once: patches/fast-engine/04
+CARDS=0 scripts/bantam.sh muse --ctx 262144 --kv-host
+```
+
+Muse has 39 layers with a sliding window of 2048 tokens and 13 that look at the whole conversation. At 256K their `q4_0` caches hold 27 and
+937 MiB. `--kv-host` puts the 937 MiB in RAM and computes the attention of those 13 layers on the CPU; the answers are the same.
+
+- **Fits (estimate):** at 256K with 11,200 MiB free all 52 layers then stay on the card; without it 5 go to the CPU.
+- **Speed: not measured.** The CPU reads the cache of those layers for every token, so it gets slower as the conversation grows: at a full
+  window at least 30 ms per token (937 MiB at 30 GB/s). Compare with and without (`scripts/bantam.sh bench --fill 30000`).
+
+llama.cpp alone has `--cache-type-k-swa` / `--cache-type-v-swa` with the same patch: own types for the sliding-window layers. Left unset they
+follow `--kv`, so everything is `q4_0`.
+
 ### Not taken over
 
-- **f16 KV for the sliding-window layers** (his setup): our llama.cpp lacks the option. llama.cpp already sizes these layers' cache to the
-  window, so f16 would cost a little memory and only gain precision.
-- **Compressing the KV cache** (ShadowKV, SnapKV, FastKV and others): the 13 full-attention layers hold 936 MiB at 256K, so that is the most
-  such a method could free. It would need changes inside llama.cpp. Not tried.
+- **The four KV compression methods** of issue 5. None makes a token on one card faster unless it keeps a layer on the GPU, and `--kv-host`
+  frees the same memory without changing answers.
+  - [SnapKV](https://arxiv.org/abs/2404.14469) and [FastKV](https://arxiv.org/abs/2502.01068) drop the parts of a prompt that the current
+    question does not look at. The next question of a chat or coding agent would have to read the whole prompt again.
+  - [ShadowKV](https://arxiv.org/abs/2410.21465) and [InfiniGen](https://arxiv.org/abs/2406.19707) keep everything in RAM and fetch parts of
+    it. They need a decomposition of keys or weights and a new attention kernel in llama.cpp.
 - **DFlash2 as default:** its gain is unmeasured here and the file above has no room for it; it is opt-in (`--dflash`, `--fast`).
 
 ## Q4_K with the boards

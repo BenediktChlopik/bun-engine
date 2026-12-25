@@ -1,0 +1,338 @@
+bun-engine: KV cache of sliding-window models (Muse Glimmer).
+--cache-type-k-swa / --cache-type-v-swa: own types for the sliding-window layers (unset: as --cache-type-k / -v).
+--kv-full-host: cache of the full-attention layers in RAM, their attention on the CPU (the scheduler would copy it to the GPU per step).
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index d2be50b65..3628c71f8 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2552,6 +2552,28 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.cache_type_v = kv_cache_type_from_str(value);
+         }
+     ).set_env("LLAMA_ARG_CACHE_TYPE_V"));
++    add_opt(common_arg(
++        {"--cache-type-k-swa"}, "TYPE",
++        "KV cache data type for K of the sliding-window layers (default: as --cache-type-k)",
++        [](common_params & params, const std::string & value) {
++            params.cache_type_k_swa = kv_cache_type_from_str(value);
++        }
++    ).set_env("LLAMA_ARG_CACHE_TYPE_K_SWA"));
++    add_opt(common_arg(
++        {"--cache-type-v-swa"}, "TYPE",
++        "KV cache data type for V of the sliding-window layers (default: as --cache-type-v)",
++        [](common_params & params, const std::string & value) {
++            params.cache_type_v_swa = kv_cache_type_from_str(value);
++        }
++    ).set_env("LLAMA_ARG_CACHE_TYPE_V_SWA"));
++    add_opt(common_arg(
++        {"--kv-full-host"},
++        "keep the KV cache of the full-attention layers in RAM and compute their attention on the CPU; "
++        "the sliding-window layers stay on the GPU (default: off)",
++        [](common_params & params) {
++            params.kv_full_host = true;
++        }
++    ).set_env("LLAMA_ARG_KV_FULL_HOST"));
+     add_opt(common_arg(
+         {"--hellaswag"},
+         "compute HellaSwag score over random tasks from datafile supplied with -f",
+diff --git a/common/common.cpp b/common/common.cpp
+index dd0685d86..98d5cdefe 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -2295,6 +2295,9 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+ 
+     cparams.type_k = params.cache_type_k;
+     cparams.type_v = params.cache_type_v;
++    cparams.type_k_swa   = params.cache_type_k_swa;
++    cparams.type_v_swa   = params.cache_type_v_swa;
++    cparams.kv_full_host = params.kv_full_host;
+ 
+     cparams.moe_cache_size      = params.moe_cache_size;
+     cparams.moe_cache_cpu_share = params.moe_cache_cpu_share;
+diff --git a/common/common.h b/common/common.h
+index 92a4d1fd2..ac625acd2 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -625,6 +625,9 @@ struct common_params {
+ 
+     ggml_type cache_type_k = GGML_TYPE_F16; // KV cache data type for the K
+     ggml_type cache_type_v = GGML_TYPE_F16; // KV cache data type for the V
++    ggml_type cache_type_k_swa = GGML_TYPE_COUNT; // sliding-window layers; GGML_TYPE_COUNT: cache_type_k
++    ggml_type cache_type_v_swa = GGML_TYPE_COUNT; // sliding-window layers; GGML_TYPE_COUNT: cache_type_v
++    bool      kv_full_host     = false;           // full-attention K/V cache in RAM
+ 
+     size_t moe_cache_size      = 0;     // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers
+     float  moe_cache_cpu_share = 0.0f;  // share of the MoE cache misses computed on the CPU instead of uploaded
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index c91ab11c3..8ddca62a8 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -3256,6 +3256,10 @@ common_params common_base_params_to_speculative(const common_params & params) {
+ 
+     result.cache_type_k  = params_spec.cache_type_k;
+     result.cache_type_v  = params_spec.cache_type_v;
++    // the target's sliding-window types and RAM placement are not the draft's
++    result.cache_type_k_swa = GGML_TYPE_COUNT;
++    result.cache_type_v_swa = GGML_TYPE_COUNT;
++    result.kv_full_host     = false;
+     result.n_outputs_max = params.n_parallel;
+     result.n_outputs_max_per_seq = 1;
+ 
+diff --git a/include/llama.h b/include/llama.h
+index ad6da2f12..ae795a67e 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -406,6 +406,9 @@ extern "C" {
+ 
+         enum ggml_type type_k; // data type for K cache [EXPERIMENTAL]
+         enum ggml_type type_v; // data type for V cache [EXPERIMENTAL]
++        // bun-engine: K/V types of the sliding-window layers [EXPERIMENTAL]; GGML_TYPE_COUNT: the same as type_k / type_v
++        enum ggml_type type_k_swa;
++        enum ggml_type type_v_swa;
+ 
+         size_t moe_cache_size;      // device cache in bytes for the experts kept in host memory, split among the devices like the layers, 0 = disabled [EXPERIMENTAL]
+         float  moe_cache_cpu_share; // share of the MoE cache misses computed on the CPU instead of uploaded, 0 = all uploaded [EXPERIMENTAL]
+@@ -431,6 +434,7 @@ extern "C" {
+         bool kv_unified;  // use a unified buffer across the input sequences when computing the attention
+                           // try to disable when n_seq_max > 1 for improved performance when the sequences do not share a large prefix
+                           // ref: https://github.com/ggml-org/llama.cpp/pull/14363
++        bool kv_full_host; // bun-engine: keep the K/V cache of the full-attention layers in RAM, the sliding-window one on the GPU
+ 
+         // [EXPERIMENTAL]
+         // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index d24aa1adb..544b8745e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -404,7 +404,10 @@ llama_context::llama_context(
+ 
+     cparams.op_offload     = params.op_offload;
+     cparams.kv_unified     = params.kv_unified;
+-    cparams.kv_quantized   = ggml_is_quantized(params.type_k) || ggml_is_quantized(params.type_v);
++    cparams.kv_full_host   = params.kv_full_host;
++    cparams.kv_quantized   = ggml_is_quantized(params.type_k) || ggml_is_quantized(params.type_v) ||
++        (params.type_k_swa != GGML_TYPE_COUNT && ggml_is_quantized(params.type_k_swa)) ||
++        (params.type_v_swa != GGML_TYPE_COUNT && ggml_is_quantized(params.type_v_swa));
+ 
+     // the Hy4 flash pools gather their members from a single KV stream
+     if (model.arch == LLM_ARCH_HY_V4_FLASH && !cparams.kv_unified && cparams.n_seq_max > 1) {
+@@ -590,6 +593,8 @@ llama_context::llama_context(
+         params_mem = {
+             /*.type_k    =*/ params.type_k,
+             /*.type_v    =*/ params.type_v,
++            /*.type_k_swa =*/ params.type_k_swa,
++            /*.type_v_swa =*/ params.type_v_swa,
+             /*.swa_full  =*/ params.swa_full,
+             /*.ctx_type  =*/ cparams.ctx_type,
+             /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
+@@ -4943,6 +4948,8 @@ llama_context_params llama_context_default_params() {
+         /*.cb_eval_user_data           =*/ nullptr,
+         /*.type_k                      =*/ GGML_TYPE_F16,
+         /*.type_v                      =*/ GGML_TYPE_F16,
++        /*.type_k_swa                  =*/ GGML_TYPE_COUNT,
++        /*.type_v_swa                  =*/ GGML_TYPE_COUNT,
+         /*.moe_cache_size              =*/ 0,
+         /*.moe_cache_cpu_share         =*/ 0.0f,
+         /*.kv_offload_dir              =*/ nullptr,
+@@ -4954,6 +4961,7 @@ llama_context_params llama_context_default_params() {
+         /*.op_offload                  =*/ true,
+         /*.swa_full                    =*/ true,
+         /*.kv_unified                  =*/ false,
++        /*.kv_full_host                =*/ false,
+         /*.sampler                     =*/ nullptr,
+         /*.n_sampler                   =*/ 0,
+         /*.ctx_other                   =*/ nullptr,
+@@ -5044,7 +5052,20 @@ llama_context * llama_init_from_model(
+         }
+     }
+ 
+-    if (ggml_is_quantized(params.type_v) && params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_ENABLED) {
++    if (params.type_k_swa == GGML_TYPE_COUNT) {
++        params.type_k_swa = params.type_k;
++    }
++    if (params.type_v_swa == GGML_TYPE_COUNT) {
++        params.type_v_swa = params.type_v;
++    }
++    if ((params.type_k_swa != params.type_k || params.type_v_swa != params.type_v) &&
++            (model->hparams.swa_type == LLAMA_SWA_TYPE_NONE || fp8_cache ||
++             params.type_k_swa == GGML_TYPE_F8_E4M3 || params.type_v_swa == GGML_TYPE_F8_E4M3)) {
++        LLAMA_LOG_ERROR("%s: separate cache types for sliding-window layers need a sliding-window model and no FP8 cache\n", __func__);
++        return nullptr;
++    }
++
++    if ((ggml_is_quantized(params.type_v) || ggml_is_quantized(params.type_v_swa)) && params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_ENABLED) {
+         if (params.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_AUTO) {
+             LLAMA_LOG_INFO("%s: enabling flash_attn since it is required for quantized V cache\n", __func__);
+             params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+@@ -5055,23 +5076,29 @@ llama_context * llama_init_from_model(
+         }
+     }
+ 
+-    if (params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_DISABLED && ggml_is_quantized(params.type_k)) {
+-        const uint32_t blck_size = ggml_blck_size(params.type_k);
++    for (const ggml_type type : { params.type_k, params.type_k_swa }) {
++        if (params.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_DISABLED || !ggml_is_quantized(type)) {
++            continue;
++        }
++        const uint32_t blck_size = ggml_blck_size(type);
+         for (uint32_t il = 0; il < model->hparams.n_layer(); ++il) {
+             if (model->hparams.n_embd_head_k(il) % blck_size != 0) {
+                 LLAMA_LOG_ERROR("%s: K cache type %s with block size %u does not divide n_embd_head_k=%u\n",
+-                    __func__, ggml_type_name(params.type_k), blck_size, model->hparams.n_embd_head_k(il));
++                    __func__, ggml_type_name(type), blck_size, model->hparams.n_embd_head_k(il));
+                 return nullptr;
+             }
+         }
+     }
+ 
+-    if (params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_DISABLED && ggml_is_quantized(params.type_v)) {
+-        const uint32_t blck_size = ggml_blck_size(params.type_v);
++    for (const ggml_type type : { params.type_v, params.type_v_swa }) {
++        if (params.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_DISABLED || !ggml_is_quantized(type)) {
++            continue;
++        }
++        const uint32_t blck_size = ggml_blck_size(type);
+         for (uint32_t il = 0; il < model->hparams.n_layer(); ++il) {
+             if (model->hparams.n_embd_head_v(il) % blck_size != 0) {
+                 LLAMA_LOG_ERROR("%s: V cache type %s with block size %u does not divide n_embd_head_v=%u\n",
+-                    __func__, ggml_type_name(params.type_v), blck_size, model->hparams.n_embd_head_v(il));
++                    __func__, ggml_type_name(type), blck_size, model->hparams.n_embd_head_v(il));
+                 return nullptr;
+             }
+         }
+diff --git a/src/llama-cparams.h b/src/llama-cparams.h
+index 6248fc324..61d048736 100644
+--- a/src/llama-cparams.h
++++ b/src/llama-cparams.h
+@@ -40,6 +40,7 @@ struct llama_cparams {
+     bool embeddings_nextn_masked; // extract for only rows where batch.logits != 0
+     bool causal_attn;
+     bool offload_kqv;
++    bool kv_full_host; // full-attention K/V cache in RAM
+     bool flash_attn;
+     bool auto_fa;
+     bool fused_dsv4_hc_pre;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 21967fd74..43afb0f45 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3418,6 +3418,11 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+         }
+         res->add_fused_node({kv_rows ? LLM_FUSED_OP_FLASH_ATTN_KV_ROWS : LLM_FUSED_OP_FLASH_ATTN, cur, il});
+ 
++        // bun-engine: --kv-full-host. The scheduler would rather copy the K/V cache of these layers to the GPU for every step
++        if (cparams.kv_full_host && il >= 0 && hparams.swa_type != LLAMA_SWA_TYPE_NONE && !hparams.is_swa(il)) {
++            ggml_backend_sched_set_tensor_backend(sched, cur, backend_cpu);
++        }
++
+         ggml_flash_attn_ext_set_bias(cur, bias, bias_idxs);
+         ggml_flash_attn_ext_set_sinks(cur, sinks);
+         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
+diff --git a/src/llama-kv-cache-iswa.cpp b/src/llama-kv-cache-iswa.cpp
+index 8ce8e0165..f6c522db5 100644
+--- a/src/llama-kv-cache-iswa.cpp
++++ b/src/llama-kv-cache-iswa.cpp
+@@ -26,9 +26,12 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+            llama_memory_t   mem_other,
+     const layer_filter_cb & filter,
+     const  layer_reuse_cb & reuse,
+-    const  layer_share_cb & share) :
++    const  layer_share_cb & share,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   base_host) :
+     llama_kv_cache_iswa(model, no_alloc, model.hparams, type_k, type_v, v_trans, offload, swa_full, unified,
+-            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share) {
++            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share, type_k_swa, type_v_swa, base_host) {
+ }
+ 
+ llama_kv_cache_iswa::llama_kv_cache_iswa(
+@@ -47,7 +50,10 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+            llama_memory_t   mem_other,
+     const layer_filter_cb & filter,
+     const  layer_reuse_cb & reuse,
+-    const  layer_share_cb & share) : unified(unified) {
++    const  layer_share_cb & share,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   base_host) : unified(unified) {
+ 
+     // chain filters
+     const layer_filter_cb filter_base = [&](int32_t il) {
+@@ -94,13 +100,15 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+ 
+     kv_base = std::make_unique<llama_kv_cache>(
+             model, no_alloc, hparams, type_k, type_v,
+-            v_trans, offload, unified, size_base, n_seq_max,
++            v_trans, offload && !base_host, unified, size_base, n_seq_max,
+             0, LLAMA_SWA_TYPE_NONE, mem_other_base, filter_base, reuse, share);
+ 
+     LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells\n", __func__, size_swa);
+ 
+     kv_swa = std::make_unique<llama_kv_cache>(
+-            model, no_alloc, hparams, type_k, type_v,
++            model, no_alloc, hparams,
++            type_k_swa == GGML_TYPE_COUNT ? type_k : type_k_swa,
++            type_v_swa == GGML_TYPE_COUNT ? type_v : type_v_swa,
+             v_trans, offload, unified, size_swa, n_seq_max,
+             hparams.n_swa, hparams.swa_type, mem_other_swa, filter_swa, reuse, share);
+ }
+diff --git a/src/llama-kv-cache-iswa.h b/src/llama-kv-cache-iswa.h
+index 65aba2af7..59148e399 100644
+--- a/src/llama-kv-cache-iswa.h
++++ b/src/llama-kv-cache-iswa.h
+@@ -28,7 +28,10 @@ public:
+                llama_memory_t   mem_other,
+         const layer_filter_cb & filter,
+         const  layer_reuse_cb & reuse,
+-        const  layer_share_cb & share);
++        const  layer_share_cb & share,
++                  ggml_type   type_k_swa = GGML_TYPE_COUNT, // bun-engine: GGML_TYPE_COUNT: type_k / type_v
++                  ggml_type   type_v_swa = GGML_TYPE_COUNT,
++                       bool   base_host = false);           // bun-engine: full-attention layers' cache in RAM
+ 
+     llama_kv_cache_iswa(
+             const llama_model & model,
+@@ -46,7 +49,10 @@ public:
+                llama_memory_t   mem_other,
+         const layer_filter_cb & filter,
+         const  layer_reuse_cb & reuse,
+-        const  layer_share_cb & share);
++        const  layer_share_cb & share,
++                  ggml_type   type_k_swa = GGML_TYPE_COUNT, // bun-engine: GGML_TYPE_COUNT: type_k / type_v
++                  ggml_type   type_v_swa = GGML_TYPE_COUNT,
++                       bool   base_host = false);           // bun-engine: full-attention layers' cache in RAM
+ 
+     ~llama_kv_cache_iswa() = default;
+ 
+diff --git a/src/llama-memory.h b/src/llama-memory.h
+index 5c886e96a..c3547f99f 100644
+--- a/src/llama-memory.h
++++ b/src/llama-memory.h
+@@ -20,6 +20,10 @@ struct llama_memory_params {
+     ggml_type type_k;
+     ggml_type type_v;
+ 
++    // types of the sliding-window layers' cache (resolved: never GGML_TYPE_COUNT)
++    ggml_type type_k_swa;
++    ggml_type type_v_swa;
++
+     // use full-size SWA cache
+     bool swa_full;
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 126434876..29a69aa24 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -3240,7 +3240,10 @@ llama_memory_i * llama_model::create_memory_attn(const llama_memory_params & par
+                 layers.share ? llama_get_memory(cparams.ctx_other) : nullptr,
+                 filter,
+                 layers.reuse,
+-                layers.share);
++                layers.share,
++                params.type_k_swa,
++                params.type_v_swa,
++                cparams.kv_full_host);
+     }
+ 
+     GGML_ASSERT(!hparams.is_swa_any());

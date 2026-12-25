@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
-  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
+  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--kv-host] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
                          [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
                          [-- extra llama-server args]
 
@@ -10,6 +10,9 @@ same probabilities). It helps most where the model repeats text, as in code edit
 
 --dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (scripts/bantam.sh download
 muse-fast) and leaves the draft model out if it would push layers off the GPU.
+
+--kv-host keeps the K/V cache of the 13 full-attention layers in RAM (about 940 MiB at 256K); the 39 sliding-window layers stay on the
+GPU. The answers do not change, but the CPU computes those layers' attention, slower the longer the conversation is.
 
 --users N answers N requests at the same time; --ctx is shared equally. A board computes up to 4 tokens in the time of one, so the
 total speed grows with the users while each one gets less than alone. "scripts/bantam.sh serve --muse" adds keys and equal turns.
@@ -125,6 +128,8 @@ class Plan:
         v = ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv", self.a.kv,
              # with a draft model, llama.cpp keeps -b rows of the target's hidden states on the GPU for it: fewer rows, less memory
              "-b", str(max(1024 if self.tight() or self.a.dflash else 2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
+        if getattr(self.a, "kv_host", False):
+            v += ["--kv-full-host"]
         v = lib.rpc(self.a) + v
         if getattr(self.a, "embd_cpu", False):  # and with it a tied output layer; saves video memory
             v += ["-ot", r"token_embd\.weight=CPU"]
@@ -145,9 +150,9 @@ class Plan:
         if key not in self.cache:
             self.blocks, self.keep = list(blocks), list(keep)
             free = lib.spare(self.a, self.order, self.args(True), self.draft)
-            self.cache[key] = free, getattr(lib, "parts", None)
+            self.cache[key] = free, getattr(lib, "parts", None), getattr(lib, "host_kv", 0)
         self.blocks, self.keep = list(blocks), list(keep)
-        free, self.parts = self.cache[key]
+        free, self.parts, self.host_kv = self.cache[key]
         return free
 
     def fill(self, blocks):
@@ -273,6 +278,7 @@ def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="KV cache type (default: q4_0, the smallest)")
+    ap.add_argument("--kv-host", action="store_true", help="KV cache of the full-attention layers in RAM, their attention on the CPU")
     ap.set_defaults(ub=None)
     ap.add_argument("--plan-compare", action="store_true", help="print the plan's result for every --kv and --ub, start nothing")
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
@@ -308,6 +314,9 @@ def main():
     a, extra = options()
     model = read_model(a.model)
     layers = model[2]
+    can_host = lib.has_option(a.bin, "--kv-full-host")
+    if a.kv_host and not can_host:
+        raise SystemExit("this engine has no --kv-full-host: run scripts/bantam.sh build-fast again")
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
@@ -331,6 +340,8 @@ def main():
     for (dev, _, free), p in zip(plan.order, getattr(plan, "parts", None) or []):
         say("VRAM    : %s: weights %d + KV cache %d + buffers %d + reserve %d%s = %d of %d MiB free"
             % (dev, *p[:4], " + draft %d" % p[4] if p[4] else "", sum(p), free))
+    if a.kv_host:
+        say("kv      : full-attention cache in RAM, %d MiB; the CPU computes its attention, slower the longer the conversation is" % plan.host_kv)
     gb = lambda part: sum(layers[il][0] for il in part) * 2**20 / 1e9
     say("FPGA    : %d board(s): feed-forward weights of %d layers, %.1f GB (room for %d)" % (a.cards, len(fpga), gb(fpga), plan.cap))
     if fpga:
@@ -343,6 +354,8 @@ def main():
         say("note    : these %d layers are much slower on the CPU; free the cards, or take a smaller --ctx or a smaller file" % len(cpu))
         if a.dflash:
             say("note    : the draft model takes memory that these layers need: without --dflash / --fast they may fit, which is likely faster")
+        if can_host and not a.kv_host and a.ctx >= 65536:
+            say("note    : --kv-host moves the full-attention KV cache to RAM and frees about %d MiB of video memory" % (a.ctx * 13 * 288 // 2**20))
         for x in lib.gpu_programs():
             say("note    : holds video memory: " + x)
     if a.cards and not fpga:

@@ -11,6 +11,7 @@ Roadmap and background. All tok/s are estimates unless marked as measured. Using
 - [ ] **Muse on one RTX 3060:** `download muse-fast`, then `bench` with `--fast`, without the draft model, and with other `DFLASH_N`; also
       `muse-iq3` with and without `--no-ngram`. Built: a faster 3-bit kernel, drafting from repeated text and `--fast`
       ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
+- [ ] **`--kv-host` at 256K:** `bench --fill 30000` with and without it ([details](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram)).
 - [ ] **Muse at 256K and NixOS (issue #5, open):** by llama.cpp's estimate all layers fit a free 3060
       ([table](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits)). Waiting for a run on the NixOS PC.
 
