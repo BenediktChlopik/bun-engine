@@ -4,27 +4,27 @@ Audience: an AI agent (or a script) that must install bun-engine end to end on a
 Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
 around a failed check: report it.
 
-**3-bit first. Unless the human asks for the ternary model, install this way:**
+**Unless the human asks for something else, install this way:**
 
 | Want | Do |
 |---|---|
 | Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
-| Muse Glimmer 30B UD-IQ3_XXS | sections 0, 1, 2, then [Muse in 3 bit](#muse-in-3-bit) |
+| Muse Glimmer 30B (ternary) | sections 0, 1, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
 | Any other ternary GGUF from Hugging Face | sections 0, 1, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
 
-### Muse in 3 bit
+### Muse, ternary
 
-Ask before downloading (about 13 GB). GPUs and CPU only: the boards need Q4_K feed-forward layers, so keep `CARDS=0`. Untested.
+Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file, so keep `CARDS=0`. Untested with the real file.
 
 ```bash
 git submodule update --init
-scripts/bantam.sh build-fast               # needs the CUDA toolkit
-pip install -U huggingface_hub
-hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --dry-run   # check: a plan, no error
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+scripts/bantam.sh build-fast                          # needs the CUDA toolkit
+scripts/bantam.sh download muse                       # ternary hybrid
+CARDS=0 scripts/bantam.sh muse --dry-run              # check: a plan, no error
+CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
+Quality and the other files: [docs/muse.md](docs/muse.md#the-model-files).
 
 ---
 
@@ -344,10 +344,12 @@ BENCH_KEYS=<key1>,<key2> scripts/bantam.sh bench http://<LAN address>:8080 --use
 Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works while the server runs.
 
 ### Muse Glimmer 1.5 30B
-Dense model, other files and another planner than Qwen4. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`.
+Dense model, other files and another planner than Qwen4. Default file: ternary hybrid, see [Muse, ternary](#muse-ternary). **With boards** you
+need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`.
 ```bash
 scripts/bantam.sh build-fast                  # check: ends with "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
-scripts/bantam.sh download muse
+scripts/bantam.sh download muse-q4k
+export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 scripts/bantam.sh muse --dry-run      # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
 CARDS=4 scripts/bantam.sh muse                # check in the log: "[bun-engine] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
 ```
@@ -491,7 +493,7 @@ Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
 - **GPUs + one board:** `dual --strata`, chat on the GPUs, a second model on the board at the same time
 - **Several people, one model:** `serve --users N`, everybody gets the same share of the speed
 - **GPUs and boards in the same chat:** `cluster --mtp` with `CARDS=1`, slower than `strata` without a board; not tested on a real board
-- **Muse Glimmer 1.5 30B:** `muse`, a dense model; the FPGAs help even a single chat
+- **Muse Glimmer 1.5 30B:** `muse`, a dense model; FPGAs help only with the Q4_K file (`download muse-q4k`)
 - **Only boards:** `start_server.sh`, works without a GPU, with the weaker AitherZeal model
 
 Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#start)).
@@ -543,7 +545,8 @@ with the GPU. A [new core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards) 
   [model](docs/multicard.md#speed-estimate) is within 4 % of nine settings measured on a real board).
 - Both servers share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
 
-**Muse Glimmer 1.5 30B** is where the boards help most, because it does not fit the GPUs: 3-5 tok/s without boards, 5 with one, 9 with four
+**Muse Glimmer 1.5 30B**: ternary hybrid 9-12 tok/s on two GPUs (boards not usable). With the Q4_K file the boards help: 3-5 tok/s without
+boards, 5 with one, 9 with four
 ([details](docs/muse.md)).
 
 **A faster GPU instead?** Others report [155-314 tok/s](https://github.com/feveromo/qwen4-3090) on a used RTX 3090 (about 925 EUR, December 2026).
@@ -560,7 +563,7 @@ Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/beric
 | GPU | NVIDIA RTX 20 / GTX 16 or newer, driver 525.60.13 or newer, CUDA 12 toolkit |
 | Tools | clang 17 or newer, cmake, ninja, git, Python 3, aria2 |
 | RAM | 32 GB; about 43 GiB for `dual` |
-| Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 15.7 GB for Muse |
+| Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 11.7 GB for Muse |
 
 #### GPUs: Strata
 
@@ -632,7 +635,7 @@ CARDS=0 Q4_HOST=192.168.1.10 scripts/bantam.sh serve --users 4 --mtp      # your
 Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 
 - Everyone gets an equal share. The speed is shared, not multiplied; measure with `scripts/bantam.sh bench --users 4`.
-- `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). There the boards make the total grow with the users.
+- `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). With the Q4_K file the boards make the total grow with the users.
 - While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
 - `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
 - After an update run `scripts/bantam.sh build-fast` again.
@@ -644,7 +647,7 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
    ([FAQ](docs/faq.md#the-fpga-1768-card)).
 2. Turn on VT-d and "MMIO above 4 GB" in the BIOS and add `intel_iommu=on iommu=pt` to the kernel command line.
 3. `sudo scripts/setup_linux_fpga.sh` hands the boards to the server. Every board must show `link 8.0 GT/s PCIe x8`.
-4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way.
+4. **Muse** needs nothing more: its weights are sent to the boards at every start (Q4_K file only). Qwen4 UD-IQ3_XXS works the same way.
 5. **`dual` and boards without a GPU** need AitherZeal and images made for your CPU:
 
    ```bash

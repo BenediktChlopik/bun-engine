@@ -1,6 +1,6 @@
 # 100 Aufgaben für mehr Token/s
 
-> **Priorität: 3 Bit zuerst** ([Entscheidung 0008](decisions/0008-three-bit-first.md)). Aufgaben für Qwen4 und Muse als UD-IQ3_XXS kommen vor Aufgaben für das ternäre Modell.
+> **Priorität: 3 Bit zuerst** ([Entscheidung 0008](decisions/0008-three-bit-first.md)). Aufgaben für Qwen4 als UD-IQ3_XXS und Muse (ternäres Hybrid) kommen vor Aufgaben für das ternäre Modell.
 
 Ziel: Qwen4-35B-A3B auf RTX 2060 + GTX 1660 + bis zu 4 FPGA 1768 so schnell wie möglich, zuerst für **einen Chat**.
 

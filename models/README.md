@@ -1,11 +1,10 @@
 # Local model cache
 
-## 3-bit models first
+## Main models first
 
 ```bash
 scripts/bantam.sh download UD-IQ3_XXS        # Qwen4-35B-A3B, ~28 GB, into third_party/bantam/models/
-pip install -U huggingface_hub
-hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5   # about 13 GB
+scripts/bantam.sh download muse               # Muse Glimmer 30B, ternary hybrid, 11.7 GB, into models/muse-glimmer-1.5/
 ```
 
 ## Ternary model (secondary path)

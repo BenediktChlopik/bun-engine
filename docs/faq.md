@@ -7,7 +7,7 @@ Questions people asked about the project, the FPGA 1768 card and the server. Sta
 
 ### Which model should I use?
 
-A 3-bit one: Qwen4-35B-A3B UD-IQ3_XXS with Strata, or Muse Glimmer 1.5 30B UD-IQ3_XXS with llama.cpp
+Qwen4-35B-A3B UD-IQ3_XXS with Strata, or the ternary hybrid of Muse Glimmer 1.5 30B with llama.cpp
 ([decision](decisions/0008-three-bit-first.md), [commands](../README.md#-start)). The ternary model is the secondary path.
 The FPGA answers below about speed and quality are about that ternary path.
 

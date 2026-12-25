@@ -29,8 +29,8 @@
 #   scripts/bantam.sh trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on the GPUs before
 #                                      PLAN.md step 8 is built on it (scripts/trunk4.py -h)
 #   scripts/bantam.sh ternary list|check|build|download|run   ternary GGUF models from Hugging Face (docs/ternary.md)
-#   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B (Q4_K, 15.7 GB) / its draft model (1.9 GB)
-#   scripts/bantam.sh download muse-ternary[-hybrid]   the same with ternary feed-forward weights (8.8 / 11.7 GB, lower quality)
+#   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
+#   scripts/bantam.sh download muse-ternary / muse-q4k   all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
 #   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
@@ -269,7 +269,7 @@ build_fast_plugin() {
 
 # Muse Glimmer 1.5 30B, a dense model: scripts/muse.py plans the layers and starts llama-server
 MUSE_DIR="$ROOT/models/muse-glimmer-1.5"
-MUSE_MODEL="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf}"
+MUSE_MODEL="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf}"
 MUSE_DFLASH="${MUSE_DFLASH:-$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf}"
 muse() {
   local a args=() bin="${Q4_BIN:-$FAST/build/bin}"
@@ -380,10 +380,10 @@ case "$cmd" in
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
     case "${1:-}" in
-      muse) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
+      muse-q4k) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;  # the boards take only this one
       # ternary feed-forward weights (HCHs), TQ1_0 repacks: GPUs through build-fast, the boards cannot take them
       muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
-      muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
+      muse | muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
       muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
       dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
       *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;

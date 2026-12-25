@@ -2,7 +2,7 @@
 
 **A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
 
-**3-bit first:** the main models are [Qwen4-35B-A3B and Muse Glimmer 30B as UD-IQ3_XXS](docs/decisions/0008-three-bit-first.md). The ternary model is the secondary path.
+**Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
 Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards.
 
@@ -30,35 +30,21 @@ The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4
 
 ### Muse Glimmer 1.5 30B
 
-Q4_K (the boards cannot take 3-bit), llama.cpp, 16K window, no draft model.
+Ternary hybrid by HCHs, llama.cpp, 16K window, no draft model. The boards cannot take this file.
 
 | Your hardware | Chat tok/s | Code tok/s |
 |---|---:|---:|
-| **RTX 2060 + GTX 1660** | **3-5** | **3-5** |
-| RTX 2060 | 2-4 | 2-4 |
-| GTX 1660 | 2-4 | 2-4 |
-| Both GPUs + 1 board | 5 | 5 |
-| Both GPUs + 2 boards | 7 | 7 |
-| Both GPUs + 3 boards | 8 | 8 |
-| Both GPUs + 4 boards | 9 | 9 |
+| **RTX 2060 + GTX 1660** | **9-12** | **9-12** |
+| RTX 2060 | 3-6 | 3-6 |
+| GTX 1660 | 3-5 | 3-5 |
+| Both GPUs + 1 board | 9-12 | 9-12 |
+| Both GPUs + 2 boards | 9-12 | 9-12 |
+| Both GPUs + 3 boards | 9-12 | 9-12 |
+| Both GPUs + 4 boards | 9-12 | 9-12 |
+
+The all-ternary file (`download muse-ternary`, 8.8 GB) fits both GPUs: ~23 tok/s, but [much worse answers](docs/muse.md#the-model-files).
 
 Different file format and window: do not read the two tables as a fair model comparison.
-
-### Muse Glimmer ternary 🧪
-
-Ternary feed-forward weights by HCHs ([lower quality](docs/muse.md#ternary-files)). No boards, 16K, chat and code alike.
-
-| Your hardware | Pure, 8.8 GB | Hybrid, 11.7 GB |
-|---|---:|---:|
-| **RTX 2060 + GTX 1660** | **~23** | **9-12** |
-| RTX 2060 | 6-10 | 3-6 |
-| GTX 1660 | 5-9 | 3-5 |
-
-```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-ternary          # or muse-ternary-hybrid: better answers
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
-```
 
 [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed)
 
@@ -73,31 +59,20 @@ scripts/bantam.sh strata setup          # ~20 GB more
 scripts/bantam.sh strata run            # http://127.0.0.1:8080/v1
 ```
 
-Muse Glimmer in 3 bit (GPUs + CPU; the boards cannot take 3-bit layers yet; untested):
+Muse Glimmer (GPUs + CPU; untested with the real file):
 
 ```bash
 scripts/bantam.sh build-fast
-pip install -U huggingface_hub
-hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+scripts/bantam.sh download muse         # 11.7 GB
+scripts/bantam.sh muse --ctx 16384
 ```
-
-## 🔺 Ternary models from Hugging Face
-
-```bash
-scripts/bantam.sh ternary list                                         # known models and what blocks them
-scripts/bantam.sh ternary build                                        # PrismML llama.cpp fork + our 2 patches
-scripts/bantam.sh ternary run prism-ml/Ternary-Bonsai-2-9B-gguf        # download, check, serve
-```
-
-Tested on CPU with tiny made-up models only, no released model and no GPU. [Details](docs/ternary.md)
 
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
 - **A second model on an FPGA board:** `board pack`, then `dual --strata`
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
-- **Muse Glimmer 30B:** `muse`
+- **Muse Glimmer 30B:** `download muse`, then `muse`
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 

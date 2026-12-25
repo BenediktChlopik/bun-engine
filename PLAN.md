@@ -2,10 +2,10 @@
 
 Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
 
-**3-bit first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 and Muse as UD-IQ3_XXS comes before the ternary model.
+**Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 as UD-IQ3_XXS and Muse (now the ternary hybrid) comes before AitherZeal.
 
-- [ ] **Muse UD-IQ3_XXS:** run it on the GPUs (`MUSE_MODEL`, `CARDS=0`), then `bench`.
-- [ ] **Muse 3-bit on the boards:** today they take only Q4_K layers. Open: convert at upload, or a 3-bit path in the new core.
+- [ ] **Muse ternary hybrid:** run it on the GPUs (`download muse`, `CARDS=0`), then `bench`.
+- [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
 
 ## Priority 1: LuckySpec expert pruning in Strata
 
