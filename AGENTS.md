@@ -7,6 +7,14 @@
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
+## Target machine: 16 GB of system RAM
+
+- Plan, default and document for a PC with **16 GB RAM** (set by the user on 25 December 2026). Say so where something needs more.
+- One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights, so parts are read from the SSD again and
+  again unless the GPUs hold them; nobody has measured how slow that is here.
+- Outside the 16 GB scope (they need 24 GB or more): two models at once, `dual`, 2 MB memory pages, the host-only AitherZeal path.
+- Measurements and speed estimates made with 32 GB or more do not carry over.
+
 ## Name
 
 - The project is **bun-engine** (until 25 December 2026: TritFabric Linux). Programs, plugin, service and images:

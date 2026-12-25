@@ -53,7 +53,9 @@ Different file format and window: do not read the two tables as a fair model com
 
 ## 🏁 Start
 
-x86-64 Linux, NVIDIA driver 580+, 32 GB RAM, SSD.
+x86-64 Linux, NVIDIA driver 580+, **16 GB RAM** (the target), SSD.
+
+With 16 GB run one model at a time. Qwen4 reads part of its weights from the SSD again and again, so expect less than the speed estimates, which assume enough RAM. Not measured.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine

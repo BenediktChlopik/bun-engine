@@ -60,6 +60,15 @@ def number(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def ram_gib():
+    """0 if unknown"""
+    try:
+        with open("/proc/meminfo") as f:
+            return next((int(x.split()[1]) / 2**20 for x in f if x.startswith("MemTotal:")), 0)
+    except OSError:
+        return 0
+
+
 def this_pc():
     """({GPU number: MiB} or None if nvidia-smi does not answer, boards found, physical cores)"""
     try:
@@ -147,6 +156,8 @@ def plan(cfg, gpus, boards, phys):
             die("GPU %d has %d MiB, %s ask for %d" % (g, gpus[g], " and ".join(names), total))
         if len(names) > 1:
             warnings.append("%s share GPU %d: each is slower while the other one computes" % (" and ".join(names), g))
+    if len(pools) > 1 and 0 < ram_gib() < 24:
+        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram_gib(), len(pools)))
     if gpus is None:
         warnings.append("nvidia-smi does not answer: GPU numbers not checked")
     asked = sum(p.get("boards", 0) for p in pools.values())

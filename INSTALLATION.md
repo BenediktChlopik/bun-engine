@@ -50,7 +50,7 @@ transport, the CUDA backend and all tok/s numbers are NOT verified on real hardw
 |---|---|---|
 | OS | Linux x86-64, glibc (tested: Ubuntu 24.04) | `uname -m` prints `x86_64` |
 | CPU | AVX2 + FMA + F16C + BMI2 (Haswell or newer) | `grep -o -w -E 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo \| sort -u` lists all four |
-| RAM | 32 GB minimum, 64 GB+ comfortable (128 GB for 256K context / pinned caches) | `free -g` |
+| RAM | project target 16 GB; this host-only AitherZeal path (sections 3-6) needs 32 GB or more | `free -g` |
 | Disk | 30 GB free **on an SSD** (the 13 GB PLE table is read at random; HDD is 2.5-4x slower) | `lsblk -d -o NAME,ROTA` shows `0` for the model disk |
 | Compiler | **clang >= 17** (required: the numerics rely on `#pragma clang fp contract`; gcc is not supported) | `clang++ --version` |
 | Build | cmake >= 3.20, ninja, git, python3 | `cmake --version; ninja --version` |
@@ -219,7 +219,7 @@ setup install its ready-made engine and prepare the model, and starts it with se
 | Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | CUDA toolkit | not needed | - |
 | Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
-| RAM | 32 GB; from 24 GB it still works | `free -g` |
+| RAM | 16 GB (target): runs from the SSD in part, slower, not measured; from 24 GB the experts stay in RAM | `free -g` |
 | Disk | SSD with about 50 GB free: 28 GB model, 20 GB prepared files | `df -h .` |
 
 Ask the human before the first two commands: they download about 28 GB and 3 GB.
@@ -420,6 +420,7 @@ done                            # check: a sensible answer from each
 ```
 
 - Muse (11.7 GB) does not fit the 1660's 6 GB: most of it runs on the CPU from RAM, so expect it to be much slower than on the card alone.
+- **With 16 GB RAM do not run both at once:** start one pool only (delete the other one from `runs/pools.json`).
 - Both models need their RAM at the same time and share the CPU's memory bandwidth. Check `free -h` while both run; heavy swapping means too little RAM.
 - Ctrl-C stops both.
 
@@ -630,7 +631,7 @@ Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/beric
 | System | x86-64 Linux (built on Ubuntu 24.04), CPU with AVX2 |
 | GPU | NVIDIA RTX 20 / GTX 16 or newer, driver 525.60.13 or newer, CUDA 12 toolkit |
 | Tools | clang 17 or newer, cmake, ninja, git, Python 3, aria2 |
-| RAM | 32 GB; about 43 GiB for `dual` |
+| RAM | 16 GB (target, one model at a time); about 43 GiB for `dual` |
 | Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 11.7 GB for Muse |
 
 #### GPUs: Strata
@@ -650,7 +651,7 @@ runs/strata/start-tuned.sh               # starts the fastest
 CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
 ```
 
-Needs driver 580 or newer, 32 GB of RAM and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
+Needs driver 580 or newer, 16 GB of RAM (from 24 GB it is faster) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
 Every step with its check: [this guide](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 
 #### GPUs: llama.cpp

@@ -74,6 +74,8 @@ jobs, warn = pools.plan({"gpu_pools": {"half": {"gpus": [0], "vram": 3000}}, "po
                         {0: 6144}, 0, PHYS)
 check("two models share a GPU by memory", all("--vram CUDA0=3000" in " ".join(j["cmd"]) and j["env"]["CUDA_VISIBLE_DEVICES"] == "0" for j in jobs)
       and any("share GPU 0" in w for w in warn))
+pools.ram_gib = lambda: 15.6
+check("little RAM for two models is warned about", any("too little" in w for w in pools.plan({"pools": {"a": {"engine": "muse", "gpus": [0]}, "b": {"engine": "muse", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)[1]))
 check("more memory than the card has is refused", refused({"a": {"engine": "muse", "gpus": [0], "vram": 4000}, "b": {"engine": "muse", "gpus": [0], "vram": 4000}}, "has 6144 MiB"))
 check("an unknown gpu_pool is refused", refused({"a": {"engine": "muse", "gpus": "nope"}}, "no gpu_pool"))
 check("a missing GPU is refused", refused({"a": {"engine": "muse", "gpus": [5]}}, "no GPU 5"))
