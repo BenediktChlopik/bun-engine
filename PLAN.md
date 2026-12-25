@@ -1,0 +1,178 @@
+# Plan
+
+Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
+
+## TODO: more tok/s
+
+All gains are estimates; nothing has run on a real GPU or board. They do not simply add up.
+
+| Upgrade | tok/s now -> possible | State |
+|---|---|---|
+| Strata instead of llama.cpp | 37-47 -> 55-79, code 41-47 -> 69-98 | built, needs your PC |
+| Strata speed switches (`strata tune`) | not estimated | built, needs your PC |
+| Board as second server (`dual --strata`) | +20 for a second request, 0 for the first | built, needs your PC |
+| [New core](#new-fpga-core-the-whole-model-on-the-boards) | see below | in work |
+| CPU share for Muse, 1 / 2 / 4 boards | 3.2-3.6 -> 4.9-5.0 / 5.5-5.6 -> 6.7-6.8 / 8.4-8.5 -> 9.1-9.3 | built, simulated |
+| More of `down` on the CPU (UD-IQ3), 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 (CPU at 30 GB/s) | built, simulated |
+| llama.cpp: all ten kernel fusions ([why](docs/gpu-launches.md)) | 36-42 -> at best 39-53; slower than Strata | idea |
+
+**Measure first**
+
+- [ ] GPUs alone: `strata run`, `strata tune`, `bench --runs 3 --json`, `bench --fill 200000`.
+- [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
+- [ ] One real board, then several.
+- [ ] DFlash2 acceptance and tok/s; how much the two `dual` servers slow each other (`bench --with`).
+
+### Several users: what could be done
+
+Total tok/s of all users, estimated ([report](<reports/FPGA architectures for throughput and sharing.md>)).
+
+| Qwen4, 4 boards | 1 user | 2 users | 4 users |
+|---|---:|---:|---:|
+| Strata `--parallel`, no boards | 55-79 | 56-81 | 66-100 |
+| New core, prose | 45-57 | 61-80 | 83-119 |
+| New core, code | 82-101 | 101-132 | 102-146 |
+| New core + GPU experts, prose | 56-73 | 82-116 | 106-167 |
+| New core + GPU experts, code | 112-146 | 135-191 | 130-205 |
+
+| Muse, 2 / 3 / 4 boards | 1 user | 4 users | 8 users |
+|---|---:|---:|---:|
+| Today's bitstream, several slots | 5.5 / 7.2 / 8.5 | 16-17 / 19-21 / 21-24 | 17-19 / 20-23 / 23-27 |
+| New engine, 8 tokens per pass | 7.7 / 9.5 / 10.8 | 20-23 / 23-26 / 25-29 | 27-34 / 30-37 / 31-40 |
+
+- [ ] **Muse with several slots** (today `muse` starts one). No new bitstream. Effort: days. Cheapest large gain.
+- [ ] **Measure Strata `--parallel 2`.** It mainly shortens waiting. On a similar model and a 12 GB card others got little more total speed
+  than one at a time with drafts (0.99-1.15x, [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
+- [ ] **Four user slots in the new core**, designed in from the start. More users add little; 4 boards alone hold about 6 at 16K.
+
+### Other ideas for the boards
+
+| Idea ([report](<reports/FPGA uses in the inference engine.md>)) | Gain |
+|---|---|
+| Boards check drafts of repeated text | not estimated with GPUs; without: 20.87 -> 30.35 on repetitive text (measured by others) |
+| Sparse-attention search on 4 boards (256K) | at most about +5 % |
+| DFlash2 draft model on 4 boards | at most about +8 %, likely none |
+| Read long prompts with the boards | answers no faster; reading 0.8-1.5x |
+| Paused chats or n-gram table in board memory | only room (about 13 GiB of RAM) |
+| Embeddings, vision, speech on a spare board | nothing for the chat |
+
+Not worth it: passing layers from board to board, different roles per board, 16 tokens per pass, a better experts-only bitstream (+9-17 %,
+[why](docs/bitstream-decision.md)), output layer, KV offload, sampling, router prediction.
+
+### New FPGA core: the whole model on the boards
+
+Today the boards read 0.22 of the 2.3 GB of weights per token. The new core computes everything on the boards and checks 8 guessed tokens per pass
+over the weights, because DDR4 is the limit. The RTX 2060 guesses (DFlash2). It reads UD-IQ3_XXS as it is in the file.
+
+| Estimate (tok/s), 16K window | Prose | Code | Math |
+|---|---:|---:|---:|
+| 4 boards, GPU only guesses | 45-57 | 82-101 | 121-150 |
+| the same, non-expert weights at 4 bits (slightly weaker) | 54-69 | 93-117 | 138-173 |
+| **4 boards + both GPUs compute hot experts** † | 56-73 | 112-146 | 166-217 |
+| 3 boards, the same † | 46-60 | 93-121 | 138-179 |
+| 2 boards, the same † | 35-44 | 71-90 | 105-134 |
+
+- **Against Strata alone** (55-79 prose, 69-98 code) it pays off only with 3-4 boards, and only for code and math.
+- **Simulated, not measured:** 4 boards need 17.6 ms for experts and 13.6 ms for the rest per 8 tokens at 200 MHz.
+- **†** The GPU program does not exist. 4 boards hold the model at 128K, not 256K.
+
+<details>
+<summary>Where the time goes and what changes it</summary>
+
+One step of 8 tokens, ms (`scripts/estimate_newcore.py`):
+
+| Setup | Experts | Other weights | Output | Guessing | Rest | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 boards | 17.5 | 12.7 | 3.0 | 4.1 | 2.5 | 39.6 |
+| 3 boards | 23.4 | 16.9 | 3.9 | 4.1 | 3.0 | 51.3 |
+| 4 boards + GPUs † | 7.9 | 12.7 | 1.4 | 4.1 | 2.5 | 28.4 |
+| 3 boards + GPUs † | 8.7 | 16.9 | 1.5 | 4.1 | 3.0 | 34.3 |
+
+Code, 4 boards, middle assumptions (94 tok/s):
+
+| Change | tok/s |
+|---|---:|
+| GPUs also compute hot experts † | 132 |
+| Non-expert weights at 4 bits | 108 |
+| Guessing in 2 ms | 99 |
+| 256K window | 90 |
+| Board exchange 10 us slower | 89 |
+| Only 60 % of the DDR4 speed | 62 |
+
+</details>
+
+- [ ] **0. Compare first:** `scripts/bantam.sh strata run`, then `scripts/bantam.sh bench`. If that is already fast enough, stop here
+  ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
+- [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
+- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s with IQ3_XXS. Built and simulated (all formats bit-exact, 37 GB/s
+  at 200 MHz); still needs a Quartus build and a board.
+- [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
+  `build-linux/nc_probe --p2p`.
+- [ ] **4. Building blocks** in simulation, each checked against a reference:
+  - [x] matrix unit, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
+  - [x] all weight formats of UD-IQ3_XXS, twice the weights per cycle for experts
+  - [x] router and experts: a complete expert layer
+  - [x] linear attention next to the matrix unit, on the same DDR4; weights read ahead (**gain, simulated:** about 6 ms of 40 per step against one
+    thing after the other)
+  - [x] GPUs as helpers: the boards' side
+  - [ ] sparse attention, output, sequencer with its compiler, second PCIe window in the shell
+- [ ] **5. GPU program for the most used experts**, a kernel that stays on the GPU. **Gain (estimate):** code 82-101 → 112-146 tok/s with 4 boards.
+- [ ] **6. One whole layer** in simulation, same numbers as the reference.
+- [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
+- [ ] **8. Quality:** weights outside the experts at 4 bits instead of 6 and 8. **Gain (estimate):** code 82-101 → 93-117 tok/s; loss unknown.
+
+Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
+
+All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
+
+## Speed details
+
+**llama.cpp** (needed for boards in the same chat). New chat / window nearly full.
+
+| GPU | No FPGA | With FPGA |
+|---|---:|---:|
+| **2060 + 1660, newer engine, `--mtp`** | **37-47** / 30-38 | 45-57 / 35-45 † |
+| ↳ writing code | **41-47** / 34-38 | 50-57 / 39-45 † |
+| 2060 + 1660, newer engine | 35-39 / 28-31 | - |
+| 2060 + 1660, Bantam's engine, `--mtp` | 35-41 / 29-34 | 39-46 / 31-38 |
+| ↳ writing code | 39-41 / 32-34 | 43-46 / 35-38 |
+| RTX 2060 or 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 26-29 / 22-24 |
+| GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 23-25 / 20-22 |
+
+**AitherZeal** (ternary, weaker answers, made for the FPGAs)
+
+| GPU | 1 FPGA | 2 FPGAs | 3 FPGAs |
+|---|---:|---:|---:|
+| RTX 2060 / 1660 SUPER | 28-32 / 23-26 | 29-33 / 24-27 | 30-34 / 24-28 |
+| GTX 1660 | 25-28 / 21-24 | 25-28 / 21-24 | 26-29 / 22-24 |
+| None (Dell R630, rougher, full window) | 21 | 25-29 | 32-37 |
+
+<details>
+<summary>Measured by others</summary>
+
+| One card | Model | Window | tok/s |
+|---|---|---|---:|
+| GTX 1660 SUPER, ik_llama.cpp, 92 % of misses on CPU | UD-IQ4_XS | short | 41.8 |
+| the same, all misses uploaded | UD-IQ4_XS | short | 29.2 |
+| GTX 1060 6 GB, patched llama.cpp, DFlash2 | not stated | 256K, short chat | 35-38 |
+| 6 GB card, Bantam | UD-IQ2_XXS | 256K, 213K filled | 24.6 |
+| 6 GB card, Bantam | UD-IQ2_M | 256K, 213K filled | 21.9 |
+| GTX 1660 SUPER, Bantam | UD-IQ3_XXS | 16K | 27-30 |
+| i7-5820K + 1 FPGA, no GPU | AitherZeal | 128K | 20.4 |
+
+Sources: [qwen4-turing-lab](https://github.com/luisfelrib/qwen4-turing-lab), [qwen4-6gb](https://github.com/cloudwithax/qwen4-6gb),
+[Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md), [TritFabric reports](reports/).
+How the llama.cpp estimates are calculated: `scripts/estimate_tps.py`.
+
+</details>
+
+## Tests
+
+With random-weight models of the real shape, simulated boards and CPU processes as GPUs, the output matches plain llama.cpp or the original engine
+(all tokens, or up to a near tie). Strata compiles for these cards but has not run.
+**Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
+
+```bash
+for t in tune users bench spec_matrix cache_sim dual strata; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+```
+

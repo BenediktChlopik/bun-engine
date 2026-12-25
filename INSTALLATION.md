@@ -162,7 +162,7 @@ report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/mul
 
 ### Before the new FPGA core: three measurements
 
-The new core ([README](README.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
+The new core ([reference](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
 
 1. **The GPUs alone, with Strata** ([section 7a](#7a-nvidia-gpus-with-strata-recommended-for-gpus)). Start it, then in a second terminal:
    ```bash
@@ -433,3 +433,224 @@ Hugepages / the host's IOMMU setup stay on the host. **The image was written but
 2. What was NOT verified (anything FPGA / GPU / tok/s unless you ran it on real hardware).
 3. Exact versions: `clang++ --version`, `cmake --version`, kernel (`uname -r`), `git rev-parse HEAD`.
 4. Any deviation from this guide and why.
+
+## 12. Reference: speed, FPGAs, users
+
+Background for people; an agent installing the software can skip it. All tok/s figures are estimates unless marked as measured.
+
+Runs Qwen4-35B-A3B on a used RTX 2060 or GTX 1660, on both together, or with old Microsoft FPGA 1768 boards.
+Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
+
+**Status:** tested only in simulation so far. No real GPU, board or model file has been used with this fork yet.
+
+> **UD-IQ3_XXS with FPGAs:** the bitstream refused one matrix size of this path. Fixed in simulation, not tested on a real board ([details](docs/muse.md#experts-of-ud-iq3_xxs-on-real-boards)).
+
+### Which setup fits?
+
+- **One or two GPUs:** [`strata`](#start), the fastest by estimate: 55-79 tok/s with both cards, 69-98 for code
+- **GPUs + one board:** `dual --strata`, chat on the GPUs, a second model on the board at the same time
+- **Several people, one model:** `serve --users N`, everybody gets the same share of the speed
+- **GPUs and boards in the same chat:** `cluster --mtp` with `CARDS=1`, slower than `strata` without a board; not tested on a real board
+- **Muse Glimmer 1.5 30B:** `muse`, a dense model; the FPGAs help even a single chat
+- **Only boards:** `start_server.sh`, works without a GPU, with the weaker AitherZeal model
+
+Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#start)).
+
+**Only one board?** It does not speed up a single chat on two GPUs noticeably. Use it as a second server ([why](#what-the-fpgas-are-good-for)).
+
+### Speed estimates with a 256K window (tok/s)
+
+> **Estimates, not measurements.** UD-IQ3_XXS (3-bit).
+
+**Strata, no FPGA**
+
+| GPU | New chat | Code | Window full | Code, full |
+|---|---:|---:|---:|---:|
+| **RTX 2060 + GTX 1660** | **55-79** | **69-98** | 48-69 | 60-86 |
+| RTX 2060 | 43-62 | 54-77 | 39-55 | 48-69 |
+| GTX 1660 | 34-48 | 42-60 | 30-43 | 37-54 |
+
+- Nobody has published a run with these cards. A laptop RTX 3060 (6 GB, about as fast as a 2060) reached 54-75
+  ([report](https://github.com/niko1221/strata/issues/9394)). `scripts/estimate_strata.py` prints the calculation.
+- A full 256K window costs about 13 %: only the last 32K tokens stay on the card, and only part of the window is read per word.
+  `strata tune` tries the speed switches; `--kv q4_0` halves the window's memory and changes answers a little.
+
+**llama.cpp** (needed for boards in the same chat) on both cards: about 37-47 tok/s without boards, 45-57 with them (never run on real boards).
+All llama.cpp and AitherZeal tables: [PLAN.md](PLAN.md#speed-details).
+
+- Code is faster only with `--mtp` (1.93 instead of 1.74 accepted tokens per step). All other rows are the same for code.
+- **†** Needs our patch in the newer engine; never run. The FPGA paths are tested only in simulation. A 4th board does not help UD-IQ3.
+- A long prompt takes a while (213K tokens: about 14 minutes on a 6 GB card, Bantam); later turns reuse it.
+- **PCIe slots:** a GPU plus 3 boards needs 4, two GPUs plus 4 boards need 6.
+
+### What the FPGAs are good for
+
+**With today's bitstream they do not make a single chat much faster.** They compute only the experts (5-9 ms of a 30-37 ms token) and take turns
+with the GPU. A [new core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards) is in work.
+
+**A second user or background agent:** `dual --strata` runs one server on the GPUs and one on the boards.
+
+With one board the second server is estimated at 20-21 tok/s (measured without a GPU), with 2 boards 26-30, with 3 boards 33-38,
+next to 55-79 on the GPUs (together at most 75-100, 81-109 and 88-117). Both share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse
+([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
+
+**Muse Glimmer 1.5 30B** is where the boards help most, because it does not fit the GPUs: 3-5 tok/s without boards, 5 with one, 9 with four
+([details](docs/muse.md)).
+
+**A faster GPU instead?** Others report [155-314 tok/s](https://github.com/feveromo/qwen4-3090) on a used RTX 3090 (about 925 EUR, December 2026).
+
+Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/bericht.md>) ·
+[uses for the boards](<reports/FPGA uses in the inference engine.md>) ·
+[architectures for speed and sharing](<reports/FPGA architectures for throughput and sharing.md>)
+
+### Start
+
+| | Needed |
+|---|---|
+| System | x86-64 Linux (built on Ubuntu 24.04), CPU with AVX2 |
+| GPU | NVIDIA RTX 20 / GTX 16 or newer, driver 525.60.13 or newer, CUDA 12 toolkit |
+| Tools | clang 17 or newer, cmake, ninja, git, Python 3, aria2 |
+| RAM | 32 GB; about 43 GiB for `dual` |
+| Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 15.7 GB for Muse |
+
+#### GPUs: Strata
+
+[Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for this kind of model. This repository fetches a fixed version of it, unchanged, and
+starts it with settings for small cards: the faster card computes the model, the slower one holds experts or takes over some layers.
+
+```bash
+git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
+scripts/bantam.sh strata setup           # engine and prepared model, ~20 GB more; no CUDA toolkit needed
+scripts/bantam.sh strata run             # 256K window, http://127.0.0.1:8080/v1
+
+scripts/bantam.sh strata tune            # about an hour: tries cards, drafts and speed switches, keeps what is faster
+scripts/bantam.sh strata check           # do the chosen switches leave the answers unchanged?
+runs/strata/start-tuned.sh               # starts the fastest
+CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
+```
+
+Needs driver 580 or newer, 32 GB of RAM and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
+Every step with its check: [this guide](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+
+#### GPUs: llama.cpp
+
+```bash
+scripts/gpu_driver.sh                    # checks card, driver and toolkit
+scripts/bantam.sh build                  # engine 1 (Bantam)
+scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
+scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
+scripts/bantam.sh download dflash2       # small draft model (optional)
+
+CARDS=0 scripts/bantam.sh tune --ctx 262144   # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+runs/bantam/start-tuned.sh               # starts that one
+```
+
+`tune` tries both engines, where the experts live, `--mtp` and DFlash2, how much the CPU takes over, the CPU socket and the prompt
+block size. Every try loads the model again, so it takes a while. For one of two GPUs: `CUDA_VISIBLE_DEVICES=0`.
+
+#### By hand
+
+```bash
+CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU
+CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144   # newer engine
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU + 3 FPGAs
+CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
+CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
+CARDS=4 scripts/bantam.sh dual --ctx 65536 --mtp                             # GPUs on port 8080, 4 FPGAs as a second server on 8081
+CARDS=4 scripts/bantam.sh muse --ctx 16384                                   # Muse Glimmer 1.5 30B, first: download muse
+scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # both alone, then at the same time
+scripts/bantam.sh bench                                        # tok/s of the running server; please open an issue with yours
+scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
+```
+
+The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":64}'
+```
+
+Docker and systemd: This file is written so that an AI agent can follow it.
+
+#### Several users
+
+```bash
+scripts/bantam.sh users add anna                                          # prints anna's key; one per person
+CARDS=0 Q4_HOST=192.168.1.10 scripts/bantam.sh serve --users 4 --mtp      # your LAN address; port 8080
+```
+
+Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
+
+- Everyone gets an equal share. The speed is shared, not multiplied; measure with `scripts/bantam.sh bench --users 4`.
+- While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
+- `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
+- After an update run `scripts/bantam.sh build-fast` again.
+
+#### FPGAs
+
+1. Get the bitstream: it is not in this repository, but in the [original project's releases](https://github.com/flufy3d/TritFabric/releases)
+   as `tf_shell-175MHz.sof.zip`. Load `tf_shell.sof` into every board over JTAG, then reboot warm. Our scripts never program a board
+   ([FAQ](docs/faq.md#the-fpga-1768-card)).
+2. Turn on VT-d and "MMIO above 4 GB" in the BIOS and add `intel_iommu=on iommu=pt` to the kernel command line.
+3. `sudo scripts/setup_linux_fpga.sh` hands the boards to the server. Every board must show `link 8.0 GT/s PCIe x8`.
+4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way.
+5. **`dual` and boards without a GPU** need AitherZeal and packed images. Packing needs the measured expert ranking `hotness_3domain.json`,
+   which is **not in this repository** ([how it was measured](reports/m2b-expert-hotness.md)).
+
+Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
+[`dual`](#two-servers-gpus-and-boards-side-by-side-dual).
+
+#### Laptop as a third GPU
+
+For example a Legion 5 with RTX 2060: `scripts/bantam.sh worker <its address>` there, `--rpc <address>:50052` here
+([steps](#a-laptop-with-a-gpu-as-second-machine-eg-lenovo-legion-5-rtx-2060-6-gb)). It can also make things slower, so let
+`tune --rpc ...` compare. The link has no login and no encryption: trusted LAN only.
+
+### How it works
+
+The model has 10,240 small "expert" networks and uses 8 per layer for each token. The GPU computes everything else; the experts sit on the GPUs,
+in RAM or in the FPGAs' memory.
+
+What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
+
+- GPU support through [Bantam](https://github.com/BenediktChlopik/bantam) (unpatched submodule) and Strata for RTX 20 / GTX 16.
+- 3-bit models on the FPGAs without a new bitstream; the weights change a little
+  ([numbers](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)).
+- Several boards and GPUs for one model, planned automatically.
+- Linux (VFIO), several users (`serve`) and two servers side by side (`dual`).
+
+### Measuring and analysis tools
+
+```bash
+scripts/bantam.sh bench --runs 3 --german --json result.json   # median and range, draft acceptance, every run saved
+scripts/bantam.sh cpu-speed                                    # how fast the CPU can help the boards
+python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
+python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
+python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
+python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
+```
+
+Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).
+
+### Problems?
+
+- **`tune` prints `failed` for a setting:** normal for settings that do not fit; the last log is `runs/bantam/tune.log`
+- **Out of GPU memory:** smaller `--ctx`, or use less of a card: `cluster --vram CUDA0=5000`
+- **Very slow answers:** model on a hard disk or too little RAM: use an SSD, close other programs
+- **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
+- **`IOMMU inactive`:** VT-d is off or the kernel option is missing
+- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`
+
+More: [troubleshooting](#9-troubleshooting).
+
+### More
+
+[GPU + FPGA in detail](docs/bantam.md) · [Muse Glimmer](docs/muse.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
+[FAQ](docs/faq.md) · [architecture](docs/architecture.md) · [answer quality](reports/quality-benchmarks.md) ·
+[original README](docs/README-upstream-windows.md)
+
+**Credits:** [flufy3d/TritFabric](https://github.com/flufy3d/TritFabric) (engine, FPGA design),
+[mohamed-rabee3/bantam](https://github.com/mohamed-rabee3/bantam) (35B on a 6 GB card), the Qwen team,
+[Aitherium](https://github.com/Aitherium/aitherkvcache), Unsloth, llama.cpp, Xbyak. MIT ([LICENSE](LICENSE)); third-party parts keep
+[their own licenses](third_party/README.md).

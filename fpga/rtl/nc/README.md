@@ -23,7 +23,7 @@ Simulated at 200 MHz, 8 tokens, UD-IQ3_XXS as in the file. The DDR4 model matche
 | Sparse attention, 16K window (calculated, not built) | 1.2 ms | 1.5 ms | 2.3 ms |
 | Guessing on the RTX 2060 (assumed) | 3-5 ms | 3-5 ms | 3-5 ms |
 
-45 different experts for 64 choices is an assumption. tok/s: `python3 scripts/estimate_newcore.py`, table in the [README](../../../README.md#new-fpga-core-the-whole-model-on-the-boards).
+45 different experts for 64 choices is an assumption. tok/s: `python3 scripts/estimate_newcore.py`, table in the [plan](../../../PLAN.md#new-fpga-core-the-whole-model-on-the-boards).
 
 **What the read-ahead is worth:** a layer has about 18,500 cycles of waiting (norms, exchange, linear attention); 92-95 % of them are hidden behind
 reads. An exchange that takes 2 us longer costs 0.5 ms per step on 4 boards, 8 us longer 2.2 ms.
