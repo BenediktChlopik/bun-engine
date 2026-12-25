@@ -44,6 +44,9 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 
 - [x] **Embeddings with [Brainsmith](research_notes/brainsmith/README.md):** it builds for AMD FPGAs only, so the Arria 10 boards cannot be targets. Its BERT
       example was run up to the resource estimates. For embeddings on this PC, use the GPU or CPU.
+- [x] **[Coding LoRA](research_notes/fable5_lora/README.md), phase 1:** llama.cpp can switch an adapter on and off today (tested on a tiny model), Strata has no general
+      adapter loader. No training on the FABLE-5 traces, which are Claude outputs.
+- [ ] **Coding LoRA, next:** choose a dataset that may be trained on, then train on a rented GPU.
 
 ## TODO: more tok/s
 
