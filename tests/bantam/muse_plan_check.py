@@ -72,6 +72,7 @@ def chosen(limit, **given):
 
 check("room enough: q4_0, the usual buffers, all on the card", chosen(20000) == ("q4_0", 512, False, 52))
 check("short of room: smaller buffers, then the embedding on the CPU, most layers kept", chosen(11000)[:3] == ("q4_0", 256, True))
+check("still short: the smallest buffers keep all layers", chosen(14700) == ("q4_0", 128, True, 52))
 check("a --kv the user gave stays", chosen(11000, kv="f16")[0] == "f16")
 print("[PASS] muse_plan" if not failed else "%d failed" % failed)
 sys.exit(1 if failed else 0)

@@ -33,6 +33,7 @@
 #   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
 #   scripts/bantam.sh download muse-ternary / muse-q4k   all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
 #   scripts/bantam.sh download muse-iq3   IQ3_XXS (11.1 GB, checksum checked), fits one 12 GB card whole; use it with MUSE_MODEL=...
+#                                      (a file you already have: download muse-iq3 --verify-only [FILE])
 #   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
@@ -401,8 +402,10 @@ case "$cmd" in
       muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
       muse | muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
       # IQ3_XXS (AtomicChat, Apache 2.0), 3 bit: fits a 12 GB card whole. The checksum is the hub's of 25 December 2026.
-      muse-iq3) fetch AtomicChat/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-IQ3_XXS.gguf "$MUSE_DIR"
-        check_sha256 "$MUSE_DIR/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf" 53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff ;;
+      muse-iq3) if [[ "${2:-}" != --verify-only ]]; then fetch AtomicChat/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-IQ3_XXS.gguf "$MUSE_DIR"; fi
+        iq3="${3:-$MUSE_DIR/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf}"  # --verify-only [FILE]: check a file that is already there
+        [[ -f "$iq3" ]] || die "no such file: $iq3"
+        check_sha256 "$iq3" 53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff ;;
       muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
       dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
       *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;

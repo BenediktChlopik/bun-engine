@@ -84,9 +84,7 @@ scripts/bantam.sh muse --ctx 16384 --dry-run        # check: "CPU     : feed-for
 scripts/bantam.sh muse --ctx 16384
 ```
 
-- **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so. In a dry run with llama.cpp's own
-  memory estimate (made with an f16 KV cache) everything fits with 11,900 MiB free and 16K (0.4 GB to spare). With 11,200 MiB free (a desktop on the card) 2 layers move to
-  the CPU; `--ub 256` may bring them back.
+- **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so and names the programs.
 - Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
 - **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
@@ -95,15 +93,39 @@ scripts/bantam.sh muse --ctx 16384
 ## What the planner chooses by itself
 
 The KV cache is `q4_0`, the smallest type (less precise; `--kv q8_0` or `f16` for more). Without boards and `--ub`, the first of these
-with all layers on the GPUs, else the one with the most there: `--ub 512`, `--ub 256`, then `--ub 256` with the embedding and output layer on
-the CPU. With layers on the CPU the model is loaded with `--load-mode none`. **Not measured on a card.**
+with all layers on the GPUs, else the one with the most there: `--ub 512`, `--ub 256`, `--ub 256` with the input embedding in RAM, then
+`--ub 128` with it. Smaller `--ub` reads a prompt more slowly. With weights in RAM the model is loaded with `--load-mode none`, in 2 MB pages
+(nothing to reserve).
 
-Open from [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5):
+### One RTX 3060 and IQ3_XXS: what fits
 
-- Whether 256K now fits one RTX 3060 as it did for [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) is unknown.
-- His sliding-window layers keep f16 KV beside q4_0; here they are q4_0 too.
-- DFlash2 stays opt-in (`--dflash`): it needs its own file and video memory.
-- His `sm_86` IQ3_XXS kernel is already in `patches/fast-engine`.
+| Context | 11,900 MiB free (no desktop) | 11,200 MiB free (desktop on the card) |
+|---:|---|---|
+| 16K | all 52 layers, `--ub 512` | all 52, `--ub 512` |
+| 64K | all 52, `--ub 512` | all 52, `--ub 256` |
+| 256K | all 52, `--ub 128`, embedding in RAM, 63 MiB spare | **5 layers on the CPU**: free the card |
+
+**Estimates, not measured:** the planner with llama.cpp's memory estimate, made on the CPU for a file with the released sizes and no weights.
+CUDA's buffers can differ. Each layer on the CPU adds about 10 ms per token (estimate at 15 GB/s).
+
+At 256K on this card, [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) measured 24.5 tok/s at the highest reasoning effort and
+35 on prose with greedy sampling (his live server, older llama.cpp, his kernel). Ours is not measured.
+
+`--dry-run` prints where the memory goes (`VRAM    :`), and `--plan-compare` the result for every KV type and buffer size:
+
+```bash
+scripts/bantam.sh muse --ctx 262144 --dry-run
+scripts/bantam.sh muse --ctx 262144 --plan-compare
+scripts/bantam.sh bench --runs 3 --json muse.json    # the running server: tok/s, drafts accepted
+```
+
+### Not taken over
+
+- **f16 KV for the sliding-window layers** (his setup): our llama.cpp lacks the option. llama.cpp already sizes these layers' cache to the
+  window, so f16 would cost a little memory and only gain precision.
+- **Compressing the KV cache** (ShadowKV, SnapKV, FastKV and others): the 13 full-attention layers hold 936 MiB at 256K, so that is the most
+  such a method could free. It would need changes inside llama.cpp. Not tried.
+- **DFlash2 as default:** its model needs about 2 GB of video memory, which one 12 GB card does not have beside this file.
 
 ## Q4_K with the boards
 

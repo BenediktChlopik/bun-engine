@@ -97,7 +97,20 @@ def spare(a, order, args, draft):
     if not any(d[0] in used for d in order):
         raise SystemExit("llama-fit-params failed:\n" + r.stdout[-800:] + r.stderr[-1500:])
     slack = 650 + a.ub // 8 + a.ctx // 2048  # Bantam's reserve for the CUDA context and graphs (lab notebook 5.20)
+    global parts  # of the last call, per GPU: (weights, KV cache, buffers, reserve, draft model) in MiB
+    parts = [(*(int(x) for x in m), slack, int(draft) if d is order[-1] else 0)
+             for d in order for m in re.findall(r"^%s (\d+) (\d+) (\d+)\s*$" % re.escape(d[0]), r.stdout, re.M)[:1] or [(0, 0, 0)]]
     return [d[2] - used.get(d[0], 0) - slack - (int(draft) if d is order[-1] else 0) for d in order]
+
+
+def gpu_programs():
+    """the programs that hold video memory, one line each as nvidia-smi names them; desktop programs are not in this list"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-compute-apps=gpu_name,pid,process_name,used_memory", "--format=csv,noheader"],
+                           capture_output=True, text=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [x.strip() for x in r.stdout.splitlines() if x.strip()]
 
 
 def largest(lo, hi, fits):

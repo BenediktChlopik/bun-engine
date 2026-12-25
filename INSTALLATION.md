@@ -487,7 +487,7 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # check: "ready   : qw
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of `muse` (N: its number in `nvidia-smi -L`).
 ```bash
 scripts/bantam.sh build-fast                                       # check: no error at the end
-scripts/bantam.sh download muse-iq3                                # check: "checksum ok"
+scripts/bantam.sh download muse-iq3                                # check: "checksum ok" (file already there: add --verify-only [FILE])
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
 CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run               # check: "CPU     : feed-forward weights of 0 layers", "ngram   :"
 CARDS=0 scripts/bantam.sh muse --ctx 16384

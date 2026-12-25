@@ -2,7 +2,8 @@
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
   scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
-                         [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
+                         [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
+                         [-- extra llama-server args]
 
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
 same probabilities). It helps most where the model repeats text, as in code edits. On by default for one user when no board computes layers.
@@ -121,7 +122,7 @@ class Plan:
         v = ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv", self.a.kv,
              "-b", str(max(1024 if self.tight() else 2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
         v = lib.rpc(self.a) + v
-        if getattr(self.a, "embd_cpu", False):  # also the tied output layer; saves their video memory
+        if getattr(self.a, "embd_cpu", False):  # and with it a tied output layer; saves video memory
             v += ["-ot", r"token_embd\.weight=CPU"]
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks[:-1] + [self.blocks[-1] + 1]))]  # + 1: the output layer
@@ -139,9 +140,11 @@ class Plan:
         key = (tuple(blocks), tuple(keep))
         if key not in self.cache:
             self.blocks, self.keep = list(blocks), list(keep)
-            self.cache[key] = lib.spare(self.a, self.order, self.args(True), self.draft)
+            free = lib.spare(self.a, self.order, self.args(True), self.draft)
+            self.cache[key] = free, getattr(lib, "parts", None)
         self.blocks, self.keep = list(blocks), list(keep)
-        return self.cache[key]
+        free, self.parts = self.cache[key]
+        return free
 
     def fill(self, blocks):
         """as many feed-forward layers as fit on every GPU; None: not even the rest fits"""
@@ -193,8 +196,11 @@ class Plan:
             blocks[tight] -= 1
             blocks[full] += 1
         if best is None:
-            raise SystemExit("not even attention and KV cache fit the GPUs, with %s MiB free. If another program holds video memory, stop it (nvidia-smi "
-                             "lists them); otherwise use a smaller --ctx or --ub 256" % ", ".join(str(d[2]) for d in self.order))
+            programs = lib.gpu_programs()
+            raise SystemExit("not even attention and KV cache fit the GPUs, with %s MiB free. %s" % (
+                ", ".join(str(d[2]) for d in self.order),
+                "These programs hold video memory, stop them:\n  " + "\n  ".join(programs) if programs else
+                "If another program holds video memory, stop it (nvidia-smi lists them); otherwise use a smaller --ctx or --ub 128"))
         if best[0] == best[1]:  # no layer is outside the GPUs
             blocks = self.favour_fast(best[0])
             best = (blocks, list(blocks))
@@ -203,10 +209,10 @@ class Plan:
 
 def choose(a, model, order):
     """(plan, spare MiB). The KV cache is q4_0 unless --kv says otherwise. Without boards and --ub: the first setting with all layers on the
-    GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU."""
+    GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU, then the smallest buffers."""
     auto = not a.cards and a.ub is None
     kvs = [a.kv or "q4_0"]
-    sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True)]
+    sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True), (128, True)]
     if a.cards:
         sizes = [(a.ub or 512, False)]
     best = error = None
@@ -229,11 +235,31 @@ def choose(a, model, order):
     return best[1], best[2]
 
 
+def compare(a, model, order):
+    """--plan-compare: a line per KV type and buffer size, so that nobody has to guess and run again"""
+    say("%-5s %5s %-9s %15s %12s" % ("--kv", "--ub", "embedding", "layers not GPU", "MiB spare"))
+    for kv in (a.kv,) if a.kv else ("q4_0", "q8_0", "f16"):
+        for ub in (a.ub,) if a.ub else (512, 256, 128):
+            for embd_cpu in (False, True):
+                c = argparse.Namespace(**dict(vars(a), kv=kv, ub=ub, embd_cpu=embd_cpu))
+                plan = Plan(c, model, order)
+                try:
+                    spare = plan.solve()
+                    outside = sum(map(len, plan.place()))
+                except SystemExit:
+                    spare, outside = None, None
+                if outside == 0 or embd_cpu:  # the embedding leaves the card only when that is needed
+                    break
+            say("%-5s %5d %-9s %15s %12s" % (kv, ub, "CPU" if embd_cpu else "GPU", "-" if outside is None else outside,
+                                             "no fit" if spare is None else ", ".join(map(str, spare))))
+
+
 def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="KV cache type (default: q4_0, the smallest)")
     ap.set_defaults(ub=None)
+    ap.add_argument("--plan-compare", action="store_true", help="print the plan's result for every --kv and --ub, start nothing")
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
     ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
@@ -266,10 +292,12 @@ def main():
     a, extra = options()
     model = read_model(a.model)
     layers = model[2]
+    if a.plan_compare:
+        return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
     a = plan.a  # with the chosen --kv and --ub
     main_gpu = plan.order[-1][0]
-    say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", embedding and output layer on the CPU" if a.embd_cpu else ""))
+    say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", input embedding in RAM" if a.embd_cpu else ""))
     n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
     jobs = -(-a.step // 4)  # per layer and step, one after the other
     seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
@@ -282,6 +310,9 @@ def main():
         say("%-8s: %s, %d MiB free: layers %d-%d%s, feed-forward weights of %d of them, %d MiB spare"
             % (dev, name, free, start, start + n - 1, " + output" if dev == main_gpu else "", k, s))
         start += n
+    for (dev, _, free), p in zip(plan.order, getattr(plan, "parts", None) or []):
+        say("VRAM    : %s: weights %d + KV cache %d + buffers %d + reserve %d%s = %d of %d MiB free"
+            % (dev, *p[:4], " + draft %d" % p[4] if p[4] else "", sum(p), free))
     gb = lambda part: sum(layers[il][0] for il in part) * 2**20 / 1e9
     say("FPGA    : %d board(s): feed-forward weights of %d layers, %.1f GB (room for %d)" % (a.cards, len(fpga), gb(fpga), plan.cap))
     if fpga:
@@ -291,7 +322,9 @@ def main():
                "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if cpu and not fpga:
-        say("note    : these %d layers are much slower on the CPU; free the cards, or try --ub 256, a smaller --ctx or a smaller file" % len(cpu))
+        say("note    : these %d layers are much slower on the CPU; free the cards, or take a smaller --ctx or a smaller file" % len(cpu))
+        for x in lib.gpu_programs():
+            say("note    : holds video memory: " + x)
     if a.cards and not fpga:
         say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))  # also for ternary (TQ1_0) files
     if a.dflash:
@@ -315,6 +348,8 @@ def main():
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
     env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
+    if cpu or a.embd_cpu:  # weights in RAM in 2 MB pages (glibc 2.35 or newer), no reservation needed
+        env.setdefault("GLIBC_TUNABLES", "glibc.malloc.hugetlb=1")
     if a.users > 1:
         if lib.shares_time(a.bin):
             env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
