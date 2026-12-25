@@ -108,7 +108,7 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
 
 ## 🔬 Research ideas (December 2026)
 
-Papers the engine could pick up. **Nothing here is built or measured here.** Numbers under "reported" are the authors' own, mostly on large GPUs.
+Papers the engine could pick up. **Nothing here is built into the engine or measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
 "What if" lines apply their ratio to this README's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
@@ -459,6 +459,7 @@ An agent alternates between writing and waiting for tools.
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
 - [Several users](INSTALLATION.md#several-users)
 - [Roadmap](PLAN.md) · [new FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)
+- Notes: [LuckySpec](research_notes/luckyspec/README.md) · [embeddings with Brainsmith](research_notes/brainsmith/README.md) · [coding LoRA](research_notes/fable5_lora/README.md)
 - [How it works](INSTALLATION.md#how-it-works) · [tests](PLAN.md#tests) · [problems](INSTALLATION.md#problems)
 
 Built on [TritFabric](https://github.com/flufy3d/TritFabric), [Bantam](https://github.com/mohamed-rabee3/bantam) and
