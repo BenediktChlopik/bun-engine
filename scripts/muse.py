@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
-  scripts/bantam.sh muse [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE] [--vram DEV=MIB,...]
-                         [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
+  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv f16|q8_0|q4_0] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
+                         [--vram DEV=MIB,...] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
+
+--users N answers N requests at the same time; --ctx is shared equally. A board computes up to 4 tokens in the time of one, so the
+total speed grows with the users while each one gets less than alone. "scripts/bantam.sh serve --muse" adds keys and equal turns.
 
 Every token needs every weight, and 16 GB of them do not fit two 6 GB cards. Attention, KV cache and output (a fifth of the model) always
 go to the GPUs, which then take as many feed-forward layers as fit. The boards hold the rest in their own memory, all of them working on
@@ -88,7 +91,7 @@ class Plan:
         self.a, self.order = a, order
         self.n_embd, self.n_ff, self.layers = model
         self.set_share(0.0)
-        self.draft = lib.draft_mib(a.dflash, a.ctx, a.ub) if a.dflash else 0
+        self.draft = lib.draft_mib(a.dflash, a.ctx, a.ub, a.users) if a.dflash else 0
         self.blocks, self.keep, self.cache = [], [], {}
 
     def set_share(self, share):
@@ -110,8 +113,9 @@ class Plan:
         fpga, cpu = self.place()
         if dry:
             fpga, cpu = [], sorted(fpga + cpu)  # the dry run needs no plugin: both are outside the GPUs
+        # -np also tells llama-fit-params about the KV cells that every further user needs (its own sliding window)
         v = ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv", self.a.kv,
-             "-b", str(max(2048, self.a.ub)), "-ub", str(self.a.ub)]
+             "-b", str(max(2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
         v = lib.rpc(self.a) + v
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks[:-1] + [self.blocks[-1] + 1]))]  # + 1: the output layer
@@ -171,6 +175,7 @@ def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), default="f16")
+    ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
     ap.add_argument("--mmproj", default="", metavar="GGUF", help="image input; the vision encoder runs on the CPU")
     ap.add_argument("--board-layers", type=int, default=1000, help="at most this many feed-forward layers on the boards")
@@ -180,16 +185,20 @@ def options():
     a = ap.parse_args(argv)
     if not 0 <= a.cards <= 8 or a.board_layers < 0:
         raise SystemExit("0 .. 8 boards, --board-layers 0 or more")
+    if not 1 <= a.users <= 64 or a.ctx // a.users < 1:
+        raise SystemExit("--users 1 .. 64, at most --ctx")
     try:
         a.share = None if a.cpu_rows == "auto" else float(a.cpu_rows)
     except ValueError:
         a.share = -1
     if (a.share is not None and not 0 <= a.share <= 0.9) or (a.cpu_bw is not None and not a.cpu_bw > 0):
         raise SystemExit("--cpu-rows auto or 0 .. 0.9, --cpu-bw above 0")
+    # tokens of one step: one per user, with a draft the drafted ones too. A board computes up to 4 tokens in the time of one and takes
+    # longer steps in several jobs; the CPU reads its rows once per job, so its speed counts for at most 4 tokens
+    a.step = a.users * (1 + int(os.environ.get("DFLASH_N", "3")) if a.dflash else 1)
     if a.cpu_bw is None:
-        # with a draft, a step has several tokens: 1 .. 4 cost the boards the same time, but not the CPU
-        step = 1 + int(os.environ.get("DFLASH_N", "3")) if a.dflash else 1
-        a.cpu_bw = (lib.cpu_speed(a.plugin, a.threads, step) if a.cards and a.share is None else None) or (15.0 if step == 1 else 6.0)
+        tile = min(a.step, 4)
+        a.cpu_bw = (lib.cpu_speed(a.plugin, a.threads, tile) if a.cards and a.share is None else None) or (15.0 if tile == 1 else 6.0)
     return a, extra
 
 
@@ -201,7 +210,8 @@ def main():
     main_gpu = plan.order[-1][0]
     spare = plan.solve()
     n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
-    seconds = lambda f: ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
+    jobs = -(-a.step // 4)  # per layer and step, one after the other
+    seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
     plan.set_share(best_share(plan.n_embd, plan.n_ff, a.cards, n_out, a.cpu_bw * 1e9, a.board_layers) if a.share is None else a.share)
     fpga, cpu = plan.place()
     start = 0
@@ -213,21 +223,30 @@ def main():
     say("FPGA    : %d board(s): feed-forward weights of %d layers, %.1f GB (room for %d)" % (a.cards, len(fpga), gb(fpga), plan.cap))
     if fpga:
         rows = 2 * (cpu_rows(plan.n_ff, plan.share) * plan.n_embd + cpu_rows(plan.n_embd // 2, plan.share) * plan.n_ff)
-        say("CPU rows: %.0f %% of the rows of the boards' layers (%s), %.1f GB of RAM; estimate at %g GB/s: %.0f ms per token for these layers, %.0f ms with --cpu-rows 0"
-            % (100 * plan.share, "auto" if a.share is None else "--cpu-rows", len(fpga) * rows / 256 * 144 / 1e9, a.cpu_bw, seconds(plan.share) * 1e3, seconds(0.0) * 1e3))
+        say("CPU rows: %.0f %% of the rows of the boards' layers (%s), %.1f GB of RAM; estimate at %g GB/s: %.0f ms per %s for these layers, %.0f ms with --cpu-rows 0"
+            % (100 * plan.share, "auto" if a.share is None else "--cpu-rows", len(fpga) * rows / 256 * 144 / 1e9, a.cpu_bw, seconds(plan.share) * 1e3,
+               "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if a.cards and not fpga:
         say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))
     if a.dflash:
         say("draft   : DFlash2 on %s, %d MiB" % (main_gpu, plan.draft))
+    if a.users > 1:
+        say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
     # Meta's recommended sampling; a request can override it
-    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "-np", "1", "--jinja", "--temp", "1.0", "--top-p", "0.95",
+    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port]
     if a.dflash:
         cmd += ["--spec-type", "draft-dflash2", *lib.dflash_args(a, main_gpu)]  # 3 drafted tokens: a board computes up to 4 tokens in the time of one
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
     env = {k: v for k, v in os.environ.items() if k not in ("TRITFABRIC_LAYERS", "TRITFABRIC_MISSES", "TRITFABRIC_FFN_LAYERS", "TRITFABRIC_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
+    if a.users > 1:
+        if lib.shares_time(a.bin):
+            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
+        else:
+            cmd += ["-b", str(a.ub)]
+            say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow")
     if fpga:
         env.update(lib.board_env(a, a.threads, busy_cpu=bool(cpu)), TRITFABRIC_FFN_LAYERS=",".join(map(str, fpga)), TRITFABRIC_FFN_CPU_ROWS=repr(plan.share))
     lib.start(a, cmd + extra, env)

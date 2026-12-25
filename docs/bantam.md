@@ -281,7 +281,7 @@ stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent lay
 At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py` tests the simulator without a model.
 
 ## Several users (`scripts/bantam.sh serve`)
-`scripts/users.py` starts `cluster --users N` on a local port and a gate in front of it.
+`scripts/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
 - **Engine:** `-np N -kvu --kv-unified-per-slot CTX/N`. llama.cpp puts all answers into one batch, so every slot gets a step in turn. With a
   draft (`--mtp`) a step brings more tokens where the draft is right, so users can differ a little.
 - **Time split** (`patches/fast-engine/02-equal-shares-for-users.patch`, `LLAMA_FAIR_PROMPT` = prompt tokens per step, 256 with

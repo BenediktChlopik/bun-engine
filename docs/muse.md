@@ -69,6 +69,17 @@ together. With one board it is large enough that all remaining layers fit.
   8 layers. Not estimated.
 - Qwen4-35B-A3B stays several times faster on this hardware.
 
+## Several users
+
+```bash
+CARDS=4 scripts/bantam.sh muse --users 4 --ctx 65536     # 4 answers at a time; --ctx is shared: 16,384 tokens each
+CARDS=4 scripts/bantam.sh serve --muse --users 4         # a key per person, --ctx is per person (INSTALLATION.md, "Several people")
+```
+
+A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
+Each answer is slower than alone; the total is higher ([estimates](../PLAN.md#several-users-what-could-be-done)). Every user needs own KV cells on the
+GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `build-fast`).
+
 ## How the boards compute it
 
 `host/src/bantam/dense_ffn.cpp`, no new bitstream. The core has two limits for Q4_K: at most 4,096 columns, and activation rows in whole
@@ -86,6 +97,7 @@ Every weight is read back once after the upload, so loading takes longer than wi
 |---|---|
 | `test_dense_ffn`: 1 to 4 simulated boards, CPU shares 0, 0.2 and 0.5, vs. the host's Q4_K kernels; real matrix sizes with 1 and 3 boards, shares 0 and 0.21 | equal up to rounding |
 | `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
+| `muse_check.py --users 3`: three prompts at the same time on 2 simulated boards, each against llama.cpp answering it alone; with and without the equal time split | 48 of 48 tokens |
 
 **Not tested:** the real model file, CUDA, real boards, `--dflash`, `--mmproj`, any speed.
 

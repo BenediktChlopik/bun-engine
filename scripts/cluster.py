@@ -41,16 +41,6 @@ def read_model(path):
     return n_all, n_all - lib.field(kv, "nextn_predict_layers"), {il: (size[il], good[il]) for il in size}
 
 
-def shares_time(bin_dir):
-    """is patches/fast-engine/02 in this build?"""
-    for f in os.scandir(bin_dir):
-        if "server" in f.name and f.is_file():
-            with open(f.path, "rb") as x:
-                if b"LLAMA_FAIR_PROMPT" in x.read():
-                    return True
-    return False
-
-
 class Plan:
     """blocks[i]: layers of the i-th other GPU (experts included); n_main: layers whose experts the main GPU holds"""
 
@@ -305,7 +295,7 @@ def command(a, plan, pinned, fpga, cpu):
     env, layers = dict(os.environ), plan.misses or fpga
     if a.users > 1:
         cmd += ["--kv-unified-per-slot", str(a.ctx // a.users)]
-        if shares_time(a.bin):
+        if lib.shares_time(a.bin):
             env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
         else:
             cmd += ["-b", str(a.ub)]

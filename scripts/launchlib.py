@@ -106,11 +106,21 @@ def largest(lo, hi, fits):
     return lo
 
 
-def draft_mib(path, ctx, ub):
-    """VRAM of a DFlash2 draft model: its file, its KV cache (q4_0) and room for its graph"""
+def shares_time(bin_dir):
+    """is patches/fast-engine/02 (equal time for all users) in this build?"""
+    for f in os.scandir(bin_dir):
+        if "server" in f.name and f.is_file():
+            with open(f.path, "rb") as x:
+                if b"LLAMA_FAIR_PROMPT" in x.read():
+                    return True
+    return False
+
+
+def draft_mib(path, ctx, ub, users=1):
+    """VRAM of a DFlash2 draft model: its file, its KV cache (q4_0) and room for its graph; ctx: of all users together"""
     kv, _ = read_gguf(path)
     window = field(kv, "attention.sliding_window")
-    cells = min(ctx, window + ub) if window else ctx
+    cells = users * min(ctx // users, window + ub) if window else ctx
     heads = field(kv, "attention.head_count_kv") or field(kv, "attention.head_count", 8)
     size = field(kv, "attention.key_length", 128) + field(kv, "attention.value_length", 128)
     return os.path.getsize(path) / 2**20 + field(kv, "block_count", 5) * heads * size * cells * 18 / 32 / 2**20 + 200

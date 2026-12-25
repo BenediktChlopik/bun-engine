@@ -5,8 +5,9 @@
   scripts/bantam.sh users remove NAME
   scripts/bantam.sh users list
   scripts/bantam.sh serve --users N [--ctx TOKENS PER PERSON] [--port P] [cluster options, e.g. --mtp]
+  scripts/bantam.sh serve --muse --users N [--ctx TOKENS PER PERSON] [--port P] [muse options]
 
-serve starts "cluster" with N slots on a local port and a gate in front of it on --port (default 8080, address: Q4_HOST):
+serve starts "cluster" (--muse: "muse") with N slots on a local port and a gate in front of it on --port (default 8080, address: Q4_HOST):
   - the engine gives every slot one step in turn, and splits the time between people who read a prompt and people who get an answer
   - the gate runs one request per person (more only while at least one slot stays free), so that nobody gets more by sending more
   - without keys a person is an IP address, and the gate listens on this machine only
@@ -30,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
-LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
+LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/scripts/bantam.sh"]  # the tests replace it
 # everything else stays closed: /slots, for example, shows the chats of the others
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")
 READ = ("/v1/models", "/health")
@@ -232,11 +233,15 @@ def healthy(port):
 
 def serve(argv):
     opt, rest = {"--users": "2", "--ctx": "16384", "--port": "8080"}, []
+    model = "cluster"
     while argv:
         k = argv.pop(0)
         if k == "--":
             rest += [k] + argv
             break
+        if k == "--muse":
+            model = "muse"
+            continue
         if k in opt:
             if not argv or not argv[0].isdigit() or int(argv[0]) < 1:
                 raise SystemExit("serve: a number is missing at " + k)
@@ -248,7 +253,7 @@ def serve(argv):
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("serve: make keys before you open this to the network: scripts/bantam.sh users add NAME")
     inner = free_port()
-    cmd = LAUNCH + ["--users", str(users), "--ctx", str(users * ctx), "--port", str(inner)] + rest
+    cmd = LAUNCH + [model, "--users", str(users), "--ctx", str(users * ctx), "--port", str(inner)] + rest
     env = dict(os.environ, Q4_HOST="127.0.0.1")
     if "--dry-run" in rest:
         raise SystemExit(subprocess.run(cmd, env=env).returncode)

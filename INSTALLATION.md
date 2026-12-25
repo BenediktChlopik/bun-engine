@@ -623,6 +623,7 @@ CARDS=0 Q4_HOST=192.168.1.10 scripts/bantam.sh serve --users 4 --mtp      # your
 Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 
 - Everyone gets an equal share. The speed is shared, not multiplied; measure with `scripts/bantam.sh bench --users 4`.
+- `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). There the boards make the total grow with the users.
 - While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
 - `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
 - After an update run `scripts/bantam.sh build-fast` again.

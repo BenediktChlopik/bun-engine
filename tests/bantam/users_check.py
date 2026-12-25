@@ -56,6 +56,8 @@ def stand_in(args):
                 state["now"] -= 1
 
     open(os.environ["SEEN"], "w").write(args[args.index("--port") + 1] + " " + " ".join(args))
+    if "--dry-run" in args:
+        sys.exit(0)
     ThreadingHTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), H).serve_forever()
 
 
@@ -103,13 +105,15 @@ def check_gate():
         key = {n: run("add", n).stdout.split()[1] for n in ("anna", "ben", "cem")}
         expect("key file readable by its owner only", os.stat(d + "/users.txt").st_mode & 0o77 == 0)
         expect("the same name twice is refused", run("add", "anna").returncode != 0)
+        run("serve", "--muse", "--users", "3", "--ctx", "100", "--dry-run")
+        expect("--muse starts muse with the context of all users", "muse --users 3 --ctx 300" in open(d + "/seen").read())
         p = port()
         proc = subprocess.Popen([sys.executable, USERS, "serve", "--users", "2", "--ctx", "1000", "--port", str(p), "--mtp"], env=env, stdout=subprocess.DEVNULL)
         try:
             wait_ready(p, proc)
             inner, args = open(d + "/seen").read().split(" ", 1)
             inner = int(inner)
-            expect("cluster gets --users 2 --ctx 2000 --mtp", all(x in args for x in ("--users 2", "--ctx 2000", "--mtp")))
+            expect("cluster gets --users 2 --ctx 2000 --mtp", all(x in args for x in ("cluster --users 2", "--ctx 2000", "--mtp")))
             expect("without a key: 401", call(p, "/v1/chat/completions", chat("x"))[0] == 401)
             expect("wrong key: 401", call(p, "/v1/models", key="nonsense")[0] == 401)
             expect("/slots (chats of others) is closed", call(p, "/slots", key=key["anna"])[0] == 404)

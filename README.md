@@ -43,7 +43,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CAR
 
 - **Fastest chat:** `strata run`, then `strata tune`
 - **A second model on an FPGA board:** `board pack`, then `dual --strata`
-- **Share with friends:** `serve --users 4`
+- **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `muse`
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
 
-usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16]
+usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16] [--users 1]
+--users N: N different prompts at the same time through muse.py --users N; every answer has to match llama.cpp alone.
 Makes a random-weight Muse Glimmer with 5 instead of 52 layers but the real matrix sizes in DIR (1.5 GB; needs numpy and ~7 GB of RAM).
 Exit code 0: the same tokens up to a near tie of the reference, with FFN layers on the boards.
 """
@@ -12,6 +13,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -23,6 +25,7 @@ for x in ("bin", "plugin", "work"):
 ap.add_argument("--cards", default="2")
 ap.add_argument("--cpu-rows", default="auto", help="as muse.py: share of the rows of the boards' layers that the CPU computes")
 ap.add_argument("--n", type=int, default=16)
+ap.add_argument("--users", type=int, default=1)
 ap.add_argument("--vram", default="RPC0=1050,RPC1=1050")
 o = ap.parse_args()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -68,10 +71,17 @@ def make(path):
 
 clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
 rng = np.random.default_rng(4)
-prompt = [int(x) for x in rng.integers(1, VOCAB, 45)]
+prompts = [[int(x) for x in rng.integers(1, VOCAB, 45)] for _ in range(o.users)]
 
 
-def run(name, cmd, env):
+def answer(prompt):
+    body = {"prompt": prompt, "n_predict": o.n, "temperature": 0, "return_tokens": True, "cache_prompt": False, "ignore_eos": True, "n_probs": 20}
+    req = urllib.request.Request("http://127.0.0.1:%d/completion" % PORT, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=3600))
+    return r["tokens"], [{t["id"]: t["logprob"] for t in c["top_logprobs"]} for c in r["completion_probabilities"]]
+
+
+def run(name, cmd, env, at_once=1):
     path = os.path.join(o.work, name + ".log")
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
@@ -85,14 +95,25 @@ def run(name, cmd, env):
             if p.poll() is not None:
                 sys.exit("%s exited:\n%s" % (name, open(path).read()[-3000:]))
             time.sleep(1)
-        body = {"prompt": prompt, "n_predict": o.n, "temperature": 0, "return_tokens": True, "cache_prompt": False, "ignore_eos": True, "n_probs": 20}
-        req = urllib.request.Request("http://127.0.0.1:%d/completion" % PORT, json.dumps(body).encode(), {"Content-Type": "application/json"})
-        r = json.load(urllib.request.urlopen(req, timeout=1800))
+        out = [None] * len(prompts)
+
+        def ask(i):
+            out[i] = answer(prompts[i])
+
+        for first in range(0, len(prompts), at_once):
+            ts = [threading.Thread(target=ask, args=(i,)) for i in range(first, min(first + at_once, len(prompts)))]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
     finally:
         p.terminate()
         p.wait()
-    print("%-8s %s" % (name, r["tokens"]), flush=True)
-    return r["tokens"], [{t["id"]: t["logprob"] for t in c["top_logprobs"]} for c in r["completion_probabilities"]], open(path).read()
+    if None in out:
+        sys.exit("%s: a request failed:\n%s" % (name, open(path).read()[-3000:]))
+    for i, (tok, _) in enumerate(out):
+        print("%-8s %s" % (name if i == 0 else "", tok), flush=True)
+    return out, open(path).read()
 
 
 os.makedirs(o.work, exist_ok=True)
@@ -100,26 +121,35 @@ model = os.path.join(o.work, "muse-synthetic.gguf")
 if not os.path.exists(model):
     make(model)
 small = ["--cache-ram", "0", "--no-repack"]
-ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", model, "-c", "512", "-np", "1", "-t", "2", "--fit", "off", "-ub", "64", "-b", "64", "--port", str(PORT)] + small, clean)
+ref, _ = run("alone", [o.bin + "/llama-server", "-m", model, "-c", "512", "-np", "1", "-t", "2", "--fit", "off", "-ub", "64", "-b", "64", "--port", str(PORT)] + small, clean)
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18073", "18074")]
 try:
     time.sleep(2)
     cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
-           "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", "512", "--ub", "64", "--port", str(PORT), "--"] + small
-    tok, _, log = run("muse", cmd, dict(clean, TRITFABRIC_FPGA="--fpga-mock"))
+           "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--"] + small
+    got, log = run("muse", cmd, dict(clean, TRITFABRIC_FPGA="--fpga-mock"), o.users)
 finally:
     for w in workers:
         w.terminate()
-print("\n".join("  " + x[:170] for x in log.splitlines() if "[tritfabric]" in x or x.startswith(("RPC", "FPGA", "CPU", "note"))))
-first = next((i for i, (a, b) in enumerate(zip(ref, tok)) if a != b), None)
-bad = len(ref) != len(tok) or "layer calls on the FPGAs" not in log
+print("\n".join("  " + x[:170] for x in log.splitlines() if "[tritfabric]" in x or x.startswith(("RPC", "FPGA", "CPU", "note", "users"))))
+bad = "layer calls on the FPGAs" not in log
 share = re.search(r"^CPU rows: (\d+) %", log, re.M)
 if not share or (int(share[1]) > 0) != ("[tritfabric] the CPU computes" in log):
     print("the CPU's share of the plan did not arrive")
     bad = True
-if first is not None:
-    margin = prob[first][ref[first]] - prob[first].get(tok[first], -99)
-    print("first difference at token %d, margin %.4f" % (first, margin))
-    bad |= margin > 0.05
-print("[FAIL] muse" if bad else "[PASS] muse: %d of %d tokens compared equal" % (first if first is not None else len(ref), len(ref)))
+if o.users > 1:
+    slots = set(re.findall(r"launch_slot_: id +(\d+) ", log))
+    calls, tokens = map(int, re.search(r"FFN: (\d+) layer calls on the FPGAs, (\d+) tokens x layers", log).groups()) if not bad else (1, 0)
+    print("slots used: %d, tokens per layer call on the boards: %.1f" % (len(slots), tokens / calls))
+    bad |= len(slots) != o.users
+same = 0
+for (want, prob), (tok, _) in zip(ref, got):
+    first = next((i for i, (a, b) in enumerate(zip(want, tok)) if a != b), None)
+    bad |= len(want) != len(tok)
+    same += first if first is not None else len(want)
+    if first is not None:
+        margin = prob[first][want[first]] - prob[first].get(tok[first], -99)
+        print("first difference at token %d, margin %.4f" % (first, margin))
+        bad |= margin > 0.05
+print("[FAIL] muse" if bad else "[PASS] muse: %d of %d tokens compared equal" % (same, sum(len(x) for x, _ in ref)))
 sys.exit(bad)
