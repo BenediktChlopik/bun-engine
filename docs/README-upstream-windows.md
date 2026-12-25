@@ -1,5 +1,7 @@
 # TritFabric
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 ### A 35B LLM. No GPU. 20+ tok/s on a $50 FPGA and a 2014 PC.
 
 [![Watch the trailer: TritFabric, a 35B LLM at 20+ tok/s with no GPU, a $50 FPGA, ~25 W and a 2014 PC](docs/media/trailer-thumbnail.png)](https://youtu.be/EkcDacI6ET0)

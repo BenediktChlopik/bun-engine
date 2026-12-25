@@ -1,7 +1,10 @@
 # Documentation index
 
+**3-bit first:** start with [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
+
 | Document | Purpose |
 |---|---|
+| [`decisions/0008-three-bit-first.md`](decisions/0008-three-bit-first.md) | **Current priority:** 3-bit Qwen4 and Muse. |
 | [`architecture.md`](architecture.md) | Specialized Qwen4-35B-A3B dataflow, 4.5 GiB DDR4 map, C++20 host & FPGA matrix core. |
 | [`decisions/0006-qwen4-specialized-engine.md`](decisions/0006-qwen4-specialized-engine.md) | Architecture decision: Qwen4-35B-A3B + C++20/Clang/AVX2/Xbyak host + single FPGA matrix core. |
 | [`decisions/0007-prefill-ddr4-residency.md`](decisions/0007-prefill-ddr4-residency.md) | Phase-level DDR4 residency: paired decode / long-prefill maps. |

@@ -2,6 +2,11 @@
 
 Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
 
+**3-bit first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 and Muse as UD-IQ3_XXS comes before the ternary model.
+
+- [ ] **Muse UD-IQ3_XXS:** run it on the GPUs (`MUSE_MODEL`, `CARDS=0`), then `bench`.
+- [ ] **Muse 3-bit on the boards:** today they take only Q4_K layers. Open: convert at upload, or a 3-bit path in the new core.
+
 ## Priority 1: LuckySpec expert pruning in Strata
 
 **State: idea, nothing built.** This comes before everything else in this plan.

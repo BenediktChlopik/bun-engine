@@ -1,5 +1,7 @@
 # M4 WP-2.0 — FPGA 1768 Hardware Lab Pre-Check & M3+1768 Replay Gate
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: **PASSED** (2026-12-07). Verified live on target board (`Microsoft FPGA 1768` /
 > Catapult v3, PCB `M1003380-005`, ASUS X99-E, i7-5820K, Windows 10 Pro 19045, KMDF
 > driver `pcie_bar.sys` 1.1.0.0) combined with same-board hardware measurements from

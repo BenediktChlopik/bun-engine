@@ -1,5 +1,7 @@
 # Vier FPGAs beschleunigen keinen GPU-Tokenstrom drastisch
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Die Boards bringen so wenig, weil sie nur den kleinsten Teil jedes Tokens rechnen und die GPU dabei meist auf sie wartet oder sie auf die GPU: Im Modell des Repos entfallen auf die Experten rund 5 bis 9 ms, auf GPU und Übergabe der weitaus größere Rest. **Für einen einzelnen Chat ist mit keinem gefundenen Board-Umbau ein drastischer Sprung drin**; selbst kostenlose Experten ergäben geschätzt nur etwa 37 bis 43 tok/s (ohne neuere Engine und ohne Entwurfsmodell MTP). Am meisten versprechen die Boards als zweite, unabhängige Instanz für eine parallele Anfrage (grob geschätzt 60 bis 90 tok/s in Summe, nicht pro Chat). Wer einen schnelleren Chat will, sollte bei der GPU-Software ansetzen oder eine größere Grafikkarte kaufen. Alle Angaben zu deinem Aufbau sind Schätzungen: **Der Linux-Fork lief bisher nur in der Simulation, nie mit echter GPU, echtem Board oder Modelldatei** ([README](../../README.md)). Ich nehme außerdem an, dass deine GPUs eine RTX 2060 und eine GTX 1660 mit je 6 GB sind.
 
 "Gemessen" heißt unten: von anderen auf deren Hardware gemessen. "Behauptet" heißt: ein einzelner, hier nicht nachgeprüfter Bericht. "Geschätzt" heißt: Modell des Repos oder Überschlagsrechnung.

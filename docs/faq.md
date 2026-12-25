@@ -5,6 +5,12 @@ Questions people asked about the project, the FPGA 1768 card and the server. Sta
 
 ## The model and the speed
 
+### Which model should I use?
+
+A 3-bit one: Qwen4-35B-A3B UD-IQ3_XXS with Strata, or Muse Glimmer 1.5 30B UD-IQ3_XXS with llama.cpp
+([decision](decisions/0008-three-bit-first.md), [commands](../README.md#-start)). The ternary model is the secondary path.
+The FPGA answers below about speed and quality are about that ternary path.
+
 ### Do I need the FPGA?
 
 No. `start_server.ps1` falls back to the host-only engine when the board is not there (`-Backend host` forces it).
@@ -54,8 +60,8 @@ almost the same as 64k (QSA reads ~2,048 selected tokens per layer). Cold prefil
 
 ### Can it run another model, or on Linux?
 
-No. Engine, RTL and DDR4 map are specialized end to end for this one GGUF (ADR 0006), and the host side is Win32
-(thread pool, memory mapping, FPGA driver, server sockets).
+The TritFabric engine and its RTL cannot: they are specialized end to end for the ternary GGUF (ADR 0006). This fork runs on
+Linux, and the 3-bit models run through Strata and llama.cpp instead ([README](../README.md)).
 
 ## The FPGA 1768 card
 

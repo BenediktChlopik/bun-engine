@@ -1,5 +1,7 @@
 # Toolchain, licensing, VFIO suitability and porting effort: used Alveo/VCU1525 vs Intel Arria 10 / Stratix 10 cards
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 (Status: research as of 2026-12-23. About 14 tool calls. Several AMD doc pages were only reachable through the fetch tool's summarizer, so exact wording and tables should be re-verified before purchase decisions.)
 
 ## Vivado free/WebPACK vs paid licence: which Alveo / VU9P / VU13P / U280 devices need a paid licence, price, free options?

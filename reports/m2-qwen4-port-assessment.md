@@ -1,5 +1,7 @@
 # Qwen4 ternary port assessment & per-op profile
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: 2026-12-06. Full model verified; 2048, 4k, 8k, and 32k measured on
 > CPU-only (`flufy3d/llama.cpp` @ `104431274`); per-op and per-weight-type
 > profiles completed at 2048, 4k, and 8k; 4k/8k needle retrieval verified.

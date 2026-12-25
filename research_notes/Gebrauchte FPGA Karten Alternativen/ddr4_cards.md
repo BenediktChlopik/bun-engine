@@ -1,5 +1,7 @@
 # Used DDR4 FPGA PCIe cards stronger than Microsoft Arria 10 (4 GB DDR4, ~36 GB/s) - as of 2026-12-23
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 ## Which cards give clearly more bandwidth than 36 GB/s at low used price (per GB/s)?
 
 ### Takeaway

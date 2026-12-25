@@ -1,5 +1,7 @@
 # Multi-card (N FPGA boards)
 
+> **Priority: [3 bit first](decisions/0008-three-bit-first.md).** Read UD-IQ3 results first; ternary (AitherZeal) results are about the secondary path.
+
 `--fpga-cards N` (1..8) shards the device side over N boards. Linux/VFIO only (card i = i-th vfio-pci 1172:E003 device).
 
 - Each matrix's device rows `[M-D, M)` are cut into N consecutive slices, one per card; hot experts go round-robin by hotness rank.

@@ -1,5 +1,7 @@
 # Architecture
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 > Status: locked target design (ADR 0006, 2026-12-06). Model-specialized for
 > `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary). Measured host
 > numbers are in `reports/m2-qwen4-port-assessment.md`; FPGA numbers are

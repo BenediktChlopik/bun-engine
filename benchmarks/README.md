@@ -1,5 +1,7 @@
 # Benchmarks
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 Reusable benchmark definitions. Results live in `runs/` (git-ignored) and are summarized in `reports/`.
 
 ## Entry points
@@ -31,9 +33,12 @@ M6 128k quality campaign (stages are resumable; `--host-only` for dry runs witho
 Server sampling runs (the server must be running; records in `runs/server-sampling/`, a run resumes where it stopped):
 
 ```powershell
-.venv\Scripts\python.exe -I benchmarksun_server_sampling.py run --name low_default --effort low --seeds 1 2   # server defaults
-.venv\Scripts\python.exe -I benchmarksun_server_sampling.py run --name off_t1.0 --effort off --temp 1.0 --top-p 0.95 --seeds 1 2
-.venv\Scripts\python.exe -I benchmarksun_server_sampling.py report --pair low_default_s1 off_t1.0_s1
+.venv\Scripts\python.exe -I benchmarks
+un_server_sampling.py run --name low_default --effort low --seeds 1 2   # server defaults
+.venv\Scripts\python.exe -I benchmarks
+un_server_sampling.py run --name off_t1.0 --effort off --temp 1.0 --top-p 0.95 --seeds 1 2
+.venv\Scripts\python.exe -I benchmarks
+un_server_sampling.py report --pair low_default_s1 off_t1.0_s1
 ```
 
 ## Rules

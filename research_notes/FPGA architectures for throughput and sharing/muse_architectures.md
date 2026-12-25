@@ -1,5 +1,7 @@
 # FPGA architectures for Muse Glimmer 1.5 30B (RTX 2060 + GTX 1660 + up to 4 Microsoft 1768 Arria 10)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Labels: [M] measured, [S] simulated, [E] estimated, [P] published by others (not on this hardware). No speed for Muse on this hardware has been measured. Repo paths are relative to /home/claude/tritfabric-linux.
 
 ## What are the model facts (layers, sizes, weight bytes, draft models)?

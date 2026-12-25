@@ -1,5 +1,7 @@
 # New core (NC): the whole model on the boards, made for 3-bit files
 
+> **Priority: [3 bit first](../../../docs/decisions/0008-three-bit-first.md).** This is the FPGA design that computes 3-bit weights natively. It is simulated only.
+
 **State: in work, simulated only.** No Quartus run, no board, no real model. Today's bitstream (`../core`) stays as it is.
 
 ## Idea

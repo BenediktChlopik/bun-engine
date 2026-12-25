@@ -1,5 +1,7 @@
 # M7 — Image input: the model's vision tower on the host, bit-exact, at no cost to text
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: measured 2026-12-11 on the dev box (i7-5820K 6C/12T, 32 GiB DDR4-2133, Windows 10 19045; Microsoft 1768 /
 > Arria 10 with `tf_shell.sof` @ 175 MHz from the configuration flash; **0 RTL / 0 ABI 1.0 / 0 DDR4-map changes**).
 > Host code: `b78fe73` + the uncommitted changes of §2. Toolchain: clang-cl / lld-link 23.1.7, ThinLTO; server timings

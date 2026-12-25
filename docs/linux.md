@@ -1,5 +1,7 @@
 # Linux port (R630 + FPGA 1768)
 
+> **Priority: [3 bit first](decisions/0008-three-bit-first.md).** Read UD-IQ3 results first; ternary (AitherZeal) results are about the secondary path.
+
 Status of the plan "TritFabric under Linux on a Dell PowerEdge R630" (2026-12-21). Everything below was built with
 clang 18 on Ubuntu 24.04; nothing has run on the R630 or with a real card.
 

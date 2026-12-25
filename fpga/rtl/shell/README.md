@@ -1,5 +1,7 @@
 # TritFabric flat shell (WP-2.2b)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../../../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 Single static Arria 10 bitstream for the Microsoft 1768 (PCB `M1003380-005`): PCIe #1 Gen3 x8
 Avalon-MM DMA hard IP (external descriptor controller) + 2 x 72-bit DDR4-2133 EMIF (ECC off) +
 `tf_matrix_core`. No partial reconfiguration. Frozen ABI 1.0: `fpga/spec/ddr4_map_and_abi.md`,

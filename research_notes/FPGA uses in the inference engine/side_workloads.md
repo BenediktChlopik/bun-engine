@@ -1,5 +1,7 @@
 # Side workloads for the FPGA 1768 boards next to a GPU-served main model (as of 2026-12-25)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Legend: "measured" = measured by the source on its own hardware; "EST" = my arithmetic, not a measurement. Nothing here was run on this setup.
 
 ## What can today's bitstream compute, and how fast?

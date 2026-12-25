@@ -1,5 +1,7 @@
 # CUDA kernel launches per token (tasks 041, 043, draft of 044)
 
+> **Priority: [3 bit first](decisions/0008-three-bit-first.md).** Read UD-IQ3 results first; ternary (AitherZeal) results are about the secondary path.
+
 Bantam's author measured 2,552 kernel launches per token on a GTX 1660 SUPER, 19.0 ms of a 28.5 ms token (lab notebook 5.20). This page
 says where they come from, what llama.cpp already merges, and what is left. **No GPU was used.** Counted = by a program from the real graph;
 measured = Bantam's profile; estimated = everything in milliseconds or tok/s below.

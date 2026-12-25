@@ -1,5 +1,7 @@
 # Repo inventory: FPGA uses in the TritFabric Linux inference engine (state: HEAD 865b4f4, 2026-12-25)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Labels used below: **[M-up]** measured on one real board by the upstream project (Windows host), not by this fork; **[M-other]** measured by third parties on GPUs; **[SIM]** simulation; **[EST]** model or arithmetic; **[DOC]** datasheet or documentation. This fork has run nothing on a real board or GPU ([README](../../README.md)).
 
 ## 1. What are the board's resources and links?

@@ -1,5 +1,7 @@
 # Repo bottleneck analysis: why the FPGA boards add so few tok/s, and what could change that
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Scope and status (applies to everything below)
 - Setup assumed: Qwen4-35B-A3B, RTX 2060 + GTX 1660 (6 GB each, presumed), up to 4 Microsoft FPGA 1768 boards.
 - **Nothing in this fork has run on a real GPU together with boards.** The README states it has "so far run only in simulation: no real GPU, FPGA or model file" ([README](../../README.md)). Board cycle counts were measured by the upstream authors on ONE board (Windows host); GPU profile numbers were measured by Bantam's author on ONE GTX 1660 SUPER.

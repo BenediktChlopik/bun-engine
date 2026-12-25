@@ -1,5 +1,7 @@
 # M4 WP-2.2b — Flat Arria 10 shell: PCIe Gen3 x8 DMA + 2 × DDR4-2133 EMIF + `tf_matrix_core`, full-shell Questa simulation, Quartus 25.1 fit & timing
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: **Complete: all clocks meet setup and hold, `clk_core` 175 MHz (final build P2)** (2026-12-07 to 12-09). Base commit `b59c026` (WP-2.2a core `8c1b251` + WP-3.1a
 > host). No board access: nothing was programmed, flashed or rebooted; `tf_shell.sof` is left for
 > supervised JTAG bring-up.

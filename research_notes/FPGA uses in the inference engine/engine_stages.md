@@ -1,5 +1,7 @@
 # What FPGA 1768 boards could take over besides the main matrix multiplications (state 2026-12-25)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Tags: **[M-repo]** measured by this project or upstream TritFabric; **[M-ext]** measured by others; **[E-repo]** estimate already in the repo; **[E]** my own arithmetic (no hardware involved). Nothing in this Linux fork has run on a real GPU together with boards ([README](../../README.md)).
 
 Constants used for [E]: board DDR4 36.47 GB/s, 4.5 GiB, PCIe 7.1 GB/s, NOP round trip 2.7 us ([G4 report](../../reports/m4-gate-g4-onboard.md)). 4 boards = 146 GB/s only if the data is split evenly and read in parallel.

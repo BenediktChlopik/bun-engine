@@ -1,5 +1,7 @@
 # Decision 0007 — Phase-level static DDR4 residency for long Prefill (K-quant Trunk + shared hot MoE)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 - **Date:** 2026-12-07 (proposed) · **2026-12-09 (accepted, WP-3.2)**
 - **Status:** accepted — implemented and verified on the live FPGA 1768 (`tf_shell.sof` @ 175 MHz, 0 RTL / 0 ABI 1.0 changes); measured results in `reports/m5-prefill-adr0007-g5.md`
 - **Extends:** `docs/decisions/0006-qwen4-specialized-engine.md` and the PCIe weight-streaming invariant in `AGENTS.md`.

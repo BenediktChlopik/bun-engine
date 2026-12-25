@@ -1,5 +1,7 @@
 # G0 hardware facts — measured 2026-12-05
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: **hardware part recorded; G0 not fully closed.**
 > Board: Microsoft FPGA 1768 / Catapult v3 Longs Peak, PCB `M1003380-005`
 > Host: ASUS X99-E, BIOS 1801, Intel i7-5820K, Windows 10 Pro 19045

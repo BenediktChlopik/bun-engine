@@ -1,5 +1,7 @@
 # Put the boards beside Strata, not inside
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 No idea found for today's bitstream makes one chat on the fastest engine faster. Strata, GPU only, is estimated at **55-79 tok/s** on the RTX 2060 + GTX 1660 (69-98 for code) and has no FPGA interface ([README](../README.md)). The largest usable gain today is a second, independent server on the boards, about **+20 tok/s with one board for a second request and 0 for the first**. The only route to a much faster single chat is the new FPGA core: estimated from simulation, it needs 3 or 4 boards, mostly pays off on code and math, and parts of it are not built. Side jobs such as embeddings, session storage or speech add no chat tok/s. **This Linux fork has never run on a real GPU, board or model file**, so every gain for this setup is a simulation or an estimate. The few real measurements come from the upstream project (one board, no GPU) or from other people's GPUs.
 
 Labels below: **measured** (real hardware, but not this setup), **simulated** (RTL or mock boards), **estimated** (a model or arithmetic).

@@ -1,5 +1,7 @@
 # Uses for Arria 10 boards (FPGA 1768 / Catapult v3) in local LLM serving, as of 2026-12-24
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Arithmetic base used throughout (all speeds derived from it are ESTIMATES, not measurements):
 ceiling tok/s = DDR bytes per second / weight bytes read per token. One board = 36.47 GB/s measured, 4.5 GB usable. "Realistic" = assumed 50-70 % of ceiling.
 

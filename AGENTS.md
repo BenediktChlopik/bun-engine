@@ -1,9 +1,16 @@
 # TritFabric — project conventions
 
-## Architecture invariants
+## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
+
+- **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **UD-IQ3_XXS**. Plan and test new work for these first.
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers.
+- **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
+- The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
+
+## Architecture invariants (ternary path)
 
 - **Inference only.** No training, fine-tuning, distillation, pruning, or QAT.
-- **Target model:** `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary MoE),
+- **Model of this path:** `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary MoE),
   specialized end-to-end across host C++20 engine and FPGA 1768 RTL (ADR 0006).
 - **Long context:** 64k primary, 128k supported; **full Q8 KV** retained with
   QSA sparse reads (no irreversible eviction or pure sliding window); **f32 GDN
@@ -26,7 +33,7 @@
 ## Layout
 
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
-- `docs/decisions/` — active architecture decision records (`0006`, `0007`).
+- `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
 - `docs/server.md` — `tritfabric_server` (OpenAI-compatible API in `host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
 - `reports/` — measured milestone reports (`m2b`–`m7`).
 - `configs/` — hardware and model manifests.

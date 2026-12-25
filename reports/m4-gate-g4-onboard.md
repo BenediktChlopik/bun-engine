@@ -1,5 +1,7 @@
 # M4 — WP-2.3 Gate G4 on-board verification (FPGA 1768, `tf_shell.sof` @ 175 MHz)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: measured 2026-12-09 on the live board (Microsoft 1768 / Arria 10 10AX115, warm-rebooted
 > with `tf_shell.sof` already loaded over JTAG by the operator; this WP did not program, flash or
 > reboot anything). Host: i7-5820K, Windows 10 19045, Lab KMDF driver 1.1. Host code: `a69d56f`

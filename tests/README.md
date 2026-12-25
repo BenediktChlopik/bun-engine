@@ -1,5 +1,7 @@
 # Tests
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 The executable tests live next to the engine in [`host/tests/`](../host/tests) and run through CTest
 (`host/CMakeLists.txt`); `scripts/verify_tritfabric.ps1 -Mode test` is the one-click entry point. Every numerical
 test is bit-exact (rel L2 = 0) against the `llama.cpp` oracle (`flufy3d/llama.cpp` `feat/qsa-sparse-decode` @

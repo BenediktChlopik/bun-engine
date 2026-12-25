@@ -1,5 +1,7 @@
 # FPGA design
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 > Status: architecture locked (ADR 0006, 2026-12-06); no RTL until M2b quality
 > and M3 host gates pass.
 

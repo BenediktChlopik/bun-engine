@@ -1,5 +1,7 @@
 # Mehr Bandbreite kostet das Zehnfache
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 **Stand: 23.12.2026. Alle Preise sind Angebotspreise (Asking Prices) von eBay und Händlern, keine Verkaufspreise. Verkaufsdaten waren nicht abrufbar.** Stärkere Karten als die Microsoft FPGA 1768 (Arria 10, ~36 GB/s) gibt es gebraucht, aber nicht günstig. Die Alveo U200/U250 liefert mit vier DDR4-Kanälen **77 GB/s** (rund 2x) bei 64 GB Speicher; Angebote liegen bei **ca. 2.500 bis 9.000 USD**. Die Alveo U50 (HBM2) bringt nominal **201 GB/s** (rund 5,6x), kostet **ca. 2.900 bis 3.700 USD**, hat aber nur 8 GB. Die U55C (16 GB HBM, 460 GB/s) wurde für 2.999,99 USD gefunden, war aber ausverkauft. Dein Modell (23,5 GB) passt auf keine einzelne HBM-Karte. Ob die Karten in deinen R630 passen, ist nicht belegt, und die Vivado-Lizenzfrage ist ungeklärt. Mein Fazit: Die Arria-10-Karte für 100 bis 200 USD bleibt das beste Preis-Leistungs-Verhältnis. Ein Upgrade lohnt sich erst mit Plan für Host und Lizenz.
 
 ## DDR4-Karten: doppelte Bandbreite zum 10- bis 20-fachen Preis

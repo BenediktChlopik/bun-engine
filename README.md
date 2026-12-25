@@ -2,6 +2,8 @@
 
 **A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
 
+**3-bit first:** the main models are [Qwen4-35B-A3B and Muse Glimmer 30B as UD-IQ3_XXS](docs/decisions/0008-three-bit-first.md). The ternary model is the secondary path.
+
 Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards.
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
@@ -26,6 +28,15 @@ git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-lin
 scripts/bantam.sh download UD-IQ3_XXS   # ~28 GB
 scripts/bantam.sh strata setup          # ~20 GB more
 scripts/bantam.sh strata run            # http://127.0.0.1:8080/v1
+```
+
+Muse Glimmer in 3 bit (GPUs + CPU; the boards cannot take 3-bit layers yet; untested):
+
+```bash
+scripts/bantam.sh build-fast
+pip install -U huggingface_hub
+hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
 ## 🧩 Pick your setup
@@ -59,13 +70,14 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 | Smaller files, less DDR4 traffic | 7 | fit more experts on a board or read them faster |
 | A faster new FPGA core | 8 | use the links and DSP blocks better |
 
-### Try first
+### Try first (for the 3-bit models)
 
-1. **Count the zeros** in AitherZeal's ternary weights. *Gain:* you know within a day whether a smaller lossless format is worth building.
-2. **Adaptive step length** (LibraSpec, then HybridSpec). *Gain:* stop paying for guesses that will probably be rejected. The new core assumes 8 per step.
-3. **AgSpec-style lookup drafting** in `speculative.cpp`. *Gain:* faster rewriting of code the model has already seen, with no extra VRAM or boards.
-4. **LuckySpec on Qwen4 + Strata**, opt-in. *What if:* 55-79 tok/s becomes about 58-89, at some risk to answer quality.
-5. **Smaller snapshots** (PrefixChain or Tail-Replay). *Gain:* reopen old chats without reading the whole prompt again.
+1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 55-79 tok/s would become about 58-89, at some risk to answer quality.
+2. **Adaptive step length.** Strata already has `STRATA_SPEC_COST`; measure that first, then LibraSpec or HybridSpec.
+3. **AgSpec-style lookup drafting.** *Gain:* faster rewriting of code the model has already seen.
+4. **Smaller snapshots** (PrefixChain or Tail-Replay). *Gain:* reopen old chats without reading the whole prompt again.
+
+BITCOS helps the ternary model only, so it has moved down the list.
 
 <details>
 <summary><b>1. Verify fewer or cheaper draft tokens</b></summary>

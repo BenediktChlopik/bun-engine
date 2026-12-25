@@ -1,5 +1,7 @@
 # TritFabric FPGA 1768 — frozen DDR4 map, BAR0 / descriptor ABI and 72-byte packing (WP-2.1)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 > Status: **frozen, ABI 1.0** (`VERSION = 0x00010000`), 2026-12-07.
 > Mirrors: `host/include/tritfabric/fpga_protocol.hpp` (C++20) and `fpga/rtl/tf_abi_pkg.sv`
 > (SystemVerilog). `test_fpga_packer` parses the `.sv` file and checks every shared constant and

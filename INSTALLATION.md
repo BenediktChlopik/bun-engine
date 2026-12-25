@@ -4,9 +4,32 @@ Audience: an AI agent (or a script) that must install the TritFabric inference e
 Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
 around a failed check: report it.
 
-TritFabric runs ONE model: `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary, GGUF, 23.5 GB). Other models and
-other quantisations do not load. The engine runs host-only (CPU) or with Microsoft FPGA 1768 boards (PCI `1172:E003`)
-and optionally an NVIDIA GPU. **Host-only is the baseline: get it working first.**
+**3-bit first. Unless the human asks for the ternary model, install this way:**
+
+| Want | Do |
+|---|---|
+| Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
+| Muse Glimmer 30B UD-IQ3_XXS | sections 0, 1, 2, then [Muse in 3 bit](#muse-in-3-bit) |
+| Ternary AitherZeal (secondary) | sections 3-6 |
+
+### Muse in 3 bit
+
+Ask before downloading (about 13 GB). GPUs and CPU only: the boards need Q4_K feed-forward layers, so keep `CARDS=0`. Untested.
+
+```bash
+git submodule update --init
+scripts/bantam.sh build-fast               # needs the CUDA toolkit
+pip install -U huggingface_hub
+hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --dry-run   # check: a plan, no error
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+```
+
+---
+
+Sections 3-6 are about the ternary model (7 and later cover both kinds): the `host/` engine runs ONE model, `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary, GGUF, 23.5 GB). Other models and
+other quantisations do not load in it. That engine runs host-only (CPU) or with Microsoft FPGA 1768 boards (PCI `1172:E003`)
+and optionally an NVIDIA GPU. **For the ternary path, host-only is the baseline: get it working first.**
 
 Status of this port: built and unit-tested on Ubuntu 24.04 + clang 18 without the model and without any card. The VFIO
 transport, the CUDA backend and all tok/s numbers are NOT verified on real hardware. Say so in your report.

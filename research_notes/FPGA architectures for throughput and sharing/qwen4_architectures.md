@@ -1,5 +1,7 @@
 # FPGA architectures for Qwen4-35B-A3B: single-chat tok/s and multi-user total tok/s (and Muse)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Date 2026-12-25. Labels: **[measured]** by others on their hardware, or on one 1768 board where stated; **[simulated]** repo RTL in Verilator; **[estimated]** arithmetic. Nothing in this fork has run on a real GPU, board or model file ([README](../../README.md)). All estimates are UD-IQ3_XXS, RTX 2060 + GTX 1660, 16K window unless stated, as "low-high".
 
 How the new estimates were made: throwaway scripts that import `scripts/estimate_newcore.py`, `estimate_strata.py` and `muse.py` without editing them (they were in /tmp/arch_est and are not part of the repo).

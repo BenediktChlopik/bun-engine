@@ -1,5 +1,7 @@
 # TritFabric server (`tritfabric_server`)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 An OpenAI-compatible HTTP server on the TritFabric engine: one model
 (`AitherZeal-35B-v2-PTQ1_0-MoTE`), text and images in, text out, CPU + FPGA 1768 or CPU only, no GPU. Source:
 [`host/src/server/`](../host/src/server); Winsock HTTP/1.1 + Server-Sent Events, the Qwen4 chat template and tool-call

@@ -1,5 +1,7 @@
 # Decision 0006 — Pivot to specialized Qwen4-35B-A3B engine (custom C++20 host + single FPGA matrix core)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 - **Date:** 2026-12-06
 - **Status:** accepted
 - **Supersedes:** the 27B dense deployment target in `docs/decisions/0001-scope.md`,

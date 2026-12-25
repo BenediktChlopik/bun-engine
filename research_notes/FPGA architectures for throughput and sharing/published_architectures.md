@@ -1,5 +1,7 @@
 # Published accelerator architectures for throughput and shared use, judged against 1-4 Arria 10 1768 boards (as of 2026-12-25)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Adds to `../FPGA uses in the inference engine/published_work.md` (DFX, CD-LLM, HPU, HeteroLLM, Chimera, HyCoInfer, MoNDE, Fiddler, KV offload, SCIN are there and not repeated). "Inference" marks my own reasoning or arithmetic. Passages were read through a paper-index tool; check exact figures against the PDF before quoting.
 
 ## 1. Where does the engine stand today on concurrency and batching (repo facts)?

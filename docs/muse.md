@@ -3,6 +3,21 @@
 [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) is a **dense** model: 52 layers, 6,656 wide, feed-forward
 size 19,968. It has no experts, so every token reads all weights (15.7 GB as Q4_K). Two 6 GB cards hold a bit more than half of them.
 
+## 3 bit first
+
+The main file is Unsloth's **UD-IQ3_XXS** (about 13 GB, size as reported by others), about 2.6 GB less to read per token than Q4_K.
+
+```bash
+pip install -U huggingface_hub
+hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf --local-dir models/muse-glimmer-1.5
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+```
+
+**Limits:** the boards cannot take 3-bit layers (`muse.py` accepts Q4_K only), so this runs on GPUs and CPU. Not tested, speed not estimated.
+The draft model is a Q4_K file. **If you want the boards to help, use Q4_K** as described below; every number on this page is about Q4_K.
+
+## Q4_K with the boards
+
 ```bash
 scripts/bantam.sh build-fast                       # llama.cpp that knows the model, and the FPGA plugin for it
 scripts/bantam.sh download muse                    # Meta's Q4_K file, 15.7 GB

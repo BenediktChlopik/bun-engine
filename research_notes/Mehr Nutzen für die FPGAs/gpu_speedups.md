@@ -1,5 +1,7 @@
 # Raising tok/s for Qwen4-35B-A3B on RTX 2060 6 GB + GTX 1660 6 GB (state 2026-12-24)
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 ## Which software methods give which speedups? (ranked)
 
 ### Takeaway

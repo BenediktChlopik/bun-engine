@@ -1,5 +1,7 @@
 # Is a new bitstream worth it? (task 071)
 
+> **Priority: [3 bit first](decisions/0008-three-bit-first.md).** Read UD-IQ3 results first; ternary (AitherZeal) results are about the secondary path.
+
 > **Correction after an independent check:** the 3-board baseline below cuts the rows evenly (13.6 ms). The code cuts `down` rows first (10.6 ms),
 > so the workaround gives 26-29 tok/s, not 24-27; options d/e add about 9 % (not 16-19 %) and `down` on the CPU about 10 % (not 20 %). Four boards and the
 > "no" verdict hold.

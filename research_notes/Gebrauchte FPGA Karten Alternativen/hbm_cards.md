@@ -1,5 +1,7 @@
 # Used HBM2 FPGA accelerator cards (Alveo U50/U280/U55C, Stratix 10 MX) as upgrade over Arria 10 / DDR4 ~36 GB/s
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 ## Which HBM cards are cheapest used, and bandwidth vs current card (Arria 10, ~36 GB/s, Gen3 x8)?
 
 ### Takeaway

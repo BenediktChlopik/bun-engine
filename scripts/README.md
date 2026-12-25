@@ -1,5 +1,7 @@
 # Scripts
 
+> **[3 bit first](../docs/decisions/0008-three-bit-first.md):** use `bantam.sh` (`strata`, `muse`, `run --quant UD-IQ3_XXS`). The PowerShell scripts below serve the ternary model only.
+
 | Script | Purpose |
 |---|---|
 | [`start_server.ps1`](start_server.ps1) | **One-click LLM server**: start / `-Status` / `-Stop` / `-Restart` of `tritfabric_server.exe` ([`docs/server.md`](../docs/server.md)) |

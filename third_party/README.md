@@ -1,5 +1,7 @@
 # Third-Party Dependencies
 
+> **Priority: [3 bit first](../docs/decisions/0008-three-bit-first.md).** Bantam (below) is the part that serves 3-bit files with the boards; Xbyak and stb belong to the ternary host engine.
+
 Vendored, header-only, license-verified dependencies for TritFabric's standalone C++20 host engine (`host/`).
 
 | Library | Version / Commit | License | Path | Purpose |

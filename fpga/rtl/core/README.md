@@ -1,5 +1,7 @@
 # TritFabric matrix core (WP-2.2a)
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../../../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 One descriptor-driven, dual-format streaming matrix core for the Microsoft 1768 (Arria 10
 `10AXF40AA`), specialized for `AitherZeal-35B-v2-PTQ1_0-MoTE` (ADR 0006). Pure synthesizable
 SystemVerilog-2012; the frozen ABI is `fpga/spec/ddr4_map_and_abi.md` / `fpga/rtl/tf_abi_pkg.sv`.

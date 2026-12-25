@@ -1,5 +1,7 @@
 # Batch users now, gate the new core
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 For sharing, the cheap moves come first: on Qwen4-35B-A3B run a second server on a board (`dual --strata`) or try Strata's `parallel 2`, and on Muse Glimmer 1.5 30B give llama-server more than one slot, which needs no new bitstream. The only architecture that raises Qwen4 single-chat speed past software is the unfinished new core with 3 or 4 boards, mostly on code and math, and its batched form is estimated to reach about **106-167 tok/s total for four prose users**, against 66-100 for batched Strata. For Muse, batching is estimated to lift 4 boards from **8.5 tok/s for one user to 21-24 tok/s across four**. No number of users comes free: at two users on the new core each keeps about 65-80 % of single speed, and only a second independent server leaves the first chat at full speed, apart from unmeasured CPU and RAM contention. **Nothing in this fork has run on a real GPU, board or model file** ([README](../README.md)), so every speed below for this PC is an estimate, some built on simulated cycle times.
 
 Labels: **measured** means real hardware, stated whose; **simulated** means repo RTL or mock boards; **estimated** means a model or arithmetic. Totals are tok/s summed over users.

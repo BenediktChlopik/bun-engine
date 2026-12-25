@@ -1,5 +1,7 @@
 # M6 — WP-4.0: 128k full Q8 KV on the live FPGA 1768, 128k prefix snapshot, one-click verification and release
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: measured 2026-12-09 on the live board (Microsoft 1768 / Arria 10 10AX115, `tf_shell.sof` @ 175 MHz, SHA-256
 > `BBB61CDD93FE55F5…`, configured since G4; this WP did not program, flash or reboot anything and made **0 RTL / 0 ABI
 > 1.0 changes**). Host: i7-5820K (6C/12T), 32 GiB DDR4-2133, Windows 10 19045, Lab KMDF driver 1.1. Host code: `2e82fed`

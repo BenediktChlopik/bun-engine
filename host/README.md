@@ -1,5 +1,7 @@
 # Host inference engine
 
+> **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
+
 > Status (2026-12-09, M6): implemented and verified. M3 host-only engine (Gate G3 passed, bit-exact to the
 > `llama.cpp` oracle), M5 live heterogeneous Host + FPGA 1768 runtime (`src/fpga/`), ADR 0007 phase-level prefill,
 > WP-3.3 micro-batch Host ∥ FPGA prefill pipeline, M6 128k Q8 KV contexts and snapshot bit-identity. Build / test /

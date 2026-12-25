@@ -1,5 +1,7 @@
 # Published work and open projects on FPGA roles in LLM inference (as of 2026-12-25), judged against Arria 10 "FPGA 1768" boards (1-4) next to consumer GPUs
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 Method notes for the writer: "Measured" / "simulated" labels follow what the source states. Several pages were read through a summarising fetch tool; check exact figures before quoting. Arithmetic marked "inference" is not from a source.
 
 ## 1. What is the target hardware (bandwidth, DSP, PCIe, network, inter-FPGA cabling)?

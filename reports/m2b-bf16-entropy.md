@@ -1,5 +1,7 @@
 # M2b WP-0.2 Part A — BF16 exponent entropy & lossless compression audit
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: 2026-12-06. Measured from the full GGUF (all 213 BF16 tensors, every
 > byte). Deterministic (no sampling, no seed). Round trip verified bit-exact.
 > Hardware cost notes (LUT/M20K, Fmax) are **estimates**, not synthesized.

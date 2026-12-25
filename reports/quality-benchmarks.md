@@ -1,5 +1,7 @@
 # Model quality on standard benchmarks: the served ternary model next to its base model
 
+> **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
+
 > Status: measured 2026-12-11/12. Served model `AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` on TritFabric (host `fe5b82b`,
 > `pgo-use` build, Microsoft 1768 with `tf_shell.sof` @ 175 MHz, the production server configuration: 6 decode / 12
 > prefill threads, HIGH priority, n-gram speculation K = 3, loop guard 1,024 tokens). Same GGUF on the `llama.cpp`
