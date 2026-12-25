@@ -1,5 +1,7 @@
 // GDN unit with its states in DDR4, next to the matrix unit that streams weights from the same DDR4: the results must stay right over many steps
-// (state read, updated, written back), every matrix must give the right result, and the weights must get all the bandwidth that the states leave.   tb_gdnmem [steps]
+// (state read, updated, written back), every matrix must give the right result, and the weights must get all the bandwidth that the states leave.
+// The states are those of 4 users (2 heads each) with token and accepted counts of their own; users begin new chats in between (start_fresh), and
+// the memory holds old data at the start.   tb_gdnmem [steps]
 #include "Vnc_gdn_sys.h"
 #include "nc_ref.hpp"
 #include "verilated.h"
@@ -26,7 +28,7 @@ static Vnc_gdn_sys* u;
 static uint64_t cyc = 0;
 // two channels at 266.67 MHz: refresh, random gaps, 10 lost cycles whenever the direction changes
 struct Ch { std::vector<uint32_t> state; std::deque<std::pair<uint64_t, uint32_t>> q; uint64_t cyc = 0, w = 0, r = 0, x = 0, block = 0; bool wr = false; } ch[2];
-constexpr uint32_t kState = 4096, kHeads = 8;
+constexpr uint32_t kState = 4096, kHeads = 8;                    // kHeads / 2 users with 2 heads each
 // four Q6_K matrices of 2 x 256 rows and 2,048 columns, their results for 8 tokens
 constexpr uint32_t kWeights = 1 << 20, kRows = 256, kBlk = 8, kWords = 6144, kMats = 4;
 static std::vector<uint8_t> wmem[2]; static std::vector<uint32_t> want_y[kMats][2];
@@ -81,7 +83,8 @@ struct Ld { int bank, sel, t, c, n; float x[8]; };
 int main(int argc, char** argv) {
     const int steps = argc > 1 ? std::atoi(argv[1]) : 200;
     const double limit = 2e-4;                 // k and q in 1.17 fixed point: about 2.5e-5 of their length
-    u = new Vnc_gdn_sys; for (auto& c : ch) c.state.assign(size_t(512) * kHeads * 16, 0);
+    u = new Vnc_gdn_sys;
+    for (auto& c : ch) { c.state.resize(size_t(512) * kHeads * 16); for (auto& x : c.state) { const float f = float(int(mrng() % 2001) - 1000) / 7; std::memcpy(&x, &f, 4); } }      // old data
     if (argc > 2) weights = false;
     std::mt19937_64 rng(5);
     std::vector<nc::Act> act(8 * kBlk); for (auto& a : act) { a.d = std::ldexp(1.f + float(rng() % 1000) / 1000, -9); for (auto& x : a.q) x = int8_t(int(rng() % 255) - 127); }
@@ -94,7 +97,7 @@ int main(int argc, char** argv) {
     if (wmem[0].size() != size_t(kWords) * kMats * 72) { std::printf("FAIL: size of a matrix\n"); return 1; }
     std::normal_distribution<double> nd;
     auto uni = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
-    u->rst_n = u->ch_rst_n[0] = u->ch_rst_n[1] = 0; u->ld_v = u->start = u->want = u->aw_v = 0;
+    u->rst_n = u->ch_rst_n[0] = u->ch_rst_n[1] = 0; u->ld_v = u->start = u->start_fresh = u->want = u->aw_v = 0;
     const bool w0 = weights; weights = false; for (int i = 0; i < 60; i++) tick();
     u->rst_n = u->ch_rst_n[0] = u->ch_rst_n[1] = 1; for (int i = 0; i < 40; i++) tick();
     for (int t = 0; t < 8; t++) for (uint32_t b = 0; b < kBlk; b++) for (int h = 0; h < 2; h++) {
@@ -133,6 +136,7 @@ int main(int argc, char** argv) {
         return nt;
     };
     std::vector<Ld> q; size_t qp = 0;
+    std::vector<bool> fresh(kHeads, true); int chats = 0;
     int nts[2];
     auto feed = [&] { if (qp < q.size()) { const Ld& l = q[qp++]; load(l.bank, l.sel, l.t, l.c, l.x, l.n); } else u->ld_v = 0; };
     nts[0] = prepare(0, 0, q);
@@ -149,8 +153,10 @@ int main(int argc, char** argv) {
             sec = double(cyc - c_all) / 200e6; gb = 2.0 * double(ch[0].w - w_all) * 72 / 1e9; st = 2.0 * double(ch[0].r + ch[0].x - sx_all) * 72 / 1e9;
             cmds = double(ch[0].w - w_all + ch[0].r + ch[0].x - sx_all) / double(ch[0].cyc - d_all); waits = true;
         }
-        u->start = 1; u->start_bank = bank; u->start_m = x.m;
-        tick(); u->start = 0;
+        if (s >= int(kHeads) && rng() % 12 == 0) fresh[h / 2 * 2] = fresh[h / 2 * 2 + 1] = true;     // a user begins a new chat
+        u->start = 1; u->start_bank = bank; u->start_m = x.m; u->start_fresh = fresh[h];                   // with fresh, m must count as 0
+        if (fresh[h]) { fresh[h] = false; chats++; std::fill(x.R.begin(), x.R.end(), 0.0); std::fill(x.N.begin(), x.N.end(), 0.f); }
+        tick(); u->start = u->start_fresh = 0;
         q.clear(); qp = 0;
         const int nt = nts[bank]; nts[1 - bank] = prepare(nx, 1 - bank, q);
         if (asked.empty() || asked.front() != h) { std::printf("FAIL: order of the states\n"); return 1; } asked.pop_front();
@@ -189,7 +195,8 @@ int main(int argc, char** argv) {
         x.R = keep; x.N = keepn; x.m = m;
     }
     if (bad || (weights && checked == 0)) { std::printf("FAIL: results of the matrices\n"); return 1; }
-    std::printf("PASS gdnmem: %d jobs, %u heads, states in DDR4; error against f64: rms %.1e, largest %.1e; %.0f cycles per head\n", steps, kHeads, std::sqrt(sumsq / nvec), worst, sec * 200e6 / (timed - 8));
+    if (chats < int(kHeads) + 2) { std::printf("FAIL: only %d new chats\n", chats); return 1; }
+    std::printf("PASS gdnmem: %d jobs, %u heads of 4 users, %d new chats, states in DDR4; error against f64: rms %.1e, largest %.1e; %.0f cycles per head\n", steps, kHeads, chats, std::sqrt(sumsq / nvec), worst, sec * 200e6 / (timed - 8));
     if (weights) std::printf("  meanwhile %.1f GB/s of weights, %llu results of the matrices bit for bit; states %.1f GB/s (512 of 576 bits used); DDR4 commands in %.0f %% of the cycles\n", gb / sec, (unsigned long long)checked, st / sec, 100 * cmds);
     return 0;
 }

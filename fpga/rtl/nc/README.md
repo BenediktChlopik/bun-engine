@@ -91,6 +91,25 @@ program for the GPUs does not exist.
 - Error against double precision over 400 steps with random acceptance: 1e-5 on average, 8e-5 at most. The 8-bit activations that follow are coarser.
   The effect on real text has not been measured.
 
+## Several users
+
+Four user slots are part of the design. The sequencer that will run them is not built.
+
+- Each of the 8 token positions of a step belongs to one user. Matrix unit, experts, norms, hyper-connections and output work per position and do not care.
+- Linear attention: one job per user and head, with that user's tokens in the first positions and that user's accepted count. The unit needs nothing
+  extra; `tb_gdnmem` runs users in turn with their own states, counts and new chats.
+- A new chat in a slot: `start_fresh` reads the old state as zero, so no pass has to write zeros first.
+- Each user has an own state in DDR4 (71 MB for the whole model), plus k, d, a of the last step and, once they exist, KV cells and convolution history.
+- Price per extra user and step: 142 MB of state traffic (1 ms on 4 boards) and 3 ms of the linear attention unit on 4 boards, of which the matrix work
+  hides a part. How large a part was not simulated.
+
+## Output
+
+- The scores of a part of the output matrix run past two chains of 64 stages, one value per cycle and DDR4 channel for all 8 positions. No result memory
+  and no second read is needed. On 4 boards the matrix is slower (3 ms) than the chains (1.2 ms), so they cost no time.
+- The host merges the 2 x 64 of every board; that is exact. Samplers that need every score (penalties, grammars) read the matrix unit's result memory
+  instead. About 10K ALMs and no DSP block (by hand).
+
 ## Exchange
 
 - Every board writes its part straight into the memory window of the others. A receiver only counts bytes per sender; all there = go on. No locks, and the
@@ -118,9 +137,10 @@ build-linux/nc_probe --mock             # the board tool without a board
 |---|---|
 | `mvu`, `probe` | every format, 1 to 8 tokens, x2, jobs back to back: bit for bit what ggml's weights demand (845,000 results) |
 | `moe` | a complete expert layer from random ggml blocks: relative error 2e-7 against doubles, up to 3e-4 when an activation lies exactly between two 8-bit steps; also with experts left to a GPU |
-| `gdnmem` | states in DDR4 stay right over many steps while weights stream past, also with a full read-ahead memory |
+| `gdnmem` | states in DDR4 stay right over many steps while weights stream past, also with a full read-ahead memory; 4 users take turns and begin new chats |
 | `chain` | time of all matrices of a layer on N boards, real matrix unit, real linear attention, one DDR4 |
 | `xchg` | random stalls, packets out of order, a dead board, GPUs that answer in shuffled pieces |
+| `topk` | ties, NaN, infinities, padding rows, and output matrices straight from the matrix unit: every rank equals a full sort |
 
 On real hardware:
 
