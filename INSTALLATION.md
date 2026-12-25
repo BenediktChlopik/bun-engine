@@ -242,6 +242,14 @@ scripts/bantam.sh bench --runs 3 --json strata.json  # report the numbers
 
 If the answer is nonsense, start it with `--helpers none` (main card only), then with `--set STRATA_SM75_PERF=0`, and report which of them helps.
 
+**Two people at once:** does `--parallel 2` bring more tok/s in total, or does it only shorten the wait? Send the same two requests to both kinds of
+server and compare the lines "in total":
+
+```bash
+scripts/bantam.sh bench --users 2 --json strata-queued.json     # server started as above (or with start-tuned.sh)
+scripts/bantam.sh bench --users 2 --json strata-parallel.json   # after a restart with --parallel 2
+```
+
 **Find the fastest settings** (stop the server first; about an hour, nobody needs to be there):
 
 ```bash
