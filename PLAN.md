@@ -49,6 +49,7 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 | CPU's weights in 2 MB pages | 2 % (measured without a board) | built |
 | [New core](#new-fpga-core-the-whole-model-on-the-boards) | see below | in work |
 | CPU share for Muse, 1 / 2 / 4 boards | 3.2-3.6 -> 4.9-5.0 / 5.5-5.6 -> 6.7-6.8 / 8.4-8.5 -> 9.1-9.3 | built, simulated |
+| Muse for [several users](docs/muse.md#several-users), 2-4 boards, total of 4 | 5.5-8.5 -> 16-24 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 (CPU at 30 GB/s) | built, simulated |
 | llama.cpp: all ten kernel fusions ([why](docs/gpu-launches.md)) | 36-42 -> at best 39-53; slower than Strata | idea |
 
@@ -76,10 +77,12 @@ Total tok/s of all users, estimated ([report](<reports/FPGA architectures for th
 | Today's bitstream, several slots | 5.5 / 7.2 / 8.5 | 16-17 / 19-21 / 21-24 | 17-19 / 20-23 / 23-27 |
 | New engine, 8 tokens per pass | 7.7 / 9.5 / 10.8 | 20-23 / 23-26 / 25-29 | 27-34 / 30-37 / 31-40 |
 
-- [ ] **Muse with several slots** (today `muse` starts one). No new bitstream. Effort: days. Cheapest large gain.
-- [ ] **Measure Strata `--parallel 2`.** It mainly shortens waiting. On a similar model and a 12 GB card others got little more total speed
-  than one at a time with drafts (0.99-1.15x, [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
+- [x] **Muse with several slots:** `muse --users N`, `serve --muse --users N`, no new bitstream. Three users at once answer as alone (simulated boards).
+- [ ] **Measure Strata `--parallel 2`** ([two commands](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus), needs your PC). It mainly shortens
+  waiting. On a similar model and a 12 GB card others got little more total speed than one at a time with drafts (0.99-1.15x,
+  [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
 - [ ] **Four user slots in the new core**, designed in from the start. More users add little; 4 boards alone hold about 6 at 16K.
+  [Design](fpga/rtl/nc/README.md#several-users); the linear attention takes several users (simulated), the rest comes with the sequencer.
 
 ### Other ideas for the boards
 
@@ -151,11 +154,14 @@ Code, 4 boards, middle assumptions (94 tok/s):
   - [x] linear attention next to the matrix unit, on the same DDR4; weights read ahead (**gain, simulated:** about 6 ms of 40 per step against one
     thing after the other)
   - [x] GPUs as helpers: the boards' side
-  - [ ] sparse attention, output, sequencer with its compiler, second PCIe window in the shell
+  - [x] output: the best 64 tokens of every position
+  - [ ] sparse attention, sequencer with its compiler, second PCIe window in the shell
+  - [ ] in the linear attention: convolution, norm of q and k, gated output norm (missing from the list before)
 - [ ] **5. GPU program for the most used experts**, a kernel that stays on the GPU. **Gain (estimate):** code 82-101 → 112-146 tok/s with 4 boards.
 - [ ] **6. One whole layer** in simulation, same numbers as the reference.
 - [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
 - [ ] **8. Quality:** weights outside the experts at 4 bits instead of 6 and 8. **Gain (estimate):** code 82-101 → 93-117 tok/s; loss unknown.
+  `scripts/bantam.sh trunk4` makes that model file (tried on a random-weight model); how much weaker it answers needs your GPUs.
 
 Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 
