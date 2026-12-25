@@ -58,7 +58,7 @@ program for the GPUs does not exist.
 | Exchange | `nc_xchg.sv` | 1 to 4 boards, up to 2 GPUs | simulated behind a model of PCIe |
 | Probe | `nc_probe_core.sv` | the matrix unit behind today's shell, to measure it on a board | simulated |
 | Sparse attention | - | index, 2,048 cells per token, softmax, rotation | open |
-| Output | - | best tokens out of 248,320 | open |
+| Output | `nc_topk.sv` | the best 64 of 248,320 tokens per position, from the matrix unit's stream | simulated against a full sort |
 | Sequencer | - | runs the layer program, plus the compiler for it and the weight packer | open |
 | Shell | - | a second PCIe window, DMA descriptors from the core | open |
 
@@ -129,7 +129,7 @@ Logic: the matrix unit needed 90-100K of 427K ALMs before the x2 mode. All count
 
 ```bash
 fpga/sim/nc/run.sh                      # Verilator, everything: about 20 minutes on 2 cores
-fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnmem chain func xchg hc quant
+fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnmem chain func xchg hc quant topk
 build-linux/nc_probe --mock             # the board tool without a board
 ```
 

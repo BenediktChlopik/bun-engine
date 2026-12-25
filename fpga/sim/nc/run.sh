@@ -10,7 +10,7 @@ build() {  # TOP TB [DIR]: one directory per test, so that a second run never ta
     || { grep -E "%Error|error:" "$OUT/$D.log" | head -20; exit 1; }
 }
 mkdir -p "$OUT"
-[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnmem chain func xchg hc quant
+[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnmem chain func xchg hc quant topk
 for t in "$@"; do
   case $t in
     probe) build nc_probe_core tb_probe.cpp; "$OUT/nc_probe_core/sim" 175; "$OUT/nc_probe_core/sim" 200 ;;
@@ -23,6 +23,7 @@ for t in "$@"; do
     xchg) build nc_xchg_sim tb_xchg.cpp; for n in 1 2 3 4; do "$OUT/nc_xchg_sim/sim" $n; done; "$OUT/nc_xchg_sim/sim" 4 dead; for g in "1 1" "3 2" "4 2"; do "$OUT/nc_xchg_sim/sim" $g; done ;;
     hc) build nc_hc tb_hc.cpp; "$OUT/nc_hc/sim" ;;
     quant) build nc_quant tb_quant.cpp; "$OUT/nc_quant/sim" ;;
+    topk) build nc_topk_sim tb_topk.cpp; "$OUT/nc_topk_sim/sim" ;;
     *) echo "unknown test $t"; exit 2 ;;
   esac
 done
