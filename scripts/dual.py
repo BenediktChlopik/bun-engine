@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh dual [--board-port N] [--board-cores N] [--dry-run] [cluster options, e.g. --ctx 32768 --mtp]
+"""scripts/bantam.sh dual [--strata] [--board-port N] [--board-cores N] [--dry-run] [cluster options, e.g. --ctx 32768 --mtp]
 
 Two independent servers instead of one shared model, so that GPUs and boards never wait for each other:
-  GPU server     scripts/bantam.sh cluster without boards, port 8080 (--port)
+  GPU server     scripts/bantam.sh cluster without boards, port 8080 (--port). --strata: Strata instead, with the settings that
+                 "strata tune" found, or else as "strata run" starts it; the other options are then those of "strata run"
   board server   scripts/start_server.sh on CARDS boards with AitherZeal, port 8081 (--board-port)
 One chat does not get faster. It pays off when two requests run at the same time, e.g. a chat and a background agent.
 Every physical CPU core belongs to one server only (--board-cores, default half). Ctrl-C stops both.
@@ -22,6 +23,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GPU = shlex.split(os.environ.get("DUAL_GPU_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace both
+TUNED = (os.environ.get("STRATA_DIR") or ROOT + "/runs/strata") + "/start-tuned.sh"
 BOARD = shlex.split(os.environ.get("DUAL_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh", "fg"]
 # pinned experts + margin (cluster.py), working set of the board server (docs/server.md), its n-gram table in the page cache
 RAM_GIB = 18 + 12 + 13
@@ -90,7 +92,7 @@ def main():
     argv, rest = sys.argv[1:], []
     if "-h" in argv or "--help" in argv:
         raise SystemExit(__doc__)
-    opt, dry = {"--port": 8080, "--board-port": 8081, "--board-cores": 0}, False
+    opt, dry, gpu = {"--port": 8080, "--board-port": 8081, "--board-cores": 0}, False, GPU
     while argv:
         k = argv.pop(0)
         if k == "--":
@@ -102,6 +104,8 @@ def main():
             opt[k] = int(argv.pop(0))
         elif k == "--dry-run":
             dry = True
+        elif k == "--strata":
+            gpu = [TUNED] if os.path.exists(TUNED) else [ROOT + "/scripts/bantam.sh", "strata", "run"]
         else:
             rest.append(k)
     port, board_port = opt["--port"], opt["--board-port"]
@@ -124,7 +128,7 @@ def main():
     # NUMA=off: start_server.sh would otherwise bind to the whole socket and undo the split
     board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port), THREADS=str(n),
                      PREFILL_THREADS=str(sum(len(c) for _, c in board_part)))
-    jobs = [("GPUs", port, gpu_env, ["taskset", "-c", cpu_list(gpu_part)] + GPU + ["--port", str(port)] + rest),
+    jobs = [("GPUs", port, gpu_env, ["taskset", "-c", cpu_list(gpu_part)] + gpu + ["--port", str(port)] + rest),
             ("boards", board_port, board_env, ["taskset", "-c", cpu_list(board_part)] + BOARD)]
     ram = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 2**20
     if ram < RAM_GIB:

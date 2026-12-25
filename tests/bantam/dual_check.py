@@ -86,6 +86,11 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         out = dual(d, *ports, "--dry-run").communicate(timeout=20)[0]
         check("--dry-run starts nothing", "CARDS=4" in out and not os.path.exists(d + "/gpu.json"))
+        out = dual(d, *ports, "--dry-run", "--strata", "--ctx", "32768", STRATA_DIR=d).communicate(timeout=20)[0]
+        check("--strata: the other GPU engine", "bantam.sh strata run --port 18480 --ctx 32768" in out)
+        open(d + "/start-tuned.sh", "w").close()
+        out = dual(d, *ports, "--dry-run", "--strata", STRATA_DIR=d).communicate(timeout=20)[0]
+        check("--strata: with the settings that tune found", d + "/start-tuned.sh --port 18480" in out)
         p = dual(d, *ports, "--ctx", "1024", "--mtp")
         log = []
         reader = threading.Thread(target=lambda: log.extend(p.stdout), daemon=True)
