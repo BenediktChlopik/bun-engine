@@ -88,6 +88,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
+- **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **A second model on an FPGA board:** `board pack`, then `dual --strata`
 - **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
@@ -117,7 +118,7 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
 
 ## 🔬 Research ideas (December 2026)
 
-Papers the engine could pick up. **Nothing here is built into the engine or measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
+Papers the engine could pick up. **One is built, AgSpec-style lookup ([docs/lookup.md](docs/lookup.md)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
 "What if" lines apply their ratio to this README's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
@@ -141,7 +142,8 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 
 1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 55-79 tok/s would become about 58-89, at some risk to answer quality.
 2. **Adaptive step length.** Strata already has `STRATA_SPEC_COST`; measure that first, then LibraSpec or HybridSpec.
-3. **AgSpec-style lookup drafting.** *Gain:* faster rewriting of code the model has already seen.
+3. **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](docs/lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
+   on code edits and new files; more only for text that is not in the chat.
 4. **Smaller snapshots** (PrefixChain or Tail-Replay). *Gain:* reopen old chats without reading the whole prompt again.
 
 BITCOS helps the ternary model only, so it has moved down the list.
@@ -228,6 +230,7 @@ When a model edits a file, much of the output is a copy of text it has seen. Loo
 #### [AgSpec](https://arxiv.org/abs/2610.01108) ★
 
 - **What it does:** Searches the session and the opened files, not only the current prompt, and learns how long a copy to try.
+- **Here:** built, off by default: [docs/lookup.md](docs/lookup.md). Small gain so far, because Strata already looks up the chat itself.
 - **What you get:** Reported: a coding benchmark went from 2.72x to 3.61x over plain decoding (Gemma3-27B, 16 parallel requests). Faster file rewrites in coding agents. Expect less for one user and for plain chat.
 - *Output exact · effort M*
 

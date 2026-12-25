@@ -298,6 +298,14 @@ runs/strata/start-tuned.sh                # from now on; takes the options of "s
 
 **One board as well:** `CARDS=1 scripts/bantam.sh dual --strata` ([details](#two-servers-gpus-and-boards-side-by-side-dual)).
 
+**Optional: guesses from your project** (for coding; [what it does and gains](docs/lookup.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler.
+Never run on a real GPU: report errors word for word.
+
+```bash
+scripts/bantam.sh strata lookup build                        # check: the last lines start with "built" and "now"
+scripts/bantam.sh strata run --lookup /path/to/your/project  # check: the log says "strata store: workspace ... files"
+```
+
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 
 ## 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)

@@ -13,10 +13,13 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
+        --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata lookup build)
+        --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
         --dry-run      only write the config                options behind "--" go to the engine unchanged
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens; 0 = never)
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
+lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
 """
 import argparse
 import glob
@@ -137,6 +140,9 @@ def options():
     ap.add_argument("--tokens", type=int, default=256)
     ap.add_argument("--fill", type=int, default=70000)
     ap.add_argument("--dflash2", action="store_true")
+    ap.add_argument("--lookup", default="")
+    ap.add_argument("--lookup-text", default="")
+    ap.add_argument("--lookup-session", action="store_true")
     return ap
 
 
@@ -220,6 +226,9 @@ def configure(base, a, gpus):
             change["--mtp-draft-vocab"] = SRC + "/terminal/data/draft_vocab%s.bin" % ("" if a.vocab == "cjk" else "_" + a.vocab)
         else:
             cfg["qwen4_draft_vocab"] = a.vocab
+    if a.lookup or a.lookup_text or a.lookup_session:
+        import strata_lookup
+        env.update(strata_lookup.configure(cfg, a))
     env.update(x.split("=", 1) for x in a.set)
     if env:
         cfg["env"] = env
@@ -277,6 +286,8 @@ def run(argv):
     if ram_gib() < 24:
         say("warning : %.0f GB of RAM; the experts alone take 14 GB of it, with less than 24 GB they are read from disk again and again" % ram_gib())
     large_pages(cfg)
+    if cfg.get("env", {}).get("STRATA_STORE") == "1":
+        say("lookup  : drafts also from earlier requests%s; every client of this server shares that memory" % "".join(" and " + p for p in (a.lookup, a.lookup_text) if p))
     os.makedirs(STATE, exist_ok=True)
     cmd = server(a, cfg, STATE + "/run.json")
     say("engine  : %s\nconfig  : %s/run.json\ncommand : %s" % (cfg["exe"], STATE, shlex.join(cmd)))
@@ -347,11 +358,14 @@ def setup(argv):
 
 if __name__ == "__main__":
     what, rest = (sys.argv[1:2] or [""])[0], sys.argv[2:]
+    sys.modules["strata"] = sys.modules["__main__"]
     if what in ("setup", "run"):
         {"setup": setup, "run": run}[what](rest)
     elif what in ("tune", "check"):
-        sys.modules["strata"] = sys.modules["__main__"]
         import strata_tune
         getattr(strata_tune, what)(rest)
+    elif what == "lookup":
+        import strata_lookup
+        strata_lookup.main(rest)
     else:
         raise SystemExit(__doc__)

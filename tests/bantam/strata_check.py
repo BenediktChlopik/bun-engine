@@ -90,7 +90,7 @@ def main():
             f.write("import sys\nsys.path.insert(0, %r)\nimport strata_check\nstrata_check.serve(sys.argv[1:])\n" % HERE)
         # as Strata's setup writes it (terminal/setup.py, install_qwen4_gguf)
         base = {"exe": "component:strata-engine", "arch": "qwen4exp_q4_lite", "model_name": "qwen4-35b-a3b-ud-iq3_xxs", "drafting": "off", "gpu": 1, "gpus_asked": True,
-                "lib_dirs": ["/official/lib"], "qwen4_mtp": prepared + "/mtp-rt", "qwen4_mtp_mode": "on", "qwen4_mtp_spec": 3,
+                "lib_dirs": ["/official/lib"], "tokenizer": "/pack/tokenizer", "qwen4_mtp": prepared + "/mtp-rt", "qwen4_mtp_mode": "on", "qwen4_mtp_spec": 3,
                 "args": ["--pack", "/p", "--native", prepared + "/trunk40.gguf", "--native-dense-gguf", prepared + "/trunk40.gguf", "--ple-gguf", "/s2", "--expert-profile", "/e",
                          "--expert-cache", "auto", "--prefill", "4096", "--vram-reserve-mib", "512", "--kv", "int8", "--spec", "2", "--max-context", "262144", "--kv-resident", "8192"]}
         with open(term + "/strata-qwen4-35b-a3b-ud-iq3_xxs.json", "w") as f:
@@ -133,6 +133,19 @@ def main():
         c, a = config("--split", "12", "--pipeline")
         check("layers shared: the GTX 1660 first, the RTX 2060 last, both at the same time", c["gpu"] == [0, 1] and c["gpu_order"] == "as_given" and c["layer_split"] == "12"
               and opt(a, "--pipeline-windows") == "2" and "--remote-expert-opt" not in a and "CUDA_VISIBLE_DEVICES" not in c.get("env", {}), c)
+        os.makedirs(d + "/proj")
+        open(d + "/proj/notes.txt", "w").close()
+        store = lambda c: {k: v for k, v in c.get("env", {}).items() if k.startswith("STRATA_STORE")}
+        c, a = config("--lookup", os.path.relpath(d + "/proj"), "--lookup-text", d + "/proj/notes.txt", "--set", "STRATA_STORE_MIN=6")
+        check("lookup: our engine and the store's settings, with full paths", c["exe"] == d + "/strata/lookup/build/strata" and store(c) == {
+            "STRATA_STORE": "1", "STRATA_STORE_WORKSPACE": os.path.realpath(d + "/proj"), "STRATA_STORE_REFERENCE": d + "/proj/notes.txt",
+            "STRATA_STORE_TOKENIZER": "/pack/tokenizer", "STRATA_STORE_MIN": "6"} and c["env"]["CUDA_VISIBLE_DEVICES"] == "1,0", c)
+        c, a = config("--lookup-session")
+        check("lookup: earlier requests only", store(c) == {"STRATA_STORE": "1"}, c)
+        c, _ = config("--lookup", d + "/nowhere")
+        check("refused: a folder that is not there", isinstance(c, str) and "is not there" in c, c)
+        r = strata("run", "--lookup-session")
+        check("refused: lookup before its engine is built", r.returncode != 0 and "strata lookup build" in r.stderr, r.stdout + r.stderr)
         r = strata("run", "--dry-run")
         check("memory in use on the main card is pointed out", "412 MiB of card 1" in r.stdout, r.stdout)
         for i in (1, 2):

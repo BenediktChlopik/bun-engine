@@ -36,7 +36,7 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 - [ ] **6. Optional:** the CoPrune-Cost variant, then the paper's guard (DriftGuard) if answers get worse.
 
 **Keep it if** decode is at least 5 % faster on our own coding tasks and no task that passed before fails. Otherwise drop it and try
-[LibraSpec](https://arxiv.org/abs/2608.08721) or [AgSpec](https://arxiv.org/abs/2610.01108).
+[LibraSpec](https://arxiv.org/abs/2608.08721). [AgSpec](https://arxiv.org/abs/2610.01108)-style lookup is built ([docs/lookup.md](docs/lookup.md)).
 
 **The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
@@ -56,6 +56,7 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 |---|---|---|
 | Strata instead of llama.cpp | 37-47 -> 55-79, code 41-47 -> 69-98 | built, needs your PC |
 | Strata speed switches (`strata tune`) | not estimated | built, needs your PC |
+| Drafts from project files and earlier requests (`strata lookup`, [measured](docs/lookup.md#what-it-saves)) | 1-6 % fewer steps on code edits and new files; time not measured | built, needs your PC |
 | Board as second server (`dual --strata`) | +15-21 for a second request, 0 for the first | built, needs your PC |
 | Its work divided for your CPU (`board pack`, `board tune`), CPU 0.5-0.6 x an i7-5820K | 11-13 -> 13-15 | built, simulated |
 | n-gram table: loaded completely, 16 disk reads at once instead of in a row | 2-5 % if RAM is short (measured: 1.36 -> 0.16 ms per token) | built |
@@ -69,6 +70,7 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 **Measure first**
 
 - [ ] GPUs alone: `strata run`, `strata tune`, `bench --runs 3 --json`, `bench --fill 200000`.
+- [ ] `strata lookup build`, then `strata lookup replay` on your own sessions; on the GPUs compare `strata run` with and without `--lookup`.
 - [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
 - [ ] One real board (`board pack`, `board tune`, `bench`), then several.
 - [ ] DFlash2 acceptance and tok/s; how much the two `dual` servers slow each other (`bench --with`).
@@ -231,6 +233,6 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata board luckyspec muse_plan; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 ```
 

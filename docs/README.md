@@ -5,6 +5,7 @@
 | Document | Purpose |
 |---|---|
 | [`ternary.md`](ternary.md) | Ternary GGUF models from Hugging Face: what runs, what is blocked, what was tested. |
+| [`lookup.md`](lookup.md) | Strata drafts from project files and earlier requests (after AgSpec): use, what is kept in memory, measured gain. |
 | [`decisions/0008-three-bit-first.md`](decisions/0008-three-bit-first.md) | **Current priority:** 3-bit Qwen4 and Muse. |
 | [`architecture.md`](architecture.md) | Specialized Qwen4-35B-A3B dataflow, 4.5 GiB DDR4 map, C++20 host & FPGA matrix core. |
 | [`decisions/0006-qwen4-specialized-engine.md`](decisions/0006-qwen4-specialized-engine.md) | Architecture decision: Qwen4-35B-A3B + C++20/Clang/AVX2/Xbyak host + single FPGA matrix core. |
