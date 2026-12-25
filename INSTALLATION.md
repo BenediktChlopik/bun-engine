@@ -348,20 +348,8 @@ scripts/bantam.sh strata run --label coder                  # without --label: t
 ```
 
 **The coding adapter to try** (issue #2), ready-made ([model page](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF), 77 MB, Apache-2.0
-by its card). Its card says: trained on 400 DeepSeek-V4.1-Flash examples, no benchmarks. **Untested here**, so it may not fit: it also covers the linear
-attention, whose paired weights take no adapter. It has no `adapter_config.json`; the third line writes one from the card's values. Converting needs
-`build-fast`, torch and transformers. Ask the human before downloading.
-
-```bash
-hf download banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF adapter_bf16.safetensors --local-dir runs/lora/deepseek
-mv runs/lora/deepseek/adapter_bf16.safetensors runs/lora/deepseek/adapter_model.safetensors
-echo '{"peft_type":"LORA","r":32,"lora_alpha":32,"base_model_name_or_path":"Qwen/Qwen4-35B-A3B"}' > runs/lora/deepseek/adapter_config.json
-scripts/bantam.sh lora convert runs/lora/deepseek --base Qwen/Qwen4-35B-A3B   # -> runs/lora/deepseek.gguf
-scripts/bantam.sh lora check runs/lora/deepseek.gguf                          # check: it fits; if not, stop and report the message
-```
-
-If it fits, merge `runs/lora/deepseek.gguf` as above (`--name deepseek`) and compare it with the model as it was
-([how](docs/lora.md#5-compare-base-and-adapter)).
+by its card). Its card says: trained on 400 DeepSeek-V4.1-Flash examples, no benchmarks. **Untested here.** Every step, from the download (ask the
+human first) to comparing the answers with and without it: [docs/lora.md](docs/lora.md#the-ready-made-coding-adapter-issue-2).
 
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 

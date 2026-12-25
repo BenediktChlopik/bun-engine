@@ -55,9 +55,11 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 - [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
 - [x] **[Coding LoRA tools](docs/lora.md):** data check and split, training (PEFT/TRL), conversion, on/off in llama.cpp, a merged copy of the model for Strata,
       comparison with and without. Run on the CPU with a tiny random model; not on a GPU or real Qwen4.
-- [ ] **Coding LoRA, next (issue #2, open):** use the ready-made [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF)
-      ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)): does `lora check` accept it, does it answer better, and how much of it
-      survives the rounding into UD-IQ3_XXS?
+- [x] **Coding LoRA, the ready-made adapter's format (issue #2):** `lora convert` reads the published `.safetensors` file, and `lora fit` and
+      `merge` join weights that llama.cpp holds in pairs. Tested with a tiny model and a made-up adapter in that format, not with the real file.
+- [ ] **Coding LoRA, next (issue #2, open):** run the [steps](docs/lora.md#the-ready-made-coding-adapter-issue-2) for the
+      [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) on the GPU:
+      does `lora check` accept it with the real files, does it answer better, and how much of it survives the rounding into UD-IQ3_XXS?
 
 ## TODO: more tok/s
 
