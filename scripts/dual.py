@@ -125,9 +125,16 @@ def main():
     gpu_part, board_part = split(phys, n, board_node())
     host = os.environ.get("Q4_HOST", "127.0.0.1")
     gpu_env = dict(CARDS="0", THREADS=str(len(gpu_part)))
+    images = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
+    try:
+        fitted = json.load(open(images + "/board.json"))
+    except (OSError, ValueError):
+        fitted = {}
+        say("note    : no images of \"scripts/bantam.sh board pack\" in %s; it fits the boards' share of the work to this CPU" % images)
+    logical = sum(len(c) for _, c in board_part)
     # NUMA=off: start_server.sh would otherwise bind to the whole socket and undo the split
-    board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port), THREADS=str(n),
-                     PREFILL_THREADS=str(sum(len(c) for _, c in board_part)))
+    board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port),
+                     THREADS=str(logical if fitted.get("all_threads") else n), PREFILL_THREADS=str(logical))
     jobs = [("GPUs", port, gpu_env, ["taskset", "-c", cpu_list(gpu_part)] + gpu + ["--port", str(port)] + rest),
             ("boards", board_port, board_env, ["taskset", "-c", cpu_list(board_part)] + BOARD)]
     ram = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 2**20

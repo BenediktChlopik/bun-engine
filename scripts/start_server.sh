@@ -8,6 +8,7 @@
 #   scripts/start_server.sh fg         run in this terminal (Ctrl+C stops it)
 #
 # CARDS=N uses N boards (images in $FPGA_IMAGES/card0..cardN-1, see docs/multicard.md)
+# BACKEND=mock: a simulated board, to try the settings without one (slow; needs about 5 GB more RAM)
 # BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=auto (default) measures host and GPU at start-up, or a fixed row share such as 0.8); build with -DTRITFABRIC_CUDA=ON
 # Environment: PORT HOST API_KEY ALIAS CTX THREADS PREFILL_THREADS BACKEND(auto|fpga|host) EFFORT SPEC_K CACHE_GB
 #              MODEL FPGA_IMAGES BIN EXTRA_ARGS NUMA(auto|off) PRIORITY(high|normal)
@@ -27,7 +28,10 @@ GPU_WEIGHT="${GPU_WEIGHT:-5}"
 BIN="${BIN:-$ROOT/build-linux/tritfabric_server}"
 PRIORITY="${PRIORITY:-high}"; NUMA="${NUMA:-auto}"; EXTRA_ARGS="${EXTRA_ARGS:-}"
 phys_cores() { lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l; }
-THREADS="${THREADS:-$(phys_cores)}"; PREFILL_THREADS="${PREFILL_THREADS:-$(nproc)}"
+PREFILL_THREADS="${PREFILL_THREADS:-$(nproc)}"
+# scripts/bantam.sh board tune notes there whether all logical CPUs are faster than one thread per core
+if [[ -z "${THREADS:-}" ]] && grep -q '"all_threads": true' "$FPGA_IMAGES/board.json" 2>/dev/null; then THREADS="$PREFILL_THREADS"; fi
+THREADS="${THREADS:-$(phys_cores)}"
 
 cmd="${1:-start}"
 mkdir -p "$RUN" "$ROOT/runs/server-cache"
@@ -55,8 +59,9 @@ running && { echo "already running (pid $(cat "$STATE"))"; exit 0; }
 [[ -f "$MODEL" ]] || { echo "model not found: $MODEL (set MODEL=...)"; exit 2; }
 [[ -x "$BIN" ]] || { echo "binary not found: $BIN (build: cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ && ninja -C build-linux tritfabric_server)"; exit 2; }
 
-use_fpga=0; BDF=""
-if [[ "$BACKEND" != host && "$BACKEND" != gpu ]] && BDF="$(card_bdf)"; then
+use_fpga=0; BDF=""; live=--fpga
+if [[ "$BACKEND" == mock ]]; then use_fpga=1; BDF=simulated; live=--fpga-mock
+elif [[ "$BACKEND" != host && "$BACKEND" != gpu ]] && BDF="$(card_bdf)"; then
   drv="$(basename "$(readlink -f "/sys/bus/pci/devices/$BDF/driver" 2>/dev/null)" 2>/dev/null || true)"
   if [[ "$drv" == vfio-pci && -d "$FPGA_IMAGES" ]]; then use_fpga=1
   elif [[ "$BACKEND" == fpga ]]; then echo "FPGA requested but $BDF is bound to '${drv:-nothing}' (run scripts/setup_linux_fpga.sh) or $FPGA_IMAGES is missing"; exit 2; fi
@@ -69,10 +74,15 @@ args=(--model "$MODEL" --host "$HOST" --port "$PORT" --alias "$ALIAS" --n-ctx "$
       --threads-prefill "$PREFILL_THREADS" --spec-ngram "$SPEC_K" --reasoning-effort "$EFFORT"
       --cache-dir "$ROOT/runs/server-cache" --cache-max-gb "$CACHE_GB" --priority "$PRIORITY")
 [[ -n "$API_KEY" ]] && args+=(--api-key "$API_KEY")
+# which experts are used on this PC: "scripts/bantam.sh board pack" puts those on the board
+if [[ "$("$BIN" --help 2>&1 || true)" == *--expert-counts* ]]; then args+=(--expert-counts "${EXPERT_COUNTS:-$ROOT/runs/oracle/hotness_own.json}"); fi
+export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.hugetlb=1}"  # large tables in 2 MB pages (glibc 2.35 or newer, ignored before)
 if (( use_fpga )); then
   if (( GPU )); then args+=(--gpu --gpu-weight "$GPU_WEIGHT"); fi
-  if (( CARDS > 1 || GPU )); then args+=(--fpga --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
-  else args+=(--fpga --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
+  if (( CARDS > 1 || GPU )); then args+=("$live" --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
+  else args+=("$live" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
+  # what "scripts/bantam.sh board pack / tune" found for this PC, one argument per line; later options win
+  if [[ -f "$FPGA_IMAGES/server.args" ]]; then mapfile -t fitted < "$FPGA_IMAGES/server.args"; args+=("${fitted[@]}"); fi
 fi
 (( use_gpu_only )) && args+=(--gpu --gpu-share "${GPU_SHARE:-auto}")
 # shellcheck disable=SC2206

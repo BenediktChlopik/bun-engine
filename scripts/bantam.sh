@@ -34,12 +34,15 @@
 #   scripts/bantam.sh bench URL --users N    N requests at once: speed of each one and in total
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 #                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
+#   scripts/bantam.sh board pack|tune|plan   that board server fitted to this PC: shares of board and CPU from the measured CPU speed,
+#                                      corrected on the real board by "tune" (scripts/board.py -h)
 #   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
 #   scripts/bantam.sh cpu-speed        GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share
 #   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
 #
 # Environment: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
+#   CPU_EXPERTS (AitherZeal, one board: at least so many of the 8 experts per layer on the CPU, default 4),
 #   CPU_SHARE (UD quants: how much of the expert rows the CPU may take when the boards are full, default 0.5; 0 = none),
 #   CPU_BW (GB/s of the CPU on Q4_K rows; default: measured at the start; 0 = the CPU takes only what the boards cannot hold),
 #   IMAGES, THREADS (CPU threads of the expert path), Q4_DISPLAY_MIB / Q4_HOST (Bantam's)
@@ -72,17 +75,15 @@ threads() { echo "${THREADS:-$(physical_cores)}"; }
 IMAGES="${IMAGES:-$ROOT/runs/fpga-images-experts-$CARDS}"
 
 # The ranking only decides which experts stay on the CPU when they do not all fit (one board). From two boards on every
-# expert is resident, so a uniform ranking is as good as the measured one.
+# expert is resident. Without a measured one every layer keeps the same number on the board, so that board and CPU work at the same time.
 hotness() {
   if [[ -n "${HOTNESS:-}" ]]; then [[ -f "$HOTNESS" ]] || die "HOTNESS=$HOTNESS not found"; echo "$HOTNESS"; return; fi
   local h="$ROOT/runs/oracle/hotness_3domain.json"
   if [[ -f "$h" ]]; then echo "$h"; return; fi
-  h="$STATE/hotness_uniform.json"
-  if [[ ! -f "$h" ]]; then
-    mkdir -p "$STATE"
-    python3 -c 'import json,sys; u=[[1]*256]*40; json.dump({"counts":{"prefill":u,"decode":u,"total":[[2]*256]*40}}, open(sys.argv[1],"w"))' "$h"
-  fi
-  [[ "$CARDS" == 1 ]] && echo "note: no expert ranking found: with one board, ~32 % of the experts run on the CPU, picked at random" >&2
+  h="$STATE/hotness_even.json"
+  mkdir -p "$STATE"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import board; board.even(sys.argv[2])' "$ROOT/scripts" "$h"
+  [[ "$CARDS" == 1 ]] && echo "note: no measured expert ranking: the CPU keeps 32 % of the experts of every layer, picked at random" >&2
   echo "$h"
 }
 
@@ -186,6 +187,7 @@ run() {
   if ((CARDS > 0)); then
     [[ -d "$IMAGES" ]] || die "no expert images in $IMAGES: CARDS=$CARDS scripts/bantam.sh pack"
     fpga="--fpga --fpga-cards $CARDS --fpga-images $IMAGES --fpga-chunks 32"
+    ((CARDS > 1)) || fpga+=" --fpga-moe-host-share ${CPU_EXPERTS:-4}"  # one board: the CPU computes 4 of the 8 chosen experts meanwhile
     hot="$(hotness)"
     [[ "$IMAGES" != *[[:space:]]* ]] || die "the image path must not contain spaces: $IMAGES"
   else
@@ -366,6 +368,7 @@ case "$cmd" in
   serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
   users) python3 "$ROOT/scripts/users.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
+  board) CARDS="$CARDS" exec python3 "$ROOT/scripts/board.py" "$@" ;;
   cpu-speed) cpu_speed ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
