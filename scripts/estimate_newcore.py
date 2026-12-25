@@ -1,109 +1,107 @@
 #!/usr/bin/env python3
-"""New FPGA core (fpga/rtl/nc/README.md): the whole model on 1 .. 4 boards, tok/s from the real tensor list. Arithmetic, not a measurement.
+"""New FPGA core (fpga/rtl/nc/README.md): the whole model on 1 .. 4 boards, tok/s. Arithmetic on top of simulated parts, not a measurement.
 
-Measured inputs: 36.47 GB/s of DDR4 per board (reports/m4-gate-g4-onboard.md); tokens accepted per step with DFlash2 and 8 tokens per step
-as others measured them: 1.8 prose (llama.cpp issue 34109), 3.91 code and 5.8 math (RadixArk/Qwen4-35B-A3B-Dflash2).
-Everything else is assumed and named in step().
+Where the numbers come from
+  real tensor list     Unsloth's UD-IQ3_XXS file: formats read from its header on Hugging Face (2026-12-24), sizes from tests/bantam/make_synthetic_model.py
+  simulated            36.3 GB/s of DDR4 per board including every change between matrices, and the waiting times that are left (fpga/sim/nc/run.sh moe chain).
+                       The memory model is built to match the 36.47 GB/s that was measured on a real board (reports/m4-gate-g4-onboard.md)
+  measured by others   tokens accepted per step with DFlash2 and 8 tokens per step: 1.8 prose (llama.cpp issue 34109), 3.91 code, 5.8 math (RadixArk)
+  assumed              everything marked with "assumed"
 """
 import os
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "bantam"))
 import types
-np = types.ModuleType("numpy")
-try:
-    import numpy as np
-except ImportError: sys.modules["numpy"] = np
+try: import numpy                                                            # the tensor list needs none of it
+except ImportError: sys.modules["numpy"] = types.ModuleType("numpy")
 argv, sys.argv = sys.argv, ["x", "y"]
 import make_synthetic_model as M
 sys.argv = argv
-BITS = {M.F32: 32, M.Q4_K: 4.5, M.Q5_0: 5.5, M.Q6_K: 6.5625, M.BF16: 16}
-def prod(x):
-    r = 1
-    for v in x: r *= v
-    return r
-groups = {}
+
+# ---- weights that every step reads, whatever the text -------------------------------------------------------------------------------------------------
+W = {}                                                                       # millions of weights are counted once per step, for all its tokens together
 for name, ty, ne in M.tensors():
     if "embd" in name or "_exps" in name: continue
-    n = prod(ne)
-    g = "hc" if "hc_" in name else "lm_head" if name == "output.weight" else "router" if "gate_inp" in name else "matvec" if n > 200000 and "ple_" not in name else "small"
-    groups.setdefault(g, [0, 0.0]); groups[g][0] += n; groups[g][1] += n * BITS[ty] / 8
+    n = 1
+    for v in ne: n *= v
+    g = "hc" if "hc_" in name else "lm_head" if name == "output.weight" else "router" if "gate_inp" in name else "qkv" if "attn_qkv_gate" in name \
+        else "other" if n > 200000 and "ple_" not in name else "small"
+    W[g] = W.get(g, 0) + n
+# bits per weight in DDR4 (nc_mvu_ch.sv). file: the formats of the file, without loss; 4 bit: the big matrices converted to Q4_K, some quality lost
+TRUNK = {"file": dict(hc=9, router=9, qkv=6.75, other=9, small=16, lm_head=6.75), "4 bit": dict(hc=9, router=9, qkv=4.5, other=4.5, small=16, lm_head=4.5)}
+STATES = 2 * 30 * 32 * 64 * 1024 * 9 / 8                                      # linear attention: 30 layers, 32 heads, 64 KiB read and written, 512 of 576 bits used
+
+# ---- experts --------------------------------------------------------------------------------------------------------------------------------------------
+EXP = 3 * 2048 * 512                                                         # weights of one expert
+DISTINCT = {1: 1.0, 2: .9, 3: .85, 4: .8, 6: .74, 8: .70}                    # share of the 8 B choices per layer that are different experts, assumed
+FMT = {"ternary": 1.75, "iq3_xxs": 3.09375, "iq3_s": 3.515625, "iq4_xs": 4.5, "q4_k": 4.5}
+# layers, format of gate + up, format of down
+EXPERTS = {"UD-IQ3_XXS": ((24, "iq3_xxs", "iq3_s"), (8, "iq4_xs", "q4_k"), (8, "iq3_s", "iq4_xs")), "all 3 bit": ((40, "iq3_xxs", "iq3_s"),),
+           "Q4_K": ((40, "q4_k", "q4_k"),), "ternary": ((40, "ternary", "ternary"),)}
+def expert_bits(e): return sum(n * (2 * FMT[a] + FMT[b]) / 3 for n, a, b in EXPERTS[e]) / 40
+def expert_bytes(e, B): return 40 * 8 * B * DISTINCT[B] * EXP * expert_bits(e) / 8
+
+SIM_BW = 36.3e9                                                              # per board, simulated
+SIM_WAIT = {1: 1.07e-3, 2: .29e-3, 3: .20e-3, 4: .26e-3}                       # waiting that the read-ahead does not hide, per step, exchange 1 us + data (run.sh chain)
+SIM_WAIT_PER_US = .27e-3                                                      # more of it for every us that the exchange takes longer (4 boards, 40 layers x 8 exchanges)
+GPU_BW = 336e9 + 192e9                                                        # RTX 2060 + GTX 1660, data sheet
+
+def step(N, B, trunk="file", experts="UD-IQ3_XXS", ctx=16384, bw=1.0, late=0.0, drafter=4e-3, clk=200e6, gpu=None, serial=False):
+    """seconds per part of one step of B tokens. bw: share of the simulated DDR4 speed; late: more us per exchange than simulated;
+    gpu: share of their memory bandwidth that the GPUs reach on experts, None = GPUs only guess tokens; serial: linear attention not alongside"""
+    b, t = SIM_BW * bw * N, TRUNK[trunk]
+    p = {"trunk": sum(W[g] * t[g] / 8 for g in ("hc", "router", "qkv", "other", "small")) / b, "states": STATES / b}
+    p["waiting"] = SIM_WAIT[N] + SIM_WAIT_PER_US * late + (1.8e-3 * 4 / N if serial else 0)
+    # sparse attention: no unit yet. 16 heads x 2,048 cells x 256 x (keys + values), 256 8-bit products per cycle and token; the index has 4 heads, a cell for 4 tokens
+    p["attention*"] = (10 * 2048 * (1 + .04 * (B - 1)) * 16 * 512 + 10 * ctx / 4 * 128 * 4) / N / (256 * clk)
+    ex, head = expert_bytes(experts, B), W["lm_head"] * t["lm_head"] / 8
+    if gpu is None: p["experts"], p["output"] = ex / b, head / b
+    else:                                                                    # assumed: hot experts in 8.8 GB of video memory serve 80 % of the choices; 12 us per layer for the way there and back; 20 % lost to uneven shares
+        g = GPU_BW * gpu
+        p["experts"] = 1.2 * min(max(s / 100 * ex / g + 40 * 12e-6, (1 - s / 100) * ex / b) for s in range(0, 81))
+        p["output"] = head / (b + 336e9 * gpu)
+    p["guessing*"] = (drafter if B > 1 else 0) + 60e-6
+    return sum(p.values()), p
+
+def gib(experts, N, ctx, trunk="file", hot=0.0):
+    """GiB per board"""
+    return (10240 * EXP * expert_bits(experts) / 8 * (1 - hot) + sum(W[g] * TRUNK[trunk][g] / 8 for g in W) + 10 * ctx * 2 * 512 * 9 / 8 + STATES / 2 + 10 * ctx / 4 * 144) / N / 2**30
+
+ACCEPT = {"prose": 1.8, "code": 3.91, "math": 5.8}                             # tokens per step of 8, measured by others
+def accepted(al, B):                                                          # geometric with the same mean at 8
+    lo, hi = 0.0, .9999
+    for _ in range(60):
+        a = (lo + hi) / 2
+        lo, hi = (a, hi) if sum(a**i for i in range(8)) < al else (lo, a)
+    return sum(a**i for i in range(B))
+def tps(text, N, **k):                                                        # best number of tokens per step
+    if text is None: return 1 / step(N, 1, **k)[0], 1
+    return max((accepted(ACCEPT[text], B) / step(N, B, **k)[0], B) for B in DISTINCT)
+
+LOW, HIGH = dict(bw=.85, late=4, drafter=5e-3, clk=175e6), dict(bw=1.0, late=0, drafter=3e-3, clk=200e6)
 if __name__ == "__main__":
-    print("read per token, shipped formats:")
-    for g, (n, b) in groups.items(): print("  %-8s %7.1f M weights %7.1f MB" % (g, n / 1e6, b / 1e6))
-W = {g: v[0] for g, v in groups.items()}
-EXP = 3 * 2048 * 512            # weights of one expert
-DISTINCT = {1: 1.0, 2: .9, 3: .85, 4: .8, 6: .74, 8: .70}      # assumed, 0.8 for 4 tokens as in estimate_bitstream.py
-
-GDN_CYCLES = 2491              # per head and step of up to 8 tokens, simulated (fpga/sim/nc/run.sh gdn); one unit per board
-
-# weight formats of the matrix unit: bits per weight in DDR4, weights per cycle (two channels; 1 to 8 tokens cost the same). Simulated: run.sh mvu probe
-FMT = {"q4_k": (4.5, 512), "nc8": (9, 256), "iq3_xxs": (3.09375, 512), "iq3_s": (3.515625, 512), "iq4_xs": (4.5, 256)}
-# experts: layers, format of gate + up, format of down. "ud" = Unsloth's UD-IQ3_XXS file, read from its header on Hugging Face (2026-12-24)
-EXPERTS = {"ternary": None, "ud": ((24, "iq3_xxs", "iq3_s"), (8, "iq4_xs", "q4_k"), (8, "iq3_s", "iq4_xs")), "all 3 bit": ((40, "iq3_xxs", "iq3_s"),), "q4_k": ((40, "q4_k", "q4_k"),)}
-JOB = 60                         # cycles between two matrices, assumed
-
-def step(N, B, fmt="new", experts="ternary", ctx=16384, eff=.85, clk=200e6, lat=2e-6, drafter=0.0, wide=1):
-    """seconds for one step of B tokens. fmt shipped: BF16 packed without loss (0.787), Q6_K, Q4_K; safe: everything 8 bit; new: hc 8 bit, the rest 4.5 bit"""
-    bw = 36.47e9 * eff
-    bits = {"shipped": {"hc": 16 * .787, "lm_head": 6.5625, "router": 32, "matvec": groups["matvec"][1] * 8 / W["matvec"], "small": 16},
-            "safe": {"hc": 9, "lm_head": 9, "router": 9, "matvec": 9, "small": 16}, "new": {"hc": 9, "lm_head": 4.5, "router": 9, "matvec": 4.5, "small": 16}}[fmt]
-    parts = {}
-    for g in W: parts[g] = max(W[g] * bits[g] / 8 / N / bw, W[g] / N / ((512 if bits[g] < 5 else 256 if bits[g] <= 9 else 128) / wide * clk))
-    ex = 8 * B * DISTINCT[B] * EXP                                    # weights of the selected experts of one layer
-    if experts == "ternary": parts["experts"] = 40 * max(ex * 1.75 / 8 / N / bw, ex / N / (960 * clk))
-    else:
-        parts["experts"] = 40 * 3 * 8 * B * DISTINCT[B] * JOB / clk
-        for layers, gu, down in EXPERTS[experts]:
-            for f, share in ((gu, 2 / 3), (down, 1 / 3)): parts["experts"] += layers * share * ex / N * max(FMT[f][0] / 8 / bw, wide / (FMT[f][1] * clk))
-    parts["gdn"] = max(2 * 30 * 32 * 128 * 128 * 4 / N / bw, 30 * 32 * GDN_CYCLES / N / clk)
-    kv = 10 * 2048 * 2 * 512 * 17 / 16 * (1 + .04 * (B - 1))
-    idx = 10 * ctx / 4 * 128
-    parts["attention"] = max(kv / N / bw, kv / N / (256 / wide * clk)) + max(idx * 17 / 16 / N / bw, idx * 4 / N / (256 / wide * clk))
-    # exchanges between the boards: 8 per layer, 2048 values of 2 bytes per token each; pipelines fill 12 times per layer
-    parts["exchange"] = 40 * 8 * (lat + 2048 * 2 * B * (N - 1) / N / 6.5e9) if N > 1 else 0
-    parts["pipeline"] = 40 * 14 * 250 / clk
-    parts["host/draft"] = 60e-6 + (drafter if B > 1 else 0)
-    return sum(parts.values()), parts
-
-def expert_bits(experts):
-    return 1.75 if experts == "ternary" else sum(n * (2 * FMT[a][0] + FMT[b][0]) / 3 for n, a, b in EXPERTS[experts]) / 40
-
-def capacity(experts, ctx, trunk=5.3):
-    w = 10240 * EXP * expert_bits(experts) / 8 + sum(W[g] for g in W) * trunk / 8 + 10 * ctx * 2 * 512 * 17 / 16 + 63e6 + 10 * ctx / 4 * 128
-    return w / 2**30
-if __name__ == "__main__":
-    print("\nexperts   bits per weight on the boards   GiB with 16K / 256K window (a board has 4.5)")
-    for e in EXPERTS: print("  %-10s %5.2f %25.1f / %.1f" % (e, expert_bits(e), capacity(e, 16384), capacity(e, 262144)))
-    fits = lambda e, n: "" if capacity(e, 16384) <= 4.45 * n else " (does not fit)"
-    lohi = (dict(eff=.75, clk=175e6, lat=3e-6), dict(eff=.90, clk=225e6, lat=1.2e-6))
-    print("\nA. one token per step, no drafts (tok/s; pessimistic eff .75, 175 MHz, 3 us .. optimistic .90, 225 MHz, 1.2 us)")
-    for fmt, e in (("new", "ternary"), ("new", "ud"), ("safe", "ud")):
-        print("  trunk %-5s experts %-8s: " % (fmt, e) + ", ".join("%d boards%s %3.0f-%3.0f" % (n, fits(e, n), *(1 / step(n, 1, fmt, e, **k)[0] for k in lohi)) for n in (2, 3, 4)))
-    print("\nB. with DFlash2 drafts (drafter on the RTX 2060, 3-5 ms per step); best block size per text")
-    AL = {"prose": 1.8, "code": 3.91, "math": 5.8}                 # measured by others with 8 tokens per step
-    def accepted(al, B):                                           # geometric with the same mean at 8
-        lo, hi = 0.0, .999
-        for _ in range(60):
-            a = (lo + hi) / 2
-            if sum(a**i for i in range(8)) < al: lo = a
-            else: hi = a
-        return sum(a**i for i in range(B))
-    for fmt, e in (("new", "ternary"), ("new", "ud"), ("safe", "ud"), ("new", "all 3 bit")):
-        for n in (2, 3, 4):                                        # nc_xchg.sv connects 4 at most
-            if fits(e, n): continue
+    print("One step of 8 tokens, UD-IQ3_XXS as in the file, 16K window (ms; * = part that is not built)")
+    for N, g in ((4, None), (3, None), (2, None), (4, .5), (3, .5), (2, .5)):
+        t, p = step(N, 8, gpu=g)
+        print("  %d boards%s %5.1f = " % (N, " + GPUs*" if g else "       ", 1e3 * t) + ", ".join("%s %.1f" % (a, 1e3 * v) for a, v in p.items()))
+    print("\nGiB per board (4.5 there), 16K / 256K window")
+    for e in EXPERTS: print("  %-11s " % e + ", ".join("%d boards %4.1f / %4.1f" % (n, gib(e, n, 16384), gib(e, n, 262144)) for n in (2, 3, 4)))
+    print("  %-11s " % "hot on GPUs" + ", ".join("%d boards %4.1f / %4.1f" % (n, gib("UD-IQ3_XXS", n, 16384, hot=.62), gib("UD-IQ3_XXS", n, 262144, hot=.62)) for n in (2, 3, 4)))
+    print("\ntok/s, UD-IQ3_XXS, from: DDR4 15 % slower than simulated, 4 us more per exchange, 5 ms of guessing, 175 MHz; to: as simulated, 3 ms of guessing")
+    for title, k, boards in (("boards compute, RTX 2060 guesses", {}, (4,)), ("the same, trunk at 4 bit", dict(trunk="4 bit"), (4,)),
+                             ("GPUs compute hot experts too*", dict(gpu=1), (2, 3, 4))):
+        for N in boards:
             out = []
-            for k_, al in AL.items():
-                r = [max((accepted(al, B) / step(n, B, fmt, e, drafter=(5e-3, 3e-3)[j], **k)[0], B) for B in DISTINCT) for j, k in enumerate(lohi)]
-                out.append("%s %3.0f-%3.0f (B=%d/%d)" % (k_, r[0][0], r[1][0], r[0][1], r[1][1]))
-            print("  trunk %-5s experts %-9s %d boards: " % (fmt, e, n) + ", ".join(out))
-    for e in ("ternary", "ud"):
-        t, p = step(4, 8, "new", e, drafter=4e-3)
-        print("\nms per step, 4 boards, %s, B=8: %.1f = " % (e, 1e3 * t) + ", ".join("%s %.1f" % (a, 1e3 * b) for a, b in p.items()))
-    base = dict(eff=.82, clk=200e6, lat=2e-6)
-    def code(B=8, al=3.91, experts="ud", fmt="new", dr=4e-3, N=4, **k): return al / step(N, B, fmt, experts, drafter=dr, **dict(base, **k))[0]
-    print("\nC. what if? 4 boards, UD-IQ3_XXS, code, middle assumptions: %.0f tok/s" % code())
-    for n, k in [("ternary experts", dict(experts="ternary")), ("experts of all layers IQ3_XXS / IQ3_S", dict(experts="all 3 bit")), ("experts as Q4_K, without the 3-bit decoder", dict(experts="q4_k")),
-                 ("everything else at 8 bit", dict(fmt="safe")), ("exchange 10 us instead of 2", dict(lat=10e-6)), ("exchange 30 us", dict(lat=30e-6)), ("150 MHz", dict(clk=150e6)),
-                 ("60 % of the DDR4 bandwidth", dict(eff=.6)), ("half the multipliers", dict(wide=2)), ("2.4 tokens accepted per step", dict(al=2.4)), ("256K window", dict(ctx=262144))]:
-        print("  %-50s %.0f" % (n, code(**k)))
+            for text in (None, "prose", "code", "math"):
+                a, b = (tps(text, N, **dict(r, **k, **({"gpu": g} if "gpu" in k else {}))) if "gpu" not in k else tps(text, N, **dict(r, gpu=g)) for r, g in ((LOW, .4), (HIGH, .57)))
+                out.append("%s %.0f-%.0f (%d tokens)" % (text or "no guesses", a[0], b[0], b[1]))
+            print("  %-34s %d boards: " % (title, N) + ", ".join(out))
+    mid = dict(bw=.95, late=1)
+    def code(N=4, **k): return tps("code", N, **dict(mid, **k))[0]
+    print("\nWhat if? 4 boards, code, middle values: %.0f tok/s" % code())
+    for n, k in (("linear attention after its matrix, not alongside", dict(serial=True)), ("everything but the experts at 4 bit", dict(trunk="4 bit")), ("all experts IQ3_XXS / IQ3_S", dict(experts="all 3 bit")),
+                 ("experts as Q4_K, without the 3-bit decoder", dict(experts="Q4_K")), ("ternary experts (no decoder in this core)", dict(experts="ternary")), ("exchange 10 us longer", dict(late=10)),
+                 ("60 % of the DDR4 speed", dict(bw=.6)), ("guessing in 2 ms", dict(drafter=2e-3)), ("256K window", dict(ctx=262144)), ("GPUs compute hot experts*, half their bandwidth", dict(gpu=.5)),
+                 ("the same with 3 boards", dict(gpu=.5, N=3)), ("the same with 2 boards", dict(gpu=.5, N=2))):
+        print("  %-50s %4.0f" % (n, code(**k)))

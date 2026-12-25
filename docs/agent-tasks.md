@@ -127,7 +127,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 
 - **071** Rechnen, was 2-facher Q4_K-Durchsatz, höherer Takt oder ein 3-Bit-Rechenwerk für das ganze System bringt. Fertig mit Ja/Nein. Nach: 012, 030
 - **072** Engpass des Q4_K-Rechenwerks bestimmen (heute 1 Speicherwort je Takt). Nach: 071
-- **073** Entwurf: IQ3 direkt rechnen, dadurch rund 30 % weniger Speicherverkehr als mit Q4_K. Nach: 071
+- **073** Entwurf: IQ3 direkt rechnen, dadurch rund 30 % weniger Speicherverkehr als mit Q4_K. Nach: 071. Für den neuen Kern erledigt, nur simuliert: `fpga/rtl/nc/nc_dec.sv`.
 - **074** Platzbedarf für 072 und 073 gegen die freien Logikzellen abschätzen (66 % belegt). Nach: 072, 073
 - **075** Entwurf: SwiGLU und `down` auf dem Board verketten, spart einen Weg über PCIe. Nach: 071
 - **076** Entwurf: Regel der 32-Byte-Zeilen im Lader aufheben. Nach: 013

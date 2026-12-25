@@ -176,7 +176,7 @@ The new core ([README](README.md#new-fpga-core-the-whole-model-on-the-boards)) i
 3. **Probe bitstream**, one board. Needs Quartus Prime Pro 25.1 with a licence (ask the human) and several hours:
    ```bash
    fpga/shell/make_nc_probe.sh         # writes nc_probe.qsf and prints the build commands
-   build-linux/nc_probe --live         # after the HUMAN has loaded nc_probe.sof and rebooted warm. Goal: "PASS" and at least 30 GB/s
+   build-linux/nc_probe --live         # after the HUMAN has loaded nc_probe.sof and rebooted warm. Goal: "PASS" and at least 30 GB/s with IQ3_XXS and 8 tokens
    ```
    The build has never been tried. If Quartus reports an error in `nc_prims.sv` (DSP blocks), report the message word for word.
 

@@ -221,7 +221,8 @@ With `dual`, the boards run a second model of their own, together with the CPU.
 What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 
 - **GPU support** through [Bantam](https://github.com/BenediktChlopik/bantam), an unpatched submodule, so updates merge cleanly.
-- **3-bit models on the FPGAs** without a new bitstream (IQ3_XXS weights change by ~1.9 %).
+- **3-bit models on the FPGAs** without a new bitstream: all 40 layers of UD-IQ3_XXS. The weights change a little on the way: IQ3_XXS by ~1.9 %, IQ4_XS
+  (layers 24-39) more ([numbers](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)).
 - **Several boards and several GPUs** for one model, with automatic planning.
 - **Linux** instead of Windows, using the kernel's VFIO.
 - **Several users at once** (`serve`): equal shares of the speed and a key per person ([how](#several-users)).
@@ -301,8 +302,9 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 | built, on by itself if RAM is free |
 | Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
-| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for drafts, prose | 37-47 -> 55-71 | in work |
-| the same | the same, code | 37-47 -> 101-133 | in work |
+| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for guesses, prose / code | 37-47 -> 45-57 / 82-101 | in work |
+| New core + both GPUs compute the most used experts | 3 boards, prose / code | 37-47 -> 46-60 / 93-121 | the boards' side is simulated, no GPU program yet |
+| the same | 4 boards, prose / code | 37-47 -> 56-73 / 112-146 | the same |
 | Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**
@@ -337,29 +339,47 @@ All gains are estimates from models; nothing has run on a real GPU or board yet.
 
 ### New FPGA core: the whole model on the boards
 
-Today the boards compute only the experts, 0.22 of the 2.3 GB of weights that a token reads. The new core computes everything on the boards and
-checks 8 guessed tokens for every pass over the weights, because DDR4 is the limit and not the arithmetic. The RTX 2060 only guesses
-(DFlash2). It is built from scratch, next to today's bitstream, which stays.
+Today the boards compute only the experts, 0.22 of the 2.3 GB of weights that a token reads. The new core computes everything on the boards and checks 8
+guessed tokens for every pass over the weights, because DDR4 is the limit and not the arithmetic. The RTX 2060 guesses (DFlash2). It is built from
+scratch, next to today's bitstream, which stays.
 
-| Estimate (tok/s), ternary experts | 2 boards | 3 boards | 4 boards |
+**It is made for 3-bit files:** it computes the matrices of UD-IQ3_XXS exactly as they are in the file, in all six formats. Only the small router is rounded to
+8 bits.
+
+| Estimate (tok/s), UD-IQ3_XXS, 16K window | Prose | Code | Math |
 |---|---:|---:|---:|
-| No guessing | 24-30 | 36-44 | 46-58 |
-| Prose (1.8 tokens accepted per step) | 31-39 | 44-56 | 55-71 |
-| Code (3.9 tokens accepted per step) | 57-74 | 80-105 | 101-133 |
+| 4 boards, RTX 2060 only guesses | 45-57 | 82-101 | 121-150 |
+| the same, everything but the experts at 4 bits (slightly weaker answers) | 54-69 | 93-117 | 138-173 |
+| **4 boards, both GPUs also compute the most used experts** † | 56-73 | 112-146 | 166-217 |
+| 3 boards, the same † | 46-60 | 93-121 | 138-179 |
+| 2 boards, the same † | 35-44 | 71-90 | 105-134 |
+
+- **Simulated, not measured:** on 4 boards a step of 8 tokens takes 17.6 ms for the experts and 13.6 ms for the rest of the 40 layers, from a simulation of the real
+  design at 200 MHz. DDR4 is busy about 95 % of the time there. Calculated: output matrix and sparse attention. Assumed: 3-5 ms on the GPU for guessing.
+- **Text matters:** of 8 tokens per step 1.8 are right for prose, 3.9 for code, 5.8 for math (measured by others).
+- **†** The boards are ready for it in simulation; the GPU program does not exist, and its speed is an assumption. 2 or 3 boards **need** the GPUs' memory, because
+  the file does not fit on them alone. 4 boards hold it with a 128K window, not with 256K.
+- **Compare with software:** one report has 75-89 tok/s for Strata with DFlash2 on a single 6 GB laptop card, without any FPGA. So step 0 comes first.
 
 - [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
-  `scripts/bantam.sh bench URL` now measures any engine the same way ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
+  `scripts/bantam.sh bench URL` measures any engine the same way ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
 - [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
-- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s. Built and simulated (bit-exact, 36 GB/s
-  at 175 MHz); still needs a Quartus build and a board.
+- [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s with IQ3_XXS. Built and simulated (all formats bit-exact, 37 GB/s
+  at 200 MHz); still needs a Quartus build and a board.
 - [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
   `build-linux/nc_probe --p2p`.
 - [ ] **4. Building blocks** in simulation, each checked against a reference:
-  - [x] matrix engine, GDN state, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
-  - [ ] attention, router, experts, output, sequencer with its compiler, second PCIe window in the shell
-- [ ] **5. One whole layer** in simulation, same numbers as the reference.
-- [ ] **6. All 40 layers** on one board, then 2 to 4 boards.
-- [ ] **7. Quality:** weights outside the experts at about 4 bits instead of BF16 / Q6_K. Loss unknown.
+  - [x] matrix unit, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
+  - [x] all weight formats of UD-IQ3_XXS, twice the weights per cycle for experts
+  - [x] router and experts: a complete expert layer
+  - [x] linear attention next to the matrix unit, on the same DDR4; weights read ahead (**gain, simulated:** about 6 ms of 40 per step against one
+    thing after the other)
+  - [x] GPUs as helpers: the boards' side
+  - [ ] sparse attention, output, sequencer with its compiler, second PCIe window in the shell
+- [ ] **5. GPU program for the most used experts**, a kernel that stays on the GPU. **Gain (estimate):** code 82-101 → 112-146 tok/s with 4 boards.
+- [ ] **6. One whole layer** in simulation, same numbers as the reference.
+- [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
+- [ ] **8. Quality:** weights outside the experts at 4 bits instead of 6 and 8. **Gain (estimate):** code 82-101 → 93-117 tok/s; loss unknown.
 
 Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 
