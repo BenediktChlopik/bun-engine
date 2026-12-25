@@ -164,10 +164,10 @@ report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/mul
 
 The new core ([README](README.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
 
-1. **Another engine on the RTX 2060.** Install [Strata](https://github.com/Niko1221/Strata) as its own README says, start Qwen4-35B-A3B in it, then:
+1. **The GPUs alone, with Strata** ([section 7a](#7a-nvidia-gpus-with-strata-recommended-for-gpus)). Start it, then in a second terminal:
    ```bash
-   scripts/bantam.sh bench http://127.0.0.1:PORT --runs 3 --json strata.json     # PORT: where its OpenAI-compatible API listens
-   scripts/bantam.sh bench --runs 3 --json tritfabric.json                       # ours, started before; never both at once
+   scripts/bantam.sh bench --runs 3 --json strata.json
+   scripts/bantam.sh bench --fill 200000             # the same behind a long prompt (takes long)
    ```
 2. **Board to board**, two boards, today's bitstream, both bound to vfio-pci:
    ```bash
@@ -180,7 +180,79 @@ The new core ([README](README.md#new-fpga-core-the-whole-model-on-the-boards)) i
    ```
    The build has never been tried. If Quartus reports an error in `nc_prims.sv` (DSP blocks), report the message word for word.
 
-## 7. Optional: NVIDIA GPU through Bantam (recommended for GPUs)
+## 7a. NVIDIA GPUs with Strata (recommended for GPUs)
+
+[Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for models of this kind. `scripts/bantam.sh strata` fetches a pinned, unchanged version, lets Strata's own
+setup install its ready-made engine and prepare the model, and starts it with settings for small cards. **Never run on a real GPU with these settings: report errors word for word.**
+
+| Item | Need | Check |
+|---|---|---|
+| GPU | RTX 20 or newer as main card, 6 GB or more. GTX 16 as second card (Strata's authors have not tested GTX 16) | `nvidia-smi` lists it |
+| Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
+| CUDA toolkit | not needed | - |
+| Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
+| RAM | 32 GB; from 24 GB it still works | `free -g` |
+| Disk | SSD with about 50 GB free: 28 GB model, 20 GB prepared files | `df -h .` |
+
+Ask the human before the first two commands: they download about 28 GB and 3 GB.
+
+```bash
+scripts/bantam.sh download UD-IQ3_XXS     # needs aria2 and the submodule
+scripts/bantam.sh strata setup --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)" and "--gpu N" with N = the fastest card
+scripts/bantam.sh strata setup            # check: the last line starts with "ready"
+scripts/bantam.sh strata run --dry-run    # check: "cards" names the right cards, "window" the wanted size
+scripts/bantam.sh strata run              # ready when the health check below answers; the first start takes a few minutes
+```
+
+In a second terminal:
+
+```bash
+curl -s http://127.0.0.1:8080/health                 # check: "status": "ok" and "loaded": true
+curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'     # check: a sensible answer
+scripts/bantam.sh bench --runs 3 --json strata.json  # report the numbers
+```
+
+If the answer is nonsense, start it with `--helpers none` (main card only), then with `--set STRATA_SM75_PERF=0`, and report which of them helps.
+
+**Find the fastest settings** (stop the server first; about an hour, nobody needs to be there):
+
+```bash
+scripts/bantam.sh strata tune             # report the whole output and runs/strata/tune.json
+scripts/bantam.sh strata check            # check: "same answers". Otherwise leave out switches as it says
+runs/strata/start-tuned.sh                # from now on; takes the options of "strata run" as well, e.g. --port 8090
+```
+
+`failed` behind a try is normal for settings that do not fit these cards.
+
+**Two cards** can work together in three ways. `tune` tries them all:
+
+| Option | Main card | Second card |
+|---|---|---|
+| default | the whole model and the most used experts | holds the next experts and computes them |
+| `--helpers peer:N` | the same | also computes experts while a prompt is read |
+| `--split 12 --pipeline` | layers 12 to 39 and the output | layers 0 to 11 with their experts; starts on the next step while the main card still checks this one |
+
+**Large windows.** The default is 262144 tokens. What costs speed there, and what to change:
+
+| Option | Effect |
+|---|---|
+| `--ctx 32768` | everything on the card: about as fast in a new chat, a little more room for experts |
+| `--kv-resident N` | tokens of the window that stay on the card (32768). `strata-*.log` in `runs/strata/src/terminal` says `OVERFLOW (too few resident cells)` if that is too little |
+| `--kv q4_0` | half the space, answers change a little |
+| `tune --fill 150000` | tunes behind a longer prompt than the default 70000 tokens; every such try takes several minutes |
+
+**More speed from the PC itself:**
+
+- **Monitor on another output:** `strata run` tells how much memory of the main card other programs use. A monitor on the second card or on the CPU's graphics frees it.
+- **2 MB memory pages:** `strata run` prints the command with the right number. Ask the human (sudo). It needs 32 GB of RAM or more and works best right after booting.
+- **Do not use** Strata's `STRATA_ROUTE_PRIOR`, `STRATA_ROUTE_TAIL_SKIP` or `STRATA_KVA` without the human's consent: they are faster because they change the answers.
+
+**One board as well:** `CARDS=1 scripts/bantam.sh dual --strata` ([details](#two-servers-gpus-and-boards-side-by-side-dual)).
+
+**Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
+
+## 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)
 
 Bantam runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,
 cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or board so far: report errors verbatim.

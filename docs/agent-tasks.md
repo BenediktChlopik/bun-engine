@@ -106,7 +106,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 - **055** Korrektheitstest: jeder neue Kernel gegen die Einzeloperationen, relative Abweichung unter 1e-5. Nach: 044
 - **056** Änderungen als kleine, getrennte Patches gegen den festgelegten llama.cpp-Commit ablegen. Nach: 054, 055
 - **057** Prüfen, welche Patches sich für llama.cpp selbst eignen. Nur Entwürfe, nichts einreichen. Nach: 056
-- **058** Andere Engines (Strata) vergleichen: Lizenz, Starts je Token, Messwerte auf 6-GB-Karten, Anschluss für das Plugin. Nach: -
+- **058** ~~Andere Engines (Strata) vergleichen: Lizenz, Starts je Token, Messwerte auf 6-GB-Karten, Anschluss für das Plugin.~~ Erledigt: `scripts/bantam.sh strata` (MIT, unverändert, ohne Plugin). Offen: Messwerte auf RTX 2060 + GTX 1660.
 
 ## E. Expertencache und Verteilung
 

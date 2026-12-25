@@ -37,7 +37,8 @@ SRC = STATE + "/src"
 URL = "https://github.com/Niko1221/Strata"
 PIN = "64056e7d70b1a39ab2a69bb5bb33896e881a7bfd"  # 2026-12-24, engine 0.1.94; change it only together with tests/bantam/strata_check.py
 LONG = 65536  # from this window on the engine keeps old context in RAM
-ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config")  # its settings stay in our folder, also next to another Strata on this PC
+# engine, settings and data stay in our folder, also next to another Strata on this PC
+ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config", XDG_DATA_HOME=STATE + "/share")
 
 # Switches that change how the engine computes, not what: its documentation calls each of them exact (same bits). It turns them on by itself for
 # the card generations before and after RTX 20 / GTX 16, where they were measured; on these cards nobody has, so "tune" does.

@@ -11,22 +11,44 @@ Also runs [Muse Glimmer 1.5 30B](docs/muse.md).
 
 | You have | Use | Why |
 |---|---|---|
-| One GPU | `run`, no FPGA | easiest start |
-| Two GPUs | `cluster --mtp`, no FPGA | fastest single chat without untested FPGA parts |
-| Two GPUs + boards, one chat | `cluster --mtp` with `CARDS=1` | a few tok/s more at best; not tested on a real board |
+| **One or two GPUs** | [`strata`](#start) | the fastest by estimate: 55-79 tok/s with both cards, 69-98 for code |
+| **GPUs + one board** | `dual --strata` | chat on the GPUs, a second model on the board at the same time |
 | Several people, one model | `serve --users N` | everybody gets the same share of the speed |
-| GPUs + boards, two requests at a time | `dual` | GPUs and boards work independently |
+| GPUs and boards in the same chat | `cluster --mtp` with `CARDS=1` | slower than `strata` without a board; not tested on a real board |
 | Muse Glimmer 1.5 30B | `muse` | a dense model; the FPGAs help even a single chat |
 | Only boards | `start_server.sh` | works without a GPU, with the weaker AitherZeal model |
 
-Not sure? Start without FPGAs and let `tune` find the settings ([Start](#start)).
+Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#start)).
+
+**Only one board?** It does not make a single chat on two GPUs noticeably faster: its memory delivers 36 GB/s at best, that of the two cards up to 528. It is
+worth most as a second server next to them ([why](#what-the-fpgas-are-good-for)).
 
 ## Speed estimates with a 256K window (tok/s)
 
 > **Estimates, not measurements.**
-> First number pair: a fresh chat. Second: the window is nearly full.
 
-**UD-IQ3_XXS** (3-bit)
+**UD-IQ3_XXS** (3-bit) **with Strata**, no FPGA
+
+| GPU | New chat | Code | Window full | Code, window full |
+|---|---:|---:|---:|---:|
+| **RTX 2060 + GTX 1660** | **55-79** | **69-98** | 48-69 | 60-86 |
+| RTX 2060 | 43-62 | 54-77 | 39-55 | 48-69 |
+| GTX 1660 | 34-48 | 42-60 | 30-43 | 37-54 |
+
+- **How sure?** Nobody has published a run with these cards. A laptop RTX 3060 with 6 GB, about as fast as an RTX 2060, reached 54 to 75 tok/s
+  ([report](https://github.com/niko1221/strata/issues/9394), from our earlier notes). `python3 scripts/estimate_strata.py` prints the calculation.
+- **`strata tune`** tries settings that nobody has measured on RTX 20 and GTX 16 yet. What they bring is not in the table.
+
+### Large windows
+
+By this estimate a full 256K window costs only about 13 % of the speed:
+
+- **Only the 32K tokens used last stay on the card**, the others in RAM. That takes 0.7 GB of the card instead of 3.1.
+- **Only a part of the window is read** for every word (2,048 places); finding them takes about 3.3 of 26 ms. Two switches make the search
+  faster without changing the answer. `strata tune` tries them, and more or less room for the window, behind a prompt of 70,000 tokens.
+- `--kv q4_0` stores the window in half the space. It changes the answers a little, so `tune` only tells you what it would bring.
+
+**UD-IQ3_XXS with llama.cpp** (needed for boards in the same chat). First pair: a new chat. Second: the window is nearly full.
 
 | GPU | No FPGA | With FPGA |
 |---|---:|---:|
@@ -51,15 +73,6 @@ rows are the same for code. `--dflash` and repeated text when editing (`ngram-mo
 
 Code: the same numbers (estimated without a draft model).
 
-**How to get 40 tok/s or more**
-
-1. Two GPUs, the newer engine and ~18 GiB of free RAM.
-2. Let the CPU compute most of the cache misses. On a GTX 1660 SUPER others measured 42 instead of 29 tok/s from that alone (short chat).
-   It depends on CPU and RAM, so `tune` tries it.
-3. A draft model: `--mtp`, or `--dflash` (DFlash2, strongest on code). `tune` tries both.
-4. Behind a nearly full window 40 is **not** expected without boards. Ways up: `QUANT_NAME=UD-IQ2_XXS` (faster, weaker answers) or a third
-   GPU.
-
 - **With FPGA** (UD-IQ3_XXS): fixed in simulation, not tested on a real board. A 4th board does not help: the CPU then has nothing left to compute.
 - **†** The boards need our patch in the newer engine; that path has never run. One to three boards are estimated the same there.
 - **Reading a long prompt takes a while:** 213K tokens took about 14 minutes on a 6 GB card (Bantam). Later turns reuse it.
@@ -73,27 +86,23 @@ the GPU in every layer. Even with experts in no time, an RTX 2060 is
 estimated to stop at 36-42 tok/s. With two GPUs, more than
 one board is estimated to add nothing.
 
-**Better: let them work on their own.** `dual` starts two independent servers, one on the GPUs and one on the boards. Use the GPUs for your
+**Better: let them work on their own.** `dual --strata` starts two independent servers, one on the GPUs and one on the boards. Use the GPUs for your
 chat and the boards for a second request, such as a background agent.
 
-| Estimate, 16K, no `--mtp` | GPU server (UD-IQ3_XXS) | Board server (AitherZeal) | Both together, at most |
+| Estimate, new chats | GPU server (UD-IQ3_XXS, Strata) | Board server (AitherZeal) | Both together, at most |
 |---|---:|---:|---:|
-| RTX 2060 + GTX 1660, 1 board | 37-43 | 20-21 (measured without a GPU) | 57-64 |
-| 2 boards | 37-43 | 26-30 | 63-73 |
-| 3 boards | 37-43 | 33-38 | 70-81 |
+| **RTX 2060 + GTX 1660, 1 board** | 55-79 | 20-21 (measured without a GPU) | 75-100 |
+| 2 boards | 55-79 | 26-30 | 81-109 |
+| 3 boards | 55-79 | 33-38 | 88-117 |
 
-- Code: the same numbers (no `--mtp` here).
+- Code: 69-98 on the GPUs, the same on the boards.
 - The sum counts two requests at the same time, not one chat. There is no estimate for 4 boards.
 - Both servers share the CPU and RAM. How much that costs is unknown, so the sums are upper limits; `bench --with` measures it.
 - AitherZeal gives weaker answers than UD-IQ3_XXS ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
 - About 43 GiB of RAM keeps everything in memory.
 
-**Much faster without the FPGAs** (reports by others, not checked by us):
-
-- **[Strata](https://github.com/niko1221/strata/issues/9394)**, another engine: one report has 54 tok/s on an RTX 3060 Laptop (6 GB), 75-89 with
-  DFlash2 and system tuning, against 32 with a llama.cpp that had no expert cache. Our FPGA plugin does not work with it.
-- **A used RTX 3090:** [155-314 tok/s](https://github.com/feveromo/qwen4-3090) depending on engine and text; asking price around 925 EUR in
-  December 2026.
+**A faster GPU instead?** Others report [155-314 tok/s](https://github.com/feveromo/qwen4-3090) on a used RTX 3090, depending on engine and text; asking price around
+925 EUR in December 2026.
 
 **Muse Glimmer 1.5 30B** is where the boards help most: it has no experts and does not fit the GPUs, so the boards replace slow CPU memory.
 Estimate for RTX 2060 + GTX 1660: 3-5 tok/s without boards, 5 with one, 9 with four ([details](docs/muse.md)).
@@ -139,10 +148,29 @@ Sources: [qwen4-turing-lab](https://github.com/luisfelrib/qwen4-turing-lab), [qw
 | RAM | 32 GB; about 43 GiB for `dual` |
 | Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 15.7 GB for Muse |
 
-### GPUs
+### GPUs: Strata
+
+[Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for this kind of model. This repository fetches a fixed version of it, unchanged, and
+starts it with settings for small cards: the faster card computes the model, the slower one holds experts or takes over some layers.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
+scripts/bantam.sh strata setup           # engine and prepared model, ~20 GB more; no CUDA toolkit needed
+scripts/bantam.sh strata run             # 256K window, http://127.0.0.1:8080/v1
+
+scripts/bantam.sh strata tune            # about an hour: tries cards, drafts and speed switches, keeps what is faster
+scripts/bantam.sh strata check           # do the chosen switches leave the answers unchanged?
+runs/strata/start-tuned.sh               # starts the fastest
+CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
+```
+
+Needs driver 580 or newer, 32 GB of RAM and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
+Every step with its check: [INSTALLATION.md](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+
+### GPUs: llama.cpp
+
+```bash
 scripts/gpu_driver.sh                    # checks card, driver and toolkit
 scripts/bantam.sh build                  # engine 1 (Bantam)
 scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
@@ -232,6 +260,8 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 - **3-bit models on the FPGAs** without a new bitstream: all 40 layers of UD-IQ3_XXS. The weights change a little on the way: IQ3_XXS by ~1.9 %, IQ4_XS
   (layers 24-39) more ([numbers](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)).
 - **Several boards and several GPUs** for one model, with automatic planning.
+- **Strata for RTX 20 and GTX 16** (`strata`): two unequal cards, 256K window, a small word table for drafts, and tuning of the switches that Strata has never been measured
+  with on these cards.
 - **Linux** instead of Windows, using the kernel's VFIO.
 - **Several users at once** (`serve`): equal shares of the speed and a key per person ([how](#several-users)).
 - **Two servers side by side** (`dual`), so that GPUs and boards do not wait for each other.
@@ -257,6 +287,8 @@ original engine:
 | `serve` against a stand-in server | keys, turns, closed paths and hang-ups work |
 | Muse Glimmer (5 layers), two GPUs + 2 or 4 boards | 16 of 16 |
 | `dual` and `bench --with` against stand-in servers | start, CPU split, stop and measurement work |
+| `strata` against a stand-in server | right settings for every choice of cards; `tune` keeps the fastest, `check` finds changed answers |
+| Strata itself | compiles for these cards; not run: no GPU here |
 
 Not tested: CUDA, real boards, accepted `--mtp` guesses, a real network.
 
@@ -269,6 +301,7 @@ python3 tests/bantam/bench_check.py
 python3 tests/bantam/spec_matrix_check.py
 python3 tests/bantam/cache_sim_check.py
 python3 tests/bantam/dual_check.py
+python3 tests/bantam/strata_check.py
 ```
 
 ## Measuring and analysis tools
@@ -279,6 +312,7 @@ scripts/bantam.sh cpu-speed                                    # how fast the CP
 python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
+python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
 ```
 
 Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).
@@ -305,21 +339,23 @@ code count the same for both.
 
 | Upgrade | Setup | tok/s now -> possible | State |
 |---|---|---|---|
-| Newer engine + all ten kernel fusions | RTX 2060, boards with free experts | 36-42 -> at best 39-53 | idea |
+| **Strata instead of llama.cpp** | two GPUs, prose / code | 37-47 / 41-47 -> 55-79 / 69-98 | built, needs a run on your PC |
+| **Strata's speed switches on RTX 20 / GTX 16** (`strata tune`) | two GPUs | not estimated; a similar set brought others +14 % on a Tesla P100 | built, needs your PC |
+| **The board as a second server** (`dual --strata`) | two GPUs + 1 board | +20 for a second request, 0 for the first | built, needs your PC |
+| [New core](#new-fpga-core-the-whole-model-on-the-boards): the whole model on the boards | 4 boards + RTX 2060 for guesses, prose / code | 45-57 / 82-101: hardly more than Strata without boards | in work |
+| New core + both GPUs compute the most used experts | 3 boards, prose / code | 55-79 / 69-98 -> 46-60 / 93-121 | the boards' side is simulated, no GPU program yet |
+| the same | 4 boards, prose / code | 55-79 / 69-98 -> 56-73 / 112-146 | the same |
+| Newer llama.cpp + all ten kernel fusions | RTX 2060, boards with free experts | 36-42 -> at best 39-53 | idea; slower than Strata |
 | CPU computes a share of the rows (Muse) | 1 board | 3.2-3.6 -> 4.9-5.0 | built, simulated |
 | the same | 2 boards | 5.5-5.6 -> 6.7-6.8 | built, simulated |
 | the same | 4 boards | 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), CPU at 30 GB/s | 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 | built, on by itself if RAM is free |
 | Better bitstream, same job (experts only) | one GPU / two GPUs | +10-12 % / 0-2 % | not worth it |
-| **New core: the whole model on the boards** ([below](#new-fpga-core-the-whole-model-on-the-boards)) | 4 boards + RTX 2060 for guesses, prose / code | 37-47 / 41-47 -> 45-57 / 82-101 | in work |
-| New core + both GPUs compute the most used experts | 3 boards, prose / code | 37-47 / 41-47 -> 46-60 / 93-121 | the boards' side is simulated, no GPU program yet |
-| the same | 4 boards, prose / code | 37-47 / 41-47 -> 56-73 / 112-146 | the same |
-| Faster matrix-vector kernels, expert cache policy, draft steps | - | no estimate yet | open |
 
 **Measure first**
 
 - [ ] CPU speed on Q4_K rows: `scripts/bantam.sh cpu-speed` (10.8 GB/s per thread on the test machine, 4.8 before the faster kernel), and the handoff time. **Gain:** none by itself; decides how much the CPU can take over.
-- [ ] GPUs alone on real hardware (`tune`, then `bench --runs 3 --json`). **Gain:** none by itself; replaces the estimates.
+- [ ] GPUs alone on real hardware (`strata run`, `strata tune`, then `bench --runs 3 --json`; for large windows `bench --fill 200000`). **Gain:** none by itself; replaces the estimates.
 - [ ] One real board, then several; check the UD-IQ3 four-experts layout (simulated only). **Gain:** none by itself; without it no board number is real.
 - [ ] DFlash2 / speculative decoding with and without boards: acceptance rate and tok/s. **Gain:** not estimated.
 - [ ] Slowdown of the two `dual` servers on each other (`bench --with`). **Gain:** none by itself; shows how much of the `dual` sum is left.
@@ -368,10 +404,11 @@ scratch, next to today's bitstream, which stays.
 - **Text matters:** of 8 tokens per step 1.8 are right for prose, 3.9 for code, 5.8 for math (measured by others).
 - **†** The boards are ready for it in simulation; the GPU program does not exist, and its speed is an assumption. 2 or 3 boards **need** the GPUs' memory, because
   the file does not fit on them alone. 4 boards hold it with a 128K window, not with 256K.
-- **Compare with software:** one report has 75-89 tok/s for Strata with DFlash2 on a single 6 GB laptop card, without any FPGA. So step 0 comes first.
+- **Compare with software:** Strata on the two GPUs alone is estimated at 55-79 tok/s for prose and 69-98 for code. So the new core pays off only with 3 or 4 boards, and
+  only for code and math. With one board it does not.
 
-- [ ] **0. Compare first:** [Strata](https://github.com/Niko1221/Strata) on the RTX 2060 alone. If software is already fast enough, stop here.
-  `scripts/bantam.sh bench URL` measures any engine the same way ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
+- [ ] **0. Compare first:** `scripts/bantam.sh strata run`, then `scripts/bantam.sh bench`. If that is already fast enough, stop here
+  ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
 - [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
 - [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s with IQ3_XXS. Built and simulated (all formats bit-exact, 37 GB/s
   at 200 MHz); still needs a Quartus build and a board.
