@@ -69,10 +69,11 @@ public:
             }
         }
         const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-        const size_t sz = round_up(bytes, try_large_pages ? kHuge : page);
+        const bool hint = try_large_pages || bytes >= 8 * kHuge;  // the KV cache and other large arenas: a hint costs nothing
+        const size_t sz = round_up(bytes, hint ? kHuge : page);
         void* p = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (p == MAP_FAILED) throw std::bad_alloc();
-        if (try_large_pages) madvise(p, sz, MADV_HUGEPAGE);
+        if (hint) madvise(p, sz, MADV_HUGEPAGE);
         base_ = static_cast<uint8_t*>(p);
         capacity_ = sz;
 #endif

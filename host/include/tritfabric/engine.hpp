@@ -29,6 +29,7 @@
 
 #include "tritfabric/bf16_for32.hpp"
 #include "tritfabric/config.hpp"
+#include "tritfabric/expert_counts.hpp"
 #include "tritfabric/fpga_device_iface.hpp"
 #include "tritfabric/gguf_loader.hpp"
 #include "tritfabric/kernels.hpp"
@@ -162,6 +163,11 @@ public:
     // WP-3.3: chunks that ran as interleaved micro-batches (EngineOptions::prefill_mb) since construction
     uint64_t mb_chunks() const { return mb_chunks_; }
     ThreadPool& pool() { return pool_; }
+    // Linux: the weights (all but the n-gram table) move into 2 MB pages, at the same addresses, and their file pages leave the cache.
+    // experts = false: only the ~3 GB that every token reads completely. Only while nothing is computed. Returns the bytes moved.
+    uint64_t weights_to_huge_pages(bool experts);
+    // counts the chosen experts from now on (nullptr: stop)
+    void set_expert_counts(ExpertCounts* c) { counts_ = c; }
     // Direct state access for benchmarks and snapshot tooling (synthetic long-context fills).
     StateCache& state() { return state_; }
     const StateCache& state() const { return state_; }
@@ -215,6 +221,7 @@ private:
     void ple_block(int T, const LayerWeights& lw);
     // ---- image cells (forward_image): no-ops in every other chunk ----
     void image_embd_rows(int T, int32_t pos0);  // the chunk's input embeddings from the caller's rows
+    void read_ahead_ple(const int32_t* tok, int T, int32_t pos0);  // starts the disk reads of these tokens' n-gram rows
     void image_ple_rows(int T, int32_t pos0);   // n-gram rows of the leading cells of a chunk inside an image
     void rope_at(kern::RopeCache& rc, int32_t cell) const;  // RoPE angles of a cell (text: cell == position)
     // ---- WP-3.3 layer stages: the serial layers below call them in order; forward_chunk_mb interleaves them
@@ -248,6 +255,7 @@ private:
     void ffn_moe(int T, int il, const OracleHook* hook, Stage* st);  // device stage: routed experts, shared down (+ combine)
     void ffn_moe_end(Stage& st, const OracleHook* hook);
     void shexp_out_rows(int T, int64_t r0, int64_t r1);  // blk = moe + shared down * gate, FFN combine
+    void count_experts(int T, int il);
     // routed experts of layer il -> b.moe (host-only, or WP-3.1 Hit/Miss co-execution with the backend)
     void routed_moe(int T, int il);
     void init_moe_offload();
@@ -279,6 +287,7 @@ private:
     bool decode_numerics_ = false;  // inside verify(): B = 1 kernel numerics for every row
     double rollback_ms_ = 0;
     ForwardTimings timings_;
+    ExpertCounts* counts_ = nullptr;
     int32_t cur_pos0_ = 0;          // position of the current chunk's first token
     const float* img_rows_ = nullptr;  // forward_image: the embedding rows of the image being appended
     int32_t img_cell0_ = 0;            //                and its first cell

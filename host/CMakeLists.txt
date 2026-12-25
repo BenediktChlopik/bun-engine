@@ -148,6 +148,7 @@ add_library(tritfabric_core STATIC
     # WP-1.2 reference forward pass (pure C++20 + AVX2; no llama/ggml linkage)
     src/state_cache.cpp
     src/engine.cpp
+    src/expert_counts.cpp
     src/ple_lookup.cpp
     src/kernels/gemv_avx2.cpp
     src/kernels/fwht512.cpp
@@ -616,8 +617,13 @@ add_executable(bench_board_host EXCLUDE_FROM_ALL tests/bench_board_host.cpp src/
 target_link_libraries(bench_board_host PRIVATE tritfabric_fpga1768)
 
 # GB/s of this CPU on Q4_K rows: scripts/bantam.sh cpu-speed; the launchers use it to share work between CPU and boards
-add_executable(tf_cpu_speed EXCLUDE_FROM_ALL tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
+add_executable(tf_cpu_speed tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
 target_link_libraries(tf_cpu_speed PRIVATE tritfabric_fpga1768)
+
+# large pages, disk reads and expert counts on small files; no model, no board
+add_executable(test_weights_memory tests/test_weights_memory.cpp)
+target_link_libraries(test_weights_memory PRIVATE tritfabric_fpga)
+add_test(NAME weights_memory COMMAND test_weights_memory)
 
 # Linux: these need the Win32 API or the original author's llama.cpp build. "ninja" without a target name skips them.
 if (NOT WIN32)

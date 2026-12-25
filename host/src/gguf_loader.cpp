@@ -211,7 +211,7 @@ void MappedFile::close() noexcept {
 // GgufFile
 // ---------------------------------------------------------------------------
 
-GgufFile::GgufFile(const std::filesystem::path& path) : map_(path) {
+GgufFile::GgufFile(const std::filesystem::path& path) : map_(path), path_(path) {
     Cursor c(map_.data(), map_.size());
 
     const uint32_t magic = c.read<uint32_t>("magic");

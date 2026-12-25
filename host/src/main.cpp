@@ -92,6 +92,7 @@ struct Options {
     bool stop_at_eog = true;
     bool high_priority = false;
     bool quiet = false;
+    std::string expert_counts;  // adds this run's chosen experts to that file (scripts/bantam.sh board rank)
     std::string trace_out;  // WP-3.1b parity traces
     std::string trace_ref;
     bool trace_strict = false;  // M6: exit code 3 unless the run equals --trace-ref token for token and row for row
@@ -147,7 +148,7 @@ void usage() {
                  "usage: tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)\n"
                  "                  [--n-ctx 8192] [--n-gen 64] [--threads 6] [--threads-prefill N] [--chunk 512]\n"
                  "                  [--spec-ngram [K=3]] [--spec-fixed] [--snapshot-save <path>] [--snapshot-load <path>]\n"
-                 "                  [--append-prompt-file <path>]\n"
+                 "                  [--append-prompt-file <path>] [--expert-counts <file>]\n"
                  "                  [--profile] [--qsa-overlap] [--no-for32] [--fast-math] [--special] [--no-stop] [--priority high|normal] [--quiet]\n"
                  "                  [--trace-out <file>] [--trace-ref <file>] [--prefault-experts] [--fpga | --fpga-mock | --fpga-mock-dsp ...]\n"
                  "                  [--prefill-mb 0|1|2] [--prefill-mb-min N] [--prefill-gemm 0|1] [--tb-group N] [--tb-kc N]\n"
@@ -223,6 +224,7 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--no-stop") o.stop_at_eog = false;
         else if (a == "--quiet") o.quiet = true;
         else if (a == "--priority" && (v = next())) o.high_priority = std::string(v) == "high";
+        else if (a == "--expert-counts" && (v = next())) o.expert_counts = v;
         else if (a == "--trace-out" && (v = next())) o.trace_out = v;
         else if (a == "--trace-ref" && (v = next())) o.trace_ref = v;
         else if (a == "--trace-strict") o.trace_strict = true;
@@ -531,6 +533,12 @@ int run(const Options& o) {
     t0 = now_ms();
     Qwen4Engine eng(model, eo);
     const double engine_ms = now_ms() - t0;
+    std::unique_ptr<ExpertCounts> counts;
+    if (!o.expert_counts.empty()) {
+        counts = std::make_unique<ExpertCounts>();
+        counts->load(o.expert_counts);
+        eng.set_expert_counts(counts.get());
+    }
     std::printf("[tritfabric] model %s: mapped + tokenizer in %.0f ms (vocab %d, %zu eog ids), engine %.0f ms "
                 "(state %.0f MiB incl. KV %.0f MiB, workspace %.0f MiB, for32 %.0f MiB), n_ctx %d, threads %d / prefill %d%s\n",
                 model_path.c_str(), load_ms, tok.n_vocab(), tok.eog().size(), engine_ms,
@@ -777,6 +785,11 @@ int run(const Options& o) {
         d0 = fsess->window();
     }
     const spec::GenResult r = spec::generate(eng, last_logits, &drafter, go);
+    if (counts) {
+        counts->save(o.expert_counts);
+        std::printf("\n[tritfabric] expert counts: %s, %llu prompt and %llu answer tokens so far\n", o.expert_counts.c_str(),
+                    static_cast<unsigned long long>(counts->prompt_tokens), static_cast<unsigned long long>(counts->answer_tokens));
+    }
     fpga::FpgaWindow d1;
     if (fsess) {
         fsess->backend().set_profile(nullptr);

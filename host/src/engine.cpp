@@ -13,6 +13,10 @@
 #include "kernels/simd_avx2.hpp"
 
 #include "tritfabric/engine.hpp"
+#include "tritfabric/memory_hints.hpp"
+#ifndef _WIN32
+#include <fcntl.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -468,6 +472,7 @@ Qwen4Engine::Qwen4Engine(const Qwen4Model& model, const EngineOptions& opt)
         experts_[static_cast<size_t>(il)] = moe::expert_set(*lw.ffn_gate_exps, *lw.ffn_up_exps, *lw.ffn_down_exps);
     }
     moe_ = std::make_unique<moe::RoutedMoe>(b.Tmax, b.n_threads);
+    if (const TensorView* table = model_.w.per_layer_token_embd) mem::random_rows(table->data, static_cast<size_t>(table->nbytes));  // see read_ahead_ple
 
     if (opt.max_verify > 0) {
         v_ = std::make_unique<Verify>();
@@ -534,6 +539,45 @@ Qwen4Engine::Qwen4Engine(const Qwen4Model& model, const EngineOptions& opt)
 }
 
 Qwen4Engine::~Qwen4Engine() = default;
+
+uint64_t Qwen4Engine::weights_to_huge_pages(bool experts) {
+#ifdef _WIN32
+    (void)experts;
+    return 0;
+#else
+    const GgufFile& f = *model_.gguf;
+    struct Piece {
+        const uint8_t* p;
+        size_t n;
+    };
+    std::vector<Piece> areas, pieces;  // file order, neighbouring tensors merged; then cut at 2 MB borders
+    for (const TensorView& t : f.tensors()) {
+        if (&t == model_.w.per_layer_token_embd || t.nbytes == 0 || (!experts && t.name.find("_exps.") != std::string_view::npos)) continue;
+        const auto* p = static_cast<const uint8_t*>(t.data);
+        if (!areas.empty() && p >= areas.back().p && areas.back().p + areas.back().n + 4096 >= p) areas.back().n = static_cast<size_t>(p - areas.back().p) + static_cast<size_t>(t.nbytes);
+        else areas.push_back({p, static_cast<size_t>(t.nbytes)});
+    }
+    constexpr uintptr_t kStep = uintptr_t{64} << 20;
+    for (const Piece& a : areas)
+        for (uintptr_t at = reinterpret_cast<uintptr_t>(a.p), end = at + a.n; at < end;) {
+            const uintptr_t next = std::min(end, (at / kStep + 1) * kStep);
+            pieces.push_back({reinterpret_cast<const uint8_t*>(at), next - at});
+            at = next;
+        }
+    const int fd = ::open(f.path().c_str(), O_RDONLY | O_CLOEXEC);
+    std::atomic<uint64_t> moved{0};
+    std::atomic<size_t> todo{0};
+    pool_.run([&](int, int) {
+        for (size_t i; (i = todo.fetch_add(1)) < pieces.size();) {
+            const size_t n = mem::to_huge(pieces[i].p, pieces[i].n);
+            if (n && fd >= 0) posix_fadvise(fd, pieces[i].p - f.base(), static_cast<off_t>(pieces[i].n), POSIX_FADV_DONTNEED);
+            moved += n;
+        }
+    });
+    if (fd >= 0) ::close(fd);
+    return moved;
+#endif
+}
 
 void Qwen4Engine::reset() {
     state_.clear();
@@ -841,6 +885,11 @@ std::span<const float> Qwen4Engine::forward(std::span<const int32_t> tokens, int
     while (done < n) {
         const int T = std::min(opt_.max_chunk, n - done);
         const bool last = done + T == n;
+        if (done == 0) read_ahead_ple(tokens.data(), T, pos0);
+        if (!last) {  // the disk reads for the next chunk while this one is computed
+            for (int i = 0; i < T; ++i) state_.tokens()[pos0 + done + i] = tokens[static_cast<size_t>(done + i)];
+            read_ahead_ple(tokens.data() + done + T, std::min(opt_.max_chunk, n - done - T), pos0 + done + T);
+        }
         int n_out = 0;
         float* lo = nullptr;
         if (compute_all_logits) {
@@ -894,6 +943,29 @@ std::span<const float> Qwen4Engine::forward_image(std::span<const float> embd, i
 void Qwen4Engine::image_embd_rows(int T, int32_t pos0) {
     if (!img_rows_) return;
     std::memcpy(bv_->emb, img_rows_ + static_cast<size_t>(pos0 - img_cell0_) * E, static_cast<size_t>(T) * E * sizeof(float));
+}
+
+// The n-gram table (13 GB) stays in the file, of which the system keeps in RAM what fits. Every token reads 16 rows from random places:
+// ask for all of them first, so that a token waits for one disk access and not for 16 in a row.
+void Qwen4Engine::read_ahead_ple(const int32_t* tok, int T, int32_t pos0) {
+#ifndef _WIN32
+    const TensorView& table = *model_.w.per_layer_token_embd;
+    const auto* base = static_cast<const uint8_t*>(table.data);
+    const size_t row_bytes = static_cast<size_t>(cfg::PLE_HEAD_DIM / QK5_0) * sizeof(BlockQ5_0);
+    const int32_t* hist = state_.tokens();
+    const auto before = [&](int t, int back) { return t >= back ? tok[t - back] : pos0 + t >= back ? hist[pos0 + t - back] : -1; };
+    const auto one = [&](int t) {
+        int32_t rows[cfg::PLE_N_HEADS];
+        kern::ple_hash_rows(tok[t], before(t, 1), before(t, 2), rows);
+        for (const int32_t r : rows) mem::read_ahead(base + static_cast<size_t>(r) * row_bytes, row_bytes);
+    };
+    if (T == 1) one(0);
+    else pool_.parallel_for(T, [&](int64_t b, int64_t e, int) {
+        for (int64_t t = b; t < e; ++t) one(static_cast<int>(t));
+    });
+#else
+    (void)tok, (void)T, (void)pos0;
+#endif
 }
 
 // llama.cpp resolves the predecessors of an embd ubatch by order: a cell's predecessor inside the
@@ -2128,6 +2200,15 @@ void Qwen4Engine::ffn_router(int T, int il, const OracleHook* hook) {
         std::snprintf(name, sizeof(name), "ffn_moe_weights_norm-%d", il);
         emit(hook, name, b.wts, NEU, NEU, T, cur_pos0_);
     }
+    if (counts_) count_experts(T, il);
+}
+
+void Qwen4Engine::count_experts(int T, int il) {
+    // a verify batch has at most 8 rows; longer ones are parts of a prompt
+    const bool answer = T <= 8;
+    auto& row = (answer ? counts_->answer : counts_->prompt)[static_cast<size_t>(il)];
+    for (int k = 0; k < T * NEU; ++k) ++row[static_cast<size_t>(bv_->sel[k])];
+    if (il == 0) (answer ? counts_->answer_tokens : counts_->prompt_tokens) += static_cast<uint64_t>(T);
 }
 
 void Qwen4Engine::ffn_moe(int T, int il, const OracleHook* hook, Stage* st) {

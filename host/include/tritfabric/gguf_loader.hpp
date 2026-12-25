@@ -83,6 +83,8 @@ public:
 
     uint32_t version() const { return version_; }
     uint64_t file_size() const { return map_.size(); }
+    const std::filesystem::path& path() const { return path_; }
+    const uint8_t* base() const { return map_.data(); }  // file offset 0
     uint32_t alignment() const { return alignment_; }
     uint64_t header_bytes() const { return header_bytes_; }
     uint64_t data_offset() const { return data_offset_; }
@@ -114,6 +116,7 @@ public:
 
 private:
     MappedFile map_;
+    std::filesystem::path path_;
     uint32_t version_ = 0;
     uint32_t alignment_ = cfg::GGUF_DEFAULT_ALIGNMENT;
     uint64_t n_kv_raw_ = 0;

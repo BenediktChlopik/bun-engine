@@ -57,6 +57,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -76,6 +77,10 @@
 #include "vision_service.hpp"
 #include "tritfabric/engine.hpp"
 #include "tritfabric/fpga_session.hpp"
+#include "tritfabric/memory_hints.hpp"
+#ifndef _WIN32
+#include "tritfabric/platform_posix.hpp"
+#endif
 #include "tritfabric/profiler.hpp"
 #include "tritfabric/speculative.hpp"
 #include "tritfabric/tokenizer.hpp"
@@ -103,11 +108,13 @@ void stop_signal(StopHandle h) { sem_post(&h->sem); }  // async-signal-safe
 void stop_wait(StopHandle h) {
     while (sem_wait(&h->sem) != 0 && errno == EINTR) {}
 }
-// readahead of a (file-backed) range into the page cache; false on failure
-bool prefetch_range(const void* p, size_t n) {
-    const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
-    const uintptr_t a = reinterpret_cast<uintptr_t>(p) & ~(page - 1);
-    return madvise(reinterpret_cast<void*>(a), n + (reinterpret_cast<uintptr_t>(p) - a), MADV_WILLNEED) == 0;
+uint64_t available_bytes() {  // memory that can be used without swapping (0: unknown)
+    std::ifstream f("/proc/meminfo");
+    for (std::string k; f >> k;) {
+        uint64_t kb = 0;
+        if (k == "MemAvailable:" && f >> kb) return kb << 10;
+    }
+    return 0;
 }
 uint64_t total_phys_bytes() { return static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE)); }
 }  // namespace
@@ -150,6 +157,8 @@ struct Options {
     int ram_checkpoints = 3;
     bool prefault = true;
     bool warm_ple = true;
+    bool huge_weights = true;    // Linux: the hot weights in 2 MB pages
+    std::string expert_counts;   // file that counts the chosen experts
     bool lock_weights = true;
     bool fast_math = false;
     bool high_priority = true;
@@ -188,7 +197,8 @@ void usage() {
                  "                         [--n-ctx 65536] [--threads 6] [--threads-prefill 12] [--chunk 512] [--spec-ngram K=3]\n"
                  "                         [--reasoning-effort off|low|high|xhigh] [--temp T] [--top-p P] [--top-k K] [--loop-guard N=1024]\n"
                  "                         [--cache-dir DIR] [--cache-max-gb G=8] [--cache-min-tokens N=1024] [--cache-save-new N=4096]\n"
-                 "                         [--ram-checkpoints N=3] [--no-prefault] [--no-lock-weights] [--no-warm-ple] [--fast-math]\n"
+                 "                         [--ram-checkpoints N=3] [--no-prefault] [--no-lock-weights] [--no-huge-weights] [--no-warm-ple] [--fast-math]\n"
+                 "                         [--expert-counts FILE]\n"
                  "                         [--priority high|normal] [--log-file PATH] [--dump-dir DIR]\n"
                  "                         [--mmproj <gguf>] [--image-max-tokens N=1024] [--image-min-tokens N=16] [--image-cache-mb M=128]\n"
                  "                         [--fpga | --fpga-mock | --fpga-mock-dsp ...]\n"
@@ -222,6 +232,9 @@ void usage() {
                  "  --ram-checkpoints:  recurrent-state checkpoints kept in RAM (63 MiB each; 0 = none)\n"
                  "  --no-prefault:      do not read the hot weights (trunk, lm_head, routed experts: ~10.4 GiB) into memory at startup\n"
                  "  --no-lock-weights:  read them but do not pin them in RAM (VirtualLock)\n"
+                 "  --no-huge-weights:  Linux: leave them in the mapped file instead of 2 MB pages of their own (automatic with little RAM)\n"
+                 "  --expert-counts FILE: add up how often every expert is chosen; one board then gets the most used ones\n"
+                 "                      (scripts/bantam.sh board pack)\n"
                  "  --no-warm-ple:      do not read the 13 GiB PLE n-gram table into the OS file cache in the background after\n"
                  "                      startup (without it every new n-gram costs 16 disk seeks: ~3 tok/s from an HDD). Skipped\n"
                  "                      automatically when the machine's RAM cannot hold the whole model file\n"
@@ -291,6 +304,8 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--ram-checkpoints" && (v = next())) ok = parse_int(v, o.ram_checkpoints);
         else if (a == "--no-prefault") o.prefault = false;
         else if (a == "--no-warm-ple") o.warm_ple = false;
+        else if (a == "--no-huge-weights") o.huge_weights = false;
+        else if (a == "--expert-counts" && (v = next())) o.expert_counts = v;
         else if (a == "--no-lock-weights") o.lock_weights = false;
         else if (a == "--fast-math") o.fast_math = true;
         else if (a == "--priority" && (v = next())) o.high_priority = std::string(v) == "high";
@@ -420,6 +435,8 @@ public:
     void recover();
     // Shutdown: writes the conversation the engine holds to the disk cache (if it is worth it).
     void park(const char* why);
+    // --expert-counts: written every 10 minutes while the server is used, and when it stops
+    void save_expert_counts(bool now);
 
     double sample_temp() { return fsess_ ? fsess_->sample_temp() : 0.0; }
     PrefixCache::Stats cache_stats() const { return cache_->stats(); }
@@ -458,6 +475,8 @@ private:
     std::unique_ptr<VisionService> vision_;  // --mmproj
     mutable std::vector<int32_t> keys_;      // live() of a sequence with images
     std::unique_ptr<spec::NgramDrafter> drafter_;
+    std::unique_ptr<ExpertCounts> counts_;   // --expert-counts
+    double counts_saved_ms_ = 0;
     std::vector<Checkpoint> ckpts_;  // ascending positions, all prefixes of the live sequence
     std::vector<float> logits_;      // logits row of position logits_pos_ - 1
     int32_t logits_pos_ = -1;        // n_past the row belongs to (-1 = none)
@@ -512,6 +531,19 @@ Session::Session(const Options& o) : o_(o) {
     eng_ = std::make_unique<Qwen4Engine>(*model_, eo);
     if (fsess_) fsess_->backend().set_pool(&eng_->pool());
     eng_->pool().set_active(o.threads);
+    if (!o.expert_counts.empty()) {
+        counts_ = std::make_unique<ExpertCounts>();
+        try {
+            if (counts_->load(o.expert_counts))
+                logf("expert counts: %s, %llu prompt and %llu answer tokens so far", o.expert_counts.c_str(), static_cast<unsigned long long>(counts_->prompt_tokens),
+                     static_cast<unsigned long long>(counts_->answer_tokens));
+            eng_->set_expert_counts(counts_.get());
+            counts_saved_ms_ = now_ms();
+        } catch (const std::exception& e) {
+            logf("expert counts: off, %s", e.what());
+            counts_.reset();
+        }
+    }
     logf("model %s: mapped + tokenizer in %.0f ms, engine %.0f ms (state %.0f MiB incl. full Q8 KV %.0f MiB at n_ctx %d)",
          model_path_.c_str(), load_ms, now_ms() - t0, static_cast<double>(eng_->state_bytes()) / 1048576.0,
          static_cast<double>(eng_->state().kv_bytes()) / 1048576.0, o.n_ctx);
@@ -564,16 +596,20 @@ void Session::preload_hot_weights() {
             ranges.push_back(Range{base, static_cast<size_t>(t.nbytes)});
         total += t.nbytes;
     }
+    uint64_t huge = 0;
+#ifdef _WIN32
     const size_t step = size_t{64} << 20;
     for (const Range& r : ranges)
         for (size_t off = 0; off < r.n; off += step) {
-#ifdef _WIN32
             WIN32_MEMORY_RANGE_ENTRY e{r.p + off, std::min(step, r.n - off)};
             PrefetchVirtualMemory(GetCurrentProcess(), 1, &e, 0);
-#else
-            prefetch_range(r.p + off, std::min(step, r.n - off));
-#endif
         }
+#else
+    // a copy in 2 MB pages; with too little free memory the weights stay in the file cache, where the system can drop them
+    const uint64_t room = available_bytes();
+    if (o_.huge_weights && room > (uint64_t{7} << 30)) huge = eng_->weights_to_huge_pages(room > total + (uint64_t{4} << 30));
+    for (const Range& r : ranges) mem::read_ahead(r.p, r.n);  // what is still in the file
+#endif
     const double read_ms = now_ms() - t0;
 
     bool locked = o_.lock_weights;
@@ -616,8 +652,8 @@ void Session::preload_hot_weights() {
             sink[static_cast<size_t>(tid) * 8] += acc;
         });
     }
-    logf("hot weights (everything but the PLE table): %.2f GiB in memory in %.1f s (read %.1f s), %s", static_cast<double>(total) / (1ull << 30),
-         (now_ms() - t0) / 1000.0, read_ms / 1000.0, locked ? "pinned in RAM" : "not pinned (--no-lock-weights, or too little RAM / quota)");
+    logf("hot weights (everything but the PLE table): %.2f GiB in memory in %.1f s (read %.1f s), %.2f GiB in 2 MB pages, %s", static_cast<double>(total) / (1ull << 30),
+         (now_ms() - t0) / 1000.0, read_ms / 1000.0, static_cast<double>(huge) / (1ull << 30), locked ? "pinned in RAM" : "not pinned (--no-lock-weights, or too little RAM / quota)");
 }
 
 Session::~Session() {
@@ -645,9 +681,14 @@ void Session::start_warmup() {
         // sequential read-ahead of the mapped table: afterwards an n-gram row is a soft fault, not a disk seek
         const double t0 = now_ms();
         const size_t total = static_cast<size_t>(ple->nbytes);
-        const size_t step = size_t{64} << 20;
         auto* base = static_cast<uint8_t*>(const_cast<void*>(static_cast<const void*>(ple->data)));
         size_t done = 0;
+#ifdef _WIN32
+        const size_t step = size_t{64} << 20;
+#else
+        const posix::Fd file(model_->gguf->path(), true);
+        std::vector<uint8_t> buf(size_t{8} << 20);
+#endif
         while (done < total && !warm_stop_.load()) {
             // one chunk at a time and only while no request runs: a request's own row reads must not queue
             // behind this sequential stream on the same disk
@@ -661,8 +702,9 @@ void Session::start_warmup() {
             if (!PrefetchVirtualMemory(GetCurrentProcess(), 1, &e, 0)) break;
             done += e.NumberOfBytes;
 #else
-            const size_t chunk = std::min<size_t>(step, total - done);
-            if (!prefetch_range(base + done, chunk)) break;
+            // read, not only ask: the next chunk then waits for the disk and a request can go first in between
+            const size_t chunk = std::min<size_t>(size_t{8} << 20, total - done);
+            if (!file.ok() || !file.read_at(buf.data(), chunk, static_cast<uint64_t>(base - model_->gguf->base()) + done)) break;
             done += chunk;
 #endif
         }
@@ -741,6 +783,16 @@ bool Session::save_disk(PrefixCache::Kind kind, const char* what) {
     } catch (const std::exception& e) {
         logf("cache: saving the %s snapshot failed: %s", what, e.what());
         return false;
+    }
+}
+
+void Session::save_expert_counts(bool now) {
+    if (!counts_ || (!now && now_ms() - counts_saved_ms_ < 600e3)) return;
+    counts_saved_ms_ = now_ms();
+    try {
+        counts_->save(o_.expert_counts);
+    } catch (const std::exception& e) {
+        logf("expert counts: %s", e.what());
     }
 }
 
@@ -1586,6 +1638,7 @@ void Api::chat(const HttpRequest& req, HttpResponse& res) {
                 std::fclose(f);
             }
     }
+    s_.save_expert_counts(false);
     const double temp_c = s_.sample_temp();
     char fpga_note[48] = "";
     if (s_.fpga()) std::snprintf(fpga_note, sizeof(fpga_note), ", die %.1f C", temp_c);
@@ -1685,8 +1738,10 @@ int run(const Options& o) {
     http.stop();
     {
         std::unique_lock<std::timed_mutex> lock(session.mutex(), std::defer_lock);
-        if (lock.try_lock_for(std::chrono::seconds(60))) session.park("shutdown");
-        else logf("the engine is still busy after 60 s: exiting without parking the conversation");
+        if (lock.try_lock_for(std::chrono::seconds(60))) {
+            session.save_expert_counts(true);
+            session.park("shutdown");
+        } else logf("the engine is still busy after 60 s: exiting without parking the conversation");
     }
     logf("stopped");
     return 0;

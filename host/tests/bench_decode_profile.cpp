@@ -79,6 +79,7 @@ struct Options {
     int threads = 6;
     uint64_t seed = 0x5eed2026u;
     std::string csv;
+    bool huge_weights = false, huge_experts = false;  // as the server does it on Linux
     bool high_priority = true;
     int prefill = 0;       // tokens of the profiled cold prefill (0 = skip)
     int chunk = 512;       // its ubatch
@@ -443,6 +444,9 @@ bool parse_args(int argc, char** argv, Options& o) {
             o.threads = std::atoi(v);
         } else if (a == "--seed" && (v = next())) {
             o.seed = std::strtoull(v, nullptr, 0);
+        } else if (a == "--huge-weights" && (v = next())) {
+            o.huge_weights = true;
+            o.huge_experts = std::strcmp(v, "all") == 0;
         } else if (a == "--csv" && (v = next())) {
             o.csv = v;
         } else if (a == "--priority" && (v = next())) {
@@ -552,7 +556,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "usage: bench_decode_profile [--model PATH] [--ctx 2048,8192,...] [--steps 32] [--reps 3]"
                      " [--warmup 8] [--threads 6] [--seed N] [--csv FILE] [--priority high|normal]"
-                     " [--prefill N] [--chunk 512] [--prefill-reps 2] [--no-for32] [--fast-math] [--fpga | --fpga-mock ...]\n%s",
+                     " [--prefill N] [--chunk 512] [--prefill-reps 2] [--no-for32] [--fast-math] [--huge-weights trunk|all] [--fpga | --fpga-mock ...]\n%s",
                      fpga::fpga_options_usage());
         return 2;
     }
@@ -595,6 +599,11 @@ int main(int argc, char** argv) {
                     static_cast<double>(eng.for32_bytes()) / 1048576.0, now_ms() - te,
                     eo.fast_math ? "on" : "off", static_cast<double>(qpc_freq()) / 1e6,
                     opt.high_priority ? "high" : "normal");
+        if (opt.huge_weights) {
+            const double th = now_ms();
+            const uint64_t moved = eng.weights_to_huge_pages(opt.huge_experts);
+            std::printf("weights in 2 MB pages: %.2f GiB (%.0f ms)\n", static_cast<double>(moved) / (1ull << 30), now_ms() - th);
+        }
 
         std::vector<int32_t> prompt(kPre);
         {
