@@ -712,6 +712,20 @@ All llama.cpp and AitherZeal tables: [PLAN.md](PLAN.md#speed-details).
 - A long prompt takes a while (213K tokens: about 14 minutes on a 6 GB card, Bantam); later turns reuse it.
 - **PCIe slots:** a GPU plus 3 boards needs 4, two GPUs plus 4 boards need 6.
 
+**Muse Glimmer 1.5 30B** (ternary files, llama.cpp, 16K window, no drafting, chat and code alike; the boards cannot take these files)
+
+| GPU | Hybrid | Pure ternary |
+|---|---:|---:|
+| **RTX 3060 12 GB** (target PC) | **22-23** | **~34** |
+| RTX 3060 + GTX 1660 or RTX 2060 | ~25 | ~34 |
+| RTX 2060 + GTX 1660 | 9-12 | ~23 |
+| RTX 2060 | 3-6 | 6-10 |
+| GTX 1660 | 3-5 | 5-9 |
+
+With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
+One to four boards change none of the Strata and ternary figures (with both of RTX 2060 + GTX 1660: Strata 55-79 chat and 69-98 code, Muse 9-12
+and ~23). A new FPGA core (not finished) with 4 boards: 56-73 chat, 112-146 code.
+
 ### What the FPGAs are good for
 
 **With today's bitstream they do not make a single chat much faster.** They compute only the experts (5-9 ms of a 30-37 ms token) and take turns

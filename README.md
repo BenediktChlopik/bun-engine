@@ -2,52 +2,26 @@
 
 ![bun-engine: one API, one pool per model, optional FPGA boards](docs/media/repo-banner.png)
 
-**A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
+**Qwen4-35B and Muse Glimmer 30B on one RTX 3060 12 GB.** Old Microsoft FPGA boards are an optional extra.
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
-Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards. Muse also uses an
-[RTX 3060 12 GB](docs/muse.md#with-an-rtx-3060-12-gb).
+Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 24 GB RAM, RTX 3060 12 GB,
+no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as well ([their speeds](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)).
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
 
 ## 🚀 Speed
 
-All estimates, nothing measured.
+On one RTX 3060 12 GB. All estimates, nothing measured.
 
-### Qwen4-35B-A3B
-
-UD-IQ3_XXS, Strata, 256K window.
-
-| Your hardware | Chat tok/s | Code tok/s |
+| Model | Chat tok/s | Code tok/s |
 |---|---:|---:|
-| **RTX 2060 + GTX 1660** | **55-79** | **69-98** |
-| **RTX 3060 12 GB alone** | **54-77** | **67-96** |
-| RTX 2060 | 43-62 | 54-77 |
-| GTX 1660 | 34-48 | 42-60 |
-| Both GPUs + 1 board | 55-79 | 69-98 |
-| Both GPUs + 2 boards | 55-79 | 69-98 |
-| Both GPUs + 3 boards | 55-79 | 69-98 |
-| Both GPUs + 4 boards | 55-79 | 69-98 |
+| **Qwen4-35B-A3B**, UD-IQ3_XXS, Strata, 256K window | **54-77** | **67-96** |
+| **Muse Glimmer 30B**, ternary hybrid, 16K window, no drafting | **22-23** | **22-23** |
+| Muse Glimmer 30B, pure ternary, same | ~34 | ~34 |
 
-The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4 boards: 56-73 chat, 112-146 code.
-
-### Muse Glimmer 1.5 30B
-
-By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The boards cannot take these files.
-
-| Your hardware | Hybrid tok/s | Pure ternary tok/s |
-|---|---:|---:|
-| **RTX 2060 + GTX 1660** | **9-12** | **~23** |
-| RTX 2060 | 3-6 | 6-10 |
-| GTX 1660 | 3-5 | 5-9 |
-| **RTX 3060 12 GB** | **22-23** | **~34** |
-| RTX 3060 + GTX 1660 | ~25 | ~34 |
-| RTX 3060 + RTX 2060 | ~25 | ~34 |
-| Both GPUs + 1 board | 9-12 | ~23 |
-| Both GPUs + 2 boards | 9-12 | ~23 |
-| Both GPUs + 3 boards | 9-12 | ~23 |
-| Both GPUs + 4 boards | 9-12 | ~23 |
+Different file format and window: not a fair model comparison. Muse files (ternary by HCHs):
 
 | File | Get it | Size | Answers |
 |---|---|---:|---|
@@ -59,10 +33,6 @@ By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The board
 when the model rewrites code (greedy; drafting from repeated text, on by default for one user). Not measured with our build.
 By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits), if no other program uses the card.
 
-With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
-
-Different file format and window: do not read the two tables as a fair model comparison.
-
 [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed)
 
 ## 🏁 Start
@@ -72,6 +42,9 @@ x86-64 Linux, NVIDIA driver 580+, **24 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 
 On NixOS first read [the NixOS steps](INSTALLATION.md#nixos) and run everything inside `nix-shell`.
 
 With less RAM, Qwen4 reads part of its weights from the SSD again and again and is slower (not measured).
+
+**Disk:** Qwen4 (~28 GB download, ~20 GB setup) and one Muse file (~11 GB) are ~59 GB. With ~60 GB free that leaves no room for CUDA and the
+builds: set up one of the two first.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
@@ -85,7 +58,7 @@ Muse Glimmer (GPUs + CPU; untested with the real file):
 ```bash
 scripts/bantam.sh build-fast
 scripts/bantam.sh download muse         # 11.7 GB
-scripts/bantam.sh muse --ctx 16384
+CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
 One RTX 3060 alone: the 3-bit file ([details](docs/muse.md#one-rtx-3060-alone); untested with our build):
@@ -93,33 +66,36 @@ One RTX 3060 alone: the 3-bit file ([details](docs/muse.md#one-rtx-3060-alone); 
 ```bash
 scripts/bantam.sh build-fast
 scripts/bantam.sh download muse-iq3     # 11.1 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf scripts/bantam.sh muse --ctx 16384
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
 Pure ternary instead:
 
 ```bash
 scripts/bantam.sh download muse-ternary   # 8.8 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf scripts/bantam.sh muse --ctx 16384
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
-- **A second model on an FPGA board:** `board pack`, then `dual --strata`
-- **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU
-- **Qwen4 and Muse with an added RTX 3060** (needs a second GPU and 24 GB RAM or more): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+
+With more hardware than the target PC:
+
+- **A second GPU:** Qwen4 and Muse at once, `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+- **An FPGA board:** a second model on it, `board pack`, then `dual --strata` (needs more RAM)
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 
 ## 🧱 Several models: hardware pools
 
-One command and one address for several models, each on its own GPUs, boards and CPU cores. Untested on real hardware.
+One command and one address for several models, each on its own GPUs, boards and CPU cores. The example needs two GPUs, so more than the
+target PC has. Untested on real hardware.
 
 ```bash
 scripts/bantam.sh pools example > runs/pools.json   # edit it
@@ -139,7 +115,7 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
 ## 🔬 Research ideas (December 2026)
 
 Papers the engine could pick up. **One is built, AgSpec-style lookup ([docs/lookup.md](docs/lookup.md)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
-"What if" lines apply their ratio to this README's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
+"What if" lines apply their ratio to this project's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
 bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort (S days, M weeks, L months) is my guess. Changes to Strata need a patch or an upstream change.
@@ -160,7 +136,7 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 
 ### Try first (for the 3-bit models)
 
-1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 55-79 tok/s would become about 58-89, at some risk to answer quality.
+1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 54-77 tok/s on the RTX 3060 would become about 57-86, at some risk to answer quality.
 2. **Adaptive step length.** Strata already has `STRATA_SPEC_COST`; measure that first, then LibraSpec or HybridSpec.
 3. **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](docs/lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
    on code edits and new files; more only for text that is not in the chat.

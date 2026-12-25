@@ -16,7 +16,7 @@
 Its authors report 23.6 -> 13.4 distinct experts per check, +5.9-12.3 % decode and HumanEval 89.0 against 90.2 % (Qwen4-35B-A3B, Strata, a 24 GB L4).
 
 **Their code** is public ([larryllr/LuckySpec](https://github.com/larryllr/LuckySpec), Apache-2.0), with a Strata patch named for SM89 (L4). Not tried: whether it applies to
-our pin (`64056e7`) and works on the RTX 2060 (SM75).
+our pin (`64056e7`) and works on the RTX 3060 (SM86).
 
 **Strata already has a smaller form**, off by default: `STRATA_ROUTE_TAIL_SKIP=7`. An expert that is not in VRAM and that every token of a check has in slot 7
 or later (of 0-7) is neither copied nor computed ([docs](https://github.com/Niko1221/Strata/blob/main/docs/DETAILS.md)). Its author measured decode x1.24-1.29 with answers that
@@ -54,7 +54,7 @@ Test: `python3 tests/bantam/luckyspec_check.py`.
 
 ## Measuring on your PC
 
-`N` is the RTX 2060's number in `nvidia-smi`. Run from the repository folder, after `scripts/bantam.sh strata setup`.
+`N` is the RTX 3060's number in `nvidia-smi` (target PC with one card: `0`). Run from the repository folder, after `scripts/bantam.sh strata setup`.
 
 ```bash
 R=$PWD/research_notes/luckyspec/results/baseline
@@ -86,13 +86,14 @@ python3 research_notes/luckyspec/profiler/analyze.py prune $R/code.rtr     # --r
 
 ## Limits
 
-- With 16 GB of RAM the experts are read from the SSD again and again (`strata run` warns below 24 GB). Speeds then say as much about the SSD as about the GPU.
+- Below 24 GB of RAM the experts are read from the SSD again and again (`strata run` warns). Speeds then say as much about the SSD as about the
+  GPU. The target PC has 24 GB.
 - `prune` takes 4 generated tokens as one check and counts every draft as accepted. It counts experts, not time.
 - The weights come from llama.cpp; that it routes exactly like Strata is assumed, not compared.
 - From `--dump-routing`, checks are rebuilt from the order of the records. Whether every layer appears there needs a run.
 
 ## Next
 
-1. Baseline A and B on the RTX 2060, then C.
+1. Baseline A and B on the RTX 3060, then C.
 2. `prune` on a coding trace. If CoPrune removes little beyond Strata's skip, stop here.
 3. Otherwise: CoPrune as a patch against the pin, off by default ([plan](../../PLAN.md#priority-1-luckyspec-expert-pruning-in-strata)).

@@ -7,7 +7,12 @@ scripts/bantam.sh download UD-IQ3_XXS        # Qwen4-35B-A3B, ~28 GB, into third
 scripts/bantam.sh download muse               # Muse Glimmer 30B, ternary hybrid, 11.7 GB, into models/muse-glimmer-1.5/
 ```
 
+Target PC (one RTX 3060, ~60 GB free): for the most tok/s with Muse take `download muse-iq3` (11.1 GB) instead of `muse`. Both downloads above
+plus Qwen4's setup (~20 GB) fill the disk: set up one model first.
+
 ## Ternary model (secondary path)
+
+**Not for the target PC** (24 GB of RAM, [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): this path needs 32 GB or more.
 
 Model files are **not committed** (git-ignored). **Keep the GGUF on an SSD**: its 13.1 GiB PLE n-gram table is read
 16 rows per token at random offsets and does not stay in the file cache of a 32 GB machine, so from a hard disk new
