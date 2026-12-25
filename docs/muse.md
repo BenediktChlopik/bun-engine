@@ -85,8 +85,8 @@ scripts/bantam.sh muse --ctx 16384
 ```
 
 - **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so. In a dry run with llama.cpp's own
-  memory estimate everything fits with 11,900 MiB free and 16K (0.4 GB to spare). With 11,200 MiB free (a desktop on the card) 2 layers move to
-  the CPU; `--ub 256 --kv q8_0` brings them back.
+  memory estimate (made with an f16 KV cache) everything fits with 11,900 MiB free and 16K (0.4 GB to spare). With 11,200 MiB free (a desktop on the card) 2 layers move to
+  the CPU; `--ub 256` may bring them back.
 - Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
 - **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
@@ -94,14 +94,14 @@ scripts/bantam.sh muse --ctx 16384
 
 ## What the planner chooses by itself
 
-Without boards, and unless you give `--kv` or `--ub`: the first of these with all layers on the GPUs, else the one with the most there.
-KV cache f16, then q8_0, then q4_0 (less precise; the plan says so); for each: `--ub 512`, `--ub 256`, then `--ub 256` with the embedding
-and output layer on the CPU. With layers on the CPU the model is loaded with `--load-mode none`. **Not measured on a card.**
+The KV cache is `q4_0`, the smallest type (less precise; `--kv q8_0` or `f16` for more). Without boards and `--ub`, the first of these
+with all layers on the GPUs, else the one with the most there: `--ub 512`, `--ub 256`, then `--ub 256` with the embedding and output layer on
+the CPU. With layers on the CPU the model is loaded with `--load-mode none`. **Not measured on a card.**
 
 Open from [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5):
 
 - Whether 256K now fits one RTX 3060 as it did for [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) is unknown.
-- His f16 sliding-window KV beside q4_0 needs a llama.cpp change that the pinned engine does not have.
+- His sliding-window layers keep f16 KV beside q4_0; here they are q4_0 too.
 - DFlash2 stays opt-in (`--dflash`): it needs its own file and video memory.
 - His `sm_86` IQ3_XXS kernel is already in `patches/fast-engine`.
 

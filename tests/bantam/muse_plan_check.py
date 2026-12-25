@@ -70,9 +70,8 @@ def chosen(limit, **given):
     return p.a.kv, p.a.ub, p.a.embd_cpu, sum(p.keep)
 
 
-check("room enough: f16, the usual buffers, all on the card", chosen(20000) == ("f16", 512, False, 52))
-check("short of room: lower KV precision before layers leave the card", chosen(52 * 260 + 2400)[0] == "q8_0" and chosen(52 * 260 + 2400)[3] == 52)
-check("still short: q4_0, smaller buffers, most layers kept", chosen(11000)[:3] == ("q4_0", 256, True))
+check("room enough: q4_0, the usual buffers, all on the card", chosen(20000) == ("q4_0", 512, False, 52))
+check("short of room: smaller buffers, then the embedding on the CPU, most layers kept", chosen(11000)[:3] == ("q4_0", 256, True))
 check("a --kv the user gave stays", chosen(11000, kv="f16")[0] == "f16")
 print("[PASS] muse_plan" if not failed else "%d failed" % failed)
 sys.exit(1 if failed else 0)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
-  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv f16|q8_0|q4_0] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
+  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
                          [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [-- extra llama-server args]
 
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
@@ -194,7 +194,7 @@ class Plan:
             blocks[full] += 1
         if best is None:
             raise SystemExit("not even attention and KV cache fit the GPUs, with %s MiB free. If another program holds video memory, stop it (nvidia-smi "
-                             "lists them); otherwise use a smaller --ctx, --ub 256 or --kv q8_0 or q4_0" % ", ".join(str(d[2]) for d in self.order))
+                             "lists them); otherwise use a smaller --ctx or --ub 256" % ", ".join(str(d[2]) for d in self.order))
         if best[0] == best[1]:  # no layer is outside the GPUs
             blocks = self.favour_fast(best[0])
             best = (blocks, list(blocks))
@@ -202,12 +202,12 @@ class Plan:
 
 
 def choose(a, model, order):
-    """(plan, spare MiB). Without boards, what the user did not set (--kv, --ub) is chosen here: the first setting in this list with all
-    layers on the GPUs, or else the one with the most. More precise KV first, then smaller buffers, then the embedding on the CPU."""
-    auto = not a.cards and (a.kv is None or a.ub is None)
-    kvs = [a.kv] if a.kv else ["f16", "q8_0", "q4_0"] if auto else ["f16"]
+    """(plan, spare MiB). The KV cache is q4_0 unless --kv says otherwise. Without boards and --ub: the first setting with all layers on the
+    GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU."""
+    auto = not a.cards and a.ub is None
+    kvs = [a.kv or "q4_0"]
     sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True)]
-    if not auto:
+    if a.cards:
         sizes = [(a.ub or 512, False)]
     best = error = None
     for kv in kvs:
@@ -232,7 +232,7 @@ def choose(a, model, order):
 def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
-    ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16; q8_0 or q4_0 if that keeps more layers on the GPUs")
+    ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="KV cache type (default: q4_0, the smallest)")
     ap.set_defaults(ub=None)
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
@@ -270,8 +270,6 @@ def main():
     a = plan.a  # with the chosen --kv and --ub
     main_gpu = plan.order[-1][0]
     say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", embedding and output layer on the CPU" if a.embd_cpu else ""))
-    if a.kv != "f16":
-        say("note    : the KV cache is %s, less precise than f16 (--kv f16 keeps it exact and moves more layers to the CPU)" % a.kv)
     n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
     jobs = -(-a.step // 4)  # per layer and step, one after the other
     seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
@@ -293,7 +291,7 @@ def main():
                "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if cpu and not fpga:
-        say("note    : these %d layers are much slower on the CPU; free the cards, or try --ub 256 --kv q8_0, a smaller --ctx or a smaller file" % len(cpu))
+        say("note    : these %d layers are much slower on the CPU; free the cards, or try --ub 256, a smaller --ctx or a smaller file" % len(cpu))
     if a.cards and not fpga:
         say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))  # also for ternary (TQ1_0) files
     if a.dflash:
