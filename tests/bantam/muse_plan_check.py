@@ -44,5 +44,35 @@ got, _ = plan([(T3060, 11500), (T1660, 5600)], ffn=400)
 check("does not fit: 52 layers, some outside the GPUs", sum(n for n, _ in got.values()) == 52 and sum(k for _, k in got.values()) < 52)
 got, _ = plan([("some card", 8000), ("other card", 8000)], ffn=100)
 check("unknown cards keep the split by memory", [n for n, _ in got.values()] == [26, 26])
+
+
+def chosen(limit, **given):
+    """the settings choose() takes for one 3060 whose free memory is limit MiB; KV and buffers cost memory"""
+    cost = {"f16": 3000, "q8_0": 1800, "q4_0": 1000}
+
+    def spare(a, order, args, draft):
+        p_blocks, p_keep = [int(x) for x in [sum(current[0].blocks)]], sum(current[0].keep)
+        return [order[0][2] - cost[a.kv] - a.ub - (0 if a.embd_cpu else 800) - p_blocks[0] * REST - p_keep * FFN]
+    current = [None]
+    real = muse.Plan.spare
+
+    def track(self, blocks, keep):
+        current[0] = self
+        self.cache.clear()
+        self.blocks, self.keep = list(blocks), list(keep)
+        return spare(self.a, self.order, None, 0)
+    muse.Plan.spare = track
+    a = SimpleNamespace(**dict(dict(cards=0, board_layers=1000, dflash="", ctx=16384, ub=None, users=1, kv=None, main="", rpc=""), **given))
+    try:
+        p, _ = muse.choose(a, (6656, 19968, [(FFN, False)] * 52), [("CUDA0", T3060, limit)])
+    finally:
+        muse.Plan.spare = real
+    return p.a.kv, p.a.ub, p.a.embd_cpu, sum(p.keep)
+
+
+check("room enough: f16, the usual buffers, all on the card", chosen(20000) == ("f16", 512, False, 52))
+check("short of room: lower KV precision before layers leave the card", chosen(52 * 260 + 2400)[0] == "q8_0" and chosen(52 * 260 + 2400)[3] == 52)
+check("still short: q4_0, smaller buffers, most layers kept", chosen(11000)[:3] == ("q4_0", 256, True))
+check("a --kv the user gave stays", chosen(11000, kv="f16")[0] == "f16")
 print("[PASS] muse_plan" if not failed else "%d failed" % failed)
 sys.exit(1 if failed else 0)

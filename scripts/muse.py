@@ -77,7 +77,8 @@ def read_model(path):
             il = int(m[1])
             size[il] = size.get(il, 0) + lib.mib(name, ne, t)
             good[il] = good.get(il, True) and t == Q4_K
-            shapes.add(tuple(ne) if m[2] != "down" else tuple(ne[::-1]))
+            dims = [d for d in ne if d != 1]  # some files pad a matrix with dimensions of size 1
+            shapes.add(tuple(dims if m[2] != "down" else dims[::-1]))
     if kv.get("general.architecture") != ARCH:
         raise SystemExit("this command is for Muse Glimmer; the file says '%s'" % kv.get("general.architecture"))
     n = lib.field(kv, "block_count")
@@ -118,14 +119,20 @@ class Plan:
             fpga, cpu = [], sorted(fpga + cpu)  # the dry run needs no plugin: both are outside the GPUs
         # -np also tells llama-fit-params about the KV cells that every further user needs (its own sliding window)
         v = ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv", self.a.kv,
-             "-b", str(max(2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
+             "-b", str(max(1024 if self.tight() else 2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
         v = lib.rpc(self.a) + v
+        if getattr(self.a, "embd_cpu", False):  # also the tied output layer; saves their video memory
+            v += ["-ot", r"token_embd\.weight=CPU"]
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks[:-1] + [self.blocks[-1] + 1]))]  # + 1: the output layer
         for x, b in ((fpga, "BUN_ENGINE"), (cpu, "CPU")):
             if x:
                 v += ["-ot", PATTERN % (lib.ranges(x), b)]
         return v
+
+    def tight(self):
+        """smaller buffers, because the usual ones leave layers outside the GPUs"""
+        return self.a.ub < 512 or getattr(self.a, "embd_cpu", False)
 
     def spare(self, blocks, keep):
         """MiB left on every GPU"""
@@ -186,17 +193,47 @@ class Plan:
             blocks[tight] -= 1
             blocks[full] += 1
         if best is None:
-            raise SystemExit("not even attention and KV cache fit the GPUs: use a smaller --ctx, --ub 256 or --kv q8_0")
+            raise SystemExit("not even attention and KV cache fit the GPUs, with %s MiB free. If another program holds video memory, stop it (nvidia-smi "
+                             "lists them); otherwise use a smaller --ctx, --ub 256 or --kv q8_0 or q4_0" % ", ".join(str(d[2]) for d in self.order))
         if best[0] == best[1]:  # no layer is outside the GPUs
             blocks = self.favour_fast(best[0])
             best = (blocks, list(blocks))
         return self.spare(*best)
 
 
+def choose(a, model, order):
+    """(plan, spare MiB). Without boards, what the user did not set (--kv, --ub) is chosen here: the first setting in this list with all
+    layers on the GPUs, or else the one with the most. More precise KV first, then smaller buffers, then the embedding on the CPU."""
+    auto = not a.cards and (a.kv is None or a.ub is None)
+    kvs = [a.kv] if a.kv else ["f16", "q8_0", "q4_0"] if auto else ["f16"]
+    sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True)]
+    if not auto:
+        sizes = [(a.ub or 512, False)]
+    best = error = None
+    for kv in kvs:
+        for ub, embd_cpu in sizes:
+            c = argparse.Namespace(**dict(vars(a), kv=kv, ub=ub, embd_cpu=embd_cpu))
+            plan = Plan(c, model, order)
+            try:
+                spare = plan.solve()
+            except SystemExit as e:
+                error = e
+                continue
+            outside = sum(map(len, plan.place()))
+            if best is None or outside < best[0]:
+                best = (outside, plan, spare)
+            if not outside:
+                return plan, spare
+    if best is None:
+        raise error
+    return best[1], best[2]
+
+
 def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
-    ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), default="f16")
+    ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16; q8_0 or q4_0 if that keeps more layers on the GPUs")
+    ap.set_defaults(ub=None)
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
     ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
@@ -229,9 +266,12 @@ def main():
     a, extra = options()
     model = read_model(a.model)
     layers = model[2]
-    plan = Plan(a, model, lib.gpu_order(a))
+    plan, spare = choose(a, model, lib.gpu_order(a))
+    a = plan.a  # with the chosen --kv and --ub
     main_gpu = plan.order[-1][0]
-    spare = plan.solve()
+    say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", embedding and output layer on the CPU" if a.embd_cpu else ""))
+    if a.kv != "f16":
+        say("note    : the KV cache is %s, less precise than f16 (--kv f16 keeps it exact and moves more layers to the CPU)" % a.kv)
     n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
     jobs = -(-a.step // 4)  # per layer and step, one after the other
     seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
@@ -266,6 +306,8 @@ def main():
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port]
     drafts = (["ngram-mod"] if a.ngram else []) + (["draft-dflash2"] if a.dflash else [])  # ngram-mod goes first where it has a draft
+    if cpu or a.embd_cpu:
+        cmd += ["--load-mode", "none"]  # llama.cpp advises it when tensors stay on the CPU; options after "--" override it
     if drafts:
         cmd += ["--spec-type", ",".join(drafts)]
     if a.ngram:  # n-min 0: also short continuations; n-max 32 was the best of 16, 32 and llama.cpp's defaults for code on an RTX 3060 (0xVirlx)

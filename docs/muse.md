@@ -43,11 +43,11 @@ scripts/bantam.sh muse --ctx 16384
 | + RTX 2060 | 18 | 25 | 34 |
 
 tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude and
-assumes enough RAM, so with 16 GB expect less.
+assumes enough RAM.
 
 - **The figures of the 3060 are probably too high.** The same simple model gives 26 tok/s for the IQ3_XXS file below, where 21 were measured.
 - **All three cards for Muse** add nothing over 3060 + 2060 in this estimate. The third card is better used for a second model.
-- **16 GB RAM (the target PC): do not run both models at once.** Delete one pool from the file, or use 24 GB or more.
+- **The target PC has one RTX 3060 and 24 GB RAM: run one model at a time.** With less than 24 GB, never both.
 - **Qwen4 on the 2060, Muse on the 3060 + 1660:** [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json). It assumes card 0 = 2060,
   1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
 
@@ -91,6 +91,19 @@ scripts/bantam.sh muse --ctx 16384
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
 - **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
   in their data).
+
+## What the planner chooses by itself
+
+Without boards, and unless you give `--kv` or `--ub`: the first of these with all layers on the GPUs, else the one with the most there.
+KV cache f16, then q8_0, then q4_0 (less precise; the plan says so); for each: `--ub 512`, `--ub 256`, then `--ub 256` with the embedding
+and output layer on the CPU. With layers on the CPU the model is loaded with `--load-mode none`. **Not measured on a card.**
+
+Open from [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5):
+
+- Whether 256K now fits one RTX 3060 as it did for [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) is unknown.
+- His f16 sliding-window KV beside q4_0 needs a llama.cpp change that the pinned engine does not have.
+- DFlash2 stays opt-in (`--dflash`): it needs its own file and video memory.
+- His `sm_86` IQ3_XXS kernel is already in `patches/fast-engine`.
 
 ## Q4_K with the boards
 
