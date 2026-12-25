@@ -387,7 +387,7 @@ nvidia-smi -L                                     # check: one line per card, wi
 2. Prepare Qwen4 (Strata, on the 2060):
 ```bash
 scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --gpu 0            # check: the last line starts with "ready"
+scripts/bantam.sh strata setup --main 0           # check: the last line starts with "ready"
 ```
 3. Prepare Muse (llama.cpp, on the 1660):
 ```bash
