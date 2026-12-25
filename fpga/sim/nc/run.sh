@@ -20,7 +20,7 @@ for t in "$@"; do
     gdnmem) build nc_gdn_sys tb_gdnmem.cpp gdnmem; "$OUT/gdnmem/sim" 160 ;;
     chain) build nc_gdn_sys tb_chain.cpp chain; for n in 4 3 2; do "$OUT/chain/sim" $n; done ;;
     func) build nc_func tb_func.cpp; "$OUT/nc_func/sim" ;;
-    xchg) build nc_xchg_sim tb_xchg.cpp; for n in 1 2 3 4; do "$OUT/nc_xchg_sim/sim" $n; done; "$OUT/nc_xchg_sim/sim" 4 dead ;;
+    xchg) build nc_xchg_sim tb_xchg.cpp; for n in 1 2 3 4; do "$OUT/nc_xchg_sim/sim" $n; done; "$OUT/nc_xchg_sim/sim" 4 dead; for g in "1 1" "3 2" "4 2"; do "$OUT/nc_xchg_sim/sim" $g; done ;;
     hc) build nc_hc tb_hc.cpp; "$OUT/nc_hc/sim" ;;
     quant) build nc_quant tb_quant.cpp; "$OUT/nc_quant/sim" ;;
     *) echo "unknown test $t"; exit 2 ;;
