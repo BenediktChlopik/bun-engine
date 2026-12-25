@@ -42,9 +42,11 @@ scripts/bantam.sh muse --ctx 16384
 | + GTX 1660 | 15 | 25 | 34 |
 | + RTX 2060 | 18 | 25 | 34 |
 
-tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude.
+tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude and
+assumes enough RAM, so with 16 GB expect less.
 
 - **All three cards for Muse** add nothing over 3060 + 2060 in this estimate. The third card is better used for a second model.
+- **16 GB RAM (the target PC): do not run both models at once.** Delete one pool from the file, or use 24 GB or more.
 - **Qwen4 on the 2060, Muse on the 3060 + 1660:** [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json). It assumes card 0 = 2060,
   1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
 
