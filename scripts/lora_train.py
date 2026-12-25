@@ -14,8 +14,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# attention and the shared expert. The routed experts stay out (one adapter for each of thousands), and so do the weights
-# that llama.cpp stores in pairs (in_proj_qkv with in_proj_z, in_proj_a with in_proj_b): no adapter fits those
+# attention and the shared expert. The routed experts stay out (one adapter for each of thousands). So do, by default, the weights that
+# llama.cpp stores in pairs (in_proj_qkv with in_proj_z, in_proj_a with in_proj_b); --targets can add them, "lora fit" or "merge" joins them
 TARGETS = "q_proj,k_proj,v_proj,o_proj,out_proj,shared_expert.gate_proj,shared_expert.up_proj,shared_expert.down_proj"
 NOT_TEXT = re.compile(r"(^|\.)(visual|vision_model|vision_tower|mtp)(\.|$)")
 

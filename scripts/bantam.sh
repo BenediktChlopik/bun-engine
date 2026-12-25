@@ -40,7 +40,7 @@
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
 #   scripts/bantam.sh users add|remove NAME, users list   their keys (scripts/users.py)
 #   scripts/bantam.sh bench URL --users N    N requests at once: speed of each one and in total
-#   scripts/bantam.sh lora prepare|train|convert|check|merge|on|off|compare   a LoRA adapter for Qwen4: train it on a large
+#   scripts/bantam.sh lora prepare|train|convert|check|fit|merge|on|off|compare   a LoRA adapter for Qwen4: train it on a large
 #                                      GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)
 #   scripts/bantam.sh pools example|plan|up   several models at once, each on its own GPUs, boards and cores (scripts/pools.py)
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
