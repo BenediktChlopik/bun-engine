@@ -66,8 +66,8 @@ sudo apt-get install -y clang lld cmake ninja-build git python3 python3-pip curl
 ## 2. Get the source
 
 ```bash
-git clone https://github.com/BenediktChlopik/tritfabric-linux.git
-cd tritfabric-linux
+git clone https://github.com/BenediktChlopik/bun-engine.git
+cd bun-engine
 export ROOT="$PWD"
 git log --oneline | head -3
 ```
@@ -567,7 +567,7 @@ Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/beric
 starts it with settings for small cards: the faster card computes the model, the slower one holds experts or takes over some layers.
 
 ```bash
-git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
 scripts/bantam.sh strata setup           # engine and prepared model, ~20 GB more; no CUDA toolkit needed
 scripts/bantam.sh strata run             # 256K window, http://127.0.0.1:8080/v1

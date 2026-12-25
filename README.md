@@ -24,7 +24,7 @@ Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX
 x86-64 Linux, NVIDIA driver 580+, 32 GB RAM, SSD.
 
 ```bash
-git clone --recurse-submodules https://github.com/BenediktChlopik/tritfabric-linux && cd tritfabric-linux
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 scripts/bantam.sh download UD-IQ3_XXS   # ~28 GB
 scripts/bantam.sh strata setup          # ~20 GB more
 scripts/bantam.sh strata run            # http://127.0.0.1:8080/v1
