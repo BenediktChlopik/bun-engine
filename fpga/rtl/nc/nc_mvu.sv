@@ -1,6 +1,6 @@
 // TritFabric new core (NC) - matrix-vector unit: Y = W * X for up to 8 vectors in ONE pass over the weights.
 // Takes one matrix after the other (job_t) without a gap; the weights must arrive in the ring in the same order, one matrix right behind the
-// other (nc_stream.sv). Both DDR4 channels run in lockstep, channel c computes its own rows.
+// other (nc_mem.sv). Both DDR4 channels run in lockstep, channel c computes its own rows.
 //
 // Activation memory: 8 banks. The banks p and p + 4 hold the same, namely the lines of the tokens p and p + 4 (two regions). So in the x2 mode the
 // lanes p and p + 4 can read the two halves of a block for the same token, whichever of the two tokens it is.
@@ -57,20 +57,20 @@ module nc_mvu import nc_pkg::*; #(
   logic [3:0] ph;                                 // phase within the unit
   logic [31:0] uptr, ptr;                         // first word of the unit and of this cycle (the same in both channels)
   logic [2:0] need;                               // words this cycle needs from ptr on
-  logic [11:0] av [2];
+  logic [15:0] av [2];
   logic [2:0] jid;
   wire logic wide = fmt_wide(j.fmt), m3s = (j.fmt == F_IQ3S);
   function automatic logic [2:0] need2(input logic [2:0] f, input logic x2, input logic [3:0] p);
     return x2 ? 3'(fmt_word(f, p + 4'd1) - fmt_word(f, p)) + 3'(fmt_need(f, p + 4'd1)) : 3'(fmt_need(f, p));
   endfunction
-  always_ff @(posedge clk) for (int c = 0; c < 2; c++) av[c] <= avail[c][11:0];
+  always_ff @(posedge clk) for (int c = 0; c < 2; c++) av[c] <= avail[c][15:0];
   logic ok, last, last_blk, wrap, load;
   logic [31:0] uptr_n, ptr_n; logic [3:0] ph_n;
   logic [2:0] cnt_ok;
   always_comb begin
     last_blk = (blk == j.n_blk - 6'd1);
     last = (j.x2 || h) && (pair == 2'd3) && last_blk && (grp == j.n_grp - 13'd1);
-    for (int c = 0; c < 2; c++) cnt_ok[c] = (av[c] - ptr[11:0]) >= 12'(need);              // the ring holds at most 2,048 words
+    for (int c = 0; c < 2; c++) cnt_ok[c] = (av[c] - ptr[15:0]) >= 16'(need);              // far more than the ring can hold
     cnt_ok[2] = !(stall && j.strm);
     ok = run && !hold && (&cnt_ok);
     wrap = j.x2 ? (m3s ? ph == 4'd14 : ph[2:0] == 3'd6) : (m3s ? ph == 4'd15 : ph[2:0] == 3'd7);

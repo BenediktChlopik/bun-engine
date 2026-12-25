@@ -30,25 +30,6 @@ package nc_moe_pkg;
   localparam logic [1:0] T_GU = 2'd0, T_RT = 2'd1, T_DN = 2'd2;                     // kind of job in tag[9:8]
 endpackage
 
-// first word falls through, block RAM
-module nc_fifo #(parameter int W = 32, parameter int D = 512) (
-  input wire logic clk, rst_n, push, input wire logic [W-1:0] din, input wire logic pop, output logic [W-1:0] dout, output logic v, output logic [$clog2(D):0] cnt
-);
-  localparam int A = $clog2(D);
-  logic [W-1:0] mem [D]; logic [A:0] wp, rp;
-  wire logic rd = (wp != rp) && (!v || pop);
-  assign cnt = (wp - rp) + (A+1)'(v);
-  always_ff @(posedge clk) begin
-    if (push) begin mem[wp[A-1:0]] <= din; wp <= wp + 1'b1; end
-    if (rd) begin dout <= mem[rp[A-1:0]]; rp <= rp + 1'b1; v <= 1'b1; end
-    else if (pop) v <= 1'b0;
-    if (!rst_n) begin wp <= '0; rp <= '0; v <= 1'b0; end
-  end
-`ifndef SYNTHESIS
-  always_ff @(posedge clk) if (rst_n && push && (wp - rp) == (A+1)'(D)) $error("%m: overflow");
-`endif
-endmodule
-
 // ---- gate and up rows -> h --------------------------------------------------------------------------------------------------------------------------
 module nc_hpath import nc_pkg::*, nc_moe_pkg::*; (
   input  wire logic            clk, rst_n,
@@ -200,7 +181,7 @@ endmodule
 // ---- router --------------------------------------------------------------------------------------------------------------------------------------------
 module nc_router import nc_pkg::*, nc_moe_pkg::*; (
   input  wire logic            clk, rst_n, start,
-  input  wire logic [7:0]      tokens,
+  input  wire logic [7:0]      tokens, input wire logic [255:0] away,                  // away: experts that somebody else computes
   input  wire logic            l_v, output logic l_r, input wire logic [2:0] l_tok, input wire logic [8:0] l_id, input wire logic [31:0] l_d,
   input  wire logic            l_end,                                                // the last logit has been taken
   output logic                 p_we, output logic [2:0] p_tok, output logic [3:0] p_k, output logic [31:0] p_d,
@@ -275,7 +256,7 @@ module nc_router import nc_pkg::*, nc_moe_pkg::*; (
     else if (r3) begin
       ent_t x;
       c3 <= c3 + 6'd1; if (c3 == 6'd63) r3 <= 1'b0;
-      if (tokens[t3]) begin
+      if (tokens[t3] && !away[id3]) begin
         x = seen[id3] ? lst[ix] : '0;
         x.id = id3; x.mask[t3] = 1'b1; x.k[t3] = {1'b0, k3};
         lst[ix] <= x; e_we <= 1'b1; e_idx <= ix; e_d <= x;
@@ -288,9 +269,10 @@ module nc_router import nc_pkg::*, nc_moe_pkg::*; (
 endmodule
 
 // ---- the layer ---------------------------------------------------------------------------------------------------------------------------------------------
-module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048, parameter int MAX_OUTSTANDING = 64) (
+module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 8192, parameter int MAX_OUTSTANDING = 64) (
   input  wire logic            clk, rst_n,
   input  wire logic            start, input wire moe_cfg_t cfg, output logic busy, done,
+  input  wire logic [255:0]    away,                                                   // experts of this layer that a GPU computes; needs cfg.has_sh (it writes the first result of every token)
   output logic [6:0]           n_ex,                                                   // distinct experts of the layer
   // activation lines of x (and anything else) while the unit is idle
   input  wire logic            xw_v, input wire logic [2:0] xw_tok, input wire logic [7:0] xw_line, input wire logic [1183:0] xw_data,
@@ -304,15 +286,14 @@ module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048
   input  wire logic [575:0]    ch_rdata [2], input wire logic ch_rvalid [2]
 );
   // ---- matrix unit and its weights ----------------------------------------------------------------------------------------------------------------
-  logic jv, jr, sv, sr; job_t j_in, j_q; logic [9:0] cum_in, cum_q; logic jqv, jqr; logic [4:0] jqc; logic fence; logic [24:0] seg_a [2]; logic [24:0] seg_w;
-  logic [31:0] avail [2], rel [2], win_base [2]; logic win_req [2], win_valid [2]; logic [2303:0] win_data [2];
+  logic jv, jr; job_t j_in; logic [9:0] cum_in, cum_q; logic fence; logic [24:0] seg_a [2]; logic [24:0] seg_w;
   logic st_v, st_two, st_end, stall, m_idle, jd_v; logic [15:0] st_row; logic [7:0] st_en; logic [7:0][2:0] st_tok; logic [9:0] st_tag, jd_tag; logic [31:0] st_y [2][TOK];
   logic aw_v, hw_v; logic [2:0] aw_tok, hw_tok; logic [7:0] aw_line, hw_line; logic [1183:0] aw_data, hw_data;
-  nc_fifo #(.W($bits(job_t) + 10), .D(16)) u_jq (.clk, .rst_n, .push(jv), .din({cum_in, j_in}), .pop(jqv && jqr), .dout({cum_q, j_q}), .v(jqv), .cnt(jqc));
-  nc_mvu u_mvu (.clk, .rst_n, .aw_v, .aw_tok, .aw_line, .aw_data, .job_v(jqv), .job_r(jqr), .job(j_q), .fence_ok(fence), .stall, .idle(m_idle), .avail, .win_req, .win_base,
-                .win_valid, .win_data, .rel, .st_v, .st_two, .st_end, .st_row, .st_en, .st_tok, .st_tag, .st_y, .jd_v, .jd_tag, .or_re, .or_ch, .or_tok, .or_row8, .or_data);
-  nc_stream #(.RING_WORDS(RING_WORDS), .MAX_OUTSTANDING(MAX_OUTSTANDING)) u_str (.clk, .rst_n, .seg_v(sv), .seg_r(sr), .seg_addr(seg_a), .seg_words(seg_w), .avail, .rel, .win_req, .win_base,
-                .win_valid, .win_data, .ch_clk, .ch_rst_n, .ch_addr, .ch_read, .ch_ready, .ch_rdata, .ch_rvalid);
+  logic [24:0] no_a [2]; logic [575:0] no_d [2]; assign no_a = '{25'd0, 25'd0}; assign no_d = '{576'd0, 576'd0};
+  nc_mat #(.RING_WORDS(RING_WORDS), .MAX_OUTSTANDING(MAX_OUTSTANDING)) u_mat (.clk, .rst_n, .jv, .jr, .job(j_in), .side(cum_in), .addr(seg_a), .words(seg_w), .head_v(), .head(), .head_side(cum_q),
+                .fence_ok(fence), .aw_v, .aw_tok, .aw_line, .aw_data, .stall, .st_v, .st_two, .st_end, .st_row, .st_en, .st_tok, .st_tag, .st_y, .jd_v, .jd_tag, .idle(m_idle),
+                .or_re, .or_ch, .or_tok, .or_row8, .or_data, .rs_v(1'b0), .rs_r(), .rs_addr(no_a), .rs_words(25'd0), .rd_v(), .rd_pop(1'b0), .rd_d(), .ws_v(1'b0), .ws_r(), .ws_addr(no_a), .ws_words(25'd0),
+                .wd_v(1'b0), .wd_room(), .wd_d(no_d), .ch_write(), .ch_wdata(), .ch_clk, .ch_rst_n, .ch_addr, .ch_read, .ch_ready, .ch_rdata, .ch_rvalid);
   always_ff @(posedge clk) begin
     aw_v <= (xw_v | hw_v) & rst_n; aw_tok <= hw_v ? hw_tok : xw_tok; aw_line <= hw_v ? hw_line : xw_line; aw_data <= hw_v ? hw_data : xw_data;
   end
@@ -331,7 +312,7 @@ module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048
                 .h_v, .h_end, .h_last, .h_tok, .h_k, .h_i, .h_d, .l_v, .l_r, .l_tok, .l_id, .l_d);
   nc_hquant u_q (.clk, .rst_n, .h_v, .h_end, .h_last, .h_tok, .h_k, .h_i, .h_d, .set_busy(sb), .sb_tok(sb_t), .sb_blk(sb_b), .busy(bsy), .h_rows(cfg.h_rows), .h_off(cfg.h_off), .h_line(cfg.h_line),
                  .p_tok(pq_t), .p_k(pq_k), .p_d(pq_d), .aw_v(hw_v), .aw_tok(hw_tok), .aw_line(hw_line), .aw_data(hw_data), .fin);
-  nc_router u_r (.clk, .rst_n, .start, .tokens(cfg.tokens), .l_v, .l_r, .l_tok, .l_id, .l_d, .l_end, .p_we(rt_we), .p_tok(rp_t), .p_k(rp_k), .p_d(rp_d), .e_we(re_we), .e_idx(re_i), .e_d(re_d),
+  nc_router u_r (.clk, .rst_n, .start, .tokens(cfg.tokens), .away, .l_v, .l_r, .l_tok, .l_id, .l_d, .l_end, .p_we(rt_we), .p_tok(rp_t), .p_k(rp_k), .p_d(rp_d), .e_we(re_we), .e_idx(re_i), .e_d(re_d),
                  .done(r_done), .n(r_n));
   // all logits taken: count them (two values per row and token; the router is a matrix with 4 rows per group: Q8_0, Q6_K)
   logic [11:0] lc, lc_all;
@@ -347,10 +328,10 @@ module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048
   // one job: entry -> address and job (2 cycles), then into both queues
   logic p1v, p2v; ent_t p1e; logic [1:0] p1k; logic p1s; logic [6:0] p1i; mat_t p1m; logic p1l; logic [9:0] cums [128];
   function automatic logic [3:0] pop8(input logic [7:0] x); logic [3:0] n; n = '0; for (int i = 0; i < 8; i++) n = n + 4'(x[i]); return n; endfunction
-  wire logic room = sr && (jqc < 5'd12) && !p1v && !p2v;                                  // issue one at a time: a job is worth hundreds of cycles
+  wire logic room = jr && !p1v && !p2v && !jv;                                  // issue one at a time: a job is worth hundreds of cycles
   wire logic cfl = |(p1e.mask[3:0] & p1e.mask[7:4]);                                      // two tokens of a pair want it
   always_ff @(posedge clk) begin
-    done <= 1'b0; p1v <= 1'b0; p2v <= p1v & rst_n; jv <= 1'b0; sv <= 1'b0;
+    done <= 1'b0; p1v <= 1'b0; p2v <= p1v & rst_n; jv <= 1'b0;
     if (fin) fin_c <= fin_c + 10'd1;
     if (jd_v) nd <= nd + 7'd1;
     if (p2v) nj <= nj + 7'd1;
@@ -361,12 +342,12 @@ module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048
       end
       ROUTER: if (room) begin p1v <= 1'b1; p1k <= T_RT; p1s <= 1'b1; p1m <= cfg.router; p1e <= '{k: '0, mask: cfg.tokens, id: 8'd0}; p1i <= '0; p1l <= 1'b0; st <= cfg.has_sh ? SH_GU : WAIT_R; end
       SH_GU: if (room) begin p1v <= 1'b1; p1k <= T_GU; p1s <= 1'b1; p1m <= cfg.sh_gu; p1e <= '{k: {8{4'd8}}, mask: cfg.tokens, id: 8'd0}; p1i <= 7'd64; p1l <= 1'b0; st <= cfg.has_router ? WAIT_R : EX_GU; end
-      WAIT_R: if (r_done) begin en <= r_n; st <= EX_GU; end
+      WAIT_R: if (r_done) begin en <= r_n; st <= (r_n == 0) ? SH_DN : EX_GU; end
       EX_GU: if (room) begin
         p1v <= 1'b1; p1k <= T_GU; p1s <= 1'b0; p1m <= cfg.ex_gu; p1e <= lst[ei[5:0]]; p1i <= ei; p1l <= 1'b0;
         ei <= ei + 7'd1; if (ei == en - 7'd1) begin ei <= '0; st <= cfg.has_sh ? SH_DN : EX_DN; end
       end
-      SH_DN: if (room) begin p1v <= 1'b1; p1k <= T_DN; p1s <= 1'b1; p1m <= cfg.sh_dn; p1e <= '{k: {8{4'd8}}, mask: cfg.tokens, id: 8'd0}; p1i <= 7'd64; p1l <= 1'b1; st <= EX_DN; end
+      SH_DN: if (room) begin p1v <= 1'b1; p1k <= T_DN; p1s <= 1'b1; p1m <= cfg.sh_dn; p1e <= '{k: {8{4'd8}}, mask: cfg.tokens, id: 8'd0}; p1i <= 7'd64; p1l <= 1'b1; st <= (en == 0) ? DRAIN : EX_DN; end
       EX_DN: if (room) begin
         p1v <= 1'b1; p1k <= T_DN; p1s <= 1'b0; p1m <= cfg.ex_dn; p1e <= lst[ei[5:0]]; p1i <= ei; p1l <= !cfg.has_sh && ei == 0;
         ei <= ei + 7'd1; if (ei == en - 7'd1) st <= DRAIN;
@@ -386,7 +367,7 @@ module nc_moe import nc_pkg::*, nc_moe_pkg::*; #(parameter int RING_WORDS = 2048
       if (p1k == T_GU) begin cum <= cum + (10'(pop8(p1e.mask)) << two); cums[p1i] <= cum + (10'(pop8(p1e.mask)) << two); end
       cum_in <= cums[p1i];
     end
-    if (p2v) begin jv <= 1'b1; sv <= 1'b1; end
+    if (p2v) jv <= 1'b1;
     if (start) fresh <= 8'hFF;
     if (!rst_n) begin st <= IDLE; busy <= 1'b0; end
   end

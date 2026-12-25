@@ -82,4 +82,22 @@ module nc_mac_tile (
   assign s0 = sum[13:0];
   assign s1 = sum[27:14] + 14'(sum[13]);           // undo the borrow of a negative lower sum
 endmodule
+// first word falls through, block RAM
+module nc_fifo #(parameter int W = 32, parameter int D = 512) (
+  input wire logic clk, rst_n, push, input wire logic [W-1:0] din, input wire logic pop, output logic [W-1:0] dout, output logic v, output logic [$clog2(D):0] cnt
+);
+  localparam int A = $clog2(D);
+  logic [W-1:0] mem [D]; logic [A:0] wp, rp;
+  wire logic rd = (wp != rp) && (!v || pop);
+  assign cnt = (wp - rp) + (A+1)'(v);
+  always_ff @(posedge clk) begin
+    if (push) begin mem[wp[A-1:0]] <= din; wp <= wp + 1'b1; end
+    if (rd) begin dout <= mem[rp[A-1:0]]; rp <= rp + 1'b1; v <= 1'b1; end
+    else if (pop) v <= 1'b0;
+    if (!rst_n) begin wp <= '0; rp <= '0; v <= 1'b0; end
+  end
+`ifndef SYNTHESIS
+  always_ff @(posedge clk) if (rst_n && push && (wp - rp) == (A+1)'(D)) $error("%m: overflow");
+`endif
+endmodule
 `default_nettype wire

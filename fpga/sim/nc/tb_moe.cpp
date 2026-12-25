@@ -1,6 +1,6 @@
 // The complete expert layer (nc_moe.sv) behind the model of two DDR4 channels: x in, y out. The weights are random bytes in ggml's own formats, mixed as in
 // Unsloth's UD-IQ3_XXS file. The reference decodes them like ggml and computes with doubles; only the 8-bit activations are quantized the same way.
-//   tb_moe full             one board has all rows, with router and shared expert
+//   tb_moe full             one board has all rows, with router and shared expert; also with a part of the experts, or all of them, computed by somebody else
 //   tb_moe share N          one board has 1 / N of the rows (its h rows, zeros for those of the others): what a layer costs on N boards, experts only
 #include "Vnc_moe.h"
 #include "nc_ref.hpp"
@@ -74,7 +74,8 @@ static std::vector<Act> quant(const std::vector<double>& x) {
 
 struct Result { uint64_t cyc; int distinct, pairs; double gb, util; bool ok; };
 // kind: formats of gate + up and of down
-static Result layer(double mhz, int fgu, int fdn, int N, int B, bool router, double alike, int want, bool check, int fsh = kQ8) {
+static Result layer(double mhz, int fgu, int fdn, int N, int B, bool router, double alike, int want, bool check, double away = 0) {     // away: share of the experts that somebody else computes
+    const int fsh = kQ8;
     Tb tb(mhz); auto& t = tb.t; const int part = N > 1 ? 1 : 0, Rgu = 512 / N, Rdn = 1024 / N, off = part * Rgu;
     Mat rt, sg, sd, eg, ed; uint32_t at = 100;
     const auto place = [&](Mat& m, int f, int nb, int rows, int n) { m.f = f; m.nb = nb; m.rows = rows; m.words = uint32_t(nc_words(f, size_t(rows), size_t(nb))); m.at = at; at += m.words * uint32_t(n); };
@@ -110,7 +111,8 @@ static Result layer(double mhz, int fgu, int fdn, int N, int B, bool router, dou
         for (int b = 0; b < B; b++) { std::set<int> s; while (s.size() < 8) s.insert(next < pool.size() && (rnd(100) < uint64_t(100 * want / (8 * B))) ? pool[next++] : next ? pool[rnd(next)] : pool[next++]);
             int k = 0; double q = 0; for (int e : s) { sel[b][k] = e; p[b][k] = float(.05 + double(rnd(1000)) / 1000); q += p[b][k++]; } for (k = 0; k < 8; k++) p[b][k] = float(p[b][k] / q); }
     }
-    for (int b = 0; b < B; b++) for (int k = 0; k < 8; k++) dist.insert(sel[b][k]);
+    bool aw[256]; for (int e = 0; e < 256; e++) { aw[e] = double(rnd(1000)) < 1000 * away; if (e % 32 == 0) t.away[size_t(e / 32)] = 0; t.away[size_t(e / 32)] |= uint32_t(aw[e]) << (e % 32); }
+    for (int b = 0; b < B; b++) for (int k = 0; k < 8; k++) if (!aw[sel[b][k]]) dist.insert(sel[b][k]);
     std::vector<Raw> gu(256), dn(256); Raw su, sdn;
     for (int e : dist) { gu[e] = make(eg, .03); store(eg, gu[e], e); dn[e] = make(ed, .04); store(ed, dn[e], e); }
     if (router) { su = make(sg, .03); store(sg, su, 0); sdn = make(sd, .04); store(sd, sdn, 0); }
@@ -153,7 +155,7 @@ static Result layer(double mhz, int fgu, int fdn, int N, int B, bool router, dou
                 const auto hq = quant(h);
                 for (int c = 0; c < 2; c++) for (int r = 0; r < Rdn; r++) y[size_t(c * Rdn + r)] += w * double(mul(md, d.c[c], r, hq.data()));
             };
-            for (int k = 0; k < 8; k++) expert(eg, gu[sel[b][k]], ed, dn[sel[b][k]], p[b][k]);
+            for (int k = 0; k < 8; k++) if (!aw[sel[b][k]]) expert(eg, gu[sel[b][k]], ed, dn[sel[b][k]], p[b][k]);
             if (router) expert(sg, su, sd, sdn, p[b][8]);
             double et = 0, st = 0;
             for (int c = 0; c < 2; c++) for (int r = 0; r < Rdn; r += 8) {
@@ -177,6 +179,11 @@ int main(int argc, char** argv) {
             if (k && B == 3) continue;
             const Result r = layer(200, kinds[k][0], kinds[k][1], 1, B, true, B == 8 ? .5 : .3, 0, true);
             std::printf("  router, shared expert (Q8_0), %d experts (%s / %s) for %d tokens, 1 board: %llu cycles, DDR4 busy %.0f %%\n", r.distinct, name[kinds[k][0]], name[kinds[k][1]], B, (unsigned long long)r.cyc, 100 * r.util);
+            ok &= r.ok;
+        }
+        for (double a : {.6, 1.0}) {
+            const Result r = layer(200, kIQ3XXS, kIQ3S, 1, 8, true, .5, 0, true, a);
+            std::printf("  the same with %.0f %% of the experts on a GPU: %d experts here, %llu cycles\n", 100 * a, r.distinct, (unsigned long long)r.cyc);
             ok &= r.ok;
         }
     } else {
