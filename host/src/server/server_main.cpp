@@ -607,7 +607,7 @@ void Session::preload_hot_weights() {
 #else
     // a copy in 2 MB pages; with too little free memory the weights stay in the file cache, where the system can drop them
     const uint64_t room = available_bytes();
-    if (o_.huge_weights && room > (uint64_t{7} << 30)) huge = eng_->weights_to_huge_pages(room > total + (uint64_t{4} << 30));
+    if (o_.huge_weights && room > (uint64_t{6} << 30)) huge = eng_->weights_to_huge_pages(room > total + (uint64_t{4} << 30));
     for (const Range& r : ranges) mem::read_ahead(r.p, r.n);  // what is still in the file
 #endif
     const double read_ms = now_ms() - t0;

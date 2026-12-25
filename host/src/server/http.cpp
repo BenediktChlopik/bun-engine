@@ -199,6 +199,9 @@ void HttpServer::start() {
 #ifdef _WIN32
     BOOL excl = TRUE;  // refuse to share the port with another listener
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+#else
+    const int on = 1;  // Linux: a restart must not wait a minute for old connections; a second listener is still refused
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
 #endif
     if (::bind(s, res->ai_addr, static_cast<int>(res->ai_addrlen)) != 0 || ::listen(s, SOMAXCONN) != 0) {
         const int err = WSAGetLastError();
