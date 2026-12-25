@@ -413,6 +413,9 @@ services). These are single smoke measurements of the server path, not the 3-rep
     prompt took 344 s; on the SSD a fault is ~0.1 ms, `ple` drops out of the profile, and the same class of request
     runs at 16 – 18 tok/s with prefill at 91 – 94 tok/s. That is why the script looks for the model on an SSD path
     first. More free RAM has the same effect.
+- **Linux:** the server moves the hot weights into 2 MB pages when enough RAM is free (`--no-huge-weights` turns it off), reads the 16 table rows of a token at the
+  same time, and with `--expert-counts FILE` adds up which experts are chosen (`scripts/start_server.sh` does that; `scripts/bantam.sh board pack` uses it)
+  ([measured](linux.md#what-changed)).
 - **Speculation.** `--spec-ngram K` verifies up to K draft tokens (copied from earlier context by n-gram match) in one
   batch; a draft is kept only when the token sampled from its own logits row equals it, so the output distribution is
   unchanged. It pays off on repetitive output (code edits, quoted text) and costs nothing otherwise.

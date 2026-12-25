@@ -23,7 +23,7 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 
 - [ ] GPUs alone: `strata run`, `strata tune`, `bench --runs 3 --json`, `bench --fill 200000`.
 - [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
-- [ ] One real board, then several.
+- [ ] One real board (`board pack`, `board tune`, `bench`), then several.
 - [ ] DFlash2 acceptance and tok/s; how much the two `dual` servers slow each other (`bench --with`).
 
 ### Several users: what could be done

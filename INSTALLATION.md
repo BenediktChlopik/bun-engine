@@ -331,6 +331,8 @@ CARDS=1 scripts/bantam.sh dual --strata             # check: "ready" for the GPU
 scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # in a second terminal
 CARDS=1 scripts/bantam.sh dual --ctx 65536          # the same with llama.cpp on the GPUs
 ```
+Window of the board server: 65536 tokens; `CTX=131072` in front of the command costs about 2 % of its speed (measured by the original project).
+
 If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half), the same number for
 `board pack` and `board tune`, because the shares depend on it.
 
