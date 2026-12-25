@@ -264,7 +264,8 @@ build_fast() {
   "$FAST/build/bin/llama-server" --list-devices
   if ! build_fast_plugin; then  # seen on NixOS: cmake finds no Threads. The engine itself is built.
     rm -f "$FAST_PLUGIN"
-    echo "note: the FPGA plugin did not build (message above). Without boards (CARDS=0) it is not needed."
+    echo "note: the FPGA plugin did not build (message above; details: build-fast/CMakeFiles/CMakeConfigureLog.yaml)."
+    echo "note: without boards (CARDS=0) it is not needed."
   fi
 }
 

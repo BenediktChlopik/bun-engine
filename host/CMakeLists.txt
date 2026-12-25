@@ -99,8 +99,9 @@ else()
         target_compile_options(bun_engine_compile_opts INTERFACE -fsanitize=address)
         target_link_options(bun_engine_compile_opts INTERFACE -fsanitize=address)
     endif()
-    find_package(Threads REQUIRED)
-    target_link_libraries(bun_engine_compile_opts INTERFACE Threads::Threads)
+    # no find_package(Threads): its probe failed on NixOS (issue 5); every Linux compiler takes -pthread
+    target_compile_options(bun_engine_compile_opts INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-pthread>)
+    target_link_options(bun_engine_compile_opts INTERFACE -pthread)
 endif()
 
 enable_testing()

@@ -96,7 +96,7 @@ sections are not covered. Ask the human before changing the system configuration
   programs.nix-ld.libraries = with pkgs; [ stdenv.cc.cc zlib ];
 }
 ```
-2. Check, then work inside the shell of this repository (it brings CUDA 12, cmake, ninja, git, Python and aria2):
+2. Check, then work inside the shell of this repository (it brings CUDA 12, clang++ for the FPGA plugin, cmake, ninja, git, Python and aria2):
 ```bash
 nvidia-smi --query-gpu=name,driver_version --format=csv   # check: every card, driver 580 or newer
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
