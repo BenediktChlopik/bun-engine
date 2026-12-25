@@ -8,7 +8,7 @@ from make_trunk_gguf import Reader
 
 STR, ARR, FLOATS = 8, 9, (6, 12)
 BLOCK = {0: 1024, 1: 512, 2: 144, 3: 160, 6: 176, 8: 272, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 16: 66, 17: 74, 18: 98, 20: 144, 21: 110, 22: 82, 23: 136,
-         30: 512}  # tensor type -> bytes per 256 weights
+         30: 512, 34: 54}  # tensor type -> bytes per 256 weights
 SPEED = (("2060 super", 448), ("2060", 336), ("1660 super", 336), ("1660 ti", 288), ("1660", 192))  # GB/s
 LONG_SPIN = "2000"  # us: longer than the GPU needs for a layer, so the expert threads need not be woken up in every one
 

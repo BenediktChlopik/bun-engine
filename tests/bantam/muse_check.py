@@ -26,6 +26,7 @@ ap.add_argument("--cards", default="2")
 ap.add_argument("--cpu-rows", default="auto", help="as muse.py: share of the rows of the boards' layers that the CPU computes")
 ap.add_argument("--n", type=int, default=16)
 ap.add_argument("--users", type=int, default=1)
+ap.add_argument("--ternary", action="store_true", help="TQ1_0 feed-forward weights as in the muse-ternary files; use with --cards 0")
 ap.add_argument("--vram", default="RPC0=1050,RPC1=1050")
 o = ap.parse_args()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +36,16 @@ argv, sys.argv = sys.argv, sys.argv[:1]
 from make_synthetic_model import ARR, BLK, BOOL, F32, FL, I32, Q4_K, Q6_K, STR, U32, fill, kv, s  # noqa: E402
 sys.argv = argv
 E, FF, VOCAB, LAYERS, PORT = 6656, 19968, 1024, 5, 18097
+
+
+TQ1_0 = 34
+
+
+def ternary_blocks(rng, n):
+    """n blocks of 52 bytes of packed trits and one f16 scale"""
+    b = rng.integers(0, 256, (n, 54), dtype=np.uint8)
+    b[:, 52:] = np.frombuffer(np.float16(0.02).tobytes(), np.uint8)
+    return b.tobytes()
 
 
 def make(path):
@@ -54,7 +65,10 @@ def make(path):
             ("attn_output", Q4_K, [4096, E]), ("attn_q_norm", F32, [128]), ("attn_k_norm", F32, [128]), ("attn_gate", Q4_K, [E, 4096]), ("ffn_norm", F32, [E]),
             ("post_ffw_norm", F32, [E]), ("ffn_gate", Q4_K, [E, FF]), ("ffn_up", Q4_K, [E, FF]),
             ("ffn_down", Q6_K if i == 1 else Q4_K, [FF, E])]]  # layer 1: a type the boards cannot take
-    size = lambda ty, ne: int(np.prod(ne)) // BLK[ty][0] * BLK[ty][1]
+    if o.ternary:
+        t = [(n, TQ1_0 if ".ffn_" in n and not n.endswith("norm.weight") else ty, ne) for n, ty, ne in t]
+    blk = {**BLK, TQ1_0: (256, 54)}
+    size = lambda ty, ne: int(np.prod(ne)) // blk[ty][0] * blk[ty][1]
     head, off = [struct.pack("<IIQQ", 0x46554747, 3, len(t), len(k))] + k, 0
     for n, ty, ne in t:
         head.append(s(n) + struct.pack("<I%dQIQ" % len(ne), len(ne), *ne, ty, off))
@@ -64,7 +78,7 @@ def make(path):
     with open(path + ".part", "wb") as f:
         f.write(head + b"\0" * (-len(head) % 32))
         for n, ty, ne in t:
-            b = fill(rng, n, ty, ne)
+            b = ternary_blocks(rng, size(ty, ne) // 54) if ty == TQ1_0 else fill(rng, n, ty, ne)
             f.write(b + b"\0" * (-len(b) % 32))
     os.replace(path + ".part", path)
 
@@ -117,7 +131,7 @@ def run(name, cmd, env, at_once=1):
 
 
 os.makedirs(o.work, exist_ok=True)
-model = os.path.join(o.work, "muse-synthetic.gguf")
+model = os.path.join(o.work, "muse-synthetic-ternary.gguf" if o.ternary else "muse-synthetic.gguf")
 if not os.path.exists(model):
     make(model)
 small = ["--cache-ram", "0", "--no-repack"]
@@ -132,9 +146,9 @@ finally:
     for w in workers:
         w.terminate()
 print("\n".join("  " + x[:170] for x in log.splitlines() if "[bun-engine]" in x or x.startswith(("RPC", "FPGA", "CPU", "note", "users"))))
-bad = "layer calls on the FPGAs" not in log
+bad = "layer calls on the FPGAs" not in log and o.cards != "0"
 share = re.search(r"^CPU rows: (\d+) %", log, re.M)
-if not share or (int(share[1]) > 0) != ("[bun-engine] the CPU computes" in log):
+if o.cards != "0" and (not share or (int(share[1]) > 0) != ("[bun-engine] the CPU computes" in log)):
     print("the CPU's share of the plan did not arrive")
     bad = True
 if o.users > 1:

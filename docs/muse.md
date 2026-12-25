@@ -16,6 +16,34 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CAR
 **Limits:** the boards cannot take 3-bit layers (`muse.py` accepts Q4_K only), so this runs on GPUs and CPU. Not tested, speed not estimated.
 The draft model is a Q4_K file. **If you want the boards to help, use Q4_K** as described below; every number on this page is about Q4_K.
 
+## Ternary files
+
+From HCHs ([pure](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF),
+[hybrid](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF), Apache 2.0 and Meta's usage policy). We download their
+**TQ1_0 repacks**: a standard type that the llama.cpp of `build-fast` computes in CUDA, so their llama.cpp fork is not needed.
+
+| Model | Feed-forward weights | Size | Perplexity (lower is better) | KLD to official |
+|---|---|---:|---:|---:|
+| Official Q4_K | 4 bit | 15.7 GB | 6.3 | 0 |
+| Hybrid (`muse-ternary-hybrid`) | gate and up ternary, down 4 bit | 11.7 GB | 9.25 | 0.503 |
+| Pure (`muse-ternary`) | all ternary | 8.8 GB | 16.93 | 1.178 |
+
+The quality numbers are the authors' (WikiText-2, state of December 2026), not ours. **The pure model is a big loss in quality**; the authors
+recommend the hybrid for chat.
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse-ternary-hybrid
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+```
+
+- **Boards:** not usable with these files; `muse.py` gives them Q4_K layers only.
+- **Speed** (`scripts/estimate_tps.py`): estimates as for any weights; nobody has measured CUDA's ternary kernels on these cards.
+- **Tested:** `tests/bantam/muse_check.py --ternary --cards 0`: a small random TQ1_0 model on CPU, 16 of 16 tokens equal. Not tested: the real
+  files, CUDA.
+- [g023's PTQ1_0 model](https://huggingface.co/g023/Ternary-Muse-Glimmer-1.5-30B-PTQ1_0) is not supported: its repository holds the GGUF only,
+  and we found no published program that runs it.
+
 ## Q4_K with the boards
 
 ```bash

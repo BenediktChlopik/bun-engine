@@ -195,3 +195,15 @@ for n in range(1, 5):
     t = [gpus + left * h / 40 + ffn_seconds(6656, 19968, n, f, left, bw) for h, bw in ((HANDOFF[1], 20e9), (HANDOFF[0], 40e9))]
     print("  %d board(s): CPU share %.0f %% (%.1f GB of RAM), %d layers on boards + CPU, %d on the CPU alone: %4.1f - %4.1f tok/s"
           % (n, f * 100, f * b * FFN / 1e9, b, left - b, 1 / t[0], 1 / t[1]))
+
+
+# Ternary Muse (HCHs, TQ1_0): the same model of the machine. Everything outside the feed-forward layers is INT4 as Q4_1 (5 bits), the boards
+# cannot take these files. CUDA's TQ1_0 kernels on these cards: nobody has measured them, so they count like any other weights.
+print("Muse Glimmer 1.5 30B ternary (TQ1_0), 16K, no draft model, no boards")
+for name, bits in (("pure", 3 * 1.6875), ("hybrid", 2 * 1.6875 + 5)):
+    layer, rest = 6656 * 19968 * bits / 8, REST * 5 / 4.5
+    for cards, bws in (("RTX 2060 + GTX 1660", (336e9, 192e9)), ("RTX 2060", (336e9,)), ("GTX 1660", (192e9,))):
+        on = max(0, min(52, int((len(bws) * 4.8e9 - rest) / layer)))
+        gpu = sum((rest + on * layer) / len(bws) / (0.75 * bw) for bw in bws)
+        t = [gpu + (52 - on) * layer / c for c in (20e9, 40e9)]
+        print("  %-6s %-20s %2d layers on the GPUs: %4.1f - %4.1f tok/s" % (name, cards, on, 1 / t[0], 1 / t[1]))

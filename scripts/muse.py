@@ -228,7 +228,7 @@ def main():
                "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if a.cards and not fpga:
-        say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))
+        say("note    : the boards have nothing to do" + ("" if any(g for _, g in layers) else ": they need Q4_K feed-forward weights"))  # also for ternary (TQ1_0) files
     if a.dflash:
         say("draft   : DFlash2 on %s, %d MiB" % (main_gpu, plan.draft))
     if a.users > 1:

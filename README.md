@@ -44,6 +44,22 @@ Q4_K (the boards cannot take 3-bit), llama.cpp, 16K window, no draft model.
 
 Different file format and window: do not read the two tables as a fair model comparison.
 
+### Muse Glimmer ternary 🧪
+
+Ternary feed-forward weights by HCHs ([lower quality](docs/muse.md#ternary-files)). No boards, 16K, chat and code alike.
+
+| Your hardware | Pure, 8.8 GB | Hybrid, 11.7 GB |
+|---|---:|---:|
+| **RTX 2060 + GTX 1660** | **~23** | **9-12** |
+| RTX 2060 | 6-10 | 3-6 |
+| GTX 1660 | 5-9 | 3-5 |
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse-ternary          # or muse-ternary-hybrid: better answers
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+```
+
 [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed)
 
 ## 🏁 Start
