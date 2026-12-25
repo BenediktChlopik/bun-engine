@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - one DDR4 channel port (EMIF user clock, 266.667 MHz): Lab 05 boundary
+// bun-engine WP-2.2b - one DDR4 channel port (EMIF user clock, 266.667 MHz): Lab 05 boundary
 // register stage + ownership mux between the matrix-core streamer and the shell DMA.
 //
 //   core streamer (EMIF clock, Avalon-MM burst-1 read master: c_read / c_addr held until

@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - shell clock-domain-crossing primitives.
+// bun-engine WP-2.2b - shell clock-domain-crossing primitives.
 //
 // Every register that receives data from another clock domain has a unique name prefix so that
 // fpga/shell/tf_shell.sdc can cut exactly these paths and nothing else:

@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - shared parameters and IEEE-754 binary32 helpers. Design: fpga/rtl/nc/README.md
+// bun-engine new core (NC) - shared parameters and IEEE-754 binary32 helpers. Design: fpga/rtl/nc/README.md
 //
 // FP32 here follows the Arria 10 floating-point DSP: round to nearest even after the multiplier AND after the adder
 // (not fused), subnormal inputs and results are zero.

@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - PCIe core clock <-> matrix-core clock link.
+// bun-engine WP-2.2b - PCIe core clock <-> matrix-core clock link.
 //
 //   descriptor : 512-bit TfFpgaDesc + activation beat count, held in the PCIe domain and handed
 //                over with a toggle handshake (quasi-static capture, tfcdc_hold -> tfcdc_bdata).

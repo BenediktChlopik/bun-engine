@@ -1,4 +1,4 @@
-# sta_fail.tcl - timing-closure helper for the TritFabric shell (run after quartus_fit):
+# sta_fail.tcl - timing-closure helper for the bun-engine shell (run after quartus_fit):
 #   quartus_sta -t sta_fail.tcl [project] [revision] [depth]     (defaults tf_shell tf_shell 4)
 # For every clock, collects the failing setup (slow corners) and hold (fast corners) endpoints
 # (one worst path per endpoint, up to 50000 per clock) and groups them by the hierarchy of

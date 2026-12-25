@@ -1,4 +1,4 @@
-# TritFabric FAQ
+# bun-engine FAQ
 
 Questions people asked about the project, the FPGA 1768 card and the server. Start with the
 [README](../README.md) for the overview and [`server.md`](server.md) for the server reference.
@@ -22,7 +22,7 @@ prefill time by about 40 % (32k: 9.05 -> 5.49 min).
 It is ternary, and only in part: the 256 routed experts are `PTQ1_0` at 1.75 bits per weight, while attention,
 DeltaNet, the shared expert, the router, PLE and `lm_head` keep their `Q4_K` / `Q6_K` / BF16 / F32 tensors, and the KV
 cache is Q8. The quantization is Aitherium's work, not ours (`AitherZeal-35B-v2-PTQ1_0-MoTE`); their published
-numbers are a KL(teacher || student) of 0.306 nats after QAT against their BF16 SFT teacher. What TritFabric adds on top
+numbers are a KL(teacher || student) of 0.306 nats after QAT against their BF16 SFT teacher. What the engine adds on top
 of the quant was measured to be nothing: the host engine is bit-exact to `llama.cpp` on the same GGUF, the FPGA path
 changes NLL by +0.001 (confidence interval spans 0), Q8 KV vs F16 KV by +0.0015 +- 0.0026, and QSA sparse attention
 vs forced dense attention by +0.004 +- 0.002 (QSA is the model's native attention, not our shortcut). Long-context
@@ -35,7 +35,7 @@ the same GGUF scores the same on the `llama.cpp` oracle, while 3.9 % of its resp
 
 | Effort `high`, default sampling | BFCL tool calls (280) | HumanEval+ (164) | IFEval (120) | GSM8K (100) | MMLU-Pro (112) |
 |---|---:|---:|---:|---:|---:|
-| Ternary model on TritFabric | 80.0 % | 54.9 % | 66.7 % | 88.0 % | 60.7 % |
+| Ternary model, original TritFabric | 80.0 % | 54.9 % | 66.7 % | 88.0 % | 60.7 % |
 | Base `Qwen4-35B-A3B` `Q4_K_M` (32.9 GB) | 85.4 % | 88.4 % | 83.3 % | 98.0 % | 91.1 % |
 
 ### Can I stack cards? Will 4 cards give 80 tok/s?
@@ -55,12 +55,12 @@ at 93 – 97 % of the i7-5820K's ~43 GB/s DRAM bandwidth, so memory bandwidth (c
 ### Why not just run `llama.cpp` on the CPU?
 
 At short context a plain CPU run is respectable. The gap opens with long context: on the same i7-5820K the `llama.cpp`
-baseline does 5.0 tok/s at 32k, TritFabric 15.30 tok/s host-only at 64k and 20.87 with the FPGA, and 128k costs
+baseline does 5.0 tok/s at 32k, the original TritFabric 15.30 tok/s host-only at 64k and 20.87 with the FPGA, and 128k costs
 almost the same as 64k (QSA reads ~2,048 selected tokens per layer). Cold prefill of 32k: 35.5 min vs 5.49 min.
 
 ### Can it run another model, or on Linux?
 
-The TritFabric engine and its RTL cannot: they are specialized end to end for the ternary GGUF (ADR 0006). This fork runs on
+The ternary engine (taken over from TritFabric) and its RTL cannot: they are specialized end to end for the ternary GGUF (ADR 0006). This fork runs on
 Linux, and the 3-bit models run through Strata and llama.cpp instead ([README](../README.md)).
 
 ## The FPGA 1768 card
@@ -141,9 +141,9 @@ three most expensive engine buckets and tells them apart.
 |---|---|---|
 | ~5 tok/s, every bucket inflated | 12 decode threads at normal priority: another busy process preempts a spinning pool thread and every parallel phase waits for it | the defaults: `-Threads 6 -Priority high` (20.7 – 21.0 tok/s; 12 threads only with high priority) |
 | ~3 tok/s, `ple` ~260 ms/step | cold file cache: each token reads 16 rows of the 13.1 GiB PLE table at random offsets, 16 disk seeks on an HDD | wait for `PLE n-gram table: ... read into the file cache` in the log (~1 min after start); do not pass `--no-warm-ple` |
-| 6 – 10 tok/s on new text and new prompts at ~23 tok/s, `ple` 40 – 90 ms/step | the GGUF is on a hard disk: 32 GB cannot keep the whole PLE table cached next to other applications, so n-grams not touched recently are disk seeks | **put the GGUF on an SSD** (`C:\TritFabric\models\` is picked up automatically; the script prints a note when the model is on an HDD). Same request, same tokens: decode 6.47 -> 11.96 tok/s right after the move and 16 – 18 tok/s in steady state, cold prefill of 11k tokens 491.8 s -> 122.2 s |
+| 6 – 10 tok/s on new text and new prompts at ~23 tok/s, `ple` 40 – 90 ms/step | the GGUF is on a hard disk: 32 GB cannot keep the whole PLE table cached next to other applications, so n-grams not touched recently are disk seeks | **put the GGUF on an SSD** (`C:\bun-engine\models\` is picked up automatically; the script prints a note when the model is on an HDD). Same request, same tokens: decode 6.47 -> 11.96 tok/s right after the move and 16 – 18 tok/s in steady state, cold prefill of 11k tokens 491.8 s -> 122.2 s |
 | first long prompt stalls for minutes, process at 0 % CPU | hot weights read through page faults (7 MB/s from an HDD) | the defaults read and pin them at startup; do not pass `--no-prefault` / `--no-lock-weights` |
-| prompts are processed at ~13 tok/s instead of ~95 | the FPGA stayed on its decode map during prefill | `start_server.ps1` passes `--fpga-prefill auto`; do the same when starting `tritfabric_server.exe` by hand |
+| prompts are processed at ~13 tok/s instead of ~95 | the FPGA stayed on its decode map during prefill | `start_server.ps1` passes `--fpga-prefill auto`; do the same when starting `bun-engine-server.exe` by hand |
 | prompts at ~38 tok/s | 6 prefill threads | the default `-PrefillThreads 12` |
 
 ### The first request of a coding agent takes two minutes, later ones are instant. Why?

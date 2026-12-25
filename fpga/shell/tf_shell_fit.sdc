@@ -1,4 +1,4 @@
-# tf_shell_fit.sdc - fitter-only over-constraint of the TritFabric shell (Quartus Prime Pro 25.1)
+# tf_shell_fit.sdc - fitter-only over-constraint of the bun-engine shell (Quartus Prime Pro 25.1)
 #
 # Listed in tf_shell.qsf after the IP_FILE assignments, so it is read after the IP SDC files that
 # create these clocks (PCIe hard-IP core clock, EMIF user clocks, IOPLL output = clk_core).

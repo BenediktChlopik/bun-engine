@@ -1,4 +1,4 @@
-// TritFabric — WP-1.3c trunk JIT registry, public entry points (gemv / gemm with exact tails)
+// bun-engine — WP-1.3c trunk JIT registry, public entry points (gemv / gemm with exact tails)
 // and the bit-exact vectorized activation preparation. See xbyak_trunk.hpp.
 #include "../kernels/simd_avx2.hpp"  // must precede other code: fp contract(off) (quantizer mul + add)
 
@@ -14,7 +14,7 @@
 #include <cstring>
 #include <mutex>
 
-namespace tritfabric::xjit::trunk {
+namespace bun_engine::xjit::trunk {
 
 using detail::GemmFn;
 using detail::GemvFn;
@@ -918,4 +918,4 @@ CodeInfo code_info(int i) {
     return ci;
 }
 
-}  // namespace tritfabric::xjit::trunk
+}  // namespace bun_engine::xjit::trunk

@@ -1,4 +1,4 @@
-// TritFabric server — order-preserving JSON value, parser and writer (header-only).
+// bun-engine server — order-preserving JSON value, parser and writer (header-only).
 //
 // Unlike json_lite.hpp (reader for oracle manifests, std::map objects) this DOM keeps object keys in input
 // order and numbers as their source text: the Qwen4 chat template renders tool schemas and tool-call
@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace tritfabric::srv::js {
+namespace bun_engine::srv::js {
 
 struct Value {
     enum class Kind : uint8_t { Null, Bool, Num, Str, Arr, Obj };
@@ -389,4 +389,4 @@ inline std::string dumps(const Value& v, bool pythonic = false) {
     return o;
 }
 
-}  // namespace tritfabric::srv::js
+}  // namespace bun_engine::srv::js

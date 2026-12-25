@@ -1,4 +1,4 @@
-// TritFabric server — size-bounded on-disk cache of prefix snapshots (TFSS, state_cache.hpp).
+// bun-engine server — size-bounded on-disk cache of prefix snapshots (TFSS, state_cache.hpp).
 //
 // An entry is the engine state after some token prefix: <id>.tfss (the snapshot: full Q8 KV slice, indexer
 // keys, f32 GDN state, conv / PLE history, last logits row) plus <id>.tok (the tokens, so the index is
@@ -26,9 +26,9 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/state_cache.hpp"
+#include "bun_engine/state_cache.hpp"
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 class PrefixCache {
 public:
@@ -87,4 +87,4 @@ private:
     uint64_t saves_ = 0, loads_ = 0, evictions_ = 0;
 };
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

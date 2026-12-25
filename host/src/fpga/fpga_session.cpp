@@ -1,7 +1,7 @@
-// TritFabric — WP-3.1b FPGA 1768 integration for the CLI tools. See tritfabric/fpga_session.hpp.
-#include "tritfabric/fpga_session.hpp"
-#ifdef TRITFABRIC_HAVE_CUDA
-#include "tritfabric/cuda_backend.hpp"
+// bun-engine — WP-3.1b FPGA 1768 integration for the CLI tools. See bun_engine/fpga_session.hpp.
+#include "bun_engine/fpga_session.hpp"
+#ifdef BUN_ENGINE_HAVE_CUDA
+#include "bun_engine/cuda_backend.hpp"
 #endif
 
 #include <algorithm>
@@ -12,14 +12,14 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/engine.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/balance.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/balance.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOptions& o, int threads) {
-#ifdef TRITFABRIC_HAVE_CUDA
+#ifdef BUN_ENGINE_HAVE_CUDA
     if (!(o.gpu_share > 0.0 && o.gpu_share <= 1.0)) throw std::invalid_argument("--gpu-share must be in (0, 1]");
     accel::CudaOptions co;
     co.device = o.gpu_device;
@@ -51,7 +51,7 @@ std::unique_ptr<accel::AcceleratorBackend> make_gpu_only_backend(const FpgaCliOp
     return g;
 #else
     (void)o;
-    throw std::runtime_error("--gpu needs a build with -DTRITFABRIC_CUDA=ON");
+    throw std::runtime_error("--gpu needs a build with -DBUN_ENGINE_CUDA=ON");
 #endif
 }
 
@@ -195,8 +195,8 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
     const bool pooled = n_cards > 1 || o.gpu;  // more than one device behind the backend
     const int n_shards = n_cards + (o.gpu ? 1 : 0);
     if (o.gpu && !(o.gpu_weight > 0.0)) throw std::invalid_argument("FpgaSession: --gpu-weight must be > 0");
-#ifndef TRITFABRIC_HAVE_CUDA
-    if (o.gpu) throw std::runtime_error("FpgaSession: --gpu needs a build with -DTRITFABRIC_CUDA=ON");
+#ifndef BUN_ENGINE_HAVE_CUDA
+    if (o.gpu) throw std::runtime_error("FpgaSession: --gpu needs a build with -DBUN_ENGINE_CUDA=ON");
 #endif
     if (pooled) {
         if (!o.images.empty()) o.images /= "card0";
@@ -449,7 +449,7 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
             all.push_back(ec.be.get());
             extra_.push_back(std::move(ec));
         }
-#ifdef TRITFABRIC_HAVE_CUDA
+#ifdef BUN_ENGINE_HAVE_CUDA
         if (o.gpu) {
             accel::CudaOptions co;
             co.device = o.gpu_device;
@@ -700,4 +700,4 @@ void FpgaSession::stop_temp_sampler() {
     temp_thr_.join();
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

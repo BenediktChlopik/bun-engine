@@ -1,19 +1,19 @@
-// TritFabric — WP-1.3c trunk JIT internals shared by bf16_jit.cpp, q4k_q6k_jit.cpp and
+// bun-engine — WP-1.3c trunk JIT internals shared by bf16_jit.cpp, q4k_q6k_jit.cpp and
 // trunk_jit.cpp (registry + public entry points). Private to host/src/xbyak.
 #pragma once
 
-#include "tritfabric/jit_abi.hpp"
+#include "bun_engine/jit_abi.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 
 #include "jit_common.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
-namespace tritfabric::xjit::trunk::detail {
+namespace bun_engine::xjit::trunk::detail {
 
-using ::tritfabric::xjit::detail::JitBase;
+using ::bun_engine::xjit::detail::JitBase;
 
 // JIT code pointer -> callable
 template <class F>
@@ -61,4 +61,4 @@ std::unique_ptr<JitBase> make_gemv_q6k(int nb, const Options& o);      // 4-row 
 std::unique_ptr<JitBase> make_gemm_q4k(int nb, bool gemm_order);       // 4 rows x 2 tokens
 std::unique_ptr<JitBase> make_gemm_q6k(int nb, bool tiled);            // 4 rows x 2 tokens
 
-}  // namespace tritfabric::xjit::trunk::detail
+}  // namespace bun_engine::xjit::trunk::detail

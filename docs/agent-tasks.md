@@ -46,7 +46,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 - **002** `scripts/bench_tps.py`: JSON-Ausgabe mit Commit, Optionen, GPU, Treiber, Median und Streuung. Fertig, wenn `dual_check.py` und `tune_check.py` weiter bestehen. Nach: 001
 - **003** `bench_tps.py`: Annahmequote und Token je Schritt beim Vorausraten je Textart ausgeben. Fertig, wenn ein Test mit Ersatzserver die Zahlen prüft. Nach: 002
 - **004** Zeit je Token zerlegen (GPU, Übergabe, Boards, Upload, Sampling), abschaltbar. Fertig, wenn die Summe höchstens 5 % von der Gesamtzeit abweicht. Nach: 002
-- **005** `ggml_tritfabric.cpp`: Zeitstempel je Schicht für Kopieren, Warten, Rechnen als CSV. Fertig, wenn der Aufwand ausgeschaltet null ist. Nach: -
+- **005** `ggml_bun_engine.cpp`: Zeitstempel je Schicht für Kopieren, Warten, Rechnen als CSV. Fertig, wenn der Aufwand ausgeschaltet null ist. Nach: -
 - **006** Skript, das Mainboard, PCIe-Breite und -Generation, NUMA, RAM-Takt und Kühlung prüft und Engpässe nennt. Fertig, wenn es ohne Root läuft. Nach: -
 - **007** **[HW]** RTX 2060 allein messen, beide Engines, 16K und 256K. Fertig, wenn die JSON-Dateien vorliegen. Nach: 002
 - **008** **[HW]** GTX 1660 allein messen, sonst wie 007. Nach: 002

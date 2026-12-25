@@ -1,4 +1,4 @@
-# TritFabric WP-2.2a - Questa Sim-64 2024.1 regression for the matrix core.
+# bun-engine WP-2.2a - Questa Sim-64 2024.1 regression for the matrix core.
 #
 #   pwsh fpga/sim/run_sim.ps1                 # FP32 unit tests + all 39 compact golden vectors
 #   pwsh fpga/sim/run_sim.ps1 -Only q4k_attn_q_l3_B4
@@ -16,8 +16,8 @@ param(
   [switch]$FxRound,
   [int]$Lat = 24,
   [int]$Stall = 15,
-  [string]$VecDir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/compact",
-  [string]$FullDir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/full",
+  [string]$VecDir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/compact",
+  [string]$FullDir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/full",
   [string]$LabEnv = "E:\Projects\MS-FPGA1768-Hardware-Lab\scripts\env.ps1",
   [int]$FpN = 100000,
   [int]$Limit = 400000,

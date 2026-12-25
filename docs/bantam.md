@@ -29,7 +29,7 @@ No `model` or `pack` step: the original file is used, and the experts are conver
   gives it more `down` rows than the boards leave over, as long as that shortens a layer in the speed model. That takes up to 5.6 GiB of RAM; it
   stops where less than 20 GiB would stay free (n-gram table, rest of the model). The log says what it chose. `CPU_BW=0` turns it off,
   `CPU_BW=25` skips the measurement, `scripts/bantam.sh cpu-speed` prints it.
-- **Threads:** in the same case the expert threads stay awake for 2 ms after a layer (`TRITFABRIC_SPIN_US`) instead of 0.2 ms, because waking them in every
+- **Threads:** in the same case the expert threads stay awake for 2 ms after a layer (`BUN_ENGINE_SPIN_US`) instead of 0.2 ms, because waking them in every
   layer cost 2-3 ms per token on the test machine. `tune` tries both.
 - **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S, IQ4_XS or Q4_K. Others (Q3_K, IQ2_*, ...) stay with
   Bantam. `layers` reads the types from the file.
@@ -52,7 +52,7 @@ No `model` or `pack` step: the original file is used, and the experts are conver
 
 [Bantam](https://github.com/BenediktChlopik/bantam) (llama.cpp, tuned for a 6 GB card) computes everything except the routed
 experts: attention, delta-net layers, hyper-connections, router, shared expert, KV cache, `lm_head`, sampling, server. The
-FPGA boards compute the routed experts. This replaces TritFabric's own CUDA code (`docs/gpu-pool.md`) for GPU use.
+FPGA boards compute the routed experts. This replaces bun-engine's own CUDA code (`docs/gpu-pool.md`) for GPU use.
 
 ```bash
 scripts/bantam.sh build                       # Bantam's own build.sh (CUDA toolkit) + the plugin
@@ -66,7 +66,7 @@ for `pack` and `run` too if the file is not in `models/qwen4-ternary/`.
 
 ## Why it cannot conflict with Bantam
 Nothing in Bantam or its llama.cpp is patched. `third_party/bantam` is a plain git submodule, and the connection is
-`libggml-tritfabric.so`, an external ggml backend that llama.cpp loads through its own `GGML_BACKEND_PATH` hook. So a merge or
+`libggml-bun-engine.so`, an external ggml backend that llama.cpp loads through its own `GGML_BACKEND_PATH` hook. So a merge or
 update of Bantam never touches a file of ours. What *can* change is llama.cpp's backend ABI or its MoE graph:
 
 - `scripts/bantam.sh update` moves the submodule to Bantam's newest `main`, rebuilds both, asks the new build whether it accepts
@@ -111,7 +111,7 @@ On a random-weight model with the real shapes (`tests/bantam/make_synthetic_mode
 
 | Check | Result |
 |---|---|
-| Bantam + plugin vs. the tritfabric engine, experts on the CPU | 12 of 12 greedy tokens equal, log-probabilities within 0.05 |
+| Bantam + plugin vs. bun-engine's own engine, experts on the CPU | 12 of 12 greedy tokens equal, log-probabilities within 0.05 |
 | The same with one *mock* board (69 % of the expert runs on it), low-memory flags | same numbers as with CPU experts and those flags |
 | Mock board vs. CPU experts, decode / batches / warm-up shape (`test_expert_server`) | bit-identical |
 | Two mock boards | 10,240 of 10,240 experts resident; the generation run did not fit into the test machine's 8 GB |
@@ -121,14 +121,14 @@ On a random-weight model with the real shapes (`tests/bantam/make_synthetic_mode
 | `update`: good commit adopted, broken commit rolled back | works (with stub commits) |
 
 **Not tested:** any GPU, any real board, the real model, any speed. The trunk's small differences come from llama.cpp's own
-kernels, which round differently from TritFabric's.
+kernels, which round differently from bun-engine's.
 
 ```bash
 # repeat it (12 GB RAM or more for two mock boards; needs numpy and ~26 GB of disk)
 python3 tests/bantam/make_synthetic_model.py /tmp/orig.gguf && python3 scripts/make_trunk_gguf.py /tmp/orig.gguf /tmp/trunk.gguf
 python3 -c "import json,random; json.dump([random.randrange(248000) for _ in range(40)], open('/tmp/p.json','w'))"
-build-linux/tritfabric --model /tmp/orig.gguf --tokens-file /tmp/p.json --n-ctx 512 --n-gen 12 --no-stop --trace-out /tmp/ref.trace
-python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bin/llama-server --plugin build-bantam/libggml-tritfabric.so \
+build-linux/bun-engine --model /tmp/orig.gguf --tokens-file /tmp/p.json --n-ctx 512 --n-gen 12 --no-stop --trace-out /tmp/ref.trace
+python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bin/llama-server --plugin build-bantam/libggml-bun-engine.so \
   --trunk /tmp/trunk.gguf --experts /tmp/orig.gguf --tokens /tmp/p.json --trace /tmp/ref.trace
 ```
 
@@ -181,7 +181,7 @@ over RPC and a real network are untested.
 ### Boards compute the cache misses (`--experts misses`)
 The default with boards when all experts fit pinned in RAM. The other GPUs hold whole layers, the main GPU caches the experts of the rest
 (`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8) marks the misses that are not uploaded. The
-plugin (`TRITFABRIC_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
+plugin (`BUN_ENGINE_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
 miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
 with a CPU backend of its own; `patches/fast-engine` hands that part to the boards. That patch is compiled but has never run (CUDA only).
 Without it, or without pinned RAM, check the log for the number of `MoE layer calls on the FPGAs`.
@@ -310,5 +310,5 @@ Most of it comes from the Q4_K kernel: the plugin used the reference one, now it
 the slower of CPU and boards, so this shortens a token only where the CPU was the slower one. Your numbers will differ: run it, and `cpu-speed`.
 
 ```bash
-cmake --build build-fast --target bench_board_host && TRITFABRIC_SPIN_US=2000 build-fast/bench_board_host 4
+cmake --build build-fast --target bench_board_host && BUN_ENGINE_SPIN_US=2000 build-fast/bench_board_host 4
 ```

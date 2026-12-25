@@ -24,7 +24,7 @@
       "binaryDir": "${sourceDir}/build/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "TRITFABRIC_ENABLE_THINLTO": "ON"
+        "BUN_ENGINE_ENABLE_THINLTO": "ON"
       }
     },
     {
@@ -34,8 +34,8 @@
       "binaryDir": "${sourceDir}/build/pgo-gen",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "TRITFABRIC_ENABLE_THINLTO": "ON",
-        "TRITFABRIC_PGO_GEN": "ON"
+        "BUN_ENGINE_ENABLE_THINLTO": "ON",
+        "BUN_ENGINE_PGO_GEN": "ON"
       }
     },
     {
@@ -45,9 +45,9 @@
       "binaryDir": "${sourceDir}/build/pgo-use",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "TRITFABRIC_ENABLE_THINLTO": "ON",
-        "TRITFABRIC_PGO_USE": "ON",
-        "TRITFABRIC_PGO_PROFILE": "${sourceDir}/../runs/pgo/tritfabric.profdata"
+        "BUN_ENGINE_ENABLE_THINLTO": "ON",
+        "BUN_ENGINE_PGO_USE": "ON",
+        "BUN_ENGINE_PGO_PROFILE": "${sourceDir}/../runs/pgo/bun-engine.profdata"
       }
     },
     {
@@ -57,7 +57,7 @@
       "binaryDir": "${sourceDir}/build/asan-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "TRITFABRIC_ENABLE_ASAN": "ON"
+        "BUN_ENGINE_ENABLE_ASAN": "ON"
       }
     }
   ],

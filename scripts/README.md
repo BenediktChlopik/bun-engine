@@ -4,8 +4,8 @@
 
 | Script | Purpose |
 |---|---|
-| [`start_server.ps1`](start_server.ps1) | **One-click LLM server**: start / `-Status` / `-Stop` / `-Restart` of `tritfabric_server.exe` ([`docs/server.md`](../docs/server.md)) |
-| [`verify_tritfabric.ps1`](verify_tritfabric.ps1) | **One-click build / verify / reproduce** (below) |
+| [`start_server.ps1`](start_server.ps1) | **One-click LLM server**: start / `-Status` / `-Stop` / `-Restart` of `bun-engine-server.exe` ([`docs/server.md`](../docs/server.md)) |
+| [`verify_bun_engine.ps1`](verify_bun_engine.ps1) | **One-click build / verify / reproduce** (below) |
 | [`inspect-gguf-header.py`](inspect-gguf-header.py) | read a GGUF header / tensor table from a (possibly truncated) file, stdlib only |
 | [`monitor-ram.ps1`](monitor-ram.ps1) | sample a process's working set to CSV |
 
@@ -34,10 +34,10 @@ pwsh -File scripts\start_server.ps1 -Restart -Ctx 131072 -Effort low  # stop, th
 pwsh -File scripts\start_server.ps1 -BindHost 0.0.0.0 -ApiKey <key>   # serve other machines
 ```
 
-Reads the GGUF from `-Model`, else `$env:TRITFABRIC_MODEL`, else `-ModelDir` (default `C:\TritFabric\models`, meant to
+Reads the GGUF from `-Model`, else `$env:BUN_ENGINE_MODEL`, else `-ModelDir` (default `C:\bun-engine\models`, meant to
 be an SSD), else `models\qwen4-ternary\`, and prints a note when the file sits on a hard disk. Image input is on when a
 vision projector (`mmproj-Qwen4-35B-A3B-Q8_0.gguf` or `-F16.gguf`) lies next to the model (`-Mmproj auto`; `off` or a path
-override it; `-ImageMaxTokens` caps the tokens per picture, default 1024). Builds `tritfabric_server.exe` when it is missing (`-Preset auto`: `pgo-use` if that build has the server, else
+override it; `-ImageMaxTokens` caps the tokens per picture, default 1024). Builds `bun-engine-server.exe` when it is missing (`-Preset auto`: `pgo-use` if that build has the server, else
 `release`), selects the backend (`-Backend auto`: FPGA 1768 when PCI `1172:E003` is present and
 `runs\fpga-images-rebal\manifest.json` exists, else host-only), creates the process detached from the terminal
 (WMI, so it outlives the shell and piping the script's output does not block), and polls `/health` for up to
@@ -45,14 +45,14 @@ override it; `-ImageMaxTokens` caps the tokens per picture, default 1024). Build
 prefix snapshots `runs\server-cache\`. Exit code 0 = running / stopped as asked, 1 = the server did not come up,
 2 = environment error. Every option is listed in [`docs/server.md`](../docs/server.md#start-stop-status).
 
-## `verify_tritfabric.ps1`
+## `verify_bun_engine.ps1`
 
 ```powershell
-pwsh -File scripts\verify_tritfabric.ps1 -Mode all                      # build -> test -> gate-g4 -> bench
-pwsh -File scripts\verify_tritfabric.ps1 -Mode build [-Preset pgo-use]  # clean rebuild, PASS iff 0 warnings
-pwsh -File scripts\verify_tritfabric.ps1 -Mode test [-TestSet full]     # CTest core (default) or every test
-pwsh -File scripts\verify_tritfabric.ps1 -Mode gate-g4                  # live Gate G4 re-check
-pwsh -File scripts\verify_tritfabric.ps1 -Mode bench -Preset pgo-use    # live 64k / 128k decode + 32k prefill
+pwsh -File scripts\verify_bun_engine.ps1 -Mode all                      # build -> test -> gate-g4 -> bench
+pwsh -File scripts\verify_bun_engine.ps1 -Mode build [-Preset pgo-use]  # clean rebuild, PASS iff 0 warnings
+pwsh -File scripts\verify_bun_engine.ps1 -Mode test [-TestSet full]     # CTest core (default) or every test
+pwsh -File scripts\verify_bun_engine.ps1 -Mode gate-g4                  # live Gate G4 re-check
+pwsh -File scripts\verify_bun_engine.ps1 -Mode bench -Preset pgo-use    # live 64k / 128k decode + 32k prefill
 ```
 
 The script imports the VS 2022 x64 environment (`vcvars64.bat`, found with `vswhere` or the known install paths,

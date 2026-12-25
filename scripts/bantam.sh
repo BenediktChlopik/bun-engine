@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# bantam.sh - Bantam (llama.cpp on the NVIDIA GPU) for everything but the routed experts, TritFabric's FPGAs for the experts.
-# Bantam is the unmodified git submodule third_party/bantam; TritFabric plugs into it as an external ggml backend
+# bantam.sh - Bantam (llama.cpp on the NVIDIA GPU) for everything but the routed experts, bun-engine's FPGAs for the experts.
+# Bantam is the unmodified git submodule third_party/bantam; bun-engine plugs into it as an external ggml backend
 # (GGML_BACKEND_PATH), so there is no patch that could conflict. See docs/bantam.md.
 #
 #   scripts/bantam.sh build            build Bantam (its own build.sh, needs the CUDA toolkit) and the plugin
@@ -54,8 +54,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BANTAM="$ROOT/third_party/bantam"
 LLAMA="$BANTAM/llama.cpp"
 BUILD="$ROOT/build-bantam"
-PLUGIN="$BUILD/libggml-tritfabric.so"
-MODEL="${MODEL:-${TRITFABRIC_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
+PLUGIN="$BUILD/libggml-bun-engine.so"
+MODEL="${MODEL:-${BUN_ENGINE_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
 STATE="$ROOT/runs/bantam"
 QUANT=AitherZeal   # the name under which Bantam's run.sh finds the trunk file
 TRUNK="$STATE/models/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf"
@@ -95,8 +95,8 @@ need_submodule() { [[ -f "$BANTAM/run.sh" ]] || git -C "$ROOT" submodule update 
 # build_host DIR LLAMA_TREE TARGET...: our side, built against that llama.cpp
 build_host() {
   local dir="$1" llama="$2"; shift 2
-  cmake -S "$ROOT/host" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DTRITFABRIC_BANTAM_LLAMA="$llama" >/dev/null
-  ninja -C "$dir" ggml-tritfabric tf_cpu_speed "$@"
+  cmake -S "$ROOT/host" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DBUN_ENGINE_BANTAM_LLAMA="$llama" >/dev/null
+  ninja -C "$dir" ggml-bun-engine tf_cpu_speed "$@"
 }
 build_plugin() { build_host "$BUILD" "$LLAMA" fpga_pack_weights; }
 
@@ -106,8 +106,8 @@ check() {
   [[ -f "$PLUGIN" ]] || { echo "the plugin is not built (scripts/bantam.sh build)" >&2; return 1; }
   local out
   out="$(GGML_BACKEND_PATH="$PLUGIN" "$BIN/llama-server" --list-devices 2>&1)" || true
-  grep -q '^ *TRITFABRIC:' <<<"$out" || { echo "$out" >&2; echo "this Bantam build does not accept the TritFabric backend" >&2; return 1; }
-  grep '^ *[A-Z]*[0-9]*:' <<<"$out"
+  grep -q '^ *BUN_ENGINE:' <<<"$out" || { echo "$out" >&2; echo "this Bantam build does not accept the bun-engine backend" >&2; return 1; }
+  grep '^ *[A-Z_]*[0-9]*:' <<<"$out"
 }
 
 # Ordinary quants: whole expert layers with IQ3 / Q4_K tensors go to the boards while the model loads (kquant_experts.hpp)
@@ -139,11 +139,11 @@ run_ud() {
     ((rc == 0 || rc == 3)) || exit 1
   fi
   if [[ -n "$layers" ]]; then
-    export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_LAYERS="$layers" TRITFABRIC_FPGA="${TRITFABRIC_FPGA:---fpga} --fpga-cards $CARDS"
-    export TRITFABRIC_THREADS="$(threads)"
-    [[ "${CPU_SHARE:-0.5}" =~ ^0*(\.0*)?$ ]] && export TRITFABRIC_CPU_ROWS=0
+    export GGML_BACKEND_PATH="$PLUGIN" BUN_ENGINE_LAYERS="$layers" BUN_ENGINE_FPGA="${BUN_ENGINE_FPGA:---fpga} --fpga-cards $CARDS"
+    export BUN_ENGINE_THREADS="$(threads)"
+    [[ "${CPU_SHARE:-0.5}" =~ ^0*(\.0*)?$ ]] && export BUN_ENGINE_CPU_ROWS=0
     # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
-    export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=TRITFABRIC"
+    export LLAMA_ARG_OVERRIDE_TENSOR="^blk\\.(${layers//,/|})\\.ffn_(gate|up|down)_exps\\.weight\$=BUN_ENGINE"
     n="$(tr ',' '\n' <<<"$layers" | wc -l)"
     echo "experts : $n layers on $CARDS FPGA board(s), the others in Bantam's GPU cache / CPU"
   else
@@ -154,8 +154,8 @@ run_ud() {
   if ((n >= all)); then
     extra=(--moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
     # llama.cpp computes no experts on the CPU: our threads may wait for the next layer awake, and take more rows if RAM is free
-    export TRITFABRIC_SPIN_US="${TRITFABRIC_SPIN_US:-2000}" TRITFABRIC_CPU_BW="${CPU_BW:-auto}"
-  elif [[ -n "${CPU_BW:-}" ]]; then export TRITFABRIC_CPU_BW="$CPU_BW"; fi
+    export BUN_ENGINE_SPIN_US="${BUN_ENGINE_SPIN_US:-2000}" BUN_ENGINE_CPU_BW="${CPU_BW:-auto}"
+  elif [[ -n "${CPU_BW:-}" ]]; then export BUN_ENGINE_CPU_BW="$CPU_BW"; fi
   if ((mtp)); then
     if [[ -z "$layers" ]]; then
       # -cmoe would leave the draft head's experts on the CPU: 20 - 30 % slower than no draft (Bantam's notebook 5.10)
@@ -196,8 +196,8 @@ run() {
   else
     echo "warning : no FPGA board (CARDS=0): the experts run on the CPU"
   fi
-  export GGML_BACKEND_PATH="$PLUGIN" TRITFABRIC_EXPERTS="$MODEL" TRITFABRIC_FPGA="$fpga" TRITFABRIC_HOTNESS="$hot"
-  export TRITFABRIC_THREADS="$(threads)" TRITFABRIC_SPIN_US="${TRITFABRIC_SPIN_US:-2000}"  # llama.cpp computes no experts on the CPU
+  export GGML_BACKEND_PATH="$PLUGIN" BUN_ENGINE_EXPERTS="$MODEL" BUN_ENGINE_FPGA="$fpga" BUN_ENGINE_HOTNESS="$hot"
+  export BUN_ENGINE_THREADS="$(threads)" BUN_ENGINE_SPIN_US="${BUN_ENGINE_SPIN_US:-2000}"  # llama.cpp computes no experts on the CPU
   export Q4_MODELS="$STATE/models" Q4_BIN="$BIN"
 
   local ours=() extra=() dry=0 a
@@ -214,7 +214,7 @@ run() {
     esac
   done
   # no expert ever goes to VRAM; the -ot rule matches nothing, it makes llama.cpp read GGML_BACKEND_PATH
-  extra=(-ot '^tritfabric-load-hook$=CPU' --moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
+  extra=(-ot '^bun-engine-load-hook$=CPU' --moe-cache-mib 0 ${extra[@]+"${extra[@]}"})
 
   # Bantam plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
   # it still leaves the borrowed amount free, otherwise plan without borrowing.
@@ -231,7 +231,7 @@ run() {
       die "Bantam found no memory plan for this GPU: try a smaller context, e.g. --ctx 131072"
     fi
   fi
-  echo "experts : $([[ -n "$fpga" ]] && echo "$CARDS FPGA board(s), $IMAGES" || echo "CPU, $TRITFABRIC_THREADS threads"); everything else: Bantam on the GPU"
+  echo "experts : $([[ -n "$fpga" ]] && echo "$CARDS FPGA board(s), $IMAGES" || echo "CPU, $BUN_ENGINE_THREADS threads"); everything else: Bantam on the GPU"
   ((dry)) && ours+=(--dry-run)
   # Bantam does not know the size of our experts: drop its (harmless) complaints about them
   local quiet='/^warning : AitherZeal experts do not fit/d; /^  File "<string>", line 1$/d; /import sys; sys.exit(0 if  <= /d; /^ *\^*$/d; /^SyntaxError: invalid syntax$/d'
@@ -259,7 +259,7 @@ build_fast() {
 }
 
 # The boards' plugin, built against the newer engine (for "muse")
-FAST_PLUGIN="$ROOT/build-fast/libggml-tritfabric.so"
+FAST_PLUGIN="$ROOT/build-fast/libggml-bun-engine.so"
 build_fast_plugin() {
   if ! command -v clang++ >/dev/null; then echo "note: no clang++, so no FPGA plugin for this engine"; return; fi
   build_host "$ROOT/build-fast" "$FAST"

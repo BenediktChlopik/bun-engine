@@ -1,4 +1,4 @@
-# ⚡ TritFabric Linux
+# ⚡ bun-engine
 
 **A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
 

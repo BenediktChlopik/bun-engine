@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b P1 - tf_dsp_sumof2 (explicit Arria 10 twentynm_mac, m18x18_sumof2) checked
+// bun-engine WP-2.2b P1 - tf_dsp_sumof2 (explicit Arria 10 twentynm_mac, m18x18_sumof2) checked
 // bit by bit against the exact signed sum ax * ay + bx * by, 2-cycle latency (Questa 2024.1,
 // Quartus 25.1 atom library twentynm_ver).
 //   phase 1: every (ax, ay) pair (7b x 8b, 32,768) with random (bx, by)

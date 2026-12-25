@@ -5,11 +5,11 @@
 #include <cstring>
 #include <sstream>
 
-#include "tritfabric/dense_ffn.hpp"
-#include "tritfabric/kquant_experts.hpp"
-#include "tritfabric/moe_ptq1.hpp"
+#include "bun_engine/dense_ffn.hpp"
+#include "bun_engine/kquant_experts.hpp"
+#include "bun_engine/moe_ptq1.hpp"
 
-namespace tritfabric::plugin {
+namespace bun_engine::plugin {
 
 static_assert(GGML_TYPE_Q4_K == kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == kq::kTypeIq3S && GGML_TYPE_IQ4_XS == kq::kTypeIq4Xs);
 
@@ -95,17 +95,17 @@ bool is_ffn_mul(const ggml_tensor* op) {
 }  // namespace
 
 const std::vector<int>& ffn_layers() {
-    static const std::vector<int> v = layer_list("TRITFABRIC_FFN_LAYERS");
+    static const std::vector<int> v = layer_list("BUN_ENGINE_FFN_LAYERS");
     return v;
 }
 bool dense_mode() { return !ffn_layers().empty(); }
 const std::vector<int>& kq_layers() {
-    static const std::vector<int> v = dense_mode() ? std::vector<int>{} : layer_list("TRITFABRIC_LAYERS");
+    static const std::vector<int> v = dense_mode() ? std::vector<int>{} : layer_list("BUN_ENGINE_LAYERS");
     return v;
 }
 bool kq_mode() { return !kq_layers().empty(); }
 bool miss_mode() {
-    static const bool v = kq_mode() && env("TRITFABRIC_MISSES") == "1";
+    static const bool v = kq_mode() && env("BUN_ENGINE_MISSES") == "1";
     return v;
 }
 bool weights_on_boards() { return dense_mode() || (kq_mode() && !miss_mode()); }
@@ -134,4 +134,4 @@ Role op_role(const ggml_tensor* op, int* il) {
 
 bool is_glue(const ggml_tensor* op) { return dense_mode() ? is_ffn_silu(op, nullptr) || is_ffn_mul(op) : is_expert_glu(op); }
 
-}  // namespace tritfabric::plugin
+}  // namespace bun_engine::plugin

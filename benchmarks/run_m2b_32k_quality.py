@@ -9,17 +9,17 @@ Stages (run in this order; every stage is resumable and skips work whose result 
   build       generate the three ~32k-token haystacks (A: RULER multi-key, B: NoLiMa, C: multi-hop),
               the 4k cross-check prompt, and manifest.json (token counts, needle token depths,
               snapshot-boundary tokenization check, SHA-256 of every prompt file)
-  quality     per suite: prefill the haystack prefix once with tritfabric (--snapshot-save), then
+  quality     per suite: prefill the haystack prefix once with bun-engine (--snapshot-save), then
               answer every query from the snapshot (--snapshot-load + appended question)
   decode32k   B=1 decode throughput from each 32k snapshot (64 tokens, --no-stop, 6 threads)
-  crosscheck  4k RULER prompt, full prefill + greedy answer on llama.cpp AND tritfabric, text compared
-  baseline    3 reps (alternating order) of llama.cpp vs tritfabric at short / ctx4k / ctx8k, n=64
+  crosscheck  4k RULER prompt, full prefill + greedy answer on llama.cpp AND bun-engine, text compared
+  baseline    3 reps (alternating order) of llama.cpp vs bun-engine at short / ctx4k / ctx8k, n=64
   report      print the markdown tables used in reports/m2b-32k-quality-g2b.md
   compare     WP-3.2: per-item pairing of this --out run against --ref (default: the M2b host run)
 
 WP-3.2 (Gate G5 on the live FPGA 1768): ``--out runs/m5-prefill/quality`` writes a separate result tree
 (the prompts / manifest of the M2b build are copied, never regenerated), ``--tf-exe`` picks the binary,
-``--tf-extra "--fpga --fpga-images DIR ..."`` is appended to every tritfabric command, ``--tf-threads N``
+``--tf-extra "--fpga --fpga-images DIR ..."`` is appended to every bun-engine command, ``--tf-threads N``
 sets the decode threads (prefill stays 12). ``compare --ref runs/m2b-quality`` prints the paired table.
 
 Pre-registered protocol (fixed before any 32k run):
@@ -50,10 +50,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs" / "m2b-quality"
 M2B_OUT = OUT           # the M2b build (prompts, manifest, host results)
-TF_EXTRA: list[str] = []  # WP-3.2: extra tritfabric arguments (e.g. --fpga --fpga-images DIR)
+TF_EXTRA: list[str] = []  # WP-3.2: extra bun-engine arguments (e.g. --fpga --fpga-images DIR)
 TF_THREADS = "6"        # decode threads of the quality / decode32k runs
 MODEL = ROOT / "models" / "qwen4-ternary" / "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
-TF_EXE = ROOT / "host" / "build" / "pgo-use" / "tritfabric.exe"
+TF_EXE = ROOT / "host" / "build" / "pgo-use" / "bun-engine.exe"
 LLAMA_BIN = Path(r"E:\Projects\llama.cpp\build-tf-qsa\bin")
 LLAMA_COMMIT = "104431274"
 SEED = 42
@@ -505,7 +505,7 @@ def ensure_prompts(sdir: Path, spec: dict) -> None:
 
 def parse_tf(out: str) -> dict:
     d: dict = {}
-    m = re.search(r"\[tritfabric\] prefill: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s", out)
+    m = re.search(r"\[bun-engine\] prefill: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s", out)
     if m:
         d.update(prefill_tokens=int(m[1]), prefill_ms=float(m[2]), prefill_tps=float(m[3]))
     m = re.search(r"prefill incl\. ADR 0007 phase switches: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s "
@@ -523,14 +523,14 @@ def parse_tf(out: str) -> dict:
     if m:
         d.update(snap_tokens=int(m[1]), snap_mb=float(m[2]), snap_load_ms=float(m[3]))
     # WP-3.1b+ CLI: "GB/token on the host"; WP-3.2: [fpga] prefill telemetry lines precede the generated text
-    m = re.search(r"\n\n\[tritfabric\] decode: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s, ([\d.]+) GB/token(?: on the host)?, "
+    m = re.search(r"\n\n\[bun-engine\] decode: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s, ([\d.]+) GB/token(?: on the host)?, "
                   r"peak RSS (\d+) MiB( \(stopped at EOG\))?", out)
     if m:
         d.update(gen_tokens=int(m[1]), decode_ms=float(m[2]), decode_tps=float(m[3]), gb_per_tok=float(m[4]),
                  tf_peak_rss_mib=int(m[5]), stopped_eog=bool(m[6]))
         head = out[:m.start()]
-        last = max(head.rfind("[tritfabric] prefill:"), head.rfind("[tritfabric] snapshot"),
-                   head.rfind("[tritfabric] model"), head.rfind("\n[fpga]"), head.rfind("\n[tritfabric]"))
+        last = max(head.rfind("[bun-engine] prefill:"), head.rfind("[bun-engine] snapshot"),
+                   head.rfind("[bun-engine] model"), head.rfind("\n[fpga]"), head.rfind("\n[bun-engine]"))
         nl = head.find("\n", last + 1)
         d["text"] = head[nl + 2:] if nl >= 0 else ""   # CLI prints "\n" before the first generated piece
     return d
@@ -747,7 +747,7 @@ def stage_crosscheck(args) -> None:
             r["score"] = score(q, r.get("text", ""))
             write(p, json.dumps(r, indent=2))
         out[eng] = r
-    # tritfabric's CLI does not print control tokens; strip them (and the EOG marker) from llama's -sp text
+    # bun-engine's CLI does not print control tokens; strip them (and the EOG marker) from llama's -sp text
     lt = re.sub(r"<\|im_end\|>|<\|endoftext\|>|</?think>", "", out["llama"]["text"]).strip()
     tt = out["tf"]["text"].strip()
     summary = {"identical_text": lt == tt, "llama_prompt_tokens": out["llama"].get("prefill_tokens"),
@@ -814,7 +814,7 @@ def stage_diagnose(args) -> None:
     """POST-HOC (added after C-Q1 failed; NOT part of the pre-registered gate): isolate whether the C-Q1
     error is caused by the 32k context / QSA sparse attention or by the model's arithmetic composition.
     The same chain + distractor facts and the identical question are posed WITHOUT the 32k haystack
-    (short context, dense attention regime), on tritfabric and llama.cpp, at reasoning effort low (as
+    (short context, dense attention regime), on bun-engine and llama.cpp, at reasoning effort low (as
     pre-registered) and high. Greedy, so every cell is deterministic (n=1 by construction)."""
     spec = SUITES["C"]
     q = spec["queries"][0]
@@ -897,7 +897,7 @@ def stage_report(args) -> None:
             s = r["score"]
             print(f"| {q['id']} | {q['kind']} | | {s['correct']}/{s['total']} {'PASS' if s['pass'] else 'FAIL'} | "
                   f"`{s['answer']}` | {r.get('gen_tokens')} | {r.get('stopped_eog')} |")
-    print("\n## Prefill / decode at 32k (tritfabric)\n")
+    print("\n## Prefill / decode at 32k (bun-engine)\n")
     for key, spec in SUITES.items():
         pf = load_json(OUT / spec["name"] / "prefill.json") or {}
         dc = load_json(OUT / spec["name"] / "decode64.json") or {}
@@ -957,8 +957,8 @@ def main() -> None:
     ap.add_argument("--contexts", nargs="+", default=list(BASE_PROMPTS), choices=list(BASE_PROMPTS))
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--out", default=None, help="WP-3.2: result tree (default runs/m2b-quality)")
-    ap.add_argument("--tf-exe", default=None, help="WP-3.2: tritfabric.exe to run (default host/build/pgo-use)")
-    ap.add_argument("--tf-extra", default="", help="WP-3.2: extra tritfabric arguments, e.g. \"--fpga --fpga-images DIR\"")
+    ap.add_argument("--tf-exe", default=None, help="WP-3.2: bun-engine.exe to run (default host/build/pgo-use)")
+    ap.add_argument("--tf-extra", default="", help="WP-3.2: extra bun-engine arguments, e.g. \"--fpga --fpga-images DIR\"")
     ap.add_argument("--tf-threads", default="6", help="WP-3.2: decode threads of the quality runs (prefill stays 12)")
     ap.add_argument("--ref", default=None, help="WP-3.2 compare: reference result tree (default runs/m2b-quality)")
     args = ap.parse_args()

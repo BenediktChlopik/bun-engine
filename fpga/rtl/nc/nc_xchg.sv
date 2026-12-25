@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - exchange between up to 4 boards over PCIe, without the CPU ("all to all, then go on").
+// bun-engine new core (NC) - exchange between up to 4 boards over PCIe, without the CPU ("all to all, then go on").
 //
 // Every round each board has one block of beats (its part of a vector for all tokens). The unit keeps the block, has the PCIe DMA engine
 // write it into the memory window of every other board (a peer-to-peer write), and reports `ready` when the blocks of ALL boards are

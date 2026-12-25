@@ -167,16 +167,16 @@ facts:
     date: '2026-11-19'
     status: verified
     basis: lab-measured
-    note: 'This is a lab result with projects/05_ddr4, not a TritFabric gate.'
+    note: 'This is a lab result with projects/05_ddr4, not a bun-engine gate.'
 
   ddr4_bandwidth:
-    value: 'not measured for the TritFabric FFN design; G4 target >=28 GB/s sustained'
+    value: 'not measured for the bun-engine FFN design; G4 target >=28 GB/s sustained'
     method: 'requires the M3 FFN bitstream and a DDR traffic generator; report GB/s and DDR utilization'
     command: 'M3 DDR benchmark (same method as lab 05_ddr4, at least 3 repetitions)'
     date: 'not measured'
     status: deferred
     milestone: M3
-    note: 'Existing lab 05_ddr4 measured 18.2 GB/s per channel with 576-bit user data on 2026-11-19; 36.4 GB/s both channels is that lab number, not a TritFabric result. Theoretical 64-bit data bandwidth is 34.1 GB/s.'
+    note: 'Existing lab 05_ddr4 measured 18.2 GB/s per channel with 576-bit user data on 2026-11-19; 36.4 GB/s both channels is that lab number, not a bun-engine result. Theoretical 64-bit data bandwidth is 34.1 GB/s.'
 
   pcie_edge:
     value: 'x16 physical edge; 2 independent x8 Gen3 endpoints (lanes 0-7 and 8-15); 1 x8 to the Mellanox NIC via OCuLink'
@@ -196,7 +196,7 @@ facts:
     note: 'No Microsoft 1414:* device is present. The config flash was rewritten with projects/05_ddr4 on 2026-11-19, so the card boots as 1172:E003; the factory 1414:B204 image is gone (lab-log/2026-11-19-flash-program.md).'
 
   pcie_runtime_link:
-    value: 'not measured for the TritFabric design; the current lab shell link is Gen3 x8'
+    value: 'not measured for the bun-engine design; the current lab shell link is Gen3 x8'
     method: 'requires the M4 integration bitstream and a cold boot so the BIOS assigns the 64-bit BAR; record CurrentLinkSpeed/Width, MPS and MRRS'
     command: 'Get-PnpDeviceProperty DEVPKEY_PciDevice_CurrentLinkSpeed/CurrentLinkWidth; fpga1768 dma info'
     date: 'not measured'
@@ -210,10 +210,10 @@ facts:
     date: '2026-11-20'
     status: verified
     basis: lab-measured
-    note: 'Lab reference with projects/07_dma; TritFabric per-token latency is deferred to M4/G5.'
+    note: 'Lab reference with projects/07_dma; bun-engine per-token latency is deferred to M4/G5.'
 
   pcie_sync_latency:
-    value: 'not measured for the TritFabric ring; G5 target <3 ms/step'
+    value: 'not measured for the bun-engine ring; G5 target <3 ms/step'
     method: 'requires the M4 PCIe ring, pinned buffers and doorbell'
     command: 'M4 integration benchmark'
     date: 'not measured'
@@ -234,7 +234,7 @@ facts:
     command: 'not scheduled'
     date: 'not measured'
     status: deferred
-    milestone: 'not scheduled; QSFP is outside the TritFabric FFN path'
+    milestone: 'not scheduled; QSFP is outside the bun-engine FFN path'
 
   power_inputs:
     value: 'PCIe edge 12 V + 3.3 V; auxiliary 6-pin 12 V; ~75 W class device'

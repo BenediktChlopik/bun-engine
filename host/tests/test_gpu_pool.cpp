@@ -6,12 +6,12 @@
 #include <random>
 #include <vector>
 
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/gpu_kernels.hpp"
-#include "tritfabric/iq3_tables.hpp"
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/gpu_kernels.hpp"
+#include "bun_engine/iq3_tables.hpp"
+#include "bun_engine/kernels.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 static int g_fail = 0;
 #define CHECK(c, msg)                                                          \

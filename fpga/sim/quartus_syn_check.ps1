@@ -1,4 +1,4 @@
-# TritFabric WP-2.2a - Quartus Prime Pro 25.1 synthesizability check of the matrix core.
+# bun-engine WP-2.2a - Quartus Prime Pro 25.1 synthesizability check of the matrix core.
 #
 #   pwsh fpga/sim/quartus_syn_check.ps1            # Analysis & Elaboration of tf_matrix_core
 #   pwsh fpga/sim/quartus_syn_check.ps1 -Full      # full quartus_syn (long: resource report)

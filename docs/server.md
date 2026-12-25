@@ -1,8 +1,8 @@
-# TritFabric server (`tritfabric_server`)
+# bun-engine server (`bun-engine-server`)
 
 > **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
 
-An OpenAI-compatible HTTP server on the TritFabric engine: one model
+An OpenAI-compatible HTTP server on bun-engine's own engine: one model
 (`AitherZeal-35B-v2-PTQ1_0-MoTE`), text and images in, text out, CPU + FPGA 1768 or CPU only, no GPU. Source:
 [`host/src/server/`](../host/src/server); Winsock HTTP/1.1 + Server-Sent Events, the Qwen4 chat template and tool-call
 format in C++, and for pictures the model's vision tower ([`host/src/vision/`](../host/src/vision)) with the vendored
@@ -28,7 +28,7 @@ pwsh -File scripts\start_server.ps1 -Stop      # graceful stop; the current conv
 pwsh -File scripts\start_server.ps1 -Restart   # stop, then start with the options given
 ```
 
-`start_server.ps1` builds `tritfabric_server.exe` if it does not exist yet, picks the backend, starts the server
+`start_server.ps1` builds `bun-engine-server.exe` if it does not exist yet, picks the backend, starts the server
 detached from the terminal, waits for `/health` and prints the endpoint. Options:
 
 | Option | Default | Meaning |
@@ -42,11 +42,11 @@ detached from the terminal, waits for `/health` and prints the endpoint. Options
 | `-SpecK K` | `3` | Lossless n-gram speculation, up to K drafts per step (`0` = off). |
 | `-CacheGb G`, `-CacheDir DIR` | `8`, `runs\server-cache` | Disk budget and location of the prefix snapshot cache (`0` = off). |
 | `-Alias NAME` | `aitherzeal-35b` | Model id reported by `/v1/models`. |
-| `-Model PATH`, `-ModelDir DIR` | `C:\TritFabric\models` | Where the GGUF is read from: `-Model`, else `$env:TRITFABRIC_MODEL`, else `-ModelDir` if the file is there, else `models\qwen4-ternary\`. **Keep it on an SSD** (see [Performance and tuning](#performance-and-tuning)); the script prints a note when it sits on a hard disk. |
+| `-Model PATH`, `-ModelDir DIR` | `C:\bun-engine\models` | Where the GGUF is read from: `-Model`, else `$env:BUN_ENGINE_MODEL`, else `-ModelDir` if the file is there, else `models\qwen4-ternary\`. **Keep it on an SSD** (see [Performance and tuning](#performance-and-tuning)); the script prints a note when it sits on a hard disk. |
 | `-Mmproj auto\|off\|PATH` | `auto` | [Image input](#image-input): the vision projector GGUF. `auto` takes `mmproj-Qwen4-35B-A3B-Q8_0.gguf` (else `-F16.gguf`) from the model's directory and serves text only when there is none; `off` forces text only. |
 | `-ImageMaxTokens N` | `1024` | A picture larger than N tokens (one per 32 × 32 pixels) is scaled down to N. |
 | `-Foreground` | off | Run in the console (Ctrl+C stops it) instead of the background. |
-| `-ExtraArgs '...'` | none | More `tritfabric_server.exe` options, e.g. `-ExtraArgs '--temp 0.7 --top-k 40'` (`tritfabric_server --help`). |
+| `-ExtraArgs '...'` | none | More `bun-engine-server.exe` options, e.g. `-ExtraArgs '--temp 0.7 --top-k 40'` (`bun-engine-server --help`). |
 
 Logs: `runs\server\server-<timestamp>.log`, one line per request (prompt tokens, how many were reused and from where,
 prefill and decode tok/s, the three most expensive engine buckets, FPGA die temperature). The server has no TLS: for
@@ -317,8 +317,8 @@ Tested with opencode 2.3.2. Add the provider to `~/.config/opencode/opencode.jso
 {
   "$schema": "https://opencode.ai/config.json",
   "providers": {
-    "tritfabric": {
-      "name": "TritFabric (local)",
+    "bun-engine": {
+      "name": "bun-engine (local)",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": { "baseURL": "http://127.0.0.1:8080/v1" },   // add "apiKey" when the server has -ApiKey
       "models": {
@@ -341,9 +341,9 @@ Tested with opencode 2.3.2. Add the provider to `~/.config/opencode/opencode.jso
 }
 ```
 
-- Pick the model with `/models` in the TUI, or `opencode run -m tritfabric/aitherzeal-35b "..."`.
+- Pick the model with `/models` in the TUI, or `opencode run -m bun-engine/aitherzeal-35b "..."`.
 - **Reasoning effort:** `ctrl+t` cycles the variants `off` / `low` / `high` / `xhigh` (each is sent as
-  `reasoning_effort`); on the command line `-m "tritfabric/aitherzeal-35b#low"`. Without a variant the server's default
+  `reasoning_effort`); on the command line `-m "bun-engine/aitherzeal-35b#low"`. Without a variant the server's default
   (`high`) applies.
 - `reasoningField` makes opencode send the reasoning of earlier turns back, which is what the template expects and
   what lets the next request continue the live state instead of rewinding to a checkpoint.

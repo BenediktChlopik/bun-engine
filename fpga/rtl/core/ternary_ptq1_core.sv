@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - PTQ1_0 ternary engine (one per DDR channel).
+// bun-engine WP-2.2a - PTQ1_0 ternary engine (one per DDR channel).
 //
 // Data: 25-word bundles of 64 BlockPTQ1_0 (28 B: qs[24] base-3 5 trits/byte, qh[2] 4 trits/byte,
 // fp16 d), block-major / row-minor, rpb = 64 / nb rows per bundle (nb = K / 128 blocks per row).

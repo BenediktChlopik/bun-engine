@@ -1,4 +1,4 @@
-// TritFabric server — on-disk prefix snapshot cache. See prefix_cache.hpp.
+// bun-engine server — on-disk prefix snapshot cache. See prefix_cache.hpp.
 #include "prefix_cache.hpp"
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <system_error>
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 namespace fs = std::filesystem;
 
@@ -260,4 +260,4 @@ PrefixCache::Stats PrefixCache::stats() const {
     return s;
 }
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

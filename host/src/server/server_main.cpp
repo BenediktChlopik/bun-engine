@@ -1,13 +1,13 @@
-// TritFabric — tritfabric_server.exe: OpenAI-compatible HTTP server on the TritFabric engine.
+// bun-engine — bun-engine-server.exe: OpenAI-compatible HTTP server on our own engine.
 //
-//   tritfabric_server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]
+//   bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]
 //                     [--n-ctx 65536] [--threads 6] [--threads-prefill 12] [--chunk 512] [--spec-ngram K]
 //                     [--reasoning-effort off|low|high|xhigh] [--temp T] [--top-p P] [--top-k K] [--loop-guard N]
 //                     [--cache-dir DIR] [--cache-max-gb G] [--cache-min-tokens N] [--cache-save-new N]
 //                     [--ram-checkpoints N] [--no-prefault] [--no-lock-weights] [--no-warm-ple] [--fast-math]
 //                     [--priority high|normal] [--log-file PATH] [--dump-dir DIR]
 //                     [--mmproj <gguf>] [--image-max-tokens N] [--image-min-tokens N] [--image-cache-mb M]
-//                     [--fpga | --fpga-mock ...]            (the tritfabric CLI's --fpga* options)
+//                     [--fpga | --fpga-mock ...]            (the bun-engine CLI's --fpga* options)
 //
 // Endpoints: POST /v1/chat/completions (streaming or not, tools, reasoning_content, image_url content parts
 // with --mmproj), GET /v1/models, GET /health, GET /stats, POST /admin/shutdown (loopback only).
@@ -75,25 +75,25 @@
 #include "prefix_cache.hpp"
 #include "sampling.hpp"
 #include "vision_service.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/fpga_session.hpp"
-#include "tritfabric/memory_hints.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/fpga_session.hpp"
+#include "bun_engine/memory_hints.hpp"
 #ifndef _WIN32
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
-#include "tritfabric/profiler.hpp"
-#include "tritfabric/speculative.hpp"
-#include "tritfabric/tokenizer.hpp"
+#include "bun_engine/profiler.hpp"
+#include "bun_engine/speculative.hpp"
+#include "bun_engine/tokenizer.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "runs/oracle"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::srv;
+using namespace bun_engine;
+using namespace bun_engine::srv;
 namespace fs = std::filesystem;
 
 // ---- platform helpers (Windows originals stay inline below; these are the Linux counterparts) ----------------
@@ -193,7 +193,7 @@ void logf(const char* fmt, ...) {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: tritfabric_server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]\n"
+                 "usage: bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]\n"
                  "                         [--n-ctx 65536] [--threads 6] [--threads-prefill 12] [--chunk 512] [--spec-ngram K=3]\n"
                  "                         [--reasoning-effort off|low|high|xhigh] [--temp T] [--top-p P] [--top-k K] [--loop-guard N=1024]\n"
                  "                         [--cache-dir DIR] [--cache-max-gb G=8] [--cache-min-tokens N=1024] [--cache-save-new N=4096]\n"
@@ -490,7 +490,7 @@ private:
 
 Session::Session(const Options& o) : o_(o) {
     model_path_ = o.model;
-    if (model_path_ == kDefaultModel && !fs::exists(model_path_)) model_path_ = TRITFABRIC_MODEL_GGUF;
+    if (model_path_ == kDefaultModel && !fs::exists(model_path_)) model_path_ = BUN_ENGINE_MODEL_GGUF;
     double t0 = now_ms();
     model_ = std::make_unique<Qwen4Model>(model_path_);
     const uint64_t model_hash = model_fingerprint(*model_->gguf);
@@ -510,7 +510,7 @@ Session::Session(const Options& o) : o_(o) {
 
     if (o.fpga.active()) {
         const double tf = now_ms();
-        const fs::path hot = o.fpga.hotness.empty() ? fpga::default_hotness_path(TRITFABRIC_ORACLE_ROOT) : o.fpga.hotness;
+        const fs::path hot = o.fpga.hotness.empty() ? fpga::default_hotness_path(BUN_ENGINE_ORACLE_ROOT) : o.fpga.hotness;
         fpga::FpgaCliOptions fo = o.fpga;
         fo.fast_math = o.fast_math;
         fsess_ = std::make_unique<fpga::FpgaSession>(fo, *model_, model_path_, hot, std::max(o.threads, o.threads_prefill));
@@ -1237,7 +1237,7 @@ void Api::models(HttpResponse& res) {
         m.set("id", js::Value::string(s_.opt().alias + suffix));
         m.set("object", js::Value::string("model"));
         m.set("created", js::Value::number(1765238400));
-        m.set("owned_by", js::Value::string("tritfabric"));
+        m.set("owned_by", js::Value::string("bun-engine"));
         m.set("context_length", js::Value::number(s_.opt().n_ctx));
         js::Value& in = m.set("input_modalities", js::Value::array());
         in.arr.push_back(js::Value::string("text"));
@@ -1724,7 +1724,7 @@ int run(const Options& o) {
     HttpServer http(ho, [&](const HttpRequest& req, HttpResponse& res) { api.handle(req, res); });
     http.start();
     session.start_warmup();
-    logf("tritfabric_server: %s", session.describe().c_str());
+    logf("bun-engine-server: %s", session.describe().c_str());
     logf("listening on http://%s:%d/v1 (model id \"%s\"%s)", o.host.c_str(), o.port, o.alias.c_str(), o.api_key.empty() ? "" : ", API key required");
     if (o.api_key.empty() && o.host != "127.0.0.1" && o.host != "localhost" && o.host != "::1")
         logf("WARNING: listening on %s without --api-key: anyone who can reach this port can use the model", o.host.c_str());
@@ -1761,7 +1761,7 @@ int main(int argc, char** argv) {
     try {
         return run(o);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "tritfabric_server: error: %s\n", e.what());
+        std::fprintf(stderr, "bun-engine-server: error: %s\n", e.what());
         return 1;
     }
 }

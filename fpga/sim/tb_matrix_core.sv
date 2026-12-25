@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - tf_matrix_core golden-vector testbench (Questa Sim-64 2024.1).
+// bun-engine WP-2.2a - tf_matrix_core golden-vector testbench (Questa Sim-64 2024.1).
 //
 // * clk 200 MHz core; ch0_clk / ch1_clk 266.667 MHz EMIF user clocks (independent phases).
 // * Per channel an Avalon-MM burst-1 DDR4 read responder: fixed pipeline latency + random
@@ -390,7 +390,7 @@ module tb_matrix_core;
   initial begin
     int npass, nrun, fd;
     int unsigned lat, st;
-    if (!$value$plusargs("VEC=%s", vdir)) vdir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/compact";
+    if (!$value$plusargs("VEC=%s", vdir)) vdir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/compact";
     if (!$value$plusargs("ONLY=%s", only)) only = "";
     if (!$value$plusargs("REPORT=%s", report)) report = "";
     if ($value$plusargs("LAT=%d", lat)) begin u_m0.lat = lat; u_m1.lat = lat; end

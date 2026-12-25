@@ -1,4 +1,4 @@
-// TritFabric — Qwen4-35B-A3B forward pass. See engine.hpp.
+// bun-engine — Qwen4-35B-A3B forward pass. See engine.hpp.
 //
 // Every step cites the llama.cpp op it reproduces (src/models/qwen4exp.cpp,
 // src/llama-graph.cpp, src/llama-memory-hybrid-idx.cpp @ 104431274). Scalar code
@@ -12,8 +12,8 @@
 // gate/up). Decode GDN layers run their whole token mixer in one dispatch (kern::gdn_decode).
 #include "kernels/simd_avx2.hpp"
 
-#include "tritfabric/engine.hpp"
-#include "tritfabric/memory_hints.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/memory_hints.hpp"
 #ifndef _WIN32
 #include <fcntl.h>
 #endif
@@ -28,9 +28,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 
 namespace {
 
@@ -2422,4 +2422,4 @@ void Qwen4Engine::output_head(const float* res_rows, int n_rows, float* logits) 
     }
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

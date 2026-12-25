@@ -5,11 +5,11 @@
 #include <cstdio>
 #include <thread>
 
-#include "tritfabric/balance.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/tensor_types.hpp"
+#include "bun_engine/balance.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/tensor_types.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 static int g_fail = 0;
 #define CHECK(c, msg) do { if (!(c)) { std::printf("[FAIL] %s (%s:%d)\n", msg, __FILE__, __LINE__); ++g_fail; } } while (0)

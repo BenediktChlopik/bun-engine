@@ -6,10 +6,10 @@
 #include <random>
 #include <vector>
 
-#include "tritfabric/dense_ffn.hpp"
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/dense_ffn.hpp"
+#include "bun_engine/kernels.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 static int g_fail = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("[FAIL] " __VA_ARGS__); std::printf("\n"); ++g_fail; } } while (0)

@@ -1,6 +1,6 @@
-// TritFabric — WP-3.1a transport-independent host side of the FPGA 1768 ring protocol.
-// See tritfabric/fpga_transport.hpp and fpga/spec/ddr4_map_and_abi.md section 3.
-#include "tritfabric/fpga_transport.hpp"
+// bun-engine — WP-3.1a transport-independent host side of the FPGA 1768 ring protocol.
+// See bun_engine/fpga_transport.hpp and fpga/spec/ddr4_map_and_abi.md section 3.
+#include "bun_engine/fpga_transport.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace {
 constexpr size_t kRingOff = 0;
@@ -312,4 +312,4 @@ void FpgaRing::clear_errors() {
     if (t_) t_->write32(reg::kErrFlags, 0xFFFF'FFFFu);
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TritFabric one-click server for Linux: start / stop / status of tritfabric_server (OpenAI-compatible API).
+# bun-engine one-click server for Linux: start / stop / status of bun-engine-server (OpenAI-compatible API).
 # Counterpart of start_server.ps1 (same option names as environment variables, see below).
 #
 #   scripts/start_server.sh            start in the background (no-op when it already runs)
@@ -9,7 +9,7 @@
 #
 # CARDS=N uses N boards (images in $FPGA_IMAGES/card0..cardN-1, see docs/multicard.md)
 # BACKEND=mock: a simulated board, to try the settings without one (slow; needs about 5 GB more RAM)
-# BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=auto (default) measures host and GPU at start-up, or a fixed row share such as 0.8); build with -DTRITFABRIC_CUDA=ON
+# BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=auto (default) measures host and GPU at start-up, or a fixed row share such as 0.8); build with -DBUN_ENGINE_CUDA=ON
 # Environment: PORT HOST API_KEY ALIAS CTX THREADS PREFILL_THREADS BACKEND(auto|fpga|host) EFFORT SPEC_K CACHE_GB
 #              MODEL FPGA_IMAGES BIN EXTRA_ARGS NUMA(auto|off) PRIORITY(high|normal)
 # Backend auto = FPGA when a 1172:E003 card is bound to vfio-pci and FPGA_IMAGES exists, else host only.
@@ -20,12 +20,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN="$ROOT/runs/server"; STATE="$RUN/server.pid"
 PORT="${PORT:-8080}"; HOST="${HOST:-127.0.0.1}"; API_KEY="${API_KEY:-}"; ALIAS="${ALIAS:-aitherzeal-35b}"
 CTX="${CTX:-65536}"; BACKEND="${BACKEND:-auto}"; EFFORT="${EFFORT:-high}"; SPEC_K="${SPEC_K:-3}"; CACHE_GB="${CACHE_GB:-8}"
-MODEL="${MODEL:-${TRITFABRIC_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
+MODEL="${MODEL:-${BUN_ENGINE_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
 FPGA_IMAGES="${FPGA_IMAGES:-$ROOT/runs/fpga-images-rebal}"
 CARDS="${CARDS:-1}"
-GPU="${GPU:-0}"            # GPU=1 adds the NVIDIA GPU to the pool (build with -DTRITFABRIC_CUDA=ON, docs/gpu-pool.md)
+GPU="${GPU:-0}"            # GPU=1 adds the NVIDIA GPU to the pool (build with -DBUN_ENGINE_CUDA=ON, docs/gpu-pool.md)
 GPU_WEIGHT="${GPU_WEIGHT:-5}"
-BIN="${BIN:-$ROOT/build-linux/tritfabric_server}"
+BIN="${BIN:-$ROOT/build-linux/bun-engine-server}"
 PRIORITY="${PRIORITY:-high}"; NUMA="${NUMA:-auto}"; EXTRA_ARGS="${EXTRA_ARGS:-}"
 phys_cores() { lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l; }
 PREFILL_THREADS="${PREFILL_THREADS:-$(nproc)}"
@@ -57,7 +57,7 @@ esac
 
 running && { echo "already running (pid $(cat "$STATE"))"; exit 0; }
 [[ -f "$MODEL" ]] || { echo "model not found: $MODEL (set MODEL=...)"; exit 2; }
-[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build: cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ && ninja -C build-linux tritfabric_server)"; exit 2; }
+[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build: cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ && ninja -C build-linux bun-engine-server)"; exit 2; }
 
 use_fpga=0; BDF=""; live=--fpga
 if [[ "$BACKEND" == mock ]]; then use_fpga=1; BDF=simulated; live=--fpga-mock

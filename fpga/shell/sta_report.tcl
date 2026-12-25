@@ -1,4 +1,4 @@
-# sta_report.tcl - timing review of the TritFabric shell (run after quartus_fit):
+# sta_report.tcl - timing review of the bun-engine shell (run after quartus_fit):
 #   quartus_sta -t sta_report.tcl [project] [revision]      (default tf_shell tf_shell)
 # Writes logs/sta_review.txt: clocks, per-clock worst setup / hold / recovery / removal slack in
 # every operating corner, Fmax summary, top-10 setup paths of the user clock domains,

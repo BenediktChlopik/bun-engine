@@ -1,5 +1,5 @@
 # --------------------------------------------------------------------------
-# make_qsys.tcl - Platform Designer system tf_shell_sys for the TritFabric flat shell
+# make_qsys.tcl - Platform Designer system tf_shell_sys for the bun-engine flat shell
 # (Microsoft 1768 / Arria 10 10AXF40AA, Quartus Prime Pro 25.1).
 #
 # Run from this directory (gen_qsys.ps1 does it):
@@ -13,7 +13,7 @@
 #   - altera_temp_sense, export_all
 # Changes from the SRU shell:
 #   - no PR controller (flat bitstream), no 50 MHz clock, no core register window
-#   - BAR0 0x0000-0x7FFF -> regs_br (TritFabric register file, PCIe core clock)
+#   - BAR0 0x0000-0x7FFF -> regs_br (bun-engine register file, PCIe core clock)
 #     BAR0 0x8000-0xFFFF -> 32 KiB scratch RAM (PCIe core clock: no clock crossing)
 #   - the IOPLL makes one clock, clk_core (CORE_MHZ, default 200.0) for tf_matrix_core
 # --------------------------------------------------------------------------
@@ -77,7 +77,7 @@ set_instance_parameter_value scratch_ram dualPort false
 set_instance_parameter_value scratch_ram singleClockOperation false
 set_instance_parameter_value scratch_ram writable true
 
-# BAR0 bridge to the TritFabric register file (0x0000-0x7FFF, byte addresses)
+# BAR0 bridge to the bun-engine register file (0x0000-0x7FFF, byte addresses)
 add_instance regs_br altera_avalon_mm_bridge
 set_instance_parameter_value regs_br DATA_WIDTH 32
 set_instance_parameter_value regs_br SYMBOL_WIDTH 8

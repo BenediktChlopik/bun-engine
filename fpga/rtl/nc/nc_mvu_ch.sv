@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - matrix-vector datapath of one DDR4 channel: 2 x 128 weights of 4 bit per cycle, times TOK = 8 lanes.
+// bun-engine new core (NC) - matrix-vector datapath of one DDR4 channel: 2 x 128 weights of 4 bit per cycle, times TOK = 8 lanes.
 //
 //   normal    lane t = token t. Per cycle one phase (128 columns of two rows; wide formats: of one row). All lanes get the same weights.
 //   x2        for matrices that at most one token of every pair (p, p + 4) needs, as nearly all experts: lanes p and p + 4 work for the same token.

@@ -1,9 +1,9 @@
-#include "tritfabric/multi_accelerator.hpp"
+#include "bun_engine/multi_accelerator.hpp"
 
 #include <algorithm>
 #include <stdexcept>
 
-namespace tritfabric::accel {
+namespace bun_engine::accel {
 
 MultiAcceleratorBackend::MultiAcceleratorBackend(std::vector<AcceleratorBackend*> cards) : cards_(std::move(cards)) {
     if (cards_.empty()) throw std::invalid_argument("MultiAcceleratorBackend: no cards");
@@ -128,4 +128,4 @@ void MultiAcceleratorBackend::wait_ticket(uint64_t ticket) {
     tickets_.erase(tickets_.begin(), std::next(it));  // every older ticket is complete too
 }
 
-}  // namespace tritfabric::accel
+}  // namespace bun_engine::accel

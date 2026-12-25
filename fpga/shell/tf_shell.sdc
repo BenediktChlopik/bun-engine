@@ -1,4 +1,4 @@
-# tf_shell.sdc - timing constraints of the TritFabric flat shell (Quartus Prime Pro 25.1)
+# tf_shell.sdc - timing constraints of the bun-engine flat shell (Quartus Prime Pro 25.1)
 #
 # Clocks, PERST#, LEDs and the temperature-sensor exceptions follow the shells proven on this
 # card (MS-FPGA1768-Hardware-Lab projects/05_ddr4 ddr4.sdc, 07_dma dma.sdc, SRU sru_shell.sdc).

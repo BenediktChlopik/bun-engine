@@ -1,4 +1,4 @@
-// TritFabric server — the Qwen4 chat template (GGUF tokenizer.chat_template of AitherZeal-35B-v2) in C++,
+// bun-engine server — the Qwen4 chat template (GGUF tokenizer.chat_template of AitherZeal-35B-v2) in C++,
 // rendered straight to token ids, and the streaming parser for what the model generates back.
 //
 // Rendering follows the Jinja template statement for statement (system block with the reasoning effort and
@@ -30,9 +30,9 @@
 #include <vector>
 
 #include "json.hpp"
-#include "tritfabric/tokenizer.hpp"
+#include "bun_engine/tokenizer.hpp"
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 // The template's reasoning efforts ("Reasoning effort is set to <effort>." in the first system block).
 enum class Effort : uint8_t { Off, Low, High, XHigh };
@@ -136,4 +136,4 @@ private:
     int64_t n_reasoning_ = 0;
 };
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

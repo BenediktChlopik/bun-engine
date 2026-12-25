@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - the GDN unit (nc_gdn.sv) with its states in DDR4. A state (one head of one layer, 64 KiB) is read, brought up to date and written back to the same
+// bun-engine new core (NC) - the GDN unit (nc_gdn.sv) with its states in DDR4. A state (one head of one layer, 64 KiB) is read, brought up to date and written back to the same
 // place, while the matrix unit goes on with its weights: both share the memory interface in nc_mat.sv. Several users have states of their own and take turns,
 // one job per user; `start_fresh` begins a new chat in a state without writing zeros first: the old content counts as zero, nothing of it is pending.
 // Memory: 512 words per channel and state, 512 of the 576 bits used; beats 4i, 4i + 1 in word i of channel 0, 4i + 2, 4i + 3 in word i of channel 1.

@@ -144,7 +144,7 @@ facts:
     date: '2026-12-05'
     status: verified
     basis: policy
-    note: 'No TritFabric deployment path may require the 3070; host CPU + 1768 is the deployment target.'
+    note: 'No bun-engine deployment path may require the 3070; host CPU + 1768 is the deployment target.'
 
   fpga_card_slot:
     value: 'FPGA card at PCI bus 2, device 0, function 0; parent root port 8086:2F04; UINumber 6; link Gen3 x8; lab slot PCIEX16_2 (x8)'

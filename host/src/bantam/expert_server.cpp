@@ -1,16 +1,16 @@
-#include "tritfabric/expert_server.hpp"
+#include "bun_engine/expert_server.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <stdexcept>
 
-#include "tritfabric/board_host.hpp"
+#include "bun_engine/board_host.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 
 ExpertServer::ExpertServer(const ExpertServerOptions& o) : o_(o) {
-    if (o_.model.empty()) throw std::runtime_error("no expert model given (TRITFABRIC_EXPERTS=<AitherZeal ... .gguf>)");
+    if (o_.model.empty()) throw std::runtime_error("no expert model given (BUN_ENGINE_EXPERTS=<AitherZeal ... .gguf>)");
     o_.threads = std::max(1, o_.threads);
     o_.max_tokens = std::max(1, o_.max_tokens);
     model_ = std::make_unique<Qwen4Model>(o_.model);
@@ -80,4 +80,4 @@ void ExpertServer::compute(int il, int T, const float* x, int64_t ldx, const int
     st_.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

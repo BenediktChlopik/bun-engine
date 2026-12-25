@@ -1,4 +1,4 @@
-// TritFabric — QSA lightning indexer scoring, exact Top-K block selection with the
+// bun-engine — QSA lightning indexer scoring, exact Top-K block selection with the
 // incomplete tail, and GQA-8 Q8_0 sparse flash attention over a compact kv_rows list.
 //
 // Oracle equivalents (llama.cpp @ 104431274):
@@ -24,14 +24,14 @@
 //     8 heads (shared K/V loads) and splitting work along exact boundaries (see kernels.hpp).
 #include "simd_avx2.hpp"
 
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/kernels.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
 
-namespace tritfabric::kern {
+namespace bun_engine::kern {
 
 using simd::hsum_float_8;
 
@@ -602,4 +602,4 @@ void fa_q8_sparse_gqa8(const float* q, const BlockQ8_0* k_head, const BlockQ8_0*
     fa_finish_gqa8(acc, s8, 0, kFaBlocks, out, kFaHeadDim);
 }
 
-}  // namespace tritfabric::kern
+}  // namespace bun_engine::kern

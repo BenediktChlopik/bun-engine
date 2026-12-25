@@ -1,5 +1,5 @@
 # -------------------------------------------------------------------------- #
-# tf_shell.qsf - TritFabric WP-2.2b flat shell, Microsoft 1768 / Catapult v3 (PCB M1003380-005)
+# tf_shell.qsf - bun-engine WP-2.2b flat shell, Microsoft 1768 / Catapult v3 (PCB M1003380-005)
 #
 # Flat static bitstream (no partial reconfiguration): PCIe #1 Gen3 x8 (BAR0 + Avalon-MM DMA,
 # external descriptor controller), 2 x 72-bit DDR4-2133 EMIF (ECC off), tf_matrix_core.

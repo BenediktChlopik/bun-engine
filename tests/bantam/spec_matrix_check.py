@@ -20,9 +20,9 @@ import json, os, sys
 if "--list-devices" in sys.argv:
     print("Available devices:\n  CUDA0: NVIDIA GeForce RTX 2060 (6144 MiB, 5800 MiB free)\n  CUDA1: NVIDIA GeForce GTX 1660 (6144 MiB, 5800 MiB free)")
     if os.environ.get("GGML_BACKEND_PATH"):
-        print("  TRITFABRIC: TritFabric experts (0 MiB, 0 MiB free)")
+        print("  BUN_ENGINE: bun-engine experts (0 MiB, 0 MiB free)")
 else:
-    json.dump({"bin": sys.argv[0], "args": sys.argv[1:], "env": {k: v for k, v in os.environ.items() if k.startswith(("TRITFABRIC_", "GGML_BACKEND"))}}, open(os.environ["SPEC_OUT"], "w"))
+    json.dump({"bin": sys.argv[0], "args": sys.argv[1:], "env": {k: v for k, v in os.environ.items() if k.startswith(("BUN_ENGINE_", "GGML_BACKEND"))}}, open(os.environ["SPEC_OUT"], "w"))
 '''
 # 100 MiB per layer, 320 MiB for the experts of a layer that no -ot rule moves to the host, 600 MiB for the context
 FIT = r'''#!/usr/bin/env python3
@@ -62,7 +62,7 @@ def install(root):
                 f.write(text)
             os.chmod(f.name, 0o755)
     for d in ("build-bantam", "build-fast"):
-        open(root + "/" + d + "/libggml-tritfabric.so", "w").close()
+        open(root + "/" + d + "/libggml-bun-engine.so", "w").close()
     gguf(root + "/model.gguf")
     gguf(root + "/draft.gguf", 5, False)
     # a machine with plenty of RAM: cluster.py reads the real /proc/meminfo, so make the experts look small enough
@@ -78,7 +78,7 @@ def start(root, engine, cards, *args, ram="64", **env):
     out = root + "/started.json"
     if os.path.exists(out):
         os.remove(out)
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND", "LLAMA_ARG_", "Q4_")) and k not in ("CPU_SHARE", "CPU_BW", "MTP_N", "DFLASH_N", "THREADS")}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_ENGINE_", "GGML_BACKEND", "LLAMA_ARG_", "Q4_")) and k not in ("CPU_SHARE", "CPU_BW", "MTP_N", "DFLASH_N", "THREADS")}
     e = dict(clean, ENGINE=engine, CARDS=str(cards), CLUSTER_MODEL=root + "/model.gguf", DFLASH_MODEL=root + "/draft.gguf", SPEC_OUT=out, SPEC_RAM_GIB=ram,
              PYTHONDONTWRITEBYTECODE="1", **env)
     p = subprocess.run(["bash", root + "/scripts/bantam.sh", "cluster", *args], env=e, capture_output=True, text=True, timeout=120)
@@ -88,12 +88,12 @@ def start(root, engine, cards, *args, ram="64", **env):
 def boards(run):
     """what the boards do according to the command line and the environment"""
     env, a = run["env"], run["args"]
-    if "TRITFABRIC_LAYERS" not in env:
+    if "BUN_ENGINE_LAYERS" not in env:
         return "idle"
-    n = len(env["TRITFABRIC_LAYERS"].split(","))
-    if env.get("TRITFABRIC_MISSES") == "1":
+    n = len(env["BUN_ENGINE_LAYERS"].split(","))
+    if env.get("BUN_ENGINE_MISSES") == "1":
         return "misses of %d layers" % n if float(a[a.index("--moe-cache-cpu-share") + 1]) > 0 else "idle"
-    return "%d layers" % n if any(x.endswith("=TRITFABRIC") for x in a) else "idle"
+    return "%d layers" % n if any(x.endswith("=BUN_ENGINE") for x in a) else "idle"
 
 
 def table(root):
@@ -128,8 +128,8 @@ def main():
         check("  the boards get the misses", run and boards(run).startswith("misses") and has(run, "--moe-cache-cpu-share 0.8"), text)
         check("  DFlash2 drafts on the main GPU", has(run, "--spec-type ngram-mod,draft-dflash2") and has(run, "-devd CUDA0"), text)
         check("  the experts are pinned (the lookup in the graph needs it)", has(run, "-lm none"), text)
-        check("  threads of the plugin and the engine leave two CPUs free", run and run["env"]["TRITFABRIC_THREADS"] == run["args"][run["args"].index("-t") + 1]
-              and int(run["env"]["TRITFABRIC_THREADS"]) <= max(1, os.cpu_count() - 2), text)
+        check("  threads of the plugin and the engine leave two CPUs free", run and run["env"]["BUN_ENGINE_THREADS"] == run["args"][run["args"].index("-t") + 1]
+              and int(run["env"]["BUN_ENGINE_THREADS"]) <= max(1, os.cpu_count() - 2), text)
         check("  no warning about the batch size with 3 drafted tokens", "tokens per step" not in text, text)
         code, text, run = start(root, "fast", 4, "--dflash", "--experts", "misses", DFLASH_N="8")
         check("DFLASH_N=8 warns: 9 tokens leave the lookup in the graph", run and "9 tokens per step" in text, text)
@@ -140,21 +140,21 @@ def main():
         check("--mtp --experts misses starts, the boards get the misses", run and boards(run).startswith("misses") and has(run, "draft-mtp"), text)
         for engine in ("bantam", "fast"):
             code, text, run = start(root, engine, 4, "--mtp", "--experts", "place")
-            check("%s: --mtp --experts place puts the draft head on the boards" % engine, run and "40" in run["env"]["TRITFABRIC_LAYERS"].split(","), text)
+            check("%s: --mtp --experts place puts the draft head on the boards" % engine, run and "40" in run["env"]["BUN_ENGINE_LAYERS"].split(","), text)
         for mode in ("cache", "main"):
             code, text, run = start(root, "fast", 4, "--dflash", "--experts", mode)
             check("--experts %s says that the boards are idle" % mode, run and boards(run) == "idle" and "boards are not used" in text, text)
 
         # CPU next to the boards: awake threads and extra rows only where llama.cpp computes no experts on the CPU
-        extras = lambda run: run and (run["env"].get("TRITFABRIC_SPIN_US"), run["env"].get("TRITFABRIC_CPU_BW"))
+        extras = lambda run: run and (run["env"].get("BUN_ENGINE_SPIN_US"), run["env"].get("BUN_ENGINE_CPU_BW"))
         code, text, run = start(root, "fast", 4, "--experts", "misses")
         check("misses: the expert threads stay awake, CPU speed is measured", extras(run) == ("2000", "auto"), text)
         code, text, run = start(root, "fast", 4, "--experts", "place", "--ctx", "65536")
         check("place, nothing on the CPU: the same", "CPU     : experts of 0 layers" in text and extras(run) == ("2000", "auto"), text)
         code, text, run = start(root, "fast", 1, "--experts", "place", CPU_SHARE="0")
         check("place, layers on the CPU: neither", "experts of 0 layers" not in text and extras(run) == (None, "0"), text)
-        code, text, run = start(root, "fast", 4, "--experts", "misses", CPU_BW="12", TRITFABRIC_SPIN_US="50")
-        check("CPU_BW and TRITFABRIC_SPIN_US win", extras(run) == ("50", "12"), text)
+        code, text, run = start(root, "fast", 4, "--experts", "misses", CPU_BW="12", BUN_ENGINE_SPIN_US="50")
+        check("CPU_BW and BUN_ENGINE_SPIN_US win", extras(run) == ("50", "12"), text)
 
         # refusals
         for name, want, args in (
@@ -168,7 +168,7 @@ def main():
 
         # which plugin and binary "cluster" takes (bantam.sh)
         code, text, run = start(root, "fast", 4, "--dflash", "--experts", "misses")
-        check("the newer engine gets the plugin that was built against it", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-fast/libggml-tritfabric.so"), text)
+        check("the newer engine gets the plugin that was built against it", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-fast/libggml-bun-engine.so"), text)
         shutil.rmtree(root + "/build-bantam")
         code, text, run = start(root, "fast", 4, "--dflash", "--experts", "misses")
         check("Bantam's plugin is not needed for it", run and boards(run).startswith("misses"), text)

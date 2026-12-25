@@ -1,6 +1,6 @@
-# INSTALLATION.md - TritFabric on Linux (guide for AI agents)
+# INSTALLATION.md - bun-engine on Linux (guide for AI agents)
 
-Audience: an AI agent (or a script) that must install the TritFabric inference engine end to end on a Linux machine.
+Audience: an AI agent (or a script) that must install bun-engine end to end on a Linux machine.
 Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
 around a failed check: report it.
 
@@ -82,8 +82,8 @@ ninja -C build-linux
 ```
 
 - The full build takes a while on 2 cores; build only what you need first:
-  `ninja -C build-linux tritfabric tritfabric_server fpga_pack_weights bench_decode_profile tf_cpu_speed`.
-- Optional speedups, same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
+  `ninja -C build-linux bun-engine bun-engine-server fpga_pack_weights bench_decode_profile tf_cpu_speed`.
+- Optional speedups, same flags as upstream: `-DBUN_ENGINE_ENABLE_THINLTO=ON`, `-DBUN_ENGINE_PGO_GEN=ON` / `-DBUN_ENGINE_PGO_USE=ON`.
 
 Checks (no model needed; all must print PASS / PASSED):
 
@@ -137,7 +137,7 @@ scripts/start_server.sh stop
 
 Useful environment variables (all optional): `PORT` (8080), `HOST` (127.0.0.1; set `0.0.0.0` only with the human's
 OK and set `API_KEY`), `CTX` (65536; 256K = `262144`), `THREADS`, `MODEL`, `BACKEND=auto|fpga|host`, `CACHE_GB`.
-Full option list: `docs/server.md`. Command line without the script: `build-linux/tritfabric --help`.
+Full option list: `docs/server.md`. Command line without the script: `build-linux/bun-engine --help`.
 
 First start is slow (13 GB table + 23 GB mapping, page cache cold). Wait for `/stats`; do not restart it in a loop.
 
@@ -295,7 +295,7 @@ cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or
 ```bash
 git submodule update --init
 scripts/gpu_driver.sh           # check: last line "result    ready"; otherwise ask the human before: scripts/gpu_driver.sh install
-scripts/bantam.sh build          # check: the last line starts with "TRITFABRIC:"
+scripts/bantam.sh build          # check: the last line starts with "BUN_ENGINE:"
 scripts/bantam.sh model          # MODEL=... if the GGUF is elsewhere
 CARDS=0 scripts/bantam.sh run --dry-run   # check: a line "plan    : AitherZeal ..."
 CARDS=0 scripts/bantam.sh run    # GPU + CPU experts; test it with the curl command of section 5
@@ -303,13 +303,13 @@ CARDS=0 scripts/bantam.sh run    # GPU + CPU experts; test it with the curl comm
 With boards (after section 6 up to the vfio setup; the images here are different ones, experts only):
 ```bash
 CARDS=3 scripts/bantam.sh pack
-CARDS=3 scripts/bantam.sh run    # check: "[tritfabric] experts on 3 FPGA board(s): 10240 of 10240 resident"
+CARDS=3 scripts/bantam.sh run    # check: "[bun-engine] experts on 3 FPGA board(s): 10240 of 10240 resident"
 ```
 Unsloth's UD-IQ3_XXS instead of AitherZeal (no `model` / `pack` step):
 ```bash
 scripts/bantam.sh download UD-IQ3_XXS
 CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # check: "... layers go to the boards"; report the type list
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[tritfabric] N expert layers go to 3 FPGA board(s)"
+CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[bun-engine] N expert layers go to 3 FPGA board(s)"
 ```
 Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
@@ -327,7 +327,7 @@ Every try loads the model again. Report the whole output and `runs/bantam/tune.j
 CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM
 CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
 CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
-# check in the log: "[tritfabric] experts: N MoE layer calls on the FPGAs" with N > 0
+# check in the log: "[bun-engine] experts: N MoE layer calls on the FPGAs" with N > 0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
 
@@ -345,15 +345,15 @@ Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works
 ### Muse Glimmer 1.5 30B
 Dense model, other files and another planner than Qwen4. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`.
 ```bash
-scripts/bantam.sh build-fast                  # check: ends with "Linking CXX shared module libggml-tritfabric.so" (or "no work to do")
+scripts/bantam.sh build-fast                  # check: ends with "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
 scripts/bantam.sh download muse
 CARDS=4 scripts/bantam.sh muse --dry-run      # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
-CARDS=4 scripts/bantam.sh muse                # check in the log: "[tritfabric] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
+CARDS=4 scripts/bantam.sh muse                # check in the log: "[bun-engine] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
 ```
 Details and limits: `docs/muse.md`.
 
 ### Two servers: GPUs and boards side by side (dual)
-For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`tritfabric_server`), section 4 (AitherZeal),
+For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
 section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `scripts/bantam.sh build-fast`. The expert-only
 images of `bantam.sh pack` do not work here.
 ```bash
@@ -384,9 +384,9 @@ crosses the network. A board in the main PC needs Bantam's engine: then `scripts
 `ENGINE=fast`. The link has no login and no encryption: ask the human before opening the port, trusted LAN only.
 A report of crashes with MoE offload on this laptop type is open in llama.cpp (issue #33480): run a long test before relying on it.
 
-## 7b. Old alternative: TritFabric's own CUDA shard (experimental, not recommended)
+## 7b. Old alternative: bun-engine's own CUDA shard (experimental, not recommended)
 
-Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DTRITFABRIC_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.
+Note: `AGENTS.md` states "No GPU dependency, strictly CPU + FPGA". The GPU shard is off by default (`-DBUN_ENGINE_CUDA=OFF`) and nothing else depends on it; do not enable it unless the human asks.
 
 Needs `nvcc` and a sm_75 card (GTX 1660 family; other cards: set `-DCMAKE_CUDA_ARCHITECTURES=<sm>`). **Never compiled or run
 on a GPU so far**: expect first-build errors and report them verbatim.
@@ -394,7 +394,7 @@ on a GPU so far**: expect first-build errors and report them verbatim.
 GPU only, no boards yet (host + GPU; `--gpu` without `--fpga`):
 
 ```bash
-cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON && ninja -C build-linux
+cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON && ninja -C build-linux
 BACKEND=gpu scripts/start_server.sh fg
 ```
 At start-up it prints `[gpu] balance: host ... GPU ... -> share ...` (it measures both and balances the row split so they
@@ -403,7 +403,7 @@ finish together; `GPU_SHARE=0.8` forces a fixed share). Boards later: see below.
 With boards (the GPU is an additional shard):
 
 ```bash
-cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON
+cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON
 ninja -C build-linux
 build-linux/fpga_pack_weights ... --out-dir runs/fpga-images-rebal --cards 3 --gpu-weight 5
 GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh fg
@@ -414,17 +414,17 @@ not fit the VRAM budget (lower `GPU_WEIGHT` or set `--gpu-vram-mb`). Details: `d
 
 ## 8. Optional: systemd service
 
-The unit file expects the repo at `/opt/tritfabric`. Ask first, then:
+The unit file expects the repo at `/opt/bun-engine`. Ask first, then:
 
 ```bash
-sudo cp -r "$ROOT" /opt/tritfabric            # or symlink
-sudo cp scripts/tritfabric-server.service /etc/systemd/system/
+sudo cp -r "$ROOT" /opt/bun-engine            # or symlink
+sudo cp scripts/bun-engine-server.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now tritfabric-server
-systemctl status tritfabric-server --no-pager
+sudo systemctl enable --now bun-engine-server
+systemctl status bun-engine-server --no-pager
 ```
 
-Configure through `Environment=` lines (override with `systemctl edit tritfabric-server`): `PORT`, `HOST`, `API_KEY`,
+Configure through `Environment=` lines (override with `systemctl edit bun-engine-server`): `PORT`, `HOST`, `API_KEY`,
 `CTX`, `CARDS`, `GPU`. The unit runs `setup_linux_fpga.sh` before the server (the `-` prefix ignores its failure on
 machines without a board).
 
@@ -447,20 +447,20 @@ machines without a board).
 The image holds the binaries, not the model. Needs Docker on a Linux host (`docker build` compiles inside; the host CPU needs AVX2).
 
 ```bash
-docker build -t tritfabric .                                   # host-only
-docker run --rm -p 8080:8080 -v /path/to/models:/models:ro tritfabric
+docker build -t bun-engine .                                   # host-only
+docker run --rm -p 8080:8080 -v /path/to/models:/models:ro bun-engine
 curl -s localhost:8080/v1/models                               # verify
 ```
 GPU only (host + NVIDIA, needs nvidia-container-toolkit on the host):
 ```bash
-docker build -t tritfabric-cuda --build-arg BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 --build-arg CUDA=1 .
-docker run --rm --gpus all -e BACKEND=gpu -p 8080:8080 -v /path/to/models:/models:ro tritfabric-cuda
+docker build -t bun-engine-cuda --build-arg BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 --build-arg CUDA=1 .
+docker run --rm --gpus all -e BACKEND=gpu -p 8080:8080 -v /path/to/models:/models:ro bun-engine-cuda
 ```
 FPGA boards (after section 6 on the host: boards bound to `vfio-pci`, images packed): pass the VFIO devices through.
 ```bash
 docker run --rm -p 8080:8080 -v /path/to/models:/models:ro -v $PWD/runs/fpga-images-rebal:/fpga-images:ro \
   --device /dev/vfio/vfio --device /dev/vfio/<group> --ulimit memlock=-1 --cap-add IPC_LOCK \
-  -v /sys/bus/pci:/sys/bus/pci:ro -e BACKEND=fpga tritfabric
+  -v /sys/bus/pci:/sys/bus/pci:ro -e BACKEND=fpga bun-engine
 ```
 Settings are the same env vars as `scripts/start_server.sh` (`-e CARDS=3 -e GPU=1 -e GPU_SHARE=auto -e API_KEY=...`).
 Notes: the server listens on 0.0.0.0 inside the container, so set `API_KEY` before publishing the port beyond localhost.

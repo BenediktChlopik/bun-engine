@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standard-benchmark quality of a served model through an OpenAI-compatible chat API (stdlib only).
 
-Built to compare, on the same items and with the same requests, the served ternary model on TritFabric, the same
+Built to compare, on the same items and with the same requests, the served ternary model on bun-engine, the same
 GGUF on the llama.cpp oracle, and a K-quant of the base model on upstream llama.cpp. Tasks:
 
   bfcl       Berkeley Function Calling Leaderboard v4, single-turn AST categories (simple_python, multiple, parallel,
@@ -100,7 +100,7 @@ LETTERS = "ABCDEFGHIJ"
 # data
 
 def _get(url: str, timeout: float = 120) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "tritfabric-quality-bench"})
+    req = urllib.request.Request(url, headers={"User-Agent": "bun-engine-quality-bench"})
     for attempt in range(8):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -951,7 +951,7 @@ def _load_graded(out: Path, label: str, task: str):
 
 def cmd_report(a) -> None:
     out = Path(a.out)
-    # Hit max_tokens: finish "length" without the server's loop guard. Server guard: tritfabric_server's loop guard
+    # Hit max_tokens: finish "length" without the server's loop guard. Server guard: bun-engine-server's loop guard
     # ended the response (llama-server has none). Client abort: the client's loop detector or the time limit.
     print("| Label | Task | Correct | % | 95 % CI | Hit max_tokens | Server guard | Client abort | Median tokens |")
     print("|---|---|---:|---:|---|---:|---:|---:|---:|")
@@ -1030,7 +1030,7 @@ def main() -> None:
     p.add_argument("--api-key", default="")
     p.add_argument("--effort", default="high", choices=["off", "low", "high", "xhigh"])
     p.add_argument("--greedy", action="store_true")
-    p.add_argument("--temperature", type=float, default=0.6)  # tritfabric_server default with thinking
+    p.add_argument("--temperature", type=float, default=0.6)  # bun-engine-server default with thinking
     p.add_argument("--top-p", type=float, default=0.95)
     p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--seed-base", type=int, default=1)

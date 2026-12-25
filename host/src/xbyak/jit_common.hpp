@@ -1,4 +1,4 @@
-// TritFabric — shared Xbyak scaffolding for the WP-1.3c trunk microkernels (bf16_jit.cpp,
+// bun-engine — shared Xbyak scaffolding for the WP-1.3c trunk microkernels (bf16_jit.cpp,
 // q4k_q6k_jit.cpp): Win64 frame (callee-saved GPRs + xmm6..15), stack arguments, prefetch hint
 // selection and a 32-byte constant pool helper. Private to host/src/xbyak.
 #pragma once
@@ -15,7 +15,7 @@
 #pragma clang diagnostic pop
 #endif
 
-namespace tritfabric::xjit::detail {
+namespace bun_engine::xjit::detail {
 
 class JitBase : public Xbyak::CodeGenerator {
 public:
@@ -76,4 +76,4 @@ protected:
     }
 };
 
-}  // namespace tritfabric::xjit::detail
+}  // namespace bun_engine::xjit::detail

@@ -1,5 +1,5 @@
-// TritFabric — spin-barrier thread pool. See thread_pool.hpp.
-#include "tritfabric/thread_pool.hpp"
+// bun-engine — spin-barrier thread pool. See thread_pool.hpp.
+#include "bun_engine/thread_pool.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -15,14 +15,14 @@
 #include <map>
 #include <sstream>
 
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
 #include <immintrin.h>
 
 #include <algorithm>
 #include <cstdio>
 
-namespace tritfabric {
+namespace bun_engine {
 
 static_assert(std::atomic<uint64_t>::is_always_lock_free && sizeof(std::atomic<uint64_t>) == 8,
               "WaitOnAddress/futex needs a plain 64-bit word");
@@ -318,4 +318,4 @@ void ThreadPool::worker_main(int tid) {
     }
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

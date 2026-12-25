@@ -10,7 +10,7 @@
 | [`decisions/0007-prefill-ddr4-residency.md`](decisions/0007-prefill-ddr4-residency.md) | Phase-level DDR4 residency: paired decode / long-prefill maps. |
 | [`muse.md`](muse.md) | Muse Glimmer 1.5 30B (dense) on GPUs + boards; how the UD-IQ3 experts got around the 32-byte rule. |
 | [`faq.md`](faq.md) | Questions people asked: model quality, multi-card, CPU choice, the card's names, Quartus license, JTAG, cooling, flash boot, server speed and cache. |
-| [`server.md`](server.md) | `tritfabric_server`: start / stop, OpenAI-compatible API, reasoning efforts, the three-layer prefix cache, opencode setup, performance and tuning. |
+| [`server.md`](server.md) | `bun-engine-server`: start / stop, OpenAI-compatible API, reasoning efforts, the three-layer prefix cache, opencode setup, performance and tuning. |
 | [`../fpga/spec/ddr4_map_and_abi.md`](../fpga/spec/ddr4_map_and_abi.md) | Frozen 4.50 GiB DDR4 memory map, BAR0 registers, and ABI 1.0 descriptor specification. |
 | [`../reports/`](../reports/) | Measured milestone reports (`m2b`–`m6`); final summary in [`m6-128k-and-hardening.md`](../reports/m6-128k-and-hardening.md). |
 

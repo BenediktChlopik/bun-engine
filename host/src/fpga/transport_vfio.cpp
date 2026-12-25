@@ -1,4 +1,4 @@
-// TritFabric — Linux PCIe transport for the FPGA 1768 (tf_shell.sof) through vfio-pci.
+// bun-engine — Linux PCIe transport for the FPGA 1768 (tf_shell.sof) through vfio-pci.
 //
 // Replaces the Win32 KMDF driver: BAR0 is mmap()ed straight from the vfio device fd (a doorbell is one
 // MMIO store, no syscall), and the pinned DMA pool is plain anonymous memory mapped into the device's
@@ -23,9 +23,9 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/fpga_transport.hpp"
+#include "bun_engine/fpga_transport.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace fs = std::filesystem;
 
@@ -223,5 +223,5 @@ void LinuxVfioTransport::dma_free() noexcept {
     chunks_.clear();
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga
 #endif  // !_WIN32

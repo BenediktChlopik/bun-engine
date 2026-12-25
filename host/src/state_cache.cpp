@@ -1,5 +1,5 @@
-// TritFabric — StateCache allocation, rewind, digest and the TFSS prefix snapshot. See state_cache.hpp.
-#include "tritfabric/state_cache.hpp"
+// bun-engine — StateCache allocation, rewind, digest and the TFSS prefix snapshot. See state_cache.hpp.
+#include "bun_engine/state_cache.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
 
 #include <algorithm>
@@ -16,9 +16,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/gguf_loader.hpp"
+#include "bun_engine/gguf_loader.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 
 namespace {
 
@@ -693,4 +693,4 @@ SnapshotIoStats StateCache::load_snapshot(const std::filesystem::path& path, uin
     return st;
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

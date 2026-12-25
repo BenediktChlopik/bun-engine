@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - matrix unit with its job list and the memory interface of the board: the block that reads all weights of the model.
+// bun-engine new core (NC) - matrix unit with its job list and the memory interface of the board: the block that reads all weights of the model.
 // A job is accepted long before it runs. Its weights are requested from DDR4 at once, behind those of the jobs before it; it starts when the matrix before it has
 // been issued and, if it has .fence, when `fence_ok` says so for the job at the head (`head`).
 `default_nettype none

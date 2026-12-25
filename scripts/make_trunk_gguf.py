@@ -5,8 +5,8 @@ usage: make_trunk_gguf.py AitherZeal-35B-v2-PTQ1_0-MoTE.gguf OUT.gguf
 
 Stock llama.cpp does not know the PTQ1_0 type (143) of the routed experts. In OUT they are q1_0 tensors of the same shape:
 holes in the file (no disk space) whose first block per expert has a NaN scale, so any code path that reads them instead of
-the TritFabric backend produces NaN, not silently wrong text. Everything else is copied byte for byte. The real experts stay
-in the original file, which the backend reads (TRITFABRIC_EXPERTS): keep it.
+the bun-engine backend produces NaN, not silently wrong text. Everything else is copied byte for byte. The real experts stay
+in the original file, which the backend reads (BUN_ENGINE_EXPERTS): keep it.
 Metadata: repeated keys (llama.cpp refuses them) keep the first value; prism.hadamard.* / awzeal.ptq1.* are dropped, because
 they describe the experts' input transform, which the backend applies itself.
 Python 3 standard library only.

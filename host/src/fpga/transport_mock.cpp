@@ -1,4 +1,4 @@
-// TritFabric — WP-3.1a offline behavioral model of tf_shell (FPGA 1768, ABI 1.0).
+// bun-engine — WP-3.1a offline behavioral model of tf_shell (FPGA 1768, ABI 1.0).
 //
 // What is modeled (fpga/spec/ddr4_map_and_abi.md):
 //   * BAR0: every register of section 2 (RO identity / geometry, SCRATCH, DOORBELL TAIL / RESET /
@@ -17,7 +17,7 @@
 //     engine, using the RefHint side band) or the exact DSP model.
 //   * Cycle model (reported cycles, *modeled*): DDR-stream bound, one 72-byte word per channel per
 //     EMIF cycle in lockstep (38.4 GB/s peak), plus 256 cycles fixed latency; DMA at 7.105 GB/s.
-#include "tritfabric/fpga_transport.hpp"
+#include "bun_engine/fpga_transport.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -36,12 +36,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace {
 
@@ -803,4 +803,4 @@ MockStats MockFpgaTransport::stats() const {
     return p_->st;
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

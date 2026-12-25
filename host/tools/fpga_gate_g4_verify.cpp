@@ -1,4 +1,4 @@
-// TritFabric — WP-3.1a Gate G4 single-layer verification CLI for the FPGA 1768 (tf_shell.sof).
+// bun-engine — WP-3.1a Gate G4 single-layer verification CLI for the FPGA 1768 (tf_shell.sof).
 //
 //   --mock   offline: MockFpgaTransport (behavioral tf_shell model; latencies / GB/s are MODELED)
 //   --live   on board: Win32PcieTransport through the Lab KMDF driver 1.1 (only once tf_shell.sof
@@ -23,15 +23,15 @@
 #include <memory>
 #include <string>
 
-#include "tritfabric/fpga_gate_g4.hpp"
-#include "tritfabric/fpga_protocol.hpp"
-#include "tritfabric/fpga_transport.hpp"
+#include "bun_engine/fpga_gate_g4.hpp"
+#include "bun_engine/fpga_protocol.hpp"
+#include "bun_engine/fpga_transport.hpp"
 
-#ifndef TRITFABRIC_GOLDEN_DIR
-#define TRITFABRIC_GOLDEN_DIR "E:/Projects/TritFabric/runs/fpga-golden"
+#ifndef BUN_ENGINE_GOLDEN_DIR
+#define BUN_ENGINE_GOLDEN_DIR "E:/Projects/bun-engine/runs/fpga-golden"
 #endif
 
-using namespace tritfabric::fpga;
+using namespace bun_engine::fpga;
 namespace fs = std::filesystem;
 
 namespace {
@@ -67,7 +67,7 @@ void json_case(FILE* f, const G4CaseResult& c, bool last) {
 
 int main(int argc, char** argv) {
     bool mock = false, live = false, dsp = false, hints = true, skip_golden = false;
-    fs::path golden = fs::path(TRITFABRIC_GOLDEN_DIR) / "vectors", json_out;
+    fs::path golden = fs::path(BUN_ENGINE_GOLDEN_DIR) / "vectors", json_out;
     std::string set = "all", only;
     int iters = 1000;
     uint32_t chunks = 16, loop_addr = 0x0010'0000u;

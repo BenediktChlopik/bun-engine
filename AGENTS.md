@@ -1,4 +1,4 @@
-# TritFabric — project conventions
+# bun-engine — project conventions
 
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
@@ -6,6 +6,16 @@
 - **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
+
+## Name
+
+- The project is **bun-engine** (until 25 December 2026: TritFabric Linux). Programs, plugin, service and images:
+  `bun-engine...`; C++ namespace, include folder and libraries: `bun_engine`; environment variables and CMake options:
+  `BUN_ENGINE_...`.
+- **TritFabric** now only means the original project by flufy3d: licence, credits, links,
+  `docs/README-upstream-windows.md` and what was measured there (`reports/m2b`-`m7`, `reports/quality-benchmarks.md`;
+  `tritfabric.exe` in them is `bun-engine` here).
+- `tf_` stays in the names of the hardware design, because the finished bitstream is called `tf_shell`.
 
 ## Architecture invariants (ternary path)
 
@@ -21,7 +31,7 @@
   over DDR4-resident weights (ADR 0006 / ADR 0007).
 - **No GPU dependency.** Deployment is strictly CPU + FPGA 1768.
 - **Image input is host-only and optional.** The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
-  host (`host/src/vision/`, library `tritfabric_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
+  host (`host/src/vision/`, library `bun_engine_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
   trunk as image cells (`Qwen4Engine::forward_image`, 2-D M-RoPE positions in `StateCache::ImageSpan`). A text-only
   run must not load, allocate or execute any of it, and core edits for it stay PGO-neutral (new branches in new
   functions).
@@ -34,14 +44,14 @@
 
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
-- `docs/server.md` — `tritfabric_server` (OpenAI-compatible API in `host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
+- `docs/server.md` — `bun-engine-server` (OpenAI-compatible API in `host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
 - `reports/` — measured milestone reports (`m2b`–`m7`).
 - `configs/` — hardware and model manifests.
 - `host/` — standalone C++20 inference engine (`clang-cl` + ThinLTO + PGO + AVX2 + Xbyak), incl. the vision tower (`src/vision/`).
 - `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
-- `scripts/` — one-click server (`start_server.ps1`), one-click verification (`verify_tritfabric.ps1`) and utilities.
+- `scripts/` — one-click server (`start_server.ps1`), one-click verification (`verify_bun_engine.ps1`) and utilities.
 - `tests/` — CTest suite documentation (executables in `host/tests/`).
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
@@ -56,6 +66,6 @@
 
 ## Build, test, and commits
 
-- Zero compiler/linker warnings under `clang-cl /W4` (`scripts/verify_tritfabric.ps1 -Mode build`).
+- Zero compiler/linker warnings under `clang-cl /W4` (`scripts/verify_bun_engine.ps1 -Mode build`).
 - Report `bytes/token`, `tok/s` (3-rep median), peak RAM, FPGA DDR4 bytes, and die temp together.
 - One logical change per commit; prefixes: `docs:`, `host:`, `fpga:`, `bench:`, `fix:`, `chore:`.

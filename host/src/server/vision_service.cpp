@@ -1,14 +1,14 @@
-// TritFabric server — image content parts. See vision_service.hpp.
+// bun-engine server — image content parts. See vision_service.hpp.
 #include "vision_service.hpp"
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 
-#include "tritfabric/fpga_image.hpp"  // xxh64
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/fpga_image.hpp"  // xxh64
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 namespace {
 
@@ -173,4 +173,4 @@ std::string VisionService::describe() const {
     return buf;
 }
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

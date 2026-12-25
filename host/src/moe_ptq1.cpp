@@ -1,7 +1,7 @@
-// TritFabric — WP-1.3b routed-expert MoE on the Xbyak PTQ1_0 kernels. See moe_ptq1.hpp.
+// bun-engine — WP-1.3b routed-expert MoE on the Xbyak PTQ1_0 kernels. See moe_ptq1.hpp.
 #include "kernels/simd_avx2.hpp"  // must precede other code: fp contract(off) for the weighted sum
 
-#include "tritfabric/moe_ptq1.hpp"
+#include "bun_engine/moe_ptq1.hpp"
 
 #include <immintrin.h>
 #include <malloc.h>
@@ -15,10 +15,10 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::moe {
+namespace bun_engine::moe {
 
 namespace {
 
@@ -492,4 +492,4 @@ void RoutedMoe::forward_split_sum(ThreadPool& pool, int T, const float* wts, con
     });
 }
 
-}  // namespace tritfabric::moe
+}  // namespace bun_engine::moe

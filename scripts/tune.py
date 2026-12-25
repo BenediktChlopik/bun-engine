@@ -23,10 +23,10 @@ STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
 LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
 # settings that are not options of "cluster" but variables of the environment
 VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
-        "short_spin": {"TRITFABRIC_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
+        "short_spin": {"BUN_ENGINE_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
         "fixed_rows": {"CPU_BW": "0"}}                     # the CPU takes only the rows that the boards cannot hold
 LOCAL = ("engine", "numa", "short_ngram", *VARS)
-KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "TRITFABRIC_FPGA", "TRITFABRIC_SPIN_US", "CPU_BW")
+KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "BUN_ENGINE_FPGA", "BUN_ENGINE_SPIN_US", "CPU_BW")
 
 
 def dflash_file():

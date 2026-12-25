@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - arithmetic primitives. In synthesis (NC_A10_DSP) the multipliers are Arria 10 DSP atoms, in simulation
+// bun-engine new core (NC) - arithmetic primitives. In synthesis (NC_A10_DSP) the multipliers are Arria 10 DSP atoms, in simulation
 // and for area estimates plain SystemVerilog with the same results and latencies. The atom instances have NOT been compiled in Quartus.
 `default_nettype none
 

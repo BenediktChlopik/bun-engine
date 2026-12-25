@@ -1,4 +1,4 @@
-# Compile the TritFabric flat shell (PowerShell, FPGA host). Run gen_qsys.ps1 first.
+# Compile the bun-engine flat shell (PowerShell, FPGA host). Run gen_qsys.ps1 first.
 #   fpga\shell\build.ps1 [-Stage all|staged|syn|fit|sta|asm|pow] [-Seed N]
 #     all     quartus_syn -> quartus_fit -> quartus_sta -> quartus_asm (default)
 #     staged  quartus_fit --plan / --place, post-place timing estimate (quartus_sta --snapshot=placed),

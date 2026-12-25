@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - external descriptor controller for the Arria 10 PCIe Gen3 x8 Avalon-MM
+// bun-engine WP-2.2b - external descriptor controller for the Arria 10 PCIe Gen3 x8 Avalon-MM
 // DMA hard IP (internal_controller_hwtcl = 0), PCIe core clock domain (constrained 256 MHz).
 //
 // Hard-IP facts (Quartus 25.1 data mover RTL altpcieav_dma_rd.sv / altpcieav_dma_wr_*_2.sv, as

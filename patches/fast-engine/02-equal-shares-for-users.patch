@@ -6,7 +6,7 @@ index f554d7f..779577f 100644
  
      server_batch batch;
  
-+    // TritFabric: time split between slots that generate and slots that read a prompt, see update_slots()
++    // bun-engine: time split between slots that generate and slots that read a prompt, see update_slots()
 +    const int32_t n_fair_prompt = getenv("LLAMA_FAIR_PROMPT") ? std::max(0, atoi(getenv("LLAMA_FAIR_PROMPT"))) : 0;
 +    int64_t t_fair_last  = 0;
 +    int64_t t_fair_debt  = 0; // us that the generating slots still get for themselves
@@ -19,7 +19,7 @@ index f554d7f..779577f 100644
          auto & alora_scale       = batch.alora_scale;
          auto & alora_disabled_id = batch.alora_disabled_id;
  
-+        // TritFabric: equal shares for all users (env LLAMA_FAIR_PROMPT = most prompt tokens per step while others generate).
++        // bun-engine: equal shares for all users (env LLAMA_FAIR_PROMPT = most prompt tokens per step while others generate).
 +        // A step with prompt tokens makes the generating slots wait for its whole duration. Afterwards they get steps of their own until
 +        // the time is split like the number of slots on each side. Slots that read prompts at the same time share the room in the batch.
 +        int32_t n_fair_reading = 0;

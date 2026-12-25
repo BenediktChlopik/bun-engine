@@ -51,29 +51,29 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/bf16_for32.hpp"
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/fpga_device_iface.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/profiler.hpp"
-#include "tritfabric/state_cache.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/trunk_gemm.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/bf16_for32.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/fpga_device_iface.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/profiler.hpp"
+#include "bun_engine/state_cache.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/trunk_gemm.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
 
-using namespace tritfabric;
-namespace tj = tritfabric::xjit::trunk;
+using namespace bun_engine;
+namespace tj = bun_engine::xjit::trunk;
 
 namespace {
 
 struct Options {
-    std::filesystem::path model = TRITFABRIC_MODEL_GGUF;
+    std::filesystem::path model = BUN_ENGINE_MODEL_GGUF;
     bool use_model = true;
     bool bench = false;
     bool sweep = false;

@@ -1,10 +1,10 @@
-// TritFabric — WP-3.1b pre-packed FPGA 1768 DDR4 weight images. See tritfabric/fpga_image.hpp.
-#include "tritfabric/fpga_image.hpp"
+// bun-engine — WP-3.1b pre-packed FPGA 1768 DDR4 weight images. See bun_engine/fpga_image.hpp.
+#include "bun_engine/fpga_image.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
 
 #include <algorithm>
@@ -16,12 +16,12 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/state_cache.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/state_cache.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace fs = std::filesystem;
 
@@ -730,4 +730,4 @@ TrunkImage pack_trunk_image(const Qwen4Weights& w, const DdrMap& m, uint64_t n_w
     return img;
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

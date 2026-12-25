@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - PCIe beat (256 b = 4 qwords) <-> DDR4 word (576 b = 9 qwords) gearboxes.
+// bun-engine WP-2.2b - PCIe beat (256 b = 4 qwords) <-> DDR4 word (576 b = 9 qwords) gearboxes.
 // Both work on 64-bit lanes (every host buffer of a DDR op is 32-byte aligned and a word is
 // 72 bytes, so all boundaries are qword boundaries) and sustain one PCIe beat per cycle.
 // 9 beats <-> 4 words; the byte stream is the frozen ABI's: host byte 72*i + b = word i byte b.

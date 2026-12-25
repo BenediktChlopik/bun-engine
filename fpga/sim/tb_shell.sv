@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - full-shell testbench (Questa Sim-64 2024.1).
+// bun-engine WP-2.2b - full-shell testbench (Questa Sim-64 2024.1).
 //
 // DUT = fpga/rtl/shell/tf_shell.sv (the real board top: resets, temperature, LEDs, register
 // file, ring, DMA engine, core link, tf_matrix_core, both tf_ddr_ports). The Platform Designer
@@ -1208,7 +1208,7 @@ module tb_shell;
   // ============================================================================================
   initial begin
     bit skip_gold;
-    if (!$value$plusargs("VEC=%s", vdir)) vdir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/compact";
+    if (!$value$plusargs("VEC=%s", vdir)) vdir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/compact";
     if (!$value$plusargs("ONLY=%s", only)) only = "";
     skip_gold = $test$plusargs("NOGOLD");
     // wait for the datapath to come out of reset

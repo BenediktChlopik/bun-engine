@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - bit-exact unit test of the RTL FP32 assist units against x86 vectors
+// bun-engine WP-2.2a - bit-exact unit test of the RTL FP32 assist units against x86 vectors
 // produced by fpga/sim/ref/fp32_ref_gen.cpp (same SSE/AVX2/FMA/F16C instructions as M3).
 // Run: fpga/sim/run_sim.ps1 -FpUnits   (plusarg +FPDIR=<dir with fp_*.hex>)
 `timescale 1ns / 1ps
@@ -300,7 +300,7 @@ module tb_fp32_units;
     logic [31:0] xin [32768];
     logic [31:0] xr  [32768];
     string vdir;
-    if (!$value$plusargs("FULLDIR=%s", vdir)) vdir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/full";
+    if (!$value$plusargs("FULLDIR=%s", vdir)) vdir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/full";
     fd = $fopen({vdir, "/ptq1_ffn_l0_B16_act_f32.bin"}, "rb");
     if (fd == 0) $fatal(1, "cannot open act_f32.bin");
     nb = $fread(xin, fd);

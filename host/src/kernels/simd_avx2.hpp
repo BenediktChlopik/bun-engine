@@ -1,4 +1,4 @@
-// TritFabric — private AVX2 helpers shared by the WP-1.2 kernels.
+// bun-engine — private AVX2 helpers shared by the WP-1.2 kernels.
 //
 // These reproduce the exact instruction sequences of the corresponding ggml-cpu
 // helpers (arch/x86/quants.c, vec.h, llamafile/sgemm.cpp) so that reductions
@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace tritfabric::simd {
+namespace bun_engine::simd {
 
 // hsum_float_8 (quants.c) == tinyBLAS hsum(__m256)
 inline float hsum_float_8(__m256 x) {
@@ -86,4 +86,4 @@ inline __m256 load_bf16x8(const uint16_t* p) {
         _mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))), 16));
 }
 
-}  // namespace tritfabric::simd
+}  // namespace bun_engine::simd

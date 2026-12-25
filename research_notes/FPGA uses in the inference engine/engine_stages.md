@@ -70,7 +70,7 @@ The index search is the one stage that reads a lot of memory per step and could 
 - [E-repo] Full 256K costs about 13 % speed; the search takes about 3.3 of 26 ms; only the last 32K cells stay on the card (0.7 GB instead of 3.1) — [README](../../README.md).
 - [E-repo] Bytes per window token in Strata: int8 keys/values 10,560, q4_0 5,760, plus 1,280 for the index — [estimate_strata.py](../../scripts/estimate_strata.py).
 - Strata keeps KV in RAM with only the read part in VRAM, about 13.7 KB of RAM per token (1.7 GB at 128K) — [Strata DETAILS](https://github.com/niko1221/strata/blob/64056e7d70b1a39ab2a69bb5bb33896e881a7bfd/docs/DETAILS.md).
-- The selection is Top-2048 in 10 full-attention layers; index 4 query heads x 128, pools of 4 tokens — [config.hpp](../../host/include/tritfabric/config.hpp). TritFabric reads 21.25 MiB of selected KV per token and keeps a 40 MiB index at 64K — [architecture.md](../../docs/architecture.md).
+- The selection is Top-2048 in 10 full-attention layers; index 4 query heads x 128, pools of 4 tokens — [config.hpp](../../host/include/bun_engine/config.hpp). TritFabric reads 21.25 MiB of selected KV per token and keeps a 40 MiB index at 64K — [architecture.md](../../docs/architecture.md).
 - [M-repo, old llama.cpp CPU path] At 8K: indexer 0.36 ms, Top-K 1.18, key gather 0.91, attention 17.4 ms (unoptimised `kv_rows=0`) — [port assessment](../../reports/m2-qwen4-port-assessment.md).
 - The repo's new-core plan lists sparse attention on the boards as "open (calculated, not built)", 1.2 ms per step at 16K on 4 boards — [nc README](../../fpga/rtl/nc/README.md).
 - FPGA sparse attention exists in research: FAST-Prefill (long-context prefill with dynamic sparse attention) on an Alveo card with HBM — [arXiv 2602.20515](https://arxiv.org/abs/2602.20515).
@@ -91,7 +91,7 @@ The index search is the one stage that reads a lot of memory per step and could 
 The table is tiny per token and huge at rest, so it is a RAM/disk capacity matter, not a compute one. lm_head would be slower on the boards than on the GPU. Sampling and grammar are branchy, small CPU work.
 
 ### Cited Findings
-- Table: 13.11 GiB Q5_0, 160,003,584 rows of 128 values; 16 hashed rows per token — [config.hpp](../../host/include/tritfabric/config.hpp), [ple_lookup.cpp](../../host/src/ple_lookup.cpp).
+- Table: 13.11 GiB Q5_0, 160,003,584 rows of 128 values; 16 hashed rows per token — [config.hpp](../../host/include/bun_engine/config.hpp), [ple_lookup.cpp](../../host/src/ple_lookup.cpp).
 - [M-repo] `ple` 0.407 ms/token warm (0.6 %) — [G3 report](../../reports/m3-host-engine-g3.md). On a hard disk 40-90 ms/step, moving to SSD took decode from 6.47 to 11.96 tok/s — [faq.md](../../docs/faq.md).
 - lm_head is 417 MB Q6_K over 248,320 words — [port assessment](../../reports/m2-qwen4-port-assessment.md). [M-repo] A board reads half of it (198.9 MiB) at 36.47 GB/s — [G4 report](../../reports/m4-gate-g4-onboard.md).
 - [E-repo] GPU output time 1.9 ms (Strata model); [M-ext] 1.33 ms on 1660 SUPER (Bantam, above).

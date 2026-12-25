@@ -87,7 +87,7 @@ GPUs, so the boards get more layers. With `serve`, a long prompt of one user doe
 adds the partial sums. The padding costs 16 % of the boards' time and memory.
 
 The CPU's share is the end of the gate and up rows and the end of each half of the down rows. The boards get their jobs first, then the
-CPU starts on its rows of the same tokens. `muse.py` passes the share as `TRITFABRIC_FFN_CPU_ROWS`.
+CPU starts on its rows of the same tokens. `muse.py` passes the share as `BUN_ENGINE_FFN_CPU_ROWS`.
 
 Every weight is read back once after the upload, so loading takes longer than without boards.
 

@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - one lane of r = f(a) * b, one result per cycle, latency NC_FUNC_LAT.
+// bun-engine new core (NC) - one lane of r = f(a) * b, one result per cycle, latency NC_FUNC_LAT.
 //   f = 0 sigmoid, 1 softplus, 2 exp (a <= 0), 3 1/sqrt (a > 0).   SiLU: f = 0, b = a.   Gate: f = 0, b = the gated value.
 // Quadratic pieces in fixed point (scripts/gen_nc_func_rom.py); FULL = 0 has only the sigmoid table (for the many gate lanes).
 `default_nettype none

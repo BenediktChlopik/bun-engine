@@ -1,4 +1,4 @@
-// TritFabric — WP-2.1 frozen 4.50 GiB FPGA 1768 DDR4 map + 72-byte weight packing.
+// bun-engine — WP-2.1 frozen 4.50 GiB FPGA 1768 DDR4 map + 72-byte weight packing.
 //
 // Loads AitherZeal-35B-v2-PTQ1_0-MoTE.gguf and runs/oracle/hotness_3domain.json, lays out Ch0 / Ch1
 // (50% of every FPGA trunk matrix + 50% of lm_head + the hottest routed experts filling the rest),
@@ -11,7 +11,7 @@
 //   --bf16-raw        plan with BF16_RAW instead of FOR-32 (comparison only)
 //   --out-dir DIR     WP-3.1b startup cache: DIR/ch0.bin, DIR/ch1.bin (words [0, used_words) of each
 //                     channel, ~2.3 GB each), DIR/manifest.json (signature + XXH64 of every 2 MiB piece)
-//                     and DIR/ddr4_map.json; tritfabric / bench_decode_profile load it with
+//                     and DIR/ddr4_map.json; bun-engine / bench_decode_profile load it with
 //                     --fpga-images DIR (fpga_image.hpp)
 //   --hc-fpga-frac F (both HC classes) --hc-down-fpga-frac F --hc-up-fpga-frac F --q4k-fpga-frac F
 //   --q6k-fpga-frac F --lm-fpga-frac F --bf16-fpga-frac F --f32-fpga-frac F
@@ -48,31 +48,31 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/fpga_image.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/fpga_image.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
-#ifndef TRITFABRIC_GOLDEN_DIR
-#define TRITFABRIC_GOLDEN_DIR "E:/Projects/TritFabric/runs/fpga-golden"
+#ifndef BUN_ENGINE_GOLDEN_DIR
+#define BUN_ENGINE_GOLDEN_DIR "E:/Projects/bun-engine/runs/fpga-golden"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::fpga;
+using namespace bun_engine;
+using namespace bun_engine::fpga;
 
 namespace {
 
 struct Options {
-    std::filesystem::path model = TRITFABRIC_MODEL_GGUF;
-    std::filesystem::path hotness = std::filesystem::path(TRITFABRIC_ORACLE_ROOT) / "hotness_3domain.json";
-    std::filesystem::path out = std::filesystem::path(TRITFABRIC_GOLDEN_DIR) / "ddr4_map.json";
+    std::filesystem::path model = BUN_ENGINE_MODEL_GGUF;
+    std::filesystem::path hotness = std::filesystem::path(BUN_ENGINE_ORACLE_ROOT) / "hotness_3domain.json";
+    std::filesystem::path out = std::filesystem::path(BUN_ENGINE_GOLDEN_DIR) / "ddr4_map.json";
     std::filesystem::path images;
     std::filesystem::path out_dir;  // WP-3.1b image cache
     double gpu_weight = 0.0;        // --gpu-weight W: pack for a pool of --cards boards + one GPU of weight W (no GPU image is written)

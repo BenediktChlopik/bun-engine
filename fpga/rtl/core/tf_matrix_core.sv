@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - unified descriptor-driven dual-format streaming matrix core (top).
+// bun-engine WP-2.2a - unified descriptor-driven dual-format streaming matrix core (top).
 //
 //   desc (TfFpgaDesc, 512 b) -> validate -> load activations (act_wr stream) -> stream weights
 //   from both DDR4 channels (ddr_burst_streamer, identical Ch0 / Ch1 datapaths, no cross-channel

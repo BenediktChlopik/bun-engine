@@ -1,4 +1,4 @@
-// TritFabric — WP-1.3c Xbyak Q4_K / Q6_K x Q8_K trunk microkernels. See xbyak_trunk.hpp for
+// bun-engine — WP-1.3c Xbyak Q4_K / Q6_K x Q8_K trunk microkernels. See xbyak_trunk.hpp for
 // the numerical contract.
 //
 // Q4_K (CPU_REPACK q4_K_8x8 arithmetic), per output and 256-block:
@@ -29,7 +29,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace tritfabric::xjit::trunk::detail {
+namespace bun_engine::xjit::trunk::detail {
 
 namespace {
 
@@ -719,4 +719,4 @@ std::unique_ptr<JitBase> make_gemv_q6k(int nb, const Options& o) { return std::m
 std::unique_ptr<JitBase> make_gemm_q4k(int nb, bool gemm_order) { return std::make_unique<GemmQ4kJit>(nb, gemm_order); }
 std::unique_ptr<JitBase> make_gemm_q6k(int nb, bool tiled) { return std::make_unique<GemmQ6kJit>(nb, tiled); }
 
-}  // namespace tritfabric::xjit::trunk::detail
+}  // namespace bun_engine::xjit::trunk::detail

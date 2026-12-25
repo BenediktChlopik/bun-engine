@@ -3,7 +3,7 @@
 //   nc_probe --live [--rows N]   one board with the PROBE bitstream (fpga/shell/make_nc_probe.sh): random weights in Q4_K, Q8_0, Q6_K, IQ4_XS,
 //                                IQ3_S and IQ3_XXS; every result is compared with the reference bit for bit. Goal: >= 30 GB/s with 3 bit, 8 tokens.
 //                                Overwrites the board's DDR4.
-//   nc_probe --p2p               two boards with ANY TritFabric bitstream: board A writes 16 bytes straight into board B. Goal: < 10 us.
+//   nc_probe --p2p               two boards with ANY bun-engine bitstream: board A writes 16 bytes straight into board B. Goal: < 10 us.
 //                                Writes only into B's scratch RAM.
 //   nc_probe --mock              no board: upload, descriptors and result order against the software model of today's core
 #include <algorithm>
@@ -16,10 +16,10 @@
 #include <string>
 
 #include "nc_ref.hpp"
-#include "tritfabric/fpga_protocol.hpp"
-#include "tritfabric/fpga_transport.hpp"
+#include "bun_engine/fpga_protocol.hpp"
+#include "bun_engine/fpga_transport.hpp"
 
-using namespace tritfabric::fpga;
+using namespace bun_engine::fpga;
 
 namespace {
 constexpr uint32_t kWord = 72;

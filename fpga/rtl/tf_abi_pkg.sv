@@ -1,6 +1,6 @@
-// TritFabric — WP-2.1 frozen host <-> FPGA 1768 ABI package.
+// bun-engine — WP-2.1 frozen host <-> FPGA 1768 ABI package.
 //
-// Bit-for-bit mirror of host/include/tritfabric/fpga_protocol.hpp (same names, upper snake
+// Bit-for-bit mirror of host/include/bun_engine/fpga_protocol.hpp (same names, upper snake
 // case, same values). Normative text: fpga/spec/ddr4_map_and_abi.md.
 //
 // Byte order: byte i of a descriptor / completion record / DDR4 word is bits [8i+7:8i] of the

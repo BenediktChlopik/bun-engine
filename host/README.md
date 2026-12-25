@@ -5,10 +5,10 @@
 > Status (2026-12-09, M6): implemented and verified. M3 host-only engine (Gate G3 passed, bit-exact to the
 > `llama.cpp` oracle), M5 live heterogeneous Host + FPGA 1768 runtime (`src/fpga/`), ADR 0007 phase-level prefill,
 > WP-3.3 micro-batch Host ∥ FPGA prefill pipeline, M6 128k Q8 KV contexts and snapshot bit-identity. Build / test /
-> reproduce in one step with [`scripts/verify_tritfabric.ps1`](../scripts/verify_tritfabric.ps1); results in
+> reproduce in one step with [`scripts/verify_bun_engine.ps1`](../scripts/verify_bun_engine.ps1); results in
 > [`reports/`](../reports).
 
-TritFabric builds its own **model-specialized C++20 inference engine** in
+bun-engine builds its own **model-specialized C++20 inference engine** in
 `host/` targeting `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary).
 `flufy3d/llama.cpp` (`feat/qsa-sparse-decode` @ `104431274`) is retained
 strictly as the **correctness verification oracle and baseline**.
@@ -27,7 +27,7 @@ strictly as the **correctness verification oracle and baseline**.
 
 ## Profiling & benchmarks (WP-1.3a)
 
-- `include/tritfabric/profiler.hpp` — built-in QPC per-op profiler: pass a
+- `include/bun_engine/profiler.hpp` — built-in QPC per-op profiler: pass a
   `ProfileStats*` to `Qwen4Engine::forward()` (nullptr = disabled). Buckets:
   `ple, hc_gemv, hc_misc, gdn_gemv, gdn_recurrence, qsa_proj, qsa_indexer,
   qsa_topk, qsa_fa, router, moe_ptq1, moe_shexp, lm_head` plus `total_step`;
@@ -47,7 +47,7 @@ strictly as the **correctness verification oracle and baseline**.
 
 ## Routed experts: Xbyak PTQ1_0 microkernels (WP-1.3b)
 
-- `include/tritfabric/xbyak_ptq1.hpp`, `src/xbyak/ptq1_jit.cpp` — Haswell
+- `include/bun_engine/xbyak_ptq1.hpp`, `src/xbyak/ptq1_jit.cpp` — Haswell
   AVX2/FMA JIT kernels for `PTQ1_0 x Q8_0`, bit-identical to
   `ggml_vec_dot_ptq1_0_q8_0` (same exact integer quad sums, same per-lane FMA
   sequence, same `hsum_float_8` order). A 4-row register tile interleaves the
@@ -59,7 +59,7 @@ strictly as the **correctness verification oracle and baseline**.
   vectors and streams token pairs over it, folding the fp16 weight-scale
   significand into `vpmaddwd` and its exponent into the activation scale.
   Activations are packed int8 quants + f32 scales (`quantize_act`).
-- `include/tritfabric/moe_ptq1.hpp`, `src/moe_ptq1.cpp` — the routed-expert MoE:
+- `include/bun_engine/moe_ptq1.hpp`, `src/moe_ptq1.cpp` — the routed-expert MoE:
   decode (T = 1) is one pool dispatch per layer (gate+up+SwiGLU items, per-expert
   FWHT/Q8_0 by the finishing thread, down items that also apply the router
   weights); prefill/batches group tokens by expert so each expert is decoded once.
@@ -73,7 +73,7 @@ strictly as the **correctness verification oracle and baseline**.
 
 ## Trunk: Xbyak BF16 / F32 / Q4_K / Q6_K + fused projection groups (WP-1.3c)
 
-- `include/tritfabric/xbyak_trunk.hpp`, `src/xbyak/{bf16_jit,q4k_q6k_jit,trunk_jit}.cpp` —
+- `include/bun_engine/xbyak_trunk.hpp`, `src/xbyak/{bf16_jit,q4k_q6k_jit,trunk_jit}.cpp` —
   Haswell JIT kernels bit-identical to `kern::matmul_rows` for the oracle path of the ubatch
   (`n_total`): `vec_dot_bf16` / `vec_dot_f32` / Q4_K repack gemv / `vec_dot_q6_K` at B = 1 and
   tinyBLAS / Q4_K repack gemm+gemv split / Q6_K tiled (n >= 8) for batches.
@@ -87,7 +87,7 @@ strictly as the **correctness verification oracle and baseline**.
     tokens with one float lane per output and `vphaddd`-tree integer reductions.
   - Activations are quantized once per group by exact vectorized ports of
     `quantize_row_q8_K` (NaN / Inf / ties included) and `ggml_cpu_fp32_to_bf16`.
-- `include/tritfabric/trunk_gemm.hpp`, `src/trunk_gemm.cpp` — fused projection groups: every
+- `include/bun_engine/trunk_gemm.hpp`, `src/trunk_gemm.cpp` — fused projection groups: every
   projection reading the same input runs in ONE pool dispatch (GDN qkv_gate + beta_alpha;
   QSA idx_k + idx_q + wq + wk + wv; router + shared gate + shared gate/up), threads claim chunks
   dynamically (B = 1: "guided" shrinking chunks, small-chunk claim-ahead so the prefetch
@@ -95,7 +95,7 @@ strictly as the **correctness verification oracle and baseline**.
   final: HC pre-gating after the HC up GEMV, the residual combine after every block output
   projection, SwiGLU after the shared-expert gate/up, `moe + shexp * gate` after the shared down.
   Each job carries `[row_begin, row_end)` — the M5 tensor-parallel seam.
-- `include/tritfabric/fpga_device_iface.hpp` — `accel::AcceleratorBackend` (WP-2.1 descriptor
+- `include/bun_engine/fpga_device_iface.hpp` — `accel::AcceleratorBackend` (WP-2.1 descriptor
   fields, `plan_rows` / `submit` / `wait`) and the default `NullCpuBackend`, which the engine drops
   to a nullptr (zero hot-path cost). With a device backend each matrix's host rows shrink to the
   backend's split and the epilogues run after `wait()`.
@@ -130,7 +130,7 @@ strictly as the **correctness verification oracle and baseline**.
   parallel MoE with FPGA 1768 (zero weight streaming over PCIe).
 - **Image input**: the model's vision tower as a separate library (below).
 
-## Vision tower (`tritfabric_vision`)
+## Vision tower (`bun_engine_vision`)
 
 `src/vision/` turns a picture into the embedding rows the trunk reads in place of token embeddings. It is the
 `qwen3vl_merger` projector of the model (`mmproj-Qwen4-35B-A3B-{Q8_0,F16}.gguf`: a 27-layer ViT, D = 1152, 16 heads,
@@ -159,10 +159,10 @@ come from `oracle_dumper --mode oracle --mmproj <gguf> --image <file> --vit-dump
 `<__media__>` marker (`tests/data/vision_prompt.txt`, `vision_test.{png,jpg}`; the pictures are generated by
 `tools/gen_vision_test_image.py`).
 
-## CLI (`tritfabric`)
+## CLI (`bun-engine`)
 
 ```text
-tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)
+bun-engine [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)
            [--n-ctx 8192] [--n-gen 64] [--threads 6] [--threads-prefill N] [--chunk 512] [--special] [--no-stop]
            [--snapshot-save <path>] [--snapshot-load <path>] [--append-prompt-file <path>]
            [--spec-ngram [K]] [--spec-fixed] [--profile] [--fast-math] [--priority high|normal] [--quiet]
@@ -174,7 +174,7 @@ tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-fi
   Q8_0 KV, indexer keys, f32 GDN state / conv, PLE history, last logits), prefill, optional `--snapshot-save`, optional
   M6 `--append-prompt-file` (a second prefill segment after the snapshot point: exactly the `forward()` calls of a new
   process running `--snapshot-load` + that file), greedy decode (`B = 1` or lossless n-gram `B = K + 1`).
-- Every run prints tok/s with bytes/token, peak RSS and (M6) `[tritfabric] memory:` peak working set + peak private
+- Every run prints tok/s with bytes/token, peak RSS and (M6) `[bun-engine] memory:` peak working set + peak private
   commit (state incl. the full Q8 KV for `--n-ctx`, workspace, host FOR-32 tables).
 - Parity: `--trace-out` writes the tokens + every logits row (TFTRACE1), `--trace-ref` compares (greedy agreement,
   per-row rel L2, bit-identical rows), `--trace-strict` turns any difference into exit code 3.
@@ -182,7 +182,7 @@ tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-fi
   `--fpga-images runs/fpga-images-rebal --fpga-moe-host-share 4` is the measured decode configuration;
   `--fpga-prefill auto` adds the ADR 0007 prefill map for prompts >= 4,096 tokens (per-numerics-mode WP-3.3 split).
 
-## Server (`tritfabric_server`)
+## Server (`bun-engine-server`)
 
 `src/server/` is the OpenAI-compatible HTTP server (reference: [`docs/server.md`](../docs/server.md); start it with
 [`scripts/start_server.ps1`](../scripts/start_server.ps1)). It links the same engine and FPGA runtime as the CLI,
@@ -209,14 +209,14 @@ outside the PGO training set, like the tools.
 ## Build, PGO and verification
 
 ```powershell
-pwsh -File scripts\verify_tritfabric.ps1 -Mode build                 # release (ThinLTO), 0-warning gate
-pwsh -File scripts\verify_tritfabric.ps1 -Mode build -Preset pgo-use # needs runs\pgo\tritfabric.profdata
-pwsh -File scripts\verify_tritfabric.ps1 -Mode test                  # CTest core (-TestSet full: everything)
+pwsh -File scripts\verify_bun_engine.ps1 -Mode build                 # release (ThinLTO), 0-warning gate
+pwsh -File scripts\verify_bun_engine.ps1 -Mode build -Preset pgo-use # needs runs\pgo\bun-engine.profdata
+pwsh -File scripts\verify_bun_engine.ps1 -Mode test                  # CTest core (-TestSet full: everything)
 ```
 
 PGO: build the `pgo-gen` preset, run the training workload (`runs/m6/pgo_train.cmd`: host benches, CLI prefill /
 decode / speculation / snapshots, live FPGA decode, ADR 0007 prefill map, micro-batch pipeline, M6 append path), merge
-with `llvm-profdata merge -output=runs/pgo/tritfabric.profdata runs/pgo/*.profraw`, then rebuild `pgo-use` from scratch.
+with `llvm-profdata merge -output=runs/pgo/bun-engine.profdata runs/pgo/*.profraw`, then rebuild `pgo-use` from scratch.
 The profile must be retrained after any change to the core library, `main.cpp` or `bench_decode_profile.cpp`
 (otherwise `-Wprofile-instr-out-of-date` breaks the 0-warning build). PGO is worth <= 1 % on this engine (the hot
 loops are Xbyak JIT code and the trunk is DRAM-bound).

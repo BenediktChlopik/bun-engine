@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - equivalence test: tf_fx_round_f32_p4 (4 stages) vs tf_fx_round_f32
+// bun-engine WP-2.2b - equivalence test: tf_fx_round_f32_p4 (4 stages) vs tf_fx_round_f32
 // (2 stages) for the accumulator widths W = 136 (Q4_K / Q6_K) and W = 384 (BF16 / F32 rows).
 // Random magnitudes with every leading-one position, sparse / dense / all-ones tails (sticky and
 // tie cases), f0 over normal, subnormal, overflow and underflow ranges, sticky_in, force.

@@ -18,7 +18,7 @@ def serve(args):
     gen += {"misses": 9, "main": 6, "cache": 3, "place": -4, None: 0}[opt("--experts")] + 4 * ("--mtp" in args) + 8 * ("--dflash" in args) + 2 * (opt("--cache-cpu-share") == "0.92")
     gen += 3 * ("--spec-ngram-mod-n-max" in args)
     if boards:
-        gen += 3 * (os.environ.get("TRITFABRIC_SPIN_US") == "200") - 3 * (os.environ.get("CPU_BW") == "0")
+        gen += 3 * (os.environ.get("BUN_ENGINE_SPIN_US") == "200") - 3 * (os.environ.get("CPU_BW") == "0")
     if os.environ.get("LLAMA_MOE_CACHE_IN_GRAPH") == "0":
         gen += 3
     else:
@@ -52,7 +52,7 @@ if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
     ok = True
     for cards, want, refuse in (("0", ("ENGINE=fast", "--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "LLAMA_MOE_CACHE_IN_GRAPH=0"), "SPIN"),
-                                ("2", ("--experts misses", "TRITFABRIC_SPIN_US=200"), "CPU_BW")):
+                                ("2", ("--experts misses", "BUN_ENGINE_SPIN_US=200"), "CPU_BW")):
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS=cards, TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")
             r = subprocess.run([sys.executable, here + "/../../scripts/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)

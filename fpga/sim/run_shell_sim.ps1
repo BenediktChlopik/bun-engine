@@ -1,4 +1,4 @@
-# TritFabric WP-2.2b - Questa Sim-64 2024.1 full-shell regression (tf_shell + behavioral
+# bun-engine WP-2.2b - Questa Sim-64 2024.1 full-shell regression (tf_shell + behavioral
 # Platform Designer system: PCIe HIP DMA movers / TXS / BAR0 master / host RAM / 2 x EMIF).
 #
 #   pwsh fpga/sim/run_shell_sim.ps1                    # everything (BAR0, NOP, loopback, 39 golden
@@ -12,7 +12,7 @@ param(
   [string]$Only = "",
   [switch]$NoGold,
   [int]$TimeoutUs = 60000,
-  [string]$VecDir = "E:/Projects/TritFabric/runs/fpga-golden/vectors/compact",
+  [string]$VecDir = "E:/Projects/bun-engine/runs/fpga-golden/vectors/compact",
   [string]$LabEnv = "E:\Projects\MS-FPGA1768-Hardware-Lab\scripts\env.ps1",
   [switch]$CompileOnly
 )

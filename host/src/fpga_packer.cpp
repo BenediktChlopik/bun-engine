@@ -1,6 +1,6 @@
-// TritFabric — WP-2.1 72-byte DDR4 packers / unpackers and the frozen FPGA 1768 DDR4 map.
+// bun-engine — WP-2.1 72-byte DDR4 packers / unpackers and the frozen FPGA 1768 DDR4 map.
 // See fpga_packer.hpp and fpga/spec/ddr4_map_and_abi.md.
-#include "tritfabric/fpga_packer.hpp"
+#include "bun_engine/fpga_packer.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -12,12 +12,12 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/moe_ptq1.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/moe_ptq1.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace {
 
@@ -1533,4 +1533,4 @@ std::vector<uint8_t> read_words_hex(const std::filesystem::path& p) {
     return out;
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

@@ -1,4 +1,4 @@
-// TritFabric — tritfabric_server building blocks (no engine, no weights read: only the GGUF's tokenizer):
+// bun-engine — bun-engine-server building blocks (no engine, no weights read: only the GGUF's tokenizer):
 //   * the ordered JSON reader / writer;
 //   * the C++ Qwen4 chat template vs Jinja2 renderings of the GGUF's own template
 //     (tests/data/chat_template_cases.json, tools/gen_chat_template_cases.py), its token form and the
@@ -25,22 +25,22 @@
 #include "../src/server/prefix_cache.hpp"
 #include "../src/server/sampling.hpp"
 #include "../src/server/vision_service.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/state_cache.hpp"
-#include "tritfabric/tokenizer.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/state_cache.hpp"
+#include "bun_engine/tokenizer.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_CHAT_CASES
-#define TRITFABRIC_CHAT_CASES "host/tests/data/chat_template_cases.json"
+#ifndef BUN_ENGINE_CHAT_CASES
+#define BUN_ENGINE_CHAT_CASES "host/tests/data/chat_template_cases.json"
 #endif
-#ifndef TRITFABRIC_TEST_TMP
-#define TRITFABRIC_TEST_TMP "runs/test-server-chat"
+#ifndef BUN_ENGINE_TEST_TMP
+#define BUN_ENGINE_TEST_TMP "runs/test-server-chat"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::srv;
+using namespace bun_engine;
+using namespace bun_engine::srv;
 namespace fs = std::filesystem;
 
 namespace {
@@ -852,7 +852,7 @@ void test_loop_guard(const Tokenizer& tok) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string model = TRITFABRIC_MODEL_GGUF, cases = TRITFABRIC_CHAT_CASES, tmp = TRITFABRIC_TEST_TMP, only;
+    std::string model = BUN_ENGINE_MODEL_GGUF, cases = BUN_ENGINE_CHAT_CASES, tmp = BUN_ENGINE_TEST_TMP, only;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         if (a == "--model") model = argv[i + 1];

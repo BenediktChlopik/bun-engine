@@ -1,4 +1,4 @@
-# TritFabric matrix core (WP-2.2a)
+# bun-engine matrix core (WP-2.2a)
 
 > **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../../../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
 

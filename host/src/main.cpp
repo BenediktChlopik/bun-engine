@@ -1,6 +1,6 @@
-// TritFabric — WP-1.5 standalone CLI (tritfabric.exe): no llama / ggml linkage.
+// bun-engine — WP-1.5 standalone CLI (bun-engine.exe): no llama / ggml linkage.
 //
-//   tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)
+//   bun-engine [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)
 //              [--n-ctx 8192] [--n-gen 64] [--threads 6] [--threads-prefill N] [--chunk 512]
 //              [--spec-ngram [K]] [--spec-fixed] [--snapshot-save <path>] [--snapshot-load <path>]
 //              [--append-prompt-file <path>]
@@ -45,26 +45,26 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/engine.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
-#include "tritfabric/fpga_session.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/profiler.hpp"
-#include "tritfabric/speculative.hpp"
-#include "tritfabric/tokenizer.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
+#include "bun_engine/fpga_session.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/profiler.hpp"
+#include "bun_engine/speculative.hpp"
+#include "bun_engine/tokenizer.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "runs/oracle"
 #endif
 
 // default --model, relative to the repository root; when absent there, the build-time absolute
 // path of the same file is used (so the exe also runs from the build directory)
 constexpr const char* kDefaultModel = "models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf";
 
-using namespace tritfabric;
+using namespace bun_engine;
 namespace fs = std::filesystem;
 
 namespace {
@@ -135,7 +135,7 @@ void print_memory(const Qwen4Engine& eng) {
 #else
     const double peak_ws = peak_rss_mib() * 1048576.0, peak_commit = peak_ws;  // Linux: no separate peak-commit counter
 #endif
-    std::printf("[tritfabric] memory: peak working set %.0f MiB, peak private commit %.0f MiB (state %.0f MiB incl. full Q8 KV "
+    std::printf("[bun-engine] memory: peak working set %.0f MiB, peak private commit %.0f MiB (state %.0f MiB incl. full Q8 KV "
                 "%.0f MiB at n_ctx %d, workspace %.0f MiB, host FOR-32 %.0f MiB)\n",
                 peak_ws / 1048576.0, peak_commit / 1048576.0,
                 static_cast<double>(eng.state_bytes()) / 1048576.0, static_cast<double>(eng.state().kv_bytes()) / 1048576.0,
@@ -145,7 +145,7 @@ void print_memory(const Qwen4Engine& eng) {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: tritfabric [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)\n"
+                 "usage: bun-engine [--model <gguf>] (--prompt <str> | --prompt-file <path> | --tokens-file <json>)\n"
                  "                  [--n-ctx 8192] [--n-gen 64] [--threads 6] [--threads-prefill N] [--chunk 512]\n"
                  "                  [--spec-ngram [K=3]] [--spec-fixed] [--snapshot-save <path>] [--snapshot-load <path>]\n"
                  "                  [--append-prompt-file <path>] [--expert-counts <file>]\n"
@@ -468,7 +468,7 @@ int run(const Options& o) {
 #endif
 
     std::string model_path = o.model;
-    if (model_path == kDefaultModel && !fs::exists(model_path)) model_path = TRITFABRIC_MODEL_GGUF;
+    if (model_path == kDefaultModel && !fs::exists(model_path)) model_path = BUN_ENGINE_MODEL_GGUF;
     double t0 = now_ms();
     Qwen4Model model(model_path);
     const uint64_t model_hash = model_fingerprint(*model.gguf);
@@ -501,11 +501,11 @@ int run(const Options& o) {
     std::unique_ptr<fpga::FpgaSession> fsess;
     if (o.fpga.active()) {
         const double tf = now_ms();
-        const fs::path hot = o.fpga.hotness.empty() ? fpga::default_hotness_path(TRITFABRIC_ORACLE_ROOT) : o.fpga.hotness;
+        const fs::path hot = o.fpga.hotness.empty() ? fpga::default_hotness_path(BUN_ENGINE_ORACLE_ROOT) : o.fpga.hotness;
         fpga::FpgaCliOptions fo = o.fpga;
         fo.fast_math = o.fast_math;  // selects the measured prefill-map defaults of this numerics mode
         fsess = std::make_unique<fpga::FpgaSession>(fo, model, model_path, hot, std::max(o.threads, o.threads_prefill));
-        std::printf("[tritfabric] FPGA ready in %.0f ms: %s\n", now_ms() - tf, fsess->describe().c_str());
+        std::printf("[bun-engine] FPGA ready in %.0f ms: %s\n", now_ms() - tf, fsess->describe().c_str());
         std::fflush(stdout);
     }
     std::unique_ptr<accel::AcceleratorBackend> gpu_only;  // --gpu without --fpga: host + GPU (declared before the engine: it must outlive it)
@@ -539,7 +539,7 @@ int run(const Options& o) {
         counts->load(o.expert_counts);
         eng.set_expert_counts(counts.get());
     }
-    std::printf("[tritfabric] model %s: mapped + tokenizer in %.0f ms (vocab %d, %zu eog ids), engine %.0f ms "
+    std::printf("[bun-engine] model %s: mapped + tokenizer in %.0f ms (vocab %d, %zu eog ids), engine %.0f ms "
                 "(state %.0f MiB incl. KV %.0f MiB, workspace %.0f MiB, for32 %.0f MiB), n_ctx %d, threads %d / prefill %d%s\n",
                 model_path.c_str(), load_ms, tok.n_vocab(), tok.eog().size(), engine_ms,
                 static_cast<double>(eng.state_bytes()) / 1048576.0, static_cast<double>(eng.state().kv_bytes()) / 1048576.0,
@@ -549,7 +549,7 @@ int run(const Options& o) {
 
     if (o.prefault_experts) {
         const auto pf = prefault_experts(model, eng.pool());
-        std::printf("[tritfabric] prefaulted %.2f GiB of routed-expert pages in %.0f ms\n", static_cast<double>(pf.first) / (1ull << 30), pf.second);
+        std::printf("[bun-engine] prefaulted %.2f GiB of routed-expert pages in %.0f ms\n", static_cast<double>(pf.first) / (1ull << 30), pf.second);
     }
     if (fsess) fsess->backend().set_pool(&eng.pool());
     // WP-3.2 (ADR 0007): long prefills run on the prefill map; the switch back happens before anything else
@@ -616,7 +616,7 @@ int run(const Options& o) {
                     n, n - 1, o.chunk, mean, std::exp(mean), 100.0 * static_cast<double>(hit) / static_cast<double>(n - 1), fwd_ms,
                     1000.0 * static_cast<double>(n) / fwd_ms, total_ms);
         if (eng.mb_chunks() > 0)
-            std::printf("[tritfabric] WP-3.3 interleaved micro-batches: %llu of the ppl chunks (u0 / u1 Host || FPGA pipeline)\n",
+            std::printf("[bun-engine] WP-3.3 interleaved micro-batches: %llu of the ppl chunks (u0 / u1 Host || FPGA pipeline)\n",
                         static_cast<unsigned long long>(eng.mb_chunks()));
         if (fsess) {
             fsess->backend().set_profile(nullptr);
@@ -670,7 +670,7 @@ int run(const Options& o) {
     if (!o.snap_load.empty()) {
         SnapshotMeta meta;
         const SnapshotIoStats st = eng.state().load_snapshot(o.snap_load, model_hash, &meta);
-        std::printf("[tritfabric] snapshot loaded: %s, %d tokens, %.1f MB in %.1f ms (%.2f GB/s)\n", o.snap_load.c_str(),
+        std::printf("[bun-engine] snapshot loaded: %s, %d tokens, %.1f MB in %.1f ms (%.2f GB/s)\n", o.snap_load.c_str(),
                     eng.n_past(), static_cast<double>(st.file_bytes) / 1e6, st.ms,
                     st.ms > 0 ? static_cast<double>(st.file_bytes) / 1e6 / st.ms : 0.0);
         last_logits = std::move(meta.logits);
@@ -702,11 +702,11 @@ int run(const Options& o) {
         const double seg_ms = now_ms() - ts;
         if (fsess) fsess->stop_temp_sampler();
         last_logits.assign(lg.begin(), lg.end());
-        std::printf("[tritfabric] %s: %zu tokens in %.1f ms = %.2f tok/s (%.2f GB/token touched on the host)\n", what, seg.size(), seg_ms,
+        std::printf("[bun-engine] %s: %zu tokens in %.1f ms = %.2f tok/s (%.2f GB/token touched on the host)\n", what, seg.size(), seg_ms,
                     1000.0 * static_cast<double>(seg.size()) / seg_ms,
                     static_cast<double>(pprof.total_bytes()) / 1e9 / static_cast<double>(seg.size()));
         if (eng.mb_chunks() > mb0)
-            std::printf("[tritfabric] WP-3.3 interleaved micro-batches: %llu of the %s chunks (u0 / u1 Host || FPGA pipeline)\n",
+            std::printf("[bun-engine] WP-3.3 interleaved micro-batches: %llu of the %s chunks (u0 / u1 Host || FPGA pipeline)\n",
                         static_cast<unsigned long long>(eng.mb_chunks() - mb0), what);
         std::fflush(stdout);
         if (fsess) {
@@ -719,7 +719,7 @@ int run(const Options& o) {
             if (pf_map) {
                 const double sw_out_ms = phase_switch(false);
                 const double all_ms = sw_in_ms + seg_ms + sw_out_ms;  // excludes the telemetry prints above
-                std::printf("[tritfabric] %s incl. ADR 0007 phase switches: %zu tokens in %.1f ms = %.2f tok/s (switch in %.1f ms + out %.1f ms), "
+                std::printf("[bun-engine] %s incl. ADR 0007 phase switches: %zu tokens in %.1f ms = %.2f tok/s (switch in %.1f ms + out %.1f ms), "
                             "peak RSS %.0f MiB\n",
                             what, seg.size(), all_ms, 1000.0 * n / all_ms, sw_in_ms, sw_out_ms, peak_rss_mib());
                 if (fsess->temp_samples() > 0)
@@ -738,7 +738,7 @@ int run(const Options& o) {
         meta.logits = last_logits;
         meta.next_token = spec::argmax(last_logits);
         const SnapshotIoStats st = eng.state().save_snapshot(o.snap_save, meta);
-        std::printf("[tritfabric] snapshot saved: %s, %d tokens, %.1f MB in %.1f ms (%.2f GB/s)\n", o.snap_save.c_str(),
+        std::printf("[bun-engine] snapshot saved: %s, %d tokens, %.1f MB in %.1f ms (%.2f GB/s)\n", o.snap_save.c_str(),
                     eng.n_past(), static_cast<double>(st.file_bytes) / 1e6, st.ms,
                     st.ms > 0 ? static_cast<double>(st.file_bytes) / 1e6 / st.ms : 0.0);
     }
@@ -787,7 +787,7 @@ int run(const Options& o) {
     const spec::GenResult r = spec::generate(eng, last_logits, &drafter, go);
     if (counts) {
         counts->save(o.expert_counts);
-        std::printf("\n[tritfabric] expert counts: %s, %llu prompt and %llu answer tokens so far\n", o.expert_counts.c_str(),
+        std::printf("\n[bun-engine] expert counts: %s, %llu prompt and %llu answer tokens so far\n", o.expert_counts.c_str(),
                     static_cast<unsigned long long>(counts->prompt_tokens), static_cast<unsigned long long>(counts->answer_tokens));
     }
     fpga::FpgaWindow d1;
@@ -797,7 +797,7 @@ int run(const Options& o) {
         fsess->sample_temp(n_emitted);
     }
     const double ntok = static_cast<double>(r.tokens.size());
-    std::printf("\n\n[tritfabric] decode: %zu tokens in %.1f ms = %.2f tok/s, %.3f GB/token on the host, peak RSS %.0f MiB%s\n",
+    std::printf("\n\n[bun-engine] decode: %zu tokens in %.1f ms = %.2f tok/s, %.3f GB/token on the host, peak RSS %.0f MiB%s\n",
                 r.tokens.size(), r.ms, r.tok_per_s(), ntok > 0 ? static_cast<double>(dprof.total_bytes()) / 1e9 / ntok : 0.0,
                 peak_rss_mib(), r.hit_eog ? " (stopped at EOG)" : "");
     if (fsess && ntok > 0) {
@@ -807,16 +807,16 @@ int run(const Options& o) {
                     fsess->temp_min(), fsess->temp_peak(), fsess->temp_last(), static_cast<unsigned long long>(fsess->temp_samples()));
     }
     if (o.spec_k > 0) {
-        std::printf("[tritfabric] spec-ngram K=%d (B<=%d, %s): %d verify + %d B=1 steps, drafted %lld, accepted %lld "
+        std::printf("[bun-engine] spec-ngram K=%d (B<=%d, %s): %d verify + %d B=1 steps, drafted %lld, accepted %lld "
                     "(acceptance %.1f%%), %.2f tokens/step, %.2f accepted drafts/verify, %d drafts skipped, %d rollbacks "
                     "(%.1f ms)\n",
                     o.spec_k, o.spec_k + 1, o.spec_fixed ? "fixed" : "cost-aware", r.steps_verify, r.steps_b1,
                     static_cast<long long>(r.drafted), static_cast<long long>(r.accepted), 100.0 * r.acceptance(),
                     r.tokens_per_step(), r.steps_verify ? static_cast<double>(r.accepted) / r.steps_verify : 0.0,
                     r.skipped_drafts, r.rollbacks, r.rollback_ms);
-        std::printf("[tritfabric] accepted drafts per verify step m:");
+        std::printf("[bun-engine] accepted drafts per verify step m:");
         for (int m = 0; m <= o.spec_k; ++m) std::printf(" m=%d:%lld", m, static_cast<long long>(r.accept_hist[static_cast<size_t>(m)]));
-        std::printf("\n[tritfabric] steps by batch size B (measured cost vs B=1):");
+        std::printf("\n[bun-engine] steps by batch size B (measured cost vs B=1):");
         for (int B = 1; B <= o.spec_k + 1; ++B)
             std::printf(" B=%d:%lld (%.2fx)", B, static_cast<long long>(r.steps_by_b[static_cast<size_t>(B)]),
                         r.cost_ratio[static_cast<size_t>(B)]);
@@ -833,7 +833,7 @@ int run(const Options& o) {
         }
         if (!o.trace_ref.empty() && !compare_trace(trace, read_trace(o.trace_ref), o.trace_ref) && o.trace_strict) {
             print_memory(eng);
-            std::fprintf(stderr, "tritfabric: --trace-strict: the run differs from %s\n", o.trace_ref.c_str());
+            std::fprintf(stderr, "bun-engine: --trace-strict: the run differs from %s\n", o.trace_ref.c_str());
             return 3;
         }
     }
@@ -852,7 +852,7 @@ int main(int argc, char** argv) {
     try {
         return run(o);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "tritfabric: error: %s\n", e.what());
+        std::fprintf(stderr, "bun-engine: error: %s\n", e.what());
         return 1;
     }
 }

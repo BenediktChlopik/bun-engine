@@ -7,12 +7,12 @@
 #include <stdexcept>
 #include <vector>
 
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/multi_accelerator.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/multi_accelerator.hpp"
 
-using namespace tritfabric;
-using namespace tritfabric::accel;
-using namespace tritfabric::fpga;
+using namespace bun_engine;
+using namespace bun_engine::accel;
+using namespace bun_engine::fpga;
 
 static int g_fail = 0;
 #define CHECK(c, msg)                                          \

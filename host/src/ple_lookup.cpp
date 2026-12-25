@@ -1,4 +1,4 @@
-// TritFabric — Qwen4 PLE (per-layer n-gram hash embedding) helpers.
+// bun-engine — Qwen4 PLE (per-layer n-gram hash embedding) helpers.
 //
 // Exact replica of llm_graph_input_qwen4exp_ple::set_input + build_inp_ple +
 // the dilated depthwise conv in build_ple (src/models/qwen4exp.cpp @ 104431274):
@@ -9,13 +9,13 @@
 // The 16 Q5_0 rows (128 each) are gathered head-major: emb[h*128 + d].
 #include "kernels/simd_avx2.hpp"
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
 #include <cmath>
 
-namespace tritfabric::kern {
+namespace bun_engine::kern {
 
 void ple_hash_rows(int32_t tok, int32_t prev1, int32_t prev2, int32_t* rows16) {
     constexpr int64_t eos = cfg::PLE_EOS_TOKEN;
@@ -86,4 +86,4 @@ void ple_dilated_conv_silu(const float* x, int T, float* hist, const uint16_t* w
     }
 }
 
-}  // namespace tritfabric::kern
+}  // namespace bun_engine::kern

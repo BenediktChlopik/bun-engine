@@ -60,7 +60,7 @@ One board cannot hold all 24 layers; it is estimated at 3.2-3.6 tok/s alone, aga
 
 Drafting needs measurement before it gets a slot. Third parties measured 1.77x for one user with DFlash-2 on a 24 GB GPU but a slowdown at 32 clients ([Aleinikov](https://www.alekseialeinikov.com/en/blog/topics/ai/muse-glimmer-1-5-30b-24gb-gpu-benchmark-vram-speed-quality), search excerpt only). Published mean acceptance of about 4.4 to 5.7 tokens per block of 16 is possibly for the 1.0 model ([Inco AI](https://inco.ai/blog/dflash2/)). The drafter also takes about eight layers' worth of VRAM.
 
-Removing the zero padding, worth up to 16 % of board time, is a cheap software step ([dense_ffn.hpp](../host/include/tritfabric/dense_ffn.hpp)). Splitting layers across boards in a chain is a dead end for one user: the board part rises from about 37 ms to 148 ms.
+Removing the zero padding, worth up to 16 % of board time, is a cheap software step ([dense_ffn.hpp](../host/include/bun_engine/dense_ffn.hpp)). Splitting layers across boards in a chain is a dead end for one user: the board part rises from about 37 ms to 148 ms.
 
 ## Where the notes disagree
 

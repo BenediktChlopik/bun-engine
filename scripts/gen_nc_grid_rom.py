@@ -4,7 +4,7 @@ import os
 import re
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 def table(path, name, n):
-    s = open(os.path.join(ROOT, "host/include/tritfabric", path)).read()
+    s = open(os.path.join(ROOT, "host/include/bun_engine", path)).read()
     s = s[s.index(name):]
     v = [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", s[:s.index("};")])]
     assert len(v) == n

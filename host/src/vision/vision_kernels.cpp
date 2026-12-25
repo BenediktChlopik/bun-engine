@@ -1,4 +1,4 @@
-// TritFabric — vision tower kernels. See tritfabric/vision_kernels.hpp for the numerical contract.
+// bun-engine — vision tower kernels. See bun_engine/vision_kernels.hpp for the numerical contract.
 //
 // Layout notes (performance only; every element keeps its one chain of operations):
 //   * Q8_0 GEMM: the activation rows are walked in blocks that stay in L2 while the weight rows stream past
@@ -15,17 +15,17 @@
 //   * flash attention: each head's K tiles are transposed once per layer and shared by all query tiles.
 #include "../kernels/simd_avx2.hpp"  // must precede other code: sets fp contract(off)
 
-#include "tritfabric/vision_kernels.hpp"
+#include "bun_engine/vision_kernels.hpp"
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
 
-namespace tritfabric::vision::vk {
+namespace bun_engine::vision::vk {
 
 namespace {
 
@@ -548,4 +548,4 @@ void flash_attention(const float* q, const float* k, const float* v, int64_t ld,
     });
 }
 
-}  // namespace tritfabric::vision::vk
+}  // namespace bun_engine::vision::vk

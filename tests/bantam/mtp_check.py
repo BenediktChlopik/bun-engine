@@ -31,10 +31,10 @@ PROBS = {}
 
 
 def run(name, plugin, spec):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_ENGINE_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
     if plugin:
-        env.update(GGML_BACKEND_PATH=os.path.abspath(o.plugin), TRITFABRIC_LAYERS=o.layers, TRITFABRIC_FPGA=o.fpga, TRITFABRIC_THREADS=o.threads,
-                   LLAMA_ARG_OVERRIDE_TENSOR=r"^blk\.(%s)\.ffn_(gate|up|down)_exps\.weight$=TRITFABRIC" % o.layers.replace(",", "|"))
+        env.update(GGML_BACKEND_PATH=os.path.abspath(o.plugin), BUN_ENGINE_LAYERS=o.layers, BUN_ENGINE_FPGA=o.fpga, BUN_ENGINE_THREADS=o.threads,
+                   LLAMA_ARG_OVERRIDE_TENSOR=r"^blk\.(%s)\.ffn_(gate|up|down)_exps\.weight$=BUN_ENGINE" % o.layers.replace(",", "|"))
     cmd = [o.server, "-m", o.model, "-ngl", "99", "-cmoe", "-c", "512", "-np", "1", "-t", o.threads, "--fit", "off", "--port", o.port,
            "--cache-ram", "0", "-ub", "64", "-b", "64", "--no-repack"]
     if spec:
@@ -61,7 +61,7 @@ def run(name, plugin, spec):
     finally:
         p.terminate()
         p.wait()
-    lines = [line.rstrip() for line in open(logname) if "tritfabric]" in line]
+    lines = [line.rstrip() for line in open(logname) if "bun-engine]" in line]
     for line in lines:
         print("    " + line)
     PROBS[name] = [{x["id"]: x["logprob"] for x in c["top_logprobs"]} for c in r.get("completion_probabilities", [])]

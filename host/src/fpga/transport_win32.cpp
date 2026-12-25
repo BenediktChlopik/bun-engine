@@ -1,11 +1,11 @@
-// TritFabric — WP-3.1a Win32 PCIe transport for the FPGA 1768 (tf_shell.sof) through the installed,
+// bun-engine — WP-3.1a Win32 PCIe transport for the FPGA 1768 (tf_shell.sof) through the installed,
 // signed Lab KMDF driver 1.1.0.0 (projects/02_pcie_pio/driver/pcie_bar.h): BAR0 READ32 / WRITE32
 // and the pinned 4 MiB common-buffer pool (DMA_INFO / DMA_ALLOC / DMA_FREE). No kernel changes.
 //
 // The pool belongs to the handle that allocated it; the driver frees it on DMA_FREE or when the
 // handle closes. Every hot-path doorbell is one IOCTL_PCIE_BAR_WRITE32 (measured 2.70 us); the
 // completion is observed in pinned host RAM, never by an MMIO read.
-#include "tritfabric/fpga_transport.hpp"
+#include "bun_engine/fpga_transport.hpp"
 
 #include <windows.h>
 #include <winioctl.h>
@@ -15,14 +15,14 @@
 #include <string>
 #include <vector>
 
-#if defined(TRITFABRIC_HAVE_PCIE_BAR_H)
+#if defined(BUN_ENGINE_HAVE_PCIE_BAR_H)
 #include <setupapi.h>
 #include <initguid.h>
 
 #include "pcie_bar.h"
 #endif
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace {
 std::string last_error(const char* what) { return std::string(what) + " failed (GetLastError " + std::to_string(GetLastError()) + ")"; }
@@ -34,7 +34,7 @@ Win32PcieTransport::~Win32PcieTransport() { close(); }
 
 bool Win32PcieTransport::is_open() const noexcept { return handle_ != INVALID_HANDLE_VALUE && handle_ != nullptr; }
 
-#if defined(TRITFABRIC_HAVE_PCIE_BAR_H)
+#if defined(BUN_ENGINE_HAVE_PCIE_BAR_H)
 
 void Win32PcieTransport::open() {
     if (is_open()) return;
@@ -153,7 +153,7 @@ void Win32PcieTransport::dma_free() noexcept {
 #else  // built without the Lab driver header: every call reports the missing dependency
 
 void Win32PcieTransport::open() {
-    throw std::runtime_error("Win32PcieTransport: built without MS-FPGA1768-Hardware-Lab pcie_bar.h (TRITFABRIC_LAB_DIR)");
+    throw std::runtime_error("Win32PcieTransport: built without MS-FPGA1768-Hardware-Lab pcie_bar.h (BUN_ENGINE_LAB_DIR)");
 }
 void Win32PcieTransport::close() noexcept { handle_ = INVALID_HANDLE_VALUE; }
 uint32_t Win32PcieTransport::read32(uint32_t) { throw std::runtime_error("Win32PcieTransport: not available"); }
@@ -163,4 +163,4 @@ void Win32PcieTransport::dma_free() noexcept { chunks_.clear(); }
 
 #endif
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

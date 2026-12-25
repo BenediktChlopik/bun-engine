@@ -17,7 +17,7 @@ Secondary: AitherZeal (ternary) with the host engine `host/`, today's ternary bi
 
 ## What this does not change
 
-- The host engine `host/` and `tritfabric_server` load only AitherZeal. They cannot run a 3-bit file.
+- The host engine `host/` and `bun-engine-server` load only AitherZeal. They cannot run a 3-bit file.
 - On today's bitstream, 3-bit experts run on the Q4_K engine after conversion ([bantam.md](../bantam.md)).
 - Nothing has run on a real GPU, board or model file in this Linux fork.
 

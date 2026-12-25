@@ -105,7 +105,7 @@ These measurements prove three architectural facts:
 
 ## Consequences
 
-- Host runtime code now lives directly in `host/` inside TritFabric rather than
+- Host runtime code now lives directly in `host/` inside bun-engine rather than
   only as patches in `flufy3d/llama.cpp`.
 - `flufy3d/llama.cpp` stays minimal and clean as the reference oracle.
 - FPGA RTL scope is dramatically narrowed (no GDN, QSA, KV, or FlashAttention

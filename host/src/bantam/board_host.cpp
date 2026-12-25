@@ -1,4 +1,4 @@
-#include "tritfabric/board_host.hpp"
+#include "bun_engine/board_host.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,10 +7,10 @@
 #include <random>
 #include <stdexcept>
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
-namespace tritfabric::host {
+namespace bun_engine::host {
 
 using namespace fpga;
 
@@ -18,7 +18,7 @@ ThreadPoolOptions pool_options(int threads) {
     ThreadPoolOptions o;
     o.n_threads = std::max(1, threads);
     o.pin_threads = false;
-    const char* v = std::getenv("TRITFABRIC_SPIN_US");
+    const char* v = std::getenv("BUN_ENGINE_SPIN_US");
     o.spin_us = v && *v ? std::clamp(std::atoi(v), 0, 100000) : 200;
     return o;
 }
@@ -141,4 +141,4 @@ double measure_q4k_speed(ThreadPool& pool, int n_tok) {
     return static_cast<double>(w.size() * sizeof(BlockQ4_K)) / best;
 }
 
-}  // namespace tritfabric::host
+}  // namespace bun_engine::host

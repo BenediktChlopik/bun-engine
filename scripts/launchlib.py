@@ -139,9 +139,9 @@ def cpu_speed(plugin, threads, tokens=1):
 
 def board_env(a, threads, busy_cpu):
     """environment of the plugin; busy_cpu: llama.cpp computes layers on the CPU, so our threads must get out of its way between two layers"""
-    env = dict(GGML_BACKEND_PATH=a.plugin, TRITFABRIC_THREADS=str(threads), TRITFABRIC_FPGA="%s --fpga-cards %d" % (os.environ.get("TRITFABRIC_FPGA") or "--fpga", a.cards))
+    env = dict(GGML_BACKEND_PATH=a.plugin, BUN_ENGINE_THREADS=str(threads), BUN_ENGINE_FPGA="%s --fpga-cards %d" % (os.environ.get("BUN_ENGINE_FPGA") or "--fpga", a.cards))
     if not busy_cpu:
-        env["TRITFABRIC_SPIN_US"] = os.environ.get("TRITFABRIC_SPIN_US") or LONG_SPIN
+        env["BUN_ENGINE_SPIN_US"] = os.environ.get("BUN_ENGINE_SPIN_US") or LONG_SPIN
     return env
 
 

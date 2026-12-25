@@ -1,10 +1,10 @@
-// TritFabric — WP-3.1a/b FPGA 1768 accelerator backend. See tritfabric/fpga1768_backend.hpp.
-#include "tritfabric/fpga1768_backend.hpp"
+// bun-engine — WP-3.1a/b FPGA 1768 accelerator backend. See bun_engine/fpga1768_backend.hpp.
+#include "bun_engine/fpga1768_backend.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
 
 #include <algorithm>
@@ -14,11 +14,11 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace {
 
@@ -1206,4 +1206,4 @@ void Fpga1768Backend::wait_moe_hot_experts() {
     finish(moe_, moe_.tk);
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

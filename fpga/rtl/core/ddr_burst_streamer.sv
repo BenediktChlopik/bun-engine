@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - dual-channel DDR4 burst-1 read streamer + dual-clock ring buffers.
+// bun-engine WP-2.2a - dual-channel DDR4 burst-1 read streamer + dual-clock ring buffers.
 //
 // Per channel (Ch0 = rows [M/2, 3M/4), Ch1 = rows [3M/4, M); identical, never arbitrated):
 //   * Avalon-MM read master in that channel's EMIF user clock (266.667 MHz, emif_usr_clk of the

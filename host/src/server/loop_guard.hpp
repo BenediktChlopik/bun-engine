@@ -1,4 +1,4 @@
-// TritFabric server — loop guard: notices a response that circles and ends the circling.
+// bun-engine server — loop guard: notices a response that circles and ends the circling.
 //
 // A low-bit model that loses the thread tends not to stop: it emits the same block of tokens again and again
 // until the token limit (seen through this server: "5974 + 75 = " 69 times in a row, and an 8,192-token response
@@ -26,7 +26,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 inline constexpr int kLoopMaxPeriod = 512;      // longest repeated block that is recognized, in tokens
 inline constexpr int kLoopMinRepeats = 4;       // a block counts once it has been written this many times in a row
@@ -120,4 +120,4 @@ private:
     int period_ = 0, covered_ = 0;
 };
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

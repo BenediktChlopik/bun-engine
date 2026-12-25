@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - streaming 9-stage Sylvester FWHT-512 (bit-exact to M3 fwht512.cpp).
+// bun-engine WP-2.2a - streaming 9-stage Sylvester FWHT-512 (bit-exact to M3 fwht512.cpp).
 //
 // M3 / ggml_compute_forward_fwht: x *= 1/sqrtf(512) (one FP32 multiply), then the butterfly
 // passes len = 1, 2, 4, ..., 256, each butterfly an exact (u + v, u - v) pair rounded RNE. Any

@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - GDN (gated delta net) state of ONE head, up to 8 tokens in ONE pass over the 128 x 128 state.
+// bun-engine new core (NC) - GDN (gated delta net) state of ONE head, up to 8 tokens in ONE pass over the 128 x 128 state.
 //
 // Token by token (host/src/kernels/gdn_f32.cpp):  S *= a_t;  d_t = (v_t - S^T k_t) b_t;  S += k_t d_t^T;  o_t = S^T q_t
 // Here, with the state S0 from memory, A_t = a_0 .. a_t and c_tn = a_(n+1) .. a_t:

@@ -11,11 +11,11 @@
 #include <random>
 #include <vector>
 
-#include "tritfabric/dense_ffn.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/kquant_experts.hpp"
+#include "bun_engine/dense_ffn.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/kquant_experts.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 using Clock = std::chrono::steady_clock;
 
 namespace {

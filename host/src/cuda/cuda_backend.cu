@@ -1,4 +1,4 @@
-#include "tritfabric/cuda_backend.hpp"
+#include "bun_engine/cuda_backend.hpp"
 
 #include <cuda_runtime.h>
 
@@ -11,9 +11,9 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/gpu_kernels.hpp"
+#include "bun_engine/gpu_kernels.hpp"
 
-namespace tritfabric::accel {
+namespace bun_engine::accel {
 namespace {
 
 #define TF_CUDA(call)                                                                                              \
@@ -297,4 +297,4 @@ GpuRates probe_gpu_rates(int device, const uint8_t* w, int64_t rows, int64_t k, 
     return r;
 }
 
-}  // namespace tritfabric::accel
+}  // namespace bun_engine::accel

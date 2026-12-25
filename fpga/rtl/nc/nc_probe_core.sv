@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - probe: only the matrix-vector unit, with the ports of tf_matrix_core, so that the existing shell (PCIe, DDR4,
+// bun-engine new core (NC) - probe: only the matrix-vector unit, with the ports of tf_matrix_core, so that the existing shell (PCIe, DDR4,
 // descriptor ring) runs it unchanged. It answers one question on a real board: does the unit keep up with DDR4 while it computes 8 tokens?
 //
 //   OP_NOP                                completion only

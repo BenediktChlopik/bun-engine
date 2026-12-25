@@ -1,4 +1,4 @@
-// TritFabric — WP-1.2 quantizers, dequantizers, dot products and matmul driver.
+// bun-engine — WP-1.2 quantizers, dequantizers, dot products and matmul driver.
 //
 // Each dot product is a line-by-line port of the ggml-cpu AVX2 kernel the
 // oracle runs (arch/x86/quants.c, vec.cpp, llamafile/sgemm.cpp @ 104431274),
@@ -7,8 +7,8 @@
 // weight row with exactly the per-row arithmetic of the single version.
 #include "simd_avx2.hpp"  // must precede other code: sets fp contract(off)
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace tritfabric::kern {
+namespace bun_engine::kern {
 
 using simd::hsum_float_8;
 using simd::mul_sum_i8_pairs_float;
@@ -1054,4 +1054,4 @@ void matmul(const WeightRef& w, const float* x, int64_t ldx, int n_tok, float* y
 }
 
 
-}  // namespace tritfabric::kern
+}  // namespace bun_engine::kern

@@ -1,4 +1,4 @@
-// TritFabric — WP-3.1a FPGA 1768 driver backend against the offline MockFpgaTransport.
+// bun-engine — WP-3.1a FPGA 1768 driver backend against the offline MockFpgaTransport.
 // (Never touches the live PCIe board.)
 //
 //   1. BAR0 contract of the mock tf_shell (+ calibration-failure negative case)
@@ -45,28 +45,28 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/fpga1768_backend.hpp"
-#include "tritfabric/fpga_gate_g4.hpp"
-#include "tritfabric/fpga_image.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/fpga_transport.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/fpga1768_backend.hpp"
+#include "bun_engine/fpga_gate_g4.hpp"
+#include "bun_engine/fpga_image.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/fpga_transport.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
-#ifndef TRITFABRIC_GOLDEN_DIR
-#define TRITFABRIC_GOLDEN_DIR "E:/Projects/TritFabric/runs/fpga-golden"
+#ifndef BUN_ENGINE_GOLDEN_DIR
+#define BUN_ENGINE_GOLDEN_DIR "E:/Projects/bun-engine/runs/fpga-golden"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::fpga;
+using namespace bun_engine;
+using namespace bun_engine::fpga;
 namespace fs = std::filesystem;
 
 namespace {
@@ -1079,9 +1079,9 @@ void test_microbatch(const Qwen4Model& model, const HotnessData& hot, int thread
 }  // namespace
 
 int main(int argc, char** argv) {
-    fs::path model = TRITFABRIC_MODEL_GGUF, golden = TRITFABRIC_GOLDEN_DIR;
-    fs::path oracle = fs::path(TRITFABRIC_ORACLE_ROOT) / "short";
-    fs::path hotp = fs::path(TRITFABRIC_ORACLE_ROOT) / "hotness_3domain.json";
+    fs::path model = BUN_ENGINE_MODEL_GGUF, golden = BUN_ENGINE_GOLDEN_DIR;
+    fs::path oracle = fs::path(BUN_ENGINE_ORACLE_ROOT) / "short";
+    fs::path hotp = fs::path(BUN_ENGINE_ORACLE_ROOT) / "hotness_3domain.json";
     int threads = 6, n_gen = 64, variant_n_gen = 16;
     bool skip_engine = false, skip_golden = false, variant_only = false, phase_only = false, mb_only = false;
     fs::path images_dir;

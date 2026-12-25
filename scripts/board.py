@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dual import board_node, cores, cpu_list, split  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL = os.environ.get("MODEL") or os.environ.get("TRITFABRIC_MODEL") or ROOT + "/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+MODEL = os.environ.get("MODEL") or os.environ.get("BUN_ENGINE_MODEL") or ROOT + "/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 IMAGES = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
 OWN = os.environ.get("EXPERT_COUNTS") or ROOT + "/runs/oracle/hotness_own.json"
 BUILDS = [os.environ.get("BUILD_DIR") or ROOT + "/build-linux", ROOT + "/build-fast", ROOT + "/build-bantam"]
@@ -159,7 +159,7 @@ def rank(files):
             t.write(open(f, encoding="utf-8", errors="replace").read()[:12000])  # about 3000 to 4000 tokens
             t.flush()
             n = os.cpu_count() or 4
-            cmd = [program("tritfabric"), "--model", MODEL, "--prompt-file", t.name, "--n-ctx", "8192", "--n-gen", "100", "--no-stop", "--quiet", "--threads", str(len(cores())),
+            cmd = [program("bun-engine"), "--model", MODEL, "--prompt-file", t.name, "--n-ctx", "8192", "--n-gen", "100", "--no-stop", "--quiet", "--threads", str(len(cores())),
                    "--threads-prefill", str(n), "--expert-counts", OWN]
             say("reading  : " + os.path.basename(f))
             if subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode:

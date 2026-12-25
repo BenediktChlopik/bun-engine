@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - weight decoder for one phase (128 columns) of one DDR4 channel, in front of the multipliers. Latency DEC_LAT = 5.
+// bun-engine new core (NC) - weight decoder for one phase (128 columns) of one DDR4 channel, in front of the multipliers. Latency DEC_LAT = 5.
 //
 // DDR4 is the limit of the whole design, so the weights are read exactly as ggml packs them and widened here. Nothing is lost:
 //

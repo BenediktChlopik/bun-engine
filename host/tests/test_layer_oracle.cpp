@@ -1,5 +1,5 @@
 // WP-1.2 acceptance test: layer-by-layer numerical parity + greedy token parity of the
-// TritFabric Qwen4 engine against llama.cpp oracle dumps (tools/oracle_dumper).
+// bun-engine Qwen4 engine against llama.cpp oracle dumps (tools/oracle_dumper).
 //
 // For every oracle directory (runs/oracle/<case>/manifest.json + <step>/<tensor>.bin):
 //   1. prefill the manifest prompt in n_batch chunks, capture every hooked tensor at the
@@ -37,17 +37,17 @@
 #include <variant>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 namespace fs = std::filesystem;
 
 namespace {
@@ -267,7 +267,7 @@ void capture_fn(void* user, const HookTensor& t) {
 // ---------------------------------------------------------------------------
 
 struct Options {
-    fs::path model = TRITFABRIC_MODEL_GGUF;
+    fs::path model = BUN_ENGINE_MODEL_GGUF;
     std::vector<fs::path> oracle_dirs;
     int threads = 6;
     int chunk = 0;  // 0 = manifest n_batch
@@ -663,7 +663,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             return false;
         }
     }
-    if (o.oracle_dirs.empty()) o.oracle_dirs.emplace_back(fs::path(TRITFABRIC_ORACLE_ROOT) / "short");
+    if (o.oracle_dirs.empty()) o.oracle_dirs.emplace_back(fs::path(BUN_ENGINE_ORACLE_ROOT) / "short");
     return true;
 }
 

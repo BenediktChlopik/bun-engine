@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - shared parameters, layouts and combinational helpers of the matrix core.
+// bun-engine WP-2.2a - shared parameters, layouts and combinational helpers of the matrix core.
 //
 // Everything here is synthesizable SystemVerilog-2012 (constant-bound loops only). The frozen
 // host <-> FPGA ABI lives in fpga/rtl/tf_abi_pkg.sv; this package only adds the core-internal

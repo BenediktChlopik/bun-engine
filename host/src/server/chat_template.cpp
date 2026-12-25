@@ -1,14 +1,14 @@
-// TritFabric server — Qwen4 chat template rendering and generated-output parsing. See chat_template.hpp.
+// bun-engine server — Qwen4 chat template rendering and generated-output parsing. See chat_template.hpp.
 #include "chat_template.hpp"
 
-#include "tritfabric/state_cache.hpp"
+#include "bun_engine/state_cache.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 namespace {
 
@@ -673,4 +673,4 @@ void OutputParser::finish(Delta& out) {
     }
 }
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

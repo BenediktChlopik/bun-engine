@@ -22,7 +22,7 @@ Stages (run in this order; every stage is resumable and skips work whose result 
                 (max_ctx invariance: same tokens / logits as at 131,072)
   prefill-fast  the same 128k prefill with --fast-math (timing / temperature; no snapshot)
   rep2          POST-HOC: Q1..Q6 again with --profile (warm page cache, run-to-run determinism on silicon)
-  diagnose      POST-HOC: the inserted paragraphs without the 128k filler, Q5 / Q6 at effort low / high, tritfabric
+  diagnose      POST-HOC: the inserted paragraphs without the 128k filler, Q5 / Q6 at effort low / high, bun-engine
                 host-only + the llama.cpp oracle (long-context retrieval loss vs the model's latent hop)
   rescore       re-parse every result JSON from its raw .out / .err logs (nothing is re-run)
   report        markdown tables for reports/m6-128k-and-hardening.md
@@ -66,7 +66,7 @@ ROOT = HERE.parent
 OUT = ROOT / "runs" / "m6-128k"
 SNAP = ROOT / "runs" / "snapshots" / "m6_128k.tfss"
 MODEL = g2b.MODEL
-TF_EXE = ROOT / "host" / "build" / "pgo-use" / "tritfabric.exe"
+TF_EXE = ROOT / "host" / "build" / "pgo-use" / "bun-engine.exe"
 LLAMA_TOKENIZE = g2b.LLAMA_BIN / "llama-tokenize.exe"
 LLAMA_COMMIT = g2b.LLAMA_COMMIT
 SEED = 6128
@@ -203,11 +203,11 @@ def gen_text(out: str) -> str:
     """The generated text: everything between the last log line before the decode summary and the summary. The CLI prints
     one empty line before the first piece; with --profile a per-op table (ending in its "    QSA: ..." line) may be the last
     thing printed before the generation starts."""
-    m = re.search(r"\n\n\[tritfabric\] decode: ", out)
+    m = re.search(r"\n\n\[bun-engine\] decode: ", out)
     if not m:
         return ""
     head = out[:m.start()]
-    last = max(head.rfind("\n[fpga]"), head.rfind("\n[tritfabric]"), head.rfind("\n    QSA: "), head.rfind("[tritfabric] model"))
+    last = max(head.rfind("\n[fpga]"), head.rfind("\n[bun-engine]"), head.rfind("\n    QSA: "), head.rfind("[bun-engine] model"))
     nl = head.find("\n", last + 1)
     return head[nl + 2:] if nl >= 0 else ""
 
@@ -217,10 +217,10 @@ def parse(out: str) -> dict:
     d = g2b.parse_tf(out)
     if "gen_tokens" in d:
         d["text"] = gen_text(out)
-    m = re.search(r"\[tritfabric\] append prefill: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s", out)
+    m = re.search(r"\[bun-engine\] append prefill: (\d+) tokens in ([\d.]+) ms = ([\d.]+) tok/s", out)
     if m:
         d.update(append_tokens=int(m[1]), append_ms=float(m[2]))
-    m = re.search(r"\[tritfabric\] FPGA ready in (\d+) ms", out)
+    m = re.search(r"\[bun-engine\] FPGA ready in (\d+) ms", out)
     if m:
         d["fpga_ready_ms"] = int(m[1])
     m = re.search(r"\[fpga\] die temperature \(session so far, 1 Hz through the prefill\): start ([\d.]+) C, peak ([\d.]+) C, "
@@ -245,7 +245,7 @@ def parse(out: str) -> dict:
     m = re.search(r"\[fpga\] phase -> prefill: .*? in ([\d.]+) s", out)
     if m:
         d["switch_in_s"] = float(m[1])
-    m = re.search(r"\[tritfabric\] memory: peak working set (\d+) MiB, peak private commit (\d+) MiB \(state (\d+) MiB incl\. "
+    m = re.search(r"\[bun-engine\] memory: peak working set (\d+) MiB, peak private commit (\d+) MiB \(state (\d+) MiB incl\. "
                   r"full Q8 KV (\d+) MiB at n_ctx (\d+), workspace (\d+) MiB, host FOR-32 (\d+) MiB\)", out)
     if m:
         d.update(peak_ws_mib=int(m[1]), peak_commit_mib=int(m[2]), state_mib=int(m[3]), kv_mib=int(m[4]), n_ctx=int(m[5]),
@@ -256,7 +256,7 @@ def parse(out: str) -> dict:
     m = re.search(r"\[trace\] verdict: (BIT-IDENTICAL|DIFFERS) \((\d+) tokens, (\d+) / (\d+) logits rows bit-identical\)", out)
     if m:
         d.update(trace_verdict=m[1], trace_rows_bit=int(m[3]), trace_rows=int(m[4]))
-    m = re.search(r"\[tritfabric\] prefill incl\. ADR 0007 phase switches: .*?, peak RSS (\d+) MiB", out)
+    m = re.search(r"\[bun-engine\] prefill incl\. ADR 0007 phase switches: .*?, peak RSS (\d+) MiB", out)
     if m:
         d["prefill_peak_rss_mib"] = int(m[1])
     # per-op prefill profile (--profile): "  prefill per-op QPC profile ..." table rows "    <op> <ms> <ms/tok> ..."
@@ -567,7 +567,7 @@ def stage_diagnose(args) -> None:
     """POST-HOC (added after Q5 failed; NOT part of the pre-registered gate): is the Q5 miss a long-context retrieval loss
     or the model's latent hop? The 16 inserted paragraphs (needles, NoLiMa clues, distractors) in their haystack order,
     WITHOUT the 128k filler (short context: every token attended), asked Q5 / Q6 at reasoning effort low (as
-    pre-registered) and high, on tritfabric host-only (oracle numerics) and on the llama.cpp oracle. Greedy, so every
+    pre-registered) and high, on bun-engine host-only (oracle numerics) and on the llama.cpp oracle. Greedy, so every
     cell is deterministic."""
     man = need_build()
     ddir = OUT / "diagnose"
@@ -695,8 +695,8 @@ def main() -> None:
                                       "report", "all"])
     ap.add_argument("--out", default=None, help="result tree (default runs/m6-128k)")
     ap.add_argument("--snapshot", default=None, help="snapshot path (default runs/snapshots/m6_128k.tfss)")
-    ap.add_argument("--tf-exe", default=None, help="tritfabric.exe (default host/build/pgo-use)")
-    ap.add_argument("--tf-extra", default="", help="extra tritfabric arguments")
+    ap.add_argument("--tf-exe", default=None, help="bun-engine.exe (default host/build/pgo-use)")
+    ap.add_argument("--tf-extra", default="", help="extra bun-engine arguments")
     ap.add_argument("--host-only", action="store_true", help="no FPGA arguments (dry runs)")
     ap.add_argument("--fpga-images", default=FPGA_IMAGES)
     ap.add_argument("--restore-reps", type=int, default=3)

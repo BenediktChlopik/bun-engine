@@ -69,7 +69,7 @@ print("[fpga] window per device class (per token; a ticket's host half / wait go
 print("\\n".join(rows))
 open(os.environ["LOG"], "a").write("bench %s %s\\n" % (k, opt["--threads"]))
 ''',
-    "tritfabric": '''
+    "bun-engine": '''
 p = opt["--expert-counts"]
 old = json.load(open(p))["totals"] if os.path.exists(p) else {"prefill_tokens": 0, "decode_tokens": 0}
 row = [[l * 0 + (7 if e % 2 else 1) for e in range(256)] for l in range(40)]

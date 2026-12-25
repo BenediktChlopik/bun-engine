@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - activation loader: 256-bit DMA beat stream (wire format of
+// bun-engine WP-2.2a - activation loader: 256-bit DMA beat stream (wire format of
 // fpga/spec section 3.4, B rows back to back) -> engine-native activation lines.
 //
 // Wire units -> lines (ACT_LW = 1200 b, token t in bank t % 4, line = base + (t/4) * LPT + n):

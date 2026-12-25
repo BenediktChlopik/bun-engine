@@ -69,7 +69,7 @@ def make(path):
     os.replace(path + ".part", path)
 
 
-clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
+clean = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_ENGINE_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
 rng = np.random.default_rng(4)
 prompts = [[int(x) for x in rng.integers(1, VOCAB, 45)] for _ in range(o.users)]
 
@@ -127,14 +127,14 @@ try:
     time.sleep(2)
     cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
            "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--"] + small
-    got, log = run("muse", cmd, dict(clean, TRITFABRIC_FPGA="--fpga-mock"), o.users)
+    got, log = run("muse", cmd, dict(clean, BUN_ENGINE_FPGA="--fpga-mock"), o.users)
 finally:
     for w in workers:
         w.terminate()
-print("\n".join("  " + x[:170] for x in log.splitlines() if "[tritfabric]" in x or x.startswith(("RPC", "FPGA", "CPU", "note", "users"))))
+print("\n".join("  " + x[:170] for x in log.splitlines() if "[bun-engine]" in x or x.startswith(("RPC", "FPGA", "CPU", "note", "users"))))
 bad = "layer calls on the FPGAs" not in log
 share = re.search(r"^CPU rows: (\d+) %", log, re.M)
-if not share or (int(share[1]) > 0) != ("[tritfabric] the CPU computes" in log):
+if not share or (int(share[1]) > 0) != ("[bun-engine] the CPU computes" in log):
     print("the CPU's share of the plan did not arrive")
     bad = True
 if o.users > 1:

@@ -7,7 +7,7 @@
 #include "xbyak/xbyak.h"
 #include "xbyak/xbyak_util.h"
 
-#include "tritfabric/jit_abi.hpp"
+#include "bun_engine/jit_abi.hpp"
 
 namespace {
 

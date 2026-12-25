@@ -7,11 +7,11 @@
 #include <string>
 
 #include "ggml.h"
-#include "tritfabric/dense_ffn.hpp"
-#include "tritfabric/expert_server.hpp"
-#include "tritfabric/kquant_experts.hpp"
+#include "bun_engine/dense_ffn.hpp"
+#include "bun_engine/expert_server.hpp"
+#include "bun_engine/kquant_experts.hpp"
 
-namespace tritfabric::plugin {
+namespace bun_engine::plugin {
 
 struct Service {
     std::mutex mu;  // held by the callers
@@ -32,4 +32,4 @@ private:
 };
 Service& service();
 
-}  // namespace tritfabric::plugin
+}  // namespace bun_engine::plugin

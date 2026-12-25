@@ -31,24 +31,24 @@
 #include <atomic>
 #include <stdexcept>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/moe_ptq1.hpp"
-#include "tritfabric/profiler.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/xbyak_ptq1.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/moe_ptq1.hpp"
+#include "bun_engine/profiler.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/xbyak_ptq1.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 namespace {
 
 struct Options {
-    std::filesystem::path model = TRITFABRIC_MODEL_GGUF;
+    std::filesystem::path model = BUN_ENGINE_MODEL_GGUF;
     bool bench = false;
     bool sweep = false;
     int reps = 3;

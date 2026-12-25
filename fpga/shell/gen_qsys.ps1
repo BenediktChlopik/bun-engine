@@ -1,4 +1,4 @@
-# Generate the TritFabric shell's Platform Designer system (PowerShell, FPGA host):
+# Generate the bun-engine shell's Platform Designer system (PowerShell, FPGA host):
 #   fpga\shell\gen_qsys.ps1 [-CoreMHz 200.0] [-ScriptOnly]
 #   1. writes tf_shell_cfg.tcl (matrix-core clock), runs qsys-script on make_qsys.tcl
 #      -> tf_shell_sys.qsys + ip\tf_shell_sys\*.ip (IP_FILE lines appended to tf_shell.qsf)

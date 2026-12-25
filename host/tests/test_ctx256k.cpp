@@ -2,10 +2,10 @@
 // accept an append at the very end. No model needed. Memory: ~3.3 GB of virtual allocation at 262,144 tokens.
 #include <cstdio>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/state_cache.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/state_cache.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 int main() {
     constexpr int kCtx = 262144;  // 256K

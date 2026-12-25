@@ -22,13 +22,13 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/profiler.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/workspace.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/profiler.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/workspace.hpp"
 
-using namespace tritfabric;
-using namespace tritfabric::kern;
+using namespace bun_engine;
+using namespace bun_engine::kern;
 
 namespace {
 

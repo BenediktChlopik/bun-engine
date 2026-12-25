@@ -14,7 +14,7 @@ An NVIDIA GPU (built for a GTX 1660 / 1660 Ti / 1660 Super, sm_75, 6 GB) joins t
 
 ## Use
 ```
-cmake -DTRITFABRIC_CUDA=ON ...                       # needs the CUDA toolkit (nvcc); CMAKE_CUDA_ARCHITECTURES defaults to 75
+cmake -DBUN_ENGINE_CUDA=ON ...                       # needs the CUDA toolkit (nvcc); CMAKE_CUDA_ARCHITECTURES defaults to 75
 fpga_pack_weights ... --out-dir DIR --cards 3 --gpu-weight 5    # card0..card2 images planned for 3 boards + the GPU
 GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh
 ```
@@ -42,7 +42,7 @@ Gain shrinks with more boards (trunk already well served) and with PCIe latency.
 - **Experts only on the boards, everything else to the GPU:** done. `default_split_for_gpu_pool` leaves the host 3-5 % of the big streaming classes (trunk, hc, lm_head, BF16) and the GPU's `--gpu-weight` decides its share of the device rows. Router / hc_up stay at the frozen 0.5 (tiny, latency bound). Misses of the boards' expert residency are still computed by the host (nobody else can).
 - **IQ3_XXS (3.06 bpw):** the GPU kernel dequantises it bit-identically to ggml's `dequantize_row_iq3_xxs` (tables copied from llama.cpp @ 7a7142b, MIT; `test_gpu_pool`). IQ3_XXS matrices are GPU-only (no host kernel, no FPGA format): the GPU shard owns all their rows. **No IQ3_XXS version of AitherZeal exists and I cannot make one** (needs the source weights + llama.cpp's quantizer); the ternary experts (PTQ1_0, 1.75 bpw) are already below 3 bit anyway. So this is groundwork, not something you can run today.
 - **256K context:** `StateCache(262144)` constructs (KV ~2.7 GiB + indexer ~0.4 GiB in Q8_0 on the host; `test_ctx256k`). The engine's decode/prefill path was audited to 128K (`reports/m6-128k-and-hardening.md`), **256K is not run end-to-end**. Use `--ctx 262144`.
-- **QSA gather attention (patch 04):** already how TritFabric works (`qsa_sparse_fa.cpp` reads only the Top-K selected rows) - nothing to port.
+- **QSA gather attention (patch 04):** already how bun-engine works (`qsa_sparse_fa.cpp` reads only the Top-K selected rows) - nothing to port.
 - **VRAM expert cache + prefetch (patches 01/03):** not applicable with experts on the boards only; would need a CUDA PTQ1_0 expert kernel (+ FWHT-512, Q8_0) - possible later if you want hot experts on the GPU too.
 - **Pinned host memory:** the GPU backend already stages activations/outputs in pinned memory.
 
@@ -50,8 +50,8 @@ Gain shrinks with more boards (trunk already well served) and with PCIe latency.
 `--gpu` without `--fpga` runs host + GPU only (all experts on the host):
 
 ```
-cmake -S host -B build-linux -DTRITFABRIC_CUDA=ON && ninja -C build-linux
-BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/tritfabric --gpu ... (share: auto)
+cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON && ninja -C build-linux
+BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/bun-engine --gpu ... (share: auto)
 ```
 No FPGA image, hotness file or vfio setup is needed. Later add the boards: pack images with `--cards N --gpu-weight W`, then `GPU=1 CARDS=N scripts/start_server.sh` (`BACKEND=auto`).
 

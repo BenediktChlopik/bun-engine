@@ -1,4 +1,4 @@
-// TritFabric — WP-1.3b Xbyak PTQ1_0 x Q8_0 microkernels. See xbyak_ptq1.hpp for the
+// bun-engine — WP-1.3b Xbyak PTQ1_0 x Q8_0 microkernels. See xbyak_ptq1.hpp for the
 // numerical contract and the 4-row tile layout.
 //
 // Port budget per 4-row tile-block (4 rows x 128 weights), Haswell:
@@ -15,13 +15,13 @@
 // so fma(P', S', acc) == fma(P, d_w * d_y, acc) bit for bit while the per-(token, sub-block)
 // vmulps (port 0/1) becomes a vpaddd (port 1/5). Assumes finite fp16 weight scales (an Inf/NaN
 // d_w would not propagate as in the oracle; set Options::mant_madd = false for such data).
-#include "tritfabric/xbyak_ptq1.hpp"
+#include "bun_engine/xbyak_ptq1.hpp"
 
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/kernels.hpp"
 
 #include <immintrin.h>
 
-#include "tritfabric/jit_abi.hpp"
+#include "bun_engine/jit_abi.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -40,7 +40,7 @@
 #pragma clang diagnostic pop
 #endif
 
-namespace tritfabric::xjit {
+namespace bun_engine::xjit {
 
 namespace {
 
@@ -753,4 +753,4 @@ CodeInfo code_info(int i) {
     return ci;
 }
 
-}  // namespace tritfabric::xjit
+}  // namespace bun_engine::xjit

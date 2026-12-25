@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - the experts of one layer: x -> router -> top 8 -> gate, up -> SwiGLU -> 8 bit -> down -> weighted sum, for up to 8 tokens.
+// bun-engine new core (NC) - the experts of one layer: x -> router -> top 8 -> gate, up -> SwiGLU -> 8 bit -> down -> weighted sum, for up to 8 tokens.
 //
 //   nc_moe       program of the layer: job list, addresses, start conditions
 //   nc_router    8 largest of 256 logits per token, softmax over them, list of the distinct experts

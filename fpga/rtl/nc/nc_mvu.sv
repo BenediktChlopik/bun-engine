@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - matrix-vector unit: Y = W * X for up to 8 vectors in ONE pass over the weights.
+// bun-engine new core (NC) - matrix-vector unit: Y = W * X for up to 8 vectors in ONE pass over the weights.
 // Takes one matrix after the other (job_t) without a gap; the weights must arrive in the ring in the same order, one matrix right behind the
 // other (nc_mem.sv). Both DDR4 channels run in lockstep, channel c computes its own rows.
 //

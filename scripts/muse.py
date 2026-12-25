@@ -119,7 +119,7 @@ class Plan:
         v = lib.rpc(self.a) + v
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks[:-1] + [self.blocks[-1] + 1]))]  # + 1: the output layer
-        for x, b in ((fpga, "TRITFABRIC"), (cpu, "CPU")):
+        for x, b in ((fpga, "BUN_ENGINE"), (cpu, "CPU")):
             if x:
                 v += ["-ot", PATTERN % (lib.ranges(x), b)]
         return v
@@ -240,7 +240,7 @@ def main():
         cmd += ["--spec-type", "draft-dflash2", *lib.dflash_args(a, main_gpu)]  # 3 drafted tokens: a board computes up to 4 tokens in the time of one
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
-    env = {k: v for k, v in os.environ.items() if k not in ("TRITFABRIC_LAYERS", "TRITFABRIC_MISSES", "TRITFABRIC_FFN_LAYERS", "TRITFABRIC_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
+    env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
     if a.users > 1:
         if lib.shares_time(a.bin):
             env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
@@ -248,7 +248,7 @@ def main():
             cmd += ["-b", str(a.ub)]
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow")
     if fpga:
-        env.update(lib.board_env(a, a.threads, busy_cpu=bool(cpu)), TRITFABRIC_FFN_LAYERS=",".join(map(str, fpga)), TRITFABRIC_FFN_CPU_ROWS=repr(plan.share))
+        env.update(lib.board_env(a, a.threads, busy_cpu=bool(cpu)), BUN_ENGINE_FFN_LAYERS=",".join(map(str, fpga)), BUN_ENGINE_FFN_CPU_ROWS=repr(plan.share))
     lib.start(a, cmd + extra, env)
 
 

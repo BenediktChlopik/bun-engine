@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/expert_server.hpp"
+#include "bun_engine/expert_server.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 int main(int argc, char** argv) {
     if (argc < 4) return std::fprintf(stderr, "usage: test_expert_server MODEL.gguf HOTNESS.json CARDS [IMAGES_DIR]\n"), 2;

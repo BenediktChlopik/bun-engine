@@ -74,7 +74,7 @@ class Plan:
             fpga = [il for il in fpga if il < self.n_trunk]
         if dry:
             cpu, fpga = cpu + fpga, []  # the dry run needs no plugin: both are outside the GPUs
-        ot = [PATTERN % (lib.ranges(x), b) for x, b in ((fpga, "TRITFABRIC"), (cpu, "CPU")) if x]
+        ot = [PATTERN % (lib.ranges(x), b) for x, b in ((fpga, "BUN_ENGINE"), (cpu, "CPU")) if x]
         start = sum(self.blocks)
         v = lib.rpc(self.a) + ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv",
                            self.a.kv, "-b", "2048", "-ub", str(self.a.ub), "-np", str(self.a.users)]
@@ -303,13 +303,13 @@ def command(a, plan, pinned, fpga, cpu):
                 "Run scripts/bantam.sh build-fast again and use ENGINE=fast")
     if layers:
         busy_cpu = bool(cpu) and not plan.misses  # layers whose experts llama.cpp computes on the CPU
-        env.update(lib.board_env(a, threads, busy_cpu), TRITFABRIC_LAYERS=",".join(map(str, sorted(layers))))
+        env.update(lib.board_env(a, threads, busy_cpu), BUN_ENGINE_LAYERS=",".join(map(str, sorted(layers))))
         # the CPU's experts live in the page cache, which the plugin cannot tell from free RAM: then it takes only the rows it has to
-        env["TRITFABRIC_CPU_BW"] = os.environ.get("CPU_BW") or ("0" if busy_cpu else "auto")
+        env["BUN_ENGINE_CPU_BW"] = os.environ.get("CPU_BW") or ("0" if busy_cpu else "auto")
         if plan.misses:
-            env["TRITFABRIC_MISSES"] = "1"
+            env["BUN_ENGINE_MISSES"] = "1"
         if a.cpu_share == 0:
-            env["TRITFABRIC_CPU_ROWS"] = "0"
+            env["BUN_ENGINE_CPU_ROWS"] = "0"
     return cmd, env
 
 

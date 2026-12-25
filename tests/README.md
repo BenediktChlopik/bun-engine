@@ -3,7 +3,7 @@
 > **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](../docs/decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
 
 The executable tests live next to the engine in [`host/tests/`](../host/tests) and run through CTest
-(`host/CMakeLists.txt`); `scripts/verify_tritfabric.ps1 -Mode test` is the one-click entry point. Every numerical
+(`host/CMakeLists.txt`); `scripts/verify_bun_engine.ps1 -Mode test` is the one-click entry point. Every numerical
 test is bit-exact (rel L2 = 0) against the `llama.cpp` oracle (`flufy3d/llama.cpp` `feat/qsa-sparse-decode` @
 `104431274`, dumps under `runs/oracle/`) or against the engine's own oracle-literal reference kernels.
 
@@ -29,10 +29,10 @@ test is bit-exact (rel L2 = 0) against the `llama.cpp` oracle (`flufy3d/llama.cp
 | `vision_unit` | | **M7: image input without model files** — Pillow bicubic resize; every vision-tower kernel (Q8_0 / F16 products with bias + residual, patch conv, GELU table, flash attention, layer norm, RoPE) against a plain reference; `StateCache` image spans (2-D positions, keys, rewind, snapshot round trip, text-only snapshot unchanged); 3-section RoPE cache == text form |
 | `vision_tower_png_q8`, `vision_tower_jpg_q8_b128`, `vision_tower_png_f16_t64` | | **M7: host vision tower == oracle `mtmd`**, bit for bit: decoded pixels to embeddings plus 55 intermediate tensors (`runs/oracle/vision_*`, written by `oracle_dumper --mmproj --image --vit-dump`; skipped when the dump or the projector is absent) |
 | `vision_trunk_png_q8`, `vision_trunk_jpg_q8_b128`, `vision_trunk_png_f16_t64` | | **M7: the engine with image cells == oracle**: the image batch (one or two ubatches), the text batch after it, the first decode step and the greedy tokens (same dumps; skipped when absent) |
-| `server_chat` | | `tritfabric_server` parts without the engine: ordered JSON; base64; image parts of the chat template (cells as image keys, prompts with different pictures part at the picture, no cut inside one) and of the disk cache (a snapshot with a picture restores its identity and positions; one that holds another picture than its entry names is refused); the C++ chat template == Jinja2 renderings of the GGUF's own template (13 cases, `host/tests/data/chat_template_cases.json`, regenerate with `host/tools/gen_chat_template_cases.py`), its token form and prefix property; reasoning / answer / tool-call parsing of generated tokens; disk prefix cache round trip, index rebuild and least-recently-used eviction under a byte budget |
+| `server_chat` | | `bun-engine-server` parts without the engine: ordered JSON; base64; image parts of the chat template (cells as image keys, prompts with different pictures part at the picture, no cut inside one) and of the disk cache (a snapshot with a picture restores its identity and positions; one that holds another picture than its entry names is refused); the C++ chat template == Jinja2 renderings of the GGUF's own template (13 cases, `host/tests/data/chat_template_cases.json`, regenerate with `host/tools/gen_chat_template_cases.py`), its token form and prefix property; reasoning / answer / tool-call parsing of generated tokens; disk prefix cache round trip, index rebuild and least-recently-used eviction under a byte budget |
 
 The server's HTTP path, prefix reuse and client integration are checked live (`scripts/start_server.ps1`, then any
 OpenAI client; `docs/server.md` lists the measured numbers), not by CTest.
 
 Live-board checks are not CTests (they need the configured FPGA 1768): `fpga_gate_g4_verify --live --set all`
-(`-Mode gate-g4`) and the M5 / M6 end-to-end traces (`tritfabric --fpga ... --trace-out / --trace-ref`).
+(`-Mode gate-g4`) and the M5 / M6 end-to-end traces (`bun-engine --fpga ... --trace-out / --trace-ref`).

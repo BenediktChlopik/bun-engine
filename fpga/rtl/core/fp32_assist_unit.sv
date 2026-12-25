@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - IEEE-754 binary32 assist arithmetic (pure synthesizable SystemVerilog).
+// bun-engine WP-2.2a - IEEE-754 binary32 assist arithmetic (pure synthesizable SystemVerilog).
 //
 // All units are round-to-nearest-even with full subnormal support (x86 SSE/AVX semantics with
 // MXCSR default: no FTZ / DAZ), so the fused-FFN steps reproduce the M3 / ggml AVX2 code bit for

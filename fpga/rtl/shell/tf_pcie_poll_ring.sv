@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - BAR0 register file, descriptor ring and single-doorbell executor
+// bun-engine WP-2.2b - BAR0 register file, descriptor ring and single-doorbell executor
 // (PCIe core clock domain). Frozen ABI 1.0: fpga/spec/ddr4_map_and_abi.md, fpga/rtl/tf_abi_pkg.sv.
 //
 // Flow: host writes TfFpgaDesc entries into its pinned ring, then DOORBELL = tail. The prefetcher

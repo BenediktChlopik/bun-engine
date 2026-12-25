@@ -13,8 +13,8 @@ hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gg
 Model files are **not committed** (git-ignored). **Keep the GGUF on an SSD**: its 13.1 GiB PLE n-gram table is read
 16 rows per token at random offsets and does not stay in the file cache of a 32 GB machine, so from a hard disk new
 text decodes 2.5x slower and new prompts are processed 4x slower (measured: `docs/server.md`). `start_server.ps1`
-looks for the file in `C:\TritFabric\models\` first (`-ModelDir`), then here. The tests and CLI tools default to this
-directory (`TRITFABRIC_MODEL_GGUF` in CMake, `--model` on the command line):
+looks for the file in `C:\bun-engine\models\` first (`-ModelDir`), then here. The tests and CLI tools default to this
+directory (`BUN_ENGINE_MODEL_GGUF` in CMake, `--model` on the command line):
 
 ```text
 models/qwen4-ternary/
@@ -28,7 +28,7 @@ files of that repository are not used):
 ```powershell
 # browser: https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE/resolve/main/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf
 # or the Hugging Face CLI (pip install -U huggingface_hub):
-hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE AitherZeal-35B-v2-PTQ1_0-MoTE.gguf --local-dir C:\TritFabric\models
+hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE AitherZeal-35B-v2-PTQ1_0-MoTE.gguf --local-dir C:\bun-engine\models
 ```
 
 **Image input (optional).** The model's vision tower is a second file of the same repository. Put it in the same
@@ -36,7 +36,7 @@ directory and `start_server.ps1` enables image input (`docs/server.md`, "Image i
 text-only. Nothing of it is loaded until a request carries a picture.
 
 ```powershell
-hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE mmproj-Qwen4-35B-A3B-Q8_0.gguf --local-dir C:\TritFabric\models
+hf download Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE mmproj-Qwen4-35B-A3B-Q8_0.gguf --local-dir C:\bun-engine\models
 ```
 
 ```text

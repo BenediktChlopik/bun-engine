@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check: Bantam's llama-server + libggml-tritfabric.so against a TFTRACE1 trace of the tritfabric engine.
+"""End-to-end check: Bantam's llama-server + libggml-bun-engine.so against a TFTRACE1 trace of bun-engine's own engine.
 
 usage: e2e_check.py --server LLAMA_SERVER --plugin SO --trunk TRUNK.gguf --experts ORIG.gguf --tokens PROMPT.json --trace REF.trace
                     [--fpga "OPTIONS"] [--hotness JSON] [--threads N] [--max-dlogp 0.15] [-- extra llama-server args]
@@ -33,9 +33,9 @@ with open(o.trace, "rb") as f:
     ref = struct.unpack("<%di" % n_tok, f.read(4 * n_tok))
     rows = [struct.unpack("<%df" % vocab, f.read(4 * vocab)) for _ in range(n_rows)]
 
-env = dict(os.environ, GGML_BACKEND_PATH=os.path.abspath(o.plugin), TRITFABRIC_EXPERTS=o.experts, TRITFABRIC_FPGA=o.fpga,
-           TRITFABRIC_HOTNESS=o.hotness, TRITFABRIC_THREADS=o.threads)
-cmd = [o.server, "-m", o.trunk, "-ngl", "99", "-cmoe", "-ot", "^tritfabric-load-hook$=CPU", "-c", "512", "-np", "1", "-t", o.threads, "--fit", "off", "--port", o.port] + o.extra
+env = dict(os.environ, GGML_BACKEND_PATH=os.path.abspath(o.plugin), BUN_ENGINE_EXPERTS=o.experts, BUN_ENGINE_FPGA=o.fpga,
+           BUN_ENGINE_HOTNESS=o.hotness, BUN_ENGINE_THREADS=o.threads)
+cmd = [o.server, "-m", o.trunk, "-ngl", "99", "-cmoe", "-ot", "^bun-engine-load-hook$=CPU", "-c", "512", "-np", "1", "-t", o.threads, "--fit", "off", "--port", o.port] + o.extra
 log = open("/tmp/e2e_server.log", "w")
 p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
 url = "http://127.0.0.1:%s/" % o.port
@@ -62,7 +62,7 @@ try:
         d = max(abs(t["logprob"] - (rows[i][t["id"]] - lz)) for t in top)
         worst = max(worst, d) if d == d else float("inf")
         got = top[0]["id"]
-        # llama.cpp's trunk kernels round differently from TritFabric's, so a token may flip when the reference itself is a near tie
+        # llama.cpp's trunk kernels round differently from bun-engine's, so a token may flip when the reference itself is a near tie
         tie = got != ref[i] and rows[i][ref[i]] - rows[i][got] <= o.max_dlogp
         same += got == ref[i]
         ties += tie
@@ -73,7 +73,7 @@ finally:
     p.terminate()
     p.wait()
 for line in open("/tmp/e2e_server.log"):
-    if "tritfabric]" in line or "TRITFABRIC" in line:
+    if "bun-engine]" in line or "BUN_ENGINE" in line:
         print("  " + line.rstrip())
 print("[FAIL] bantam e2e" if bad else "[PASS] bantam e2e")
 sys.exit(bad)

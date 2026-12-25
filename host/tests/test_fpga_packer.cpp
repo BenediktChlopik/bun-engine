@@ -1,4 +1,4 @@
-// TritFabric — WP-2.1 frozen FPGA ABI, 72-byte DDR4 packers, DDR4 map and golden-vector replay.
+// bun-engine — WP-2.1 frozen FPGA ABI, 72-byte DDR4 packers, DDR4 map and golden-vector replay.
 //
 //   1. ABI: sizeof(TfFpgaDesc) == 64, sizeof(TfFpgaStatus) == 16, and fpga/rtl/tf_abi_pkg.sv is
 //      parsed: every shared constant has the same value and both packed structs have the same
@@ -37,28 +37,28 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/fpga_protocol.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/fpga_protocol.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
-#ifndef TRITFABRIC_GOLDEN_DIR
-#define TRITFABRIC_GOLDEN_DIR "E:/Projects/TritFabric/runs/fpga-golden"
+#ifndef BUN_ENGINE_GOLDEN_DIR
+#define BUN_ENGINE_GOLDEN_DIR "E:/Projects/bun-engine/runs/fpga-golden"
 #endif
-#ifndef TRITFABRIC_SV_PKG
-#define TRITFABRIC_SV_PKG "E:/Projects/TritFabric/fpga/rtl/tf_abi_pkg.sv"
+#ifndef BUN_ENGINE_SV_PKG
+#define BUN_ENGINE_SV_PKG "E:/Projects/bun-engine/fpga/rtl/tf_abi_pkg.sv"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::fpga;
+using namespace bun_engine;
+using namespace bun_engine::fpga;
 namespace fs = std::filesystem;
 
 namespace {
@@ -637,8 +637,8 @@ void test_golden(const Qwen4Weights& w, const DdrMap& m, const fs::path& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    fs::path model = TRITFABRIC_MODEL_GGUF, golden = TRITFABRIC_GOLDEN_DIR, sv = TRITFABRIC_SV_PKG;
-    fs::path hotp = fs::path(TRITFABRIC_ORACLE_ROOT) / "hotness_3domain.json";
+    fs::path model = BUN_ENGINE_MODEL_GGUF, golden = BUN_ENGINE_GOLDEN_DIR, sv = BUN_ENGINE_SV_PKG;
+    fs::path hotp = fs::path(BUN_ENGINE_ORACLE_ROOT) / "hotness_3domain.json";
     int threads = 6;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

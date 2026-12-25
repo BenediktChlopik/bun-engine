@@ -5,15 +5,15 @@
 #include <filesystem>
 #include <vector>
 
-#include "tritfabric/expert_counts.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/memory_hints.hpp"
+#include "bun_engine/expert_counts.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/memory_hints.hpp"
 
 #ifndef _WIN32
 #include <fcntl.h>
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 static int fails = 0;
 #define CHECK(c, what) ((c) ? (void)std::printf("[PASS] %s\n", what) : (void)(++fails, std::printf("[FAIL] %s (%s:%d)\n", what, __FILE__, __LINE__)))

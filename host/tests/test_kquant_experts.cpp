@@ -11,10 +11,10 @@
 #include <vector>
 
 #include "ggml.h"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/kquant_experts.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/kquant_experts.hpp"
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 static int g_fail = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("[FAIL] " __VA_ARGS__); std::printf("\n"); ++g_fail; } } while (0)

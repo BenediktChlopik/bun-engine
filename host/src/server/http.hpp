@@ -1,4 +1,4 @@
-// TritFabric server — minimal dependency-free HTTP/1.1 server on Winsock (no TLS: bind to loopback or put a
+// bun-engine server — minimal dependency-free HTTP/1.1 server on Winsock (no TLS: bind to loopback or put a
 // reverse proxy in front for anything else).
 //
 // One thread per connection, keep-alive, Content-Length request bodies, `Expect: 100-continue`. A handler
@@ -16,7 +16,7 @@
 #include <string_view>
 #include <thread>
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 struct HttpRequest {
     std::string method;  // upper case
@@ -89,4 +89,4 @@ private:
 
 const char* http_status_text(int status);
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

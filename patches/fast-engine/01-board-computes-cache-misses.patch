@@ -14,7 +14,7 @@ index 20d6ce0..7d2cc7f 100644
          // serve() runs on the thread that computes the graph or waits for it, with a CPU backend of its own
          // (if that thread does not come in time, on a thread of the device backend)
          ggml_backend_ptr  backend;
-+        ggml_backend_ptr  accel; // TritFabric: an ACCEL backend that computes the parts it supports instead of the CPU backend
++        ggml_backend_ptr  accel; // bun-engine: an ACCEL backend that computes the parts it supports instead of the CPU backend
          ggml_threadpool_t threadpool   = nullptr;
          int32_t           n_threads    = 0; // of the CPU backend
          int32_t           n_threads_tp = 0; // of the threadpool
@@ -24,7 +24,7 @@ index 20d6ce0..7d2cc7f 100644
              hp.backend.reset(ggml_backend_dev_init(cpu_dev, nullptr));
 +            for (size_t i = 0; i < ggml_backend_dev_count() && !hp.accel; ++i) {
 +                ggml_backend_dev_t dev = ggml_backend_dev_get(i);
-+                if (strcmp(ggml_backend_dev_name(dev), "TRITFABRIC") == 0) {
++                if (strcmp(ggml_backend_dev_name(dev), "BUN_ENGINE") == 0) {
 +                    hp.accel.reset(ggml_backend_dev_init(dev, nullptr));
 +                }
 +            }

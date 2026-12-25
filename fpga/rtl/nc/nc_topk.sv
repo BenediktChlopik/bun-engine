@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - the output: the K best tokens of every position, out of the output matrix that the matrix unit streams (nc_mvu.sv,
+// bun-engine new core (NC) - the output: the K best tokens of every position, out of the output matrix that the matrix unit streams (nc_mvu.sv,
 // jobs with .strm). Per channel a chain of K stages, one value per cycle for all 8 positions: every stage keeps the better of its own entry and
 // the one that comes in, and hands the other on. After the stream stage r holds rank r of each position. The host merges channels and boards,
 // which is exact: a token outside the top K of its part is not in the top K of the whole. Samplers that need every score (penalties, grammars)

@@ -1,4 +1,4 @@
-// TritFabric server — Winsock HTTP/1.1 server. See http.hpp.
+// bun-engine server — Winsock HTTP/1.1 server. See http.hpp.
 #include "http.hpp"
 
 #ifdef _WIN32
@@ -40,7 +40,7 @@ constexpr SOCKET INVALID_SOCKET = -1;
 #define SEND_FLAGS MSG_NOSIGNAL
 #endif
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 namespace {
 
@@ -382,4 +382,4 @@ void HttpServer::serve(uintptr_t sock, std::string remote, bool loopback) {
     n_conn_.fetch_sub(1);
 }
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

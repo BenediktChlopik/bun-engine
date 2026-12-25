@@ -1,12 +1,12 @@
-// TritFabric — zero-copy GGUF v3 loader. See gguf_loader.hpp.
-#include "tritfabric/gguf_loader.hpp"
+// bun-engine — zero-copy GGUF v3 loader. See gguf_loader.hpp.
+#include "bun_engine/gguf_loader.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <sys/mman.h>
 
-#include "tritfabric/platform_posix.hpp"
+#include "bun_engine/platform_posix.hpp"
 #endif
 
 #include <algorithm>
@@ -16,7 +16,7 @@
 #include <numeric>
 #include <stdexcept>
 
-namespace tritfabric {
+namespace bun_engine {
 
 namespace {
 
@@ -650,4 +650,4 @@ Qwen4Weights bind_qwen4_weights(const GgufFile& g) {
     return w;
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

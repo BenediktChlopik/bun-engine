@@ -1,4 +1,4 @@
-// TritFabric server — token sampling (temperature / top-k / top-p) and its defaults per reasoning effort.
+// bun-engine server — token sampling (temperature / top-k / top-p) and its defaults per reasoning effort.
 //
 // Defaults. The GGUF's general.sampling.* keys (temperature 1.0, top-p 0.95, top-k 20) are the BF16 base model's
 // thinking-mode values. The served model is a 1.75 bpw student of that model, and sampling the student's
@@ -20,9 +20,9 @@
 #include <vector>
 
 #include "chat_template.hpp"
-#include "tritfabric/speculative.hpp"
+#include "bun_engine/speculative.hpp"
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 struct SamplerParams {
     double temp = 1.0;
@@ -154,4 +154,4 @@ private:
     std::vector<float> pen_;
 };
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

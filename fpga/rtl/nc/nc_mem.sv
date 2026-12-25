@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - DDR4 of the board, both channels, shared by three users:
+// bun-engine new core (NC) - DDR4 of the board, both channels, shared by three users:
 //   weights       a queue of segments, read far ahead into ring buffers (absolute word counters, a window of 4 words per cycle)
 //   state reads   a queue of segments -> FIFO; before the weights, they are few and somebody waits for them
 //   state writes  a queue of segments and a data FIFO; in bursts of 64 words and more, because every change of direction costs DDR4 time

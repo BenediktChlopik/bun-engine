@@ -1,4 +1,4 @@
-// TritFabric — vision tower tests.
+// bun-engine — vision tower tests.
 //
 //   test_vision                                   unit tests (no model files): preprocessing, every tower kernel
 //                                                 against a plain reference of the oracle's arithmetic, the engine
@@ -34,18 +34,18 @@
 
 #include <immintrin.h>
 
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/state_cache.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/vision.hpp"
-#include "tritfabric/vision_kernels.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/state_cache.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/vision.hpp"
+#include "bun_engine/vision_kernels.hpp"
 
-#ifndef TRITFABRIC_REPO_ROOT
-#define TRITFABRIC_REPO_ROOT "."
+#ifndef BUN_ENGINE_REPO_ROOT
+#define BUN_ENGINE_REPO_ROOT "."
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 namespace fs = std::filesystem;
 
 namespace {
@@ -103,7 +103,7 @@ Diff compare(const float* a, const float* ref, size_t n) {
 fs::path resolve(const std::string& p) {
     const fs::path a(p);
     if (a.is_absolute() || fs::exists(a)) return a;
-    return fs::path(TRITFABRIC_REPO_ROOT) / a;
+    return fs::path(BUN_ENGINE_REPO_ROOT) / a;
 }
 
 // ---- unit tests ------------------------------------------------------------------------------
@@ -416,7 +416,7 @@ void state_tests() {
           StateCache::image_key(1, 3, 2, 0) != StateCache::image_key(2, 3, 2, 0) && StateCache::image_key(1, 3, 2, 0) != StateCache::image_key(1, 2, 3, 0));
 
     // snapshot round trip keeps the spans; the digest tells an image sequence from the same tokens without spans
-    const fs::path snap = fs::temp_directory_path() / "tritfabric_test_vision.tfss";
+    const fs::path snap = fs::temp_directory_path() / "bun_engine_test_vision.tfss";
     const uint64_t d_img = st.digest();
     SnapshotMeta meta;
     meta.model_hash = 0x5EEDull;

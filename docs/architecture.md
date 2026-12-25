@@ -86,7 +86,7 @@ RTL complexity in half with negligible latency cost.
 
 ## 4. Dedicated Host inference engine (`host/`)
 
-Per ADR 0006, TritFabric builds its own **model-specialized C++20 inference
+Per ADR 0006, bun-engine builds its own **model-specialized C++20 inference
 engine** in `host/`. `flufy3d/llama.cpp` (`feat/qsa-sparse-decode`) is kept
 strictly as the **correctness verification oracle and baseline**.
 
@@ -170,7 +170,7 @@ unified descriptor-driven dual-format matrix core**:
 ### Image input (host-only, optional)
 
 Pictures never touch the FPGA map or the PCIe protocol. The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`, a
-27-layer ViT + 2 x 2 merger, 0.45 B parameters) is a separate host library (`host/src/vision/`, `tritfabric_vision`):
+27-layer ViT + 2 x 2 merger, 0.45 B parameters) is a separate host library (`host/src/vision/`, `bun_engine_vision`):
 image file -> `stb_image` -> Pillow bicubic resize to a multiple of 32 px -> tower -> one 2048-wide embedding row per
 32 x 32 pixels. The trunk then runs those rows as **image cells** (`Qwen4Engine::forward_image`): the same 40 layers,
 the same host / FPGA row split, the same KV / indexer / GDN state as text cells; only the input embedding (the tower's

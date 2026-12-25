@@ -1,5 +1,5 @@
-// TritFabric — WP-1.5 standalone Qwen4 byte-level BPE tokenizer. See tokenizer.hpp.
-#include "tritfabric/tokenizer.hpp"
+// bun-engine — WP-1.5 standalone Qwen4 byte-level BPE tokenizer. See tokenizer.hpp.
+#include "bun_engine/tokenizer.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -7,9 +7,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/gguf_loader.hpp"
+#include "bun_engine/gguf_loader.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 
 namespace {
 
@@ -451,4 +451,4 @@ std::string Tokenizer::decode(std::span<const int32_t> ids, bool special) const 
     return s;
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

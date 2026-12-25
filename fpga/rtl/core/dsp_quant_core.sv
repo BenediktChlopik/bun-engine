@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - fixed-point DSP engine (one per DDR channel): Q4_K, Q6_K (+ lm_head),
+// bun-engine WP-2.2a - fixed-point DSP engine (one per DDR channel): Q4_K, Q6_K (+ lm_head),
 // BF16_FOR32 (via for32_bf16_unpacker), BF16_RAW and F32.
 //
 // Integer K-quants: 128 elements (half a 256-block) x B_TILE = 4 tokens per cycle on a shared

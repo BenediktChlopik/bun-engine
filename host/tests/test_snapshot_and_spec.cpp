@@ -1,4 +1,4 @@
-// TritFabric — WP-1.5 tests: standalone tokenizer parity, TFSS prefix snapshots, and lossless
+// bun-engine — WP-1.5 tests: standalone tokenizer parity, TFSS prefix snapshots, and lossless
 // B = K + 1 n-gram speculative decoding with exact rollback.
 //
 //   1. tokenizer   encode the oracle manifests' prompt text ({short,ctx4k,ctx8k}) == their prompt_tokens,
@@ -43,24 +43,24 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/speculative.hpp"
-#include "tritfabric/tokenizer.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/speculative.hpp"
+#include "bun_engine/tokenizer.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
-#ifndef TRITFABRIC_SNAPSHOT_DIR
-#define TRITFABRIC_SNAPSHOT_DIR "E:/Projects/TritFabric/runs/snapshots"
+#ifndef BUN_ENGINE_SNAPSHOT_DIR
+#define BUN_ENGINE_SNAPSHOT_DIR "E:/Projects/bun-engine/runs/snapshots"
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 namespace fs = std::filesystem;
 
 namespace {
@@ -68,7 +68,7 @@ namespace {
 constexpr size_t NV = static_cast<size_t>(cfg::N_VOCAB);
 
 struct Options {
-    std::string model = TRITFABRIC_MODEL_GGUF;
+    std::string model = BUN_ENGINE_MODEL_GGUF;
     std::string only;
     std::vector<std::string> cases = {"short", "ctx4k", "code"};
     int threads = 6;
@@ -179,7 +179,7 @@ void test_tokenizer(const Tokenizer& tok) {
     std::printf("\n=== tokenizer (GGUF metadata only: %d tokens, eos %d, %zu eog ids) ===\n", tok.n_vocab(), tok.eos(),
                 tok.eog().size());
     for (const char* name : {"short", "ctx4k", "ctx8k"}) {
-        const fs::path mp = fs::path(TRITFABRIC_ORACLE_ROOT) / name / "manifest.json";
+        const fs::path mp = fs::path(BUN_ENGINE_ORACLE_ROOT) / name / "manifest.json";
         if (!fs::exists(mp)) {
             std::printf("  [%s] skipped (no oracle manifest)\n", name);
             continue;
@@ -328,7 +328,7 @@ CaseSummary run_case(const Case& c, Engines& en, const Tokenizer& tok, uint64_t 
     const int fails0 = g_failures;
     Qwen4Engine& A = *en.a;
     Qwen4Engine& B = *en.b;
-    const fs::path snap = fs::path(TRITFABRIC_SNAPSHOT_DIR) / ("test_" + c.name + ".tfss");
+    const fs::path snap = fs::path(BUN_ENGINE_SNAPSHOT_DIR) / ("test_" + c.name + ".tfss");
     std::printf("\n=== case %s: %zu prompt tokens, %d generated ===\n", c.name.c_str(), c.prompt.size(), o.n_gen);
 
     // ---- a. prefill + snapshot save
@@ -553,7 +553,7 @@ void test_snapshot_synthetic(const Qwen4Model& model, uint64_t hash, const Optio
     st.set_n_past(kCtx);
     const double fill_ms = now_ms() - t0;
     const uint64_t d0 = st.digest();
-    const fs::path p = fs::path(TRITFABRIC_SNAPSHOT_DIR) / ("synthetic_" + std::to_string(kCtx / 1024) + "k.tfss");
+    const fs::path p = fs::path(BUN_ENGINE_SNAPSHOT_DIR) / ("synthetic_" + std::to_string(kCtx / 1024) + "k.tfss");
     SnapshotMeta meta;
     meta.model_hash = hash;
     meta.logits.assign(NV, 0.5f);
@@ -737,7 +737,7 @@ int main(int argc, char** argv) {
                 if (name == "code") {
                     c.prompt = tok.encode(kCodePrompt);
                 } else {
-                    const json::Value m = json::parse_file(fs::path(TRITFABRIC_ORACLE_ROOT) / name / "manifest.json");
+                    const json::Value m = json::parse_file(fs::path(BUN_ENGINE_ORACLE_ROOT) / name / "manifest.json");
                     c.prompt = m.get("prompt_tokens")->ints();
                     c.oracle_gen = m.get("generated_tokens")->ints();
                     if (static_cast<int>(c.oracle_gen.size()) > o.n_gen) c.oracle_gen.resize(static_cast<size_t>(o.n_gen));

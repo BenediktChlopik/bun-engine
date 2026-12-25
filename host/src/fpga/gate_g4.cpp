@@ -1,5 +1,5 @@
-// TritFabric — WP-3.1a Gate G4 verification steps. See tritfabric/fpga_gate_g4.hpp.
-#include "tritfabric/fpga_gate_g4.hpp"
+// bun-engine — WP-3.1a Gate G4 verification steps. See bun_engine/fpga_gate_g4.hpp.
+#include "bun_engine/fpga_gate_g4.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,11 +8,11 @@
 #include <set>
 #include <stdexcept>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/json_lite.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/json_lite.hpp"
 
-namespace tritfabric::fpga {
+namespace bun_engine::fpga {
 
 namespace fs = std::filesystem;
 
@@ -382,4 +382,4 @@ G4GoldenReport g4_golden(FpgaRing& ring, const G4Options& opt) {
     return rep;
 }
 
-}  // namespace tritfabric::fpga
+}  // namespace bun_engine::fpga

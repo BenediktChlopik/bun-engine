@@ -1,4 +1,4 @@
-// TritFabric — image decoding and resizing for the vision tower. See tritfabric/vision.hpp.
+// bun-engine — image decoding and resizing for the vision tower. See bun_engine/vision.hpp.
 //
 // decode_image    stb_image v2.34 (third_party/stb), the decoder the oracle's mtmd helper uses, with the
 //                 same call (stbi_load_from_memory, 3 channels): identical pixels for every format.
@@ -9,7 +9,7 @@
 #pragma clang fp contract(off)
 #endif
 
-#include "tritfabric/vision.hpp"
+#include "bun_engine/vision.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -26,7 +26,7 @@
 #pragma clang diagnostic pop
 #endif
 
-namespace tritfabric::vision {
+namespace bun_engine::vision {
 
 bool image_info(std::span<const uint8_t> file, int& width, int& height) {
     int nc = 0;
@@ -197,4 +197,4 @@ void resize_bicubic(const ImageU8& src, ImageU8& dst, int width, int height) {
     }
 }
 
-}  // namespace tritfabric::vision
+}  // namespace bun_engine::vision

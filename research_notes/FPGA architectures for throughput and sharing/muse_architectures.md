@@ -2,7 +2,7 @@
 
 > **Note (2026-12-25):** the priority is now [3-bit models](../../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
 
-Labels: [M] measured, [S] simulated, [E] estimated, [P] published by others (not on this hardware). No speed for Muse on this hardware has been measured. Repo paths are relative to /home/claude/tritfabric-linux.
+Labels: [M] measured, [S] simulated, [E] estimated, [P] published by others (not on this hardware). No speed for Muse on this hardware has been measured. Repo paths are relative to the repository root.
 
 ## What are the model facts (layers, sizes, weight bytes, draft models)?
 
@@ -43,7 +43,7 @@ Today the GPUs do attention, KV, output and 28 FFN layers; the boards do the oth
 
 ### Cited Findings
 - Boards hold FFN layers only; all boards work on the same layer, each on its rows; CPU computes a share — [docs/muse.md](../../docs/muse.md)
-- Core limits: at most 4,096 columns, rows in steps of 2,048; padding costs 16 % of board time and memory; kTile = 4: 1 to 4 tokens take the same time, more take proportionally longer — [dense_ffn.hpp](../../host/include/tritfabric/dense_ffn.hpp)
+- Core limits: at most 4,096 columns, rows in steps of 2,048; padding costs 16 % of board time and memory; kTile = 4: 1 to 4 tokens take the same time, more take proportionally longer — [dense_ffn.hpp](../../host/include/bun_engine/dense_ffn.hpp)
 - `muse.py` passes `-np 1`; with `--dflash`, 3 tokens are drafted — [muse.py](../../scripts/muse.py), [launchlib.py](../../scripts/launchlib.py)
 - [M] DDR4 sustained read 36.47 GB/s per board, 175 MHz — [on-board report](../../reports/m4-gate-g4-onboard.md)
 - [E] 0 / 1 / 2 / 3 / 4 boards: 3.1-5.3 / 3.2-3.6 / 5.5-5.6 / 7.1-7.3 / 8.4-8.5 tok/s boards only; with CPU share at 15 GB/s: 4.9-5.0 / 6.7-6.8 / 8.0-8.2 / 9.1-9.3 — [estimate_tps.py](../../scripts/estimate_tps.py) (re-run 2026-12-25)

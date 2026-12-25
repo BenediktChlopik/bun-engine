@@ -9,14 +9,14 @@ Reusable benchmark definitions. Results live in `runs/` (git-ignored) and are su
 | Benchmark | What it measures | Report |
 |---|---|---|
 | `host/build/<preset>/bench_decode_profile` | `B = 1` decode at synthetic long context (real weights, Q8_0 KV + indexer fill), per-op QPC medians, bytes/token, peak working set / private commit; `--fpga` adds fpga_wait / pcie_sync / device busy / DDR4 / PCIe bytes / die temperature; `--prefill N` a profiled cold prefill | M3 G3, M5, M6 |
-| `host/build/<preset>/tritfabric` | end-to-end CLI: prefill / decode tok/s + bytes/token, snapshots, `--profile`, `--ppl` teacher-forced quality, `--trace-out / --trace-ref` parity | M3–M6 |
+| `host/build/<preset>/bun-engine` | end-to-end CLI: prefill / decode tok/s + bytes/token, snapshots, `--profile`, `--ppl` teacher-forced quality, `--trace-out / --trace-ref` parity | M3–M6 |
 | [`run_m2b_32k_quality.py`](run_m2b_32k_quality.py) | Gate G2b / G5: 32k RULER (7) + NoLiMa (3) + multi-hop from snapshots, paired runs (`--out`, `--tf-extra "--fpga ..."`) | `reports/m2b-32k-quality-g2b.md`, M5 |
 | [`run_m6_128k_quality.py`](run_m6_128k_quality.py) | **M6**: ~128,000-token haystack (G2b filler), exact needles at 5 / 35 / 65 / 95 % + 2 zero-overlap NoLiMa clues, 128k prefill on the live FPGA, `m6_128k.tfss` save / restore, 6 answers from the snapshot, snapshot-vs-direct and `n_ctx` 131,072 vs 132,096 bit-identity | `reports/m6-128k-and-hardening.md` |
 | [`run_server_sampling.py`](run_server_sampling.py) | Served model through the HTTP API: 40 auto-graded short tasks (arithmetic chains, Python output prediction) per sampling setting / reasoning effort and seed; reports correct answers, responses that **hit the token limit** and responses with a **repeated block** (loops) separately, paired McNemar comparison of two runs | `docs/server.md` (Sampling) |
 | [`run_quality_bench.py`](run_quality_bench.py) | Standard benchmarks through any OpenAI-compatible server (stdlib only): BFCL v4 function calling, HumanEval+, IFEval, GSM8K, MMLU-Pro on the fixed items of [`quality_bench_items.json`](quality_bench_items.json); per-item seeds, client-side loop detection, Wilson intervals, paired McNemar comparison of two servers | `reports/quality-benchmarks.md` |
 | [`audit_bf16_entropy.py`](audit_bf16_entropy.py) | BF16 exponent entropy / lossless compression of the HC tensors | `reports/m2b-bf16-entropy.md` |
 | `fpga_gate_g4_verify --live` | Gate G4: DDR4 read GB/s, golden-vector bit-exactness, `OP_NOP` round trip, loopback | `reports/m4-gate-g4-onboard.md` |
-| [`../scripts/verify_tritfabric.ps1`](../scripts/verify_tritfabric.ps1) | one-click build / CTest / Gate G4 / 64k + 128k decode + 32k prefill regression guards | M6 |
+| [`../scripts/verify_bun_engine.ps1`](../scripts/verify_bun_engine.ps1) | one-click build / CTest / Gate G4 / 64k + 128k decode + 32k prefill regression guards | M6 |
 
 M6 128k quality campaign (stages are resumable; `--host-only` for dry runs without the board):
 

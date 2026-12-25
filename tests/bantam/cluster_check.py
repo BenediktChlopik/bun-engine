@@ -27,7 +27,7 @@ ap.add_argument("--users", type=int, default=1, help="send the prompt this many 
 o = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
 prompt = json.load(open(o.tokens))
-clean = {k: v for k, v in os.environ.items() if not k.startswith(("TRITFABRIC_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
+clean = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_ENGINE_", "GGML_BACKEND_PATH", "LLAMA_ARG_"))}
 
 
 def run(name, cmd, env, users=1):
@@ -73,11 +73,11 @@ try:
     time.sleep(2)
     cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "0" if o.fixed else "1", "--threads", "2",
            "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", "18096"]
-    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small, dict(clean, TRITFABRIC_FPGA="--fpga-mock"), o.users)
+    tok, _, log = run("cluster", cmd + ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small, dict(clean, BUN_ENGINE_FPGA="--fpga-mock"), o.users)
 finally:
     for w in workers:
         w.terminate()
-print("\n".join("  " + line[:150] for line in log.splitlines() if "tritfabric]" in line or line.startswith(("RPC", "FPGA", "CPU", "cache", "draft")) or "hit rate" in line or "MoE cache size" in line))
+print("\n".join("  " + line[:150] for line in log.splitlines() if "bun-engine]" in line or line.startswith(("RPC", "FPGA", "CPU", "cache", "draft")) or "hit rate" in line or "MoE cache size" in line))
 first = next((i for i, (a, b) in enumerate(zip(ref, tok)) if a != b), None)
 bad = len(ref) != len(tok) or ("hit rate" if o.cache or o.fixed else "MoE layer calls on the FPGAs") not in log
 if first is not None:

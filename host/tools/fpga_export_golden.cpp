@@ -1,4 +1,4 @@
-// TritFabric — WP-2.1 single-layer full-format golden vectors from the M3 engine.
+// bun-engine — WP-2.1 single-layer full-format golden vectors from the M3 engine.
 //
 // Real weights (AitherZeal-35B-v2-PTQ1_0-MoTE.gguf) and real activations of the oracle "short"
 // prompt (runs/oracle/short/manifest.json) are captured on the engine's M5 seam: a capture
@@ -43,28 +43,28 @@
 #include <string>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/fpga_device_iface.hpp"
-#include "tritfabric/fpga_packer.hpp"
-#include "tritfabric/fpga_protocol.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/json_lite.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/fpga_device_iface.hpp"
+#include "bun_engine/fpga_packer.hpp"
+#include "bun_engine/fpga_protocol.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/json_lite.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
-#ifndef TRITFABRIC_GOLDEN_DIR
-#define TRITFABRIC_GOLDEN_DIR "E:/Projects/TritFabric/runs/fpga-golden"
+#ifndef BUN_ENGINE_GOLDEN_DIR
+#define BUN_ENGINE_GOLDEN_DIR "E:/Projects/bun-engine/runs/fpga-golden"
 #endif
 
-using namespace tritfabric;
-using namespace tritfabric::fpga;
+using namespace bun_engine;
+using namespace bun_engine::fpga;
 namespace fs = std::filesystem;
 
 namespace {
@@ -78,10 +78,10 @@ constexpr int kTopKFull = 32;
 constexpr int kTopKCompact = 8;
 
 struct Options {
-    fs::path model = TRITFABRIC_MODEL_GGUF;
-    fs::path oracle = fs::path(TRITFABRIC_ORACLE_ROOT) / "short";
-    fs::path hotness = fs::path(TRITFABRIC_ORACLE_ROOT) / "hotness_3domain.json";
-    fs::path out = TRITFABRIC_GOLDEN_DIR;
+    fs::path model = BUN_ENGINE_MODEL_GGUF;
+    fs::path oracle = fs::path(BUN_ENGINE_ORACLE_ROOT) / "short";
+    fs::path hotness = fs::path(BUN_ENGINE_ORACLE_ROOT) / "hotness_3domain.json";
+    fs::path out = BUN_ENGINE_GOLDEN_DIR;
     int threads = 6;
 };
 

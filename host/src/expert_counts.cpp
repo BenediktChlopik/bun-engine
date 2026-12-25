@@ -1,4 +1,4 @@
-#include "tritfabric/expert_counts.hpp"
+#include "bun_engine/expert_counts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,9 +6,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/json_lite.hpp"
+#include "bun_engine/json_lite.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 namespace {
 
 uint64_t sum(const std::array<uint64_t, cfg::N_EXPERTS>& row) {
@@ -76,4 +76,4 @@ void ExpertCounts::save(const std::filesystem::path& p) const {
     std::filesystem::rename(tmp, p);
 }
 
-}  // namespace tritfabric
+}  // namespace bun_engine

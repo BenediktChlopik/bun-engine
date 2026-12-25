@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - fp32 activations -> signed 8 bit with one scale per 256 values (as ggml's Q8_K): d = max |x| / 127,
+// bun-engine new core (NC) - fp32 activations -> signed 8 bit with one scale per 256 values (as ggml's Q8_K): d = max |x| / 127,
 // q = round(x / d). 16 values per cycle: 4 streams of 4 values; 8 tokens take turns. 64 beats per token are one block of every stream.
 // While one set of 32 blocks arrives, the set before it leaves; nothing ever waits.
 `default_nettype none

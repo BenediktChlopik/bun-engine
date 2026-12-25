@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - generic synthesizable primitives (Quartus Prime Pro 25.1 inference
+// bun-engine WP-2.2a - generic synthesizable primitives (Quartus Prime Pro 25.1 inference
 // templates for Arria 10 M20K / MLAB, synchronizers, shallow FIFOs).
 
 `default_nettype none

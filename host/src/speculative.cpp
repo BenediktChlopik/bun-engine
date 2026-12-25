@@ -1,12 +1,12 @@
-// TritFabric — WP-1.5 n-gram drafter + greedy (speculative) generation loop. See speculative.hpp.
-#include "tritfabric/speculative.hpp"
+// bun-engine — WP-1.5 n-gram drafter + greedy (speculative) generation loop. See speculative.hpp.
+#include "bun_engine/speculative.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
 #include <string>
 
-namespace tritfabric::spec {
+namespace bun_engine::spec {
 
 namespace {
 
@@ -269,4 +269,4 @@ GenResult generate(Qwen4Engine& eng, std::span<const float> last_logits, NgramDr
     return r;
 }
 
-}  // namespace tritfabric::spec
+}  // namespace bun_engine::spec

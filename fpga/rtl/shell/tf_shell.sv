@@ -1,4 +1,4 @@
-// TritFabric WP-2.2b - flat Arria 10 shell for the Microsoft 1768 (PCB M1003380-005),
+// bun-engine WP-2.2b - flat Arria 10 shell for the Microsoft 1768 (PCB M1003380-005),
 // Quartus Prime Pro 25.1, single static bitstream (no partial reconfiguration).
 //
 // Board structure, pinout and the Platform Designer IP parameters come from the shells proven on
@@ -6,7 +6,7 @@
 // calibrated) + projects/07_dma (PCIe Gen3 x8 Avalon-MM DMA, external descriptor controller,
 // 7.1 GB/s / direction) as merged by E:\Projects\SRU\board\shell (sru_shell.sv). Changes from
 // sru_shell: no PR controller / freeze / PR region, no 50 MHz clock, no core register window;
-// BAR0 0x0000..0x7FFF is the TritFabric register file (tf_pcie_poll_ring), 0x8000..0xFFFF the
+// BAR0 0x0000..0x7FFF is the bun-engine register file (tf_pcie_poll_ring), 0x8000..0xFFFF the
 // 32 KiB scratch RAM; the IOPLL makes clk_core for tf_matrix_core.
 //
 // Clock domains

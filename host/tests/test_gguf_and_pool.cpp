@@ -26,14 +26,14 @@
 #include <thread>
 #include <vector>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/tensor_types.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/workspace.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/tensor_types.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/workspace.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
 
 // ---- Global allocation counter (proves zero heap use on hot paths) --------
@@ -54,7 +54,7 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 void operator delete[](void* p, size_t) noexcept { std::free(p); }
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 namespace {
 
@@ -450,7 +450,7 @@ void test_thread_pool() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const char* path = argc > 1 ? argv[1] : TRITFABRIC_MODEL_GGUF;
+    const char* path = argc > 1 ? argv[1] : BUN_ENGINE_MODEL_GGUF;
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     try {
         test_block_layouts();

@@ -1,4 +1,4 @@
-#include "tritfabric/dense_ffn.hpp"
+#include "bun_engine/dense_ffn.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -9,9 +9,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/kernels.hpp"
 
-namespace tritfabric::dense {
+namespace bun_engine::dense {
 
 using namespace fpga;
 
@@ -30,13 +30,13 @@ int stored(int cols) { return (cols + kColUnit - 1) / kColUnit * kColUnit; }
 
 // Not strtod: llama.cpp's programs may set a locale with a decimal comma.
 double share_from_env() {
-    const char* v = std::getenv("TRITFABRIC_FFN_CPU_ROWS");
+    const char* v = std::getenv("BUN_ENGINE_FFN_CPU_ROWS");
     if (!v || !*v) return 0;
     double f = 0;
     const char* end = v + std::strlen(v);
     const auto r = std::from_chars(v, end, f);
     if (r.ec != std::errc{} || r.ptr != end || !(f >= 0 && f <= kMaxCpuShare))
-        throw std::invalid_argument("dense FFN: TRITFABRIC_FFN_CPU_ROWS=" + std::string(v) + " is not a share from 0 to 0.9");
+        throw std::invalid_argument("dense FFN: BUN_ENGINE_FFN_CPU_ROWS=" + std::string(v) + " is not a share from 0 to 0.9");
     return f;
 }
 
@@ -84,7 +84,7 @@ DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vect
         b_.push_back(std::move(b));
     }
     if (from_env && gu_cpu_ > 0)
-        std::fprintf(stderr, "[tritfabric] the CPU computes %.1f %% of the rows of these layers (%.2f GB of RAM)\n", 100.0 * gu_cpu_ / s_.n_ff, static_cast<double>(cpu_bytes()) / 1e9);
+        std::fprintf(stderr, "[bun-engine] the CPU computes %.1f %% of the rows of these layers (%.2f GB of RAM)\n", 100.0 * gu_cpu_ / s_.n_ff, static_cast<double>(cpu_bytes()) / 1e9);
 }
 
 size_t DenseFfn::cpu_bytes() const {
@@ -275,4 +275,4 @@ void DenseFfn::compute(int il, int T, const float* x, int64_t ldx, float* out) {
     st_.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_all).count();
 }
 
-}  // namespace tritfabric::dense
+}  // namespace bun_engine::dense

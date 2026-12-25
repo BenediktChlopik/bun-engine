@@ -1,5 +1,5 @@
-// TritFabric — WP-1.3c fused trunk projection dispatcher. See trunk_gemm.hpp.
-#include "tritfabric/trunk_gemm.hpp"
+// bun-engine — WP-1.3c fused trunk projection dispatcher. See trunk_gemm.hpp.
+#include "bun_engine/trunk_gemm.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -8,10 +8,10 @@
 #include <cstdlib>
 #include <vector>
 
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
-namespace tritfabric::trunk {
+namespace bun_engine::trunk {
 
 namespace {
 
@@ -391,4 +391,4 @@ void run_pre(ThreadPool& pool, const Job* jobs, int n_jobs, PreFn pre, void* pre
     run_impl(pool, jobs, n_jobs, epi, epi_ctx, pre, pre_ctx);
 }
 
-}  // namespace tritfabric::trunk
+}  // namespace bun_engine::trunk

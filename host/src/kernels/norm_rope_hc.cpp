@@ -1,4 +1,4 @@
-// TritFabric — RMSNorm, activations, softmax, IMRoPE and Hyper-Connection
+// bun-engine — RMSNorm, activations, softmax, IMRoPE and Hyper-Connection
 // pre/post mixing, each matching the ggml-cpu op it replaces:
 //   rms_norm        ggml_compute_forward_rms_norm_f32 (double sum, x*scale[*w])
 //   silu / swiglu   ggml_vec_silu_f32 / ggml_vec_swiglu_f32 (ggml_v_expf, AVX2)
@@ -10,13 +10,13 @@
 //   hc_post         ggml_compute_forward_dsv4_hc_post_f32 (identity comb)
 #include "simd_avx2.hpp"
 
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/kernels.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-namespace tritfabric::kern {
+namespace bun_engine::kern {
 
 float rms_scale(const float* x, int n, float eps) {
     double sum = 0.0;
@@ -354,4 +354,4 @@ void hc_post_range(const float* x, const float* res, const float* post, float* o
     }
 }
 
-}  // namespace tritfabric::kern
+}  // namespace bun_engine::kern

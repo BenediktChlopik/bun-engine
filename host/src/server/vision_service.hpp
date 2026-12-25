@@ -1,7 +1,7 @@
-// TritFabric server — image content parts: from a request's data: URL to the embedding rows the engine reads.
+// bun-engine server — image content parts: from a request's data: URL to the embedding rows the engine reads.
 //
 // Nothing here exists in a text-only server (no --mmproj), and with one nothing is loaded until the first
-// image arrives: the vision tower (tritfabric/vision.hpp) is mapped by the first request that carries an image,
+// image arrives: the vision tower (bun_engine/vision.hpp) is mapped by the first request that carries an image,
 // its weights are paged in by the first encode, and it runs on the engine's thread pool. Between images it
 // holds no thread and no memory beyond the mapping and a bounded cache of recent embeddings.
 //
@@ -24,13 +24,13 @@
 
 #include "chat_template.hpp"
 #include "json.hpp"
-#include "tritfabric/vision.hpp"
+#include "bun_engine/vision.hpp"
 
-namespace tritfabric {
+namespace bun_engine {
 class ThreadPool;
 }
 
-namespace tritfabric::srv {
+namespace bun_engine::srv {
 
 // One image of a request, as the client sent it.
 struct RequestImage {
@@ -96,4 +96,4 @@ private:
     Stats stats_;
 };
 
-}  // namespace tritfabric::srv
+}  // namespace bun_engine::srv

@@ -1,4 +1,4 @@
-// TritFabric new core (NC) - hyper-connections: the residual stream has 4 copies of 2,048 values per token. Three passes, 4 rows x 4 copies
+// bun-engine new core (NC) - hyper-connections: the residual stream has 4 copies of 2,048 values per token. Three passes, 4 rows x 4 copies
 // per cycle (host/src/kernels/norm_rope_hc.cpp):
 //   NORM  o[s][i]  = r[s][i] * sc[t][s] * w[s][i]                       input of the matrices (sc = 1 / rms)
 //   PRE   o[0][i]  = mean over s of (r sc w)[s][i] * sigmoid(g[s][i])    input of the block (attention / feed-forward)

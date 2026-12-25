@@ -1,14 +1,14 @@
-// TritFabric — Host-side lossless FOR-32 BF16 Decode packer & AVX2+BMI2 GEMV kernels.
+// bun-engine — Host-side lossless FOR-32 BF16 Decode packer & AVX2+BMI2 GEMV kernels.
 // See bf16_for32.hpp for the wire layout and numerical contract.
 #include "simd_avx2.hpp"  // must precede other code: clang fp contract(off)
 
-#include "tritfabric/bf16_for32.hpp"
+#include "bun_engine/bf16_for32.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
 
-namespace tritfabric::for32 {
+namespace bun_engine::for32 {
 
 namespace {
 
@@ -342,4 +342,4 @@ void gemv_multi(const Matrix& m, int64_t r0, int64_t r1, const void* act, size_t
     }
 }
 
-}  // namespace tritfabric::for32
+}  // namespace bun_engine::for32

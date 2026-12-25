@@ -6,8 +6,8 @@
 #include <cstring>
 #include <vector>
 
-#include "tritfabric/iq3_tables.hpp"
-#include "tritfabric/iq3s_table.hpp"
+#include "bun_engine/iq3_tables.hpp"
+#include "bun_engine/iq3s_table.hpp"
 
 namespace nc {
 struct Q4K { uint16_t d, dmin; uint8_t ls[8], lm[8]; uint8_t q[256]; };      // one ggml block_q4_K, unpacked
@@ -157,12 +157,12 @@ inline Dec decode(int f, const uint8_t* x) {
         uint32_t g[2]; uint8_t sg;
         if (f == kIQ3XXS) {
             uint32_t a; std::memcpy(&a, qs + 64 + 4 * b, 4);
-            o.ls[b] = int(2 * (a >> 28) + 1); sg = tritfabric::iq3::kSigns[a >> 7 * l & 127];
-            for (int k = 0; k < 2; k++) g[k] = tritfabric::iq3::kGrid[qs[8 * b + 2 * l + k]];
+            o.ls[b] = int(2 * (a >> 28) + 1); sg = bun_engine::iq3::kSigns[a >> 7 * l & 127];
+            for (int k = 0; k < 2; k++) g[k] = bun_engine::iq3::kGrid[qs[8 * b + 2 * l + k]];
         } else {
             o.ls[b] = 2 * ((qs[104 + b / 2] >> 4 * (b & 1)) & 15) + 1; sg = qs[72 + 4 * b + l];
-            g[0] = tritfabric::iq3::kIq3sGrid[qs[8 * b + 2 * l] | ((uint32_t(qs[64 + b]) << (8 - 2 * l)) & 256)];
-            g[1] = tritfabric::iq3::kIq3sGrid[qs[8 * b + 2 * l + 1] | ((uint32_t(qs[64 + b]) << (7 - 2 * l)) & 256)];
+            g[0] = bun_engine::iq3::kIq3sGrid[qs[8 * b + 2 * l] | ((uint32_t(qs[64 + b]) << (8 - 2 * l)) & 256)];
+            g[1] = bun_engine::iq3::kIq3sGrid[qs[8 * b + 2 * l + 1] | ((uint32_t(qs[64 + b]) << (7 - 2 * l)) & 256)];
         }
         for (int j = 0; j < 8; j++) { const int m = g[j / 4] >> 8 * (j & 3) & 255, v = f == kIQ3XXS ? m / 2 : 2 * m; o.w[32 * b + 8 * l + j] = sg >> j & 1 ? -v : v; }
     }

@@ -1,4 +1,4 @@
-#include "tritfabric/kquant_experts.hpp"
+#include "bun_engine/kquant_experts.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,11 +7,11 @@
 #include <stdexcept>
 #include <string>
 
-#include "tritfabric/iq3_tables.hpp"
-#include "tritfabric/iq3s_table.hpp"
-#include "tritfabric/kernels.hpp"
+#include "bun_engine/iq3_tables.hpp"
+#include "bun_engine/iq3s_table.hpp"
+#include "bun_engine/kernels.hpp"
 
-namespace tritfabric::kq {
+namespace bun_engine::kq {
 
 using namespace fpga;
 
@@ -490,4 +490,4 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
     st_.ms += ms(t_all);
 }
 
-}  // namespace tritfabric::kq
+}  // namespace bun_engine::kq

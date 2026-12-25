@@ -1,4 +1,4 @@
-// TritFabric — WP-1.3c Xbyak BF16 / F32 trunk microkernels. See xbyak_trunk.hpp for the
+// bun-engine — WP-1.3c Xbyak BF16 / F32 trunk microkernels. See xbyak_trunk.hpp for the
 // numerical contract.
 //
 // gemv (B = 1), ggml_vec_dot_bf16 order, 2-row tile (ymm0-3 row 0, ymm4-7 row 1):
@@ -21,7 +21,7 @@
 
 #include <algorithm>
 
-namespace tritfabric::xjit::trunk::detail {
+namespace bun_engine::xjit::trunk::detail {
 
 namespace {
 
@@ -429,4 +429,4 @@ std::unique_ptr<JitBase> make_gemm_fp_kblock(int row_elems, int k_elems, bool bf
     return std::make_unique<GemmFpJit>(row_elems, k_elems, bf16, toks, true);
 }
 
-}  // namespace tritfabric::xjit::trunk::detail
+}  // namespace bun_engine::xjit::trunk::detail

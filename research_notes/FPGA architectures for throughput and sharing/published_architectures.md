@@ -10,11 +10,11 @@ Adds to `../FPGA uses in the inference engine/published_work.md` (DFX, CD-LLM, H
 The server runs one sequence at a time, but the matrix core already takes several tokens per pass (B = 1..64). Cross-user batching is mainly a host-software gap.
 
 ### Cited Findings
-- Server: "One model, one sequence: requests are served one at a time in arrival order... There are no parallel slots." — [docs/server.md](file:///home/claude/tritfabric-linux/docs/server.md) (the same section says "Windows only", which may be stale upstream text)
-- Core design: B = 1 decode, B = 4..8 speculative verify, B = 16..64 chunked prefill with weight reuse; architecture figures are labelled estimates until hardware measurement — [docs/architecture.md](file:///home/claude/tritfabric-linux/docs/architecture.md)
-- Muse Glimmer 1.5 30B (dense, 52 layers, 15.7 GB Q4_K): boards compute feed-forward rows; "a board computes 1 to 4 tokens in the same time"; CPU share does not get this for free. All tok/s there are estimates (5 to 9 tok/s for 1 to 4 boards with CPU share) — [docs/muse.md](file:///home/claude/tritfabric-linux/docs/muse.md)
-- Qwen4-35B-A3B: 30 GDN layers + 10 sparse (QSA) attention layers. Host keeps GDN state (60 MiB f32), QSA K-cache (about 40 MiB at 64k) and KV — [docs/architecture.md](file:///home/claude/tritfabric-linux/docs/architecture.md)
-- Expert activity: 243-256 of 256 experts per layer were used over 15k tokens (heavy-tailed); 55% residency covers about 90% of decode activations in-distribution, but 58-85% on unseen domains (leave-one-out) — [reports/m2b-expert-hotness.md](file:///home/claude/tritfabric-linux/reports/m2b-expert-hotness.md)
+- Server: "One model, one sequence: requests are served one at a time in arrival order... There are no parallel slots." — [docs/server.md](../../docs/server.md) (the same section says "Windows only", which may be stale upstream text)
+- Core design: B = 1 decode, B = 4..8 speculative verify, B = 16..64 chunked prefill with weight reuse; architecture figures are labelled estimates until hardware measurement — [docs/architecture.md](../../docs/architecture.md)
+- Muse Glimmer 1.5 30B (dense, 52 layers, 15.7 GB Q4_K): boards compute feed-forward rows; "a board computes 1 to 4 tokens in the same time"; CPU share does not get this for free. All tok/s there are estimates (5 to 9 tok/s for 1 to 4 boards with CPU share) — [docs/muse.md](../../docs/muse.md)
+- Qwen4-35B-A3B: 30 GDN layers + 10 sparse (QSA) attention layers. Host keeps GDN state (60 MiB f32), QSA K-cache (about 40 MiB at 64k) and KV — [docs/architecture.md](../../docs/architecture.md)
+- Expert activity: 243-256 of 256 experts per layer were used over 15k tokens (heavy-tailed); 55% residency covers about 90% of decode activations in-distribution, but 58-85% on unseen domains (leave-one-out) — [reports/m2b-expert-hotness.md](../../reports/m2b-expert-hotness.md)
 
 ### Inferences
 - Per user, state is small for GDN and QSA index (about 0.1 GiB) and dominated by the KV store (1.54 GiB at 128k per the earlier notes). A few users fit in host RAM; per-user state is not a reason to move it to the card.

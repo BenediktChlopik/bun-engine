@@ -1,4 +1,4 @@
-// TritFabric WP-0.2b / WP-0.3 oracle tooling.
+// bun-engine WP-0.2b / WP-0.3 oracle tooling.
 //
 // oracle_dumper links against the llama.cpp oracle build (llama.dll / ggml*.dll)
 // and uses the public C API only. Two modes:
@@ -8,7 +8,7 @@
 //   --mode oracle  : deterministic greedy decode, dumps last-token slices of the
 //                    named intermediate tensors at prefill_last and decode_0.
 //
-// The context is always Q8_0 K/V + flash attention (TritFabric invariant).
+// The context is always Q8_0 K/V + flash attention (bun-engine invariant).
 //
 // Vision (--mode oracle --mmproj <gguf> --image <file>): the prompt holds one media marker
 // ("<__media__>"); the oracle's mtmd library decodes and preprocesses the image, runs the vision

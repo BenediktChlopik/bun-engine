@@ -54,24 +54,24 @@
 
 #include <memory>
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/engine.hpp"
-#include "tritfabric/fpga_session.hpp"
-#include "tritfabric/profiler.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/engine.hpp"
+#include "bun_engine/fpga_session.hpp"
+#include "bun_engine/profiler.hpp"
 
-#ifndef TRITFABRIC_MODEL_GGUF
-#define TRITFABRIC_MODEL_GGUF "E:/Projects/TritFabric/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
+#ifndef BUN_ENGINE_MODEL_GGUF
+#define BUN_ENGINE_MODEL_GGUF "E:/Projects/bun-engine/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 #endif
-#ifndef TRITFABRIC_ORACLE_ROOT
-#define TRITFABRIC_ORACLE_ROOT "E:/Projects/TritFabric/runs/oracle"
+#ifndef BUN_ENGINE_ORACLE_ROOT
+#define BUN_ENGINE_ORACLE_ROOT "E:/Projects/bun-engine/runs/oracle"
 #endif
 
-using namespace tritfabric;
+using namespace bun_engine;
 
 namespace {
 
 struct Options {
-    std::filesystem::path model = TRITFABRIC_MODEL_GGUF;
+    std::filesystem::path model = BUN_ENGINE_MODEL_GGUF;
     std::vector<int> ctx = {2048, 8192, 16384, 32768, 65536};
     int steps = 32;
     int reps = 3;
@@ -573,7 +573,7 @@ int main(int argc, char** argv) {
         if (opt.fpga.active()) {
             const double tf = now_ms();
             const std::filesystem::path hot =
-                opt.fpga.hotness.empty() ? fpga::default_hotness_path(TRITFABRIC_ORACLE_ROOT) : opt.fpga.hotness;
+                opt.fpga.hotness.empty() ? fpga::default_hotness_path(BUN_ENGINE_ORACLE_ROOT) : opt.fpga.hotness;
             opt.fpga.fast_math = opt.fast_math;  // selects the measured prefill-map defaults of this numerics mode
             fsess = std::make_unique<fpga::FpgaSession>(opt.fpga, model, opt.model, hot, opt.threads);
             g_fpga = fsess.get();

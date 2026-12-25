@@ -2,14 +2,14 @@
 
 > **Priority: [3 bit first](decisions/0008-three-bit-first.md).** Read UD-IQ3 results first; ternary (AitherZeal) results are about the secondary path.
 
-Status of the plan "TritFabric under Linux on a Dell PowerEdge R630" (2026-12-21). Everything below was built with
+Status of the Linux port (plan of 2026-12-21, for a Dell PowerEdge R630). Everything below was built with
 clang 18 on Ubuntu 24.04; nothing has run on the R630 or with a real card.
 
 ## Build
 
     cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
     ninja -C build-linux            # all targets except oracle_dumper, test_gguf_and_pool and test_vision, which need Windows
-    # optional: -DTRITFABRIC_ENABLE_THINLTO=ON, -DTRITFABRIC_PGO_GEN/USE=ON (same flags as the Windows build)
+    # optional: -DBUN_ENGINE_ENABLE_THINLTO=ON, -DBUN_ENGINE_PGO_GEN/USE=ON (same flags as the Windows build)
 
 clang is required: the oracle-parity kernels rely on `#pragma clang fp contract(off)`. The Linux build uses the same
 `-ffp-contract=fast-honor-pragmas` policy as the clang-cl build, so numerics match Windows by construction.
@@ -31,7 +31,7 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 | n-gram table (13 GB) | PrefetchVirtualMemory | read once with `pread` in the background. `madvise(MADV_WILLNEED)` on a large range loads only its start (measured: 4 of 64 MB), so the first Linux version hardly read it |
 | n-gram rows of a token | page faults | all 16 rows are asked for first, then read. Rows that are not in RAM, measured on the test machine's disk: 1.36 -> 0.16 ms per token, 12 instead of 371 MB read for 200 tokens |
 | FPGA transport | `Win32PcieTransport` (KMDF) | `LinuxVfioTransport` (`transport_vfio.cpp`): BAR0 mmap, DMA via `VFIO_IOMMU_MAP_DMA` |
-| Scripts | `start_server.ps1` | `start_server.sh`, `setup_linux_fpga.sh`, `tritfabric-server.service` |
+| Scripts | `start_server.ps1` | `start_server.sh`, `setup_linux_fpga.sh`, `bun-engine-server.service` |
 
 `compat_linux.hpp` (force-included) supplies `_aligned_malloc`, `_wfopen`, `gmtime_s`, and a /proc-based
 `GetProcessMemoryInfo` for tests and benches.

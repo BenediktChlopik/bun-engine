@@ -1,4 +1,4 @@
-// TritFabric — the Qwen4-35B-A3B vision tower (qwen3vl_merger mmproj). See tritfabric/vision.hpp.
+// bun-engine — the Qwen4-35B-A3B vision tower (qwen3vl_merger mmproj). See bun_engine/vision.hpp.
 //
 // Graph (mirrors tools/mtmd/models/qwen3vl.cpp @ 104431274, flash attention enabled):
 //   pixels -> two 16 x 16 patch convs (summed) + bias + interpolated position embedding
@@ -9,12 +9,12 @@
 // vision_kernels.cpp.
 #include "../kernels/simd_avx2.hpp"  // must precede other code: sets fp contract(off)
 
-#include "tritfabric/vision.hpp"
+#include "bun_engine/vision.hpp"
 
-#include "tritfabric/gguf_loader.hpp"
-#include "tritfabric/state_cache.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/vision_kernels.hpp"
+#include "bun_engine/gguf_loader.hpp"
+#include "bun_engine/state_cache.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/vision_kernels.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -23,7 +23,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace tritfabric::vision {
+namespace bun_engine::vision {
 
 namespace {
 
@@ -482,4 +482,4 @@ std::vector<float> VisionTower::encode(const ImageU8& img, ThreadPool& pool, con
     return out;
 }
 
-}  // namespace tritfabric::vision
+}  // namespace bun_engine::vision

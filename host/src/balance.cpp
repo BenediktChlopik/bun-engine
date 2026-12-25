@@ -1,15 +1,15 @@
-#include "tritfabric/balance.hpp"
+#include "bun_engine/balance.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <stdexcept>
 
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/tensor_types.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/tensor_types.hpp"
 
-namespace tritfabric::balance {
-using namespace tritfabric::kern;
+namespace bun_engine::balance {
+using namespace bun_engine::kern;
 
 Result solve(const Rates& r) {
     if (!(r.host_rows_per_s > 0.0 && r.gpu_rows_per_s > 0.0 && r.gpu_latency_s >= 0.0))
@@ -76,4 +76,4 @@ Calibration calibrate(ThreadPool& pool, const GpuProbe& gpu, int64_t rows, int64
     return c;
 }
 
-}  // namespace tritfabric::balance
+}  // namespace bun_engine::balance

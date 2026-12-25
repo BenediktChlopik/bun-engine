@@ -1,4 +1,4 @@
-// TritFabric — Gated DeltaNet (GDN) layer kernels, f32 state.
+// bun-engine — Gated DeltaNet (GDN) layer kernels, f32 state.
 //
 //   conv4 + SiLU   ggml_compute_forward_ssm_conv_f32 (float sum, k = 0..3) + ggml_vec_silu_f32
 //   L2 norm        build_gdn_l2_norm: rms_norm(x, eps/n) * (1/sqrtf(n))
@@ -10,17 +10,17 @@
 //   gated norm     build_norm_gated: (rms_norm(o) * w) * sigmoid(z)
 #include "simd_avx2.hpp"
 
-#include "tritfabric/config.hpp"
-#include "tritfabric/kernels.hpp"
-#include "tritfabric/thread_pool.hpp"
-#include "tritfabric/xbyak_trunk.hpp"
+#include "bun_engine/config.hpp"
+#include "bun_engine/kernels.hpp"
+#include "bun_engine/thread_pool.hpp"
+#include "bun_engine/xbyak_trunk.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 
-namespace tritfabric::kern {
+namespace bun_engine::kern {
 
 namespace {
 
@@ -691,4 +691,4 @@ void gdn_decode(ThreadPool& pool, const GdnDecode& a) {
     });
 }
 
-}  // namespace tritfabric::kern
+}  // namespace bun_engine::kern

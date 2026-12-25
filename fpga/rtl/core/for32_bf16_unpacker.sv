@@ -1,4 +1,4 @@
-// TritFabric WP-2.2a - lossless FOR-32 BF16 stream unpacker (fpga/spec section 4.1, bit-exact to
+// bun-engine WP-2.2a - lossless FOR-32 BF16 stream unpacker (fpga/spec section 4.1, bit-exact to
 // fpga_packer.cpp unpack_rows).
 //
 // Region (one channel slice of R rows):
