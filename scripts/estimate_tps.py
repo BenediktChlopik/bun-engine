@@ -11,6 +11,8 @@ for expert layers that stay in Bantam's GPU cache.
 import math
 import random
 
+from board import balanced, best_k, expert_ms, step_ms
+
 CLK, JOB, TRIP = 175e6, 400, 2.7e-6
 TRUNK = 2.1e9               # bytes the GPU reads per token
 GPUS = {                    # memory bandwidth in bytes/s; time = 1660 SUPER time + the extra time to read the weights
@@ -36,8 +38,8 @@ def mean_max_load(n):       # experts on the busiest board when every expert liv
 
 
 def ternary(n):
-    if n == 1:  # 68 % of the experts fit one board, the rest runs on the CPU meanwhile (assumed CPU speed)
-        return 40 * max(0.68 * 8 * 5614 / CLK + TRIP, 0.32 * 8 * 688128 / CPU_BW), 0
+    if n == 1:  # 68 % of the experts fit one board; the CPU computes the others and at least 4 of 8 meanwhile (speeds measured on one PC: board.py)
+        return expert_ms(4, 0.68, 1.0, 1) / 1e3, 0
     return 40 * (mean_max_load(n) * 5614 / CLK + TRIP), 0
 
 
@@ -150,11 +152,12 @@ one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
 for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
     print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
-# bantam.sh dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards alone: one measured by the TritFabric
-# authors, 2 and 3 from docs/multicard.md (a model for a Dell R630). Plain sums: both servers share CPU and RAM bandwidth, and nobody
-# has measured how much that costs, so these are upper bounds.
+# bantam.sh dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards: the model of board.py, which fits the runs
+# measured on one board; the board server has half the CPU, counted as 60 .. 100 % of an i7-5820K. Plain sums: both servers share the RAM's
+# bandwidth, and nobody has measured how much that costs, so these are upper bounds. With Strata on the GPUs: estimate_strata.py.
 print("two servers (dual), RTX 2060 + GTX 1660 without --mtp at 16K, upper bound, one request on each")
-for n, (lo, hi) in {1: (20.4, 20.9), 2: (26, 30), 3: (33, 38)}.items():
+for n in range(1, 5):
+    lo, hi = (1000 / step_ms(s, best_k(s, cpu, n, False), cpu, n, False) for cpu, s in ((c, balanced(c, n)) for c in (0.6, 1.0)))
     print("  %d board(s): GPUs %2.0f - %2.0f + boards %2.0f - %2.0f = up to %2.0f - %2.0f tok/s in total"
           % (n, 1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04)), lo, hi, 1 / (f[0] + up(0.08)) + lo, 1 / (f[1] + up(0.04)) + hi))
 # scripts/bantam.sh muse: Muse Glimmer 1.5 30B, dense, Q4_K. Bytes from the shapes at 4.5 bits per weight: feed-forward 3 x 6656 x 19968 per

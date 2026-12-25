@@ -59,8 +59,7 @@ ninja -C build-linux
 ```
 
 - The full build takes a while on 2 cores; build only what you need first:
-  `ninja -C build-linux tritfabric tritfabric_server fpga_pack_weights`.
-- The oracle-dump tools are optional (`-DTRITFABRIC_BUILD_ORACLE_TOOLS=OFF` skips them if they fail to configure).
+  `ninja -C build-linux tritfabric tritfabric_server fpga_pack_weights bench_decode_profile tf_cpu_speed`.
 - Optional speedups, same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
 
 Checks (no model needed; all must print PASS / PASSED):
@@ -71,6 +70,7 @@ Checks (no model needed; all must print PASS / PASSED):
 ./build-linux/test_multicard
 ./build-linux/test_gpu_pool
 ./build-linux/test_ctx256k
+./build-linux/test_weights_memory
 ./build-linux/fpga_gate_g4_verify --mock --skip-golden
 ./build-linux/test_fpga1768_backend --skip-engine --skip-golden
 ```
@@ -137,24 +137,28 @@ sudo scripts/setup_linux_fpga.sh              # binds every 1172:E003 to vfio-pc
 
 Check: each board prints `-> vfio-pci, link 8.0 GT/s PCIe x8`. If the link is lower, report it, do not continue.
 
-Pack the weight images. They need the expert **hotness file** `runs/oracle/hotness_3domain.json`, which is NOT in the
-repository (it is a measured artifact, see `reports/m2b-expert-hotness.md`). Ask the human for it; do not generate or
-fake one.
+Make the weight images for this PC. Board and CPU compute every matrix together; the shares must fit the CPU, so do not copy shares from somewhere else.
+Needs `models/.../AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` (section 4), `ninja -C build-linux`, and about 11 GB of free disk space per board.
 
 ```bash
-build-linux/fpga_pack_weights --model models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf \
-    --hotness runs/oracle/hotness_3domain.json --verify --out-dir runs/fpga-images-rebal \
-    --hc-fpga-frac 0.88 --q4k-fpga-frac 0.88 --q6k-fpga-frac 0.88 --lm-fpga-frac 0.88 --bf16-fpga-frac 0.88   # single board, rebalanced
-# N boards:   add --cards N          (writes runs/fpga-images-rebal/card0 .. cardN-1)
+CARDS=1 scripts/bantam.sh board plan    # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
+CARDS=1 scripts/bantam.sh board rank    # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: board rank FILE FILE
+CARDS=1 scripts/bantam.sh board pack    # check: the last line starts with "ready"
+CARDS=1 scripts/bantam.sh board tune    # board bound, no server running, 15 minutes. check: the last line starts with "result"
 ```
 
-Check: `--verify` ends with `[PASS]`; each image dir has `manifest.json`, `ch0.bin`, `ch1.bin` (~2.3 GB each).
+- Report the whole output of `plan` and `tune`; all measurements are in `runs/board-tune.log`.
+- Without `--alone` the shares are for half of the CPU, as `dual` divides it. If the board server is to run alone, use `--alone` with every command.
+- `rank` counts which experts the model uses, because one board holds only about half of them. The server goes on counting in `runs/oracle/hotness_own.json`; a new
+  `board pack` after some days of use can be a little faster. Without it every layer keeps the same number of experts on the board.
+- Several boards: `CARDS=N` with every command. All experts fit then, so `rank` is not needed.
 
-Run (the script uses FPGA automatically when a board is bound to vfio-pci and the image dir exists):
+Run (the script uses the board automatically when one is bound to vfio-pci and the images exist; it reads their settings from `server.args` next to them):
 
 ```bash
 BACKEND=fpga scripts/start_server.sh fg                # one board
-CARDS=3 BACKEND=fpga scripts/start_server.sh fg        # three boards; images must be packed with --cards 3
+CARDS=3 BACKEND=fpga scripts/start_server.sh fg        # three boards; images must be packed with CARDS=3
+BACKEND=mock scripts/start_server.sh fg                # no board: a simulated one, to check images and settings (slow, 5 GB more RAM)
 ```
 
 The first live run is the first real test of the VFIO transport. If `open()` fails its BAR0 contract check, stop and
@@ -319,14 +323,16 @@ Details and limits: `docs/muse.md`.
 
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`tritfabric_server`), section 4 (AitherZeal),
-section 6 (boards bound; images packed with `--cards N`, which needs the hotness file) and `scripts/bantam.sh build-fast`. The expert-only
+section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `scripts/bantam.sh build-fast`. The expert-only
 images of `bantam.sh pack` do not work here.
 ```bash
-CARDS=4 scripts/bantam.sh dual --dry-run      # check: two "command" lines, no CPU number in both "taskset" lists
-CARDS=4 scripts/bantam.sh dual --ctx 65536    # check: "ready" for the GPUs and for the boards; Ctrl-C stops both
+CARDS=1 scripts/bantam.sh dual --strata --dry-run   # check: two "command" lines, no CPU number in both "taskset" lists, no "note"
+CARDS=1 scripts/bantam.sh dual --strata             # check: "ready" for the GPUs and for the boards; Ctrl-C stops both
 scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # in a second terminal
+CARDS=1 scripts/bantam.sh dual --ctx 65536          # the same with llama.cpp on the GPUs
 ```
-If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half).
+If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half), the same number for
+`board pack` and `board tune`, because the shares depend on it.
 
 #### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
 Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
@@ -399,7 +405,7 @@ machines without a board).
 | Very slow first tokens | Model on HDD or cold page cache. Move to SSD; wait for warm-up. |
 | `IOMMU inactive` | VT-d off in BIOS or kernel lacks `intel_iommu=on`; needs a reboot (human). |
 | `no 1172:E003 device found` | Bitstream not loaded / no warm reboot after loading / board not seated. |
-| `image cache ... not usable` | Images packed with different flags / model / hotness. Re-pack with the exact run flags, or run with live packing. |
+| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `scripts/bantam.sh board pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
 
@@ -490,9 +496,18 @@ with the GPU. A [new core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards) 
 
 **A second user or background agent:** `dual --strata` runs one server on the GPUs and one on the boards.
 
-With one board the second server is estimated at 20-21 tok/s (measured without a GPU), with 2 boards 26-30, with 3 boards 33-38,
-next to 55-79 on the GPUs (together at most 75-100, 81-109 and 88-117). Both share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse
-([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
+| Estimate, new chats | GPUs (Strata) | Boards (AitherZeal) | Together, at most |
+|---|---:|---:|---:|
+| **1 board** | 55-79 | 15-21 | 70-100 |
+| 2 boards | 55-79 | 18-24 | 73-103 |
+| 3 boards | 55-79 | 20-27 | 75-106 |
+| 4 boards | 55-79 | 22-28 | 77-107 |
+
+- Boards and CPU compute every matrix together. With one board and all of an i7-5820K the original project measured 20-21 tok/s. Here the boards get half of
+  the CPU, counted as 60 to 100 % of that one.
+- **`board pack` and `board tune`** divide the work so that neither side waits: with half of that CPU's speed 13 instead of 11 tok/s (estimate; the
+  [model](docs/multicard.md#speed-estimate) is within 4 % of nine settings measured on a real board).
+- Both servers share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
 
 **Muse Glimmer 1.5 30B** is where the boards help most, because it does not fit the GPUs: 3-5 tok/s without boards, 5 with one, 9 with four
 ([details](docs/muse.md)).
@@ -595,8 +610,13 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 2. Turn on VT-d and "MMIO above 4 GB" in the BIOS and add `intel_iommu=on iommu=pt` to the kernel command line.
 3. `sudo scripts/setup_linux_fpga.sh` hands the boards to the server. Every board must show `link 8.0 GT/s PCIe x8`.
 4. **Muse** needs nothing more: its weights are sent to the boards at every start. UD-IQ3_XXS works the same way.
-5. **`dual` and boards without a GPU** need AitherZeal and packed images. Packing needs the measured expert ranking `hotness_3domain.json`,
-   which is **not in this repository** ([how it was measured](reports/m2b-expert-hotness.md)).
+5. **`dual` and boards without a GPU** need AitherZeal and images made for your CPU:
+
+   ```bash
+   scripts/bantam.sh board rank     # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
+   scripts/bantam.sh board pack     # measures the CPU, writes about 5.5 GB per board
+   scripts/bantam.sh board tune     # measures the real board, corrects the shares, keeps what is faster
+   ```
 
 Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
 [`dual`](#two-servers-gpus-and-boards-side-by-side-dual).
@@ -618,7 +638,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 - 3-bit models on the FPGAs without a new bitstream; the weights change a little
   ([numbers](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)).
 - Several boards and GPUs for one model, planned automatically.
-- Linux (VFIO), several users (`serve`) and two servers side by side (`dual`).
+- Linux (VFIO), several users (`serve`) and two servers side by side (`dual`), the boards' one fitted to your CPU (`board`).
 
 ### Measuring and analysis tools
 
@@ -629,6 +649,7 @@ python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache po
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
+scripts/bantam.sh board table                                  # the boards' own server: slower and faster CPUs, 1 to 4 boards
 ```
 
 Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).
@@ -640,7 +661,8 @@ Which drafts work together with the boards: [table](docs/bantam.md#which-combina
 - **Very slow answers:** model on a hard disk or too little RAM: use an SSD, close other programs
 - **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
 - **`IOMMU inactive`:** VT-d is off or the kernel option is missing
-- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`
+- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `board pack`
+- **`image cache ... is not usable`:** `scripts/bantam.sh board pack` again, and start with the same `CARDS`
 
 More: [troubleshooting](#9-troubleshooting).
 

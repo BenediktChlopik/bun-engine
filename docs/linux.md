@@ -6,7 +6,7 @@ clang 18 on Ubuntu 24.04; nothing has run on the R630 or with a real card.
 ## Build
 
     cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
-    ninja -C build-linux            # all targets except the oracle dumper
+    ninja -C build-linux            # all targets except oracle_dumper, test_gguf_and_pool and test_vision, which need Windows
     # optional: -DTRITFABRIC_ENABLE_THINLTO=ON, -DTRITFABRIC_PGO_GEN/USE=ON (same flags as the Windows build)
 
 clang is required: the oracle-parity kernels rely on `#pragma clang fp contract(off)`. The Linux build uses the same
@@ -25,6 +25,9 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 | File I/O (images, snapshots) | ReadFile / WriteFile | `pread` / `write`, `rename` |
 | HTTP server | Winsock | POSIX sockets, `MSG_NOSIGNAL`, SIGINT/SIGTERM stop |
 | Hot-weight pinning | VirtualLock | `mlock` (needs `LimitMEMLOCK`) |
+| Hot weights (10.4 GiB) | mapped file | copied into 2 MB pages at the same addresses when enough RAM is free (`memory_hints.hpp`; `--no-huge-weights` turns it off). Measured on 2 cores of a cloud Xeon, CPU alone: 128.6 -> 125.7 ms per token |
+| n-gram table (13 GB) | PrefetchVirtualMemory | read once with `pread` in the background. `madvise(MADV_WILLNEED)` on a large range loads only its start (measured: 4 of 64 MB), so the first Linux version hardly read it |
+| n-gram rows of a token | page faults | all 16 rows are asked for first, then read. Rows that are not in RAM, measured on the test machine's disk: 1.36 -> 0.16 ms per token, 12 instead of 371 MB read for 200 tokens |
 | FPGA transport | `Win32PcieTransport` (KMDF) | `LinuxVfioTransport` (`transport_vfio.cpp`): BAR0 mmap, DMA via `VFIO_IOMMU_MAP_DMA` |
 | Scripts | `start_server.ps1` | `start_server.sh`, `setup_linux_fpga.sh`, `tritfabric-server.service` |
 
@@ -33,7 +36,9 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 
 ## Verified here (no model, no card)
 
-- `test_toolchain_smoke`, `test_qsa_kernels` pass.
+- `test_toolchain_smoke`, `test_qsa_kernels`, `test_weights_memory` pass.
+- With a random-weight model of the real size: the engine gives the same tokens and bit-identical logits as before the changes to memory and disk reads; the server
+  starts on a simulated board with the images of `scripts/bantam.sh board pack`.
 - `test_trunk_xbyak`: every model-free parity block passes (0 mismatches, rel L2 = 0); the run stops at the first
   block that opens the GGUF.
 - `fpga_gate_g4_verify --mock --skip-golden` PASSED; `test_fpga1768_backend --skip-engine --skip-golden` PASSED.

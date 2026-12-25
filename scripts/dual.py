@@ -130,7 +130,12 @@ def main():
         fitted = json.load(open(images + "/board.json"))
     except (OSError, ValueError):
         fitted = {}
-        say("note    : no images of \"scripts/bantam.sh board pack\" in %s; it fits the boards' share of the work to this CPU" % images)
+        if "DUAL_BOARD_LAUNCH" not in os.environ:
+            if not dry and not os.path.isdir(images):
+                raise SystemExit("dual: no images for the boards in %s: CARDS=%s scripts/bantam.sh board pack" % (images, cards))
+            say("note    : the images are not from \"scripts/bantam.sh board pack\", which fits the boards' share of the work to this CPU")
+    if fitted and str(fitted.get("cards")) != cards:
+        raise SystemExit("dual: the images are for %s board(s): CARDS=%s scripts/bantam.sh board pack" % (fitted.get("cards"), cards))
     logical = sum(len(c) for _, c in board_part)
     # NUMA=off: start_server.sh would otherwise bind to the whole socket and undo the split
     board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port),

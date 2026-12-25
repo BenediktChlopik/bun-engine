@@ -71,3 +71,6 @@ Effort: S = days, M = weeks, L = months (rough judgement). Confidence is in the 
 | 11 | New: parked sessions or n-gram table in board DDR4 | 1-4 | none (capacity; about 13 GiB RAM freed by the table) | estimated | M | medium that it is none |
 | 12 | New: side services (embeddings, vision, speech) | spare board | none for chat | estimated | M-L | medium that it is none |
 | - | Not worth listing: output layer, KV offload, sampling/grammar, router prediction | - | none or negative | estimated | - | medium |
+
+**Correction, 25 December 2026:** the board server of `dual` was counted too fast for two and three boards. With the speeds measured on a real board it is 15-21 tok/s with one,
+18-24 with two, 20-27 with three and 22-28 with four boards, if it gets half of the CPU ([calculation](../docs/multicard.md#speed-estimate)).

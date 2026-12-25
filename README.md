@@ -31,7 +31,7 @@ scripts/bantam.sh strata run            # http://127.0.0.1:8080/v1
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
-- **A second model on an FPGA board:** `dual --strata`
+- **A second model on an FPGA board:** `board pack`, then `dual --strata`
 - **Share with friends:** `serve --users 4`
 - **Muse Glimmer 30B:** `muse`
 

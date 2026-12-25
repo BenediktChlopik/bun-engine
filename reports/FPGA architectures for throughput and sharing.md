@@ -73,3 +73,6 @@ The two model notes agree with each other on the whole-model-on-boards case for 
 The two models call for different orders of work. Muse rewards a few days of host software, because its batching headroom already sits in the shipped bitstream. Qwen4 offers no such shortcut: today's boards add a second worker, and a faster shared engine means finishing a large design whose speed rests on an unbuilt half.
 
 Measure in this order: Strata alone and with `--parallel 2` on the real GPUs; Muse step time at 1, 2 and 4 slots on real boards; then, before more work on the new core, a probe bitstream reaching at least 30 GB/s and a board-to-board exchange under 10 us ([README](../README.md)). If the new core passes, design four user slots in from the start, since retrofitting per-user state into the sequencer is the part no estimate covers.
+
+**Correction, 25 December 2026:** the board server of `dual` was counted too fast for two and three boards. With the speeds measured on a real board it is 15-21 tok/s with one,
+18-24 with two, 20-27 with three and 22-28 with four boards, if it gets half of the CPU ([calculation](../docs/multicard.md#speed-estimate)).

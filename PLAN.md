@@ -10,7 +10,10 @@ All gains are estimates; nothing has run on a real GPU or board. They do not sim
 |---|---|---|
 | Strata instead of llama.cpp | 37-47 -> 55-79, code 41-47 -> 69-98 | built, needs your PC |
 | Strata speed switches (`strata tune`) | not estimated | built, needs your PC |
-| Board as second server (`dual --strata`) | +20 for a second request, 0 for the first | built, needs your PC |
+| Board as second server (`dual --strata`) | +15-21 for a second request, 0 for the first | built, needs your PC |
+| Its work divided for your CPU (`board pack`, `board tune`), CPU 0.5-0.6 x an i7-5820K | 11-13 -> 13-15 | built, simulated |
+| n-gram table: loaded completely, 16 disk reads at once instead of in a row | 2-5 % if RAM is short (measured: 1.36 -> 0.16 ms per token) | built |
+| CPU's weights in 2 MB pages | 2 % (measured without a board) | built |
 | [New core](#new-fpga-core-the-whole-model-on-the-boards) | see below | in work |
 | CPU share for Muse, 1 / 2 / 4 boards | 3.2-3.6 -> 4.9-5.0 / 5.5-5.6 -> 6.7-6.8 / 8.4-8.5 -> 9.1-9.3 | built, simulated |
 | More of `down` on the CPU (UD-IQ3), 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 (CPU at 30 GB/s) | built, simulated |
@@ -143,9 +146,12 @@ All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 
 | GPU | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|
-| RTX 2060 / 1660 SUPER | 28-32 / 23-26 | 29-33 / 24-27 | 30-34 / 24-28 |
-| GTX 1660 | 25-28 / 21-24 | 25-28 / 21-24 | 26-29 / 22-24 |
-| None (Dell R630, rougher, full window) | 21 | 25-29 | 32-37 |
+| RTX 2060 / 1660 SUPER | 30-34 / 24-27 | 29-33 / 24-27 | 30-34 / 24-28 |
+| GTX 1660 | 26-30 / 22-25 | 25-28 / 21-24 | 26-29 / 22-24 |
+| None, the whole CPU helps (i7-5820K to 1.3 x as fast) | 21-25 | 24-28 | 27-30 |
+
+One board is as fast as two with a GPU, because the CPU computes four of the eight experts meanwhile. Without a GPU, 2 and 3 boards are slower than stated here before
+([why](docs/multicard.md#speed-estimate)).
 
 <details>
 <summary>Measured by others</summary>
@@ -173,6 +179,6 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata board; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 ```
 

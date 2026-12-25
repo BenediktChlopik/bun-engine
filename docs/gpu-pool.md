@@ -31,8 +31,8 @@ The GPU only speeds up the trunk / lm_head share of the per-token weight stream;
 
 | setup | tok/s (boards only) | with GPU (rough) |
 |---|---|---|
-| 1 board | ~22 | ~26-30 |
-| 3 boards | 33-38 | ~36-42 |
+| 1 board | 21 | ~26-30 |
+| 3 boards | ~27 | not known: the old number counted every board at full memory speed ([why](multicard.md#speed-estimate)) |
 
 Gain shrinks with more boards (trunk already well served) and with PCIe latency. Measure `trunk bytes / total bytes` first (`fpga_pack_weights` prints trunk MiB + expert slots).
 

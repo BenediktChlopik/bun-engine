@@ -30,7 +30,8 @@ update of Bantam never touches a file of ours. What *can* change is llama.cpp's 
 - **Placement:** the plugin claims the three expert matmuls and the SwiGLU between them, and computes them as one fused expert
   FFN. Per layer and token 8 KB go to the experts and 64 KB come back; the router-weighted sum runs on the GPU.
 - **Capacity:** no trunk rows go to the boards, so one board holds 6,988 of the 10,240 experts (68 %) and two or more hold all.
-  With one board the CPU computes the missing ones, and the ranking file (`HOTNESS`) matters.
+  With one board the CPU computes the missing ones, and at least 4 of the 8 per layer (`CPU_EXPERTS`), at the same time as the board. A ranking of the
+  experts (`HOTNESS`) then helps a little; without one every layer keeps the same number of them on the board.
 - **VRAM:** Bantam reserves about 1 GB for an expert cache that is not needed here; the launcher gives it to the context and
   micro-batch when Bantam's own plan confirms that it fits.
 - **Model choice:** this section is about AitherZeal; ordinary quants such as UD-IQ3_XXS work differently, see the next section.
