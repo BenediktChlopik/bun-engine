@@ -95,6 +95,8 @@ def main():
                          "--expert-cache", "auto", "--prefill", "4096", "--vram-reserve-mib", "512", "--kv", "int8", "--spec", "2", "--max-context", "262144", "--kv-resident", "8192"]}
         with open(term + "/strata-qwen4-35b-a3b-ud-iq3_xxs.json", "w") as f:
             json.dump(base, f)
+        with open(term + "/strata-qwen4-35b-a3b-custom-mine.json", "w") as f:  # as Strata names one for own files (--custom-label)
+            json.dump(dict(base, model_name="qwen4-35b-a3b-custom-mine"), f)
         env = {k: v for k, v in os.environ.items() if k not in ("THREADS", "Q4_HOST", "QUANT_NAME", "BREAK")}
         env.update(PATH=d + "/bin:" + os.environ["PATH"], STRATA_DIR=d + "/strata", Q4_MODELS=d + "/models", PYTHONDONTWRITEBYTECODE="1",
                    STRATA_LAUNCH="%s %s/scripts/strata.py run" % (sys.executable, ROOT))
@@ -144,6 +146,14 @@ def main():
         check("lookup: earlier requests only", store(c) == {"STRATA_STORE": "1"}, c)
         c, _ = config("--lookup", d + "/nowhere")
         check("refused: a folder that is not there", isinstance(c, str) and "is not there" in c, c)
+        c, _ = config()
+        c2, a = config("--label", "mine")
+        check("--label: your own model files have their own config, the official one stays", c["model_name"].endswith("iq3_xxs") and c2["model_name"].endswith("custom-mine")
+              and opt(a, "--max-context") is not None, (c, c2))
+        c, _ = config("--label", "other")
+        check("refused: a label that is not set up", isinstance(c, str) and "setup --label other" in c, c)
+        c, _ = config("--label", "Not Ok")
+        check("refused: a label Strata would write otherwise", isinstance(c, str) and "--label" in c, c)
         r = strata("run", "--lookup-session")
         check("refused: lookup before its engine is built", r.returncode != 0 and "strata lookup build" in r.stderr, r.stdout + r.stderr)
         r = strata("run", "--dry-run")
@@ -156,7 +166,10 @@ def main():
         code = "import sys; sys.path.insert(0, %r); import strata as S; S.PIN = %r; S.SRC = %r; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
-              and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout, r.stdout + r.stderr)
+              and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout and "--custom-label" not in r.stdout, r.stdout + r.stderr)
+        labelled = code.replace("S.setup(['--dry-run'])", "S.setup(['--dry-run', '--label', 'mine'])")
+        r = subprocess.run([sys.executable, "-c", labelled], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
+        check("setup --label: your files as your own model", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--custom-label mine" in r.stdout, r.stdout + r.stderr)
 
         r = strata("tune", "--tokens", "8", "--fill", "30000")
         line = open(d + "/strata/start-tuned.sh").read() if os.path.exists(d + "/strata/start-tuned.sh") else ""

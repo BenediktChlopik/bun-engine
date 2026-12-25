@@ -3,6 +3,7 @@
 
 setup   once: fetch the pinned Strata, let its own setup install the engine and prepare the model (about 20 GB beside the download)
         Takes the files of "scripts/bantam.sh download" if they are there.   --ctx N   --dflash2 (its second kind of draft model as well)
+        --label NAME   set up the files of Q4_MODELS as your own model beside the official one, which stays
 run     server on http://127.0.0.1:8080/v1. The fastest card computes the model, every other card holds experts for it.
         --ctx N        window in tokens (262144)            --port N       (8080; address: Q4_HOST)
         --main N       card, as nvidia-smi counts           --helpers X    all | none | 1 | 1,2 | peer:1
@@ -10,6 +11,7 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --split N      instead: the helper card computes the first N of the 40 layers with their experts, the main card the rest
         --pipeline     with --split: the helper starts the next step while the main card still checks this one
         --draft X      mtp:N (mtp:3) | dflash2 | off        --vocab X      words that drafts may use: latin | en | cjk | full
+        --label NAME   your own model files, set up with "setup --label NAME" (a fine-tune, or "lora merge": docs/lora.md)
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
@@ -91,14 +93,15 @@ def quant():
     return os.environ.get("QUANT_NAME", "UD-IQ3_XXS")
 
 
-def base_config():
-    """the run config that Strata's own setup wrote for this model"""
+def base_config(label=""):
+    """the run config that Strata's own setup wrote for this model; label: for the person's own files of that name"""
     for path in sorted(glob.glob(SRC + "/terminal/strata-*.json")):
-        if quant().lower() in os.path.basename(path).lower():
+        name = os.path.basename(path).lower()
+        if name.endswith("-custom-%s.json" % label) if label else quant().lower() in name and "-custom-" not in name:
             cfg = json.load(open(path))
             if isinstance(cfg.get("args"), list) and cfg.get("exe"):
                 return cfg
-    die("%s is not set up yet: scripts/bantam.sh strata setup" % quant())
+    die("%s is not set up yet: %s" % (label or quant(), "Q4_MODELS=FOLDER scripts/bantam.sh strata setup --label " + label if label else "scripts/bantam.sh strata setup"))
 
 
 def with_options(args, change):
@@ -143,6 +146,7 @@ def options():
     ap.add_argument("--lookup", default="")
     ap.add_argument("--lookup-text", default="")
     ap.add_argument("--lookup-session", action="store_true")
+    ap.add_argument("--label", default="")
     return ap
 
 
@@ -150,6 +154,8 @@ def parse(argv):
     argv, extra = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
     a = options().parse_args(argv)
     a.extra = extra
+    if a.label and not (re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a.label) and len(a.label) <= 40):
+        die("--label: up to 40 of a-z, 0-9 and single dashes")
     if any("=" not in x for x in a.set):
         die("--set wants NAME=VALUE")
     if not re.fullmatch(r"mtp(:[1-8])?|dflash2|off", a.draft):
@@ -271,7 +277,7 @@ def run(argv):
     gpus = cards()
     if not gpus:
         die("nvidia-smi finds no card")
-    base = base_config()
+    base = base_config(a.label)
     cfg = configure(base, a, gpus)
     main, rest, peer = helpers(a, gpus)
     name = dict((g[0], "%d (%s, %.0f GB)" % (g[0], g[1], g[2] / 1024)) for g in gpus)
@@ -282,6 +288,8 @@ def run(argv):
     used = next(g[3] for g in gpus if g[0] == main)
     if used > 250:
         say("faster  : other programs use %d MiB of card %d, room for %d experts. A monitor on another card or on the CPU's graphics frees it" % (used, main, int(used / 1.32)))
+    if a.label:
+        say("model   : your own files \"%s\"" % a.label)
     say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
     if ram_gib() < 24:
         say("warning : %.0f GB of RAM; the experts alone take 14 GB of it, with less than 24 GB they are read from disk again and again" % ram_gib())
@@ -332,15 +340,19 @@ def setup(argv):
         say("note    : driver %s is too old for the engine's CUDA 13 build, so the CUDA 12 one is used; better: update the driver to 580 or newer" % driver)
         cmd += ["--cuda", "12"]
     folder = model_files()
+    if a.label and not folder:
+        die("--label is for your own model files: set Q4_MODELS to the folder that holds %s with both files" % quant())
     if folder:
         say("model   : %s (yours, not changed)" % folder)
         cmd += ["--gguf-dir", folder]
+    if a.label:  # its own settings file and prepared data: the official model is left alone
+        cmd += ["--custom-label", a.label]
     say("command : " + shlex.join(cmd))
     if a.dry_run:
         return
     if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
         die("Strata's setup stopped, see above")
-    base = base_config()
+    base = base_config(a.label)
     shard = (glob.glob((folder or "") + "/*-00001-of-00002.gguf") if folder else glob.glob(STATE + "/data/models/*/*%s-00001-of-00002.gguf" % quant()))
     small = small_draft_dir(base)
     if shard and not os.path.exists(small + "/dense.bin"):
@@ -353,7 +365,8 @@ def setup(argv):
         json.dump(dict(base, drafting="dflash2"), open(cfg, "w"))
         if subprocess.run([python(), SRC + "/terminal/strata.py", "drafting", "fetch", "--config", cfg, "--mode", "dflash2"], cwd=SRC + "/terminal", env=ENV).returncode:
             say("note    : no DFlash2 draft model, see above; everything else works")
-    say("ready   : scripts/bantam.sh strata run     (then: scripts/bantam.sh strata tune)")
+    label = " --label " + a.label if a.label else ""
+    say("ready   : scripts/bantam.sh strata run%s     (then: scripts/bantam.sh strata tune%s)" % (label, label))
 
 
 if __name__ == "__main__":

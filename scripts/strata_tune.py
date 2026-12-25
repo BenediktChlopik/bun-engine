@@ -38,7 +38,7 @@ def tune(argv):
     gpus = S.cards()
     if not gpus:
         die("nvidia-smi finds no card")
-    base = S.base_config()
+    base = S.base_config(a.label)
     main, rest, _ = S.helpers(a, gpus)
     long = a.ctx >= S.LONG and a.fill
     results, best = [], None
