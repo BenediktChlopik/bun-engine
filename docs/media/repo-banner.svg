@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="DejaVu Sans, sans-serif">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#171f3a"/></linearGradient></defs>
+<rect width="1280" height="640" fill="url(#bg)"/>
+<text x="80" y="130" font-size="84" fill="#e8ecf8" font-weight="bold" text-anchor="start" font-family="DejaVu Sans Mono, monospace">bun-engine</text>
+<text x="84" y="188" font-size="34" fill="#c3cbe6" font-weight="normal" text-anchor="start">Big models on small hardware.</text>
+<text x="84" y="234" font-size="23" fill="#8794bb" font-weight="normal" text-anchor="start">Local LLM inference on consumer GPUs and used FPGA boards</text>
+<rect x="80" y="340" width="230" height="130" rx="16" fill="#111830" stroke="#8fb4ff" stroke-width="3"/>
+<text x="195.0" y="401.0" font-size="26" fill="#8fb4ff" font-weight="bold" text-anchor="middle">one API</text>
+<text x="195.0" y="435.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">OpenAI style</text>
+<path d="M310 405 C370 405 370 340 430 340" fill="none" stroke="#6ee7a8" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<path d="M310 405 C370 405 370 500 430 500" fill="none" stroke="#ffc46b" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<rect x="430" y="285" width="270" height="110" rx="16" fill="#111830" stroke="#6ee7a8" stroke-width="3"/>
+<text x="565.0" y="336.0" font-size="26" fill="#6ee7a8" font-weight="bold" text-anchor="middle">Qwen4 35B</text>
+<text x="565.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">3-bit MoE</text>
+<rect x="430" y="445" width="270" height="110" rx="16" fill="#111830" stroke="#ffc46b" stroke-width="3"/>
+<text x="565.0" y="496.0" font-size="26" fill="#ffc46b" font-weight="bold" text-anchor="middle">Muse 30B</text>
+<text x="565.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">ternary hybrid</text>
+<path d="M700 340 L820 340" fill="none" stroke="#6ee7a8" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<path d="M700 500 L820 500" fill="none" stroke="#ffc46b" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<rect x="820" y="285" width="240" height="110" rx="16" fill="#111830" stroke="#6ee7a8" stroke-width="3"/>
+<text x="940.0" y="336.0" font-size="26" fill="#6ee7a8" font-weight="bold" text-anchor="middle">GPU pool 1</text>
+<text x="940.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">RTX card</text>
+<rect x="820" y="445" width="240" height="110" rx="16" fill="#111830" stroke="#ffc46b" stroke-width="3"/>
+<text x="940.0" y="496.0" font-size="26" fill="#ffc46b" font-weight="bold" text-anchor="middle">GPU pool 2</text>
+<text x="940.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">GTX card</text>
+<rect x="1100" y="285" width="100" height="270" rx="16" fill="#111830" stroke="#c99bff" stroke-width="3" stroke-dasharray="10 8"/>
+<text x="1150" y="428" font-size="24" fill="#c99bff" font-weight="bold" text-anchor="middle">FPGA</text>
+<text x="1150" y="458" font-size="16" fill="#9aa6c8" font-weight="normal" text-anchor="middle">optional</text>
+<path d="M1060 340 L1100 340" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<path d="M1060 500 L1100 500" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · target: 16 GB RAM · experimental, not yet run on real hardware</text>
+</svg>

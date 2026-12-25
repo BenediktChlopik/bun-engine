@@ -1,5 +1,7 @@
 # ⚡ bun-engine
 
+![bun-engine: one API, one pool per model, optional FPGA boards](docs/media/repo-banner.png)
+
 **A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
