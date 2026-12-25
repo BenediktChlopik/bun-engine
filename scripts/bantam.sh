@@ -262,7 +262,10 @@ build_fast() {
     -DGGML_CUDA_FORCE_MMQ=ON -DCMAKE_CUDA_ARCHITECTURES="61-virtual;80-virtual" "$@"  # Bantam's settings for Turing
   cmake --build "$FAST/build" -j "$(nproc)" --target llama-server llama-fit-params ggml-rpc-server
   "$FAST/build/bin/llama-server" --list-devices
-  build_fast_plugin
+  if ! build_fast_plugin; then  # seen on NixOS: cmake finds no Threads. The engine itself is built.
+    rm -f "$FAST_PLUGIN"
+    echo "note: the FPGA plugin did not build (message above). Without boards (CARDS=0) it is not needed."
+  fi
 }
 
 # The boards' plugin, built against the newer engine (for "muse")
