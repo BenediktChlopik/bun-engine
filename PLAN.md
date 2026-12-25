@@ -40,6 +40,11 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 
 **The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
+## Embeddings and a coding LoRA (issues #1 and #2)
+
+- [x] **Embeddings with [Brainsmith](research_notes/brainsmith/README.md):** it builds for AMD FPGAs only, so the Arria 10 boards cannot be targets. Its BERT
+      example was run up to the resource estimates. For embeddings on this PC, use the GPU or CPU.
+
 ## TODO: more tok/s
 
 All gains are estimates; nothing has run on a real GPU or board. They do not simply add up.
