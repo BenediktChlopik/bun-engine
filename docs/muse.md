@@ -59,7 +59,8 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # needs Qwen4 set up t
 ```
 
 Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 scripts/bantam.sh muse --ctx 16384`.
-`--dflash` needs 1.9 GB more, which a single 3060 does not have beside these files; with a second card not tested.
+`--dflash` with Meta's draft model needs about 2 GB more, which a single 3060 does not have beside these files (for one card see
+[`--fast`](#--fast-drafting-with-a-small-model)); with a second card not tested.
 
 ## One RTX 3060 alone
 
@@ -89,6 +90,26 @@ scripts/bantam.sh muse --ctx 16384
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
 - **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
   in their data).
+
+### `--fast`: drafting with a small model
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse-fast                # 13.5 GB, checksums checked
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
+```
+
+- **What it takes:** ISTA-DASLab's [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF) (12.6 GB, about
+  430 MiB smaller on the card than the file above; its authors report 99.7 % of the full model's score on their task average) and
+  ARRANCORE's [small DFlash2 draft model](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) (0.9 GB). Both Apache 2.0.
+- **Fits (estimate):** all layers and the draft model up to 64K on a free card, with about 11,400 MiB free or more. With less, for example with
+  a desktop on the card, or at 128K and more, the draft model is left out so that no layer goes to the CPU; the plan says so.
+- **Gain: not measured, and it depends on the text.** Other people report about 3x with a draft model on
+  [two 3060s and a 4-bit file](https://udero.io/blog/running-muse-glimmer-15-30b-dflash-2-at-67-toks-with-576k-context-on-dual-rtx-3060-12gb),
+  but on one 3060 with a 3-bit file 4x on one coding task and
+  [no gain on average over agent tasks](https://www.alphaxiv.org/abs/2612.muse-glimmer-1-5-30b-speed-reports-dflash-2.pdf).
+- **Compare on your own work:** `scripts/bantam.sh bench --runs 3` with `--fast`, then with `MUSE_MODEL` set to the same file without it.
+  `DFLASH_N=8` drafts more tokens per step (default 4).
 
 ## What the planner chooses by itself
 
@@ -125,7 +146,7 @@ scripts/bantam.sh bench --runs 3 --json muse.json    # the running server: tok/s
   window, so f16 would cost a little memory and only gain precision.
 - **Compressing the KV cache** (ShadowKV, SnapKV, FastKV and others): the 13 full-attention layers hold 936 MiB at 256K, so that is the most
   such a method could free. It would need changes inside llama.cpp. Not tried.
-- **DFlash2 as default:** its model needs about 2 GB of video memory, which one 12 GB card does not have beside this file.
+- **DFlash2 as default:** its gain is unmeasured here and the file above has no room for it; it is opt-in (`--dflash`, `--fast`).
 
 ## Q4_K with the boards
 

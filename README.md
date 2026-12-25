@@ -61,12 +61,13 @@ scripts/bantam.sh download muse         # 11.7 GB
 CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
-One RTX 3060 alone: the 3-bit file ([details](docs/muse.md#one-rtx-3060-alone); untested with our build):
+One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
+untested with our build):
 
 ```bash
 scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-iq3     # 11.1 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+scripts/bantam.sh download muse-fast    # 13.5 GB
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 ```
 
 Pure ternary instead:

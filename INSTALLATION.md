@@ -26,6 +26,7 @@ The commands below fetch the files from these Hugging Face pages. Read a model's
 | Muse Glimmer ternary hybrid (11.7 GB, default) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF) | `download muse` |
 | Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
 | Muse Glimmer IQ3_XXS, 3 bit (11.1 GB), for one 12 GB card | [AtomicChat/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF) | `download muse-iq3` |
+| Muse Glimmer for `--fast` on one 12 GB card: 3 bit (12.6 GB) and a small draft model (0.9 GB) | [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF), [ARRANCORE](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) | `download muse-fast` |
 | Muse Glimmer Q4_K (15.7 GB) and its draft model | [meta-models/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) | `download muse-q4k`, `download muse-dflash` |
 | AitherZeal, ternary Qwen4 (23.5 GB) | [Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE](https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE) | `hf download`, section 4 |
 
@@ -482,15 +483,14 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # check: "ready   : qw
 - **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code.
 - **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
 - Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
-- **Most tok/s for Muse on the 3060 alone:** the 3-bit file instead of the ternary one ([details](docs/muse.md#one-rtx-3060-alone)). Ask the human
-  before the download (11.1 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
+- **Most tok/s for Muse on the 3060 alone:** a 3-bit file with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model)). Ask the human
+  before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of `muse` (N: its number in `nvidia-smi -L`).
 ```bash
 scripts/bantam.sh build-fast                                       # check: no error at the end
-scripts/bantam.sh download muse-iq3                                # check: "checksum ok" (file already there: add --verify-only [FILE])
-export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
-CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run               # check: "CPU     : feed-forward weights of 0 layers", "ngram   :"
-CARDS=0 scripts/bantam.sh muse --ctx 16384
+scripts/bantam.sh download muse-fast                               # check: "checksum ok" twice
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384 --dry-run        # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 ```
 
 #### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660

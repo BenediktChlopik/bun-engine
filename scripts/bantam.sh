@@ -34,7 +34,9 @@
 #   scripts/bantam.sh download muse-ternary / muse-q4k   all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
 #   scripts/bantam.sh download muse-iq3   IQ3_XXS (11.1 GB, checksum checked), fits one 12 GB card whole; use it with MUSE_MODEL=...
 #                                      (a file you already have: download muse-iq3 --verify-only [FILE])
-#   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
+#   scripts/bantam.sh download muse-fast   for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft
+#                                      model (0.9 GB), checksums checked; then "muse --fast" (docs/muse.md)
+#   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--fast] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
@@ -279,20 +281,33 @@ build_fast_plugin() {
 
 # Muse Glimmer 1.5 30B, a dense model: scripts/muse.py plans the layers and starts llama-server
 MUSE_DIR="$ROOT/models/muse-glimmer-1.5"
-MUSE_MODEL="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf}"
-MUSE_DFLASH="${MUSE_DFLASH:-$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf}"
+# --fast, for the most tok/s on one 12 GB card: ISTA-DASLab's GSQ-RCO IQ3_XXS and a small DFlash2 draft model (ARRANCORE's L3)
+MUSE_FAST="$MUSE_DIR/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
+MUSE_DRAFT_SMALL="$MUSE_DIR/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf"
+MUSE_DRAFT_Q4K="$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
 muse() {
-  local a args=() bin="${Q4_BIN:-$FAST/build/bin}"
-  [[ -f "$MUSE_MODEL" ]] || die "model not found: $MUSE_MODEL (scripts/bantam.sh download muse, or set MUSE_MODEL)"
+  local a args=() bin="${Q4_BIN:-$FAST/build/bin}" draft=0 fast=0
+  local model="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf}" dflash="${MUSE_DFLASH:-}"
+  for a in "$@"; do
+    case "$a" in
+      --dflash) draft=1 ;;
+      --fast) draft=1 fast=1; args+=(--fast) ;;
+      *) args+=("$a") ;;
+    esac
+  done
+  ((fast)) && model="${MUSE_MODEL:-$MUSE_FAST}"
+  [[ -f "$model" ]] || die "model not found: $model (scripts/bantam.sh download muse$( ((fast)) && echo -fast), or set MUSE_MODEL)"
   [[ -x "$bin/llama-server" && -x "$bin/llama-fit-params" ]] || die "the newer engine is not built: scripts/bantam.sh build-fast"
   ((CARDS == 0)) || [[ -f "$FAST_PLUGIN" ]] || die "no FPGA plugin for this engine: scripts/bantam.sh build-fast"
-  for a in "$@"; do
-    if [[ "$a" == --dflash ]]; then
-      [[ -f "$MUSE_DFLASH" ]] || die "no draft model: scripts/bantam.sh download muse-dflash"
-      args+=(--dflash "$MUSE_DFLASH")
-    else args+=("$a"); fi
-  done
-  exec python3 "$ROOT/scripts/muse.py" --bin "$bin" --model "$MUSE_MODEL" --plugin "$FAST_PLUGIN" --cards "$CARDS" \
+  if ((draft)); then
+    if [[ -z "$dflash" ]]; then  # the small draft model if it is there: the big one does not fit one 12 GB card beside the model
+      dflash="$MUSE_DRAFT_Q4K"
+      [[ ! -f "$MUSE_DRAFT_SMALL" ]] || dflash="$MUSE_DRAFT_SMALL"
+    fi
+    [[ -f "$dflash" ]] || die "no draft model: scripts/bantam.sh download muse-$( ((fast)) && echo fast || echo dflash)"
+    args=(--dflash "$dflash" ${args[@]+"${args[@]}"})  # before "--", after which the options go to llama-server
+  fi
+  exec python3 "$ROOT/scripts/muse.py" --bin "$bin" --model "$model" --plugin "$FAST_PLUGIN" --cards "$CARDS" \
     --threads "$(threads)" --host "${Q4_HOST:-127.0.0.1}" ${args[@]+"${args[@]}"}
 }
 
@@ -407,6 +422,11 @@ case "$cmd" in
         [[ -f "$iq3" ]] || die "no such file: $iq3"
         check_sha256 "$iq3" 53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff ;;
       muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
+      muse-fast)  # both Apache 2.0; the checksums are the hub's of 26 December 2026
+        fetch ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF "${MUSE_FAST##*/}" "$MUSE_DIR"
+        check_sha256 "$MUSE_FAST" 744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762
+        fetch ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM "${MUSE_DRAFT_SMALL##*/}" "$MUSE_DIR"
+        check_sha256 "$MUSE_DRAFT_SMALL" e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f ;;
       dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
       *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
     esac ;;

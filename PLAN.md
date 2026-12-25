@@ -8,8 +8,9 @@ Roadmap and background. All tok/s are estimates unless marked as measured. Using
 
 - [ ] **Muse ternary hybrid:** run it on the GPUs (`download muse`, `CARDS=0`), then `bench`.
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
-- [ ] **Muse IQ3_XXS on one RTX 3060:** `download muse-iq3`, then `bench` with and without `--no-ngram`. Built: a faster 3-bit kernel and drafting
-      from repeated text ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
+- [ ] **Muse on one RTX 3060:** `download muse-fast`, then `bench` with `--fast`, without the draft model, and with other `DFLASH_N`; also
+      `muse-iq3` with and without `--no-ngram`. Built: a faster 3-bit kernel, drafting from repeated text and `--fast`
+      ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
 - [ ] **Muse at 256K and NixOS (issue #5, open):** by llama.cpp's estimate all layers fit a free 3060
       ([table](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits)). Waiting for a run on the NixOS PC.
 

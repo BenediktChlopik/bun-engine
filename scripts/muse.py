@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
-  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--port P] [--dflash] [--mmproj FILE] [--main DEVICE]
+  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
                          [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
                          [-- extra llama-server args]
 
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
 same probabilities). It helps most where the model repeats text, as in code edits. On by default for one user when no board computes layers.
+
+--dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (scripts/bantam.sh download
+muse-fast) and leaves the draft model out if it would push layers off the GPU.
 
 --users N answers N requests at the same time; --ctx is shared equally. A board computes up to 4 tokens in the time of one, so the
 total speed grows with the users while each one gets less than alone. "scripts/bantam.sh serve --muse" adds keys and equal turns.
@@ -120,7 +123,8 @@ class Plan:
             fpga, cpu = [], sorted(fpga + cpu)  # the dry run needs no plugin: both are outside the GPUs
         # -np also tells llama-fit-params about the KV cells that every further user needs (its own sliding window)
         v = ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv", self.a.kv,
-             "-b", str(max(1024 if self.tight() else 2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
+             # with a draft model, llama.cpp keeps -b rows of the target's hidden states on the GPU for it: fewer rows, less memory
+             "-b", str(max(1024 if self.tight() or self.a.dflash else 2048, self.a.ub)), "-ub", str(self.a.ub), "-np", str(self.a.users)]
         v = lib.rpc(self.a) + v
         if getattr(self.a, "embd_cpu", False):  # and with it a tied output layer; saves video memory
             v += ["-ot", r"token_embd\.weight=CPU"]
@@ -208,6 +212,17 @@ class Plan:
 
 
 def choose(a, model, order):
+    """(plan, spare MiB) as search() finds it; --fast drops the draft model where it costs layers on the GPU"""
+    plan, spare = search(a, model, order)
+    outside = lambda p: sum(map(len, p.place()))
+    if getattr(a, "fast", False) and a.dflash and not a.cards and outside(plan):
+        alone = search(argparse.Namespace(**dict(vars(a), dflash="")), model, order)
+        if outside(alone[0]) < outside(plan):
+            return alone
+    return plan, spare
+
+
+def search(a, model, order):
     """(plan, spare MiB). The KV cache is q4_0 unless --kv says otherwise. Without boards and --ub: the first setting with all layers on the
     GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU, then the smallest buffers."""
     auto = not a.cards and a.ub is None
@@ -262,6 +277,7 @@ def options():
     ap.add_argument("--plan-compare", action="store_true", help="print the plan's result for every --kv and --ub, start nothing")
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
+    ap.add_argument("--fast", action="store_true", help="leave the --dflash model out if it would push layers off the GPU")
     ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
     ap.add_argument("--mmproj", default="", metavar="GGUF", help="image input; the vision encoder runs on the CPU")
     ap.add_argument("--board-layers", type=int, default=1000, help="at most this many feed-forward layers on the boards")
@@ -295,6 +311,8 @@ def main():
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
+    if a.dflash and not plan.a.dflash:
+        say("draft   : left out, it would push layers to the CPU: free the card for it (desktop, other programs) or take a smaller --ctx")
     a = plan.a  # with the chosen --kv and --ub
     main_gpu = plan.order[-1][0]
     say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", input embedding in RAM" if a.embd_cpu else ""))
@@ -323,6 +341,8 @@ def main():
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if cpu and not fpga:
         say("note    : these %d layers are much slower on the CPU; free the cards, or take a smaller --ctx or a smaller file" % len(cpu))
+        if a.dflash:
+            say("note    : the draft model takes memory that these layers need: without --dflash / --fast they may fit, which is likely faster")
         for x in lib.gpu_programs():
             say("note    : holds video memory: " + x)
     if a.cards and not fpga:
@@ -343,8 +363,8 @@ def main():
         cmd += ["--spec-type", ",".join(drafts)]
     if a.ngram:  # n-min 0: also short continuations; n-max 32 was the best of 16, 32 and llama.cpp's defaults for code on an RTX 3060 (0xVirlx)
         cmd += ["--spec-ngram-mod-n-min", "0", "--spec-ngram-mod-n-max", "32"]
-    if a.dflash:
-        cmd += lib.dflash_args(a, main_gpu)  # 3 drafted tokens: a board computes up to 4 tokens in the time of one
+    if a.dflash:  # 3 drafted tokens with boards: a board computes up to 4 tokens in the time of one
+        cmd += lib.dflash_args(a, main_gpu, 3 if a.cards else 4) + ["--spec-draft-n-ubatch", str(min(a.ub, 256))]
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
     env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}

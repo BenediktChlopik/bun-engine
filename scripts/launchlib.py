@@ -184,8 +184,9 @@ def split_extra():
     return (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
 
 
-def dflash_args(a, device):
-    return ["-md", a.dflash, "-ngld", "all", "-devd", device, "-ctkd", "q4_0", "-ctvd", "q4_0", "--spec-draft-n-max", os.environ.get("DFLASH_N", "3")]
+def dflash_args(a, device, n=3):
+    """n: drafted tokens per step, unless DFLASH_N says otherwise"""
+    return ["-md", a.dflash, "-ngld", "all", "-devd", device, "-ctkd", "q4_0", "-ctvd", "q4_0", "--spec-draft-n-max", os.environ.get("DFLASH_N", str(n))]
 
 
 def start(a, cmd, env):
