@@ -9,6 +9,7 @@ around a failed check: report it.
 | Want | Do |
 |---|---|
 | Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
+| Both models with an RTX 3060 12 GB | sections 0, 1, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
 | Muse Glimmer 30B (ternary) | sections 0, 1, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
 | Any other ternary GGUF from Hugging Face | sections 0, 1, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
@@ -396,6 +397,34 @@ scripts/bantam.sh pools up                          # check: "ready   : NAME" fo
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
 - Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` (stand-in servers).
+
+#### RTX 3060 12 GB: Qwen4 and Muse
+The 3060 is **added** to the RTX 2060 and the GTX 1660: Qwen4 runs on the 2060, Muse on the 3060 and the 1660. No board needed. Not tested on real cards.
+Needs the CUDA toolkit (for Muse) and three PCIe slots. Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
+
+1. Find the card numbers. [`configs/pools-rtx3060.json`](configs/pools-rtx3060.json) assumes `0` = 2060, `1` = 1660, `2` = 3060. If your list differs,
+   change `gpus` in the file and `--main` in step 2.
+```bash
+nvidia-smi -L                                     # check: three cards, one of them "RTX 3060"
+```
+2. Prepare both models:
+```bash
+scripts/bantam.sh download UD-IQ3_XXS
+scripts/bantam.sh strata setup --main 0           # check: the last line starts with "ready"
+scripts/bantam.sh build-fast                      # check: no error at the end
+scripts/bantam.sh download muse
+```
+3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
+```bash
+scripts/bantam.sh pools plan configs/pools-rtx3060.json   # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
+scripts/bantam.sh pools up configs/pools-rtx3060.json     # check: "ready   : qwen" and "ready   : muse"
+```
+
+- **With 16 GB RAM do not run both at once** (see above): run one model alone, as below.
+- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 scripts/bantam.sh muse --ctx 16384` (`2,1` adds the 1660).
+- **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. No speed estimate for Qwen4 on this card.
+- **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
+- Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
 
 #### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
 No board needed. Not tested on real cards. Needs the CUDA toolkit (for Muse). Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
