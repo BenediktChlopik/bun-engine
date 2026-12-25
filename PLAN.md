@@ -249,3 +249,35 @@ python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
 
+
+## StepJEPA-Experiment auf Muse Glimmer 1.5 30B (Plan)
+
+Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, arXiv 2611.40377) auf einem dichten 30B-Modell gegenüber Chain-of-Thought (CoT) einen messbaren Vorteil bringt. Zunächst nur Machbarkeit und Effekt, keine Engine-Integration.
+
+**Ausgangslage**
+- Die Paper-Belege stammen aus Modellen mit 19M bis 164M Parametern (Hauptbefund ProntoQA). Für 30B gibt es keine Belege.
+- Basis: Muse Glimmer 1.5 30B, dicht. Datei: `muse-q4k` (die ternären Varianten sind laut dieser Datei schlechter).
+- Offen: Volltext des Papers (Loss-Gewichte, Halte-Kriterium, Decoder, Trainingsdetails) und Code oder Gewichte der Autoren.
+
+**Hypothesen**
+- H1: Ein StepJEPA-Adapter (<1 % zusätzliche Parameter) auf Muse Q4_K erreicht bei einer Reasoning-Aufgabe mindestens die Genauigkeit des CoT-Baselines bei gleichem Token-Budget, oder liegt knapp darunter mit deutlich weniger generierten Tokens.
+- H0: Kein Unterschied oder schlechter.
+
+**Schritte**
+0. **Paper lesen und Lücken klären:** Volltext, Architektur des Adapters, Loss, Halte-Kriterium, Decoder. Autoren nach Code oder Gewichten fragen, Lizenz prüfen. Ergebnis: Dokument mit Hyperparametern und offenen Punkten.
+1. **Aufgabe festlegen:** Start mit ProntoQA (wie im Paper). Zweite Aufgabe (z. B. GSM8K-Teilmenge) nur für Generalisierung. Trainings-, Validierungs- und Testdaten strikt trennen, Testdaten nie zum Tuning.
+2. **Baselines messen (ohne StepJEPA):** Muse Q4_K mit CoT bei festem Token-Budget, Muse Q4_K ohne CoT. Messgrößen: Genauigkeit, mittlere generierte Tokens, Latenz, tok/s auf der Zielhardware.
+3. **Adapter-Prototyp:** Adapter auf Attention- und FFN-Projektionen, Basisgewichte eingefroren. Ein latenter Block pro logischem Schritt, Übergangsprädiktor im Repräsentationsraum, JEPA-Verlust gegen die Zielrepräsentation. Vorab am kleinen Modell (ca. 160M, falls verfügbar) prüfen, ob er überhaupt lernt. Unit-Tests für Shapes und Verlustabnahme auf Toy-Daten.
+4. **Training auf Muse:** gemietete GPU (Q4_K passt nicht auf 6-GB-Karten). Lernrate, Batchgröße und Schrittzahl vorab festlegen, nicht nach Ergebnis anpassen. Validierungsverlust mitloggen; fällt er nicht, Experiment abbrechen (gleiche Regel wie in `docs/lora.md`).
+5. **Evaluation:** Testset-Genauigkeit StepJEPA vs. CoT vs. direkt bei gleicher Token-Grenze. Mindestens 3 Seeds oder Konfidenzintervalle. Ablation ohne JEPA-Verlust, um dessen Beitrag zu zeigen.
+6. **Entscheidung:** Vorab festlegen. StepJEPA gilt als vielversprechend nur, wenn es CoT bei gleicher Genauigkeit mit deutlich weniger Tokens erreicht oder bei gleichem Budget besser ist, jeweils mit Konfidenzintervall. Ergebnisse in `reports/` ablegen.
+
+**Messgrößen:** Genauigkeit im Testset (Kern), mittlere Tokens pro Antwort, Latenz und tok/s, Validierungsverlust (Abbruchkriterium), Adapter-Parameterzahl (prüft die <1 %-Angabe).
+
+**Risiken**
+- Paper-Zahlen gelten für sehr kleine Modelle; der Effekt kann bei 30B verschwinden oder sich umkehren.
+- Ohne Code der Autoren ist der Prototyp ein Neubau; Fehler im Prototyp sind dann nicht vom Ansatz zu trennen.
+- Die Qualität von Muse Q4_K für diese Aufgabenart ist nicht geprüft.
+- Engine-Integration ist ein eigener, späterer Schritt.
+
+**Nächster Schritt:** Schritt 0, Volltext des Papers lesen und die offenen Punkte eintragen.
