@@ -66,6 +66,16 @@ hf download unsloth/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gg
 MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
+## 🔺 Ternary models from Hugging Face
+
+```bash
+scripts/bantam.sh ternary list                                         # known models and what blocks them
+scripts/bantam.sh ternary build                                        # PrismML llama.cpp fork + our 2 patches
+scripts/bantam.sh ternary run prism-ml/Ternary-Bonsai-2-9B-gguf        # download, check, serve
+```
+
+Tested on CPU with tiny made-up models only, no released model and no GPU. [Details](docs/ternary.md)
+
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`

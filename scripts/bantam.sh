@@ -28,6 +28,7 @@
 #                                      fastest way with GPUs only; the slower cards hold experts (scripts/strata.py -h, INSTALLATION.md)
 #   scripts/bantam.sh trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on the GPUs before
 #                                      PLAN.md step 8 is built on it (scripts/trunk4.py -h)
+#   scripts/bantam.sh ternary list|check|build|download|run   ternary GGUF models from Hugging Face (docs/ternary.md)
 #   scripts/bantam.sh download muse / muse-dflash   Muse Glimmer 1.5 30B (Q4_K, 15.7 GB) / its draft model (1.9 GB)
 #   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
@@ -369,6 +370,7 @@ case "$cmd" in
   muse) muse "$@" ;;
   strata) exec python3 "$ROOT/scripts/strata.py" "$@" ;;
   trunk4) exec python3 "$ROOT/scripts/trunk4.py" "$@" ;;
+  ternary) exec python3 "$ROOT/scripts/ternary.py" "$@" ;;
   serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
   users) python3 "$ROOT/scripts/users.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;

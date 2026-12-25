@@ -11,6 +11,7 @@ around a failed check: report it.
 | Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
 | Muse Glimmer 30B UD-IQ3_XXS | sections 0, 1, 2, then [Muse in 3 bit](#muse-in-3-bit) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
+| Any other ternary GGUF from Hugging Face | sections 0, 1, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
 
 ### Muse in 3 bit
 

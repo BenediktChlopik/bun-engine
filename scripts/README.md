@@ -14,6 +14,7 @@ On Linux everything starts through [`bantam.sh`](bantam.sh) (run it without argu
 | Script | Purpose |
 |---|---|
 | [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
+| [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py) | find the fastest settings, measure tok/s |
