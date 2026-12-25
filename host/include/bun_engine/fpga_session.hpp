@@ -70,6 +70,7 @@ struct FpgaCliOptions {
     int64_t gpu_vram_mb = 0;                   // --gpu-vram-mb N (0 = 85 % of free VRAM)
     bool gpu_share_auto = true;                // --gpu-share auto (default): measure host and GPU at start-up and balance them
     double gpu_share = 0.8;                    // --gpu-share F: GPU-only mode, GPU row share of the big classes
+    int first_card = 0;                        // --fpga-first K: skip K boards, which another server uses
     int cards = 1;                             // --fpga-cards N (1..8): N boards, rows / experts sharded over them (docs/multicard.md)
     bool any_given = false;                    // some --fpga* option was parsed
     double hc_all = -1, hc_down = -1, hc_up = -1;  // --fpga-hc-frac sets both HC classes; the specific ones win

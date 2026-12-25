@@ -81,10 +81,30 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 
 - **Fastest chat:** `strata run`, then `strata tune`
 - **A second model on an FPGA board:** `board pack`, then `dual --strata`
+- **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse`
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
+
+## 🧱 Several models: hardware pools
+
+One command and one address for several models, each on its own GPUs, boards and CPU cores. Untested on real hardware.
+
+```bash
+scripts/bantam.sh pools example > runs/pools.json   # edit it
+scripts/bantam.sh pools plan                        # check, starts nothing
+scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, "model": "qwen" or "muse"
+```
+
+```json
+{"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
+ "pools": {
+  "qwen": {"engine": "strata", "gpus": "big"},
+  "muse": {"engine": "muse", "gpus": "small"}}}
+```
+
+[All settings](INSTALLATION.md#hardware-pools-several-models)
 
 ## 🔬 Research ideas (December 2026)
 

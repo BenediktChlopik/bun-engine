@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""scripts/bantam.sh pools example | plan [FILE] | up [FILE]   several models at once, each on its own part of the PC
+
+A virtual hardware pool is a part of the PC with one model on it: GPUs, FPGA boards and CPU cores. One command and one address run all of
+them; underneath, every model has its own server process. Boards and cores are never in two pools. A GPU is in two pools only if each takes a
+fixed part of its memory ("vram"): then both models compute on it in turns. All pools share the RAM's bandwidth and the PCIe bus.
+
+  example   print a configuration to start from: scripts/bantam.sh pools example > runs/pools.json
+  plan      check the configuration against this PC and show every command, start nothing
+  up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
+            Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
+
+FILE (default runs/pools.json):
+  {"port": 8000,
+   "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
+   "pools": {"NAME": {"engine": "strata | cluster | muse | ternary | board",
+                      "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
+                      "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
+                      "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
+                      "cores": 4,         physical CPU cores (default: an equal part of what is left)
+                      "args": [],         further options of that engine
+                      "model": "",        muse: a GGUF file; ternary: a file or org/repo
+                      "env": {}}}}
+Other people in the network (Q4_HOST=address) need a key: scripts/bantam.sh users add NAME
+"""
+import hmac
+import http.client
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.dont_write_bytecode = True
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT + "/scripts")
+import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
+import users  # noqa: E402  keys, free_port()
+
+LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh"]  # the tests replace these two
+BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
+ENGINES = ("strata", "cluster", "muse", "ternary", "board")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary"), ("cluster", "muse", "board")
+GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings")
+EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
+    "qwen": {"engine": "strata", "gpus": "big"},
+    "muse": {"engine": "muse", "gpus": "small", "args": ["--ctx", "8192"]},
+}}
+
+
+def die(text):
+    raise SystemExit("pools: " + text)
+
+
+def number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def this_pc():
+    """({GPU number: MiB} or None if nvidia-smi does not answer, boards found, physical cores)"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True)
+        gpus = {int(a): int(b) for a, b in (x.split(",") for x in r.stdout.splitlines() if x.strip())} if r.returncode == 0 else None
+    except (OSError, ValueError):
+        gpus = None
+    boards = 0
+    base = "/sys/bus/pci/devices"
+    for d in os.listdir(base) if os.path.isdir(base) else []:
+        try:
+            boards += open("%s/%s/vendor" % (base, d)).read().strip() == "0x1172" and open("%s/%s/device" % (base, d)).read().strip() == "0xe003"
+        except OSError:
+            pass
+    return gpus, boards, dual.cores()
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+    except OSError:
+        die("no %s: scripts/bantam.sh pools example > runs/pools.json" % path)
+    except ValueError as e:
+        die("%s is not JSON: %s" % (path, e))
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or not cfg["pools"]:
+        die('%s needs "pools": {"NAME": {...}}' % path)
+    return cfg
+
+
+def plan(cfg, gpus, boards, phys):
+    """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
+    pools = cfg["pools"]
+    used_gpu, next_board, warnings = {}, 0, []
+    groups = cfg.get("gpu_pools", {})
+    for name, g in groups.items():
+        if not isinstance(g, dict) or set(g) - {"gpus", "vram"} or not g.get("gpus"):
+            die('gpu_pools: %s needs "gpus" and may have "vram"' % name)
+    pools = {n: dict(p) for n, p in pools.items()}
+    for name, p in pools.items():
+        if isinstance(p.get("gpus"), str):
+            if p["gpus"] not in groups:
+                die('%s: no gpu_pool "%s"' % (name, p["gpus"]))
+            g = groups[p["gpus"]]
+            p["gpus"] = g["gpus"]
+            if "vram" in g:
+                p.setdefault("vram", g["vram"])
+    for name, p in pools.items():
+        if not name or ":" in name or "/" in name:
+            die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
+        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env"}
+        if unknown:
+            die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
+        engine = p.get("engine")
+        if engine not in ENGINES:
+            die("%s: engine must be one of %s" % (name, ", ".join(ENGINES)))
+        if not isinstance(p.get("gpus", []), list) or not all(map(number, p.get("gpus", []))) or not number(p.get("boards", 0)):
+            die('%s: "gpus" is a list of card numbers, "boards" a number' % name)
+        if not isinstance(p.get("args", []), list) or not all(isinstance(a, str) for a in p.get("args", [])):
+            die('%s: "args" is a list of strings' % name)
+        if "--port" in p.get("args", []):
+            die('%s: no "--port" in "args", the pools get their ports themselves' % name)
+        if p.get("gpus") and engine not in GPU_ENGINES:
+            die("%s: the %s engine takes no GPU" % (name, engine))
+        if p.get("boards") and engine not in BOARD_ENGINES:
+            die("%s: the %s engine takes no board" % (name, engine))
+        if engine in ("strata", "cluster", "muse") and not p.get("gpus"):
+            die("%s: the %s engine needs a GPU" % (name, engine))
+        if engine == "board" and not p.get("boards"):
+            die('%s: the board engine needs "boards"' % name)
+        if engine == "ternary" and not p.get("model"):
+            die('%s: the ternary engine needs "model" (scripts/bantam.sh ternary list)' % name)
+        if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
+            die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
+        for g in p.get("gpus", []):
+            if gpus is not None and g not in gpus:
+                die("%s: this PC has no GPU %d (it has %s)" % (name, g, ", ".join(map(str, gpus)) or "none"))
+            others = used_gpu.setdefault(g, [])
+            if others and not ("vram" in p and all("vram" in pools[o] for o in others)):
+                die('GPU %d is in %s and in %s: give both a "vram" to share it' % (g, others[0], name))
+            others.append(name)
+    for g, names in used_gpu.items():
+        total = sum(pools[n].get("vram", 0) for n in names)
+        if gpus is not None and total > gpus.get(g, total):
+            die("GPU %d has %d MiB, %s ask for %d" % (g, gpus[g], " and ".join(names), total))
+        if len(names) > 1:
+            warnings.append("%s share GPU %d: each is slower while the other one computes" % (" and ".join(names), g))
+    if gpus is None:
+        warnings.append("nvidia-smi does not answer: GPU numbers not checked")
+    asked = sum(p.get("boards", 0) for p in pools.values())
+    if asked > boards:
+        die("%d board(s) asked for, this PC has %d" % (asked, boards))
+    strata = [n for n, p in pools.items() if p["engine"] == "strata"]
+    if len(strata) > 1 and len({pools[n].get("env", {}).get("STRATA_DIR", "") for n in strata}) < len(strata):
+        die("%s: two Strata pools need their own setups: \"env\": {\"STRATA_DIR\": ...}" % ", ".join(strata))
+
+    fixed = {n: p["cores"] for n, p in pools.items() if "cores" in p}
+    if not all(number(c) and c > 0 for c in fixed.values()):
+        die('"cores" is a number of at least 1')
+    free, others = len(phys) - sum(fixed.values()), len(pools) - len(fixed)
+    if free < others:
+        die("%d physical cores are not enough: %d are given away, %d pool(s) still need at least one" % (len(phys), sum(fixed.values()), others))
+
+    host, out, start = "127.0.0.1", [], 0
+    share = [free // others + (i < free % others) for i in range(others)] if others else []
+    for name, p in pools.items():
+        engine, n = p["engine"], fixed.get(name) or share.pop(0)
+        part, start = phys[start:start + n], start + n
+        mine, cards = p.get("gpus", []), p.get("boards", 0)
+        env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
+               "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
+        if cards:
+            env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % next_board
+        args = list(p.get("args", []))
+        if "vram" in p:  # the cards of a pool are CUDA0, CUDA1, ... for its server
+            args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
+        cut = args.index("--") if "--" in args else len(args)
+        head, tail = args[:cut], args[cut:]
+        if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
+            del env["CUDA_VISIBLE_DEVICES"]
+            cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + head + ["--port", "{port}"] + tail
+        elif engine in ("cluster", "muse"):
+            cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
+            if engine == "muse" and p.get("model"):
+                env["MUSE_MODEL"] = p["model"]
+        elif engine == "ternary":
+            cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
+        else:
+            env.update(BACKEND="fpga", GPU="0", NUMA="off", PORT="{port}", PREFILL_THREADS=str(sum(len(c) for _, c in part)),
+                       EXTRA_ARGS=" ".join(["--fpga-first", str(next_board)] + args))
+            del env["BUN_ENGINE_FPGA"]
+            env["FPGA_IMAGES"] = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
+            cmd = BOARD + ["fg"]
+        env.update({k: str(v) for k, v in p.get("env", {}).items()})
+        next_board += cards
+        out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
+                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd})
+    return out, warnings
+
+
+def show(jobs, warnings):
+    for w in warnings:
+        print("warning : " + w)
+    for j in jobs:
+        print("%-8s: %s, GPU %s, board %s, %d core(s)" % (j["name"], j["engine"], ",".join(map(str, j["gpus"])) or "-",
+                                                         ",".join(map(str, j["boards"])) or "-", j["cores"]))
+        print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))
+
+
+def gate(address, ports, alive, open_door):
+    """one address for all pools; ports: {name: port}, alive: {name: bool}"""
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
+        timeout = 600
+
+        def log_message(self, *a):
+            pass
+
+        def answer(self, code, value):
+            data = json.dumps(value).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def refuse(self, code, text):
+            self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
+
+        def allowed(self):
+            if open_door:
+                return True
+            given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+            return any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/health":
+                return self.answer(200, {"status": "ok", "pools": alive})
+            if not self.allowed():
+                return self.refuse(401, "unknown key")
+            if path != "/v1/models":
+                return self.refuse(404, "not available here")
+            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n in ports if alive[n]]})
+
+        def do_POST(self):
+            if not self.allowed():
+                return self.refuse(401, "unknown key")
+            if self.path.split("?")[0] not in GENERATE:
+                return self.refuse(404, "not available here")
+            n = self.headers.get("Content-Length", "")
+            if not n.isdigit() or int(n) > users.MAX_BODY:
+                return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
+            data = self.rfile.read(int(n))
+            try:
+                body = json.loads(data)
+                model = body.get("model") or ""
+                name = model.split(":")[0]  # "name:high" keeps its suffix for the engine
+            except (ValueError, AttributeError):
+                return self.refuse(400, "not a JSON object")
+            if not name and len(ports) == 1:
+                name = next(iter(ports))
+            if name not in ports:
+                return self.refuse(404, '"model" must be one of: ' + ", ".join(ports))
+            if not alive[name]:
+                return self.refuse(503, "the pool %s is not running" % name)
+            upstream = http.client.HTTPConnection("127.0.0.1", ports[name], timeout=3600)
+            try:
+                upstream.request("POST", self.path, data, {"Content-Type": "application/json"})
+                r = upstream.getresponse()
+                self.send_response(r.status)
+                self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
+                self.end_headers()
+                while chunk := r.read1(65536):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the client is gone; closing our side stops the engine's answer
+            except (OSError, http.client.HTTPException):
+                self.refuse(503, "the pool %s does not answer yet" % name)
+            finally:
+                upstream.close()
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+    return Server(address, Handler)
+
+
+def up(cfg, jobs):
+    port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
+    open_door = not users.load_keys()
+    if open_door and host not in ("127.0.0.1", "localhost", "::1"):
+        die("make keys before you open this to the network: scripts/bantam.sh users add NAME")
+    ports = {}
+    for j in jobs:
+        ports[j["name"]] = users.free_port()
+        while list(ports.values()).count(ports[j["name"]]) > 1:
+            ports[j["name"]] = users.free_port()
+    alive = {n: True for n in ports}
+    door = gate((host, port), ports, alive, open_door)  # first, so that a busy port shows before a model is loaded
+
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)
+    procs, ready = {}, set()
+    try:
+        for j in jobs:
+            fill = str(ports[j["name"]])
+            env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in j["env"].items()})
+            cmd = ["taskset", "-c", j["cpus"]] + [a.replace("{port}", fill) for a in j["cmd"]]
+            procs[j["name"]] = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
+        threading.Thread(target=door.serve_forever, daemon=True).start()
+        print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join(ports)), flush=True)
+        while any(alive.values()):
+            for name, proc in procs.items():
+                if alive[name] and proc.poll() is not None:
+                    alive[name] = False
+                    print("pools: %s ended (exit code %d); the others keep running" % (name, proc.returncode), flush=True)
+                elif alive[name] and name not in ready and dual.healthy(ports[name]):
+                    ready.add(name)
+                    print("ready   : %s" % name, flush=True)
+            time.sleep(1)
+        die("every pool has ended")
+    except KeyboardInterrupt:
+        print("stopping all pools", flush=True)
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        dual.stop(list(procs.values()))
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv == ["example"]:
+        print(json.dumps(EXAMPLE, indent=2))
+    elif argv[:1] in (["plan"], ["up"]) and len(argv) <= 2:
+        cfg = read(argv[1] if len(argv) == 2 else ROOT + "/runs/pools.json")
+        jobs, warnings = plan(cfg, *this_pc())
+        show(jobs, warnings)
+        if argv[0] == "up":
+            up(cfg, jobs)
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

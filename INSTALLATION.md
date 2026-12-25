@@ -355,6 +355,28 @@ CARDS=4 scripts/bantam.sh muse                # check in the log: "[bun-engine] 
 ```
 Details and limits: `docs/muse.md`.
 
+### Hardware pools: several models
+`scripts/bantam.sh pools up` ([`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
+(default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
+
+```bash
+scripts/bantam.sh pools example > runs/pools.json   # then edit
+scripts/bantam.sh pools plan                        # check: every pool with its GPU, boards and cores, no "pools:" error
+scripts/bantam.sh pools up                          # check: "ready   : NAME" for every pool
+```
+
+| Setting | Meaning |
+|---|---|
+| `engine` | `strata`, `cluster`, `muse`, `ternary` or `board` |
+| `gpus` | card numbers of `nvidia-smi`, or the name of an entry in `gpu_pools` |
+| `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
+| `boards`, `cores` | how many FPGA boards and physical CPU cores |
+| `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
+
+- A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
+- Every model is its own process, so a crash stops only that pool.
+- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` (stand-in servers).
+
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
 section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `scripts/bantam.sh build-fast`. The expert-only

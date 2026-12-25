@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Check of scripts/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/bantam/pools_check.py"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE + "/../../scripts")
+
+if sys.argv[1:2] == ["--fake"]:  # a stand-in engine: says which pool it is and what it was given
+    args = sys.argv[2:]
+    port = int(args[args.index("--port") + 1])
+
+    class Fake(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, value):
+            data = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.send({"status": "ok"})
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send({"args": args, "gpus": os.environ.get("CUDA_VISIBLE_DEVICES"), "cpus": sorted(os.sched_getaffinity(0))})
+
+    HTTPServer(("127.0.0.1", port), Fake).serve_forever()
+
+import pools  # noqa: E402
+
+PHYS = [(0, [i]) for i in range(8)]
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    failed += not ok
+    print("%s  %s" % ("ok  " if ok else "FAIL", name))
+
+
+def refused(cfg, text, gpus=(0, 1), boards=4):
+    try:
+        pools.plan({"pools": cfg}, {g: 6144 for g in gpus}, boards, PHYS)
+    except SystemExit as e:
+        return text in str(e)
+    return False
+
+
+jobs, _ = pools.plan({"pools": {"a": {"engine": "cluster", "gpus": [0], "boards": 2, "cores": 3}, "b": {"engine": "muse", "gpus": [1], "boards": 1},
+                                "c": {"engine": "board", "boards": 1}}}, {0: 6144, 1: 6144}, 4, PHYS)
+a, b, c = jobs
+check("boards are handed out one after the other", [j["boards"] for j in jobs] == [[0, 1], [2], [3]]
+      and b["env"]["BUN_ENGINE_FPGA"] == "--fpga --fpga-first 2" and "--fpga-first 3" in c["env"]["EXTRA_ARGS"])
+check("every pool sees only its GPU", [a["env"]["CUDA_VISIBLE_DEVICES"], b["env"]["CUDA_VISIBLE_DEVICES"], c["env"]["CUDA_VISIBLE_DEVICES"]] == ["0", "1", ""])
+cpus = [set(j["cpus"].split(",")) for j in jobs]
+check("no core is in two pools, none is lost", sum(map(len, cpus)) == 8 == len(set().union(*cpus)) and a["cores"] == 3)
+jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
+check("strata gets its cards by number", "--main 1 --helpers 0" in " ".join(jobs[0]["cmd"]) and "CUDA_VISIBLE_DEVICES" not in jobs[0]["env"])
+check("a GPU in two pools is refused", refused({"a": {"engine": "muse", "gpus": [0]}, "b": {"engine": "cluster", "gpus": [0]}}, "GPU 0 is in"))
+jobs, warn = pools.plan({"gpu_pools": {"half": {"gpus": [0], "vram": 3000}}, "pools": {"a": {"engine": "muse", "gpus": "half"}, "b": {"engine": "cluster", "gpus": "half"}}},
+                        {0: 6144}, 0, PHYS)
+check("two models share a GPU by memory", all("--vram CUDA0=3000" in " ".join(j["cmd"]) and j["env"]["CUDA_VISIBLE_DEVICES"] == "0" for j in jobs)
+      and any("share GPU 0" in w for w in warn))
+check("more memory than the card has is refused", refused({"a": {"engine": "muse", "gpus": [0], "vram": 4000}, "b": {"engine": "muse", "gpus": [0], "vram": 4000}}, "has 6144 MiB"))
+check("an unknown gpu_pool is refused", refused({"a": {"engine": "muse", "gpus": "nope"}}, "no gpu_pool"))
+check("a missing GPU is refused", refused({"a": {"engine": "muse", "gpus": [5]}}, "no GPU 5"))
+check("too many boards are refused", refused({"a": {"engine": "board", "boards": 3}}, "3 board(s) asked", boards=2))
+check("too many cores are refused", refused({"a": {"engine": "muse", "gpus": [0], "cores": 9}}, "not enough"))
+check("two Strata pools on one setup are refused", refused({"a": {"engine": "strata", "gpus": [0]}, "b": {"engine": "strata", "gpus": [1]}}, "own setups"))
+check("a mistyped setting is refused", refused({"a": {"engine": "muse", "gpu": [0]}}, "unknown setting gpu"))
+
+# up: two stand-ins behind one address
+port = pools.users.free_port()
+with tempfile.TemporaryDirectory() as tmp:
+    path = tmp + "/pools.json"
+    with open(path, "w") as f:
+        json.dump({"port": port, "pools": {"one": {"engine": "muse", "gpus": [0]}, "two": {"engine": "cluster", "gpus": [1]}}}, f)
+    with open(tmp + "/nvidia-smi", "w") as f:
+        f.write("#!/bin/sh\necho 0\necho 1\n")
+    os.chmod(tmp + "/nvidia-smi", 0o755)
+    env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], USERS_FILE=tmp + "/none", POOLS_LAUNCH="%s %s --fake" % (sys.executable, os.path.abspath(__file__)))
+    if len(pools.dual.cores()) < 2:
+        print("skip  up: needs two physical cores")
+    else:
+        p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
+        try:
+            url = "http://127.0.0.1:%d" % port
+
+            def post(model):
+                req = urllib.request.Request(url + "/v1/chat/completions", json.dumps({"model": model}).encode(), {"Content-Type": "application/json"})
+                try:
+                    return 200, json.load(urllib.request.urlopen(req, timeout=10))
+                except urllib.error.HTTPError as e:
+                    return e.code, {}
+
+            got = (0, {})
+            for _ in range(100):
+                try:
+                    if post("one")[0] == 200 and post("two")[0] == 200:
+                        break
+                except OSError:
+                    pass
+                time.sleep(.1)
+            one, two = post("one")[1], post("two")[1]
+            check("the model name picks the pool", one.get("args", [None])[0] == "muse" and two.get("args", [None])[0] == "cluster")
+            check("the pools run on different cores and GPUs", not set(one["cpus"]) & set(two["cpus"]) and (one["gpus"], two["gpus"]) == ("0", "1"))
+            check("an unknown model is a 404", post("three")[0] == 404)
+            check("both are listed", [m["id"] for m in json.load(urllib.request.urlopen(url + "/v1/models"))["data"]] == ["one", "two"])
+        finally:
+            p.send_signal(signal.SIGINT)
+            out = p.communicate(timeout=60)[0]
+        check("Ctrl-C stops everything", p.returncode == 0 and "stopping all pools" in out)
+
+print("%d failed" % failed)
+sys.exit(1 if failed else 0)

@@ -37,6 +37,7 @@
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
 #   scripts/bantam.sh users add|remove NAME, users list   their keys (scripts/users.py)
 #   scripts/bantam.sh bench URL --users N    N requests at once: speed of each one and in total
+#   scripts/bantam.sh pools example|plan|up   several models at once, each on its own GPUs, boards and cores (scripts/pools.py)
 #   scripts/bantam.sh dual [cluster options]  two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 #                                      for two requests at a time, one chat does not get faster (scripts/dual.py)
 #   scripts/bantam.sh board pack|tune|plan   that board server fitted to this PC: shares of board and CPU from the measured CPU speed,
@@ -374,6 +375,7 @@ case "$cmd" in
   ternary) exec python3 "$ROOT/scripts/ternary.py" "$@" ;;
   serve) CARDS="$CARDS" exec python3 "$ROOT/scripts/users.py" serve "$@" ;;
   users) python3 "$ROOT/scripts/users.py" "$@" ;;
+  pools) exec python3 "$ROOT/scripts/pools.py" "$@" ;;
   dual) CARDS="$CARDS" exec python3 "$ROOT/scripts/dual.py" "$@" ;;
   board) CARDS="$CARDS" exec python3 "$ROOT/scripts/board.py" "$@" ;;
   cpu-speed) cpu_speed ;;
