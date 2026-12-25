@@ -179,6 +179,12 @@ for n in range(5):
           % (n, on_gpu, b, left - b, gpus * 1e3, board * 1e3, 1 / t[0], 1 / t[1]))
 
 
+for name, bw in (("RTX 2060", 336e9), ("GTX 1660", 192e9)):  # one card alone, no board (README)
+    one = int((4.8e9 - REST) / FFN)
+    t = [(REST + one * FFN) / (0.75 * bw) + (52 - one) * FFN / c for c in (20e9, 40e9)]
+    print("  %s alone: %d layers on the GPU, %d on the CPU: %4.1f - %4.1f tok/s" % (name, one, 52 - one, 1 / t[0], 1 / t[1]))
+
+
 # With the CPU share of muse.py (--cpu-rows auto, planned for its cautious 15 GB/s) the boards' layers run on boards and CPU together.
 from muse import best_share, capacity, ffn_seconds  # noqa: E402
 print("Muse Glimmer 1.5 30B, the same with the CPU computing a share of the rows of the boards' layers")

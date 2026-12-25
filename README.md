@@ -10,14 +10,41 @@ Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX
 
 ## 🚀 Speed
 
+All estimates, nothing measured.
+
+### Qwen4-35B-A3B
+
+UD-IQ3_XXS, Strata, 256K window.
+
 | Your hardware | Chat tok/s | Code tok/s |
 |---|---:|---:|
 | **RTX 2060 + GTX 1660** | **55-79** | **69-98** |
 | RTX 2060 | 43-62 | 54-77 |
 | GTX 1660 | 34-48 | 42-60 |
-| New FPGA core, 4 boards + both GPUs 🚧 | 56-73 | 112-146 |
+| Both GPUs + 1 board | 55-79 | 69-98 |
+| Both GPUs + 2 boards | 55-79 | 69-98 |
+| Both GPUs + 3 boards | 55-79 | 69-98 |
+| Both GPUs + 4 boards | 55-79 | 69-98 |
 
-[All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)
+The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4 boards: 56-73 chat, 112-146 code.
+
+### Muse Glimmer 1.5 30B
+
+Q4_K (the boards cannot take 3-bit), llama.cpp, 16K window, no draft model.
+
+| Your hardware | Chat tok/s | Code tok/s |
+|---|---:|---:|
+| **RTX 2060 + GTX 1660** | **3-5** | **3-5** |
+| RTX 2060 | 2-4 | 2-4 |
+| GTX 1660 | 2-4 | 2-4 |
+| Both GPUs + 1 board | 5 | 5 |
+| Both GPUs + 2 boards | 7 | 7 |
+| Both GPUs + 3 boards | 8 | 8 |
+| Both GPUs + 4 boards | 9 | 9 |
+
+Different file format and window: do not read the two tables as a fair model comparison.
+
+[All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed)
 
 ## 🏁 Start
 
