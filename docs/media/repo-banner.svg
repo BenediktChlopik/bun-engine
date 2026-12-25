@@ -28,5 +28,5 @@
 <text x="1150" y="458" font-size="16" fill="#9aa6c8" font-weight="normal" text-anchor="middle">optional</text>
 <path d="M1060 340 L1100 340" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
 <path d="M1060 500 L1100 500" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · target: 16 GB RAM · experimental, not yet run on real hardware</text>
+<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · target: RTX 3060, 24 GB RAM · experimental, not yet run on real hardware</text>
 </svg>

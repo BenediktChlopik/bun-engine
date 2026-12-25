@@ -66,9 +66,9 @@ Different file format and window: do not read the two tables as a fair model com
 
 ## 🏁 Start
 
-x86-64 Linux, NVIDIA driver 580+, **16 GB RAM** (the target), SSD.
+x86-64 Linux, NVIDIA driver 580+, **24 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one RTX 3060 12 GB.
 
-With 16 GB run one model at a time. Qwen4 reads part of its weights from the SSD again and again, so expect less than the speed estimates, which assume enough RAM. Not measured.
+With less RAM, Qwen4 reads part of its weights from the SSD again and again and is slower (not measured).
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
@@ -109,7 +109,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Your own coding adapter (LoRA):** `lora` ([how](docs/lora.md)); nothing trained yet, never run on a GPU
-- **Qwen4 and Muse with an added RTX 3060** (needs 24 GB RAM or more; with 16 GB start one of them): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+- **Qwen4 and Muse with an added RTX 3060** (needs a second GPU and 24 GB RAM or more): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 

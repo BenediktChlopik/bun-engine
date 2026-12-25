@@ -29,7 +29,7 @@ scripts/bantam.sh lora prepare my-chats.jsonl --out runs/lora/data    # -> train
 ## 2. Train (on a large rented GPU, not on your PC)
 
 The unquantized [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) is about 70 GB in 16 bit, so this needs GPU memory far beyond a
-16 GB PC. There is no 4-bit (QLoRA) training here.
+PC with a 12 GB card. There is no 4-bit (QLoRA) training here.
 
 ```bash
 pip install torch transformers peft trl datasets accelerate

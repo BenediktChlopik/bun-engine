@@ -10,12 +10,15 @@
 - **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. Which data they may not be trained on: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
-## Target machine: 16 GB of system RAM
+## Target machine: NixOS, RTX 3060 12 GB, 24 GB of RAM
 
-- Plan, default and document for a PC with **16 GB RAM** (set by the user on 25 December 2026). Say so where something needs more.
-- One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights, so parts are read from the SSD again and
-  again unless the GPUs hold them; nobody has measured how slow that is here.
-- Outside the 16 GB scope (they need 24 GB or more): two models at once, `dual`, 2 MB memory pages, the host-only AitherZeal path.
+- Plan, default and document for this PC (set by the user on 25 December 2026, values from issue #5). Say so where something needs more.
+  - NixOS 25.05, kernel 7.3.7 ([`shell.nix`](shell.nix)); Ryzen 7 5800X (8C/16T, AVX2)
+  - **24 GB RAM**; one **RTX 3060 12 GB** (driver 595, sm_86); NVMe SSD with about 60 GB free
+  - No FPGA board listed: commands for this PC use `CARDS=0`.
+- One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights; from 24 GB of RAM they stay in memory.
+- Outside the scope (they need more): `dual`, 2 MB memory pages and the host-only AitherZeal path (32 GB or more). Two models at once
+  start from 24 GB but need a second GPU for the documented setup.
 - Measurements and speed estimates made with 32 GB or more do not carry over.
 
 ## Name
@@ -70,7 +73,7 @@
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
 
-## Environment (ternary path, the original project's machine; not the 16 GB target)
+## Environment (ternary path, the original project's machine; not the target PC)
 
 - Host: i7-5820K (6C/12T Haswell-E AVX2/FMA/F16C/BMI2), 32 GB DDR4-2133 4-channel.
 - Toolchain: LLVM 23.1.7 (`clang-cl`, `lld-link`, `llvm-profdata`), CMake/Ninja, Xbyak v7.46.

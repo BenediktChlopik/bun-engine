@@ -2,7 +2,7 @@
 
 Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
 
-**Target PC: 16 GB RAM.** The estimates here assume enough RAM; with 16 GB expect less (not measured). Two models at once and `dual` need more.
+**Target PC: NixOS, Ryzen 7 5800X, 24 GB RAM, one RTX 3060 12 GB** ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)). `dual` needs more RAM. Estimates for other cards or CPUs do not carry over.
 
 **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 as UD-IQ3_XXS and Muse (now the ternary hybrid) comes before AitherZeal.
 

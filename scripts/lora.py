@@ -9,7 +9,7 @@ lora merge ADAPTER.gguf --name NAME [--model FILE]   for Strata: a copy of the m
 lora on | off | status [--url URL]                   llama-server: switch the loaded adapter (--scale X for "on")
 lora compare TASKS.jsonl [--url URL] [--with URL2]   the same tasks without and with the adapter: answers, speed, passes
 lora compare TASKS.jsonl --one --json base.json      only what the server at --url says; later, with the other model running:
-lora compare TASKS.jsonl --against base.json         (Strata on a 16 GB PC: two models do not fit at once)
+lora compare TASKS.jsonl --against base.json         (Strata on a 12 GB card: two models do not fit at once)
 
 DATA: one chat per line, {"messages": [...], "tools": [...], "id": "..."}; "tools" and "id" are optional.
 Do not train on text that a model wrote whose terms forbid it (Claude's among them).
