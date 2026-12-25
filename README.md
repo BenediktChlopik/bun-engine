@@ -57,6 +57,7 @@ By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The board
 
 **One RTX 3060:** the 3-bit file fits the card whole. [0xVirlx measured](docs/muse.md#one-rtx-3060-alone) 21 tok/s with it, and 146-202 tok/s
 when the model rewrites code (greedy; drafting from repeated text, on by default for one user). Not measured with our build.
+By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits), if no other program uses the card.
 
 With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
 
@@ -67,6 +68,8 @@ Different file format and window: do not read the two tables as a fair model com
 ## 🏁 Start
 
 x86-64 Linux, NVIDIA driver 580+, **24 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one RTX 3060 12 GB.
+
+On NixOS first read [the NixOS steps](INSTALLATION.md#nixos) and run everything inside `nix-shell`.
 
 With less RAM, Qwen4 reads part of its weights from the SSD again and again and is slower (not measured).
 
@@ -108,7 +111,8 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
-- **Your own coding adapter (LoRA):** `lora` ([how](docs/lora.md)); nothing trained yet, never run on a GPU
+- **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)
+  or your own; untested, never run on a GPU
 - **Qwen4 and Muse with an added RTX 3060** (needs a second GPU and 24 GB RAM or more): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)

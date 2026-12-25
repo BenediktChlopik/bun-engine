@@ -347,7 +347,7 @@ Q4_MODELS=$PWD/models/lora/coder scripts/bantam.sh strata setup --label coder
 scripts/bantam.sh strata run --label coder                  # without --label: the model as it was
 ```
 
-**A ready-made coding adapter** ([model page](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF), 77 MB, Apache-2.0
+**The coding adapter to try** (issue #2), ready-made ([model page](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF), 77 MB, Apache-2.0
 by its card). Its card says: trained on 400 DeepSeek-V4.1-Flash examples, no benchmarks. **Untested here**, so it may not fit: it also covers the linear
 attention, whose paired weights take no adapter. It has no `adapter_config.json`; the third line writes one from the card's values. Converting needs
 `build-fast`, torch and transformers. Ask the human before downloading.

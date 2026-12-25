@@ -10,6 +10,8 @@ Roadmap and background. All tok/s are estimates unless marked as measured. Using
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
 - [ ] **Muse IQ3_XXS on one RTX 3060:** `download muse-iq3`, then `bench` with and without `--no-ngram`. Built: a faster 3-bit kernel and drafting
       from repeated text ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
+- [ ] **Muse at 256K and NixOS (issue #5, open):** by llama.cpp's estimate all layers fit a free 3060
+      ([table](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits)). Waiting for a run on the NixOS PC.
 
 ## Priority 1: LuckySpec expert pruning in Strata
 
@@ -53,8 +55,9 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 - [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
 - [x] **[Coding LoRA tools](docs/lora.md):** data check and split, training (PEFT/TRL), conversion, on/off in llama.cpp, a merged copy of the model for Strata,
       comparison with and without. Run on the CPU with a tiny random model; not on a GPU or real Qwen4.
-- [ ] **Coding LoRA, next (issue #2, open):** choose a dataset that may be trained on, train on a rented GPU, then on your PC: does it answer better, and how much
-      of it survives the rounding into UD-IQ3_XXS?
+- [ ] **Coding LoRA, next (issue #2, open):** use the ready-made [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF)
+      ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)): does `lora check` accept it, does it answer better, and how much of it
+      survives the rounding into UD-IQ3_XXS?
 
 ## TODO: more tok/s
 

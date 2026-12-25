@@ -7,7 +7,8 @@
 - **One RTX 3060 alone:** for speed, Muse as IQ3_XXS with drafting from repeated text ([docs/muse.md](docs/muse.md#one-rtx-3060-alone)). The
   ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
-- **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. Which data they may not be trained on: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
+- **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. The coding adapter to try is the ready-made
+  [DeepSeek-distilled one](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (issue #2); nothing is trained on the FABLE-5 traces. Which data may not be used: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
 ## Target machine: NixOS, RTX 3060 12 GB, 24 GB of RAM
