@@ -1,0 +1,4 @@
+{"port": 8000,
+ "pools": {
+  "qwen": {"engine": "strata", "gpus": [0], "cores": 3},
+  "muse": {"engine": "muse", "gpus": [2, 1], "cores": 3, "args": ["--ctx", "16384"]}}}

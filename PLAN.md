@@ -231,6 +231,6 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata board luckyspec; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata board luckyspec muse_plan; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 ```
 

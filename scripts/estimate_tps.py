@@ -207,3 +207,26 @@ for name, bits in (("pure", 3 * 1.6875), ("hybrid", 2 * 1.6875 + 5)):
         gpu = sum((rest + on * layer) / len(bws) / (0.75 * bw) for bw in bws)
         t = [gpu + (52 - on) * layer / c for c in (20e9, 40e9)]
         print("  %-6s %-20s %2d layers on the GPUs: %4.1f - %4.1f tok/s" % (name, cards, on, 1 / t[0], 1 / t[1]))
+
+
+# With an RTX 3060 12 GB (360 GB/s). A card holds its memory less 1.2 GB. If everything fits, muse.py fills the faster cards first (Plan.favour_fast);
+# if not, every card is full and the CPU takes the other feed-forward layers.
+def with_3060(layer, rest, cards):
+    total, room = rest + 52 * layer, [(10.8e9 if name == "3060" else 4.8e9, bw) for name, bw in cards]
+    if total <= sum(r for r, _ in room):
+        t, left = 0, total
+        for r, bw in sorted(room, key=lambda c: -c[1]):
+            t, left = t + min(r, left) / (0.75 * bw), left - min(r, left)
+        return 52, [t, t]
+    on = int((sum(r for r, _ in room) - rest) / layer)
+    gpu = sum((rest + on * layer) * r / sum(x for x, _ in room) / (0.75 * bw) for r, bw in room)
+    return on, [gpu + (52 - on) * layer / c for c in (20e9, 40e9)]
+
+
+R3060, R2060, G1660 = ("3060", 360e9), ("2060", 336e9), ("1660", 192e9)
+print("Muse Glimmer 1.5 30B with an RTX 3060 12 GB, 16K, no draft model, no boards")
+for name, layer, rest in (("Q4_K", FFN, REST), ("hybrid", 6656 * 19968 * (2 * 1.6875 + 5) / 8, REST * 5 / 4.5),
+                          ("pure", 6656 * 19968 * 3 * 1.6875 / 8, REST * 5 / 4.5)):
+    for cards in ((R3060,), (R3060, G1660), (R3060, R2060), (R3060, R2060, G1660)):
+        on, t = with_3060(layer, rest, cards)
+        print("  %-6s %-16s %2d layers on the GPUs: %4.1f - %4.1f tok/s" % (name, " + ".join(c[0] for c in cards), on, 1 / t[0], 1 / t[1]))

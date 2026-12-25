@@ -4,7 +4,8 @@
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
-Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards.
+Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards. Muse also uses an
+[RTX 3060 12 GB](docs/muse.md#with-an-rtx-3060-12-gb).
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
 
@@ -37,6 +38,9 @@ By HCHs, llama.cpp, 16K window, no draft model, chat and code alike. The boards 
 | **RTX 2060 + GTX 1660** | **9-12** | **~23** |
 | RTX 2060 | 3-6 | 6-10 |
 | GTX 1660 | 3-5 | 5-9 |
+| **RTX 3060 12 GB** | **22-23** | **~34** |
+| RTX 3060 + GTX 1660 | ~25 | ~34 |
+| RTX 3060 + RTX 2060 | ~25 | ~34 |
 | Both GPUs + 1 board | 9-12 | ~23 |
 | Both GPUs + 2 boards | 9-12 | ~23 |
 | Both GPUs + 3 boards | 9-12 | ~23 |
@@ -46,6 +50,8 @@ By HCHs, llama.cpp, 16K window, no draft model, chat and code alike. The boards 
 |---|---|---:|---|
 | **Hybrid** (default) | `download muse` | 11.7 GB | worse than 4-bit |
 | Pure ternary | `download muse-ternary` | 8.8 GB | [much worse](docs/muse.md#the-model-files) |
+
+With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
 
 Different file format and window: do not read the two tables as a fair model comparison.
 
@@ -86,6 +92,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse`
+- **Qwen4 and Muse with an added RTX 3060:** `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 

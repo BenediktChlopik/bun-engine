@@ -32,6 +32,32 @@ scripts/bantam.sh muse --ctx 16384
 - [g023's PTQ1_0 model](https://huggingface.co/g023/Ternary-Muse-Glimmer-1.5-30B-PTQ1_0) is not supported: its repository holds the GGUF only,
   and we found no published program that runs it.
 
+## With an RTX 3060 12 GB
+
+`muse` knows the card: it becomes the main one, and when all layers fit the GPUs, the faster cards get as many as they have room for.
+
+| Cards | Q4_K (15.7 GB) | Hybrid (11.7 GB) | Pure ternary (8.8 GB) |
+|---|---:|---:|---:|
+| RTX 3060 | 4-7 | 22-23 | 34 |
+| + GTX 1660 | 15 | 25 | 34 |
+| + RTX 2060 | 18 | 25 | 34 |
+
+tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude.
+
+- **All three cards for Muse** add nothing over 3060 + 2060 in this estimate. The third card is better used for a second model.
+- **Qwen4 on the 2060, Muse on the 3060 + 1660:** [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json). It assumes card 0 = 2060,
+  1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse
+scripts/bantam.sh pools plan configs/pools-rtx3060.json   # check, starts nothing
+scripts/bantam.sh pools up configs/pools-rtx3060.json     # needs Qwen4 set up too (strata setup)
+```
+
+Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 scripts/bantam.sh muse --ctx 16384`.
+`--dflash` may fit the 3060 as well; not estimated, not tested.
+
 ## Q4_K with the boards
 
 ```bash

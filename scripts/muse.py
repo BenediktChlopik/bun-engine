@@ -142,6 +142,22 @@ class Plan:
             keep[i] = lib.largest(0, n, lambda k: self.spare(blocks, keep[:i] + [k] + keep[i + 1:])[i] >= 0)
         return keep
 
+    def favour_fast(self, blocks):
+        """Everything fits the GPUs: move layers from the slower cards to the faster ones as far as they have room. A token passes the cards
+        one after the other, so every layer is computed sooner on a faster card. Each card keeps at least one layer."""
+        speed = [lib.gpu_speed(d[1]) for d in self.order]
+        for slow in sorted(range(len(blocks)), key=lambda i: speed[i]):
+            for fast in sorted(range(len(blocks)), key=lambda i: -speed[i]):
+                if not 0 < speed[slow] < speed[fast]:  # an unknown card is left alone
+                    continue
+
+                def moved(k):
+                    b = list(blocks)
+                    b[slow], b[fast] = b[slow] - k, b[fast] + k
+                    return b
+                blocks = moved(lib.largest(0, blocks[slow] - 1, lambda k: min(self.spare(moved(k), moved(k))) >= 0))
+        return blocks
+
     def solve(self):
         n, free = len(self.layers), [d[2] for d in self.order]
         blocks = [max(1, round(n * f / sum(free))) for f in free[:-1]]
@@ -168,6 +184,9 @@ class Plan:
             blocks[full] += 1
         if best is None:
             raise SystemExit("not even attention and KV cache fit the GPUs: use a smaller --ctx, --ub 256 or --kv q8_0")
+        if best[0] == best[1]:  # no layer is outside the GPUs
+            blocks = self.favour_fast(best[0])
+            best = (blocks, list(blocks))
         return self.spare(*best)
 
 

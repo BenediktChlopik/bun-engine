@@ -9,7 +9,7 @@ from make_trunk_gguf import Reader
 STR, ARR, FLOATS = 8, 9, (6, 12)
 BLOCK = {0: 1024, 1: 512, 2: 144, 3: 160, 6: 176, 8: 272, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 16: 66, 17: 74, 18: 98, 20: 144, 21: 110, 22: 82, 23: 136,
          30: 512, 34: 54}  # tensor type -> bytes per 256 weights
-SPEED = (("2060 super", 448), ("2060", 336), ("1660 super", 336), ("1660 ti", 288), ("1660", 192))  # GB/s
+SPEED = (("3060 ti", 448), ("3060", 360), ("2060 super", 448), ("2060", 336), ("1660 super", 336), ("1660 ti", 288), ("1660", 192))  # GB/s
 LONG_SPIN = "2000"  # us: longer than the GPU needs for a layer, so the expert threads need not be woken up in every one
 
 
@@ -73,6 +73,11 @@ def devices(a):
     return [(d, n, min(free, int(limit.get(d, free)))) for d, n, free in found]
 
 
+def gpu_speed(name):
+    """GB/s of the card's memory by its name; 0: not in the list"""
+    return next((s for k, s in SPEED if k in name.lower()), 0)
+
+
 def gpu_order(a):
     """all GPUs, the main one last: --main, or the fastest one of this machine"""
     gpus = devices(a)
@@ -80,7 +85,7 @@ def gpu_order(a):
         raise SystemExit("no GPU found")
     if a.main and a.main not in [d[0] for d in gpus]:
         raise SystemExit("--main %s: not one of %s" % (a.main, ", ".join(d[0] for d in gpus)))
-    speed = lambda d: next((s for k, s in SPEED if k in d[1].lower()), 0)
+    speed = lambda d: gpu_speed(d[1])
     main = next((d for d in gpus if d[0] == a.main), None) or max(gpus, key=lambda d: (d[0].startswith("CUDA"), speed(d), d[2]))
     return [d for d in gpus if d is not main] + [main]
 
