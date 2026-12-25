@@ -13,6 +13,18 @@ around a failed check: report it.
 | Ternary AitherZeal (secondary) | sections 3-6 |
 | Any other ternary GGUF from Hugging Face | sections 0, 1, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
 
+### Model download pages
+
+The commands below fetch the files from these Hugging Face pages. Read a model's license and usage policy on its page.
+
+| Model | Page | Command |
+|---|---|---|
+| Qwen4-35B-A3B UD-IQ3_XXS (~28 GB) and its `--dflash` draft model | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | `download UD-IQ3_XXS`, `download dflash2` |
+| Muse Glimmer ternary hybrid (11.7 GB, default) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF) | `download muse` |
+| Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
+| Muse Glimmer Q4_K (15.7 GB) and its draft model | [meta-models/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) | `download muse-q4k`, `download muse-dflash` |
+| AitherZeal, ternary Qwen4 (23.5 GB) | [Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE](https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE) | `hf download`, section 4 |
+
 ### Muse, ternary
 
 Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file, so keep `CARDS=0`. Untested with the real file.
