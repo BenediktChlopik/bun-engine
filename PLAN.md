@@ -195,6 +195,7 @@ All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 | 2060 + 1660, Bantam's engine, `--mtp` | 35-41 / 29-34 | 39-46 / 31-38 |
 | ↳ writing code | 39-41 / 32-34 | 43-46 / 35-38 |
 | RTX 2060 or 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 26-29 / 22-24 |
+| RTX 3060 12 GB alone | not estimated (Strata: 54-77, [README](README.md#-speed)) | not estimated |
 | GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 23-25 / 20-22 |
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
@@ -202,6 +203,7 @@ All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 | GPU | 1 FPGA | 2 FPGAs | 3 FPGAs |
 |---|---:|---:|---:|
 | RTX 2060 / 1660 SUPER | 30-34 / 24-27 | 29-33 / 24-27 | 30-34 / 24-28 |
+| RTX 3060 12 GB alone | not estimated | not estimated | not estimated |
 | GTX 1660 | 26-30 / 22-25 | 25-28 / 21-24 | 26-29 / 22-24 |
 | None, the whole CPU helps (i7-5820K to 1.3 x as fast) | 21-25 | 24-28 | 27-30 |
 

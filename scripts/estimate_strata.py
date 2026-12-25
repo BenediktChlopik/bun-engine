@@ -78,6 +78,7 @@ if __name__ == "__main__":
     show("  as Strata sets it up: whole word table for drafts", vocab="full")
     show("  with 1.2 x faster expert and search kernels (tune)", rows=True, expert_gain=1.2)
     show("  32K window", ctx=32768)
+    show("RTX 3060 12 GB alone, 256K window", main="RTX 3060", helper=None)
     show("RTX 2060 alone, 256K window", helper=None)
     show("GTX 1660 alone, 256K window, smaller draft layer", main="GTX 1660", helper=None, draft_mib=400)
     print("published runs, one card each, new chat")

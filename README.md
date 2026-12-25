@@ -20,6 +20,7 @@ UD-IQ3_XXS, Strata, 256K window.
 | Your hardware | Chat tok/s | Code tok/s |
 |---|---:|---:|
 | **RTX 2060 + GTX 1660** | **55-79** | **69-98** |
+| **RTX 3060 12 GB alone** | **54-77** | **67-96** |
 | RTX 2060 | 43-62 | 54-77 |
 | GTX 1660 | 34-48 | 42-60 |
 | Both GPUs + 1 board | 55-79 | 69-98 |

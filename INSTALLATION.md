@@ -4,6 +4,8 @@ Audience: an AI agent (or a script) that must install bun-engine end to end on a
 Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
 around a failed check: report it.
 
+On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not from `apt-get`.
+
 **Unless the human asks for something else, install this way:**
 
 | Want | Do |
@@ -76,6 +78,34 @@ Ubuntu/Debian packages (needs sudo, ask first):
 sudo apt-get update
 sudo apt-get install -y clang lld cmake ninja-build git python3 python3-pip curl pciutils numactl
 ```
+
+### NixOS
+
+For Strata and Muse on NVIDIA cards (sections 0-2, 7a, RTX 3060). `shell.nix` was only evaluated; **nothing here has run on a NixOS machine with a card.** The FPGA
+sections are not covered. Ask the human before changing the system configuration.
+
+1. Add to `/etc/nixos/configuration.nix`, then `sudo nixos-rebuild switch` and reboot:
+```nix
+{ pkgs, ... }: {
+  nixpkgs.config.allowUnfree = true;
+  hardware.graphics.enable = true;
+  services.xserver.videoDrivers = [ "nvidia" ];       # also needed without a desktop
+  hardware.nvidia.open = true;                        # GTX 16, RTX 20 and newer
+  programs.nix-ld.enable = true;                      # Strata's setup installs a ready-made engine
+  programs.nix-ld.libraries = with pkgs; [ stdenv.cc.cc zlib ];
+}
+```
+2. Check, then work inside the shell of this repository (it brings CUDA 12, cmake, ninja, git, Python and aria2):
+```bash
+nvidia-smi --query-gpu=name,driver_version --format=csv   # check: every card, driver 580 or newer
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
+nix-shell                                                 # the first time downloads several GB for CUDA
+nvcc --version                                            # check: release 12.x
+```
+If `git` is missing for the clone: `nix-shell -p git`. With a driver older than 580 set
+`hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.latest;` (in `{ config, pkgs, ... }:`).
+
+Instead of the `apt-get` lines of section 1 nothing else is installed. Run every later command inside `nix-shell`.
 
 ## 2. Get the source
 
@@ -422,7 +452,7 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # check: "ready   : qw
 
 - **With 16 GB RAM do not run both at once** (see above): run one model alone, as below.
 - **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 scripts/bantam.sh muse --ctx 16384` (`2,1` adds the 1660).
-- **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. No speed estimate for Qwen4 on this card.
+- **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code.
 - **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
 - Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
 
@@ -627,6 +657,7 @@ Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#
 | GPU | New chat | Code | Window full | Code, full |
 |---|---:|---:|---:|---:|
 | **RTX 2060 + GTX 1660** | **55-79** | **69-98** | 48-69 | 60-86 |
+| RTX 3060 12 GB alone | 54-77 | 67-96 | 47-67 | 58-83 |
 | RTX 2060 | 43-62 | 54-77 | 39-55 | 48-69 |
 | GTX 1660 | 34-48 | 42-60 | 30-43 | 37-54 |
 
