@@ -2,6 +2,8 @@
 
 Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
 
+**Target PC: 16 GB RAM.** The estimates here assume enough RAM; with 16 GB expect less (not measured). Two models at once and `dual` need more.
+
 **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 as UD-IQ3_XXS and Muse (now the ternary hybrid) comes before AitherZeal.
 
 - [ ] **Muse ternary hybrid:** run it on the GPUs (`download muse`, `CARDS=0`), then `bench`.
