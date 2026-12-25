@@ -66,8 +66,19 @@ No `model` or `pack` step: the original file is used, and the experts are conver
   `CPU_BW=25` skips the measurement, `scripts/bantam.sh cpu-speed` prints it.
 - **Threads:** in the same case the expert threads stay awake for 2 ms after a layer (`TRITFABRIC_SPIN_US`) instead of 0.2 ms, because waking them in every
   layer cost 2-3 ms per token on the test machine. `tune` tries both.
-- **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S or Q4_K. Others (IQ4_XS, Q3_K, IQ2_*, ...) stay with
-  Bantam. `layers` reads the types from the file; the real UD-IQ3_XXS mix was not known when this was written.
+- **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S, IQ4_XS or Q4_K. Others (Q3_K, IQ2_*, ...) stay with
+  Bantam. `layers` reads the types from the file.
+- **The real UD-IQ3_XXS** (header read from Hugging Face on 2026-12-24): all 40 layers qualify.
+
+  | Layers | gate, up | down |
+  |---|---|---|
+  | 0-23 | IQ3_XXS | IQ3_S |
+  | 24-31 | IQ4_XS | Q4_K |
+  | 32-39 | IQ3_S | IQ4_XS |
+
+- **IQ4_XS** has 16 levels that are not evenly spaced, so it is rounded to the evenly spaced ones of Q4_K. On bell-shaped random weights the distance to
+  the original weights grows from 7.7 % to 10.1 % (IQ3_XXS itself has 21 %, Q4_K 7.1 %). `IQ4XS=0` keeps these 16 layers off the boards. When the boards do not
+  hold all layers, those that convert without this loss go first. The effect on answers has not been measured.
 - **Two trips** per layer (gate + up, then down) instead of one with the ternary experts. They overlap: the second trip of an expert starts
   as soon as its first one is back, while the boards work on the next expert.
 - **Speed model:** `python3 scripts/estimate_tps.py`, based on measured board cycles and Bantam's measured GPU profile. Not a measurement.
