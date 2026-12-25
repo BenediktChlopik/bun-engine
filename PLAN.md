@@ -249,7 +249,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
@@ -262,7 +262,7 @@ Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, a
 **Ausgangslage**
 - Die Paper-Belege stammen aus Modellen mit 19M bis 164M Parametern (Hauptbefund ProntoQA). Für 30B gibt es keine Belege.
 - Basis: Muse Glimmer 1.5 30B, dicht. Datei: `muse-q4k` (die ternären Varianten sind laut dieser Datei schlechter).
-- Offen: Volltext des Papers (Loss-Gewichte, Halte-Kriterium, Decoder, Trainingsdetails) und Code oder Gewichte der Autoren.
+- Offen: Code und Gewichte der Autoren. Das Paper ist gelesen; eine eigene Umsetzung nach dem Paper liegt in [research_notes/stepjepa](research_notes/stepjepa/README.md).
 
 **Hypothesen**
 - H1: Ein StepJEPA-Adapter (<1 % zusätzliche Parameter) auf Muse Q4_K erreicht bei einer Reasoning-Aufgabe mindestens die Genauigkeit des CoT-Baselines bei gleichem Token-Budget, oder liegt knapp darunter mit deutlich weniger generierten Tokens.
@@ -285,4 +285,6 @@ Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, a
 - Die Qualität von Muse Q4_K für diese Aufgabenart ist nicht geprüft.
 - Engine-Integration ist ein eigener, späterer Schritt.
 
-**Nächster Schritt:** Schritt 0, Volltext des Papers lesen und die offenen Punkte eintragen.
+**Stand (26.12.2026):** Prototyp mit Tests (kleines Modell, eigene Toy-Aufgaben, nicht auf Muse). Noch kein Vergleichslauf mit Ergebnis.
+
+**Nächster Schritt:** den Vergleich auf dem kleinen Modell mit 3 Seeds laufen lassen und die Zahlen eintragen.

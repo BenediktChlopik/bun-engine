@@ -1,0 +1,40 @@
+# StepJEPA against Chain-of-Thought (issue #4)
+
+[StepJEPA](https://arxiv.org/abs/2611.40377) replaces the written reasoning steps with predicted latent vectors. [`stepjepa.py`](stepjepa.py) is
+written from the paper (version 3) and compares it with three controls on one causal LM: the same without the JEPA loss, Chain-of-Thought and
+direct answering. No code of the authors or of others is used.
+
+**State:** the parts work ([test](../../tests/bantam/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
+**No comparison has been run to a result.** The only run was 300 training steps to see that it runs; all methods were near chance.
+
+```bash
+# tiny model from scratch, CPU; needs torch and transformers. About 10 minutes per 1,000 steps for all four methods on 2 cores
+python3 research_notes/stepjepa/stepjepa.py compare --steps 6000 --seeds 0,1,2 --out runs/stepjepa_chain.json
+python3 research_notes/stepjepa/stepjepa.py compare --task pronto --steps 6000 --seeds 0,1,2 --out runs/stepjepa_pronto.json
+# a pretrained model with LoRA (needs peft and a GPU); never run
+python3 research_notes/stepjepa/stepjepa.py compare --backbone openbmb/MiniCPM5-1B --lr 8e-4 --head-lr 0.5 --cot-weight 1
+```
+
+The table at the end has the accuracy for each number of steps (`*`: deeper than in training), the forward passes, the time and the training time.
+
+## Against the paper
+
+- **As in the paper:** one model in four roles told apart by role embeddings; 2 attention-pooled latent vectors per step with a LayerNorm without
+  weights; block-causal predictor with 2 draft passes; halting head; step decoder on true and predicted latents; answer from predicted latents
+  only; 2 self-rollouts; loss weights 1; SIGReg with 256 directions and 17 points; all latent steps at one rotary position, jitter up to 16.
+- **Smaller or simpler here:** a 4-layer Llama of width 128; two small tasks of its own (a chain of operations mod 10, and a ProntoQA-like
+  chain of "every A is a B"); batch 32 instead of 128; no dropout in the backbone; the JEPA weight rises over the first 20 % of the steps
+  (paper: 3,000 steps); no mixing of true latents into the answer pass and no scheduled sampling.
+
+So a result with the tiny model says how the method behaves on these toy tasks. It does not reproduce the paper's numbers.
+
+## What others report (read, not checked)
+
+- **Paper:** on GSM8K with a 1B model, StepJEPA reaches 46.7 % and Chain-of-Thought 62.0 % (table 2). It is ahead on some tasks with more steps
+  than in training (iGSM with 8 steps: 80.5 % against 55.5 %) and on ProntoQA with a 19M model (98.6 % against 49.3 %). Training the 1B model on
+  GSM8K took about 83 GPU-hours, Chain-of-Thought about 0.9 (table 17).
+- **The [demo](https://huggingface.co/spaces/banyohavlusu23/MiniCPM5-1B-StepJEPA-Demo)** replays recorded traces. In 5 of its 6, StepJEPA takes
+  longer than Chain-of-Thought, although it needs 3.7 to 7.4 times fewer forward passes. Its answer at depth 10 is wrong.
+- **The [model behind the demo](https://huggingface.co/banyohavlusu23/MiniCPM5-1B-StepJEPA)** (its card calls it an independent implementation;
+  4 latent vectors, LoRA rank 32): 15 % on 100 GSM8K problems against 46 % for Chain-of-Thought. On a synthetic depth task it falls from 91 % at
+  2 steps to 7 % at 12, while Chain-of-Thought stays at 97 to 100 %.
