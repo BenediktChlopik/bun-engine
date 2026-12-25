@@ -377,6 +377,52 @@ scripts/bantam.sh pools up                          # check: "ready   : NAME" fo
 - Every model is its own process, so a crash stops only that pool.
 - Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` (stand-in servers).
 
+#### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
+No board needed. Not tested on real cards. Needs the CUDA toolkit (for Muse). Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
+
+1. Find the card numbers. In the steps below the 2060 is `0` and the 1660 is `1`; swap them if your list differs.
+```bash
+nvidia-smi -L                                     # check: one line per card, with number and name
+```
+2. Prepare Qwen4 (Strata, on the 2060):
+```bash
+scripts/bantam.sh download UD-IQ3_XXS
+scripts/bantam.sh strata setup --gpu 0            # check: the last line starts with "ready"
+```
+3. Prepare Muse (llama.cpp, on the 1660):
+```bash
+scripts/bantam.sh build-fast                      # check: no error at the end
+scripts/bantam.sh download muse
+CARDS=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 scripts/bantam.sh muse --ctx 8192 --dry-run   # check: it names the GTX 1660, no error
+```
+4. Write `runs/pools.json` (`cores`: physical CPU cores per model; these are for a CPU with 6, adjust to yours):
+```bash
+mkdir -p runs
+cat > runs/pools.json <<'JSON'
+{"port": 8000,
+ "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
+ "pools": {
+  "qwen": {"engine": "strata", "gpus": "big", "cores": 4},
+  "muse": {"engine": "muse", "gpus": "small", "cores": 2, "args": ["--ctx", "8192"]}}}
+JSON
+```
+5. Check, then start:
+```bash
+scripts/bantam.sh pools plan    # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
+scripts/bantam.sh pools up      # check: "ready   : qwen" and "ready   : muse"
+```
+6. In a second terminal, one request per model:
+```bash
+for m in qwen muse; do
+  curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"model":"'$m'","messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'; echo
+done                            # check: a sensible answer from each
+```
+
+- Muse (11.7 GB) does not fit the 1660's 6 GB: most of it runs on the CPU from RAM, so expect it to be much slower than on the card alone.
+- Both models need their RAM at the same time and share the CPU's memory bandwidth. Check `free -h` while both run; heavy swapping means too little RAM.
+- Ctrl-C stops both.
+
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
 section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `scripts/bantam.sh build-fast`. The expert-only
