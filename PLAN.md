@@ -2,6 +2,34 @@
 
 Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
 
+## Priority 1: LuckySpec expert pruning in Strata
+
+**State: idea, nothing built.** This comes before everything else in this plan.
+
+**Goal:** faster coding and agent work on the RTX cards, by loading fewer experts while Strata checks drafted tokens. Small changes in the output are accepted,
+so it is **opt-in and off by default**.
+
+**Source:** [LuckySpec](https://arxiv.org/abs/2612.19204). Its authors report +5.9-12.3 % decode on Qwen4-35B-A3B in Strata with about 43 % fewer distinct experts per check,
+and accuracy close to unpruned (HumanEval 89.0 against 90.2 %, GSM8K 96 against 97 %).
+
+**Not the same as here:** they used a 24 GB L4, the Q4_K_M file and a distilled draft model. Here it is 6 GB cards and UD-IQ3_XXS, where many experts are computed on the CPU
+or uploaded. The gain can be larger, smaller or none. For that case the paper has a variant that weighs whether an expert is already in VRAM (CoPrune-Cost).
+
+**Steps**
+
+- [ ] **1. Build Strata from source.** `strata setup` installs a ready-made engine; the source of the pinned commit is in `runs/strata/src/engine`. **Goal:** an unchanged build of our own, as fast as the ready-made one.
+- [ ] **2. Baseline.** `strata tune`, then `bench --runs 3 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
+      `strata tune` already tries `STRATA_SPEC_COST` (draft length follows cost), so measure with the tuned setting.
+- [ ] **3. Count first.** Log which experts each drafted token picks and their router weights. **Goal:** see how many distinct experts pruning could remove. Stop if it is few.
+- [ ] **4. CoPrune as a switch,** off by default: per check window, skip the experts that matter least, before their weights are loaded. Kept as a patch against the pinned commit.
+- [ ] **5. Compare** on and off: speed, coding tasks, `benchmarks/run_quality_bench.py` if it can talk to the Strata server.
+- [ ] **6. Optional:** the CoPrune-Cost variant, then the paper's guard (DriftGuard) if answers get worse.
+
+**Keep it if** decode is at least 5 % faster on our own coding tasks and no task that passed before fails. Otherwise drop it and try
+[LibraSpec](https://arxiv.org/abs/2608.08721) or [AgSpec](https://arxiv.org/abs/2610.01108).
+
+**Open:** whether the authors published code has not been checked.
+
 ## TODO: more tok/s
 
 All gains are estimates; nothing has run on a real GPU or board. They do not simply add up.
