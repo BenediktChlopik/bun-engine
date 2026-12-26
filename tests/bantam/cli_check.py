@@ -392,6 +392,24 @@ def pool_checks(d, env, cli):
     check("no model starts: an error, nothing left running", r.returncode != 0 and "no model of the pool started" in r.stderr
           and not os.path.exists(d + "/state/pool.json") and "nothing is running" in cli("status").stdout, out(r))
 
+    with open(d + "/nvidia-smi", "w") as f:  # three cards: what "pool mode" reads, and what the pool itself checks
+        f.write('#!/bin/sh\ncase "$*" in *index,name,memory.total,memory.used*) printf "0, NVIDIA GeForce RTX 2060, 6144, 5\\n1, NVIDIA GeForce GTX 1660, 6144, 5\\n'
+                '2, NVIDIA GeForce RTX 3060, 12288, 5\\n";; *index,memory.total*) printf "0, 6144\\n1, 6144\\n2, 12288\\n";; *) exit 1;; esac\n')
+    r = cli("pool", "mode", "per-card")
+    got = cfg()["pools"]
+    check("pool mode per-card: Muse on the fastest card, Qwen4 on the next, the old file kept", r.returncode == 0 and got["muse"]["gpus"] == [2]
+          and got["qwen"]["gpus"] == [0] and "off" not in got["muse"] and os.path.exists(file + ".bak"), out(r))
+    r = cli("pool", "mode", "bundled")
+    got = cfg()["pools"]
+    check("pool mode bundled: every card for one model, the other one waits", r.returncode == 0 and got["qwen"]["gpus"] == got["muse"]["gpus"] == [2, 0, 1]
+          and got["muse"]["off"] is True and "off" not in got["qwen"], out(r))
+    r = cli("model", "switch", "muse")
+    got = cfg()["pools"]
+    check("... and model switch changes over", r.returncode == 0 and got["qwen"]["off"] is True and "off" not in got["muse"], out(r))
+    before = cfg()
+    r = cli("pool", "mode", "both")
+    check("pool mode: only per-card and bundled", r.returncode != 0 and "per-card" in r.stderr and cfg() == before, out(r))
+
 
 def main():
     with tempfile.TemporaryDirectory() as d:

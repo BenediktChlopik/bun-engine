@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -763,6 +764,50 @@ def web(names, got, extra):
 @command("pool", "card pools, models and what is loaded", web=False)
 def pool_list(names, got, extra):
     overview()
+
+
+def mode_pools(mode, order, glimmer15):
+    """the models of a mode; order: the cards of this PC, the fastest first; glimmer15: the fastest one can run that engine of Muse"""
+    if mode == "bundled":  # both in the file, one loaded: it gets every card. bun-engine model switch changes over
+        return {"qwen": {"engine": "strata", "gpus": order},
+                "muse": {"engine": "muse", "gpus": order, "args": ["--ctx", "262144"], "off": True}}
+    muse = ["--glimmer15", "--ctx", "65536"] if glimmer15 else ["--ctx", "16384"]  # two models: the window stays small for the RAM
+    return {"muse": {"engine": "muse", "gpus": order[:1], "args": muse},
+            "qwen": {"engine": "strata", "gpus": order[1:2]}}
+
+
+@command("pool mode", "write the pool for this PC: per-card = one card for each model, bundled = all cards for one model at a time",
+         args=[arg("MODE", hint="per-card or bundled")], options=[NO_WAIT], label="Set mode", confirm="Replace the pool file with the mode {0}?")
+def pool_mode(names, got, extra):
+    mode = names[0]
+    if mode not in ("per-card", "bundled"):
+        die("pool mode per-card, or pool mode bundled")
+    pools_module()
+    import glimmer15
+    import strata
+    cards = strata.cards()
+    if not cards:
+        die("nvidia-smi finds no card")
+    if mode == "per-card" and len(cards) < 2:
+        die("one card only: run one model alone (bun-engine start muse, or start qwen)")
+    fast = "RTX 30" in cards[0][1].upper() and cards[0][2] >= glimmer15.NEEDS
+    ready = fast and all(os.path.isfile(x) for x in [glimmer15.RUNNER, glimmer15.MODEL] + [glimmer15.MODELS + "/packed-int4/" + f for f in glimmer15.TOKENIZER])
+    cfg = config()
+    old = bool(cfg["pools"])
+    cfg["gpu_pools"], cfg["pools"] = {}, mode_pools(mode, [c[0] for c in cards], ready)
+    _, warnings = checked(cfg)
+    if old:
+        shutil.copyfile(POOLS, POOLS + ".bak")
+        say("kept    : the pool file from before as %s.bak" % rel(POOLS))
+    say("mode    : %s" % mode)
+    for name, m in cfg["pools"].items():
+        say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine model switch %s)" % name if m.get("off") else ""))
+    if mode == "per-card":
+        say("muse    : %s" % ("the engine of build-glimmer15" if ready else
+                              "llama.cpp (the faster engine for an RTX 30: build-glimmer15, download muse-glimmer15, then this again)" if fast else "llama.cpp"))
+    for w in warnings:
+        say("note    : %s" % w)
+    apply(cfg, waits="no-wait" not in got)
 
 
 @command("pool add", "name a group of cards, or change it", args=[arg("NAME", hint="big")],
