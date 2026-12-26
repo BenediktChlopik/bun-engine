@@ -452,7 +452,7 @@ No answer here has a speed measured on your cards yet.
 
 ### Try first (for the 3-bit models)
 
-1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 54-77 tok/s on the RTX 3060 would become about 57-86, at some risk to answer quality.
+1. **LuckySpec on Qwen4 + Strata**, opt-in ([in the plan](PLAN.md#3-luckyspec-expert-pruning-in-strata)). *What if:* if the paper's gain carried over, the estimated 54-77 tok/s on the RTX 3060 would become about 57-86, at some risk to answer quality.
 2. **Adaptive step length.** Strata already has `STRATA_SPEC_COST`; measure that first, then LibraSpec or HybridSpec.
 3. **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](docs/lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
    on code edits and new files; more only for text that is not in the chat.

@@ -1,38 +1,62 @@
 # Plan
 
-Roadmap and background. All tok/s are estimates unless marked as measured. Using the engine: [README](README.md), [INSTALLATION.md](INSTALLATION.md).
+Open work only. What is finished is described in the [README](README.md), [INSTALLATION.md](INSTALLATION.md) and [docs](docs/). All tok/s are
+estimates unless marked as measured.
 
 **Target PC: NixOS, Ryzen 7 5800X, 24 GB RAM, one RTX 3060 12 GB** ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)). `dual` needs more RAM. Estimates for other cards or CPUs do not carry over.
+**Use:** coding and agents, general chat, long contexts up to 256K.
+**Run on this PC so far** (26 December 2026): `build-fast`. No model has answered there and nothing is measured.
 
-**Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)): work on Qwen4 as UD-IQ3_XXS and Muse (now the ternary hybrid) comes before AitherZeal.
+**Order:**
 
-- [ ] **Muse ternary hybrid:** run it on the GPUs (`download muse`, `CARDS=0`), then `bench`.
-- [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
-- [ ] **Muse on one RTX 3060:** `download muse-fast`, then `bench` with `--fast`, without the draft model, and with other `DFLASH_N`; also
-      `muse-iq3` with and without `--no-ngram`. Built: a faster 3-bit kernel, drafting from repeated text and `--fast`
-      ([details](docs/muse.md#one-rtx-3060-alone)); never run on a card.
-- [ ] **`--kv-host` at 256K:** `bench --fill 30000` with and without it ([details](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram)).
-- [ ] **Muse at 256K and NixOS (issue #5, open):** by llama.cpp's estimate all layers fit a free 3060
-      ([table](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits)). Waiting for a run on the NixOS PC.
+1. [Muse ternary hybrid on the RTX 3060](#1-muse-ternary-hybrid-on-the-rtx-3060)
+2. [Qwen4 with Strata, for coding](#2-qwen4-with-strata-for-coding)
+3. [LuckySpec](#3-luckyspec-expert-pruning-in-strata)
+4. [Coding LoRA](#4-coding-lora-issue-2)
+5. [Embeddings](#5-embeddings)
+6. [StepJEPA](#6-stepjepa)
 
-## Priority 1: LuckySpec expert pruning in Strata
+The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
+Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
 
-**State: the tools to measure are built and tested without a GPU. Nothing measured, no engine change.** This comes before everything else in this plan.
-[Notes and how to measure](research_notes/luckyspec/README.md)
+## 1. Muse ternary hybrid on the RTX 3060
 
-**Goal:** faster coding and agent work on the RTX cards, by loading fewer experts while Strata checks drafted tokens. Small changes in the output are accepted,
-so it is **opt-in and off by default**.
+The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#second-option-on-one-rtx-3060-12-gb-muse-ternary)). By llama.cpp's
+estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context; at 256K 3 layers run from RAM, which is accepted (8 layers with
+11,300 MiB free, as with a desktop on the card). At 16K it needs 11,125 MiB free to sit on the card whole.
+
+- [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
+      (expect 0 layers on the CPU), then `muse --ctx 16384`. Are the answers usable?
+- [ ] **Measure:** `bench`, then `bench --fill 30000`.
+- [ ] **Long contexts:** 64K, 128K, 256K. At 256K with and without [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram): it keeps
+      every layer on the card, but the CPU then computes the full attention. Issue #5 still waits for this run.
+- [ ] **Drafting:** `bench` with and without [`--lookup`](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests).
+- [ ] **Compare with 3-bit for speed:** `download muse-fast`, then `bench` with [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the
+      draft model, with other `DFLASH_N`, and with and without [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence); also `muse-iq3`
+      with and without `--no-ngram`. Run `unset MUSE_MODEL` before going back to the hybrid.
+- [ ] **INSTALLATION.md** still calls Q4_K the main path for Muse on one 3060. Make it the hybrid.
+
+## 2. Qwen4 with Strata, for coding
+
+Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It has not run on this PC.
+
+- [ ] `strata setup`, `strata run`, `strata tune`, then `bench --runs 3 --json` and `bench --fill 200000`.
+- [ ] `strata lookup build`, then `strata lookup replay` on your own sessions; `strata run` with and without `--lookup`.
+- [ ] `strata run` with `--parallel 2` ([two commands](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It mainly shortens waiting.
+      On a similar model and a 12 GB card others got little more total speed than one at a time with drafts (0.99-1.15x,
+      [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
+- [ ] DFlash2 acceptance and tok/s.
+
+## 3. LuckySpec: expert pruning in Strata
+
+**Goal:** faster coding and agent work, by loading fewer experts while Strata checks drafted tokens. Small changes in the output are accepted, so it is
+**opt-in and off by default**. The [tools to measure](research_notes/luckyspec/README.md) are built and tested without a GPU. Nothing measured, no engine change.
 
 **Source:** [LuckySpec](https://arxiv.org/abs/2612.19204). Its authors report +5.9-12.3 % decode on Qwen4-35B-A3B in Strata with about 43 % fewer distinct experts per check,
-and accuracy close to unpruned (HumanEval 89.0 against 90.2 %, GSM8K 96 against 97 %).
+and accuracy close to unpruned (HumanEval 89.0 against 90.2 %, GSM8K 96 against 97 %). They used a 24 GB L4, the Q4_K_M file and a distilled draft model. Here many
+experts of UD-IQ3_XXS are computed on the CPU or uploaded, so the gain can be larger, smaller or none. For that case the paper has a variant that weighs whether
+an expert is already in VRAM (CoPrune-Cost).
 
-**Not the same as here:** they used a 24 GB L4, the Q4_K_M file and a distilled draft model. Here it is 6 GB cards and UD-IQ3_XXS, where many experts are computed on the CPU
-or uploaded. The gain can be larger, smaller or none. For that case the paper has a variant that weighs whether an expert is already in VRAM (CoPrune-Cost).
-
-**Steps**
-
-- [x] **Look first:** where Strata routes, what it already skips (`STRATA_ROUTE_TAIL_SKIP`, not active with a helper card) and what it can already log.
-- [x] **Tools:** `hardware/collect.sh`, `profiler/analyze.py` (experts per check with and without pruning), event schema; `tests/bantam/luckyspec_check.py`.
 - [ ] **1. Build Strata from source.** `strata setup` installs a ready-made engine; the source of the pinned commit is in `runs/strata/src/engine`. **Goal:** an unchanged build of our own, as fast as the ready-made one.
 - [ ] **2. Baseline.** `strata tune`, then `bench --runs 5 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
       `strata tune` already tries `STRATA_SPEC_COST` (draft length follows cost), so measure with the tuned setting.
@@ -44,54 +68,61 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 - [ ] **6. Optional:** the CoPrune-Cost variant, then the paper's guard (DriftGuard) if answers get worse.
 
 **Keep it if** decode is at least 5 % faster on our own coding tasks and no task that passed before fails. Otherwise drop it and try
-[LibraSpec](https://arxiv.org/abs/2608.08721). [AgSpec](https://arxiv.org/abs/2610.01108)-style lookup is built ([docs/lookup.md](docs/lookup.md)).
-For Muse, both LibraSpec (`--draft-alpha`) and the lookup (`--lookup`) are built and wait to be measured on a card: `bench` with and without
-([docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)).
+[LibraSpec](https://arxiv.org/abs/2608.08721).
 
 **The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
-## Embeddings and a coding LoRA (issues #1 and #2)
+## 4. Coding LoRA (issue #2)
 
-- [x] **Embeddings with [Brainsmith](research_notes/brainsmith/README.md):** it builds for AMD FPGAs only, so the Arria 10 boards cannot be targets. Its BERT
-      example was run up to the resource estimates. For embeddings on this PC, use the GPU or CPU.
-- [x] **[Coding LoRA](research_notes/fable5_lora/README.md), phase 1:** llama.cpp can switch an adapter on and off today (tested on a tiny model), Strata has no general
-      adapter loader. No training on the FABLE-5 traces, which are Claude outputs.
-- [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
-- [x] **[Coding LoRA tools](docs/lora.md):** data check and split, training (PEFT/TRL), conversion, on/off in llama.cpp, a merged copy of the model for Strata,
-      comparison with and without. Run on the CPU with a tiny random model; not on a GPU or real Qwen4.
-- [x] **Coding LoRA, the ready-made adapter's format (issue #2):** `lora convert` reads the published `.safetensors` file, and `lora fit` and
-      `merge` join weights that llama.cpp holds in pairs. Tested with a tiny model and a made-up adapter in that format, not with the real file.
-- [ ] **Coding LoRA, next (issue #2, open):** run the [steps](docs/lora.md#the-ready-made-coding-adapter-issue-2) for the
+The [tools](docs/lora.md) are built and tested with a tiny model. No training on the FABLE-5 traces, which are Claude outputs.
+
+- [ ] Run the [steps](docs/lora.md#the-ready-made-coding-adapter-issue-2) for the
       [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) on the GPU:
       does `lora check` accept it with the real files, does it answer better, and how much of it survives the rounding into UD-IQ3_XXS?
 
-## TODO: more tok/s
+## 5. Embeddings
 
-All gains are estimates; nothing has run on a real GPU or board. They do not simply add up.
+Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1) is closed as not planned. The FPGA route needs an AMD card
+([Brainsmith](research_notes/brainsmith/README.md)), so this is GPU or CPU work.
+
+- [ ] Serve a small embedding model with `llama-server --embeddings` on the CPU or the GPU.
+
+## 6. StepJEPA
+
+**Question:** does StepJEPA (latent step-by-step reasoning with a JEPA transition loss, arXiv 2611.40377) beat chain-of-thought (CoT) on a dense 30B model?
+Feasibility and effect only, no engine integration.
+
+**So far:** a prototype on a small model of our own, with its own toy tasks. In the [first run](research_notes/stepjepa/README.md#first-run) (1 seed) StepJEPA
+did no better than answering directly. No sign of an advantage yet. The paper's results come from models of 19M to 164M parameters.
+
+- [ ] Longer runs on the small model (better on a GPU), 3 seeds, with the ablation without the JEPA loss (`nojepa`).
+- [ ] Ask the authors for code and weights, check the licence.
+
+**Only if** StepJEPA comes close to CoT at the trained depths, go on to Muse (`muse-q4k`, the ternary files answer worse):
+
+- [ ] Baselines: CoT at a fixed token budget, and answering directly. Accuracy, tokens per answer, latency, tok/s.
+- [ ] An adapter (under 1 % more parameters) on attention and FFN projections, base weights frozen, trained on a rented GPU. Learning rate, batch size and
+      step count are fixed before. Stop if the validation loss does not fall.
+- [ ] Evaluate on a test set never used for tuning (ProntoQA first, then a GSM8K subset), 3 seeds or confidence intervals, with the ablation. Results go to `reports/`.
+
+**Promising only if** it matches CoT's accuracy with clearly fewer tokens, or beats it at the same budget, with confidence intervals.
+
+**Risks:** the effect may vanish or reverse at 30B; without the authors' code, a fault of the prototype cannot be told apart from a fault of the idea;
+Muse Q4_K is not checked on this kind of task.
+
+## FPGA boards (optional)
+
+- [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
+- [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
+- [ ] One real board (`board pack`, `board tune`, `bench`), then several.
+- [ ] How much the two `dual` servers slow each other (`bench --with`).
+
+### More tok/s
 
 | Upgrade | tok/s now -> possible | State |
 |---|---|---|
-| Strata instead of llama.cpp | 37-47 -> 55-79, code 41-47 -> 69-98 | built, needs your PC |
-| Strata speed switches (`strata tune`) | not estimated | built, needs your PC |
-| Muse on one RTX 3060: 3-bit file, faster kernel, drafts from repeated text ([details](docs/muse.md#one-rtx-3060-alone)) | 21 -> about 25, rewriting code 146-202 (measured by others, older llama.cpp) | built, needs your PC |
-| Drafts from project files and earlier requests (`strata lookup`, [measured](docs/lookup.md#what-it-saves)) | 1-6 % fewer steps on code edits and new files; time not measured | built, needs your PC |
-| Board as second server (`dual --strata`) | +15-21 for a second request, 0 for the first | built, needs your PC |
-| Its work divided for your CPU (`board pack`, `board tune`), CPU 0.5-0.6 x an i7-5820K | 11-13 -> 13-15 | built, simulated |
-| n-gram table: loaded completely, 16 disk reads at once instead of in a row | 2-5 % if RAM is short (measured: 1.36 -> 0.16 ms per token) | built |
-| CPU's weights in 2 MB pages | 2 % (measured without a board) | built |
 | [New core](#new-fpga-core-the-whole-model-on-the-boards) | see below | in work |
-| CPU share for Muse, 1 / 2 / 4 boards | 3.2-3.6 -> 4.9-5.0 / 5.5-5.6 -> 6.7-6.8 / 8.4-8.5 -> 9.1-9.3 | built, simulated |
-| Muse for [several users](docs/muse.md#several-users), 2-4 boards, total of 4 | 5.5-8.5 -> 16-24 | built, simulated |
-| More of `down` on the CPU (UD-IQ3), 3 / 4 boards | 26-29 -> 29-33 / 25-27 -> 30-33 (CPU at 30 GB/s) | built, simulated |
 | llama.cpp: all ten kernel fusions ([why](docs/gpu-launches.md)) | 36-42 -> at best 39-53; slower than Strata | idea |
-
-**Measure first**
-
-- [ ] GPUs alone: `strata run`, `strata tune`, `bench --runs 3 --json`, `bench --fill 200000`.
-- [ ] `strata lookup build`, then `strata lookup replay` on your own sessions; on the GPUs compare `strata run` with and without `--lookup`.
-- [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
-- [ ] One real board (`board pack`, `board tune`, `bench`), then several.
-- [ ] DFlash2 acceptance and tok/s; how much the two `dual` servers slow each other (`bench --with`).
 
 ### Several users: what could be done
 
@@ -110,10 +141,6 @@ Total tok/s of all users, estimated ([report](<reports/FPGA architectures for th
 | Today's bitstream, several slots | 5.5 / 7.2 / 8.5 | 16-17 / 19-21 / 21-24 | 17-19 / 20-23 / 23-27 |
 | New engine, 8 tokens per pass | 7.7 / 9.5 / 10.8 | 20-23 / 23-26 / 25-29 | 27-34 / 30-37 / 31-40 |
 
-- [x] **Muse with several slots:** `muse --users N`, `serve --muse --users N`, no new bitstream. Three users at once answer as alone (simulated boards).
-- [ ] **Measure Strata `--parallel 2`** ([two commands](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus), needs your PC). It mainly shortens
-  waiting. On a similar model and a 12 GB card others got little more total speed than one at a time with drafts (0.99-1.15x,
-  [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
 - [ ] **Four user slots in the new core**, designed in from the start. More users add little; 4 boards alone hold about 6 at 16K.
   [Design](fpga/rtl/nc/README.md#several-users); the linear attention takes several users (simulated), the rest comes with the sequencer.
 
@@ -173,28 +200,22 @@ Code, 4 boards, middle assumptions (94 tok/s):
 
 </details>
 
+The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are simulated. Open steps (the numbers are referred to elsewhere):
+
 - [ ] **0. Compare first:** `scripts/bantam.sh strata run`, then `scripts/bantam.sh bench`. If that is already fast enough, stop here
   ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
-- [x] **1. Speed model and design:** `python3 scripts/estimate_newcore.py`, [design](fpga/rtl/nc/README.md).
 - [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s with IQ3_XXS. Built and simulated (all formats bit-exact, 37 GB/s
-  at 200 MHz); still needs a Quartus build and a board.
+  at 200 MHz); left: a Quartus build and a board.
 - [ ] **3. Board-to-board exchange** without the CPU in between. **Goal:** below 10 us. The test works with today's bitstream and two boards:
   `build-linux/nc_probe --p2p`.
-- [ ] **4. Building blocks** in simulation, each checked against a reference:
-  - [x] matrix unit, board-to-board exchange, hyper-connections with norms, activation functions, 8-bit quantizer
-  - [x] all weight formats of UD-IQ3_XXS, twice the weights per cycle for experts
-  - [x] router and experts: a complete expert layer
-  - [x] linear attention next to the matrix unit, on the same DDR4; weights read ahead (**gain, simulated:** about 6 ms of 40 per step against one
-    thing after the other)
-  - [x] GPUs as helpers: the boards' side
-  - [x] output: the best 64 tokens of every position
-  - [ ] sparse attention, sequencer with its compiler, second PCIe window in the shell
-  - [ ] in the linear attention: convolution, norm of q and k, gated output norm (missing from the list before)
+- [ ] **4. The missing blocks** in simulation, each checked against a reference:
+  - [ ] sparse attention, sequencer with its compiler and the weight packer, second PCIe window in the shell
+  - [ ] in the linear attention: convolution, norm of q and k, gated output norm
 - [ ] **5. GPU program for the most used experts**, a kernel that stays on the GPU. **Gain (estimate):** code 82-101 → 112-146 tok/s with 4 boards.
 - [ ] **6. One whole layer** in simulation, same numbers as the reference.
 - [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
 - [ ] **8. Quality:** weights outside the experts at 4 bits instead of 6 and 8. **Gain (estimate):** code 82-101 → 93-117 tok/s; loss unknown.
-  `scripts/bantam.sh trunk4` makes that model file (tried on a random-weight model); how much weaker it answers needs your GPUs.
+  `scripts/bantam.sh trunk4` makes that model file; how much weaker it answers needs your GPUs.
 
 Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 
@@ -249,47 +270,12 @@ How the llama.cpp estimates are calculated: `scripts/estimate_tps.py`.
 ## Tests
 
 With random-weight models of the real shape, simulated boards and CPU processes as GPUs, the output matches plain llama.cpp or the original engine
-(all tokens, or up to a near tie). Strata compiles for these cards but has not run.
-**Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
+(all tokens, or up to a near tie). `build-fast` compiles on the target PC; Strata compiles for these cards but has not run.
+**Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
-
-
-## StepJEPA-Experiment auf Muse Glimmer 1.5 30B (Plan)
-
-Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, arXiv 2611.40377) auf einem dichten 30B-Modell gegenüber Chain-of-Thought (CoT) einen messbaren Vorteil bringt. Zunächst nur Machbarkeit und Effekt, keine Engine-Integration.
-
-**Ausgangslage**
-- Die Paper-Belege stammen aus Modellen mit 19M bis 164M Parametern (Hauptbefund ProntoQA). Für 30B gibt es keine Belege.
-- Basis: Muse Glimmer 1.5 30B, dicht. Datei: `muse-q4k` (die ternären Varianten sind laut dieser Datei schlechter).
-- Offen: Code und Gewichte der Autoren. Das Paper ist gelesen; eine eigene Umsetzung nach dem Paper liegt in [research_notes/stepjepa](research_notes/stepjepa/README.md).
-
-**Hypothesen**
-- H1: Ein StepJEPA-Adapter (<1 % zusätzliche Parameter) auf Muse Q4_K erreicht bei einer Reasoning-Aufgabe mindestens die Genauigkeit des CoT-Baselines bei gleichem Token-Budget, oder liegt knapp darunter mit deutlich weniger generierten Tokens.
-- H0: Kein Unterschied oder schlechter.
-
-**Schritte**
-0. **Paper lesen und Lücken klären:** Volltext, Architektur des Adapters, Loss, Halte-Kriterium, Decoder. Autoren nach Code oder Gewichten fragen, Lizenz prüfen. Ergebnis: Dokument mit Hyperparametern und offenen Punkten.
-1. **Aufgabe festlegen:** Start mit ProntoQA (wie im Paper). Zweite Aufgabe (z. B. GSM8K-Teilmenge) nur für Generalisierung. Trainings-, Validierungs- und Testdaten strikt trennen, Testdaten nie zum Tuning.
-2. **Baselines messen (ohne StepJEPA):** Muse Q4_K mit CoT bei festem Token-Budget, Muse Q4_K ohne CoT. Messgrößen: Genauigkeit, mittlere generierte Tokens, Latenz, tok/s auf der Zielhardware.
-3. **Adapter-Prototyp:** Adapter auf Attention- und FFN-Projektionen, Basisgewichte eingefroren. Ein latenter Block pro logischem Schritt, Übergangsprädiktor im Repräsentationsraum, JEPA-Verlust gegen die Zielrepräsentation. Vorab am kleinen Modell (ca. 160M, falls verfügbar) prüfen, ob er überhaupt lernt. Unit-Tests für Shapes und Verlustabnahme auf Toy-Daten.
-4. **Training auf Muse:** gemietete GPU (Q4_K passt nicht auf 6-GB-Karten). Lernrate, Batchgröße und Schrittzahl vorab festlegen, nicht nach Ergebnis anpassen. Validierungsverlust mitloggen; fällt er nicht, Experiment abbrechen (gleiche Regel wie in `docs/lora.md`).
-5. **Evaluation:** Testset-Genauigkeit StepJEPA vs. CoT vs. direkt bei gleicher Token-Grenze. Mindestens 3 Seeds oder Konfidenzintervalle. Ablation ohne JEPA-Verlust, um dessen Beitrag zu zeigen.
-6. **Entscheidung:** Vorab festlegen. StepJEPA gilt als vielversprechend nur, wenn es CoT bei gleicher Genauigkeit mit deutlich weniger Tokens erreicht oder bei gleichem Budget besser ist, jeweils mit Konfidenzintervall. Ergebnisse in `reports/` ablegen.
-
-**Messgrößen:** Genauigkeit im Testset (Kern), mittlere Tokens pro Antwort, Latenz und tok/s, Validierungsverlust (Abbruchkriterium), Adapter-Parameterzahl (prüft die <1 %-Angabe).
-
-**Risiken**
-- Paper-Zahlen gelten für sehr kleine Modelle; der Effekt kann bei 30B verschwinden oder sich umkehren.
-- Ohne Code der Autoren ist der Prototyp ein Neubau; Fehler im Prototyp sind dann nicht vom Ansatz zu trennen.
-- Die Qualität von Muse Q4_K für diese Aufgabenart ist nicht geprüft.
-- Engine-Integration ist ein eigener, späterer Schritt.
-
-**Stand (26.12.2026):** Prototyp mit Tests (kleines Modell, eigene Toy-Aufgaben, nicht auf Muse). Erster Vergleichslauf (1 Seed, 3000 Schritte, [Zahlen](research_notes/stepjepa/README.md#first-run)): auf der Rechenketten-Aufgabe liegt StepJEPA auf dem Niveau des direkten Antwortens, CoT löst die trainierten Tiefen weitgehend; die ProntoQA-ähnliche Aufgabe hat in dieser Schrittzahl keine der beiden Methoden gelernt. Bisher kein Hinweis auf einen Vorteil.
-
-**Nächster Schritt:** längere Läufe auf dem kleinen Modell (besser auf einer GPU), 3 Seeds, mit der Ablation ohne JEPA-Verlust. Schritt 3 (Muse) erst, wenn StepJEPA dort in den trainierten Tiefen an CoT herankommt.
