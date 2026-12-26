@@ -13,10 +13,15 @@ no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as wel
 
 ## 🆕 Updates
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `55d1ffc`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `35f3936`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
 
 ### 2026-12-26
 
+- **`bun-engine`** (`83e7e72`): `start`, `stop`, `status` and `logs` for muse, qwen, embed and the pool, in the background ([commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-ins and a tiny model on the CPU, **not on a card**.
+- **Web page** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
+- **Models in the running pool** (`92af83c`): `bun-engine model add|load|unload|switch`; the other models keep running. With one card, `switch` swaps Muse and Qwen4 (**not tried with the real models**).
+- **Muse setup fixes** (`4fb643c`, `ee7eed0`, `850b021`, `fa5925c`): the planner tries `--ub 32` before it leaves a layer off the card, a set `MUSE_MODEL` is announced, and two fixes for the model downloads (one for NixOS).
+- **Coding adapter** (`c6ac530`): `lora` reads the DeepSeek adapter as published.
 - **`measure muse|qwen`** (`a8bb37f`): every measuring step of [PLAN.md](PLAN.md) in one command, with one report to send back. **Nothing measured on a card yet.**
 - **`strata build`, `strata run --own`** (`9cac2e2`): the pinned Strata compiled unchanged, beside the installed engine (LuckySpec step 1). Compiles with CUDA 12.8, **never run on a GPU**.
 - **`embed`** (`04ea783`): [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) with Qwen3-Embedding-0.6B on the CPU (`download embed`). Tried with a stand-in model only.
@@ -29,8 +34,33 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
 
 <details>
-<summary>All 9 commits of 2026-12-26</summary>
+<summary>All 38 commits of 2026-12-26</summary>
 
+- [`35f3936`](https://github.com/BenediktChlopik/bun-engine/commit/35f3936) docs: bun-engine, its web page and model management in the pool
+- [`83e7e72`](https://github.com/BenediktChlopik/bun-engine/commit/83e7e72) **host: bun-engine, a command line tool and web page for the servers and the pool**
+- [`92af83c`](https://github.com/BenediktChlopik/bun-engine/commit/92af83c) **host: pools: models are loaded and unloaded while the pool server runs**
+- [`08e1586`](https://github.com/BenediktChlopik/bun-engine/commit/08e1586) docs: README updates with measure, strata build and embed
+- [`571aad3`](https://github.com/BenediktChlopik/bun-engine/commit/571aad3) docs: StepJEPA without the JEPA loss, 1 seed
+- [`04ea783`](https://github.com/BenediktChlopik/bun-engine/commit/04ea783) **host: embed, a small embedding model beside the chat model**
+- [`9cac2e2`](https://github.com/BenediktChlopik/bun-engine/commit/9cac2e2) **host: strata build, the pinned engine compiled unchanged (LuckySpec step 1)**
+- [`a8bb37f`](https://github.com/BenediktChlopik/bun-engine/commit/a8bb37f) **host: measure muse|qwen, every measuring step of the plan in one command**
+- [`5a9b970`](https://github.com/BenediktChlopik/bun-engine/commit/5a9b970) docs: INSTALLATION leads with the Muse ternary hybrid on one RTX 3060
+- [`71f8112`](https://github.com/BenediktChlopik/bun-engine/commit/71f8112) docs: PLAN.md keeps open work only, Muse ternary hybrid on the 3060 first
+- [`252c88b`](https://github.com/BenediktChlopik/bun-engine/commit/252c88b) chore: merge PR #9, Muse ternary GPU fit and install check fixes
+- [`a1a879a`](https://github.com/BenediktChlopik/bun-engine/commit/a1a879a) docs: fix Muse install checks, say how much video memory the ternary files need
+- [`4fb643c`](https://github.com/BenediktChlopik/bun-engine/commit/4fb643c) fix: muse planner tries --ub 32 before it leaves a layer off the GPU
+- [`c3e6f9c`](https://github.com/BenediktChlopik/bun-engine/commit/c3e6f9c) chore: merge PR #6, coding LoRA tools and StepJEPA prototype
+- [`17ea359`](https://github.com/BenediktChlopik/bun-engine/commit/17ea359) chore: merge PR #8, Muse setup fixes
+- [`bdad853`](https://github.com/BenediktChlopik/bun-engine/commit/bdad853) fix: muse\_check compares with an f16 KV cache
+- [`ee7eed0`](https://github.com/BenediktChlopik/bun-engine/commit/ee7eed0) fix: an exported MUSE\_MODEL no longer changes the file unnoticed
+- [`7dbbd9b`](https://github.com/BenediktChlopik/bun-engine/commit/7dbbd9b) host: checksums for download muse and muse-q4k
+- [`850b021`](https://github.com/BenediktChlopik/bun-engine/commit/850b021) fix: download muse and muse-ternary take the files from compat/
+- [`fa5925c`](https://github.com/BenediktChlopik/bun-engine/commit/fa5925c) fix: model downloads through dl.sh run on NixOS
+- [`66a0ac6`](https://github.com/BenediktChlopik/bun-engine/commit/66a0ac6) docs: popular new inference engine papers and a click-through questionnaire in the README
+- [`05310b8`](https://github.com/BenediktChlopik/bun-engine/commit/05310b8) chore: merge main
+- [`bea9e67`](https://github.com/BenediktChlopik/bun-engine/commit/bea9e67) docs: first StepJEPA run against Chain-of-Thought (issue 4)
+- [`e5f7fba`](https://github.com/BenediktChlopik/bun-engine/commit/e5f7fba) fix: StepJEPA also learns from the teacher-forced pass
+- [`a554f3a`](https://github.com/BenediktChlopik/bun-engine/commit/a554f3a) docs: every commit in the README changelog, main features in bold
 - [`55d1ffc`](https://github.com/BenediktChlopik/bun-engine/commit/55d1ffc) INSTALLATION: Muse Q4\_K as main path on one RTX 3060, Muse ternary as second option
 - [`88bb505`](https://github.com/BenediktChlopik/bun-engine/commit/88bb505) docs: README without the speculative wild combinations
 - [`26b02da`](https://github.com/BenediktChlopik/bun-engine/commit/26b02da) docs: muse --draft-alpha and --lookup; why ReTopK is not built
@@ -40,6 +70,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - [`afd77c3`](https://github.com/BenediktChlopik/bun-engine/commit/afd77c3) README: Updates section with tok/s summary from all commits
 - [`ab0258c`](https://github.com/BenediktChlopik/bun-engine/commit/ab0258c) **host: muse --kv-host and own KV types for sliding-window layers (patches/fast-engine/04)**
 - [`c8c32e8`](https://github.com/BenediktChlopik/bun-engine/commit/c8c32e8) **host: muse --fast for more tok/s on one 12 GB card: small DFlash2 draft and GSQ-RCO IQ3\_XXS**
+- [`05e984b`](https://github.com/BenediktChlopik/bun-engine/commit/05e984b) bench: StepJEPA against chain-of-thought on small tasks (issue 4)
+- [`d1ca07f`](https://github.com/BenediktChlopik/bun-engine/commit/d1ca07f) docs: steps for the ready-made coding adapter (issue 2)
+- [`c6ac530`](https://github.com/BenediktChlopik/bun-engine/commit/c6ac530) **host: lora reads the DeepSeek adapter as published and joins paired weights (issue 2)**
+- [`8889bb1`](https://github.com/BenediktChlopik/bun-engine/commit/8889bb1) bench: coding tasks to compare a model with and without its adapter (issue 2)
 
 </details>
 
