@@ -155,7 +155,7 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
 
 ## 🔬 Research ideas (December 2026)
 
-Papers the engine could pick up. **One is built, AgSpec-style lookup ([docs/lookup.md](docs/lookup.md)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
+Papers the engine could pick up. **Two are built, both opt-in: AgSpec-style lookup ([docs/lookup.md](docs/lookup.md), also for Muse) and LibraSpec for Muse ([docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
 "What if" lines apply their ratio to this project's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
@@ -218,6 +218,7 @@ Every guess the big model checks can wake up more experts and costs GDN time, ev
 
 - **What it does:** Uses the drafter's own confidence to choose how many guesses to send. No training.
 - **What you get:** Short steps on hard text, long steps on predictable code. The cheapest way to test adaptive length here.
+- **Here:** built for Muse, off by default: `muse --fast --draft-alpha 2.2` ([how](docs/muse.md#--draft-alpha-draft-length-by-confidence)). Not for Strata.
 - *Output exact · effort S*
 
 #### [Sparse-MoE speculation model](https://arxiv.org/abs/2610.38981)
@@ -267,7 +268,7 @@ When a model edits a file, much of the output is a copy of text it has seen. Loo
 #### [AgSpec](https://arxiv.org/abs/2610.01108) ★
 
 - **What it does:** Searches the session and the opened files, not only the current prompt, and learns how long a copy to try.
-- **Here:** built, off by default: [docs/lookup.md](docs/lookup.md). Small gain so far, because Strata already looks up the chat itself.
+- **Here:** built, off by default: [docs/lookup.md](docs/lookup.md) for Strata, `muse --lookup DIR` for [Muse](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests). Small gain so far on Strata, because it already looks up the chat itself.
 - **What you get:** Reported: a coding benchmark went from 2.72x to 3.61x over plain decoding (Gemma3-27B, 16 parallel requests). Faster file rewrites in coding agents. Expect less for one user and for plain chat.
 - *Output exact · effort M*
 
@@ -373,8 +374,8 @@ Every token reads back parts of the conversation memory (the KV cache). It grows
 #### [ReTopK](https://arxiv.org/abs/2607.27692)
 
 - **What it does:** Attention reads only the most relevant entries. Instead of searching the whole history each time, this reuses the last candidates and searches fully now and then.
-- **What you get:** Reported 3.07x faster attention at 128K for 0.5 % worse perplexity. Long chats slow down less. Only the attention part gets faster.
-- ***Approximate** · effort S-M*
+- **What you get:** Reported 3.07x faster attention at 128K than exact Top-K, at 0.5 % worse perplexity than it. Against full attention, which this engine uses, the paper's table shows clear quality loss at 64K and more, so it is [not built](docs/muse.md#not-taken-over).
+- ***Approximate** · effort M-L*
 
 #### [KVSeal](https://arxiv.org/abs/2611.40469)
 

@@ -45,6 +45,8 @@ or uploaded. The gain can be larger, smaller or none. For that case the paper ha
 
 **Keep it if** decode is at least 5 % faster on our own coding tasks and no task that passed before fails. Otherwise drop it and try
 [LibraSpec](https://arxiv.org/abs/2608.08721). [AgSpec](https://arxiv.org/abs/2610.01108)-style lookup is built ([docs/lookup.md](docs/lookup.md)).
+For Muse, both LibraSpec (`--draft-alpha`) and the lookup (`--lookup`) are built and wait to be measured on a card: `bench` with and without
+([docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)).
 
 **The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
@@ -250,6 +252,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 
 ```bash
 for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```

@@ -111,6 +111,34 @@ CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 - **Compare on your own work:** `scripts/bantam.sh bench --runs 3` with `--fast`, then with `MUSE_MODEL` set to the same file without it.
   `DFLASH_N=8` drafts more tokens per step (default 4).
 
+### `--draft-alpha`: draft length by confidence
+
+```bash
+scripts/bantam.sh build-fast                                   # once: patches/fast-engine/05 and 06
+CARDS=0 scripts/bantam.sh muse --fast --draft-alpha 2.2 --ctx 16384
+```
+
+Without it the draft model drafts 4 tokens each time. With it, it drafts up to 15 and the engine hands Muse only as many as the draft model is
+sure of ([LibraSpec](https://arxiv.org/abs/2608.08721); 2.2 is the paper's value for DFlash, higher keeps longer drafts). The answers do not
+change. It needs a draft model, so it does nothing at 128K and more, where `--fast` leaves the draft out. **Gain: not measured.** The paper
+reports about 10 % over plain DFlash on Qwen3, on data-centre GPUs.
+
+### `--lookup`: drafts from files and earlier requests
+
+```bash
+CARDS=0 scripts/bantam.sh muse --ctx 16384 --lookup ~/code/my-project        # several folders: A:B
+```
+
+`ngram-mod` (on by default) copies from the running chat once 24 tokens match. The draft store of [AgSpec](https://arxiv.org/abs/2610.01108)
+also copies from the files of these folders, from reference texts (`--lookup-text FILE`, such as logs of earlier agent runs) and from earlier
+requests (`--lookup-session` for those alone). It asks for 4 matching tokens, or 8 when a draft model is loaded. The answers do not change.
+No extra video memory. **Gain: not measured**; for Strata, a replay saved only 1-6 % of the steps on code edits ([docs/lookup.md](lookup.md)).
+What is left out of folders, and why not to share such a server between people who must not see each other's text:
+[docs/lookup.md](lookup.md#what-it-keeps-in-memory).
+
+`tests/bantam/muse_draft_check.py` runs both options with tiny random models on the CPU: same tokens as llama.cpp alone, drafts from a project
+file and from an earlier request, secret and hidden files left out. Not tested: the real files, CUDA, any speed.
+
 ## What the planner chooses by itself
 
 The KV cache is `q4_0`, the smallest type (less precise; `--kv q8_0` or `f16` for more). Without boards and `--ub`, the first of these
@@ -165,6 +193,10 @@ follow `--kv`, so everything is `q4_0`.
     question does not look at. The next question of a chat or coding agent would have to read the whole prompt again.
   - [ShadowKV](https://arxiv.org/abs/2410.21465) and [InfiniGen](https://arxiv.org/abs/2406.19707) keep everything in RAM and fetch parts of
     it. They need a decomposition of keys or weights and a new attention kernel in llama.cpp.
+- **[ReTopK](https://arxiv.org/abs/2607.27692)** (issue 7): not built. Its "3.07x faster at 128K for 0.5 % worse perplexity" is measured against
+  exact Top-K attention, which itself already changes answers. Against full attention, which we use, the paper's table gives 4.4 % worse
+  perplexity at 128K and a needle-in-a-haystack score of 53 instead of 93 (64K: 93 instead of 98.5), and it is slower than full attention at 16K.
+  It also needs an own attention kernel.
 - **DFlash2 as default:** its gain is unmeasured here and the file above has no room for it; it is opt-in (`--dflash`, `--fast`).
 
 ## Q4_K with the boards

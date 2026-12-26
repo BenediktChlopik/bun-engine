@@ -3,6 +3,8 @@
 Strata already guesses the next tokens by looking them up in the request's own prompt and answer, and the model checks each guess. The **draft store** adds text
 that the request does not contain, after [AgSpec](https://arxiv.org/abs/2610.01108). A guess that is wrong costs time, not correctness.
 
+**Muse** has the same store: `scripts/bantam.sh muse --lookup DIR` ([docs/muse.md](muse.md#--lookup-drafts-from-files-and-earlier-requests)). This page is about Strata.
+
 > **Never run on a GPU.** The store's code and the replay are tested on a CPU. The engine with the store has not been compiled with CUDA yet.
 
 ## Use
