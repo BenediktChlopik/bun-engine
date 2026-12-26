@@ -9,6 +9,7 @@ On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not
 ## 1. Qwen4 on an RTX 2060 or GTX 1660 (16 GB RAM, 256K window)
 
 Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
+[`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) runs the server in the background; downloading and setting up stay with `scripts/bantam.sh`.
 
 **What was tested (2026-12-26): only without hardware.** Stand-ins played an RTX 2060, a GTX 1660 and both. The dry runs of `strata setup` and `strata run`
 and Strata's own PC check took the cards. No model was downloaded, installed or run, so there is **no measured speed**.
@@ -24,7 +25,7 @@ and Strata's own PC check took the cards. No model was downloaded, installed or 
 **The 256K window on 16 GB works by offloading.** The experts (about 14 GB) do not all stay in RAM; Strata reads what does not fit from the SSD by itself,
 with nothing to set. The older part of the window is in RAM as well (about 3 GB at 256K). That is slower than with everything in RAM; how much is **not
 measured**. Setup warns that the model may not load or may be very slow: go on, and report what happens. Close other programs first. To free about 1 GB of
-RAM and keep 256K, add `--kv q4_0` to `run` (answers change a little).
+RAM and keep 256K, add `--kv q4_0` to `start qwen` (answers change a little).
 
 Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On NixOS first do [the NixOS steps](#nixos).
 
@@ -33,20 +34,20 @@ git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && 
 scripts/bantam.sh download UD-IQ3_XXS
 scripts/bantam.sh strata setup --ctx 262144 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the RTX 2060
 scripts/bantam.sh strata setup --ctx 262144            # check: the last line starts with "ready"
-scripts/bantam.sh strata run --ctx 262144 --dry-run    # check: "cards" says the RTX 2060 computes (with two cards the GTX 1660 holds experts);
+bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the RTX 2060 computes (with two cards the GTX 1660 holds experts);
                                                        # "window" says 262144 tokens, 32768 of them on the card. A RAM warning is expected
-scripts/bantam.sh strata run --ctx 262144              # the first start takes a few minutes
+bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
-In a second terminal:
+Then:
 
 ```bash
-curl -s http://127.0.0.1:8080/health                  # check: "status": "ok" and "loaded": true
+bin/bun-engine status                                 # check: "qwen   ready"
 curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
 ```
 
-In the engine log (`runs/strata/src/terminal/strata-*.log`), `not enough RAM for the expert arena` or `experts via mmap` means it offloads to the SSD:
+`bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `not enough RAM for the expert arena` or `experts via mmap` means it offloads to the SSD:
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 With the GTX 1660 alone also read [its notes](#a-gtx-1660-computes-the-model).
 
@@ -84,8 +85,8 @@ Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file
 git submodule update --init
 scripts/bantam.sh build-fast                          # needs the CUDA toolkit
 scripts/bantam.sh download muse                       # ternary hybrid
-CARDS=0 scripts/bantam.sh muse --dry-run              # check: a plan, no error
-CARDS=0 scripts/bantam.sh muse --ctx 16384
+CARDS=0 bin/bun-engine start muse --dry-run           # check: a plan, no error
+CARDS=0 bin/bun-engine start muse --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 Quality and the other files: [docs/muse.md](docs/muse.md#the-model-files).
 
@@ -106,6 +107,8 @@ transport, the CUDA backend and all tok/s numbers are NOT verified on real hardw
   HF tokens) into files in the repo or into your replies.
 - Verify downloads with the SHA-256 given below; never disable TLS verification.
 - Work in a clone of this repository; all paths below are relative to the repo root (`$ROOT`).
+- Start, stop and watch the Muse, Qwen4, embeddings and pool servers with [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page). Both Muse and
+  Qwen4 use port 8080: `bin/bun-engine stop` one before the other.
 
 ## 1b. Requirements
 
@@ -319,36 +322,38 @@ Ask the human before the first two commands: they download about 28 GB and 3 GB.
 scripts/bantam.sh download UD-IQ3_XXS     # needs aria2 and the submodule
 scripts/bantam.sh strata setup --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)" and "--gpu N" with N = the fastest card
 scripts/bantam.sh strata setup            # check: the last line starts with "ready"
-scripts/bantam.sh strata run --dry-run    # check: "cards" names the right cards, "window" the wanted size
-scripts/bantam.sh strata run              # ready when the health check below answers; the first start takes a few minutes
+bin/bun-engine start qwen --dry-run       # check: "cards" names the right cards, "window" the wanted size
+bin/bun-engine start qwen                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
-In a second terminal:
+The server runs in the background: `bin/bun-engine logs qwen` shows its output, `bin/bun-engine stop qwen` ends it. Then:
 
 ```bash
-curl -s http://127.0.0.1:8080/health                 # check: "status": "ok" and "loaded": true
+bin/bun-engine status                    # check: "qwen   ready"
 curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'     # check: a sensible answer
 scripts/bantam.sh bench --runs 3 --json strata.json  # report the numbers
 ```
 
-If the answer is nonsense, start it with `--helpers none` (main card only), then with `--set STRATA_SM75_PERF=0`, and report which of them helps.
+If the answer is nonsense, stop it and start it with `--helpers none` (main card only), then with `--set STRATA_SM75_PERF=0`, and report which of them helps.
 
 **Two people at once:** does `--parallel 2` bring more tok/s in total, or does it only shorten the wait? Send the same two requests to both kinds of
 server and compare the lines "in total":
 
 ```bash
 scripts/bantam.sh bench --users 2 --json strata-queued.json     # server started as above (or with start-tuned.sh)
-scripts/bantam.sh bench --users 2 --json strata-parallel.json   # after a restart with --parallel 2
+bin/bun-engine stop qwen && bin/bun-engine start qwen --parallel 2
+scripts/bantam.sh bench --users 2 --json strata-parallel.json
 ```
 
 **Find the fastest settings** (stop the server first; about an hour, nobody needs to be there). It keeps what makes answers faster, and an exact
 switch also when it only reads prompts 10 % faster:
 
 ```bash
+bin/bun-engine stop qwen                  # tune starts and stops the server itself
 scripts/bantam.sh strata tune             # report the whole output and runs/strata/tune.json
 scripts/bantam.sh strata check            # check: "same answers". Otherwise leave out switches as it says
-runs/strata/start-tuned.sh                # from now on; takes the options of "strata run" as well, e.g. --port 8090
+bin/bun-engine start qwen                 # from now on: uses runs/strata/start-tuned.sh
 ```
 
 `failed` behind a try is normal for settings that do not fit these cards.
@@ -394,7 +399,7 @@ Never run on a real GPU: report errors word for word.
 
 ```bash
 scripts/bantam.sh strata lookup build                        # check: the last lines start with "built" and "now"
-scripts/bantam.sh strata run --lookup /path/to/your/project  # check: the log says "strata store: workspace ... files"
+bin/bun-engine start qwen --lookup /path/to/your/project     # check: the engine log says "strata store: workspace ... files"
 ```
 
 **Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
@@ -403,7 +408,7 @@ RTX 3060's generation (40 minutes on 2 CPU cores, less with more); **never run o
 
 ```bash
 scripts/bantam.sh strata build                               # check: the last lines start with "built" and "now"
-scripts/bantam.sh strata run --own                           # the same settings, our engine
+bin/bun-engine start qwen --own                              # the same settings, our engine (stop a running one first)
 scripts/bantam.sh measure qwen                               # then also has the line "strata, our build" to compare
 ```
 
@@ -413,7 +418,7 @@ nothing of it has run on a GPU. With an `adapter.gguf` for Qwen4:
 ```bash
 scripts/bantam.sh lora merge adapter.gguf --name coder      # a copy of the model files with the adapter added; needs build-fast
 Q4_MODELS=$PWD/models/lora/coder scripts/bantam.sh strata setup --label coder
-scripts/bantam.sh strata run --label coder                  # without --label: the model as it was
+bin/bun-engine start qwen --label coder                     # without --label: the model as it was
 ```
 
 **The coding adapter to try** (issue #2), ready-made ([model page](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF), 77 MB, Apache-2.0
@@ -486,8 +491,8 @@ main path ([Muse ternary on one RTX 3060](#muse-ternary-on-one-rtx-3060-12-gb-th
 scripts/bantam.sh build-fast                  # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
 scripts/bantam.sh download muse-q4k
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
-CARDS=4 scripts/bantam.sh muse --dry-run      # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
-CARDS=4 scripts/bantam.sh muse                # check in the log: "[bun-engine] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
+CARDS=4 bin/bun-engine start muse --dry-run   # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
+CARDS=4 bin/bun-engine start muse             # check in "bin/bun-engine logs muse": "[bun-engine] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
 ```
 Details and limits: `docs/muse.md`.
 
@@ -500,7 +505,7 @@ with a small stand-in model only, not yet with this one.
 ```bash
 scripts/bantam.sh build-fast                                 # if not done already
 scripts/bantam.sh download embed                             # check: "checksum ok"
-scripts/bantam.sh embed                                      # keeps running; OpenAI /v1/embeddings on port 8081
+bin/bun-engine start embed                                   # check: "ready   : http://127.0.0.1:8081/v1/embeddings"
 curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
 ```
 
@@ -545,13 +550,13 @@ again; the link stays the same. A web server started before 26 December 2026 can
 A running pool server keeps its old code until it is stopped and started.
 
 ### Hardware pools: several models
-`scripts/bantam.sh pools up` ([`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
+`bin/bun-engine start pool` (it runs [`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
 
 ```bash
 scripts/bantam.sh pools example > runs/pools.json   # then edit
 scripts/bantam.sh pools plan                        # check: every pool with its GPU, boards and cores, no "pools:" error
-scripts/bantam.sh pools up                          # check: "ready   : NAME" for every pool
+bin/bun-engine start pool                           # check: "ready   : NAME" for every model
 ```
 
 #### Several Qwen4 models
@@ -597,12 +602,12 @@ With [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page), which edi
 On one RTX 3060 one of the two big models fits at a time:
 
 ```bash
-bun-engine pool add main --gpus 0                       # optional: a name for a group of cards
-bun-engine model add muse --pool main -- --ctx 16384    # check: "added   : model muse"
-bun-engine model add qwen --pool main --off             # in the file, not loaded
-bun-engine start pool                                   # check: "ready   : muse"
-bun-engine model switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
-bun-engine pool                                         # card pools, models and what is loaded
+bin/bun-engine pool add main --gpus 0                       # optional: a name for a group of cards
+bin/bun-engine model add muse --pool main -- --ctx 16384    # check: "added   : model muse"
+bin/bun-engine model add qwen --pool main --off             # in the file, not loaded
+bin/bun-engine start pool                                   # check: "ready   : muse"
+bin/bun-engine model switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
+bin/bun-engine pool                                         # card pools, models and what is loaded
 ```
 
 | Command | What it does |
@@ -633,14 +638,14 @@ PC without one, or take the pure file.
 scripts/bantam.sh build-fast                                  # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # if it is still set, muse would run that file
 scripts/bantam.sh download muse                               # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384
 ```
 
 For the pure file, run `scripts/bantam.sh download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
 before the last command. The ternary kernels in CUDA have not been measured on these cards.
 
-**Measure it** (nothing of this has been measured on a card yet). Stop the server first; every setting loads the model again:
+**Measure it** (nothing of this has been measured on a card yet). Stop the server first (`bin/bun-engine stop muse`); every setting loads the model again:
 
 ```bash
 CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh measure muse --list   # the settings, and which download a missing one needs
@@ -654,8 +659,7 @@ report and the next one still runs. `--lookup /your/project` adds drafts from yo
 The ternary files answer worse than Q4_K: perplexity 9.25 for the hybrid and 16.93 for the pure file, against 6.3 for Q4_K (the authors'
 WikiText-2 numbers, [docs/muse.md](docs/muse.md#the-model-files)).
 
-To keep the server running in the background instead: `bin/bun-engine start muse --ctx 16384`, then `status`, `logs`, `stop`
-([commands](#bun-engine-start-stop-status-and-a-web-page)).
+The server runs in the background: `bin/bun-engine status`, `logs muse`, `stop muse` ([commands](#bun-engine-start-stop-status-and-a-web-page)).
 
 #### Second option on one RTX 3060 12 GB: Muse Glimmer Q4_K
 
@@ -673,12 +677,12 @@ export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gg
 3. Check the memory plan before the first run. `--dry-run` shows what goes on the card and the video memory per part (the `VRAM    :`
    line). `--plan-compare` lists, per KV cache type and buffer size, how many layers stay off the card:
 ```bash
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --plan-compare
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --plan-compare
 ```
 4. Run:
 ```bash
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384
 ```
 
 - `muse` picks the KV cache type and buffers to fit. `--kv q4_0` is the default; 256K is possible only if the plan says it fits.
@@ -706,22 +710,23 @@ scripts/bantam.sh download muse
 3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
 ```bash
 scripts/bantam.sh pools plan configs/pools-rtx3060.json   # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
-scripts/bantam.sh pools up configs/pools-rtx3060.json     # check: "ready   : qwen" and "ready   : muse"
+mkdir -p runs && cp -i configs/pools-rtx3060.json runs/pools.json   # ask the human before replacing an existing one
+bin/bun-engine start pool                                 # check: "ready   : qwen" and "ready   : muse"
 ```
 
 - **With less than 24 GB RAM, or with the 3060 as the only card, run one model alone,** as below.
-- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 scripts/bantam.sh muse --ctx 16384` (`2,1` adds the 1660).
+- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 bin/bun-engine start muse --ctx 16384` (`2,1` adds the 1660).
 - **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code.
 - **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
 - Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
 - **Most tok/s for Muse on the 3060 alone:** a 3-bit file with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model)). Ask the human
   before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
-  `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of `muse` (N: its number in `nvidia-smi -L`).
+  `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
 ```bash
 scripts/bantam.sh build-fast                                       # check: no error at the end
 scripts/bantam.sh download muse-fast                               # check: "checksum ok" twice
-CARDS=0 scripts/bantam.sh muse --fast --ctx 16384 --dry-run        # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
-CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
+CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
+CARDS=0 bin/bun-engine start muse --fast --ctx 16384
 ```
 
 #### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
@@ -740,7 +745,7 @@ scripts/bantam.sh strata setup --main 0           # check: the last line starts 
 ```bash
 scripts/bantam.sh build-fast                      # check: no error at the end
 scripts/bantam.sh download muse
-CARDS=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 scripts/bantam.sh muse --ctx 8192 --dry-run   # check: it names the GTX 1660, no error
+CARDS=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 bin/bun-engine start muse --ctx 8192 --dry-run   # check: it names the GTX 1660, no error
 ```
 4. Write `runs/pools.json` (`cores`: physical CPU cores per model; these are for a CPU with 6, adjust to yours):
 ```bash
@@ -756,9 +761,9 @@ JSON
 5. Check, then start:
 ```bash
 scripts/bantam.sh pools plan    # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
-scripts/bantam.sh pools up      # check: "ready   : qwen" and "ready   : muse"
+bin/bun-engine start pool       # check: "ready   : qwen" and "ready   : muse"
 ```
-6. In a second terminal, one request per model:
+6. One request per model:
 ```bash
 for m in qwen muse; do
   curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
@@ -769,7 +774,7 @@ done                            # check: a sensible answer from each
 - Muse (11.7 GB) does not fit the 1660's 6 GB: most of it runs on the CPU from RAM, so expect it to be much slower than on the card alone.
 - **With less than 24 GB RAM do not run both at once:** start one pool only (delete the other one from `runs/pools.json`).
 - Both models need their RAM at the same time and share the CPU's memory bandwidth. Check `free -h` while both run; heavy swapping means too little RAM.
-- Ctrl-C stops both.
+- `bin/bun-engine stop pool` stops both.
 
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
@@ -889,8 +894,9 @@ Hugepages / the host's IOMMU setup stay on the host. **The image was written but
 
 1. Which sections you completed and the output of every check.
 2. What was NOT verified (anything FPGA / GPU / tok/s unless you ran it on real hardware).
-3. Exact versions: `clang++ --version`, `cmake --version`, kernel (`uname -r`), `git rev-parse HEAD`.
-4. Any deviation from this guide and why.
+3. For a server that failed: the output of `bin/bun-engine logs NAME`.
+4. Exact versions: `clang++ --version`, `cmake --version`, kernel (`uname -r`), `git rev-parse HEAD`.
+5. Any deviation from this guide and why.
 
 ## 12. Reference: speed, FPGAs, users
 
@@ -1007,12 +1013,13 @@ starts it with settings for small cards: the faster card computes the model, the
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
 scripts/bantam.sh strata setup           # engine and prepared model, ~20 GB more; no CUDA toolkit needed
-scripts/bantam.sh strata run             # 256K window, http://127.0.0.1:8080/v1
+bin/bun-engine start qwen                # 256K window, http://127.0.0.1:8080/v1
 
+bin/bun-engine stop qwen                 # tune needs the card free
 scripts/bantam.sh strata tune            # about an hour: tries cards, drafts and speed switches, keeps what is faster
 scripts/bantam.sh strata check           # do the chosen switches leave the answers unchanged?
-runs/strata/start-tuned.sh               # starts the fastest
-CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
+bin/bun-engine start qwen                # starts with the tuned settings
+CARDS=1 scripts/bantam.sh dual --strata  # or, with qwen stopped: the same with one board as a second server on port 8081
 ```
 
 Needs driver 580 or newer, 16 GB of RAM (what does not fit is read from the SSD: slower, not measured) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
@@ -1043,7 +1050,7 @@ CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # on
 CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
 CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
 CARDS=4 scripts/bantam.sh dual --ctx 65536 --mtp                             # GPUs on port 8080, 4 FPGAs as a second server on 8081
-CARDS=4 scripts/bantam.sh muse --ctx 16384                                   # Muse Glimmer 1.5 30B, first: download muse
+CARDS=4 bin/bun-engine start muse --ctx 16384                                # Muse Glimmer 1.5 30B, first: download muse
 scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # both alone, then at the same time
 scripts/bantam.sh bench                                        # tok/s of the running server; please open an issue with yours
 scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
