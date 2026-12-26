@@ -59,9 +59,11 @@ For Muse, both LibraSpec (`--draft-alpha`) and the lookup (`--lookup`) are built
 - [ ] **Embeddings, next (issue #1, open):** serve a small embedding model with `llama-server --embeddings` on the CPU or a GPU. The FPGA route needs an AMD card.
 - [x] **[Coding LoRA tools](docs/lora.md):** data check and split, training (PEFT/TRL), conversion, on/off in llama.cpp, a merged copy of the model for Strata,
       comparison with and without. Run on the CPU with a tiny random model; not on a GPU or real Qwen4.
-- [ ] **Coding LoRA, next (issue #2, open):** use the ready-made [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF)
-      ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)): does `lora check` accept it, does it answer better, and how much of it
-      survives the rounding into UD-IQ3_XXS?
+- [x] **Coding LoRA, the ready-made adapter's format (issue #2):** `lora convert` reads the published `.safetensors` file, and `lora fit` and
+      `merge` join weights that llama.cpp holds in pairs. Tested with a tiny model and a made-up adapter in that format, not with the real file.
+- [ ] **Coding LoRA, next (issue #2, open):** run the [steps](docs/lora.md#the-ready-made-coding-adapter-issue-2) for the
+      [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) on the GPU:
+      does `lora check` accept it with the real files, does it answer better, and how much of it survives the rounding into UD-IQ3_XXS?
 
 ## TODO: more tok/s
 
@@ -251,7 +253,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
@@ -265,7 +267,7 @@ Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, a
 **Ausgangslage**
 - Die Paper-Belege stammen aus Modellen mit 19M bis 164M Parametern (Hauptbefund ProntoQA). Für 30B gibt es keine Belege.
 - Basis: Muse Glimmer 1.5 30B, dicht. Datei: `muse-q4k` (die ternären Varianten sind laut dieser Datei schlechter).
-- Offen: Volltext des Papers (Loss-Gewichte, Halte-Kriterium, Decoder, Trainingsdetails) und Code oder Gewichte der Autoren.
+- Offen: Code und Gewichte der Autoren. Das Paper ist gelesen; eine eigene Umsetzung nach dem Paper liegt in [research_notes/stepjepa](research_notes/stepjepa/README.md).
 
 **Hypothesen**
 - H1: Ein StepJEPA-Adapter (<1 % zusätzliche Parameter) auf Muse Q4_K erreicht bei einer Reasoning-Aufgabe mindestens die Genauigkeit des CoT-Baselines bei gleichem Token-Budget, oder liegt knapp darunter mit deutlich weniger generierten Tokens.
@@ -288,4 +290,6 @@ Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, a
 - Die Qualität von Muse Q4_K für diese Aufgabenart ist nicht geprüft.
 - Engine-Integration ist ein eigener, späterer Schritt.
 
-**Nächster Schritt:** Schritt 0, Volltext des Papers lesen und die offenen Punkte eintragen.
+**Stand (26.12.2026):** Prototyp mit Tests (kleines Modell, eigene Toy-Aufgaben, nicht auf Muse). Erster Vergleichslauf (1 Seed, 3000 Schritte, [Zahlen](research_notes/stepjepa/README.md#first-run)): auf der Rechenketten-Aufgabe liegt StepJEPA auf dem Niveau des direkten Antwortens, CoT löst die trainierten Tiefen weitgehend; die ProntoQA-ähnliche Aufgabe hat in dieser Schrittzahl keine der beiden Methoden gelernt. Bisher kein Hinweis auf einen Vorteil.
+
+**Nächster Schritt:** längere Läufe auf dem kleinen Modell (besser auf einer GPU), 3 Seeds, mit der Ablation ohne JEPA-Verlust. Schritt 3 (Muse) erst, wenn StepJEPA dort in den trainierten Tiefen an CoT herankommt.

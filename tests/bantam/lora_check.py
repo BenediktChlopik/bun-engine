@@ -8,6 +8,7 @@
 import json
 import os
 import random
+import re
 import socket
 import struct
 import subprocess
@@ -108,6 +109,69 @@ def data_checks(d):
         check("prepare refuses " + name, r.returncode != 0 and word in r.stderr and "line 1" in r.stderr, r.stdout + r.stderr)
 
 
+# ---- the two weights that llama.cpp writes as one
+
+def pair_checks(d, np, rnd, adapter):
+    def matrix(path, name):
+        shape, _, place = L.header(path)[1][name]
+        with open(path, "rb") as f:
+            f.seek(place)
+            return np.frombuffer(f.read(shape[0] * shape[1] * 4), np.float32).reshape(shape[1], shape[0])
+
+    write_gguf(d + "/paired.gguf", {"general.architecture": "qwen4exp"}, [("blk.0.attn_qkv_gate.weight", (8, 6), 0, rnd(6, 8).tobytes()),
+                                                                        ("blk.0.ssm_beta_alpha.weight", (8, 4), 0, rnd(4, 8).tobytes())])
+    # both halves of the first pair, at different ranks; of the second one only the second half (alpha)
+    q, g, al = (rnd(2, 8), rnd(4, 2)), (rnd(3, 8), rnd(2, 3)), (rnd(2, 8), rnd(2, 2))
+    adapter(d + "/halves.gguf", {"blk.0.attn_qkv.weight": q, "blk.0.attn_gate.weight": g, "blk.0.ssm_alpha.weight": al}, arch="qwen4exp")
+    want = {"blk.0.attn_qkv_gate.weight": np.concatenate([2.0 * q[1] @ q[0], 4.0 / 3 * g[1] @ g[0]]),  # alpha 4 / each half's rank
+            "blk.0.ssm_beta_alpha.weight": np.concatenate([np.zeros((2, 8), np.float32), 2.0 * al[1] @ al[0]])}
+
+    r = run("check", d + "/halves.gguf", "--model", d + "/paired.gguf")
+    check("check: an adapter on the halves of pairs fits, and says what llama-server needs", r.returncode == 0 and "2 tensors" in r.stdout
+          and "rank 2/5" in r.stdout and "pairs   : 2" in r.stdout and "lora fit" in r.stdout, r.stdout + r.stderr)
+    r = run("fit", d + "/halves.gguf", "--model", d + "/paired.gguf")
+    good = r.returncode == 0 and os.path.isfile(d + "/halves-fit.gguf")
+    if good:
+        fitted = d + "/halves-fit.gguf"
+        kv, found = L.header(fitted)
+        got = {n: kv["adapter.lora.alpha"] / len(matrix(fitted, n + ".lora_a")) * matrix(fitted, n + ".lora_b") @ matrix(fitted, n + ".lora_a") for n in want}
+        good = (len(found) == 4 and kv["general.architecture"] == "qwen4exp" and kv["adapter.type"] == "lora"
+                and all(np.abs(got[n] - want[n]).max() < 1e-6 for n in want))
+    check("fit: the joined adapter changes the same numbers by the same amount", good, r.stdout + r.stderr)
+    lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.FAST + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
+    if lib:
+        r = run("merge", d + "/halves.gguf", "--name", "halves", "--model", d + "/paired.gguf", "--out", d + "/mp", "--lib", lib)
+        good = r.returncode == 0 and "2 joined" in r.stdout and all(
+            np.abs(matrix(d + "/mp/paired.gguf", n) - matrix(d + "/paired.gguf", n) - want[n]).max() < 1e-6 for n in want)
+        check("merge joins the pairs by itself", good, r.stdout + r.stderr)
+    adapter(d + "/toolong.gguf", {"blk.0.attn_qkv.weight": q, "blk.0.attn_gate.weight": (rnd(2, 8), rnd(3, 2))}, arch="qwen4exp")
+    r = run("fit", d + "/toolong.gguf", "--model", d + "/paired.gguf")
+    check("fit refuses halves that do not add up to the model's rows", r.returncode != 0 and "rows" in r.stderr, r.stdout + r.stderr)
+    r = run("fit", d + "/ad.gguf", "--model", d + "/model.gguf")
+    check("fit leaves an adapter without pairs as it is", r.returncode == 0 and "nothing to join" in r.stdout and not os.path.exists(d + "/ad-fit.gguf"), r.stdout + r.stderr)
+
+
+def format_checks(d):
+    """the file format of the ready-made DeepSeek adapter (issue 2), made by hand: names without ".weight", rank and alpha inside"""
+    names = ("model.layers.0.linear_attn.in_proj_z.lora_A", "model.layers.0.linear_attn.in_proj_z.lora_B")
+    blobs, head, end = [bytes(range(64)), bytes(range(64, 96))], {"__metadata__": {"format": "pilot_lora_v1", "rank": "2", "alpha": "4"}}, 0
+    for name, shape, blob in zip(names, ([2, 16], [8, 2]), blobs):
+        head[name] = {"dtype": "BF16", "shape": shape, "data_offsets": [end, end + len(blob)]}
+        end += len(blob)
+    text = json.dumps(head).encode()
+    open(d + "/bare.safetensors", "wb").write(struct.pack("<Q", len(text)) + text + b"".join(blobs))
+    L.peft_folder(d + "/bare.safetensors", {}, "Qwen/Qwen4-35B-A3B", d + "/as-peft")
+    got, meta, start = L.safetensors_head(d + "/as-peft/adapter_model.safetensors")
+    raw = open(d + "/as-peft/adapter_model.safetensors", "rb").read()[start:]
+    config = json.load(open(d + "/as-peft/adapter_config.json"))
+    check("convert: the DeepSeek adapter's format becomes a PEFT folder with the same numbers", sorted(got) == sorted("base_model.model." + n + ".weight" for n in names)
+          and all(raw[slice(*got["base_model.model." + n + ".weight"]["data_offsets"])] == b for n, b in zip(names, blobs)) and not meta
+          and (config["peft_type"], config["r"], config["lora_alpha"]) == ("LORA", 2, 4.0), (got, config))
+    open(d + "/convert_lora_to_gguf.py", "w").write("")  # stands for llama.cpp's converter, which must not be started
+    r = run("convert", d + "/as-peft/adapter_model.safetensors", "--base", "x", "--llama", d)
+    check("convert: a single file in PEFT's format is sent back to its folder", r.returncode != 0 and "give its folder" in r.stderr, r.stdout + r.stderr)
+
+
 # ---- fit check and merge on made-up files
 
 def merge_checks(d):
@@ -139,10 +203,7 @@ def merge_checks(d):
     adapter(d + "/shape.gguf", {"blk.0.attn_q.weight": (rnd(2, 6), rnd(4, 2))})
     r = run("check", d + "/shape.gguf", "--model", d + "/model.gguf")
     check("check refuses another shape", r.returncode != 0 and "does not fit" in r.stderr, r.stderr)
-    write_gguf(d + "/paired.gguf", {"general.architecture": "qwen4exp"}, [("blk.0.attn_qkv_gate.weight", (8, 4), 0, base_q.tobytes())])
-    adapter(d + "/qkv.gguf", {"blk.0.attn_qkv.weight": (rnd(2, 8), rnd(2, 2))}, arch="qwen4exp")
-    r = run("check", d + "/qkv.gguf", "--model", d + "/paired.gguf")
-    check("check says why an adapter on paired weights cannot load", r.returncode != 0 and "in pairs" in r.stderr, r.stderr)
+    pair_checks(d, np, rnd, adapter)
 
     lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.FAST + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
     if not lib:
@@ -209,6 +270,31 @@ def merge_checks(d):
     check("merge into IQ3_XXS experts: same tensor size, most of the change arrives", good, r.stdout + r.stderr)
 
 
+# ---- the tasks for comparing
+
+GOOD = {  # an answer that does each task, and one that does not
+    "palindrome": ("def is_palindrome(s):\n    t = [c.lower() for c in s if c.isalnum()]\n    return t == t[::-1]", "def is_palindrome(s):\n    return s == s[::-1]"),
+    "merge-intervals": ("def merge_intervals(iv):\n    out = []\n    for a, b in sorted(iv):\n        if out and a <= out[-1][1]:\n            out[-1][1] = max(out[-1][1], b)\n        else:\n            out.append([a, b])\n    return out",
+                        "def merge_intervals(iv):\n    return iv"),
+    "count-bits": ("int count_bits(uint64_t x) {\n    int n = 0;\n    while (x) { x &= x - 1; ++n; }\n    return n;\n}", "int count_bits(uint64_t x) { return std::popcount(x); }"),
+    "second-salary": ("SELECT MAX(salary) FROM employees WHERE salary < (SELECT MAX(salary) FROM employees);", "SELECT salary FROM employees ORDER BY salary DESC LIMIT 1 OFFSET 1;"),
+    "off-by-one": ("def total(xs):\n    return sum(xs)", "for i in range(len(xs) - 1):\n    s += xs[i]"),
+    "mutable-default": ("def add(x, acc=None):\n    if acc is None:\n        acc = []\n    acc.append(x)\n    return acc", "def add(x, acc=[]):\n    acc.append(x)\n    return acc"),
+    "key-error": ("for user in users:\n    print(user.get('name', 'unknown'))", "for user in users:\n    print(user['name'])"),
+    "await": ("async function load() {\n  const data = await (await fetch('/items')).json();\n  console.log(data);\n}", "function load() { fetch('/items').then(r => console.log(r)); }"),
+    "read-file": ('\n{"name": "read_file", "arguments": {"path": "src/app.py"}}', "The file src/app.py contains the app."),
+    "search-code": ('\n{"name": "search_code", "arguments": {"pattern": "parse_config\\\\("}}', '\n{"name": "read_file", "arguments": {"path": "parse_config.py"}}'),
+    "after-failing-test": ('I will look.\n{"name": "read_file", "arguments": {"path": "src/calc.py"}}', '\n{"name": "run_tests", "arguments": {"path": "tests/test_math.py"}}'),
+    "no-tool-needed": ("42", '\n{"name": "search_code", "arguments": {"pattern": "17 + 25"}}\n42'),
+}
+
+
+def task_checks():
+    tasks = [json.loads(x) for x in open(ROOT + "/benchmarks/lora_tasks.jsonl", encoding="utf-8")]
+    wrong = [t["id"] for t in tasks if t["id"] not in GOOD or not re.search(t["expect"], GOOD[t["id"]][0]) or re.search(t["expect"], GOOD[t["id"]][1])]
+    check("benchmarks/lora_tasks.jsonl: each check passes a right answer and fails a wrong one", len(tasks) == len(GOOD) == len({t["id"] for t in tasks}) and not wrong, wrong)
+
+
 # ---- switching and comparing against a stand-in server
 
 def server_checks(d):
@@ -234,7 +320,11 @@ def server_checks(d):
                 return self.reply([])
             on = body["lora"][0]["scale"] if "lora" in body else state["scale"]
             answer = "The answer is %s." % ("42" if on else "41")
-            chunks = [{"choices": [{"delta": {"content": answer[:4]}}]}, {"choices": [{"delta": {"content": answer[4:]}}]}, {"choices": [], "usage": {"completion_tokens": 2}}]
+            chunks = [{"choices": [{"delta": {"reasoning_content": "Should I call write_file? "}}]},
+                      {"choices": [{"delta": {"content": answer[:4]}}]}, {"choices": [{"delta": {"content": answer[4:]}}]}, {"choices": [], "usage": {"completion_tokens": 2}}]
+            if "tools" in body:  # a call in pieces, as llama-server and Strata send it
+                piece = lambda f: {"choices": [{"delta": {"tool_calls": [dict({"index": 0}, function=f)]}}]}
+                chunks = [piece({"name": "read_file", "arguments": ""}), piece({"arguments": '{"pa'}), piece({"arguments": 'th": "src/app.py"}'})]
             self.reply("".join("data: %s\n\n" % json.dumps(c) for c in chunks) + "data: [DONE]\n\n", "text/event-stream")
 
     server = HTTPServer(("127.0.0.1", 0), H)
@@ -255,6 +345,19 @@ def server_checks(d):
     two = json.load(open(d + "/two.json")) if r2.returncode == 0 else {}
     check("compare: two runs after each other (--one, then --against)", r.returncode == 0 and r2.returncode == 0 and two["tasks"][0]["base"]["passed"] is False
           and two["tasks"][0]["adapter"]["passed"] is True and two["tasks"][0]["same"] is False, r.stdout + r.stderr + r2.stdout + r2.stderr)
+    os.makedirs(d + "/bin")
+    open(d + "/bin/nvidia-smi", "w").write("#!/bin/sh\necho 1000\necho 234\n")
+    os.chmod(d + "/bin/nvidia-smi", 0o755)
+    tools = [{"type": "function", "function": {"name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+    open(d + "/calls.jsonl", "w").write(json.dumps({"id": "call", "prompt": "show src/app.py", "tools": tools, "expect": '"name": "read_file", "arguments": \\{"path": "src/app.py"'}) + "\n"
+                                        + json.dumps({"id": "thought", "prompt": "what?", "expect": "write_file"}) + "\n")
+    r = run("compare", d + "/calls.jsonl", "--url", url, "--one", "--json", d + "/calls.json", env={"PATH": d + "/bin" + os.pathsep + os.environ["PATH"]})
+    got = {t["id"]: t["base"] for t in json.load(open(d + "/calls.json"))["tasks"]} if r.returncode == 0 else {}
+    check("compare: a task's tools are sent, and a call in pieces is put together", r.returncode == 0 and got["call"]["passed"] is True, (r.stdout, r.stderr, got))
+    check("compare: what the model only thought about is not its answer", r.returncode == 0 and got["thought"]["passed"] is False
+          and "write_file" in got["thought"]["thinking"], (r.stdout, got))
+    check("compare: GPU memory of all cards in the summary", "up to 1234 MiB" in r.stdout, r.stdout + r.stderr)
+    task_checks()
     server.shutdown()
     r = run("status", "--url", url)
     check("no server: a plain message", r.returncode != 0 and "no server at" in r.stderr, r.stdout + r.stderr)
@@ -349,6 +452,54 @@ def apart(tops, want):
     return max(abs(p - float(w[t])) for top, w in zip(tops, want) for t, p in top.items())
 
 
+def pair_chain(llama, d, base, ids, env):
+    """an adapter on the weights that llama.cpp holds in pairs, in the format of the ready-made DeepSeek adapter (issue 2)"""
+    import peft
+    import torch
+    import transformers
+    from safetensors.torch import load_file, save_file
+    model = transformers.AutoModelForImageTextToText.from_pretrained(base, dtype=torch.float32)
+    ends = ("linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.in_proj_a", "linear_attn.in_proj_b", "linear_attn.out_proj",
+            "_hyper_connection.input_mix_weight_down", "_hyper_connection.block_inject_weight")
+    names = [n for n, m in model.named_modules() if isinstance(m, torch.nn.Linear) and n.endswith(ends) and "visual" not in n]
+    torch.manual_seed(0)
+    random_adapter = peft.get_peft_model(model, peft.LoraConfig(r=4, lora_alpha=8, target_modules=names))
+    with torch.no_grad():
+        for name, p in random_adapter.named_parameters():
+            if "lora_" in name:
+                p.normal_(0, 0.15)
+                p.copy_(p.to(torch.bfloat16))  # the same numbers in the BF16 file and in Transformers
+    random_adapter.save_pretrained(d + "/pairs-peft")
+    weights = load_file(d + "/pairs-peft/adapter_model.safetensors")
+    os.makedirs(d + "/bare")
+    save_file({k.replace("base_model.model.", "").replace("model.language_model.", "model.").replace(".weight", ""): v.to(torch.bfloat16) for k, v in weights.items()},
+              d + "/bare/adapter_bf16.safetensors", metadata={"format": "pilot_lora_v1", "rank": "4", "alpha": "8"})
+    del model, random_adapter
+
+    r = run("convert", d + "/bare/adapter_bf16.safetensors", "--base", base, "--out", d + "/pairs.gguf", env=env)
+    check("chain: the DeepSeek adapter's format converts", r.returncode == 0 and "without \".weight\"" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:])
+    if r.returncode:
+        return
+    try:
+        Server(llama, d + "/unjoined.log", "-m", d + "/base.gguf", "--lora", d + "/pairs.gguf").close()
+        refused = False
+    except RuntimeError:
+        refused = True
+    check("chain: llama.cpp refuses the adapter before its pairs are joined", refused)
+    r = run("fit", d + "/pairs.gguf", "--model", d + "/base.gguf", env=env)
+    check("chain: lora fit joins all pairs, those of the linear attention and of the hyper-connections", r.returncode == 0 and "14 pairs" in r.stdout, r.stdout + r.stderr)
+    if r.returncode:
+        return
+    without, with_ = reference(base, d + "/pairs-peft", ids)
+    server = Server(llama, d + "/pairs.log", "-m", d + "/base.gguf", "--lora", d + "/pairs-fit.gguf")
+    try:
+        off, on = [server.top(x, 0.0) for x in ids], [server.top(x, 1.0) for x in ids]
+        check("chain: with the joined adapter llama.cpp = Transformers", apart(off, without) < 0.02 and apart(on, with_) < 0.02 and apart(on, without) > 0.1,
+              (apart(off, without), apart(on, with_), apart(on, without)))
+    finally:
+        server.close()
+
+
 def chain(llama, d):
     llama = os.path.abspath(llama)
     env = {"LORA_LLAMA": llama}
@@ -422,6 +573,8 @@ def chain(llama, d):
     finally:
         server.close()
 
+    pair_chain(llama, d, base, ids, env)
+
     if not os.path.isfile(llama + "/build/bin/llama-quantize"):
         print("[SKIP] chain: merge into a quantized model (no llama-quantize: build that target as well)")
         return
@@ -450,6 +603,7 @@ def main():
         os.environ.setdefault("GGML_BASE_LIB", os.path.abspath(llama) + "/build/bin/libggml-base.so")
     with tempfile.TemporaryDirectory() as d:
         data_checks(d)
+        format_checks(d)
         merge_checks(d)
         server_checks(d)
         if llama:

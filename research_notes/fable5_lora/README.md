@@ -30,12 +30,10 @@ Claude's answers in them), or FABLE-5 with Anthropic's written permission.
 
 Not tested: Qwen4 itself, a GPU, IQ3 experts, `--mtp` drafts, the boards.
 
-**A catch for Qwen4** (read in the code, not tried with a Qwen4 adapter): llama.cpp's converter writes some weights merged, among them `in_proj_qkv` with
-`in_proj_z` and `in_proj_a` with `in_proj_b` of the linear-attention layers, but writes adapter tensors unmerged, and it rejects an adapter tensor that the
-model file does not have. With a merged model file, an adapter on these modules would not load. Check the file before training, and leave these modules out if
-it lists `attn_qkv_gate`:
-
-    head -c 64M model.gguf | grep -a -o 'blk\.0\.attn_[a-z_]*' | sort -u
+**A catch for Qwen4** (solved since): llama.cpp's converter writes some weights merged, among them `in_proj_qkv` with `in_proj_z` and `in_proj_a`
+with `in_proj_b` of the linear-attention layers, but writes adapter tensors unmerged, and `llama-server` refuses an adapter tensor that the model
+file does not have. [`lora fit` and `lora merge`](../../docs/lora.md#weights-that-llamacpp-holds-in-pairs) join an adapter's pairs, so it may
+cover these modules. Tested on the tiny model, not on real Qwen4.
 
 ## Proposal
 
