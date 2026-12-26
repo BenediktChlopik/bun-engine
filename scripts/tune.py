@@ -77,7 +77,8 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None):
         gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
         long = {"filled": filled(url, fill, show=False)} if fill else {}
         long.update(then(url) if then else {})
-        return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in open(path, errors="replace").read())
+        log_text = open(path, errors="replace").read()
+        return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in log_text, misses="cache misses of" in log_text)
     except Exception as e:  # the server died or hung in the middle: a result as well
         return {"error": "%s: %s" % (type(e).__name__, e)}
     finally:
@@ -157,6 +158,9 @@ def main():
     if best["config"].get("--experts") not in ("place", "misses"):
         for share in (0.5, 0.92, 0.99):
             go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
+    if best.get("misses"):  # the boards compute a part of the cache misses, the rest is uploaded: what is faster here? (default 0.8)
+        for share in (0.5, 0.65, 0.95, 1.0):
+            go("boards compute %.0f %% of the misses" % (100 * share), miss_share=share)
     if cards != "0" and best["config"].get("--experts") not in ("cache", "main"):  # the boards work: how much CPU goes with them?
         go("expert threads sleep sooner", short_spin=True)
         go("CPU takes only leftover rows", fixed_rows=True)
