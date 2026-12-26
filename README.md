@@ -2,52 +2,240 @@
 
 ![bun-engine: one API, one pool per model, optional FPGA boards](docs/media/repo-banner.png)
 
-**A 35B model on a $100 graphics card. Old Microsoft FPGA boards as turbo and second brain.**
+**Qwen4-35B and Muse Glimmer 30B on one RTX 3060 12 GB.** Old Microsoft FPGA boards are an optional extra.
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
-Runs Qwen4-35B-A3B and [Muse Glimmer 1.5 30B](docs/muse.md) on an RTX 2060 / GTX 1660, one or both, plus up to four FPGA 1768 boards. Muse also uses an
-[RTX 3060 12 GB](docs/muse.md#with-an-rtx-3060-12-gb).
+Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 24 GB RAM, RTX 3060 12 GB,
+no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as well ([their speeds](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)).
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
 
+## 🆕 Updates
+
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `55d1ffc`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-26
+
+- **`muse --lookup`** (`ec914b9`): drafts from project files, reference texts and earlier requests (AgSpec). **tok/s: not measured.**
+- **`muse --draft-alpha`** (`475515e`): draft length by the draft model's confidence (LibraSpec). **tok/s: not measured.**
+- **Fix** (`73db222`): `muse --dflash` also drafts with a plain DFlash file; before, such a run had no drafting.
+- **`muse --fast`** (`c8c32e8`): downloads a small DFlash2 draft and the GSQ-RCO IQ3_XXS file (`download muse-fast`, checksums checked). Drafts 4 tokens with `-b 1024` and draft ubatch 256, leaves the draft out when it would push layers to the CPU. **tok/s: not measured.** The earlier one-card figures stay the reference (see below).
+- **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
+
+<details>
+<summary>All 9 commits of 2026-12-26</summary>
+
+- [`55d1ffc`](https://github.com/BenediktChlopik/bun-engine/commit/55d1ffc) INSTALLATION: Muse Q4\_K as main path on one RTX 3060, Muse ternary as second option
+- [`88bb505`](https://github.com/BenediktChlopik/bun-engine/commit/88bb505) docs: README without the speculative wild combinations
+- [`26b02da`](https://github.com/BenediktChlopik/bun-engine/commit/26b02da) docs: muse --draft-alpha and --lookup; why ReTopK is not built
+- [`ec914b9`](https://github.com/BenediktChlopik/bun-engine/commit/ec914b9) **host: muse --lookup, drafts from project files and earlier requests (AgSpec, patches/fast-engine/06)**
+- [`475515e`](https://github.com/BenediktChlopik/bun-engine/commit/475515e) **host: muse --draft-alpha, draft length by the draft model's confidence (LibraSpec, patches/fast-engine/05)**
+- [`73db222`](https://github.com/BenediktChlopik/bun-engine/commit/73db222) fix: muse --dflash drafts with a plain DFlash file too (spec-type draft-dflash)
+- [`afd77c3`](https://github.com/BenediktChlopik/bun-engine/commit/afd77c3) README: Updates section with tok/s summary from all commits
+- [`ab0258c`](https://github.com/BenediktChlopik/bun-engine/commit/ab0258c) **host: muse --kv-host and own KV types for sliding-window layers (patches/fast-engine/04)**
+- [`c8c32e8`](https://github.com/BenediktChlopik/bun-engine/commit/c8c32e8) **host: muse --fast for more tok/s on one 12 GB card: small DFlash2 draft and GSQ-RCO IQ3\_XXS**
+
+</details>
+
+### 2026-12-25
+
+- **256K on one 12 GB card** (`e46c256`, `96504e6`, `4b8cde1`): `muse` picks the KV type and buffers to fit, uses a q4_0 KV cache by default, and prints where the video memory goes (`--plan-compare`). Figures are llama.cpp's estimate for the released file sizes, not measured on a card.
+- **RTX 3060 12 GB as main card** (`0d22fd9`, `001ba38`): `muse` puts the 3060 first and fills faster cards first; pool config and estimates added. Target PC in the docs: NixOS, Ryzen 7 5800X, 24 GB RAM.
+- **Muse drafts from repeated text by default** (`269326f`): n-gram drafting, no extra model.
+- **Faster IQ3 token kernel for Ampere** (`a7b2196`): ported from 0xVirlx (MIT, `patches/fast-engine/LICENSE-0xVirlx`). Output sums unchanged in `tests/bantam/iq3_kernel_check.py`. Compiled with nvcc 12.0, **never run on a GPU**.
+- **`download muse-iq3`** (`084cecf`): 3-bit Muse file with checksum check; `--verify-only` available.
+- **Ternary Muse files** (`28a2868`, `5db5c03`): HCHs' TQ1_0 files run through llama.cpp on GPUs; `download muse` fetches the ternary hybrid.
+- **Strata as second GPU engine** (`80ce154`, `fa38a2d`): setup, run, tune and check commands; slower cards hold experts or layers; 256K window. Speed model calibrated on RTX 2060 + GTX 1660.
+- **Several users** (`7d214ca`, `8c0a93a`): `muse --users N` and `serve --muse` share the speed equally between users.
+- **Hardware pools** (`0540279`): several models behind one address, each with its own GPUs (or a share), boards and cores.
+- **Coding LoRA for Qwen4** (`891c0d3`, `a55249a`, `a30c9f2`): train, convert, switch, merge and compare an adapter. **No adapter has been trained**; the tools are tested only with a tiny model on CPU.
+- **`strata --label`** (`8005a85`): run your own model beside the official one.
+- **FPGA core** (`9d383f6` to `0914f7b`, `fa38a2d` and related): new core computes ggml's IQ3_XXS, IQ3_S and IQ4_XS, with exchange between boards and an output block. **Simulation only**; speeds come from simulated times.
+- **NixOS build fix** (`059f720`): the FPGA plugin builds on NixOS; built on Ubuntu, not yet tried on NixOS.
+- **Project rename** (`ac97445`, `e38192d`): from the earlier name to `bun-engine`.
+
+<details>
+<summary>All 73 commits of 2026-12-25</summary>
+
+- [`1d8c6db`](https://github.com/BenediktChlopik/bun-engine/commit/1d8c6db) docs: README files for the target PC of issue 5
+- [`a30c9f2`](https://github.com/BenediktChlopik/bun-engine/commit/a30c9f2) docs: the coding LoRA to use is the DeepSeek-distilled one (issue 2); 256K and NixOS notes
+- [`e46c256`](https://github.com/BenediktChlopik/bun-engine/commit/e46c256) **host: muse keeps 256K on one 12 GB card and shows where the memory goes (issue 5)**
+- [`059f720`](https://github.com/BenediktChlopik/bun-engine/commit/059f720) fix: build the FPGA plugin on NixOS (issue 5)
+- [`96504e6`](https://github.com/BenediktChlopik/bun-engine/commit/96504e6) host: muse uses a q4\_0 KV cache by default
+- [`eedc003`](https://github.com/BenediktChlopik/bun-engine/commit/eedc003) docs: the target PC is NixOS with an RTX 3060 12 GB and 24 GB of RAM (issue 5)
+- [`4b8cde1`](https://github.com/BenediktChlopik/bun-engine/commit/4b8cde1) host: muse chooses KV type and buffers to fit; accept padded shapes; say when video memory is taken
+- [`6a5b3e4`](https://github.com/BenediktChlopik/bun-engine/commit/6a5b3e4) fix: a failed FPGA plugin no longer stops build-fast
+- [`55c4de5`](https://github.com/BenediktChlopik/bun-engine/commit/55c4de5) Add StepJEPA experiment plan on Muse Glimmer 1.5 30B
+- [`afa75a1`](https://github.com/BenediktChlopik/bun-engine/commit/afa75a1) docs: a ready-made coding adapter from Hugging Face, untested
+- [`a55249a`](https://github.com/BenediktChlopik/bun-engine/commit/a55249a) docs: the LoRA tools and what was tested of them
+- [`891c0d3`](https://github.com/BenediktChlopik/bun-engine/commit/891c0d3) **host: train, convert, switch, merge and compare a LoRA adapter for Qwen4 (issue 2)**
+- [`8005a85`](https://github.com/BenediktChlopik/bun-engine/commit/8005a85) host: strata --label runs a model of your own beside the official one
+- [`001ba38`](https://github.com/BenediktChlopik/bun-engine/commit/001ba38) docs: Muse on one RTX 3060, root files updated
+- [`084cecf`](https://github.com/BenediktChlopik/bun-engine/commit/084cecf) host: download muse-iq3, with a checksum check
+- [`269326f`](https://github.com/BenediktChlopik/bun-engine/commit/269326f) **host: muse drafts from repeated text by default**
+- [`a7b2196`](https://github.com/BenediktChlopik/bun-engine/commit/a7b2196) **host: faster IQ3 token kernel for Ampere cards, ported from 0xVirlx**
+- [`4d179cd`](https://github.com/BenediktChlopik/bun-engine/commit/4d179cd) docs: repository banner
+- [`fd453e9`](https://github.com/BenediktChlopik/bun-engine/commit/fd453e9) docs: the plan's estimates and the 16 GB target
+- [`a75ef26`](https://github.com/BenediktChlopik/bun-engine/commit/a75ef26) docs: NixOS in the install guide, RTX 3060 alone in the speed tables
+- [`ae6695b`](https://github.com/BenediktChlopik/bun-engine/commit/ae6695b) docs: install guide for the RTX 3060 12 GB
+- [`c1fd022`](https://github.com/BenediktChlopik/bun-engine/commit/c1fd022) docs: the RTX 3060 pool needs more than 16 GB of RAM
+- [`aa04054`](https://github.com/BenediktChlopik/bun-engine/commit/aa04054) docs: issues 1 and 2 are planned in the plan
+- [`91ed580`](https://github.com/BenediktChlopik/bun-engine/commit/91ed580) **host: drafts from outside the chat in Strata (AgSpec-style draft store)**
+- [`e175844`](https://github.com/BenediktChlopik/bun-engine/commit/e175844) docs: model download pages in the install guide
+- [`0d22fd9`](https://github.com/BenediktChlopik/bun-engine/commit/0d22fd9) **host: Muse with an RTX 3060 12 GB: main card, faster cards filled first, pool config and estimates**
+- [`ee0f017`](https://github.com/BenediktChlopik/bun-engine/commit/ee0f017) docs: the target machine has 16 GB of RAM; pools warns about several models on it
+- [`698a017`](https://github.com/BenediktChlopik/bun-engine/commit/698a017) docs: link the LuckySpec, Brainsmith and LoRA notes in the README
+- [`a0040c9`](https://github.com/BenediktChlopik/bun-engine/commit/a0040c9) docs: phase 1 report for a coding LoRA (issue #2)
+- [`41c484c`](https://github.com/BenediktChlopik/bun-engine/commit/41c484c) docs: embeddings with Brainsmith, estimates only (issue #1)
+- [`977cd4f`](https://github.com/BenediktChlopik/bun-engine/commit/977cd4f) bench: tools to measure what expert pruning could remove (issue #3)
+- [`cca657d`](https://github.com/BenediktChlopik/bun-engine/commit/cca657d) docs: the Strata setup option for the card is --main
+- [`a77f713`](https://github.com/BenediktChlopik/bun-engine/commit/a77f713) docs: install guide for two models on the RTX 2060 and the GTX 1660
+- [`0540279`](https://github.com/BenediktChlopik/bun-engine/commit/0540279) **host: hardware pools: several models behind one address, each with its own GPUs (or a share), boards and cores**
+- [`a5db2d8`](https://github.com/BenediktChlopik/bun-engine/commit/a5db2d8) docs: pure ternary Muse in the README
+- [`5db5c03`](https://github.com/BenediktChlopik/bun-engine/commit/5db5c03) docs: the ternary hybrid replaces the old Muse model; download muse fetches it
+- [`28a2868`](https://github.com/BenediktChlopik/bun-engine/commit/28a2868) **host: ternary Muse Glimmer files (TQ1\_0) on the GPUs**
+- [`7b6272e`](https://github.com/BenediktChlopik/bun-engine/commit/7b6272e) host: run ternary GGUF models from Hugging Face through PrismML's llama.cpp fork
+- [`8bc4c6c`](https://github.com/BenediktChlopik/bun-engine/commit/8bc4c6c) docs: the same speed table for Qwen4 and Muse in the README
+- [`ac97445`](https://github.com/BenediktChlopik/bun-engine/commit/ac97445) chore: rename the project to bun-engine
+- [`e38192d`](https://github.com/BenediktChlopik/bun-engine/commit/e38192d) docs: the repository is now called bun-engine
+- [`9a28944`](https://github.com/BenediktChlopik/bun-engine/commit/9a28944) docs: plan status
+- [`751eb5f`](https://github.com/BenediktChlopik/bun-engine/commit/751eb5f) bench: trunk4 makes the model variant with 4-bit matrices outside the experts
+- [`ec53100`](https://github.com/BenediktChlopik/bun-engine/commit/ec53100) docs: two commands to measure Strata with two users
+- [`0914f7b`](https://github.com/BenediktChlopik/bun-engine/commit/0914f7b) fpga: output block of the new core, the best 64 tokens of every position
+- [`4c2b7a8`](https://github.com/BenediktChlopik/bun-engine/commit/4c2b7a8) fpga: several users in the new core's linear attention, a new chat without writing zeros
+- [`7d214ca`](https://github.com/BenediktChlopik/bun-engine/commit/7d214ca) **host: Muse answers several users at once (muse --users N, serve --muse)**
+- [`8bfc6b8`](https://github.com/BenediktChlopik/bun-engine/commit/8bfc6b8) docs: prioritise 3-bit quants for Qwen4 and Muse
+- [`11286ca`](https://github.com/BenediktChlopik/bun-engine/commit/11286ca) docs: make LuckySpec expert pruning the first priority in the plan
+- [`82545e8`](https://github.com/BenediktChlopik/bun-engine/commit/82545e8) docs: explain what each research idea does and what it would gain
+- [`c43e05a`](https://github.com/BenediktChlopik/bun-engine/commit/c43e05a) fix: the server can be restarted at once on Linux; 2 MB pages from 6 GB of free memory on
+- [`d0d3a32`](https://github.com/BenediktChlopik/bun-engine/commit/d0d3a32) docs: merge research ideas into main
+- [`a90dd6d`](https://github.com/BenediktChlopik/bun-engine/commit/a90dd6d) docs: add research ideas from recent papers to the README
+- [`c101ec6`](https://github.com/BenediktChlopik/bun-engine/commit/c101ec6) docs: window of the board server, server options on Linux
+- [`6176af4`](https://github.com/BenediktChlopik/bun-engine/commit/6176af4) fix: the images of board pack can be moved or mounted into a container
+- [`dc9e16a`](https://github.com/BenediktChlopik/bun-engine/commit/dc9e16a) docs: images made for the own CPU, corrected speeds for the boards' server, Linux memory notes
+- [`2d4539d`](https://github.com/BenediktChlopik/bun-engine/commit/2d4539d) host: board pack / tune / rank fit the boards' server to this PC (shares for the measured CPU, experts per layer, threads)
+- [`8246d08`](https://github.com/BenediktChlopik/bun-engine/commit/8246d08) host: Linux reads the n-gram rows of a token at the same time and the whole table at the start, weights in 2 MB pages, --expert-counts
+- [`c23c9dc`](https://github.com/BenediktChlopik/bun-engine/commit/c23c9dc) fix: the plain ninja build and the toolchain test work on Linux
+- [`9360e5b`](https://github.com/BenediktChlopik/bun-engine/commit/9360e5b) docs: short README, reference in INSTALLATION.md, roadmap in PLAN.md
+- [`071d70e`](https://github.com/BenediktChlopik/bun-engine/commit/071d70e) README: compact; findings on FPGA uses and architectures, several users, Muse; two-user estimate for the new core; reports and notes
+- [`865b4f4`](https://github.com/BenediktChlopik/bun-engine/commit/865b4f4) docs: Strata as the way for GPUs, large windows, what one board is good for
+- [`fa38a2d`](https://github.com/BenediktChlopik/bun-engine/commit/fa38a2d) bench: speed model for Strata on RTX 2060 + GTX 1660
+- [`6ee176d`](https://github.com/BenediktChlopik/bun-engine/commit/6ee176d) host: dual can use Strata as its GPU server
+- [`80ce154`](https://github.com/BenediktChlopik/bun-engine/commit/80ce154) **host: Strata as a second GPU engine (setup, run, tune, check), slower cards hold experts or layers, 256K window**
+- [`929c51e`](https://github.com/BenediktChlopik/bun-engine/commit/929c51e) README: tok/s expectations for writing code
+- [`eb3db1d`](https://github.com/BenediktChlopik/bun-engine/commit/eb3db1d) docs: new core for 3-bit files, speed estimate from the simulated times, GPUs as helpers, updated TODO
+- [`e8eaa21`](https://github.com/BenediktChlopik/bun-engine/commit/e8eaa21) docs: the real weight formats of UD-IQ3\_XXS, IQ4\_XS experts on the boards
+- [`b411aaf`](https://github.com/BenediktChlopik/bun-engine/commit/b411aaf) fpga: new core, up to two GPUs can take part in the exchange (block and flag in host memory, answers into a mailbox on every board)
+- [`74bdef2`](https://github.com/BenediktChlopik/bun-engine/commit/74bdef2) fpga: new core, one DDR4 interface for weights and GDN states (linear attention runs alongside the matrices), four times the read-ahead, experts that a GPU computes can be left out; test of all matrices of a layer
+- [`f78a362`](https://github.com/BenediktChlopik/bun-engine/commit/f78a362) fpga: new core, twice the weights per cycle for experts, all formats of the UD-IQ3\_XXS file without loss, weights read ahead, complete expert layer
+- [`dcab6df`](https://github.com/BenediktChlopik/bun-engine/commit/dcab6df) host: IQ4\_XS experts on the boards (layers 24-39 of UD-IQ3\_XXS), converted to Q4\_K
+- [`9d383f6`](https://github.com/BenediktChlopik/bun-engine/commit/9d383f6) **fpga: new core computes ggml's IQ3\_XXS, IQ3\_S and IQ4\_XS directly and without loss; fix a too early release of weight words**
+
+</details>
+
+### 2026-12-24
+
+- **Several GPUs** (`600fc2c`, `a7c64a1`, `1dd86f2`): a GPU pool and a cluster of local or RPC GPUs with a shared expert cache.
+- **Qwen4 experts on FPGA boards** (`66d9b65`, `65c0a72`, `ed18c12`): the model runs on the GPU, routed experts on the boards, IQ3 rows split over boards and CPU.
+- **Drafting** (`7cbd541`, `4b785c9`, `0a30940`): MTP, n-gram and DFlash2, with a `bench` command.
+- **256K context** (`0eeae94`, `6f965bb`): defaults for large windows and `tune`.
+- **Muse on the boards** (`603fc3a`) and **`dual`** (`8077566`): GPUs and boards as two servers.
+- **New FPGA core started** (`f5aac5e`, `0b3e6bc`, `cd71fac`): matrix unit, state unit, exchange between boards.
+
+<details>
+<summary>All 49 commits of 2026-12-24</summary>
+
+- [`9068438`](https://github.com/BenediktChlopik/bun-engine/commit/9068438) fpga: the probe script prints the build commands
+- [`7d87645`](https://github.com/BenediktChlopik/bun-engine/commit/7d87645) docs: new core, where the DSP numbers come from
+- [`e00f9dc`](https://github.com/BenediktChlopik/bun-engine/commit/e00f9dc) docs: new core, what is done, and the three measurements that decide about it
+- [`e1ef367`](https://github.com/BenediktChlopik/bun-engine/commit/e1ef367) bench: measure any OpenAI-compatible server, not only llama.cpp
+- [`cd71fac`](https://github.com/BenediktChlopik/bun-engine/commit/cd71fac) fpga: new core, exchange between boards, hyper-connections, activation functions, 8-bit quantizer
+- [`0b3e6bc`](https://github.com/BenediktChlopik/bun-engine/commit/0b3e6bc) fpga: new core, GDN state unit with one pass over the state for 8 tokens
+- [`5daafec`](https://github.com/BenediktChlopik/bun-engine/commit/5daafec) host, scripts: fast Q4\_K kernel for the CPU's rows, shared modules, measured CPU speed
+- [`f5aac5e`](https://github.com/BenediktChlopik/bun-engine/commit/f5aac5e) **fpga: new core, matrix unit with 8 tokens per pass over the weights, probe for a board, board-to-board test**
+- [`ad354a5`](https://github.com/BenediktChlopik/bun-engine/commit/ad354a5) docs: TODO for a new FPGA core that computes the whole model
+- [`509a49d`](https://github.com/BenediktChlopik/bun-engine/commit/509a49d) docs: several users
+- [`8c0a93a`](https://github.com/BenediktChlopik/bun-engine/commit/8c0a93a) **host: serve, several users with equal shares of the speed**
+- [`ea75fda`](https://github.com/BenediktChlopik/bun-engine/commit/ea75fda) host: UD-IQ3 down rows to the CPU by measured speed (TRITFABRIC\_CPU\_BW); TODO gains in README
+- [`e60408e`](https://github.com/BenediktChlopik/bun-engine/commit/e60408e) host, scripts: UD-IQ3 rows the bitstream accepts, CPU share for Muse, measuring tools, TODO list
+- [`603fc3a`](https://github.com/BenediktChlopik/bun-engine/commit/603fc3a) **host: Muse Glimmer 1.5 30B, dense feed-forward layers on the boards**
+- [`8077566`](https://github.com/BenediktChlopik/bun-engine/commit/8077566) **host: dual, GPUs and boards as two independent servers**
+- [`0b86151`](https://github.com/BenediktChlopik/bun-engine/commit/0b86151) docs: 256K estimates for a fresh and a full window, ways to 40 tok/s
+- [`0a30940`](https://github.com/BenediktChlopik/bun-engine/commit/0a30940) **host: DFlash2 drafting, newer engine again above 64K (it has row-list attention), bench --fill**
+- [`0eeae94`](https://github.com/BenediktChlopik/bun-engine/commit/0eeae94) host: above 64K context use Bantam's engine and q4\_0 KV by default
+- [`5a13fcf`](https://github.com/BenediktChlopik/bun-engine/commit/5a13fcf) docs: README for 256K context
+- [`afa344a`](https://github.com/BenediktChlopik/bun-engine/commit/afa344a) docs: tune first, laptop as a third GPU, caution on the upper estimates
+- [`6f965bb`](https://github.com/BenediktChlopik/bun-engine/commit/6f965bb) **bench: scripts/bantam.sh tune measures one setting after another and keeps the fastest**
+- [`56ae3f8`](https://github.com/BenediktChlopik/bun-engine/commit/56ae3f8) host: newer engine for one GPU, draft experts on the GPU, expert cache on the main GPU only (--experts main)
+- [`1cddb9b`](https://github.com/BenediktChlopik/bun-engine/commit/1cddb9b) host: fixed placement with --rpc; docs: laptop GPU as a second machine
+- [`5d7083c`](https://github.com/BenediktChlopik/bun-engine/commit/5d7083c) docs: speed estimates for FPGAs next to two GPUs
+- [`0846ad5`](https://github.com/BenediktChlopik/bun-engine/commit/0846ad5) **host: boards compute the expert cache misses of the main GPU (--experts misses)**
+- [`479e722`](https://github.com/BenediktChlopik/bun-engine/commit/479e722) docs: compact README, speed estimates first
+- [`8dff214`](https://github.com/BenediktChlopik/bun-engine/commit/8dff214) docs: README leads with the fastest setups, one table per question
+- [`d3615eb`](https://github.com/BenediktChlopik/bun-engine/commit/d3615eb) docs: faster RTX 2060 + GTX 1660 setup
+- [`4b785c9`](https://github.com/BenediktChlopik/bun-engine/commit/4b785c9) **host: newer llama.cpp for the GPU cluster (build-fast), n-gram + MTP drafting, bench command**
+- [`a7eecf9`](https://github.com/BenediktChlopik/bun-engine/commit/a7eecf9) docs: RTX 2060 + GTX 1660 with a shared expert cache
+- [`1dd86f2`](https://github.com/BenediktChlopik/bun-engine/commit/1dd86f2) host: cluster GPUs share Bantam's expert cache, draft head on the main GPU
+- [`ea73aa0`](https://github.com/BenediktChlopik/bun-engine/commit/ea73aa0) docs: README shows tok/s without an FPGA
+- [`e41e4e3`](https://github.com/BenediktChlopik/bun-engine/commit/e41e4e3) docs: cluster RTX 2060 + GTX 1660 + 1 FPGA
+- [`a7c64a1`](https://github.com/BenediktChlopik/bun-engine/commit/a7c64a1) **host: cluster of several GPUs (local or RPC) + FPGA boards for ordinary quants**
+- [`5a6afea`](https://github.com/BenediktChlopik/bun-engine/commit/5a6afea) docs: README table for 1, 2 and 3 FPGAs, --mtp
+- [`7cbd541`](https://github.com/BenediktChlopik/bun-engine/commit/7cbd541) **host: MTP draft head with its experts on the boards (--mtp)**
+- [`463e5ce`](https://github.com/BenediktChlopik/bun-engine/commit/463e5ce) docs: README covers the RTX 2060
+- [`ed18c12`](https://github.com/BenediktChlopik/bun-engine/commit/ed18c12) **host: UD-IQ3 experts split by rows over all boards + CPU, overlapped trips; RTX 2060 driver script; calibrated speed model**
+- [`3a81844`](https://github.com/BenediktChlopik/bun-engine/commit/3a81844) docs: new README, centred on this fork's changes and tok/s
+- [`65c0a72`](https://github.com/BenediktChlopik/bun-engine/commit/65c0a72) **host: UD-IQ3\_XXS experts on the boards' Q4\_K engine (conversion, board driver, layer selection, tests, docs)**
+- [`66d9b65`](https://github.com/BenediktChlopik/bun-engine/commit/66d9b65) **host: Bantam on the GPU, routed experts on the FPGAs (external ggml backend, submodule, launcher, tests, docs)**
+- [`1623435`](https://github.com/BenediktChlopik/bun-engine/commit/1623435) docs: README updates section
+- [`22cfb75`](https://github.com/BenediktChlopik/bun-engine/commit/22cfb75) docs: rewrite README for the Linux port; keep the upstream README
+- [`90204ab`](https://github.com/BenediktChlopik/bun-engine/commit/90204ab) Dockerfile and INSTALLATION.md Docker chapter
+- [`f85fb83`](https://github.com/BenediktChlopik/bun-engine/commit/f85fb83) GPU-only auto-balance: measure host and GPU at start-up, per-matrix latency scaling, tests, docs
+- [`9910fd9`](https://github.com/BenediktChlopik/bun-engine/commit/9910fd9) GPU-only mode (--gpu without --fpga, BACKEND=gpu), balance defaults and stats, docs
+- [`9f728ab`](https://github.com/BenediktChlopik/bun-engine/commit/9f728ab) docs: INSTALLATION.md (Linux, for AI agents), update linux.md
+- [`19b3a01`](https://github.com/BenediktChlopik/bun-engine/commit/19b3a01) GPU pool: IQ3\_XXS (GPU-only), GPU-heavy split preset, 256K StateCache test, docs
+- [`600fc2c`](https://github.com/BenediktChlopik/bun-engine/commit/600fc2c) **GPU in the accelerator pool: weighted shards, CudaBackend (untested on hardware), --gpu, pack --gpu-weight, tests, docs**
+
+</details>
+
+### 2026-12-23
+
+- **Start** (`06ae62a`): Linux port of TritFabric.
+- **Several FPGA cards** (`42792da`).
+
+<details>
+<summary>All 2 commits of 2026-12-23</summary>
+
+- [`42792da`](https://github.com/BenediktChlopik/bun-engine/commit/42792da) **Multi-card (N FPGA) support: packer shards, MultiAcceleratorBackend, --fpga-cards, pack --cards, tests, docs**
+- [`06ae62a`](https://github.com/BenediktChlopik/bun-engine/commit/06ae62a) **TritFabric Linux port (based on flufy3d/TritFabric 226e6eb)** (by Benedikt Chlopik)
+
+</details>
+
+## Speed summary (current estimates)
+
+| Setup | Chat tok/s | Code tok/s | Status |
+|---|---:|---:|---|
+| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 + GTX 1660 | 55-79 | 69-98 | estimate |
+| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 3060 alone | 54-77 | 67-96 | estimate |
+| Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
+| Muse Glimmer 30B, pure ternary | ~34 | ~34 | estimate |
+| Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | reported by 0xVirlx, not our build |
+| Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
+| Muse `--kv-host` at 256K | — | — | not measured |
+
+Source for the Qwen4 and Muse rows: [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed).
+
 ## 🚀 Speed
 
-All estimates, nothing measured.
+On one RTX 3060 12 GB. All estimates, nothing measured.
 
-### Qwen4-35B-A3B
-
-UD-IQ3_XXS, Strata, 256K window.
-
-| Your hardware | Chat tok/s | Code tok/s |
+| Model | Chat tok/s | Code tok/s |
 |---|---:|---:|
-| **RTX 2060 + GTX 1660** | **55-79** | **69-98** |
-| **RTX 3060 12 GB alone** | **54-77** | **67-96** |
-| RTX 2060 | 43-62 | 54-77 |
-| GTX 1660 | 34-48 | 42-60 |
-| Both GPUs + 1 board | 55-79 | 69-98 |
-| Both GPUs + 2 boards | 55-79 | 69-98 |
-| Both GPUs + 3 boards | 55-79 | 69-98 |
-| Both GPUs + 4 boards | 55-79 | 69-98 |
+| **Qwen4-35B-A3B**, UD-IQ3_XXS, Strata, 256K window | **54-77** | **67-96** |
+| **Muse Glimmer 30B**, ternary hybrid, 16K window, no drafting | **22-23** | **22-23** |
+| Muse Glimmer 30B, pure ternary, same | ~34 | ~34 |
 
-The boards do not speed up this path. A new FPGA core 🚧 (not finished) with 4 boards: 56-73 chat, 112-146 code.
-
-### Muse Glimmer 1.5 30B
-
-By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The boards cannot take these files.
-
-| Your hardware | Hybrid tok/s | Pure ternary tok/s |
-|---|---:|---:|
-| **RTX 2060 + GTX 1660** | **9-12** | **~23** |
-| RTX 2060 | 3-6 | 6-10 |
-| GTX 1660 | 3-5 | 5-9 |
-| **RTX 3060 12 GB** | **22-23** | **~34** |
-| RTX 3060 + GTX 1660 | ~25 | ~34 |
-| RTX 3060 + RTX 2060 | ~25 | ~34 |
-| Both GPUs + 1 board | 9-12 | ~23 |
-| Both GPUs + 2 boards | 9-12 | ~23 |
-| Both GPUs + 3 boards | 9-12 | ~23 |
-| Both GPUs + 4 boards | 9-12 | ~23 |
+Different file format and window: not a fair model comparison. Muse files (ternary by HCHs):
 
 | File | Get it | Size | Answers |
 |---|---|---:|---|
@@ -59,10 +247,6 @@ By HCHs, llama.cpp, 16K window, without drafting, chat and code alike. The board
 when the model rewrites code (greedy; drafting from repeated text, on by default for one user). Not measured with our build.
 By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits), if no other program uses the card.
 
-With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) fits the two cards: about 18 tok/s.
-
-Different file format and window: do not read the two tables as a fair model comparison.
-
 [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed)
 
 ## 🏁 Start
@@ -72,6 +256,9 @@ x86-64 Linux, NVIDIA driver 580+, **24 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 
 On NixOS first read [the NixOS steps](INSTALLATION.md#nixos) and run everything inside `nix-shell`.
 
 With less RAM, Qwen4 reads part of its weights from the SSD again and again and is slower (not measured).
+
+**Disk:** Qwen4 (~28 GB download, ~20 GB setup) and one Muse file (~11 GB) are ~59 GB. With ~60 GB free that leaves no room for CUDA and the
+builds: set up one of the two first.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
@@ -85,41 +272,45 @@ Muse Glimmer (GPUs + CPU; untested with the real file):
 ```bash
 scripts/bantam.sh build-fast
 scripts/bantam.sh download muse         # 11.7 GB
-scripts/bantam.sh muse --ctx 16384
+CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
-One RTX 3060 alone: the 3-bit file ([details](docs/muse.md#one-rtx-3060-alone); untested with our build):
+One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
+untested with our build):
 
 ```bash
 scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-iq3     # 11.1 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf scripts/bantam.sh muse --ctx 16384
+scripts/bantam.sh download muse-fast    # 13.5 GB
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 ```
 
 Pure ternary instead:
 
 ```bash
 scripts/bantam.sh download muse-ternary   # 8.8 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf scripts/bantam.sh muse --ctx 16384
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
-- **A second model on an FPGA board:** `board pack`, then `dual --strata`
-- **Several models at once:** `pools up` ([below](#-several-models-hardware-pools))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU
-- **Qwen4 and Muse with an added RTX 3060** (needs a second GPU and 24 GB RAM or more): `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+
+With more hardware than the target PC:
+
+- **A second GPU:** Qwen4 and Muse at once, `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+- **An FPGA board:** a second model on it, `board pack`, then `dual --strata` (needs more RAM)
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 
 ## 🧱 Several models: hardware pools
 
-One command and one address for several models, each on its own GPUs, boards and CPU cores. Untested on real hardware.
+One command and one address for several models, each on its own GPUs, boards and CPU cores. The example needs two GPUs, so more than the
+target PC has. Untested on real hardware.
 
 ```bash
 scripts/bantam.sh pools example > runs/pools.json   # edit it
@@ -138,8 +329,8 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
 
 ## 🔬 Research ideas (December 2026)
 
-Papers the engine could pick up. **One is built, AgSpec-style lookup ([docs/lookup.md](docs/lookup.md)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
-"What if" lines apply their ratio to this README's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
+Papers the engine could pick up. **Two are built, both opt-in: AgSpec-style lookup ([docs/lookup.md](docs/lookup.md), also for Muse) and LibraSpec for Muse ([docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
+"What if" lines apply their ratio to this project's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
 bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort (S days, M weeks, L months) is my guess. Changes to Strata need a patch or an upstream change.
@@ -160,7 +351,7 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 
 ### Try first (for the 3-bit models)
 
-1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 55-79 tok/s would become about 58-89, at some risk to answer quality.
+1. **LuckySpec on Qwen4 + Strata**, opt-in ([Priority 1 in the plan](PLAN.md)). *What if:* if the paper's gain carried over, the estimated 54-77 tok/s on the RTX 3060 would become about 57-86, at some risk to answer quality.
 2. **Adaptive step length.** Strata already has `STRATA_SPEC_COST`; measure that first, then LibraSpec or HybridSpec.
 3. **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](docs/lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
    on code edits and new files; more only for text that is not in the chat.
@@ -201,6 +392,7 @@ Every guess the big model checks can wake up more experts and costs GDN time, ev
 
 - **What it does:** Uses the drafter's own confidence to choose how many guesses to send. No training.
 - **What you get:** Short steps on hard text, long steps on predictable code. The cheapest way to test adaptive length here.
+- **Here:** built for Muse, off by default: `muse --fast --draft-alpha 2.2` ([how](docs/muse.md#--draft-alpha-draft-length-by-confidence)). Not for Strata.
 - *Output exact · effort S*
 
 #### [Sparse-MoE speculation model](https://arxiv.org/abs/2610.38981)
@@ -250,7 +442,7 @@ When a model edits a file, much of the output is a copy of text it has seen. Loo
 #### [AgSpec](https://arxiv.org/abs/2610.01108) ★
 
 - **What it does:** Searches the session and the opened files, not only the current prompt, and learns how long a copy to try.
-- **Here:** built, off by default: [docs/lookup.md](docs/lookup.md). Small gain so far, because Strata already looks up the chat itself.
+- **Here:** built, off by default: [docs/lookup.md](docs/lookup.md) for Strata, `muse --lookup DIR` for [Muse](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests). Small gain so far on Strata, because it already looks up the chat itself.
 - **What you get:** Reported: a coding benchmark went from 2.72x to 3.61x over plain decoding (Gemma3-27B, 16 parallel requests). Faster file rewrites in coding agents. Expect less for one user and for plain chat.
 - *Output exact · effort M*
 
@@ -356,8 +548,8 @@ Every token reads back parts of the conversation memory (the KV cache). It grows
 #### [ReTopK](https://arxiv.org/abs/2607.27692)
 
 - **What it does:** Attention reads only the most relevant entries. Instead of searching the whole history each time, this reuses the last candidates and searches fully now and then.
-- **What you get:** Reported 3.07x faster attention at 128K for 0.5 % worse perplexity. Long chats slow down less. Only the attention part gets faster.
-- ***Approximate** · effort S-M*
+- **What you get:** Reported 3.07x faster attention at 128K than exact Top-K, at 0.5 % worse perplexity than it. Against full attention, which this engine uses, the paper's table shows clear quality loss at 64K and more, so it is [not built](docs/muse.md#not-taken-over).
+- ***Approximate** · effort M-L*
 
 #### [KVSeal](https://arxiv.org/abs/2611.40469)
 
@@ -471,19 +663,6 @@ An agent alternates between writing and waiting for tools.
 - *Agent side · effort L*
 
 </details>
-
-### 🤪 Wild combinations (my own speculation, untested, no paper shows these)
-
-| Idea | How it would work | What it would enable | Main doubt |
-|---|---|---|---|
-| Board-balanced drafting | Pick guess branches whose experts spread evenly over 4 boards | Shorter steps, because the busiest board sets the pace | Choosing may cost more than it saves |
-| Second-opinion board | The GPU answers at low precision, a spare board redoes near-tied tokens | Better answers without slowing most tokens | The board must hold the higher-precision model and the same chat state |
-| Frozen chats | Park a chat as KV only, an idle board rebuilds the GDN state on return | Many parked chats on one PC | Rebuilding is approximate |
-| Tool-time dreaming | While tests run, a spare board reads ahead both "passed" and "failed" | The agent answers sooner when the result arrives | The real output rarely matches a guess word for word |
-| Self-drafting board | A cut-down copy of the model on one board drafts for the other three | No draft model in GPU VRAM | A cut-down model may guess badly |
-| Compressed DDR4 | Boards store compressed weights and unpack in logic | More experts per board, fewer bytes read | May not fit beside the matrix unit |
-
-**Moonshot:** [HALO](https://arxiv.org/abs/2612.33231) is a hybrid model that writes blocks of tokens at once. It is a different model, not a feature, but would suit one weight pass for many tokens.
 
 ## 📚 More
 

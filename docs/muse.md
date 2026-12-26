@@ -59,7 +59,8 @@ scripts/bantam.sh pools up configs/pools-rtx3060.json     # needs Qwen4 set up t
 ```
 
 Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 scripts/bantam.sh muse --ctx 16384`.
-`--dflash` needs 1.9 GB more, which a single 3060 does not have beside these files; with a second card not tested.
+`--dflash` with Meta's draft model needs about 2 GB more, which a single 3060 does not have beside these files (for one card see
+[`--fast`](#--fast-drafting-with-a-small-model)); with a second card not tested.
 
 ## One RTX 3060 alone
 
@@ -87,8 +88,56 @@ scripts/bantam.sh muse --ctx 16384
 - **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so and names the programs.
 - Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
-- **Not taken over:** their mixed KV cache for a 256K window (a llama.cpp change that our version lacks) and their kernel for IQ2_S (no gain
+- **Not taken over:** their mixed KV cache for a 256K window (we keep q4_0 everywhere) and their kernel for IQ2_S (no gain
   in their data).
+
+### `--fast`: drafting with a small model
+
+```bash
+scripts/bantam.sh build-fast
+scripts/bantam.sh download muse-fast                # 13.5 GB, checksums checked
+CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
+```
+
+- **What it takes:** ISTA-DASLab's [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF) (12.6 GB, about
+  430 MiB smaller on the card than the file above; its authors report 99.7 % of the full model's score on their task average) and
+  ARRANCORE's [small DFlash2 draft model](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) (0.9 GB). Both Apache 2.0.
+- **Fits (estimate):** all layers and the draft model up to 64K on a free card, with about 11,400 MiB free or more. With less, for example with
+  a desktop on the card, or at 128K and more, the draft model is left out so that no layer goes to the CPU; the plan says so.
+- **Gain: not measured, and it depends on the text.** Other people report about 3x with a draft model on
+  [two 3060s and a 4-bit file](https://udero.io/blog/running-muse-glimmer-15-30b-dflash-2-at-67-toks-with-576k-context-on-dual-rtx-3060-12gb),
+  but on one 3060 with a 3-bit file 4x on one coding task and
+  [no gain on average over agent tasks](https://www.alphaxiv.org/abs/2612.muse-glimmer-1-5-30b-speed-reports-dflash-2.pdf).
+- **Compare on your own work:** `scripts/bantam.sh bench --runs 3` with `--fast`, then with `MUSE_MODEL` set to the same file without it.
+  `DFLASH_N=8` drafts more tokens per step (default 4).
+
+### `--draft-alpha`: draft length by confidence
+
+```bash
+scripts/bantam.sh build-fast                                   # once: patches/fast-engine/05 and 06
+CARDS=0 scripts/bantam.sh muse --fast --draft-alpha 2.2 --ctx 16384
+```
+
+Without it the draft model drafts 4 tokens each time. With it, it drafts up to 15 and the engine hands Muse only as many as the draft model is
+sure of ([LibraSpec](https://arxiv.org/abs/2608.08721); 2.2 is the paper's value for DFlash, higher keeps longer drafts). The answers do not
+change. It needs a draft model, so it does nothing at 128K and more, where `--fast` leaves the draft out. **Gain: not measured.** The paper
+reports about 10 % over plain DFlash on Qwen3, on data-centre GPUs.
+
+### `--lookup`: drafts from files and earlier requests
+
+```bash
+CARDS=0 scripts/bantam.sh muse --ctx 16384 --lookup ~/code/my-project        # several folders: A:B
+```
+
+`ngram-mod` (on by default) copies from the running chat once 24 tokens match. The draft store of [AgSpec](https://arxiv.org/abs/2610.01108)
+also copies from the files of these folders, from reference texts (`--lookup-text FILE`, such as logs of earlier agent runs) and from earlier
+requests (`--lookup-session` for those alone). It asks for 4 matching tokens, or 8 when a draft model is loaded. The answers do not change.
+No extra video memory. **Gain: not measured**; for Strata, a replay saved only 1-6 % of the steps on code edits ([docs/lookup.md](lookup.md)).
+What is left out of folders, and why not to share such a server between people who must not see each other's text:
+[docs/lookup.md](lookup.md#what-it-keeps-in-memory).
+
+`tests/bantam/muse_draft_check.py` runs both options with tiny random models on the CPU: same tokens as llama.cpp alone, drafts from a project
+file and from an earlier request, secret and hidden files left out. Not tested: the real files, CUDA, any speed.
 
 ## What the planner chooses by itself
 
@@ -119,13 +168,36 @@ scripts/bantam.sh muse --ctx 262144 --plan-compare
 scripts/bantam.sh bench --runs 3 --json muse.json    # the running server: tok/s, drafts accepted
 ```
 
+### `--kv-host`: the big part of the KV cache in RAM
+
+```bash
+scripts/bantam.sh build-fast                                   # once: patches/fast-engine/04
+CARDS=0 scripts/bantam.sh muse --ctx 262144 --kv-host
+```
+
+Muse has 39 layers with a sliding window of 2048 tokens and 13 that look at the whole conversation. At 256K their `q4_0` caches hold 27 and
+937 MiB. `--kv-host` puts the 937 MiB in RAM and computes the attention of those 13 layers on the CPU; the answers are the same.
+
+- **Fits (estimate):** at 256K with 11,200 MiB free all 52 layers then stay on the card; without it 5 go to the CPU.
+- **Speed: not measured.** The CPU reads the cache of those layers for every token, so it gets slower as the conversation grows: at a full
+  window at least 30 ms per token (937 MiB at 30 GB/s). Compare with and without (`scripts/bantam.sh bench --fill 30000`).
+
+llama.cpp alone has `--cache-type-k-swa` / `--cache-type-v-swa` with the same patch: own types for the sliding-window layers. Left unset they
+follow `--kv`, so everything is `q4_0`.
+
 ### Not taken over
 
-- **f16 KV for the sliding-window layers** (his setup): our llama.cpp lacks the option. llama.cpp already sizes these layers' cache to the
-  window, so f16 would cost a little memory and only gain precision.
-- **Compressing the KV cache** (ShadowKV, SnapKV, FastKV and others): the 13 full-attention layers hold 936 MiB at 256K, so that is the most
-  such a method could free. It would need changes inside llama.cpp. Not tried.
-- **DFlash2 as default:** its model needs about 2 GB of video memory, which one 12 GB card does not have beside this file.
+- **The four KV compression methods** of issue 5. None makes a token on one card faster unless it keeps a layer on the GPU, and `--kv-host`
+  frees the same memory without changing answers.
+  - [SnapKV](https://arxiv.org/abs/2404.14469) and [FastKV](https://arxiv.org/abs/2502.01068) drop the parts of a prompt that the current
+    question does not look at. The next question of a chat or coding agent would have to read the whole prompt again.
+  - [ShadowKV](https://arxiv.org/abs/2410.21465) and [InfiniGen](https://arxiv.org/abs/2406.19707) keep everything in RAM and fetch parts of
+    it. They need a decomposition of keys or weights and a new attention kernel in llama.cpp.
+- **[ReTopK](https://arxiv.org/abs/2607.27692)** (issue 7): not built. Its "3.07x faster at 128K for 0.5 % worse perplexity" is measured against
+  exact Top-K attention, which itself already changes answers. Against full attention, which we use, the paper's table gives 4.4 % worse
+  perplexity at 128K and a needle-in-a-haystack score of 53 instead of 93 (64K: 93 instead of 98.5), and it is slower than full attention at 16K.
+  It also needs an own attention kernel.
+- **DFlash2 as default:** its gain is unmeasured here and the file above has no room for it; it is opt-in (`--dflash`, `--fast`).
 
 ## Q4_K with the boards
 

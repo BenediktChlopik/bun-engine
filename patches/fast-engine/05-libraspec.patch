@@ -1,0 +1,157 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 3628c71f8..3b6be6617 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4460,6 +4460,17 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.draft.p_split = std::stof(value);
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_P_SPLIT"));
++    add_opt(common_arg(
++        {"--spec-draft-alpha"}, "A",
++        "cut DFlash/DFlash2 drafts by the draft model's confidence (LibraSpec, arXiv 2608.08721): higher keeps longer drafts, "
++        "the paper takes 2.2 (default: 0 = off)",
++        [](common_params & params, const std::string & value) {
++            params.speculative.draft.alpha = std::stof(value);
++            if (!(params.speculative.draft.alpha >= 0.0f)) {
++                throw std::invalid_argument("--spec-draft-alpha must be 0 or more");
++            }
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER}));
+     add_opt(common_arg(
+         {"--spec-draft-p-min", "--draft-p-min"}, "P",
+         string_format("minimum speculative decoding probability (greedy) (default: %.2f)", (double)params.speculative.draft.p_min),
+diff --git a/common/common.h b/common/common.h
+index ac625acd2..782244c22 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -353,6 +353,7 @@ struct common_params_speculative_draft {
+ 
+     float p_split = 0.1f; // speculative decoding split probability
+     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)
++    float alpha   = 0.0f; // LibraSpec: cut a DFlash draft by the draft model's confidence; 0: keep all n_max tokens
+ 
+     bool backend_sampling = true; // offload draft sampling to the backend (default: on)
+ 
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 8ddca62a8..f0efb267d 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -173,6 +173,39 @@ bool common_speculative_are_compatible(
+ 
+ using common_speculative_draft_params_vec = std::vector<common_speculative_draft_params>;
+ 
++// LibraSpec (arXiv 2608.08721, algorithm 1): how many tokens of a drafted block to hand to the target. q[i] is the draft model's
++// confidence in token i. eps_i = floor(alpha * sum_{j>=i} prod_{k=i..j} q_k + i), with i from 1; the draft ends at the smallest eps_i.
++static size_t common_speculative_libra_len(const std::vector<float> & q, float alpha) {
++    size_t len = q.size();
++    float  tail = 0.0f; // expected number of tokens accepted from position i on, if the ones before it are
++    for (size_t i = q.size(); i > 0; --i) {
++        tail = q[i - 1] * (1.0f + tail);
++        const float eps = alpha * tail + (float) i;
++        if (eps < (float) len) {
++            len = (size_t) eps;
++        }
++    }
++    return len;
++}
++
++// confidence of the picked candidate: softmax over the candidates the sampler kept
++static float common_speculative_confidence(const llama_token_data_array & cur_p, llama_token id) {
++    float max = -INFINITY;
++    for (size_t k = 0; k < cur_p.size; ++k) {
++        max = std::max(max, cur_p.data[k].logit);
++    }
++    float sum = 0.0f;
++    float own = 0.0f;
++    for (size_t k = 0; k < cur_p.size; ++k) {
++        const float v = std::exp(cur_p.data[k].logit - max);
++        sum += v;
++        if (cur_p.data[k].id == id) {
++            own = v;
++        }
++    }
++    return sum > 0.0f ? own / sum : 0.0f;
++}
++
+ // state of an implementation of speculative decoding
+ //
+ // each implementation has a unique type and a state that is implementation-specific
+@@ -1075,7 +1108,8 @@ protected:
+         mask_token_id = llama_vocab_mask(llama_model_get_vocab(model_dft));
+ 
+         LOG_INF("%s: adding speculative implementation '%s'\n", __func__, common_speculative_type_to_str(type).c_str());
+-        LOG_INF("%s: - n_max=%d, n_min=%d, p_min=%.2f\n", __func__, this->params.n_max, this->params.n_min, this->params.p_min);
++        LOG_INF("%s: - n_max=%d, n_min=%d, p_min=%.2f, alpha=%.2f\n", __func__,
++                this->params.n_max, this->params.n_min, this->params.p_min, this->params.alpha);
+         LOG_INF("%s: - block_size=%d, mask_token_id=%d, n_extract=%u\n", __func__,
+                 block_size, mask_token_id, target_layer_ids_n);
+     }
+@@ -1386,6 +1420,7 @@ public:
+             auto & result = *dp.result;
+ 
+             // greedily read the predicted block at this sequence's noise positions 1..n_block_tokens-1
++            std::vector<float> conf;
+             for (int32_t i = 1; i < n_block_tokens; ++i) {
+                 common_sampler_sample(smpl, ctx_dft, beg + i, true);
+ 
+@@ -1403,11 +1438,19 @@ public:
+                     break;
+                 }
+ 
++                if (params.alpha > 0.0f) {
++                    conf.push_back(common_speculative_confidence(*cur_p, id));
++                }
++
+                 common_sampler_accept(smpl, id, true);
+ 
+                 result.push_back(id);
+             }
+ 
++            if (params.alpha > 0.0f) {
++                result.resize(common_speculative_libra_len(conf, params.alpha));
++            }
++
+             if (result.size() < (size_t) params.n_min) {
+                 result.clear();
+             }
+@@ -1791,6 +1834,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+             std::vector<int32_t> sorted_idx;
+ 
+             int32_t predecessor = 0;
++            std::vector<float> conf;
+             for (int32_t i = 1; i < n_block_tokens; ++i) {
+                 const float * row = lattice + (size_t) (beg + i) * n_embd_dec;
+                 const int32_t top_k = selector_top_k;
+@@ -1798,7 +1842,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+ 
+                 predecessor = (int32_t) std::distance(scores,
+                         std::max_element(scores, scores + top_k));
+-                if (params.p_min > 0.0f || sample) {
++                if (params.p_min > 0.0f || params.alpha > 0.0f || sample) {
+                     // softmax(scores / temp) at the argmax, i.e. 1 / sum(exp((s_k - s_max) / temp))
+                     probs.resize(top_k);
+                     float sum = 0.0f;
+@@ -1809,6 +1853,9 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+                     if (1.0f / sum < params.p_min) {
+                         break;
+                     }
++                    if (params.alpha > 0.0f) {
++                        conf.push_back(1.0f / sum); // of the best candidate, also when sampling picks another
++                    }
+                     for (int32_t k = 0; k < top_k; ++k) {
+                         probs[k] /= sum;
+                     }
+@@ -1840,6 +1887,13 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+                 result.push_back((llama_token) row[predecessor]);
+             }
+ 
++            if (params.alpha > 0.0f) {
++                result.resize(common_speculative_libra_len(conf, params.alpha));
++                if (sample) {
++                    dp.result_q->resize(result.size());
++                }
++            }
++
+             if (result.size() < (size_t) params.n_min) {
+                 result.clear();
+                 if (sample) {

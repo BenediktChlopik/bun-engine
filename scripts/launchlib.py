@@ -97,7 +97,8 @@ def spare(a, order, args, draft):
     if not any(d[0] in used for d in order):
         raise SystemExit("llama-fit-params failed:\n" + r.stdout[-800:] + r.stderr[-1500:])
     slack = 650 + a.ub // 8 + a.ctx // 2048  # Bantam's reserve for the CUDA context and graphs (lab notebook 5.20)
-    global parts  # of the last call, per GPU: (weights, KV cache, buffers, reserve, draft model) in MiB
+    global parts, host_kv  # of the last call. host_kv: MiB of KV cache in RAM. parts, per GPU: (weights, KV cache, buffers, reserve, draft model) in MiB
+    host_kv = next((int(m) for m in re.findall(r"^Host \d+ (\d+) \d+\s*$", r.stdout, re.M)), 0)
     parts = [(*(int(x) for x in m), slack, int(draft) if d is order[-1] else 0)
              for d in order for m in re.findall(r"^%s (\d+) (\d+) (\d+)\s*$" % re.escape(d[0]), r.stdout, re.M)[:1] or [(0, 0, 0)]]
     return [d[2] - used.get(d[0], 0) - slack - (int(draft) if d is order[-1] else 0) for d in order]
@@ -132,6 +133,15 @@ def shares_time(bin_dir):
                 if b"LLAMA_FAIR_PROMPT" in x.read():
                     return True
     return False
+
+
+def has_option(bin_dir, flag):
+    """does this llama-server know the option? e.g. --kv-full-host of patches/fast-engine/04"""
+    try:
+        r = subprocess.run([os.path.join(bin_dir, "llama-server"), "--help"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return flag in r.stdout + r.stderr
 
 
 def draft_mib(path, ctx, ub, users=1):
@@ -184,8 +194,9 @@ def split_extra():
     return (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
 
 
-def dflash_args(a, device):
-    return ["-md", a.dflash, "-ngld", "all", "-devd", device, "-ctkd", "q4_0", "-ctvd", "q4_0", "--spec-draft-n-max", os.environ.get("DFLASH_N", "3")]
+def dflash_args(a, device, n=3):
+    """n: drafted tokens per step, unless DFLASH_N says otherwise"""
+    return ["-md", a.dflash, "-ngld", "all", "-devd", device, "-ctkd", "q4_0", "-ctvd", "q4_0", "--spec-draft-n-max", os.environ.get("DFLASH_N", str(n))]
 
 
 def start(a, cmd, env):

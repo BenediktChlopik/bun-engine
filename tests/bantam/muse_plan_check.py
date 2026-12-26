@@ -60,8 +60,9 @@ def chosen(limit, **given):
         current[0] = self
         self.cache.clear()
         self.blocks, self.keep = list(blocks), list(keep)
-        return spare(self.a, self.order, None, 0)
+        return [x - self.draft for x in spare(self.a, self.order, None, 0)]
     muse.Plan.spare = track
+    lib.draft_mib = lambda *args: 5000
     a = SimpleNamespace(**dict(dict(cards=0, board_layers=1000, dflash="", ctx=16384, ub=None, users=1, kv=None, main="", rpc=""), **given))
     try:
         p, _ = muse.choose(a, (6656, 19968, [(FFN, False)] * 52), [("CUDA0", T3060, limit)])
@@ -74,5 +75,13 @@ check("room enough: q4_0, the usual buffers, all on the card", chosen(20000) == 
 check("short of room: smaller buffers, then the embedding on the CPU, most layers kept", chosen(11000)[:3] == ("q4_0", 256, True))
 check("still short: the smallest buffers keep all layers", chosen(14700) == ("q4_0", 128, True, 52))
 check("a --kv the user gave stays", chosen(11000, kv="f16")[0] == "f16")
+check("a draft model takes memory: smaller buffers rather than layers on the CPU", chosen(20000, dflash="draft.gguf") == ("q4_0", 256, True, 52))
+check("--fast leaves the draft out when it would push layers off the card", chosen(16000, dflash="draft.gguf", fast=True) == ("q4_0", 512, False, 52))
+check("--dflash alone keeps it", chosen(16000, dflash="draft.gguf")[3] < 52)
+args = muse.Plan(SimpleNamespace(cards=0, board_layers=1000, dflash="", ctx=16384, ub=512, users=1, kv="q4_0", kv_host=True, rpc=""), (6656, 19968, [(FFN, False)] * 52),
+                 [("CUDA0", T3060, 11500)])
+args.blocks, args.keep = [52], [52]
+line = args.args(True)
+check("--kv-host reaches llama.cpp, and both cache types stay q4_0", "--kv-full-host" in line and "f16" not in line and line[line.index("-ctk") + 1] == "q4_0")
 print("[PASS] muse_plan" if not failed else "%d failed" % failed)
 sys.exit(1 if failed else 0)
