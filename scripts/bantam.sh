@@ -356,7 +356,7 @@ worker() {
 fetch() {
   command -v aria2c >/dev/null || die "install aria2c"
   mkdir -p "$3"
-  "$BANTAM/scripts/dl.sh" "$@"
+  bash "$BANTAM/scripts/dl.sh" "$@"  # not executed directly: its #!/bin/bash does not exist on NixOS
 }
 
 check_sha256() {
