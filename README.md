@@ -13,14 +13,18 @@ no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as wel
 
 ## 🆕 Updates
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `63f8b7c`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `cf8dc9c`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
 
 ### 2026-12-26
 
+- **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
+- **`measure qwen`** (`de2e064`): the report shows the most RAM and swap in use, and also tries the window in 4 bits. **Nothing measured on a card yet.**
+- **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#8-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
 - **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`. Download, setup, tune and bench stay with `scripts/bantam.sh`.
 - **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-an-rtx-2060-or-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
 - **Fix** (`45e11a1`): with a 64K window `strata tune` skipped all its long-prompt tries.
 - **Strata on a GTX 1660** (`99a300b`): `strata tune` tries settings for a card without tensor cores, and keeps exact ones that only read prompts faster ([notes](INSTALLATION.md#a-gtx-1660-computes-the-model)). **Not run on a GPU.**
+- **Several Qwen4 in the pool** (`b189c8b`): [copies](#-several-models-the-pool) share one loaded model, or each card gets its own; `bun-engine model use` and **Run these** pick which run. Tried with stand-ins, **not on a card**.
 - **`bun-engine`** (`83e7e72`): `start`, `stop`, `status` and `logs` for muse, qwen, embed and the pool, in the background ([commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-ins and a tiny model on the CPU, **not on a card**.
 - **[Web page](#-web-page)** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
 - **The web page follows the tool** (`69d8637`): it is built from the command table of `bun-engine`, so new commands, options and servers appear by themselves, also while it runs.
@@ -42,8 +46,27 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
 
 <details>
-<summary>All 39 commits of 2026-12-26</summary>
+<summary>All 58 commits of 2026-12-26</summary>
 
+- [`cf8dc9c`](https://github.com/BenediktChlopik/bun-engine/commit/cf8dc9c) docs: an RTX 2060 or GTX 1660 alone at 256K: tune and measure
+- [`de2e064`](https://github.com/BenediktChlopik/bun-engine/commit/de2e064) bench: measure qwen reports RAM and swap and tries the window in 4 bits (#14, #16)
+- [`c0885e0`](https://github.com/BenediktChlopik/bun-engine/commit/c0885e0) **host: strata tune: less of the window on a card of 8 GB or less (#14, #16)**
+- [`eccdd2d`](https://github.com/BenediktChlopik/bun-engine/commit/eccdd2d) docs: plan a 100B+ model on three cards with 256K and 2 connections
+- [`65da9ef`](https://github.com/BenediktChlopik/bun-engine/commit/65da9ef) docs: changelog for the install guide on bin/bun-engine
+- [`0bf45b8`](https://github.com/BenediktChlopik/bun-engine/commit/0bf45b8) docs: the install guide starts and stops servers with bin/bun-engine
+- [`040ddb1`](https://github.com/BenediktChlopik/bun-engine/commit/040ddb1) docs: plan Muse through Strata and DeepSeek V4 Flash on three cards
+- [`b640aba`](https://github.com/BenediktChlopik/bun-engine/commit/b640aba) docs: README changelog for 256K on 16 GB and the tune fix
+- [`069dcc5`](https://github.com/BenediktChlopik/bun-engine/commit/069dcc5) docs: Qwen4 with a 256K window on 16 GB of RAM, offloading to the SSD
+- [`45e11a1`](https://github.com/BenediktChlopik/bun-engine/commit/45e11a1) fix: strata tune: the long prompt fits the window
+- [`ffd0ee3`](https://github.com/BenediktChlopik/bun-engine/commit/ffd0ee3) docs: README changelog for the GTX 1660
+- [`99a300b`](https://github.com/BenediktChlopik/bun-engine/commit/99a300b) **host: strata tune for a GTX 1660**
+- [`eda2fc1`](https://github.com/BenediktChlopik/bun-engine/commit/eda2fc1) docs: the target PC has 16 GB of RAM; Qwen4 on an RTX 2060 or GTX 1660 is section 1 of the install guide
+- [`b189c8b`](https://github.com/BenediktChlopik/bun-engine/commit/b189c8b) **host: several Qwen4 models in the pool: copies that share one server, own instances per card, model use on the CLI and web page**
+- [`0591eb0`](https://github.com/BenediktChlopik/bun-engine/commit/0591eb0) docs: README changelog, the web page follows the tool
+- [`25222cc`](https://github.com/BenediktChlopik/bun-engine/commit/25222cc) docs: the web page follows updates of bun-engine, new screenshot
+- [`69d8637`](https://github.com/BenediktChlopik/bun-engine/commit/69d8637) **host: the web page of bun-engine is built from the tool's command table and follows updates**
+- [`a9ffba4`](https://github.com/BenediktChlopik/bun-engine/commit/a9ffba4) docs: README section on the web page, with a screenshot
+- [`3e3fe61`](https://github.com/BenediktChlopik/bun-engine/commit/3e3fe61) docs: README changelog, the remaining highlights and the last commit of 26 December
 - [`63f8b7c`](https://github.com/BenediktChlopik/bun-engine/commit/63f8b7c) docs: README changelog with bun-engine, its web page and the pool, all commits of 26 December
 - [`35f3936`](https://github.com/BenediktChlopik/bun-engine/commit/35f3936) docs: bun-engine, its web page and model management in the pool
 - [`83e7e72`](https://github.com/BenediktChlopik/bun-engine/commit/83e7e72) **host: bun-engine, a command line tool and web page for the servers and the pool**
@@ -418,7 +441,7 @@ The list is `runs/pools.json`; `scripts/bantam.sh pools up` runs the same file i
 
 The commands of `bun-engine` as a dark page in the browser.
 
-![The web page: servers, the pool with two models, the last command and a log](docs/media/web-ui.png)
+![The web page: servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
 
 *Example data: stand-in servers and a made-up RTX 3060, not a real run.*
 
@@ -428,8 +451,10 @@ bun-engine web                 # prints the link: http://127.0.0.1:8090/#...
 bun-engine stop web
 ```
 
-- **Servers:** start, stop and logs of muse, qwen and embed, with your own options; a dry run for muse and qwen.
-- **Pool:** start and stop it; add (also as a copy), load, unload, switch and remove models; pick several to run; name groups of cards.
+- **Servers:** start, stop and logs of muse, qwen and embed, with your own options. **Check** shows the plan of muse or qwen without starting it.
+- **Pool:** start and stop it, or reload its file. Add models (also a copy of one), load, unload, switch and remove them.
+- **Run these:** pick several models in the list; they are loaded and all others unloaded, after a question.
+- **Card pools:** name a group of cards and use it for models.
 - **On top:** the video memory of each card. Below: what the last command answered, and the logs.
 - **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
