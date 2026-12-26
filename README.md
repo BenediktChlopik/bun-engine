@@ -139,10 +139,12 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 
 ## 🆕 Updates
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `cf8dc9c`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `8282c5b`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
 
 ### 2026-12-26
 
+- **Text to speech** (`c5c864b`): `bun-engine start speak` serves [NeuTTS Mini 1](INSTALLATION.md#speech-text-to-speech) on the CPU with an OpenAI-compatible API, on this PC only. Tried with stand-ins, **not yet with the model**.
+- **Implemented and open** (`5f482e0`): a [checklist](#-implemented) of what is built and what is still to do.
 - **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
 - **`measure qwen`** (`de2e064`): the report shows the most RAM and swap in use, and also tries the window in 4 bits. **Nothing measured on a card yet.**
 - **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#8-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
@@ -172,8 +174,12 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
 
 <details>
-<summary>All 58 commits of 2026-12-26</summary>
+<summary>All 62 commits of 2026-12-26</summary>
 
+- [`8282c5b`](https://github.com/BenediktChlopik/bun-engine/commit/8282c5b) docs: text to speech in the guide, plan, checklist and web page screenshot
+- [`c5c864b`](https://github.com/BenediktChlopik/bun-engine/commit/c5c864b) **host: speak, a text to speech server with NeuTTS Mini 1 on the CPU (#19)**
+- [`5f482e0`](https://github.com/BenediktChlopik/bun-engine/commit/5f482e0) docs: README section with checkboxes for what is implemented and what is open
+- [`4db24da`](https://github.com/BenediktChlopik/bun-engine/commit/4db24da) docs: README changelog and web page section up to date, new screenshot
 - [`cf8dc9c`](https://github.com/BenediktChlopik/bun-engine/commit/cf8dc9c) docs: an RTX 2060 or GTX 1660 alone at 256K: tune and measure
 - [`de2e064`](https://github.com/BenediktChlopik/bun-engine/commit/de2e064) bench: measure qwen reports RAM and swap and tries the window in 4 bits (#14, #16)
 - [`c0885e0`](https://github.com/BenediktChlopik/bun-engine/commit/c0885e0) **host: strata tune: less of the window on a card of 8 GB or less (#14, #16)**
