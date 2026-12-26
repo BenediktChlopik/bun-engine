@@ -490,19 +490,6 @@ An agent alternates between writing and waiting for tools.
 
 </details>
 
-### 🤪 Wild combinations (my own speculation, untested, no paper shows these)
-
-| Idea | How it would work | What it would enable | Main doubt |
-|---|---|---|---|
-| Board-balanced drafting | Pick guess branches whose experts spread evenly over 4 boards | Shorter steps, because the busiest board sets the pace | Choosing may cost more than it saves |
-| Second-opinion board | The GPU answers at low precision, a spare board redoes near-tied tokens | Better answers without slowing most tokens | The board must hold the higher-precision model and the same chat state |
-| Frozen chats | Park a chat as KV only, an idle board rebuilds the GDN state on return | Many parked chats on one PC | Rebuilding is approximate |
-| Tool-time dreaming | While tests run, a spare board reads ahead both "passed" and "failed" | The agent answers sooner when the result arrives | The real output rarely matches a guess word for word |
-| Self-drafting board | A cut-down copy of the model on one board drafts for the other three | No draft model in GPU VRAM | A cut-down model may guess badly |
-| Compressed DDR4 | Boards store compressed weights and unpack in logic | More experts per board, fewer bytes read | May not fit beside the matrix unit |
-
-**Moonshot:** [HALO](https://arxiv.org/abs/2612.33231) is a hybrid model that writes blocks of tokens at once. It is a different model, not a feature, but would suit one weight pass for many tokens.
-
 ## 📚 More
 
 - [Install step by step](INSTALLATION.md)
