@@ -680,6 +680,7 @@ bin/bun-engine pool                                         # card pools, models
 | `model switch NAME` | loads NAME and unloads the models on its cards |
 | `pool add NAME --gpus 0 [--vram MiB]` / `pool remove NAME` | the named groups of cards (`gpu_pools`) |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
+| `pool mode per-card\|bundled` | writes the pool for this PC: one card per model, or all cards for one model ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 
 - Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`model unload`, then `model load`).
@@ -791,6 +792,46 @@ scripts/bantam.sh download muse-fast                               # check: "che
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384
 ```
+
+#### Strata forks: faster kernels and a second Muse engine (RTX 3060)
+Taken from forks of [Strata](https://github.com/Niko1221/Strata). Both parts are built here, **neither has run on a card of this project**, and what
+they gain on an RTX 3060 is unknown: measure. The RTX 2060 and the GTX 1660 get nothing from them. All of it is optional.
+
+**Qwen4:** three kernels ([`patches/strata-forks`](patches/strata-forks/README.md)) in our own build of Strata, after `strata setup`. In `nix-shell` on NixOS.
+```bash
+scripts/bantam.sh strata build          # check: the line starting with "built   :" (compiles for a long time)
+scripts/bantam.sh strata tune --own     # check: lines starting with "fork:", then "best    :"
+scripts/bantam.sh strata check          # check: "same answers"
+```
+`strata tune` without `--own` measures the installed engine; keep the start file of the faster of the two (`tune` overwrites it). `bin/bun-engine start qwen`
+uses that file.
+
+**Muse:** the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30 cards, on one card. It needs CUDA 13, which NixOS 25.05 does
+not have: [`shell-glimmer.nix`](shell-glimmer.nix) takes it from nixos-26.05 and changes nothing on the system. Ask the human before the download (12.6 GB).
+```bash
+nix-shell shell-glimmer.nix                         # once, to build (NixOS; elsewhere: CUDA 13, cmake, OpenSSL, Python with jinja2 and tokenizers)
+scripts/bantam.sh build-glimmer15                   # check: the line starting with "built   :"
+scripts/bantam.sh download muse-glimmer15           # check: "checksum ok" twice
+exit
+bin/bun-engine start muse --glimmer15 --dry-run     # check: "on card" names the number of the RTX 3060
+bin/bun-engine start muse --glimmer15               # check: "ready   : http://127.0.0.1:8080/v1"
+```
+- **Window:** 256K (`--ctx N` for less). Read off its code, it then takes up to about 8 GB of RAM. Its author's run on an **RTX 3090** read 260,656
+  tokens in 11,760 MiB of video memory; whether that fits a 3060 that also drives a screen is not tested (`--ctx` smaller helps).
+- One request at a time, no draft model, no images, no FPGA boards, and no key: leave the address at 127.0.0.1.
+
+**One card per model, or all cards for one.** `pool mode` reads the cards of this PC and writes `runs/pools.json` (the old one stays as `.bak`).
+
+| Command | What it sets up |
+|---|---|
+| `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060 (with the engine above if it is built, window 64K), Qwen4 on the next card |
+| `bin/bun-engine pool mode bundled` | every card for one model, 256K for Muse (llama.cpp); `bin/bun-engine model switch muse` or `qwen` changes over |
+
+```bash
+bin/bun-engine pool mode bundled        # check: "mode    : bundled"
+bin/bun-engine start pool               # check: "ready   : qwen"
+```
+**On 16 GB of RAM use `bundled`.** `per-card` loads two models and wants 24 GB or more: expect swapping or a failed start.
 
 #### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
 No board needed. Not tested on real cards. Needs the CUDA toolkit (for Muse). Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).

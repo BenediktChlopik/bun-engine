@@ -24,6 +24,7 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] `lora`: tools to check, convert and load a coding adapter, not yet run with the real one ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
+- [x] Parts of Strata forks for the RTX 3060: three kernels, a second Muse engine, `pool mode per-card|bundled` ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
 
 ### ⬜ Open
 
@@ -42,6 +43,11 @@ further down are candidates, not planned work, apart from LuckySpec.
 - [ ] `strata lookup build` and `replay` on your own sessions
 - [ ] DFlash2: accepted drafts and tok/s
 - [ ] Swap the models in the pool on the real card
+
+**[Strata forks](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)**
+
+- [ ] `strata tune --own`: are the fork kernels faster on the 3060, and the answers the same?
+- [ ] First run of `muse --glimmer15`: does 256K fit, how fast is it?
 
 **[LuckySpec](PLAN.md#3-luckyspec-expert-pruning-in-strata)**
 
