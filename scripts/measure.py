@@ -7,7 +7,9 @@ out, and the report names the download. Close other programs that use the card f
 muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 64K on also behind a long prompt), and three sample answers;
        with the files of "download muse-fast" and "download muse-iq3" also those, at 16K
 qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata tune" if it is there), also behind a long prompt, and
-       2 requests at once; after "strata build" also with our own build of the engine, to compare
+       the window in 4 bits (--kv q4_0) and 2 requests at once; after "strata build" also with our own build of the engine, to compare
+       The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
+       (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
 --lookup DIR   also with drafts from the files of this folder (qwen: first "strata lookup build")
 --only TEXT    only the settings whose name contains TEXT
 --fill N       tokens of the long prompt (muse 30000, qwen 200000); 0: without it
@@ -18,9 +20,11 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
+import threading
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +45,44 @@ UNSET = ("MUSE_MODEL", "MUSE_DRAFT", "MUSE_DFLASH", "DFLASH_N", "DFLASH_MODEL")
 QUESTIONS = ("Write a Python function that merges overlapping intervals, with two tests.",
              "Erkläre in fünf Sätzen, warum der Himmel blau ist.",
              "A train leaves at 9:40 and needs 2 hours 35 minutes. When does it arrive? Answer with the time and one line of reasoning.")
+
+
+SMALL_WINDOW = "strata, window in 4 bits"
+MEMINFO = os.environ.get("MEASURE_MEMINFO") or "/proc/meminfo"  # the tests replace it
+
+
+def in_use():
+    """(RAM in use without the file cache, swap in use) in GiB; None where the system does not tell"""
+    try:
+        with open(MEMINFO) as f:
+            v = {k: int(n) for k, n in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
+        return (v["MemTotal"] - v["MemAvailable"]) / 2**20, (v["SwapTotal"] - v["SwapFree"]) / 2**20
+    except (OSError, KeyError):
+        return None
+
+
+@contextlib.contextmanager
+def memory_peak(got):
+    """puts into `got` what was in use before the block ("before") and the most while it ran ("ram", "swap"), looked at every second"""
+    first, stop = in_use(), threading.Event()
+
+    def watch():
+        while True:
+            now = in_use()
+            if now:
+                got["ram"], got["swap"] = max(got.get("ram", 0), now[0]), max(got.get("swap", 0), now[1])
+            if stop.wait(1):
+                return
+
+    if first:
+        got["before"] = first
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 def say(*a):
@@ -76,6 +118,7 @@ def qwen_settings(lookup):
         out.append(("strata, our build", ["--own"], {}, 200000, {}, 0))
     if lookup:
         out.append(("strata, lookup", ["--lookup", lookup], {}, 0, {}, 0))
+    out.append((SMALL_WINDOW, ["--kv", "q4_0"], {}, 200000, {}, 0))
     out.append(("strata, 2 at once", ["--parallel", "2"], {}, 0, {}, 2))
     return out
 
@@ -130,9 +173,11 @@ def measure(what, setting, extra, ask_questions):
             got["answers"] = answers(url)
         return got
 
-    r = run_once(command(what, args + ["--port", str(port)], extra), full, log, port, 512, fill, runs=runs, then=more)
+    memory = {}
+    with memory_peak(memory):
+        r = run_once(command(what, args + ["--port", str(port)], extra), full, log, port, 512, fill, runs=runs, then=more)
     rates = [x["draft_acceptance"] for x in summary(runs) if x["draft_acceptance"] is not None]
-    return dict(r, name=name, fill=fill, plan=plan_lines(log), log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
+    return dict(r, **memory, name=name, fill=fill, plan=plan_lines(log), log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
                 command=shlex.join([k + "=" + v for k, v in env.items()] + command(what, args, extra)))
 
 
@@ -159,6 +204,9 @@ def report(what, env, memory, results, skipped):
                 r["name"], r["gen"], r["prompt"], "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
                 "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "", cpu))
     lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each."]
+    if any("ram" in r for r in results):
+        lines += ["", "Most in use on this PC during each setting, in GiB (RAM without the file cache; in brackets: before the start):", ""]
+        lines += ["- %s: RAM %.1f (%.1f), swap %.1f (%.1f)" % (r["name"], r["ram"], r["before"][0], r["swap"], r["before"][1]) for r in results if "ram" in r]
     for r in results:
         if r.get("together"):
             lines += ["", "%s: %s" % (r["name"], r["together"])]
@@ -213,7 +261,7 @@ def main(argv):
             os.remove(old)
     for i, s in enumerate(ready):
         say("%d/%d %s ..." % (i + 1, len(ready), s[0]))
-        r = measure(a.what, s, extra, i == 0)
+        r = measure(a.what, s, extra, i == 0 or s[0] == SMALL_WINDOW)  # its answers beside the first ones: are they still good?
         results.append(r)
         say("      " + ("failed: %s (%s)" % (r["error"], r["log"]) if "error" in r else "%.1f tok/s" % r["gen"]))
         with open(path + ".json", "w") as f:  # after every setting, so that a stop loses nothing

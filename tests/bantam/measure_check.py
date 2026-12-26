@@ -45,10 +45,10 @@ def serve(args):
 failed = 0
 
 
-def check(name, ok):
+def check(name, ok, detail=""):
     global failed
     failed += not ok
-    print("%s  %s" % ("ok  " if ok else "FAIL", name))
+    print("%s  %s" % ("ok  " if ok else "FAIL", name) + ("" if ok else "\n%s" % detail))
 
 
 def main():
@@ -57,7 +57,10 @@ def main():
         for f in ("INT4-FFN-1.58bit-hybrid-TQ1_0", "GSQ-RCO-IQ3_XXS"):
             open("%s/models/Muse-Glimmer-1.5-30B-%s.gguf" % (d, f), "w").close()
         env = dict(os.environ, MEASURE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), MEASURE_MODELS=d + "/models",
-                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf")
+                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
+                   MEASURE_MEMINFO=d + "/meminfo")
+        with open(d + "/meminfo", "w") as f:  # 16 GB, 6 free, 2 of 8 GB swap in use
+            f.write("MemTotal: 16777216 kB\nMemAvailable: 6291456 kB\nSwapTotal: 8388608 kB\nSwapFree: 6291456 kB\n")
 
         def run(*args):
             open(d + "/starts", "w").close()
@@ -91,8 +94,14 @@ def main():
               and "plan    : --kv q4_0 --ub 512" in report and "download muse-iq3" in report)
         p, starts = run("qwen", "--lookup", d, "--fill", "0")
         by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
-        check("qwen: plain, with lookup, two at once", p.returncode == 0 and list(by) == ["strata", "strata, lookup", "strata, 2 at once"]
-              and starts[0]["args"][:2] == ["strata", "run"] and "--lookup" in starts[1]["args"] and "in total" in by["strata, 2 at once"]["together"])
+        check("qwen: plain, with lookup, the window in 4 bits, two at once", p.returncode == 0
+              and list(by) == ["strata", "strata, lookup", "strata, window in 4 bits", "strata, 2 at once"]
+              and starts[0]["args"][:2] == ["strata", "run"] and "--lookup" in starts[1]["args"] and "q4_0" in starts[2]["args"]
+              and "in total" in by["strata, 2 at once"]["together"])
+        report = read(d + "/out/qwen.md")
+        check("qwen: the most RAM and swap in use, and answers of the 4-bit window beside the first ones",
+              "- strata: RAM 10.0 (10.0), swap 2.0 (2.0)" in report and "## Answers (strata)" in report
+              and "## Answers (strata, window in 4 bits)" in report and "## Answers (strata, lookup)" not in report, report)
         os.makedirs(d + "/strata/own/build")
         open(d + "/strata/own/build/strata", "w").close()
         p, starts = run("qwen", "--only", "our build", "--fill", "0")
