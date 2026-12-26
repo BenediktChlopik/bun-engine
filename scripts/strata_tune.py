@@ -51,8 +51,9 @@ def tune(argv):
             json.dump(results, f, indent=1)
         return r
 
-    def go(label, args=None, env=None, key="gen", margin=1.015, offer=False):
-        """tries a change of the best config; keeps it if `key` gets better by the margin. offer: only tells, never keeps"""
+    def go(label, args=None, env=None, key="gen", margin=1.015, offer=False, reading=False):
+        """tries a change of the best config; keeps it if `key` gets better by the margin. offer: only tells, never keeps
+        reading: an exact switch, also kept when it reads prompts clearly faster and the answers do not get slower"""
         nonlocal best
         old = best["config"] if best else first
         c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
@@ -64,8 +65,10 @@ def tune(argv):
             say("%-40s failed: %s" % (label, r["error"]))
             return False
         better = not best or key not in best or r[key] > best[key] * margin
+        prompts = reading and not better and r["gen"] >= best["gen"] * 0.99 and r["prompt"] > best["prompt"] * 1.1
+        better = better or prompts
         text = "%6.1f tok/s, prompt %5.0f tok/s" % (r["gen"], r["prompt"]) + (", behind %d tokens %6.1f tok/s" % (a.fill, r["filled"]) if "filled" in r else "")
-        say("%-40s %s%s" % (label, text, "" if not better else "   (faster, but changes the answers a little: your choice)" if offer else "   <- best"))
+        say("%-40s %s%s" % (label, text, "" if not better else "   (faster, but changes the answers a little: your choice)" if offer else "   <- best" + " (reads prompts faster)" * prompts))
         if better and not offer:
             best = r
         return better
@@ -99,8 +102,12 @@ def tune(argv):
         if os.path.exists(S.small_draft_dir(base) + "/dense.bin"):
             go("drafts: the smaller draft layer", {"--small-draft": True})
         go("drafts: word table in 4 bits", {"--draft-q4": True})
-    for label, env in S.SWITCHES:
-        go(label, env=env, margin=1.01)
+    gtx16 = S.gtx16(next(g[1] for g in gpus if g[0] == main))
+    for label, env in S.SWITCHES + (S.GTX16_SWITCHES if gtx16 else []):
+        go(label, env=env, margin=1.01, reading=True)
+    offers = S.GTX16_OFFERS if gtx16 else []
+    for label, env in [] if long else offers:
+        go(label, env=env, key="prompt", margin=1.1, offer=True)
     if long:
         say("now behind a long prompt")
         c = best["config"]
@@ -112,6 +119,8 @@ def tune(argv):
             say("%-40s %6.1f tok/s, behind %d tokens %6.1f tok/s" % (r["label"], r["gen"], a.fill, r["filled"]))
             for label, env in S.LONG_SWITCHES:
                 go(label, env=env, key="filled", margin=1.01)
+            for label, env in offers:
+                go(label, env=env, key="filled", margin=1.01, offer=True)
             if rest and on("--helpers") is None and not on("--split") and str(on("--draft") or "mtp").startswith("mtp"):
                 go("card %d: the first 12 layers" % rest[0], split(12), key="filled")  # it then also keeps the window of these layers
             for n in (16384, 65536, 131072):
@@ -153,7 +162,7 @@ def check(argv):
     words = shlex.split(line)[:-1]  # without "$@"
     tuned = words[words.index("run") + 1:]
     a, c = start_config(tuned + argv)
-    ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES for k in env}
+    ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES + S.GTX16_SWITCHES + S.GTX16_OFFERS for k in env}
     if not ours & set(c["set"]):
         say("start-tuned.sh uses no speed switch: nothing to check")
         return

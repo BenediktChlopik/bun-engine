@@ -302,7 +302,7 @@ setup install its ready-made engine and prepare the model, and starts it with se
 
 | Item | Need | Check |
 |---|---|---|
-| GPU | RTX 20 or newer as main card, 6 GB or more. GTX 16 as second card (Strata's authors have not tested GTX 16) | `nvidia-smi` lists it |
+| GPU | RTX 20 or newer, 6 GB or more. A GTX 16 (1660) works as second card or alone ([notes](#a-gtx-1660-computes-the-model)), never run here | `nvidia-smi` lists it |
 | Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | CUDA toolkit | not needed | - |
 | Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
@@ -338,7 +338,8 @@ scripts/bantam.sh bench --users 2 --json strata-queued.json     # server started
 scripts/bantam.sh bench --users 2 --json strata-parallel.json   # after a restart with --parallel 2
 ```
 
-**Find the fastest settings** (stop the server first; about an hour, nobody needs to be there):
+**Find the fastest settings** (stop the server first; about an hour, nobody needs to be there). It keeps what makes answers faster, and an exact
+switch also when it only reads prompts 10 % faster:
 
 ```bash
 scripts/bantam.sh strata tune             # report the whole output and runs/strata/tune.json
@@ -347,6 +348,14 @@ runs/strata/start-tuned.sh                # from now on; takes the options of "s
 ```
 
 `failed` behind a try is normal for settings that do not fit these cards.
+
+#### A GTX 1660 computes the model
+
+6 GB, no tensor cores. Same commands as above; **nothing here has run on one**.
+
+- Strata turns its faster prompt path for these cards on by itself: nothing to set.
+- `tune` also tries `STRATA_SM75_PERF=0` and `STRATA_Q8_V70=1` (same answers), and offers `STRATA_SELECT_SIMT=1` (answers change a little: add it with `--set` yourself).
+- Memory is the tight part. `tune` tries the smaller draft layer (0.4 GB less on the card). A monitor on another card frees more.
 
 **All numbers in one report** (with the tuned settings, if there are any): `scripts/bantam.sh measure qwen` writes `runs/measure/qwen.md`, send this back.
 It also measures behind a long prompt and 2 requests at once.

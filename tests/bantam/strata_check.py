@@ -15,7 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SMI = """#!/bin/sh
 case "$*" in
-  *index,name,memory.total,memory.used*) printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n1, NVIDIA GeForce RTX 2060, 6144, 412\\n' ;;
+  *index,name,memory.total,memory.used*) if [ "$ALONE" ]; then printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n'; else
+    printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n1, NVIDIA GeForce RTX 2060, 6144, 412\\n'; fi ;;
   *driver_version*) echo ${DRIVER:-590.48.01} ;;
   *) echo 7.5 ;;
 esac
@@ -40,7 +41,9 @@ def serve(argv):
         gen += {2: 3, 3: 5, 4: 4}[cfg["qwen4_mtp_spec"]] + 3 * (cfg.get("qwen4_draft_vocab") == "latin") + 1.5 * cfg["qwen4_mtp"].endswith("mtp-rt-small")
     gen += 6 * (env.get("STRATA_EXP_MODE") == "8") - 20 * (env.get("STRATA_SIDE_MIXER") == "2") + 0.1 * (env.get("STRATA_L3_PF") == "1")
     rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + {"16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")] + 9 * (value("--kv") == "q4_0")
-    state = {"read": 0}
+    gen += 3 * (env.get("STRATA_Q8_V70") == "1")
+    rows += 4 * (env.get("STRATA_SELECT_SIMT") == "1")
+    reads = 1100 if env.get("STRATA_SM75_PERF") == "0" else 900  # only the prompt is faster
     changed = env.get("STRATA_EXP_MODE") == "8" and os.environ.get("BREAK") == "1"
 
     class H(BaseHTTPRequestHandler):
@@ -61,7 +64,7 @@ def serve(argv):
             n = len(text) // 4
             speed = gen - 15 + rows if n > 20000 else gen
             self.reply({"choices": [{"message": {"content": "%s %s" % (changed, text)}}],
-                        "timings": {"predicted_per_second": speed, "predicted_n": body["max_tokens"], "prompt_per_second": 900, "prompt_n": n, "prompt_ms": n / 0.9}})
+                        "timings": {"predicted_per_second": speed, "predicted_n": body["max_tokens"], "prompt_per_second": reads, "prompt_n": n, "prompt_ms": n / 0.9}})
 
     HTTPServer(("127.0.0.1", int(opt("--port"))), H).serve_forever()
 
@@ -190,9 +193,22 @@ def main():
         check("tune: a try that fails is only a result", "failed: strata: error: a kernel of this switch is missing" in r.stdout, r.stdout)
         check("tune: what changes the answers is offered, not taken", "changes the answers a little" in r.stdout, r.stdout)
         print(r.stdout) if "-v" in sys.argv else None
-        r = strata("check")
+        check("tune: nothing for a GTX 16 when an RTX card computes", "GTX 16:" not in r.stdout, r.stdout)
+        r3 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1")
+        line = open(d + "/strata/start-tuned.sh").read()
+        check("tune, GTX 1660 alone: tries its switches, keeps one that only reads prompts faster, offers what changes answers",
+              r3.returncode == 0 and "STRATA_Q8_V70=1" in line and "STRATA_SM75_PERF=0" in line and "reads prompts faster" in r3.stdout
+              and "SELECT_SIMT" not in line and any("SELECT_SIMT" in x and "your choice" in x for x in r3.stdout.splitlines()), line + r3.stdout + r3.stderr)
+        with open(d + "/strata/start-tuned.sh", "w") as f:  # nothing but a GTX 16 switch: "check" must still compare
+            f.write('#!/usr/bin/env bash\n#\nexec bantam run --set STRATA_Q8_V70=1 "$@"\n')
+        r = strata("check", ALONE="1")
+        check("check: a GTX 16 switch is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
+        r4 = strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")
+        check("tune, GTX 1660 without a long prompt: all its tries run", r4.returncode == 0 and all(x in r4.stdout for x in
+              ("without the newer Turing kernels", "draft checks unrolled", "window search (SELECT_SIMT=1)")), r4.stdout + r4.stderr)
+        r = strata("check", ALONE="1")
         check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
-        r = strata("check", BREAK="1")
+        r = strata("check", ALONE="1", BREAK="1")
         check("check: other answers are found", r.returncode == 1 and "DIFFERENT" in r.stdout, r.stdout + r.stderr)
     print("[%s] strata" % ("PASS" if ok else "FAIL"))
     raise SystemExit(not ok)

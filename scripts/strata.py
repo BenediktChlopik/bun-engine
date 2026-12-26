@@ -21,6 +21,7 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --dry-run      only write the config                options behind "--" go to the engine unchanged
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens; 0 = never)
+        Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
 build   [-- cmake options]  compile the pinned engine as it is, beside the installed one (runs/strata/own; CUDA toolkit needed); then "run --own"
 lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
@@ -65,6 +66,11 @@ SWITCHES = [("experts: decoded in one go", {"STRATA_EXP_MODE": "8"}),
             ("CPU: read likely experts ahead", {"STRATA_L3_PF": "1"})]
 LONG_SWITCHES = [("long window: queries in registers", {"STRATA_QSA_ROWS": "1"}),
                  ("long window: search on many units", {"STRATA_SELECT_LONG": "1"})]
+# A GTX 16 has no tensor cores. Strata turns its faster prompt path on by itself there, but its Turing kernels were measured on cards with tensor
+# cores, and it leaves some others off (engine/include/strata/core/sm75_series.hpp, docs/OLDER_GPUS.md). "tune" tries these when a GTX 16 computes.
+GTX16_SWITCHES = [("GTX 16: without the newer Turing kernels", {"STRATA_SM75_PERF": "0"}),
+                  ("GTX 16: draft checks unrolled", {"STRATA_Q8_V70": "1"})]
+GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"})]  # sums in another order: offered, never taken
 
 
 def say(*a):
@@ -85,6 +91,10 @@ def cards():
     found = [(int(p[0]), p[1], int(float(p[2])), int(float(p[3]))) for p in rows if len(p) == 4 and p[0].isdigit()]
     speed = lambda c: next((s for k, s in SPEED if k in c[1].lower()), 0)
     return sorted(found, key=lambda c: ("rtx" not in c[1].lower(), -speed(c), -c[2], c[0]))
+
+
+def gtx16(name):
+    return "GTX 16" in name.upper() and "RTX" not in name.upper()
 
 
 def ram_gib():
