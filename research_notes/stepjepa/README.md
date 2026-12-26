@@ -5,10 +5,10 @@ written from the paper (version 3) and compares it with three controls on one ca
 direct answering. No code of the authors or of others is used.
 
 **State:** the parts work ([test](../../tests/bantam/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
-**No comparison has been run to a result.** The only run was 300 training steps to see that it runs; all methods were near chance.
+In a first short run StepJEPA did not get ahead of answering directly ([numbers](#first-run)).
 
 ```bash
-# tiny model from scratch, CPU; needs torch and transformers. About 10 minutes per 1,000 steps for all four methods on 2 cores
+# tiny model from scratch, CPU; needs torch and transformers. 3,000 steps on one core: about 25 minutes for StepJEPA (and its control), 3 for Chain-of-Thought
 python3 research_notes/stepjepa/stepjepa.py compare --steps 6000 --seeds 0,1,2 --out runs/stepjepa_chain.json
 python3 research_notes/stepjepa/stepjepa.py compare --task pronto --steps 6000 --seeds 0,1,2 --out runs/stepjepa_pronto.json
 # a pretrained model with LoRA (needs peft and a GPU); never run
@@ -17,11 +17,28 @@ python3 research_notes/stepjepa/stepjepa.py compare --backbone openbmb/MiniCPM5-
 
 The table at the end has the accuracy for each number of steps (`*`: deeper than in training), the forward passes, the time and the training time.
 
+## First run
+
+26 December 2026: the tiny model (0.7 million parameters), **one seed, 3,000 steps**, 200 test problems for each number of steps
+(`*`: deeper than in training). Accuracy in %:
+
+| Task | Method | 1 | 2 | 3 | 4* | 5* |
+|---|---|---:|---:|---:|---:|---:|
+| chain | StepJEPA | 32 | 24 | 28 | 16 | 13 |
+| chain | Chain-of-Thought | 100 | 74 | 100 | 15 | 14 |
+| chain | direct | 31 | 30 | 30 | 22 | 18 |
+| pronto | StepJEPA | 50 | 47 | 60 | 50 | 47 |
+| pronto | Chain-of-Thought | 51 | 46 | 57 | 52 | 48 |
+
+- **chain:** StepJEPA stops after the right number of steps at the trained depths, but its latent steps mostly decode to wrong digits.
+- **pronto** (true or false, so 50 is guessing): neither method learned it, so it says nothing about either.
+- **Not finished:** the control without the JEPA loss, direct answering on pronto, more seeds. The effect of the JEPA loss is therefore not known.
+
 ## Against the paper
 
 - **As in the paper:** one model in four roles told apart by role embeddings; 2 attention-pooled latent vectors per step with a LayerNorm without
   weights; block-causal predictor with 2 draft passes; halting head; step decoder on true and predicted latents; answer from predicted latents
-  only; 2 self-rollouts; loss weights 1; SIGReg with 256 directions and 17 points; all latent steps at one rotary position, jitter up to 16.
+  only; 2 self-rollouts, with the losses on the teacher-forced pass and on the last rollout; loss weights 1; SIGReg with 256 directions and 17 points; all latent steps at one rotary position, jitter up to 16.
 - **Smaller or simpler here:** a 4-layer Llama of width 128; two small tasks of its own (a chain of operations mod 10, and a ProntoQA-like
   chain of "every A is a B"); batch 32 instead of 128; no dropout in the backbone; the JEPA weight rises over the first 20 % of the steps
   (paper: 3,000 steps); no mixing of true latents into the answer pass and no scheduled sampling.

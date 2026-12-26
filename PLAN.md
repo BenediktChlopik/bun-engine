@@ -285,6 +285,6 @@ Ziel: Prüfen, ob StepJEPA (latentes Schrittdenken mit JEPA-Übergangsverlust, a
 - Die Qualität von Muse Q4_K für diese Aufgabenart ist nicht geprüft.
 - Engine-Integration ist ein eigener, späterer Schritt.
 
-**Stand (26.12.2026):** Prototyp mit Tests (kleines Modell, eigene Toy-Aufgaben, nicht auf Muse). Noch kein Vergleichslauf mit Ergebnis.
+**Stand (26.12.2026):** Prototyp mit Tests (kleines Modell, eigene Toy-Aufgaben, nicht auf Muse). Erster Vergleichslauf (1 Seed, 3000 Schritte, [Zahlen](research_notes/stepjepa/README.md#first-run)): auf der Rechenketten-Aufgabe liegt StepJEPA auf dem Niveau des direkten Antwortens, CoT löst die trainierten Tiefen weitgehend; die ProntoQA-ähnliche Aufgabe hat in dieser Schrittzahl keine der beiden Methoden gelernt. Bisher kein Hinweis auf einen Vorteil.
 
-**Nächster Schritt:** den Vergleich auf dem kleinen Modell mit 3 Seeds laufen lassen und die Zahlen eintragen.
+**Nächster Schritt:** längere Läufe auf dem kleinen Modell (besser auf einer GPU), 3 Seeds, mit der Ablation ohne JEPA-Verlust. Schritt 3 (Muse) erst, wenn StepJEPA dort in den trainierten Tiefen an CoT herankommt.
