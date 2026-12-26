@@ -338,6 +338,107 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 **Two terms.** *Drafting:* a small model or a text lookup guesses the next tokens, the big model checks them all in one pass and keeps the correct ones.
 *Recurrent state:* the fixed-size memory of the GDN layers. It cannot simply be rewound, which makes rollback and caching harder.
 
+### 🧭 Questionnaire: which paper fits you?
+
+Tap your answer to open the next question.
+
+**What do you want most?**
+
+<details>
+<summary>⚡ Faster answers</summary>
+<blockquote>
+
+**May the output change a little?**
+
+<details>
+<summary>No, exact output</summary>
+<blockquote>
+
+- **Muse, ready now:** [LibraSpec](https://arxiv.org/abs/2608.08721), `muse --fast --draft-alpha 2.2`
+- **Not built yet:** [HybridSpec](https://arxiv.org/abs/2611.04055), [SpecFit](https://arxiv.org/abs/2610.15417)
+
+</blockquote>
+</details>
+
+<details>
+<summary>Yes, with a switch</summary>
+<blockquote>
+
+- [LuckySpec](https://arxiv.org/abs/2612.19204) for Qwen4 on Strata, not built yet ([measuring tools](research_notes/luckyspec/README.md))
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
+
+<details>
+<summary>🛠️ Faster coding and agent work</summary>
+<blockquote>
+
+**Which model?**
+
+<details>
+<summary>Muse</summary>
+<blockquote>
+
+- **Ready now:** [AgSpec](https://arxiv.org/abs/2610.01108)-style lookup, `muse --lookup DIR` ([how](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests))
+- **Not built yet:** [DraftBridge](https://arxiv.org/abs/2612.23924)
+
+</blockquote>
+</details>
+
+<details>
+<summary>Qwen4 on Strata</summary>
+<blockquote>
+
+- **Opt-in patch:** [lookup drafting](docs/lookup.md)
+- **Not built yet:** [DraftBridge](https://arxiv.org/abs/2612.23924), [XGrammar-2](https://arxiv.org/abs/2601.04426) for tool calls (constrains output)
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
+
+<details>
+<summary>👥 Long chats and several users</summary>
+<blockquote>
+
+**What bothers you?**
+
+<details>
+<summary>Reopening an old chat takes long</summary>
+<blockquote>
+
+- [HiState](https://arxiv.org/abs/2610.41508), and category 4 below. Not built yet
+
+</blockquote>
+</details>
+
+<details>
+<summary>Several requests at once are slow</summary>
+<blockquote>
+
+- [BigRabbit](https://arxiv.org/abs/2612.22935), not built yet; exactness not checked
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
+
+<details>
+<summary>🔌 More from the FPGA boards</summary>
+<blockquote>
+
+- Categories 5 (expert placement) and 8 (boards and links) below. These are ideas; none is built
+
+</blockquote>
+</details>
+
+No answer here has a speed measured on your cards yet.
+
 ### What do you want?
 
 | If you want | Look at | It would let you |
@@ -661,6 +762,50 @@ An agent alternates between writing and waiting for tools.
 - **What it does:** Predicts the next tool calls and runs them early in isolated copies.
 - **What you get:** Shorter agent runs when builds and tests are slow. It belongs in the agent, not in the engine.
 - *Agent side · effort L*
+
+</details>
+
+<details>
+<summary><b>10. Most noticed new engine papers (added 2026-12-26)</b></summary>
+
+From a later search for popular papers ([report, in German](reports/Inference%20engine%20papers%202026.md)). Upvotes are from Hugging Face, stars from GitHub, both
+as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
+
+#### [SpecPilot](https://arxiv.org/abs/2611.02501) · 242 stars, 20 upvotes
+
+- **What it does:** Agents tune speculative decoding for one deployment. They found tree verification for hybrid recurrent models, batching methods and a lossless 12-bit weight format.
+- **What you get:** Reported speedup over plain decoding rises from 4.46x (released system) to 10.87x for one request. Muse Glimmer with DFlash2 is among the setups, on a much larger GPU.
+- *Output exact · effort L*
+
+#### [ReSink](https://arxiv.org/abs/2612.32186) ★ · 71 upvotes
+
+- **What it does:** Stops hybrid models from looping after old KV entries are dropped while the recurrent state is kept.
+- **What you get:** Matters only if the engine drops KV at 256K, which is not checked for Strata. Reported under 0.7 % extra latency.
+- *Changes output compared with full KV · effort S*
+
+#### [FreeToken](https://arxiv.org/abs/2608.16157) ★ · 18,144 stars, 109 upvotes
+
+- **What it does:** MoE serving on personal machines that shifts experts and work between CPU and GPU to fit the hardware and the workload.
+- **What you get:** A yardstick for Strata more than something to copy.
+- *Output can depend on where experts run ([IsoMoE](https://arxiv.org/abs/2611.27604)) · effort L*
+
+#### [BigRabbit](https://arxiv.org/abs/2612.22935) ★ · no popularity signal found
+
+- **What it does:** Keeps changing how many requests run together, because request state and expert cache share the GPU memory.
+- **What you get:** Reported up to 1.75x the decode throughput of "Strata" on consumer GPUs. That this is the Strata used here is likely, not confirmed.
+- *Exactness not checked · effort M*
+
+#### [HiState](https://arxiv.org/abs/2610.41508) ★ · no upvote count
+
+- **What it does:** Keeps old recurrent checkpoints on SSD and KV entries in fast memory.
+- **What you get:** Faster first token when an agent goes back to an earlier context. Reported up to 5.73x on p99 against vLLM-Marconi.
+- *Output exact (my assessment) · effort S-M*
+
+#### [DraftBridge](https://arxiv.org/abs/2612.23924) · no popularity signal found
+
+- **What it does:** Uses the first drafted tokens to find matching places in the context and verifies them together with the draft as one tree.
+- **What you get:** Reported 1.05-3.83x over the same drafter on code editing, on 8B models. No training, but it needs tree verification.
+- *Output exact · effort M*
 
 </details>
 
