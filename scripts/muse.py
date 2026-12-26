@@ -235,10 +235,11 @@ def choose(a, model, order):
 
 def search(a, model, order):
     """(plan, spare MiB). The KV cache is q4_0 unless --kv says otherwise. Without boards and --ub: the first setting with all layers on the
-    GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU, then the smallest buffers."""
+    GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU, then the smallest buffers. --ub 32, the last
+    step, is slower at reading the prompt and is taken only if it gets every layer onto the GPUs."""
     auto = not a.cards and a.ub is None
     kvs = [a.kv or "q4_0"]
-    sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True), (128, True)]
+    sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True), (128, True), (32, True)]
     if a.cards:
         sizes = [(a.ub or 512, False)]
     best = error = None
@@ -252,10 +253,10 @@ def search(a, model, order):
                 error = e
                 continue
             outside = sum(map(len, plan.place()))
-            if best is None or outside < best[0]:
-                best = (outside, plan, spare)
             if not outside:
                 return plan, spare
+            if best is None or (outside < best[0] and (ub != 32 or a.ub)):
+                best = (outside, plan, spare)
     if best is None:
         raise error
     return best[1], best[2]
@@ -265,7 +266,7 @@ def compare(a, model, order):
     """--plan-compare: a line per KV type and buffer size, so that nobody has to guess and run again"""
     say("%-5s %5s %-9s %15s %12s" % ("--kv", "--ub", "embedding", "layers not GPU", "MiB spare"))
     for kv in (a.kv,) if a.kv else ("q4_0", "q8_0", "f16"):
-        for ub in (a.ub,) if a.ub else (512, 256, 128):
+        for ub in (a.ub,) if a.ub else (512, 256, 128, 32):
             for embd_cpu in (False, True):
                 c = argparse.Namespace(**dict(vars(a), kv=kv, ub=ub, embd_cpu=embd_cpu))
                 plan = Plan(c, model, order)
@@ -371,7 +372,8 @@ def main():
                "token" if a.step == 1 else "step of %d tokens" % a.step, seconds(0.0) * 1e3))
     say("CPU     : feed-forward weights of %d layers, %.1f GB" % (len(cpu), gb(cpu)))
     if cpu and not fpga:
-        say("note    : these %d layers are much slower on the CPU; free the cards, or take a smaller --ctx or a smaller file" % len(cpu))
+        say("note    : these %d layers are much slower on the CPU; free the cards (about %d MiB more video memory would hold them, "
+            "nvidia-smi shows what uses it), or take a smaller --ctx or a smaller file" % (len(cpu), max(1, sum(layers[il][0] for il in cpu) - sum(spare))))
         if a.dflash:
             say("note    : the draft model takes memory that these layers need: without --dflash / --fast they may fit, which is likely faster")
         if can_host and not a.kv_host and a.ctx >= 65536:
