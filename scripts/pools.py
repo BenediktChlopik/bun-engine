@@ -9,6 +9,7 @@ fixed part of its memory ("vram"): then both models compute on it in turns. All 
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
+In the background, and with single models loaded and unloaded while it runs: bin/bun-engine (start pool, model load|unload|switch).
 
 FILE (default runs/pools.json):
   {"port": 8000,
@@ -19,6 +20,7 @@ FILE (default runs/pools.json):
                       "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
+                      "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
                       "model": "",        muse: a GGUF file; ternary: a file or org/repo
                       "env": {}}}}
 Other people in the network (Q4_HOST=address) need a key: scripts/bantam.sh users add NAME
@@ -94,7 +96,7 @@ def read(path):
         die("no %s: scripts/bantam.sh pools example > runs/pools.json" % path)
     except ValueError as e:
         die("%s is not JSON: %s" % (path, e))
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or not cfg["pools"]:
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or (not cfg["pools"] and not os.environ.get("POOLS_STATE")):
         die('%s needs "pools": {"NAME": {...}}' % path)
     return cfg
 
@@ -107,7 +109,10 @@ def plan(cfg, gpus, boards, phys):
     for name, g in groups.items():
         if not isinstance(g, dict) or set(g) - {"gpus", "vram"} or not g.get("gpus"):
             die('gpu_pools: %s needs "gpus" and may have "vram"' % name)
-    pools = {n: dict(p) for n, p in pools.items()}
+    for name, p in pools.items():
+        if not isinstance(p.get("off", False), bool):
+            die('%s: "off" is true or false' % name)
+    pools = {n: dict(p) for n, p in pools.items() if not p.get("off")}
     for name, p in pools.items():
         if isinstance(p.get("gpus"), str):
             if p["gpus"] not in groups:
@@ -119,7 +124,7 @@ def plan(cfg, gpus, boards, phys):
     for name, p in pools.items():
         if not name or ":" in name or "/" in name:
             die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env"}
+        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off"}
         if unknown:
             die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
         engine = p.get("engine")
@@ -207,7 +212,7 @@ def plan(cfg, gpus, boards, phys):
         env.update({k: str(v) for k, v in p.get("env", {}).items()})
         next_board += cards
         out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
-                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd})
+                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd, "spec": p})
     return out, warnings
 
 
@@ -220,8 +225,8 @@ def show(jobs, warnings):
         print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))
 
 
-def gate(address, ports, alive, open_door):
-    """one address for all pools; ports: {name: port}, alive: {name: bool}"""
+def gate(address, ports, alive, open_door, off=()):
+    """one address for all pools; ports: {name: port}, alive: {name: bool}, off: names that are not loaded. up() changes them while it serves"""
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
         timeout = 600
@@ -249,12 +254,12 @@ def gate(address, ports, alive, open_door):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/health":
-                return self.answer(200, {"status": "ok", "pools": alive})
+                return self.answer(200, {"status": "ok", "pools": dict(alive)})
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             if path != "/v1/models":
                 return self.refuse(404, "not available here")
-            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n in ports if alive[n]]})
+            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in dict(alive).items() if on]})
 
         def do_POST(self):
             if not self.allowed():
@@ -271,13 +276,16 @@ def gate(address, ports, alive, open_door):
                 name = model.split(":")[0]  # "name:high" keeps its suffix for the engine
             except (ValueError, AttributeError):
                 return self.refuse(400, "not a JSON object")
-            if not name and len(ports) == 1:
-                name = next(iter(ports))
-            if name not in ports:
-                return self.refuse(404, '"model" must be one of: ' + ", ".join(ports))
-            if not alive[name]:
+            known = dict(ports)
+            if not name and len(known) == 1:
+                name = next(iter(known))
+            if name in off:
+                return self.refuse(503, "the pool %s is not loaded" % name)
+            if name not in known:
+                return self.refuse(404, '"model" must be one of: ' + ", ".join(known))
+            if not alive.get(name):
                 return self.refuse(503, "the pool %s is not running" % name)
-            upstream = http.client.HTTPConnection("127.0.0.1", ports[name], timeout=3600)
+            upstream = http.client.HTTPConnection("127.0.0.1", known[name], timeout=3600)
             try:
                 upstream.request("POST", self.path, data, {"Content-Type": "application/json"})
                 r = upstream.getresponse()
@@ -300,48 +308,147 @@ def gate(address, ports, alive, open_door):
     return Server(address, Handler)
 
 
-def up(cfg, jobs):
+def proc_stat(pid):
+    """the fields of /proc/PID/stat behind the name (state, parent, group, ... [19]: start time), or None"""
+    try:
+        with open("/proc/%s/stat" % pid) as f:
+            return f.read().rsplit(") ", 1)[1].split()
+    except OSError:
+        return None
+
+
+def group(pid):
+    """the processes that still run in the group of one model (its server and what that started)"""
+    return [e for e in os.listdir("/proc") if e.isdigit() and (f := proc_stat(e)) and int(f[2]) == pid and f[0] != "Z"]
+
+
+def end(procs):
+    """stop models with everything they started (the board server parks its conversation on disk first, hence the long wait)"""
+    for sig, wait in ((signal.SIGTERM, 90), (signal.SIGKILL, 10)):
+        for p in procs:
+            if group(p.pid):
+                try:
+                    os.killpg(p.pid, sig)
+                except ProcessLookupError:
+                    pass
+        until = time.time() + wait
+        while time.time() < until:
+            for p in procs:
+                p.poll()
+            if not any(group(p.pid) for p in procs):
+                return
+            time.sleep(0.1)
+
+
+def stays(running, new):
+    """True if a running model can stay as it is: the same settings and boards, and no core to give up (more cores would need a restart,
+    so it keeps the ones it has). Which cores it got does not matter."""
+    return running["spec"] == new["spec"] and running["boards"] == new["boards"] and running["cores"] <= new["cores"]
+
+
+def up(cfg, jobs, path):
     port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         die("make keys before you open this to the network: scripts/bantam.sh users add NAME")
-    ports = {}
-    for j in jobs:
-        ports[j["name"]] = users.free_port()
-        while list(ports.values()).count(ports[j["name"]]) > 1:
-            ports[j["name"]] = users.free_port()
-    alive = {n: True for n in ports}
-    door = gate((host, port), ports, alive, open_door)  # first, so that a busy port shows before a model is loaded
+    state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
+    ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
+    door = gate((host, port), ports, alive, open_door, off)  # first, so that a busy port shows before a model is loaded
 
     def interrupted(*_):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupted)
-    procs, ready = {}, set()
+    wanted = []
+    if state:
+        signal.signal(signal.SIGHUP, lambda *_: wanted.append(1))
+    elif signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # a closed terminal must not leave the models behind
+        signal.signal(signal.SIGHUP, interrupted)
+    models, ready = {}, set()  # {name: {"job", "proc", "start"}}
+    seq, error, written = 0, None, None
+
+    def publish():
+        nonlocal written
+        if not state:
+            return
+        now = {"pid": os.getpid(), "seq": seq, "error": error, "models": {n: {
+            "state": "ended" if not alive[n] else "ready" if n in ready else "loading",
+            "pid": m["proc"].pid, "start": m["start"], "cores": m["job"]["cores"]} for n, m in models.items()}}
+        if now != written:
+            with open(state + ".tmp", "w") as f:
+                json.dump(now, f)
+            os.replace(state + ".tmp", state)
+            written = now
+
+    def load(job):
+        name, free = job["name"], users.free_port()
+        while free in ports.values():
+            free = users.free_port()
+        fill = str(free)
+        env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
+        cmd = ["taskset", "-c", job["cpus"]] + [a.replace("{port}", fill) for a in job["cmd"]]
+        proc = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
+        ports[name], alive[name] = free, True
+        models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
+        ready.discard(name)
+        publish()
+
+    def change(jobs):
+        """make what runs match the file: stop what is gone, changed or ended, then start what is missing"""
+        new = {j["name"]: j for j in jobs}
+        keep = {n for n, m in models.items() if n in new and alive[n] and stays(m["job"], new[n])}
+        leave = [n for n in models if n not in keep]
+        for n in leave:
+            alive[n] = False
+            print("stopping: %s" % n, flush=True)
+        end([models[n]["proc"] for n in leave])
+        for n in leave:
+            del models[n], ports[n], alive[n]
+        phys = dual.cores()
+        held = {int(c) for n in keep for c in models[n]["job"]["cpus"].split(",")}
+        for n, job in new.items():
+            if n not in keep:
+                part = [c for c in phys if not held & set(c[1])][:job["cores"]]
+                held.update(c for _, cpus in part for c in cpus)
+                load(dict(job, cpus=dual.cpu_list(part)))
+
     try:
         for j in jobs:
-            fill = str(ports[j["name"]])
-            env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in j["env"].items()})
-            cmd = ["taskset", "-c", j["cpus"]] + [a.replace("{port}", fill) for a in j["cmd"]]
-            procs[j["name"]] = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
+            load(j)
         threading.Thread(target=door.serve_forever, daemon=True).start()
         print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join(ports)), flush=True)
-        while any(alive.values()):
-            for name, proc in procs.items():
-                if alive[name] and proc.poll() is not None:
+        while state or any(alive.values()):  # under bun-engine the address stays up with nothing loaded
+            if wanted:
+                wanted.clear()
+                try:
+                    cfg = read(path)
+                    jobs, warnings = plan(cfg, *this_pc())
+                except SystemExit as e:
+                    error = str(e)
+                    print(error, flush=True)
+                else:
+                    error = None
+                    show(jobs, warnings)
+                    off.clear()
+                    off.update(n for n, p in cfg["pools"].items() if p.get("off"))
+                    change(jobs)
+                seq += 1
+            for name, m in models.items():
+                if alive[name] and m["proc"].poll() is not None:
                     alive[name] = False
-                    print("pools: %s ended (exit code %d); the others keep running" % (name, proc.returncode), flush=True)
+                    print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
                 elif alive[name] and name not in ready and dual.healthy(ports[name]):
                     ready.add(name)
                     print("ready   : %s" % name, flush=True)
-            time.sleep(1)
+            publish()
+            time.sleep(1 if not state else 0.3)
         die("every pool has ended")
     except KeyboardInterrupt:
         print("stopping all pools", flush=True)
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        dual.stop(list(procs.values()))
+        end([m["proc"] for m in models.values()])
 
 
 def main():
@@ -349,11 +456,12 @@ def main():
     if argv == ["example"]:
         print(json.dumps(EXAMPLE, indent=2))
     elif argv[:1] in (["plan"], ["up"]) and len(argv) <= 2:
-        cfg = read(argv[1] if len(argv) == 2 else ROOT + "/runs/pools.json")
+        path = argv[1] if len(argv) == 2 else ROOT + "/runs/pools.json"
+        cfg = read(path)
         jobs, warnings = plan(cfg, *this_pc())
         show(jobs, warnings)
         if argv[0] == "up":
-            up(cfg, jobs)
+            up(cfg, jobs, path)
     else:
         raise SystemExit(__doc__)
 

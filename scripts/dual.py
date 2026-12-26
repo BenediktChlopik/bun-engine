@@ -71,7 +71,8 @@ def busy(port):
 
 def healthy(port):
     try:
-        return json.load(urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=2)).get("status") == "ok"
+        got = json.load(urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=2))
+        return got.get("status") == "ok" and got.get("loaded", True) is not False  # Strata: up, but still loading
     except Exception:
         return False
 
