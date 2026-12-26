@@ -95,7 +95,7 @@ scripts/bantam.sh muse --ctx 16384
 
 ```bash
 scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-fast                # 13.5 GB, checksums checked
+scripts/bantam.sh download muse-fast                # 13.5 GB, checksums checked (--verify-only: only check the files)
 CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 ```
 
