@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """bin/bun-engine against stand-in servers: start, status, logs, stop, the pool with several models, and what it must not do.
 No model, GPU or board needed. python3 tests/bantam/cli_check.py"""
+import http.client
 import json
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -74,12 +76,8 @@ def running(pid):
         return False
 
 
-def web_checks(d, env, cli):
-    """the web page: what it serves, who it turns away, and that its commands are those of the tool"""
-    env["BUN_ENGINE_POOLS"] = d + "/web-pools.json"
-    port = free_port()
-    url = "http://127.0.0.1:%s" % port
-
+def page_of(url):
+    """get(path, ...) and run(command, ...) against a web page"""
     def get(path, key=None, host=None, body=None, kind="application/json"):
         headers = {"X-Bun-Key": key} if key else {}
         if host:
@@ -92,28 +90,53 @@ def web_checks(d, env, cli):
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode()
 
-    def run(*args, options=""):
-        code, text = get("/api/run", key, body={"args": list(args), "options": options})
+    def run(key, words, *args, extra="", **options):
+        body = {"command": words.split(), "args": list(args), "options": {k.replace("_", "-"): v for k, v in options.items()}, "extra": extra}
+        code, text = get("/api/run", key, body=body)
         return code, json.loads(text)
+
+    return get, run
+
+
+def link_key(r):
+    link = next((x.split()[-1] for x in r.stdout.splitlines() if x.startswith("web     :")), "")
+    return link, link.rsplit("#", 1)[-1]
+
+
+def web_checks(d, env, cli):
+    """the web page: what it serves, who it turns away, and that its commands are those of the tool"""
+    env["BUN_ENGINE_POOLS"] = d + "/web-pools.json"
+    port = free_port()
+    url = "http://127.0.0.1:%s" % port
+    get, run = page_of(url)
 
     try:
         r = cli("web", "--port", port)
-        link = next((x.split()[-1] for x in r.stdout.splitlines() if x.startswith("web     :")), "")
-        key = link.rsplit("#", 1)[-1]
+        link, key = link_key(r)
         check("web: starts and prints its link with a key", r.returncode == 0 and link == "%s/#%s" % (url, key) and len(key) >= 16, r.stdout + r.stderr)
         check("... the key is only for its owner to read", os.stat(d + "/state/web.key").st_mode & 0o77 == 0)
         check("... asked again, it prints the same link", link in cli("web").stdout)
         code, page = get("/")
         check("the page", code == 200 and "<title>bun-engine</title>" in page and key not in page, code)
         check("without the key, or with a wrong one: nothing", get("/api/state")[0] == 401 and get("/api/state", "x" * 24)[0] == 401
-              and get("/api/logs?name=web")[0] == 401 and get("/api/run", body={"args": ["stop", "web"]})[0] == 401)
+              and get("/api/spec")[0] == 401 and get("/api/run", body={"command": ["stop"], "args": ["web"]})[0] == 401)
         check("another host name is turned away (DNS rebinding)", get("/api/state", key, host="evil.example")[0] == 403
               and get("/", host="evil.example:" + port)[0] == 403)
-        check("a form of another page cannot send commands", get("/api/run", key, body={"args": ["start", "muse"]}, kind="text/plain")[0] == 400)
-        for bad in (["logs", "muse"], ["start", "web"], ["web", "x"], ["stop", "web"], ["start"], ["model", "add", "x", "--"]):
-            code, got = run(*bad)
-            check("web refuses: " + " ".join(bad), code == 400 and "error" in got, got)
-        code, got = run("start", "muse", options="--port %s --ctx 4096" % free_port())
+        check("a form of another page cannot send commands", get("/api/run", key, body={"command": ["start"], "args": ["muse"]}, kind="text/plain")[0] == 400)
+        code, text = get("/api/spec", key)
+        spec = json.loads(text)
+        listed = json.loads(cli("help", "--json").stdout)
+        check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["model", "switch"] in [c["words"] for c in spec["commands"]]
+              and set(spec["servers"]) == {"muse", "qwen", "embed", "pool", "web"}, text[:300])
+        for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
+                                       ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
+                                       ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
+                                       ("two servers at once", "start", ["muse", "qwen"], {}), ("an option as a name", "model remove", ["--off"], {}),
+                                       ("an unknown option", "start", ["muse"], {"nope": True}), ("an option it does not offer", "start", ["muse"], {"port": "1"}),
+                                       ("options for the pool server", "start", ["pool"], {"extra": "--x"}), ("options where none go", "stop", ["muse"], {"extra": "x"})):
+            code, got = run(key, words, *args, **more)
+            check("web refuses " + why, code == 400 and "error" in got, got)
+        code, got = run(key, "start", "muse", extra="--port %s --ctx 4096" % free_port())
         check("web: start runs the tool's command without waiting", code == 200 and got["code"] == 0 and "--no-wait" in got["command"], got)
         for _ in range(100):
             state = json.loads(get("/api/state", key)[1])
@@ -121,19 +144,20 @@ def web_checks(d, env, cli):
                 break
             time.sleep(0.1)
         check("web: the state follows", state["services"]["muse"]["state"] == "ready" and state["services"]["web"]["state"] == "ready"
-              and state["pool"]["models"] == [], state)
-        check("web: the log", "stand-in: listening" in json.loads(get("/api/logs?name=muse", key)[1])["text"])
-        code, got = run("stop", "muse")
-        code, dry = run("start", "muse", options="--dry-run -- --flash-attn")
+              and state["pool"]["models"] == [] and state["version"] == spec["version"], state)
+        code, got = run(key, "logs", "muse", lines="200")
+        check("web: the log", got["code"] == 0 and "stand-in: listening" in got["output"], got)
+        code, got = run(key, "stop", "muse")
+        code, dry = run(key, "start", "muse", dry_run=True, extra="-- --flash-attn")
         check("web: a dry run with engine options starts nothing", "--dry-run" in dry["command"] and not os.path.exists(d + "/state/muse.json"), dry)
         check("web: stop", got["code"] == 0 and "muse   stopped" in got["output"], got)
-        code, got = run("pool", "add", "big", "--gpus", "0")
-        code, added = run("model", "add", "muse", "--pool", "big", options="--ctx 4096 --chat 'two words'")
+        code, got = run(key, "pool add", "big", gpus="0")
+        code, added = run(key, "model add", "muse", pool="big", extra="--ctx 4096 --chat 'two words'")
         with open(d + "/web-pools.json") as f:
             saved = json.load(f)
         check("web: add a card pool and a model", got["code"] == 0 and added["code"] == 0
               and saved["pools"]["muse"] == {"engine": "muse", "gpus": "big", "args": ["--ctx", "4096", "--chat", "two words"]}, (got, added, saved))
-        code, got = run("model", "add", "other", "--engine", "muse", "--gpus", "0")
+        code, got = run(key, "model add", "other", engine="muse", gpus="0")
         check("web: a refusal of the tool arrives as it is", code == 200 and got["code"] != 0 and "GPU 0 is in" in got["output"], got)
         r = cli("status", "--json")
         state = json.loads(r.stdout)
@@ -141,6 +165,67 @@ def web_checks(d, env, cli):
               and state["services"]["web"]["url"] == url + "/", state)
         r = cli("stop")
         check("stop without a name ends the web server too", "web    stopped" in r.stdout and "nothing is running" in cli("status").stdout, r.stdout)
+    finally:
+        cli("stop")
+
+
+def update_checks(d, env):
+    """an update of the tool while its web page runs: the page follows, without a change to the page or a new start by hand"""
+    copy = d + "/copy"
+    for folder in ("bin", "scripts"):
+        shutil.copytree(ROOT + "/" + folder, copy + "/" + folder, ignore=shutil.ignore_patterns("__pycache__"))
+    env = dict(env, BUN_ENGINE_STATE=d + "/copy-state", BUN_ENGINE_POOLS=d + "/copy-pools.json")
+    port = free_port()
+    url = "http://127.0.0.1:%s" % port
+    get, run = page_of(url)
+
+    def cli(*args):
+        return subprocess.run([sys.executable, copy + "/bin/bun-engine", *args], env=env, capture_output=True, text=True, timeout=120)
+
+    def update(file, old, new):
+        with open(copy + "/" + file) as f:
+            text = f.read()
+        assert text.count(old) == 1, (file, old)
+        with open(copy + "/" + file, "w") as f:
+            f.write(text.replace(old, new))
+
+    try:
+        link, key = link_key(cli("web", "--port", port))
+        before = json.loads(get("/api/spec", key)[1])
+        update("bin/bun-engine", '@command("help",', '@command("hello", "says hello", args=[arg("WHOM")])\n'
+               'def hello(names, got, extra):\n    say("hello " + names[0])\n\n\n@command("help",')
+        update("bin/bun-engine", '    "web": {"port": 8090,', '    "extra": {"run": ["extra"], "port": 8095, "path": "/v1", "options": "--x", "help": "new"},\n'
+               '    "web": {"port": 8090,')
+        after = json.loads(get("/api/spec", key)[1])
+        state = json.loads(get("/api/state", key)[1])
+        check("update: a new command and a new server are on the running page", ["hello"] in [c["words"] for c in after["commands"]]
+              and "extra" in after["servers"], after)
+        check("... and an open page is told to load itself again", after["version"] != before["version"] and state["version"] == after["version"], state)
+        code, got = run(key, "hello", "world")
+        check("... the new command runs", code == 200 and got["output"].strip() == "hello world", got)
+        extra_port = free_port()
+        code, got = run(key, "start", "extra", extra="--port " + extra_port)
+        for _ in range(100):
+            state = json.loads(get("/api/state", key)[1])
+            if state["services"].get("extra", {}).get("state") == "ready":
+                break
+            time.sleep(0.1)
+        check("... the new server starts from the page", got["code"] == 0 and state["services"]["extra"]["state"] == "ready", (got, state))
+        pid = state["services"]["web"]["pid"]
+        update("scripts/web.py", '{"status": "ok"}', '{"status": "ok", "updated": True}')
+        health = ""
+        for _ in range(100):
+            try:
+                health = get("/health")[1]
+            except (OSError, http.client.HTTPException):
+                pass  # it is starting again: a request can be refused or cut off
+            if "updated" in health:
+                break
+            time.sleep(0.1)
+        state = json.loads(cli("status", "--json").stdout)
+        check("update of the web server itself: it starts again, as the same process", "updated" in health
+              and state["services"]["web"]["pid"] == pid and state["services"]["web"]["state"] == "ready", (health, state["services"]["web"]))
+        check("... the link stays the same", get("/api/spec", key)[0] == 200 and link in cli("web").stdout)
     finally:
         cli("stop")
 
@@ -388,6 +473,7 @@ def main():
         finally:
             cli("stop")
         web_checks(d, env, cli)
+        update_checks(d, env)
         if len(os.sched_getaffinity(0)) < 2:
             print("skip  the pool: needs two physical cores")
         else:

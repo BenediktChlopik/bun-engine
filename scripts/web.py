@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """The web page of bin/bun-engine; start it with "bun-engine web". It shows "status --json" and runs the commands of the tool.
 
+It knows no command of its own: what there is comes from "bun-engine help --json", the tool's table of servers and commands. After an
+update of the tool the running server reads the table again, an open page loads itself again, and a change of this file restarts the
+server in place.
+
 It listens on 127.0.0.1 only. Every request for data or for a command needs the key from the link ("#..."), and the Host header has to name
 this PC, so that another web page open in the browser can neither read nor start anything.
 """
@@ -12,15 +16,18 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.abspath(__file__)
+ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
 PAGE = ROOT + "/scripts/web.html"
-SERVERS = ("muse", "qwen", "embed", "pool")
-COMMANDS = {"start": SERVERS, "stop": SERVERS, "pool": ("add", "remove", "reload"), "model": ("add", "remove", "load", "unload", "switch")}
+TABLE_FROM = (ROOT + "/bin/bun-engine", ROOT + "/scripts/pools.py", PAGE, SELF)  # the files the tool's "version" is made of
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
+TABLE_LOCK = threading.Lock()
+table_read = {"stamp": None, "table": None}
 
 
 def cli(args):
@@ -31,23 +38,64 @@ def cli(args):
     return r.returncode, r.stdout + r.stderr
 
 
-def command(body):
-    """the arguments for the tool, or a reason to refuse. body: {"args": [...], "options": "text for the server or engine"}"""
-    args, extra = body.get("args"), body.get("options", "")
-    if not isinstance(args, list) or len(args) < 2 or not all(isinstance(a, str) and len(a) < 500 for a in args) or not isinstance(extra, str):
-        return None, "args: a list of at least two words; options: text"
-    if args[0] not in COMMANDS or args[1] not in COMMANDS[args[0]] or "--" in args:
-        return None, "this page does not run that"
+def table():
+    """the tool's servers and commands, read again when one of its files has changed"""
+    with TABLE_LOCK:
+        stamp = tuple(os.stat(f).st_mtime_ns for f in TABLE_FROM)
+        if table_read["stamp"] != stamp:
+            code, out = cli(["help", "--json"])
+            if code:
+                raise RuntimeError(out)
+            table_read.update(stamp=stamp, table=json.loads(out))
+        return table_read["table"]
+
+
+def words_only(value):
+    return isinstance(value, list) and all(isinstance(a, str) and len(a) < 500 for a in value)
+
+
+def command(body, known):
+    """(arguments for the tool, only reads, None) or (None, False, why not). body: {"command": words, "args": [...],
+    "options": {name: value or true}, "extra": "text for the server or engine"}; only what the table offers to the page passes"""
+    def no(why):
+        return None, False, why
+
+    words, args, options, extra = body.get("command"), body.get("args", []), body.get("options", {}), body.get("extra", "")
+    if not (words_only(words) and words_only(args) and isinstance(options, dict) and isinstance(extra, str)):
+        return no("command and args: lists of words; options: an object; extra: text")
+    c = next((c for c in known["commands"] if c["words"] == words and c["web"]), None)
+    if c is None:
+        return no("this page does not run that")
+
+    first = c["args"][0] if c["args"] else None
+    if any(not a or a.startswith("-") for a in args):
+        return no("a name cannot be empty or begin with \"-\"")
+    if (args and not first) or (len(args) > 1 and not first["many"]) or (not args and first and first["required"]):
+        return no("that is not the number of names this takes")
+    server = None
+    if first and first["from"] == "servers":
+        # always one name, so that "stop" without one cannot end this web server too
+        server = known["servers"].get(args[0]) if args else None
+        if server is None or not (server.get("web", True) or c["reads"]):
+            return no("this page does not do that with this server")
+
+    offered = {o["name"]: o for o in c["options"] if o["web"]}
+    flags = ["--no-wait"] if any(o["name"] == "no-wait" for o in c["options"]) else []  # the page shows the state as it changes
+    for name, value in options.items():
+        o = offered.get(name)
+        if o is None or (o["value"] is None) != (value is True) or not (value is True or (isinstance(value, str) and len(value) < 500)):
+            return no("no such option here: " + name)
+        flags.append("--" + name if value is True else "--%s=%s" % (name, value))
+
     try:
         extra = shlex.split(extra)
     except ValueError as e:
-        return None, "options: %s" % e
-    if args[0] == "stop":
-        return args[:2], None
-    # the page does not sit and wait for a model: it shows the state as it changes
-    if extra and args[0] == "model":
+        return no("extra: %s" % e)
+    if extra and not (c["extra"] == "engine" or (c["extra"] == "server" and server and server.get("options"))):
+        return no("no further options here")
+    if extra and c["extra"] == "engine":
         extra = ["--"] + extra
-    return args[:2] + ["--no-wait"] + args[2:] + extra, None
+    return words + args + flags + extra, c["reads"], None
 
 
 def handler(key):
@@ -98,17 +146,16 @@ def handler(key):
                     return self.send(200, "text/html; charset=utf-8", f.read())
             if not self.allowed():
                 return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
+            if url.path == "/api/spec":
+                try:
+                    return self.answer(200, table())
+                except (OSError, RuntimeError, ValueError) as e:
+                    return self.refuse(500, str(e))
             if url.path == "/api/state":
                 code, out = cli(["status", "--json"])
                 if code:
                     return self.refuse(500, out)
                 return self.send(200, "application/json", out.encode())
-            if url.path == "/api/logs":
-                name = parse_qs(url.query).get("name", [""])[0]
-                if name not in SERVERS + ("web",):
-                    return self.refuse(404, "no such log")
-                code, out = cli(["logs", name, "-n", "200"])
-                return self.answer(200, {"text": out})
             self.refuse(404, "not here")
 
         def do_POST(self):
@@ -118,16 +165,46 @@ def handler(key):
             if self.path != "/api/run" or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > 65536:
                 return self.refuse(400, "not a command")
             try:
-                args, why = command(json.loads(self.rfile.read(int(n))))
-            except (ValueError, AttributeError):
-                args, why = None, "not a JSON object"
+                body = json.loads(self.rfile.read(int(n)))
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self.refuse(400, "not a JSON object")
+            try:
+                args, reads, why = command(body, table())
+            except (OSError, RuntimeError, ValueError) as e:
+                return self.refuse(500, str(e))
             if why:
                 return self.refuse(400, why)
-            with ONE_AT_A_TIME:
-                code, out = cli(args)
+            if reads:  # a log can be read while another command runs
+                return self.ran(args)
+            with ONE_AT_A_TIME:  # answered inside, so that a restart after an update cannot swallow the answer
+                self.ran(args)
+
+        def ran(self, args):
+            code, out = cli(args)
             self.answer(200, {"code": code, "command": "bun-engine " + shlex.join(args), "output": out})
 
     return Handler
+
+
+def follow_updates(stamp):
+    """after an update of this file the server starts again as the same process, so "bun-engine status" and "stop" still find it"""
+    seen = stamp
+    while True:
+        time.sleep(1)
+        try:
+            now = os.stat(SELF).st_mtime_ns
+            if now == stamp or now != seen:  # unchanged, or still being written
+                seen = now
+                continue
+            with open(SELF) as f:
+                compile(f.read(), SELF, "exec")
+        except (OSError, SyntaxError, ValueError):
+            continue  # half written or broken: keep running as before
+        with ONE_AT_A_TIME:  # not in the middle of a command
+            print("web: scripts/web.py has changed, starting again", flush=True)
+            os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
 def main():
@@ -143,7 +220,9 @@ def main():
     class Server(ThreadingHTTPServer):
         daemon_threads = True
 
-    Server(("127.0.0.1", a.port), handler(key)).serve_forever()
+    server = Server(("127.0.0.1", a.port), handler(key))
+    threading.Thread(target=follow_updates, args=(os.stat(SELF).st_mtime_ns,), daemon=True).start()
+    server.serve_forever()
 
 
 if __name__ == "__main__":

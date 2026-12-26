@@ -33,6 +33,7 @@ button.danger:hover { border-color: var(--bad); }
 button:disabled { opacity: .45; cursor: default; }
 input, select { min-width: 0; }
 input.grow { flex: 1 1 14em; }
+[hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 details > summary { cursor: pointer; color: var(--accent); margin-top: 10px; }
 form { display: grid; gap: 8px; margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
@@ -52,6 +53,7 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
     <h1>bun-engine</h1>
     <span id="problem" role="alert"></span>
     <div id="cards" class="row"></div>
+    <div id="morestate" class="dim"></div>
   </header>
 
   <section>
@@ -59,37 +61,23 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
     <div id="servers"></div>
   </section>
 
-  <section>
+  <section id="poolsection">
     <h2>Pool: several models behind one address</h2>
-    <div class="row" id="poolbar"></div>
+    <div id="poolhead"></div>
     <div id="models" style="margin-top:12px"></div>
+    <div id="modelforms"></div>
 
-    <details id="addmodel">
-      <summary>Add a model</summary>
-      <form id="modelform">
-        <label>Name<input name="name" required placeholder="muse"></label>
-        <label>Engine<select name="engine"><option>muse</option><option>strata</option><option>cluster</option><option>ternary</option><option>board</option></select></label>
-        <label>Runs on<select name="pool" id="poolselect"></select></label>
-        <label>Cards (without a pool)<input name="gpus" placeholder="0 or 0,1"></label>
-        <label>VRAM per card, MiB<input name="vram" inputmode="numeric" placeholder="all"></label>
-        <label>CPU cores<input name="cores" inputmode="numeric" placeholder="equal part"></label>
-        <label class="wide">Model file (muse) or repo (ternary)<input name="model" placeholder="default"></label>
-        <label class="wide">Options of the engine<input name="options" placeholder="--ctx 16384"></label>
-        <label class="check"><input type="checkbox" name="off"> add without loading it</label>
-        <div><button class="main" type="submit">Add model</button></div>
-      </form>
-    </details>
-
-    <details>
+    <details id="cardpools">
       <summary>Card pools</summary>
       <div id="gpupools" style="margin-top:10px"></div>
-      <form id="poolform">
-        <label>Name<input name="name" required placeholder="big"></label>
-        <label>Cards<input name="gpus" required placeholder="0 or 0,1"></label>
-        <label>VRAM per card, MiB<input name="vram" inputmode="numeric" placeholder="all"></label>
-        <div style="align-self:end"><button class="main" type="submit">Add or change</button></div>
-      </form>
+      <div id="poolforms"></div>
     </details>
+  </section>
+
+  <section id="moresection" hidden>
+    <h2>More commands</h2>
+    <div class="row" id="otherbuttons"></div>
+    <div id="otherforms"></div>
   </section>
 
   <section>
@@ -97,10 +85,10 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
     <pre id="output" aria-live="polite">Nothing run yet.</pre>
   </section>
 
-  <section id="logsection">
+  <section id="logsection" hidden>
     <h2>Log</h2>
     <div class="row">
-      <select id="logname" aria-label="Which log"><option>muse</option><option>qwen</option><option>embed</option><option>pool</option><option>web</option></select>
+      <select id="logname" aria-label="Which log"></select>
       <label class="check"><input type="checkbox" id="follow"> refresh by itself</label>
       <button id="readlog">Show</button>
     </div>
@@ -110,10 +98,12 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
 
 <script>
 "use strict";
+// Nothing here names a command: servers, buttons and forms are made from the tool's own table ("bun-engine help --json").
 const key = location.hash.slice(1);
 const $ = id => document.getElementById(id);
-const SERVERS = [["muse", "--ctx 16384"], ["qwen", "options of strata run"], ["embed", "--gpu 0"]];
-let busy = false, state = null;
+const SHOWN_STATE = ["version", "services", "pool", "cards", "foreign"];  // of "status --json"; anything new is listed as it is
+let busy = false, spec = null, state = null, drawn = "", reader = null;
+const serverRows = {};
 
 // everything from the server is put in as text, never as markup
 function el(tag, props = {}, ...children) {
@@ -131,13 +121,24 @@ async function api(path, body) {
   return value;
 }
 
-async function run(args, options = "", sure = "") {
-  if (busy || (sure && !confirm(sure))) return false;
+// ---- what the table says about a command
+const offered = () => spec.commands.filter(c => c.web);
+const source = c => c.args.length ? c.args[0].from : null;  // whether it names a server, a model or a card pool
+const inRows = (c, from) => source(c) === from && !c.options.some(o => o.required);  // a button beside each of them
+const choosable = c => c.options.filter(o => o.web);
+const hasFields = c => c.args.length > 0 || choosable(c).length > 0 || Boolean(c.extra);
+const isForm = c => source(c) === null ? hasFields(c)
+  : source(c) !== "servers" ? !inRows(c, source(c)) || choosable(c).length > 0 || Boolean(c.extra)
+  : !inRows(c, "servers");
+const style = c => c.danger ? "danger" : c.when === "stopped" || c.when === "unloaded" ? "main" : "";
+
+async function run(c, args, { options = {}, extra = "" } = {}) {
+  if (busy || (c.confirm && !confirm(c.confirm.replace("{0}", args.join(" "))))) return false;
   busy = true; paint();
-  $("output").textContent = "bun-engine " + args.join(" ") + " …";
+  $("output").textContent = ["bun-engine", ...c.words, ...args].join(" ") + " …";
   let ok = false;
   try {
-    const got = await api("/api/run", { args, options });
+    const got = await api("/api/run", { command: c.words, args, options, extra });
     $("output").textContent = "$ " + got.command + "\n" + got.output;
     ok = got.code === 0;
   } catch (e) {
@@ -149,54 +150,167 @@ async function run(args, options = "", sure = "") {
   return ok;
 }
 
-function button(text, click, kind = "", off = false) {
-  return el("button", { type: "button", textContent: text, onclick: click, className: kind, disabled: busy || off });
+function button(text, click, kind = "", off = false, title = "") {
+  return el("button", { type: "button", textContent: text, onclick: click, className: kind, disabled: busy || off, title });
 }
 
 function badge(text) {
   return el("span", { className: "badge " + text.split(" ")[0], textContent: text });
 }
 
-function showLog(name) {
+function runs(service) {
+  return service && service.state !== "stopped";
+}
+
+// ---- fields, as the table describes them
+function choices(select, names) {
+  if (select.dataset.names === JSON.stringify(names)) return;
+  const chosen = select.value;
+  select.replaceChildren(el("option", { value: "", textContent: "–" }), ...names.map(n => el("option", { value: n, textContent: n })));
+  select.value = names.includes(chosen) ? chosen : "";
+  select.dataset.names = JSON.stringify(names);
+}
+
+// a list to pick from: fixed, or of the servers, models or card pools there are
+function picker(name, from, required = false) {
+  const select = el("select", { name, required });
+  if (Array.isArray(from)) choices(select, from);
+  else select.dataset.from = from;
+  return select;
+}
+
+function field(o) {
+  if (o.value === null) return el("input", { type: "checkbox", name: o.name });
+  if (o.choices) return picker(o.name, o.choices, o.required);
+  return el("input", { name: o.name, placeholder: o.hint || o.value, required: o.required });
+}
+
+function labelled(o) {
+  const input = field(o);
+  return o.value === null ? el("label", { className: "check" }, input, o.label || o.name) : el("label", {}, o.label || o.name, input);
+}
+
+// what was typed for a command, out of the row or form it belongs to
+function values(c, box) {
+  const options = {};
+  for (const o of choosable(c)) {
+    const node = box.querySelector('[name="' + o.name + '"]');
+    if (!node) continue;
+    if (o.value === null) { if (node.checked) options[o.name] = true; }
+    else if (node.value.trim()) options[o.name] = node.value.trim();
+  }
+  const extra = box.querySelector('[name="--"]');
+  return { options, extra: c.extra && extra ? extra.value : "" };
+}
+
+// ---- a form for a command that needs more than a name
+function form(c) {
+  const f = el("form", { id: "form-" + c.words.join("-") });
+  c.args.forEach((a, i) => {
+    const input = a.from ? picker("arg" + i, a.from, a.required) : el("input", { name: "arg" + i, required: a.required, placeholder: a.hint });
+    f.append(el("label", {}, a.name[0] + a.name.slice(1).toLowerCase(), input));
+  });
+  for (const o of choosable(c)) f.append(labelled(o));
+  if (c.extra) {
+    const what = c.extra === "engine" ? "Options of the engine" : "Options";
+    f.append(el("label", { className: "wide" }, what, el("input", { name: "--", placeholder: c.extra === "engine" ? "--ctx 16384" : "" })));
+  }
+  f.append(el("div", {}, el("button", { type: "submit", className: c.danger ? "danger" : "main", textContent: c.label, title: c.help })));
+  f.onsubmit = async event => {
+    event.preventDefault();
+    const args = c.args.flatMap((a, i) => {
+      const value = f.elements["arg" + i].value.trim();
+      return !value ? [] : a.many ? value.split(/\s+/) : [value];
+    });
+    if (await run(c, args, values(c, f))) f.reset();
+  };
+  return f;
+}
+
+// ---- servers: one row each, built once, so that typed options stay while the state is refreshed
+function serverRow(name, server) {
+  const commands = offered().filter(c => inRows(c, "servers") && !c.reads);
+  const box = el("div", { className: "row" });
+  if (server.options && commands.some(c => c.extra === "server"))
+    box.append(el("input", { className: "grow", name: "--", placeholder: server.options, ariaLabel: "Options for " + name }));
+  const seen = new Set();
+  for (const o of commands.flatMap(choosable)) {
+    if (o.button || seen.has(o.name) || (o.needs && !server[o.needs])) continue;
+    seen.add(o.name);
+    box.append(labelled(o));
+  }
+  const buttons = el("span", { className: "row" });
+  box.append(buttons);
+  return { box, buttons };
+}
+
+function showLog(c, name) {
+  reader = c;
   $("logname").value = name;
   readLog().then(() => $("logsection").scrollIntoView({ behavior: "smooth" }));
 }
 
 async function readLog() {
+  if (!reader) return;
+  const options = reader.options.some(o => o.name === "lines") ? { lines: "200" } : {};
   try {
-    const got = await api("/api/logs?name=" + encodeURIComponent($("logname").value));
-    $("log").textContent = got.text;
+    const got = await api("/api/run", { command: reader.words, args: [$("logname").value], options });
+    $("log").textContent = got.output;
     $("log").scrollTop = $("log").scrollHeight;
   } catch (e) {
     $("log").textContent = String(e.message);
   }
 }
 
-// one row per server; built once, so that typed options stay while the state is refreshed
-const rows = {};
-for (const [name, hint] of SERVERS) {
-  const info = el("span", { className: "url" });
-  const mark = el("span");
-  const input = el("input", { className: "grow", placeholder: hint, ariaLabel: "Options for " + name });
-  const buttons = el("span", { className: "row" });
-  $("servers").append(el("div", { className: "item" },
-    el("div", { className: "row" }, el("span", { className: "name", textContent: name }), mark, info),
-    el("div", { className: "row" }, input, buttons)));
-  rows[name] = { info, mark, input, buttons };
+const plain = () => offered().filter(c => source(c) === null && !hasFields(c));  // needs nothing: just a button
+const inPool = c => c.words[0] === "pool" || c.words[0] === "model";
+const simple = c => button(c.label, () => run(c, []), style(c), false, c.help);
+
+// the buttons of one server: what changes it, the extra buttons of options (a dry run), then what only reads
+function serverButtons(name, box) {
+  const server = spec.servers[name], s = state.services[name];
+  const commands = offered().filter(c => inRows(c, "servers"));
+  const noModel = server.models && !state.pool.models.some(m => m.state !== "not loaded");
+  const one = c => button(c.label, () => c.reads ? showLog(c, name) : run(c, [name], values(c, box)), style(c),
+    c.when === "stopped" ? runs(s) || noModel : c.when === "started" ? !s : false, c.help);
+  const more = commands.flatMap(c => choosable(c).filter(o => o.button && (!o.needs || server[o.needs])).map(o =>
+    button(o.button, () => {
+      const typed = values(c, box);
+      typed.options[o.name] = true;
+      run(c, [name], typed);
+    }, "", false, o.label)));
+  const forPool = server.models ? plain().filter(inPool).map(simple) : [];
+  return [...commands.filter(c => !c.reads).map(one), ...more, ...forPool, ...commands.filter(c => c.reads).map(one)];
 }
 
-function runs(service) {
-  return service && service.state !== "stopped";
+// ---- build once from the table
+function build() {
+  for (const [name, server] of Object.entries(spec.servers)) {
+    if (server.web === false) continue;
+    const info = el("span", { className: "url" }), mark = el("span"), row = serverRow(name, server);
+    const head = el("div", { className: "row" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info);
+    // the server of the pool's models heads the pool section
+    $(server.models ? "poolhead" : "servers").append(el("div", { className: "item" }, head, row.box));
+    serverRows[name] = { ...row, info, mark };
+  }
+  for (const c of offered().filter(isForm)) {
+    const group = c.words[0];
+    if (group === "pool") $("poolforms").append(form(c));
+    else $(group === "model" ? "modelforms" : "otherforms").append(el("details", {}, el("summary", { textContent: c.label, title: c.help }), form(c)));
+  }
+  reader = offered().find(c => c.reads && inRows(c, "servers")) || null;
+  $("logsection").hidden = !reader;
+  $("logname").replaceChildren(...Object.keys(spec.servers).map(n => el("option", { value: n, textContent: n })));
 }
 
-let drawn = "";
+// ---- show the state
 function paint() {
-  if (!state) return;
-  const services = state.services;
+  if (!spec || !state) return;
+  const services = state.services, pool = state.pool;
   // texts that change all the time
-  for (const [name] of SERVERS) {
+  for (const [name, row] of Object.entries(serverRows)) {
     const s = services[name];
-    rows[name].info.textContent = runs(s) ? s.url + "  ·  up " + since(s.up) : s ? s.last : "";
+    row.info.textContent = runs(s) ? s.url + "  ·  up " + since(s.up) : s ? s.last : spec.servers[name].models ? pool.file : "";
   }
   $("cards").replaceChildren(...state.cards.map(c => {
     const share = 100 * parseInt(c.used, 10) / parseInt(c.total, 10);
@@ -205,89 +319,76 @@ function paint() {
       el("div", { className: "bar" }, fill));
   }));
   $("problem").textContent = state.foreign.length ? "A server not started here answers on port " + state.foreign.join(", ") + "." : "";
+  $("morestate").textContent = Object.entries(state).filter(([k]) => !SHOWN_STATE.includes(k))
+    .map(([k, v]) => k + ": " + (typeof v === "string" ? v : JSON.stringify(v))).join(" · ");
+
+  const names = { servers: Object.keys(spec.servers).filter(n => spec.servers[n].web !== false), models: pool.models.map(m => m.name),
+                  gpu_pools: Object.keys(pool.gpu_pools) };
+  for (const select of document.querySelectorAll("select[data-from]")) choices(select, names[select.dataset.from]);
+  for (const b of document.querySelectorAll("form button")) b.disabled = busy;
 
   // buttons are only rebuilt when something changed: a button replaced under the finger would swallow the click
-  const now = JSON.stringify([busy, Object.entries(services).map(([n, s]) => [n, s.state]), state.pool]);
+  const now = JSON.stringify([busy, Object.entries(services).map(([n, s]) => [n, s.state]), pool]);
   if (now === drawn) return;
   drawn = now;
-  for (const [name] of SERVERS) {
-    const s = services[name], row = rows[name];
-    row.mark.replaceChildren(badge(s ? s.state : "off"));
-    row.buttons.replaceChildren(
-      button("Start", () => run(["start", name], row.input.value), "main", runs(s)),
-      button("Stop", () => run(["stop", name], "", "Stop " + name + "?"), "danger", !s),
-      name === "embed" ? "" : button("Check", () => run(["start", name], "--dry-run " + row.input.value)),
-      button("Log", () => showLog(name), "", !s));
-  }
 
-  const server = services.pool, pool = state.pool, live = runs(server);
-  $("poolbar").replaceChildren(
-    badge(server ? server.state : "off"),
-    el("span", { className: "url", textContent: pool.url || pool.file }),
-    button("Start pool", () => run(["start", "pool"]), "main", live || !pool.models.some(m => m.state !== "not loaded")),
-    button("Stop pool", () => run(["stop", "pool"], "", "Stop the pool and all its models?"), "danger", !server),
-    button("Reload file", () => run(["pool", "reload"])),
-    button("Log", () => showLog("pool"), "", !server));
+  $("otherbuttons").replaceChildren(...plain().filter(c => !inPool(c)).map(simple));
+  $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
+
+  for (const [name, row] of Object.entries(serverRows)) {
+    row.mark.replaceChildren(badge(services[name] ? services[name].state : "off"));
+    row.buttons.replaceChildren(...serverButtons(name, row.box));
+  }
 
   $("models").replaceChildren(...pool.models.map(m => {
     const loaded = m.state !== "not loaded";
     const where = (m.pool ? "pool " + m.pool + " · " : "") + "GPU " + (m.gpus.join(",") || "–");
+    const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true))
+      .map(c => button(c.label, () => run(c, [m.name]), style(c), false, c.help));
     return el("div", { className: "item" },
       el("div", { className: "row" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
         el("span", { className: "dim", textContent: m.engine + " · " + where })),
-      el("div", { className: "row" },
-        loaded ? button("Unload", () => run(["model", "unload", m.name])) : button("Load", () => run(["model", "load", m.name]), "main"),
-        button("Switch to this", () => run(["model", "switch", m.name], "", "Load " + m.name + " and unload the models on its cards?")),
-        button("Remove", () => run(["model", "remove", m.name], "", "Remove " + m.name + " from the pool file?"), "danger")));
+      el("div", { className: "row" }, ...buttons));
   }));
   if (!pool.models.length) $("models").append(el("p", { className: "dim", textContent: "No models yet." }));
 
-  const names = Object.keys(pool.gpu_pools), select = $("poolselect");
-  if (select.dataset.names !== JSON.stringify(names)) {
-    const chosen = select.value;
-    select.replaceChildren(el("option", { value: "", textContent: "cards, see next field" }), ...names.map(n => el("option", { value: n, textContent: "pool " + n })));
-    select.value = names.includes(chosen) ? chosen : "";
-    select.dataset.names = JSON.stringify(names);
-  }
-  $("gpupools").replaceChildren(...names.map(n => {
+  $("gpupools").replaceChildren(...names.gpu_pools.map(n => {
     const g = pool.gpu_pools[n];
     return el("div", { className: "row item" }, el("span", { className: "name", textContent: n }),
       el("span", { className: "dim", textContent: "GPU " + g.gpus.join(",") + (g.vram ? " · " + g.vram + " MiB per card" : "") }),
-      button("Remove", () => run(["pool", "remove", n], "", "Remove the card pool " + n + "?"), "danger"));
+      ...offered().filter(c => inRows(c, "gpu_pools")).map(c => button(c.label, () => run(c, [n]), style(c), false, c.help)));
   }));
-
-  for (const b of document.querySelectorAll("form button")) b.disabled = busy;
 }
 
 function since(s) {
   return s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
 }
 
+// the tool was updated while the page was open: load the page again (once per version, never in a loop)
+function updated(version) {
+  if (version === spec.version) return false;
+  let tried = null;
+  try {
+    tried = sessionStorage.getItem("bun-engine-version");
+    sessionStorage.setItem("bun-engine-version", version);
+  } catch (e) { /* no storage: load again */ }
+  return tried !== version;
+}
+
 async function refresh() {
   try {
-    state = await api("/api/state");
+    if (!spec) {
+      spec = await api("/api/spec");
+      build();
+    }
+    const next = await api("/api/state");
+    if (updated(next.version)) return location.reload();
+    state = next;
     paint();
   } catch (e) {
     $("problem").textContent = e.message.includes("fetch") ? "The web server does not answer: bun-engine web" : e.message;
   }
 }
-
-$("modelform").onsubmit = async event => {
-  event.preventDefault();
-  const f = new FormData(event.target), args = ["model", "add", f.get("name").trim(), "--engine", f.get("engine")];
-  if (f.get("pool")) args.push("--pool", f.get("pool"));
-  else if (f.get("gpus").trim()) args.push("--gpus", f.get("gpus").trim());
-  for (const k of ["vram", "cores", "model"]) if (f.get(k).trim()) args.push("--" + k, f.get(k).trim());
-  if (f.get("off")) args.push("--off");
-  if (await run(args, f.get("options"))) event.target.reset();
-};
-
-$("poolform").onsubmit = async event => {
-  event.preventDefault();
-  const f = new FormData(event.target), args = ["pool", "add", f.get("name").trim(), "--gpus", f.get("gpus").trim()];
-  if (f.get("vram").trim()) args.push("--vram", f.get("vram").trim());
-  if (await run(args)) event.target.reset();
-};
 
 $("readlog").onclick = readLog;
 $("logname").onchange = readLog;
@@ -295,8 +396,16 @@ $("logname").onchange = readLog;
 if (!key) {
   $("problem").textContent = "The key is missing: use the link that \"bun-engine web\" prints.";
 } else {
-  refresh();
-  setInterval(() => { if (!document.hidden && !busy) refresh(); }, 2000);
+  let waiting = false;
+  const again = async () => {
+    if (!document.hidden && !busy && !waiting) {
+      waiting = true;
+      await refresh();
+      waiting = false;
+    }
+  };
+  again();
+  setInterval(again, 2000);
   setInterval(() => { if (!document.hidden && $("follow").checked) readLog(); }, 2000);
 }
 window.onhashchange = () => location.reload();
