@@ -39,6 +39,9 @@ std::vector<std::unique_ptr<fpga::FpgaTransport>> open_boards(const fpga::FpgaCl
             mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
             mo.compute_threads = 2;
             mo.unpack_cache_bytes = 0;
+            mo.temp_c = f.mock_temp_c;
+            mo.hot_after = f.mock_hot_after;
+            mo.fail_after = f.mock_fail_after;
             t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         } else {
             fpga::LinuxVfioOptions lo;

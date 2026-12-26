@@ -182,6 +182,9 @@ struct MockOptions {
     uint64_t ddr_words_per_ch = kDdrWordsPerCh;  // model capacity (<= 2^25; pages committed on write)
     int compute_threads = 4;                     // worker pool for the GEMM rows (unpinned)
     MockNumerics numerics = MockNumerics::kM3;
+    double temp_c = 47.1;           // test hook: the die temperature it reports
+    int64_t hot_after = -1;         // test hook: from that many descriptors on it reports 110 C (< 0: never)
+    int64_t fail_after = -1;        // test hook: every descriptor from that one on fails (< 0: never)
     uint32_t clk_hz = 300'000'000;               // reported matrix-core clock (cycle model)
     int worker_spin_us = 500;                    // doorbell poll budget before the worker sleeps
     bool fail_calibration = false;               // test hook: DDR_STATUS reports Ch1 cal fail
@@ -210,6 +213,7 @@ public:
     void dma_free() noexcept override;
     std::span<const DmaChunk> dma_chunks() const noexcept override;
     void set_ref_hint(uint32_t seq_id, const RefHint& hint) override;
+    void set_temp_c(double c);  // test hook: the die temperature from now on
 
     // Back door for tests (no PCIe involved): direct DDR word access.
     void ddr_write(int ch, uint32_t word_addr, const uint8_t* src, uint64_t n_words);
@@ -228,6 +232,10 @@ struct RingConfig {
     uint32_t n_chunks = 16;         // pinned pool: 16 x 4 MiB = 64 MiB
     uint32_t ring_log2 = 10;        // 1024 descriptors (64 KiB)
     double timeout_s = 10.0;        // completion poll timeout
+    // Emergency stop (FpgaRing::guard): above this die temperature no work starts and no result is handed out. < 0: the environment's
+    // BUN_ENGINE_TEMP_LIMIT, default 90; 0: off.
+    double temp_limit_c = -1.0;
+    double temp_every_s = 0.01;     // read the temperature at most this often (one MMIO read)
     bool status_per_desc = true;    // every descriptor writes its own record (cycles / errors per op);
                                     // false = FL_NO_STATUS on all but the last of a batch
     bool head_writeback = false;
@@ -311,10 +319,16 @@ public:
     // Diagnostics (MMIO reads; never on the hot path).
     uint32_t read_err_flags();
     void clear_errors();
+    // Why the ring stopped for good (overheating, a board that did not answer), "" while it works. Cleared by open().
+    const std::string& fault() const { return fault_; }
     uint64_t total_doorbells() const { return doorbells_; }
 
 private:
     TfFpgaStatus* status_slot(uint32_t idx) const;
+    void guard();  // throws if the ring stopped for good, or if the die is above the limit
+    double temp_limit_ = 0;
+    int64_t temp_checked_ = 0;
+    std::string fault_;
     FpgaTransport* t_ = nullptr;
     RingConfig cfg_;
     std::vector<DmaChunk> chunks_;

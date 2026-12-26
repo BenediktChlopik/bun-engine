@@ -94,7 +94,10 @@ bool parse_fpga_option(int argc, char** argv, int& i, FpgaCliOptions& o) {
     else if (a == "--fpga-mock-dsp") {
         o.mode = FpgaCliOptions::Mode::Mock;
         o.mock_dsp = true;
-    } else if (a == "--fpga-images") o.images = val();
+    } else if (a == "--fpga-mock-temp") o.mock_temp_c = std::atof(val().c_str());
+    else if (a == "--fpga-mock-hot-after") o.mock_hot_after = parse_long(a, val(), 0, 1L << 30);
+    else if (a == "--fpga-mock-fail-after") o.mock_fail_after = parse_long(a, val(), 0, 1L << 30);
+    else if (a == "--fpga-images") o.images = val();
     else if (a == "--fpga-hotness") o.hotness = val();
     else if (a == "--fpga-hc-frac") o.hc_all = parse_frac(a, val());
     else if (a == "--fpga-hc-down-frac") o.hc_down = parse_frac(a, val());
@@ -161,6 +164,8 @@ const char* fpga_options_usage() {
            "    --fpga-bf16-raw            BF16 matrices as BF16_RAW on the device (default FOR-32)\n"
            "    --fpga-moe-host-share K    host expert budget per layer: takes resident experts while < K (default 0)\n"
            "    --fpga-reload --fpga-images-strict --fpga-chunks N --fpga-verify-every N --fpga-temp-log FILE\n"
+           "    --fpga-mock-temp C --fpga-mock-hot-after N --fpga-mock-fail-after N   simulated faults of the mock (tests)\n"
+           "                               work stops above BUN_ENGINE_TEMP_LIMIT (die, default 90 C; 0 = off)\n"
            "    --fpga-no-tp --fpga-no-moe (diagnostics)\n"
            "    --gpu [--gpu-device N] [--gpu-weight W] [--gpu-vram-mb N]\n"
            "                               add the NVIDIA GPU to the pool (W = speed vs one board, default 5; not bit-identical, docs/gpu-pool.md)\n"
@@ -222,6 +227,9 @@ FpgaSession::FpgaSession(const FpgaCliOptions& o_in, const Qwen4Model& model, co
         MockOptions mo;
         mo.numerics = o.mock_dsp ? MockNumerics::kDsp : MockNumerics::kM3;
         mo.compute_threads = 4;
+        mo.temp_c = o.mock_temp_c;
+        mo.hot_after = o.mock_hot_after;
+        mo.fail_after = o.mock_fail_after;
         return std::make_unique<MockFpgaTransport>(mo);
     };
     t0_qpc_ = qpc_now();

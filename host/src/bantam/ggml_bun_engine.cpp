@@ -40,13 +40,17 @@
 //                        ("" = no board, experts on the host CPU)
 //   BUN_ENGINE_HOTNESS   expert ranking (needed with --fpga)
 //   BUN_ENGINE_THREADS   host threads of the expert path (default 4)
+//   BUN_ENGINE_TRACE     FILE: one CSV line per layer that is computed here (see "timing per layer" below); unset: no timing at all
+//   BUN_ENGINE_EXPERT_GROUPS  second and third mode: which experts share a down matrix on the boards (scripts/expert_groups.py)
 #include <sys/mman.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "ggml-backend-impl.h"
@@ -62,7 +66,44 @@ using namespace bun_engine::plugin;
 
 constexpr int64_t kEmbd = moe::kE;
 
+// ---- timing per layer (BUN_ENGINE_TRACE=FILE) -------------------------------------------------------
+// t_us: when the input of the layer arrived, since the first one. copy_us: copying it. other_us: from then until `down` was due, the time
+// the other backends took (router, GPU). lock_us: waiting for the boards' lock. load_us: copying a layer to the boards at its first miss.
+// compute_us: the experts or the feed-forward block, on the boards or the CPU. Lines are written at once: a server is often killed.
+
+FILE* trace_file() {
+    static FILE* f = [] {
+        const char* path = std::getenv("BUN_ENGINE_TRACE");
+        if (!path || !*path) return static_cast<FILE*>(nullptr);
+        FILE* out = std::fopen(path, "w");
+        if (!out) {
+            std::fprintf(stderr, "[bun-engine] WARNING: cannot write BUN_ENGINE_TRACE=%s, no timing\n", path);
+            return out;
+        }
+        std::setvbuf(out, nullptr, _IOLBF, 0);
+        std::fputs("t_us,mode,layer,tokens,copy_us,other_us,lock_us,load_us,compute_us\n", out);
+        return out;
+    }();
+    return f;
+}
+
+long long now_us() {
+    static const auto start = std::chrono::steady_clock::now();
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+}
+
 // ---- backend --------------------------------------------------------------------------------------
+
+// The first failure of the boards (error flags, a timeout, overheating: FpgaRing::guard) stops this backend for good, so that no later
+// answer is computed on a board in an unknown state. llama.cpp answers "Compute error."; the server has to be started again.
+std::string board_fault;  // guarded by service().mu
+
+bool stopped() {
+    std::lock_guard<std::mutex> lock(service().mu);
+    if (board_fault.empty()) return false;
+    std::fprintf(stderr, "[bun-engine] ERROR: stopped after an earlier fault: %s\n", board_fault.c_str());
+    return true;
+}
 
 struct Context {
     const ggml_tensor *gate = nullptr, *up = nullptr;  // third mode: the weights of the layer in flight
@@ -70,7 +111,14 @@ struct Context {
     std::vector<float> x;
     int il = -1;
     int64_t n_tokens = 0;
+    long long t_x = 0, t_copied = 0;  // BUN_ENGINE_TRACE: when x of that layer arrived and was copied
 };
+
+void trace_line(FILE* f, const Context& c, const char* mode, int il, long long t_down, long long t_locked, long long t_loaded) {
+    const long long done = now_us();
+    std::fprintf(f, "%lld,%s,%d,%lld,%lld,%lld,%lld,%lld,%lld\n", c.t_x, mode, il, static_cast<long long>(c.n_tokens), c.t_copied - c.t_x, t_down - c.t_copied,
+                 t_locked - t_down, t_loaded - t_locked, done - t_loaded);
+}
 
 const char* be_name(ggml_backend_t) { return "BUN_ENGINE"; }
 void be_free(ggml_backend_t b) {
@@ -88,6 +136,7 @@ bool none_selected(const ggml_tensor* ids) {
 }
 
 ggml_status dense_compute(Context& c, ggml_cgraph* g) {
+    FILE* const trace = trace_file();
     for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
         ggml_tensor* n = ggml_graph_node(g, i);
         if (n->op == GGML_OP_NONE || is_view_op(n->op) || ggml_is_empty(n) || is_glue(n)) continue;
@@ -98,16 +147,22 @@ ggml_status dense_compute(Context& c, ggml_cgraph* g) {
             if (c.il == il && c.n_tokens == x->ne[1]) continue;  // second of the pair, same x
             c.il = il;
             c.n_tokens = x->ne[1];
+            if (trace) c.t_x = now_us();
             c.x.resize(static_cast<size_t>(ggml_nelements(x)));
             for (int64_t t = 0; t < x->ne[1]; ++t)
                 std::memcpy(c.x.data() + t * x->ne[0], static_cast<const char*>(x->data) + t * static_cast<int64_t>(x->nb[1]), static_cast<size_t>(x->ne[0]) * sizeof(float));
+            if (trace) c.t_copied = now_us();
         } else if (r == Role::Down && c.il == il && c.n_tokens == n->ne[1]) {
             c.il = -1;  // consumed, also when the computation fails
             const int e = static_cast<int>(n->src[0]->ne[1]), ff = static_cast<int>(n->src[0]->ne[0]);
+            const long long t_down = trace ? now_us() : 0;
             std::lock_guard<std::mutex> lock(service().mu);
+            const long long t_locked = trace ? now_us() : 0;
             try {
                 service().dense({e, ff}).compute(il, static_cast<int>(c.n_tokens), c.x.data(), e, static_cast<float*>(n->data));
+                if (trace) trace_line(trace, c, "dense", il, t_down, t_locked, t_locked);
             } catch (const std::exception& ex) {
+                board_fault = ex.what();
                 std::fprintf(stderr, "[bun-engine] ERROR: layer %d: %s\n", il, ex.what());
                 return GGML_STATUS_FAILED;
             }
@@ -120,8 +175,10 @@ ggml_status dense_compute(Context& c, ggml_cgraph* g) {
 }
 
 ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
+    if (stopped()) return GGML_STATUS_FAILED;
     if (dense_mode()) return dense_compute(*static_cast<Context*>(b->context), g);
     Context& c = *static_cast<Context*>(b->context);
+    FILE* const trace = trace_file();
     for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
         ggml_tensor* n = ggml_graph_node(g, i);
         if (n->op == GGML_OP_NONE || is_view_op(n->op) || ggml_is_empty(n)) continue;
@@ -133,8 +190,10 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
             if (c.il == il && c.n_tokens == x->ne[2]) continue;  // second of the pair, same x
             c.il = il;
             c.n_tokens = x->ne[2];
+            if (trace) c.t_x = now_us();
             c.x.resize(static_cast<size_t>(c.n_tokens * kEmbd));
             for (int64_t t = 0; t < c.n_tokens; ++t) std::memcpy(c.x.data() + t * kEmbd, row_f32(x, t), static_cast<size_t>(kEmbd) * sizeof(float));
+            if (trace) c.t_copied = now_us();
         } else if (r == Role::Down) {
             const ggml_tensor* ids = n->src[2];  // [n_used, T], possibly a strided view of the argsort
             if (c.il != il || c.n_tokens != ids->ne[1]) {
@@ -142,7 +201,9 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
                 return GGML_STATUS_FAILED;
             }
             c.il = -1;  // consumed, also when the computation fails
+            const long long t_down = trace ? now_us() : 0;
             std::lock_guard<std::mutex> lock(service().mu);
+            const long long t_locked = trace ? now_us() : 0;
             ExpertServer* s = kq_mode() ? nullptr : service().ptq1();
             if (!s && !kq_mode()) return GGML_STATUS_FAILED;
             try {
@@ -153,12 +214,15 @@ ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
                     }
                     service().adopt(il, c.gate, c.up, n->src[0]);
                 }
+                const long long t_loaded = trace ? now_us() : 0;
                 if (kq_mode())
                     service().kquant().compute(il, static_cast<int>(c.n_tokens), c.x.data(), kEmbd, static_cast<const int32_t*>(ids->data),
                                                static_cast<int64_t>(ids->nb[1] / sizeof(int32_t)), static_cast<int>(ids->ne[0]), static_cast<float*>(n->data));
                 else s->compute(il, static_cast<int>(c.n_tokens), c.x.data(), kEmbd, static_cast<const int32_t*>(ids->data),
                            static_cast<int64_t>(ids->nb[1] / sizeof(int32_t)), static_cast<int>(ids->ne[0]), static_cast<float*>(n->data));
+                if (trace) trace_line(trace, c, miss_mode() ? "miss" : kq_mode() ? "kq" : "ptq1", il, t_down, t_locked, t_loaded);
             } catch (const std::exception& e) {
+                board_fault = e.what();
                 std::fprintf(stderr, "[bun-engine] ERROR: layer %d: %s\n", il, e.what());
                 return GGML_STATUS_FAILED;
             }

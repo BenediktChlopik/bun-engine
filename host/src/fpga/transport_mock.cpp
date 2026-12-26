@@ -48,6 +48,9 @@ namespace {
 constexpr uint64_t kFakeBusBase = 0x0000'0008'0000'0000ull;
 constexpr uint64_t kFakeBusStride = 0x0000'0000'0100'0000ull;  // 16 MiB apart: chunks are never contiguous
 constexpr uint32_t kPageWords = 1u << 16;                        // 65,536 words = 4.5 MiB per page
+
+// the sensor's code of a temperature (decode_temp_c backwards)
+uint32_t temp_code_of(double c) { return static_cast<uint32_t>(std::clamp((c + 265.0) * 1024.0 / 693.0 + 0.5, 0.0, 1023.0)); }
 constexpr uint32_t kFixedCycles = 256;
 constexpr double kDmaBytesPerS = 7.105e9;
 
@@ -83,6 +86,8 @@ struct MockFpgaTransport::Impl {
     // ---- registers ----
     std::atomic<uint32_t> scratch{0}, ring_base_lo{0}, ring_base_hi{0}, ring_size_log2{4}, ring_ctrl{0};
     std::atomic<uint32_t> head{0}, tail{0}, head_wb_lo{0}, head_wb_hi{0}, err_flags{0}, err_seq{0};
+    std::atomic<uint32_t> temp_code{461};  // die temperature sensor, ~47.1 C
+    int64_t ops = 0;                       // descriptors started, for the test hooks
     std::atomic<uint32_t> desc_done{0}, ddr_rd[2]{}, quiesce_req{0}, map_hash_lo{0}, map_hash_hi{0};
     std::atomic<uint64_t> busy_cycles{0};
     std::atomic<bool> in_flight{false}, abort_req{false};
@@ -113,6 +118,7 @@ struct MockFpgaTransport::Impl {
     MockStats st;
 
     explicit Impl(const MockOptions& o) : opt(o) {
+        temp_code = temp_code_of(o.temp_c);
         if (opt.ddr_words_per_ch == 0 || opt.ddr_words_per_ch > kDdrWordsPerCh)
             throw std::invalid_argument("MockFpgaTransport: ddr_words_per_ch must be 1..2^25");
         const size_t np = static_cast<size_t>((opt.ddr_words_per_ch + kPageWords - 1) / kPageWords);
@@ -525,8 +531,12 @@ struct MockFpgaTransport::Impl {
         uint32_t err = 0;
         uint64_t cycles = 0;
         const uint64_t c0 = now_cycles();
+        const int64_t op = ops++;
+        if (opt.hot_after >= 0 && op >= opt.hot_after) temp_code = temp_code_of(110.0);
         if (abort_req.load()) {
             err = kErrAborted;
+        } else if (opt.fail_after >= 0 && op >= opt.fail_after) {
+            err = kErrBadOp;
         } else {
             try {
                 cycles = execute(d);
@@ -606,6 +616,8 @@ struct MockFpgaTransport::Impl {
 
 MockFpgaTransport::MockFpgaTransport(const MockOptions& opt) : p_(std::make_unique<Impl>(opt)) {}
 
+void MockFpgaTransport::set_temp_c(double c) { p_->temp_code = temp_code_of(c); }
+
 MockFpgaTransport::~MockFpgaTransport() { close(); }
 
 void MockFpgaTransport::open() {
@@ -642,7 +654,7 @@ uint32_t MockFpgaTransport::read32(uint32_t off) {
         case reg::kScratch: return s.scratch;
         case reg::kCounter: return static_cast<uint32_t>(s.now_cycles());
         case reg::kId: return kPcieId;
-        case reg::kTemp: return (5u << 28) | 461u;  // ~47.1 C
+        case reg::kTemp: return (5u << 28) | s.temp_code.load();
         case reg::kVersion: return kAbiVersion;
         case reg::kClkHz: return s.opt.clk_hz;
         case reg::kActBufBytes: return 512u * 1024u;

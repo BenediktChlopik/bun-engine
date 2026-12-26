@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -151,6 +152,30 @@ void FpgaRing::open(FpgaTransport& t, const RingConfig& cfg) {
     seq_ = 1;
     doorbells_ = 0;
     arena_reset();
+    fault_.clear();
+    temp_checked_ = 0;
+    temp_limit_ = cfg.temp_limit_c;
+    if (temp_limit_ < 0) {
+        const char* v = std::getenv("BUN_ENGINE_TEMP_LIMIT");
+        char* end = nullptr;
+        temp_limit_ = v && *v ? std::strtod(v, &end) : 90.0;
+        if (v && *v && (*end || !(temp_limit_ >= 0))) throw std::invalid_argument("BUN_ENGINE_TEMP_LIMIT=" + std::string(v) + " is not a temperature (0: no limit)");
+    }
+}
+
+void FpgaRing::guard() {
+    if (!fault_.empty()) throw std::runtime_error(fault_);
+    if (temp_limit_ <= 0) return;
+    const int64_t now = qpc_now();
+    if (temp_checked_ && qpc_us(now - temp_checked_) < cfg_.temp_every_s * 1e6) return;
+    temp_checked_ = now;
+    const double c = t_->read_temp_c();
+    if (c <= temp_limit_) return;
+    char msg[240];  // a board that dropped off the bus reads all ones, which decodes to 427 C
+    std::snprintf(msg, sizeof(msg), "board temperature reads %.1f C, above the limit of %.1f C (BUN_ENGINE_TEMP_LIMIT)%s: stopped; check the cooling and restart",
+                  c, temp_limit_, c > 200 ? ", or the board no longer answers" : "");
+    fault_ = msg;
+    throw std::runtime_error(fault_);
 }
 
 void FpgaRing::close() noexcept {
@@ -244,6 +269,7 @@ RingTicket FpgaRing::doorbell() {
     tk.first = batch_first_;
     tk.count = tail_ - batch_first_;
     if (tk.count == 0) return tk;
+    guard();  // no new work on a board that is too hot or stopped
     TfFpgaDesc& last = ring_[(tail_ - 1) & (entries_ - 1)];
     last.flags = static_cast<uint16_t>(last.flags & ~kFlNoStatus);  // the polled record is always written
     tk.last_seq = last.seq_id;
@@ -258,6 +284,7 @@ RingTicket FpgaRing::doorbell() {
 RingResult FpgaRing::wait(const RingTicket& tk) {
     RingResult r;
     if (tk.count == 0) return r;
+    if (!fault_.empty()) throw std::runtime_error(fault_);
     const uint32_t last_idx = tk.first + tk.count - 1;
     const TfFpgaStatus* st = status_slot(last_idx);
     std::atomic_ref<uint32_t> seq(const_cast<TfFpgaStatus*>(st)->seq_id);
@@ -271,6 +298,7 @@ RingResult FpgaRing::wait(const RingTicket& tk) {
                 char msg[160];
                 std::snprintf(msg, sizeof(msg), "FpgaRing::wait: timeout after %.1f s on seq %u (%u descriptors)",
                               cfg_.timeout_s, tk.last_seq, tk.count);
+                fault_ = msg;  // the board may still write into the pinned memory: nothing of it may be used again
                 throw std::runtime_error(msg);
             }
         }
@@ -293,6 +321,7 @@ RingResult FpgaRing::wait(const RingTicket& tk) {
         if (ls.err_flags) r.first_err_seq = ls.seq_id;
     }
     if (static_cast<int32_t>(tk.first + tk.count - completed_) > 0) completed_ = tk.first + tk.count;
+    guard();  // results computed while the die was too hot are not used
     return r;
 }
 

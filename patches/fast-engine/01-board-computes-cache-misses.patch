@@ -1,5 +1,5 @@
 diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
-index 20d6ce0..7d2cc7f 100644
+index 20d6ce013..d4aeeefdc 100644
 --- a/src/llama-moe-cache.cpp
 +++ b/src/llama-moe-cache.cpp
 @@ -1135,6 +1135,7 @@ struct llama_moe_cache::impl {
@@ -50,17 +50,14 @@ index 20d6ce0..7d2cc7f 100644
          return res.get();
      }
  
-@@ -1991,6 +2004,17 @@ struct llama_moe_cache::impl {
+@@ -1991,6 +2004,14 @@ struct llama_moe_cache::impl {
          }
          hp.n_cpu.fetch_add(n_miss);
  
 +        if (p.accel) {
 +            if (ggml_backend_graph_compute(hp.accel.get(), p.graph) != GGML_STATUS_SUCCESS) {
-+                if (!hp.failed.exchange(true)) {
-+                    LLAMA_LOG_ERROR("%s: the accelerator failed to compute its share of the MoE cache, the results are invalid\n", __func__);
-+                }
-+                float * result = (float *) (hp.base + hp.off_result);
-+                std::fill(result, result + p.n_result, NAN);
++                // a failed or overheated board: no answer may come from its results, and NaN would still be sampled into tokens
++                GGML_ABORT("bun-engine: the accelerator failed to compute its share of the MoE cache; stopped, so that no wrong answer comes out");
 +            }
 +            return;
 +        }

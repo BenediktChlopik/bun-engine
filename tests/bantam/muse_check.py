@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """scripts/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
 
-usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16] [--users 1]
+usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16] [--users 1] [--fault fail|hot]
+--fault: instead, a simulated board fails or overheats after 200 descriptors: that request and the next one have to end in errors.
+With boards, the time per layer (BUN_ENGINE_TRACE) is checked too.
 --users N: N different prompts at the same time through muse.py --users N; every answer has to match llama.cpp alone.
 Makes a random-weight Muse Glimmer with 5 instead of 52 layers but the real matrix sizes in DIR (1.5 GB; needs numpy and ~7 GB of RAM).
 Exit code 0: the same tokens up to a near tie of the reference, with FFN layers on the boards.
@@ -28,6 +30,7 @@ ap.add_argument("--n", type=int, default=16)
 ap.add_argument("--users", type=int, default=1)
 ap.add_argument("--ternary", action="store_true", help="TQ1_0 feed-forward weights as in the muse-ternary files; use with --cards 0")
 ap.add_argument("--vram", default="RPC0=1050,RPC1=1050")
+ap.add_argument("--fault", choices=("fail", "hot"))
 o = ap.parse_args()
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
@@ -95,20 +98,27 @@ def answer(prompt):
     return r["tokens"], [{t["id"]: t["logprob"] for t in c["top_logprobs"]} for c in r["completion_probabilities"]]
 
 
-def run(name, cmd, env, at_once=1):
+def start(name, cmd, env):
+    """the server, once it answers /health, and its log file"""
     path = os.path.join(o.work, name + ".log")
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
+    for _ in range(900):
+        try:
+            if json.load(urllib.request.urlopen("http://127.0.0.1:%d/health" % PORT, timeout=2)).get("status") == "ok":
+                return p, path
+        except Exception:
+            pass
+        if p.poll() is not None:
+            sys.exit("%s exited:\n%s" % (name, open(path).read()[-3000:]))
+        time.sleep(1)
+    p.kill()
+    sys.exit("%s: not ready" % name)
+
+
+def run(name, cmd, env, at_once=1):
+    p, path = start(name, cmd, env)
     try:
-        for _ in range(900):
-            try:
-                if json.load(urllib.request.urlopen("http://127.0.0.1:%d/health" % PORT, timeout=2)).get("status") == "ok":
-                    break
-            except Exception:
-                pass
-            if p.poll() is not None:
-                sys.exit("%s exited:\n%s" % (name, open(path).read()[-3000:]))
-            time.sleep(1)
         out = [None] * len(prompts)
 
         def ask(i):
@@ -141,7 +151,27 @@ try:
     time.sleep(2)
     cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
            "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--kv", "f16", "--"] + small
-    got, log = run("muse", cmd, dict(clean, BUN_ENGINE_FPGA="--fpga-mock"), o.users)
+    if o.fault:
+        fault = {"fail": "--fpga-mock-fail-after 200", "hot": "--fpga-mock-hot-after 200"}[o.fault]
+        p, path = start("fault", cmd, dict(clean, BUN_ENGINE_FPGA="--fpga-mock " + fault))
+        got = []
+        try:
+            for i in range(2):  # the second one comes after the fault: the boards must stay unused
+                try:
+                    got.append(answer(prompts[0])[0])
+                except Exception as e:
+                    print("request %d ended in an error: %s" % (i + 1, e))
+        finally:
+            p.terminate()
+            p.wait()
+        log = open(path).read()
+        print("\n".join("  " + x[:170] for x in log.splitlines() if "[bun-engine] ERROR" in x or "Compute error" in x))
+        word = {"fail": "error flags", "hot": "temperature"}[o.fault]
+        ok = not got and word in log and "stopped after an earlier fault" in log
+        print("[%s] muse: a %s board stops the answer and every later one%s" % ("PASS" if ok else "FAIL", {"fail": "failing", "hot": "hot"}[o.fault], ", but tokens came: %s" % got if got else ""))
+        sys.exit(0 if ok else 1)
+    trace = os.path.abspath(os.path.join(o.work, "trace.csv"))
+    got, log = run("muse", cmd, dict(clean, BUN_ENGINE_FPGA="--fpga-mock", BUN_ENGINE_TRACE=trace), o.users)
 finally:
     for w in workers:
         w.terminate()
@@ -156,6 +186,13 @@ if o.users > 1:
     calls, tokens = map(int, re.search(r"FFN: (\d+) layer calls on the FPGAs, (\d+) tokens x layers", log).groups()) if not bad else (1, 0)
     print("slots used: %d, tokens per layer call on the boards: %.1f" % (len(slots), tokens / calls))
     bad |= len(slots) != o.users
+if o.cards != "0":  # one line per layer and pass on the boards
+    lines = [x.split(",") for x in open(trace).read().splitlines()] if os.path.exists(trace) else [[]]
+    head = "t_us,mode,layer,tokens,copy_us,other_us,lock_us,load_us,compute_us".split(",")
+    calls = re.search(r"FFN: (\d+) layer calls on the FPGAs", log)
+    ok = lines[0] == head and calls and len(lines) - 1 == int(calls[1]) and all(x[1] == "dense" and min(int(v) for v in x[2:]) >= 0 for x in lines[1:])
+    print("time per layer: %d lines in %s" % (len(lines) - 1, trace) if ok else "the time per layer (BUN_ENGINE_TRACE) is missing or wrong")
+    bad |= not ok
 same = 0
 for (want, prob), (tok, _) in zip(ref, got):
     first = next((i for i, (a, b) in enumerate(zip(want, tok)) if a != b), None)

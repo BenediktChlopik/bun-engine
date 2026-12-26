@@ -307,6 +307,8 @@ Every weight is read back once after the upload, so loading takes longer than wi
 | `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
 | `tests/bantam/iq3_kernel_check.py`: the new IQ3 kernel code against llama.cpp's, compiled for the CPU: 200,000 random blocks x 8 x each type | equal bits |
 | `muse_check.py --users 3`: three prompts at the same time on 2 simulated boards, each against llama.cpp answering it alone; with and without the equal time split | 48 of 48 tokens |
+| `muse_check.py`: the time per layer (`BUN_ENGINE_TRACE`, [benchmarking](benchmarking.md#time-per-layer-on-the-boards-path)), one line per layer and pass on the boards | 56 of 56 lines |
+| `muse_check.py --fault fail` / `hot`: a simulated board reports errors or 110 °C in the middle of an answer ([emergency stop](bantam.md#emergency-stop)) | the request and the next one end in "Compute error", no tokens |
 
 **Not tested:** the real model file, CUDA, real boards, `--dflash`, `--mmproj`, any speed.
 

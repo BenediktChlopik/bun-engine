@@ -59,6 +59,9 @@ struct FpgaCliOptions {
     bool no_tp = false;                        // --fpga-no-tp   (diagnostics: MoE offload only)
     bool no_moe = false;                       // --fpga-no-moe  (diagnostics: trunk TP only)
     bool mock_dsp = false;                     // --fpga-mock-dsp: mock with the RTL's DSP numerics
+    double mock_temp_c = 47.1;                 // --fpga-mock-temp C: the die temperature a mock board reports (test hook)
+    int64_t mock_hot_after = -1;               // --fpga-mock-hot-after N: it reports 110 C from its N-th descriptor on (test hook)
+    int64_t mock_fail_after = -1;              // --fpga-mock-fail-after N: its descriptors fail from the N-th one on (test hook)
     bool reload = false;                       // --fpga-reload: upload even when the map is resident
     bool images_strict = false;                // --fpga-images-strict: no fallback to live packing
     uint32_t chunks = 16;                      // --fpga-chunks N (pinned 4 MiB chunks, 3..64)

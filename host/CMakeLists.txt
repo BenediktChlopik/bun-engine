@@ -501,6 +501,10 @@ target_compile_definitions(test_fpga1768_backend PRIVATE
     "BUN_ENGINE_ORACLE_ROOT=\"${BUN_ENGINE_ORACLE_ROOT}\""
     "BUN_ENGINE_GOLDEN_DIR=\"${BUN_ENGINE_GOLDEN_DIR}\""
 )
+# a board that overheats or does not answer is not used again (mock boards only)
+add_executable(test_board_guard tests/test_board_guard.cpp)
+target_link_libraries(test_board_guard PRIVATE bun_engine_fpga1768)
+add_test(NAME board_guard COMMAND test_board_guard)
 # offline only (MockFpgaTransport): never opens the live board
 add_test(NAME fpga_gate_g4_mock COMMAND fpga_gate_g4_verify --mock)
 add_test(NAME fpga1768_backend COMMAND test_fpga1768_backend --model "${BUN_ENGINE_MODEL_GGUF}")
