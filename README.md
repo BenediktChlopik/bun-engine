@@ -11,6 +11,127 @@ no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as wel
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
 
+## ✅ Implemented
+
+A ticked box means the code is on `main`. **It does not mean it was run for real:** no model has answered on a GPU or board yet.
+
+- [x] Qwen4-35B (UD-IQ3_XXS) on Strata: `strata setup`, `run`, `tune`, `check`
+- [x] Muse Glimmer 30B on llama.cpp for one 12 GB card, with `muse --fast` and `--kv-host`
+- [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
+- [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
+- [x] `embed` (embeddings on the CPU) and `measure muse|qwen` (one report of all measuring steps)
+- [x] `lora`: load a coding adapter ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
+- [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
+- [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
+
+### ⬜ Open
+
+Everything open in [PLAN.md](PLAN.md), which has the details and commands, and the open issues.
+
+**[Muse on the RTX 3060](PLAN.md#1-muse-ternary-hybrid-on-the-rtx-3060)**
+
+- [ ] First run: are the answers usable?
+- [ ] `measure muse` and send back the report
+- [ ] Compare with 3 bit and with drafting from files
+
+**[Qwen4 with Strata](PLAN.md#2-qwen4-with-strata-for-coding)**
+
+- [ ] `strata setup`, `run`, `tune`, then `measure qwen`
+- [ ] `strata lookup build` and `replay` on your own sessions
+- [ ] DFlash2: accepted drafts and tok/s
+- [ ] Swap the models in the pool on the real card
+
+**[LuckySpec](PLAN.md#3-luckyspec-expert-pruning-in-strata)**
+
+- [ ] 1. Run our own Strata build on the PC
+- [ ] 2. Baseline: tune, bench, our own coding tasks
+- [ ] 3. Count how many experts pruning could save
+- [ ] 4. CoPrune as a switch, off by default
+- [ ] 5. Compare on and off: speed and answers
+- [ ] 6. Optional: CoPrune-Cost and DriftGuard
+
+**[Coding LoRA](PLAN.md#4-coding-lora-issue-2)**
+
+- [ ] Run the coding adapter on the GPU with the real files: does it answer better? ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
+
+**[Embeddings](PLAN.md#5-embeddings)**
+
+- [ ] Run `embed` with the real model
+
+**[StepJEPA](PLAN.md#6-stepjepa)**
+
+- [ ] Longer runs, 3 seeds, with and without the JEPA loss
+- [ ] Ask the authors for code and weights, check the licence
+- [ ] Only if it comes close to chain-of-thought: baselines on Muse
+- [ ] Then: train a small adapter on a rented GPU
+- [ ] Then: evaluate on a test set never used for tuning
+
+**[Muse through Strata](PLAN.md#7-muse-through-strata)**
+
+- [ ] Can the pinned Strata install its Muse family on the 3060 with 16 GB of RAM?
+- [ ] Which files work: IQ3_XXS, ternary hybrid?
+- [ ] `strata setup` and `run` take Muse
+- [ ] Compare with llama.cpp on the card
+
+**[A 100B+ model on three cards](PLAN.md#8-a-100b-model-on-three-cards)** ([#13](https://github.com/BenediktChlopik/bun-engine/issues/13))
+
+- [ ] Read first: does Abyss fit our three cards, 256K and 2 requests?
+- [ ] Calculate video memory and RAM
+- [ ] Kimi: find an engine and a file, or drop it
+- [ ] Make room on the SSD
+- [ ] RTX 3060 alone with Qwen3.5-122B
+- [ ] All three cards: 64K, 128K, 256K
+- [ ] Decide: Abyss, port to our Strata, or drop it
+
+**Open issues beyond the plan**
+
+- [ ] IQ3_XXS on NixOS with one RTX 3060 ([#5](https://github.com/BenediktChlopik/bun-engine/issues/5))
+- [ ] Faster engines for Qwen4 and Muse ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), [#12](https://github.com/BenediktChlopik/bun-engine/issues/12))
+- [ ] Qwen4 on an RTX 2060 or GTX 1660 at 256K: code and guide done, not measured ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14), [#16](https://github.com/BenediktChlopik/bun-engine/issues/16))
+- [ ] Muse on an RTX 2060 or GTX 1660 at 256K ([#15](https://github.com/BenediktChlopik/bun-engine/issues/15), [#17](https://github.com/BenediktChlopik/bun-engine/issues/17))
+- [ ] ACE Music v1 Flash ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18))
+- [ ] NeuTTS Mini 1 ([#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
+
+**[Testing](PLAN.md#tests)**
+
+- [ ] Running on CUDA, real boards, accepted `--mtp` guesses, a real network
+
+<details>
+<summary>FPGA boards (optional): open boxes</summary>
+
+**[Boards](PLAN.md#fpga-boards-optional)**
+
+- [ ] Muse ternary on the boards
+- [ ] `cpu-speed`: how much the CPU can take over
+- [ ] One real board, then several
+- [ ] How much the two `dual` servers slow each other
+- [ ] llama.cpp: all ten kernel fusions
+- [ ] Four user slots in the new core
+
+**[New FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)**
+
+- [ ] 0. Compare with Strata first; stop if that is fast enough
+- [ ] 2. Probe bitstream (built and simulated; needs a Quartus build and a board)
+- [ ] 3. Board-to-board exchange below 10 us
+- [ ] 4. The missing blocks in simulation
+  - [ ] sparse attention, sequencer, compiler, weight packer, second PCIe window
+  - [ ] linear attention: convolution, norm of q and k, gated output norm
+- [ ] 5. GPU program for the most used experts
+- [ ] 6. One whole layer in simulation
+- [ ] 7. All 40 layers on one board, then 2 to 4
+- [ ] 8. Weights outside the experts at 4 bits
+
+**[Ideas, not planned yet](PLAN.md#other-ideas-for-the-boards)**
+
+- [ ] Boards check drafts of repeated text
+- [ ] Sparse-attention search on the boards
+- [ ] DFlash2 draft model on the boards
+- [ ] Read long prompts with the boards
+- [ ] Paused chats or the n-gram table in board memory
+- [ ] Embeddings, vision or speech on a spare board
+
+</details>
+
 ## 🆕 Updates
 
 Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `cf8dc9c`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
