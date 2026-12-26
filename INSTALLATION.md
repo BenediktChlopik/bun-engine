@@ -494,6 +494,7 @@ The ternary files fit the 3060 whole, so there is no spill to system RAM. They a
 
 ```bash
 scripts/bantam.sh build-fast                                  # needs the CUDA toolkit; check: no error at the end
+unset MUSE_MODEL                                              # still set from the Q4_K steps: muse would run that file
 scripts/bantam.sh download muse                               # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --dry-run   # check: a plan, no error
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384

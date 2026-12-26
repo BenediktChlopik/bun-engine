@@ -297,6 +297,9 @@ muse() {
     esac
   done
   ((fast)) && model="${MUSE_MODEL:-$MUSE_FAST}"
+  if ((fast)) && [[ -n "${MUSE_MODEL:-}" && "$MUSE_MODEL" != "$MUSE_FAST" ]]; then  # easy to leave exported from the IQ3 steps
+    echo "note: MUSE_MODEL is set, so --fast runs $MUSE_MODEL, not the file of download muse-fast (unset MUSE_MODEL)"
+  fi
   [[ -f "$model" ]] || die "model not found: $model (scripts/bantam.sh download muse$( ((fast)) && echo -fast), or set MUSE_MODEL)"
   [[ -x "$bin/llama-server" && -x "$bin/llama-fit-params" ]] || die "the newer engine is not built: scripts/bantam.sh build-fast"
   ((CARDS == 0)) || [[ -f "$FAST_PLUGIN" ]] || die "no FPGA plugin for this engine: scripts/bantam.sh build-fast"
