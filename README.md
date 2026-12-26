@@ -17,6 +17,11 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-26
 
+- **`measure muse|qwen`** (`a8bb37f`): every measuring step of [PLAN.md](PLAN.md) in one command, with one report to send back. **Nothing measured on a card yet.**
+- **`strata build`, `strata run --own`** (`9cac2e2`): the pinned Strata compiled unchanged, beside the installed engine (LuckySpec step 1). Compiles with CUDA 12.8, **never run on a GPU**.
+- **`embed`** (`04ea783`): [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) with Qwen3-Embedding-0.6B on the CPU (`download embed`). Tried with a stand-in model only.
+- **Muse ternary hybrid leads** (`5a9b970`): the main path on one RTX 3060 in INSTALLATION.md, Q4_K second.
+- **StepJEPA control** (`571aad3`): without the JEPA loss it does worse; with it, still no better than answering directly (tiny model, 1 seed).
 - **`muse --lookup`** (`ec914b9`): drafts from project files, reference texts and earlier requests (AgSpec). **tok/s: not measured.**
 - **`muse --draft-alpha`** (`475515e`): draft length by the draft model's confidence (LibraSpec). **tok/s: not measured.**
 - **Fix** (`73db222`): `muse --dflash` also drafts with a plain DFlash file; before, such a run had no drafting.
