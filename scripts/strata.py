@@ -20,7 +20,7 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --own          the engine of "strata build" instead of the installed one
         --dry-run      only write the config                options behind "--" go to the engine unchanged
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
-        write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens; 0 = never)
+        write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
 build   [-- cmake options]  compile the pinned engine as it is, beside the installed one (runs/strata/own; CUDA toolkit needed); then "run --own"

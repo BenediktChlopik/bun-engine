@@ -62,6 +62,8 @@ def serve(argv):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             text = body["messages"][0]["content"]
             n = len(text) // 4
+            if n > int(value("--max-context")):  # Strata refuses a prompt that does not fit
+                return self.send_error(400, "prompt is too long")
             speed = gen - 15 + rows if n > 20000 else gen
             self.reply({"choices": [{"message": {"content": "%s %s" % (changed, text)}}],
                         "timings": {"predicted_per_second": speed, "predicted_n": body["max_tokens"], "prompt_per_second": reads, "prompt_n": n, "prompt_ms": n / 0.9}})
@@ -206,6 +208,9 @@ def main():
         r4 = strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")
         check("tune, GTX 1660 without a long prompt: all its tries run", r4.returncode == 0 and all(x in r4.stdout for x in
               ("without the newer Turing kernels", "draft checks unrolled", "window search (SELECT_SIMT=1)")), r4.stdout + r4.stderr)
+        r5 = strata("tune", "--ctx", "65536", "--tokens", "8", ALONE="1")
+        check("tune, 64K window: the long prompt is cut to fit it", r5.returncode == 0 and "behind 57344 tokens" in r5.stdout
+              and not any(x.startswith("the best so far") and "failed" in x for x in r5.stdout.splitlines()), r5.stdout + r5.stderr)
         r = strata("check", ALONE="1")
         check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
         r = strata("check", ALONE="1", BREAK="1")

@@ -41,6 +41,7 @@ def tune(argv):
     base = S.base_config(a.label)
     main, rest, _ = S.helpers(a, gpus)
     long = a.ctx >= S.LONG and a.fill
+    a.fill = min(a.fill, max(a.ctx - 8192, 0))  # the long prompt must fit the window beside the answers
     results, best = [], None
 
     def measure(label, c, fill, tokens=None):
