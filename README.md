@@ -266,12 +266,12 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Faster IQ3 token kernel for Ampere** (`a7b2196`): ported from 0xVirlx (MIT, `patches/fast-engine/LICENSE-0xVirlx`). Output sums unchanged in `tests/bantam/iq3_kernel_check.py`. Compiled with nvcc 12.0, **never run on a GPU**.
 - **`download muse-iq3`** (`084cecf`): 3-bit Muse file with checksum check; `--verify-only` available.
 - **Ternary Muse files** (`28a2868`, `5db5c03`): HCHs' TQ1_0 files run through llama.cpp on GPUs; `download muse` fetches the ternary hybrid.
-- **Strata as second GPU engine** (`80ce154`, `fa38a2d`): setup, run, tune and check commands; slower cards hold experts or layers; 256K window. Speed model calibrated on RTX 2060 + GTX 1660.
+- **Strata as second GPU engine** (`80ce154`, `fa38a2d`): setup, run, tune and check commands; slower cards hold experts or layers; 256K window. Speed model for RTX 2060 + GTX 1660, an estimate.
 - **Several users** (`7d214ca`, `8c0a93a`): `muse --users N` and `serve --muse` share the speed equally between users.
 - **Hardware pools** (`0540279`): several models behind one address, each with its own GPUs (or a share), boards and cores.
 - **Coding LoRA for Qwen4** (`891c0d3`, `a55249a`, `a30c9f2`): train, convert, switch, merge and compare an adapter. **No adapter has been trained**; the tools are tested only with a tiny model on CPU.
 - **`strata --label`** (`8005a85`): run your own model beside the official one.
-- **FPGA core** (`9d383f6` to `0914f7b`, `fa38a2d` and related): new core computes ggml's IQ3_XXS, IQ3_S and IQ4_XS, with exchange between boards and an output block. **Simulation only**; speeds come from simulated times.
+- **FPGA core** (`9d383f6` to `0914f7b` and related): new core computes ggml's IQ3_XXS, IQ3_S and IQ4_XS, with exchange between boards and an output block. **Simulation only**; speeds come from simulated times.
 - **NixOS build fix** (`059f720`): the FPGA plugin builds on NixOS; built on Ubuntu, not yet tried on NixOS.
 - **Project rename** (`ac97445`, `e38192d`): from the earlier name to `bun-engine`.
 
