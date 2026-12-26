@@ -11,6 +11,46 @@ no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as wel
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
 
+## 🆕 Updates
+
+Newest first. Commits from 2026-12-25 and 2026-12-26. Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-26
+
+- **`muse --fast`** (`c8c32e8`): downloads a small DFlash2 draft and the GSQ-RCO IQ3_XXS file (`download muse-fast`, checksums checked). Drafts 4 tokens with `-b 1024` and draft ubatch 256, leaves the draft out when it would push layers to the CPU. **tok/s: not measured.** The earlier one-card figures stay the reference (see below).
+- **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
+
+### 2026-12-25
+
+- **256K on one 12 GB card** (`e46c256`, `96504e6`, `4b8cde1`): `muse` picks the KV type and buffers to fit, uses a q4_0 KV cache by default, and prints where the video memory goes (`--plan-compare`). Figures are llama.cpp's estimate for the released file sizes, not measured on a card.
+- **RTX 3060 12 GB as main card** (`0d22fd9`, `001ba38`): `muse` puts the 3060 first and fills faster cards first; pool config and estimates added. Target PC in the docs: NixOS, Ryzen 7 5800X, 24 GB RAM.
+- **Muse drafts from repeated text by default** (`269326f`): n-gram drafting, no extra model.
+- **Faster IQ3 token kernel for Ampere** (`a7b2196`): ported from 0xVirlx (MIT, `patches/fast-engine/LICENSE-0xVirlx`). Output sums unchanged in `tests/bantam/iq3_kernel_check.py`. Compiled with nvcc 12.0, **never run on a GPU**.
+- **`download muse-iq3`** (`084cecf`): 3-bit Muse file with checksum check; `--verify-only` available.
+- **Ternary Muse files** (`28a2868`, `5db5c03`): HCHs' TQ1_0 files run through llama.cpp on GPUs; `download muse` fetches the ternary hybrid.
+- **Strata as second GPU engine** (`80ce154`, `fa38a2d`): setup, run, tune and check commands; slower cards hold experts or layers; 256K window. Speed model calibrated on RTX 2060 + GTX 1660.
+- **Several users** (`7d214ca`, `8c0a93a`): `muse --users N` and `serve --muse` share the speed equally between users.
+- **Hardware pools** (`0540279`): several models behind one address, each with its own GPUs (or a share), boards and cores.
+- **Coding LoRA for Qwen4** (`891c0d3`, `a55249a`, `a30c9f2`): train, convert, switch, merge and compare an adapter. **No adapter has been trained**; the tools are tested only with a tiny model on CPU.
+- **`strata --label`** (`8005a85`): run your own model beside the official one.
+- **FPGA core** (`9d383f6` to `0914f7b`, `fa38a2d` and related): new core computes ggml's IQ3_XXS, IQ3_S and IQ4_XS, with exchange between boards and an output block. **Simulation only**; speeds come from simulated times.
+- **NixOS build fix** (`059f720`): the FPGA plugin builds on NixOS; built on Ubuntu, not yet tried on NixOS.
+- **Project rename** (`ac97445`, `e38192d`): from the earlier name to `bun-engine`.
+
+## Speed summary (current estimates)
+
+| Setup | Chat tok/s | Code tok/s | Status |
+|---|---:|---:|---|
+| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 + GTX 1660 | 55-79 | 69-98 | estimate |
+| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 3060 alone | 54-77 | 67-96 | estimate |
+| Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
+| Muse Glimmer 30B, pure ternary | ~34 | ~34 | estimate |
+| Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | reported by 0xVirlx, not our build |
+| Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
+| Muse `--kv-host` at 256K | — | — | not measured |
+
+Source for the Qwen4 and Muse rows: [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed).
+
 ## 🚀 Speed
 
 On one RTX 3060 12 GB. All estimates, nothing measured.
