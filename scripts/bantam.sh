@@ -39,6 +39,7 @@
 #   scripts/bantam.sh download muse-ternary / muse-q4k   all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
 #   scripts/bantam.sh download muse-iq3   IQ3_XXS (11.1 GB, checksum checked), fits one 12 GB card whole; use it with MUSE_MODEL=...
 #                                      (a file you already have: download muse-iq3 --verify-only [FILE])
+#   scripts/bantam.sh download muse-glimmer15 / build-glimmer15 / muse --glimmer15   the Muse engine of a Strata fork (scripts/glimmer15.py)
 #   scripts/bantam.sh download muse-fast   for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft
 #                                      model (0.9 GB), checksums checked; then "muse --fast" (docs/muse.md)
 #   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
@@ -295,6 +296,10 @@ MUSE_DRAFT_Q4K="$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
 muse() {
   local a args=() bin="${Q4_BIN:-$FAST/build/bin}" draft=0 fast=0
   local model="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf}" dflash="${MUSE_DFLASH:-}"
+  for a in "$@"; do  # another engine, with options of its own
+    [[ "$a" != --glimmer15 ]] || { local rest=() b; for b in "$@"; do [[ "$b" == --glimmer15 ]] || rest+=("$b"); done
+      exec python3 "$ROOT/scripts/glimmer15.py" run ${rest[@]+"${rest[@]}"}; }
+  done
   for a in "$@"; do
     case "$a" in
       --dflash) draft=1 ;;
@@ -437,6 +442,7 @@ case "$cmd" in
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   muse) muse "$@" ;;
+  build-glimmer15) exec python3 "$ROOT/scripts/glimmer15.py" build "$@" ;;
   embed) embed "$@" ;;
   speak) exec python3 "$ROOT/scripts/speak.py" "$@" ;;
   strata) exec python3 "$ROOT/scripts/strata.py" "$@" ;;
@@ -467,6 +473,17 @@ case "$cmd" in
         iq3="${3:-$MUSE_DIR/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf}"  # --verify-only [FILE]: check a file that is already there
         [[ -f "$iq3" ]] || die "no such file: $iq3"
         check_sha256 "$iq3" 53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff ;;
+      muse-glimmer15)  # the engine of build-glimmer15: muse-fast's model file, and the tokenizer of Meta's packed repo (Apache 2.0)
+        [[ "${2:-}" == --verify-only ]] || fetch ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF "${MUSE_FAST##*/}" "$MUSE_DIR"
+        check_sha256 "$MUSE_FAST" 744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762
+        tok="$MUSE_DIR/packed-int4"
+        for f in tokenizer.json tokenizer_config.json chat_template.jinja; do
+          [[ "${2:-}" == --verify-only ]] || fetch meta-models/Muse-Glimmer-1.5-30B-INT4 "$f" "$tok"
+        done
+        check_sha256 "$tok/tokenizer.json" c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d
+        for f in tokenizer_config.json:1423a32f774322ffa8d7158c45783a7f3c2bc66a chat_template.jinja:57cf3bfd886ecc129d2a8e529c76fb7c83942915; do
+          [[ "$(git hash-object "$tok/${f%:*}")" == "${f#*:}" ]] || die "wrong checksum: delete $tok/${f%:*} and download it again"
+        done ;;
       muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
       muse-fast)  # both Apache 2.0; the checksums are the hub's of 26 December 2026
         [[ "${2:-}" == --verify-only ]] || fetch ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF "${MUSE_FAST##*/}" "$MUSE_DIR"

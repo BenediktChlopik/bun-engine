@@ -38,7 +38,7 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy 
 # "web": False = the web page does not start or stop it.
 SERVERS = {
     "muse": {"run": ["muse"], "port": 8080, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True,
-             "help": "Muse Glimmer; options as for \"scripts/bantam.sh muse\" (--ctx N, --fast, --kv-host, ...)"},
+             "help": "Muse Glimmer; options as for \"scripts/bantam.sh muse\" (--ctx N, --fast, --kv-host, --glimmer15, ...)"},
     "qwen": {"run": ["strata", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "options of strata run", "dry_run": True,
              "help": "Qwen4 on Strata; options as for \"scripts/bantam.sh strata run\", with runs/strata/start-tuned.sh of \"strata tune\""},
     "embed": {"run": ["embed"], "port": 8081, "path": "/v1/embeddings", "options": "--gpu 0",
