@@ -21,7 +21,7 @@ Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
 
 ## 1. Muse ternary hybrid on the RTX 3060
 
-The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#second-option-on-one-rtx-3060-12-gb-muse-ternary)). By llama.cpp's
+The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). By llama.cpp's
 estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context; at 256K 3 layers run from RAM, which is accepted (8 layers with
 11,300 MiB free, as with a desktop on the card). At 16K it needs 11,125 MiB free to sit on the card whole.
 
