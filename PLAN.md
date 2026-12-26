@@ -15,6 +15,8 @@ estimates unless marked as measured.
 4. [Coding LoRA](#4-coding-lora-issue-2)
 5. [Embeddings](#5-embeddings)
 6. [StepJEPA](#6-stepjepa)
+7. [Muse through Strata](#7-muse-through-strata)
+8. [DeepSeek V4 Flash on three cards](#8-deepseek-v4-flash-on-three-cards)
 
 The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
 Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
@@ -112,6 +114,40 @@ did no better than answering directly, and chain-of-thought is far ahead. Withou
 
 **Risks:** the effect may vanish or reverse at 30B; without the authors' code, a fault of the prototype cannot be told apart from a fault of the idea;
 Muse Q4_K is not checked on this kind of task.
+
+## 7. Muse through Strata
+
+**Goal: in the future Muse runs through Strata**, as Qwen4 does; today it runs through llama.cpp. The pinned Strata already lists a Muse Glimmer family
+(`strata-glimmer`: GSQ-RCO, Unsloth and Meta GGUF files). Nothing of it has been tried here, and llama.cpp stays the Muse path until Strata is at least as good.
+
+- [ ] **What it needs:** can the pinned version install `strata-glimmer` ready-made, on the RTX 3060 with 16 GB of RAM?
+- [ ] **Which files:** the ISTA-DASLab IQ3_XXS file that `download muse-fast` fetches is in Strata's list. The ternary hybrid, the main Muse file today,
+      is not: can Strata read it? If not, decide between 3-bit in Strata and ternary in llama.cpp.
+- [ ] **Build it:** `scripts/bantam.sh strata setup` and `run` take Muse; `muse`, `bun-engine` and the pool can use it.
+- [ ] **Compare on the card:** tok/s and answers against llama.cpp with the same questions (`measure muse`). Check that drafting from files still works.
+
+## 8. DeepSeek V4 Flash on three cards
+
+**Goal: DeepSeek V4 Flash with a long context on the RTX 3060, the RTX 2060 and the GTX 1660 together, through Strata.** Nothing of it has been tried.
+The window to reach is 256K, as for the other models, more if it fits.
+
+**Strata itself cannot do it today:** the pinned version runs no DeepSeek model. It ran V4.1 Flash up to 0.2.13 and refuses it since; V4 Flash was not seen
+in it. [Abyss](https://github.com/zephel01/Abyss) (MIT, descended from Strata through Project Maya) runs DeepSeek V4 Flash; that is what to try first.
+
+**Known limits, from the Abyss README (26 December 2026), not checked here:**
+
+- Its smallest DeepSeek V4 Flash file is 61.7 GB, meant for a 16 GB card and 64 GB of RAM. The three cards (24 GB) and 16 GB of RAM are 40 GB together,
+  so experts are read from the SSD: expect it to be slow.
+- The SSD has about 60 GB free, too little for that file and the engine. **Free space first.**
+- Measured there on the RTX 3090 and 5090; the RTX 2060 and GTX 1660 are not named.
+
+Steps:
+
+- [ ] **Read first:** does Abyss build for sm_75 (RTX 2060, GTX 1660), split over three unlike cards (`--gpus`), and what is its longest window for V4 Flash?
+- [ ] **Space:** make room on the NVMe SSD, at least 80 GB free.
+- [ ] **RTX 3060 alone:** ask before downloading (61.7 GB), a short window first, then tok/s and whether the answers are usable.
+- [ ] **All three cards, long context:** 64K, then 128K and 256K. Keep a card only if it makes it faster.
+- [ ] **Decide:** keep it in Abyss, or port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
 
 ## FPGA boards (optional)
 
