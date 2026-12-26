@@ -17,6 +17,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-26
 
+- **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`. Download, setup, tune and bench stay with `scripts/bantam.sh`.
 - **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-an-rtx-2060-or-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
 - **Fix** (`45e11a1`): with a 64K window `strata tune` skipped all its long-prompt tries.
 - **Strata on a GTX 1660** (`99a300b`): `strata tune` tries settings for a card without tensor cores, and keeps exact ones that only read prompts faster ([notes](INSTALLATION.md#a-gtx-1660-computes-the-model)). **Not run on a GPU.**
