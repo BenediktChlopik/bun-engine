@@ -1,0 +1,793 @@
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index 592758d21..1108f0afc 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -101,6 +101,8 @@ add_library(${TARGET}
+     ngram-map.h
+     ngram-mod.cpp
+     ngram-mod.h
++    draft-store.cpp
++    draft-store.h
+     peg-parser.cpp
+     peg-parser.h
+     preset.cpp
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 3b6be6617..8285ea2b3 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4548,6 +4548,34 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.types.insert(params.speculative.types.end(), types.begin(), types.end());
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_TYPE"));
++    add_opt(common_arg(
++        {"--spec-store-dir"}, "DIRS",
++        "project folders the draft store drafts from, separated by ':' (with --spec-type store)",
++        [](common_params & params, const std::string & value) {
++            params.speculative.store.dirs = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--spec-store-text"}, "FILES",
++        "reference files the draft store drafts from, separated by ':'",
++        [](common_params & params, const std::string & value) {
++            params.speculative.store.texts = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--spec-store-min-match"}, "N",
++        string_format("shortest match in tokens that the draft store drafts from, 3 or more (default: %d)", params.speculative.store.n_match),
++        [](common_params & params, int value) {
++            params.speculative.store.n_match = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--spec-store-n-max"}, "N",
++        string_format("most tokens the draft store drafts at a time (default: %d)", params.speculative.store.n_max),
++        [](common_params & params, int value) {
++            params.speculative.store.n_max = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER}));
+     add_opt(common_arg(
+         {"--spec-ngram-mod-n-min"}, "N",
+         string_format("minimum number of ngram tokens to use for ngram-based speculative decoding (default: %d)", params.speculative.ngram_mod.n_min),
+diff --git a/common/common.h b/common/common.h
+index 782244c22..df7a2545f 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -191,6 +191,7 @@ enum common_speculative_type {
+     COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K,    // self-speculative decoding with n-gram keys only
+     COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V,  // self-speculative decoding with n-gram keys and 4 m-gram values
+     COMMON_SPECULATIVE_TYPE_NGRAM_MOD,
++    COMMON_SPECULATIVE_TYPE_STORE,
+     COMMON_SPECULATIVE_TYPE_NGRAM_CACHE,    // self-speculative decoding with 3-level n-gram cache
+     COMMON_SPECULATIVE_TYPE_COUNT           // number of types, unknown type
+ };
+@@ -390,6 +391,16 @@ struct common_params_speculative_ngram_mod {
+     int32_t n_min = 48;
+ };
+ 
++struct common_params_speculative_store {
++    std::string dirs;  // project folders to draft from, separated by ':'
++    std::string texts; // reference files to draft from, separated by ':'
++
++    int32_t n_max = 32;
++    int32_t n_match = 4; // the shortest match that drafts (3 or more)
++
++    const llama_vocab * vocab = nullptr; // of the target, to read files
++};
++
+ struct common_params_speculative_ngram_map {
+     uint16_t size_n   = 12; // ngram size for lookup
+     uint16_t size_m   = 48; // mgram size for speculative tokens
+@@ -411,6 +422,7 @@ struct common_params_speculative {
+     common_params_speculative_draft draft;
+ 
+     common_params_speculative_ngram_mod ngram_mod;
++    common_params_speculative_store store;
+     common_params_speculative_ngram_map ngram_simple;
+     common_params_speculative_ngram_map ngram_map_k;
+     common_params_speculative_ngram_map ngram_map_k4v;
+diff --git a/common/draft-store.cpp b/common/draft-store.cpp
+new file mode 100644
+index 000000000..2cb09098b
+--- /dev/null
++++ b/common/draft-store.cpp
+@@ -0,0 +1,409 @@
++#include "draft-store.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <sstream>
++
++namespace {
++
++constexpr int kCandidates = 64;          // places looked at per trigram, newest first
++constexpr size_t kBuckets = 1u << 19;
++constexpr size_t kKnownRun = 32;         // a repeat this long is not stored again
++constexpr size_t kOverlap = 8;           // context kept around a new piece, so a match can lead into it
++constexpr uintmax_t kFileBytes = 256 * 1024;
++constexpr size_t kFiles = 5000;
++
++std::string lower(std::string s) {
++    for (char& c : s)
++        if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
++    return s;
++}
++
++bool skip_folder(const std::string& name) {
++    // build outputs, data and other people's code
++    static const char* const skip[] = {"node_modules", "third_party", "vendor", "build", "dist", "target", "__pycache__", "venv", "runs", "models"};
++    if (name.empty() || name[0] == '.') return true;
++    for (const char* s : skip)
++        if (name == s) return true;
++    return name.rfind("build-", 0) == 0;
++}
++
++// hidden files and files that look like they hold secrets stay out of memory
++bool skip_file(const std::string& name) {
++    if (name.empty() || name[0] == '.') return true;
++    const std::string n = lower(name);
++    for (const char* s : {"secret", "credential", "password", "id_rsa", "id_ed25519"})
++        if (n.find(s) != std::string::npos) return true;
++    for (const char* s : {".pem", ".key", ".p12", ".pfx", ".gguf", ".lock"})
++        if (n.size() >= std::strlen(s) && n.compare(n.size() - std::strlen(s), std::string::npos, s) == 0) return true;
++    return false;
++}
++
++std::string prefixed(const std::string& text, char mark) {
++    std::string out;
++    out.reserve(text.size() + text.size() / 20 + 2);
++    bool start = true;
++    for (char c : text) {
++        if (start) out.push_back(mark);
++        out.push_back(c);
++        start = c == '\n';
++    }
++    return out;
++}
++
++uint64_t stamp_of(const std::filesystem::path& p, uintmax_t size) {
++    std::error_code ec;
++    const auto t = std::filesystem::last_write_time(p, ec);
++    return (uint64_t) size * 0x9E3779B97F4A7C15ull ^ (ec ? 0 : (uint64_t) t.time_since_epoch().count());
++}
++
++std::string json_escape(const std::string& text) {
++    std::string out;
++    out.reserve(text.size() + text.size() / 8);
++    for (const char ch : text) {
++        if (ch == '"' || ch == '\\') {
++            out += '\\';
++            out += ch;
++        } else if (ch == '\n') {
++            out += "\\n";
++        } else if (ch == '\t') {
++            out += "\\t";
++        } else if (ch == '\r') {
++            out += "\\r";
++        } else if ((unsigned char) ch < 0x20) {
++            char u[8];
++            std::snprintf(u, sizeof(u), "\\u%04x", ch);
++            out += u;
++        } else {
++            out += ch;
++        }
++    }
++    return out;
++}
++
++}  // namespace
++
++// ---------------------------------------------------------------- common_token_corpus
++
++size_t common_token_corpus::bucket(const int32_t* t, int k) {
++    uint64_t h = (uint64_t) k;
++    for (int i = 0; i < k; ++i) h = (h ^ (uint32_t) t[i]) * 0x9E3779B97F4A7C15ull;
++    h ^= h >> 32;
++    h *= 0xD6E8FEB86659FD93ull;
++    return (size_t) (h >> 32) & (kBuckets - 1);
++}
++
++void common_token_corpus::clear() {
++    tok_.clear();
++    short_ = {};
++    long_ = {};
++}
++
++void common_token_corpus::link(Index& x, int k, size_t i) {
++    x.prev.resize(tok_.size(), 0);
++    x.prev[i] = 0;
++    if (i + 1 < (size_t) k) return;
++    for (size_t j = i + 1 - (size_t) k; j <= i; ++j)
++        if (tok_[j] < 0) return;
++    if (x.head.empty()) x.head.assign(kBuckets, 0);
++    uint32_t& head = x.head[bucket(&tok_[i + 1 - (size_t) k], k)];
++    x.prev[i] = head;
++    head = (uint32_t) i + 1;
++}
++
++void common_token_corpus::add(const int32_t* t, size_t n) {
++    if (n < kShort) return;
++    for (size_t i = 0; i <= n; ++i) {
++        tok_.push_back(i < n ? std::max<int32_t>(0, t[i]) : -1);
++        link(short_, kShort, tok_.size() - 1);
++        link(long_, kLong, tok_.size() - 1);
++    }
++}
++
++common_token_corpus::Hit common_token_corpus::search(const Index& x, int k, const int32_t* tail, int n_tail, bool first) const {
++    if (n_tail < k || x.head.empty()) return {};
++    const int32_t* end = tail + n_tail;
++    Hit best;
++    size_t at[kCandidates];
++    int n_at = 0;
++    uint32_t p = x.head[bucket(end - k, k)];
++    for (int step = 0; p != 0 && step < kCandidates; p = x.prev[p - 1], ++step) {
++        const size_t e = p - 1;
++        if (e + 1 >= tok_.size() || tok_[e + 1] < 0) continue;    // nothing follows
++        int len = 0;
++        while (len < n_tail && (size_t) len <= e && tok_[e - (size_t) len] == end[-1 - len]) ++len;
++        if (len < k || len < best.len) continue;
++        if (len > best.len) n_at = 0;
++        best.len = len;
++        at[n_at++] = e;
++    }
++    if (n_at == 0) return {};
++    best.end = first ? at[n_at - 1] : at[0];
++    if (!first && n_at > 1) {
++        // the most common next three tokens win; equal counts: the newest (at[] runs from new to old)
++        auto same = [&](size_t a, size_t b) {
++            for (size_t i = 1; i <= 3; ++i) {
++                const int32_t p1 = a + i < tok_.size() ? tok_[a + i] : -1;
++                const int32_t p2 = b + i < tok_.size() ? tok_[b + i] : -1;
++                if (p1 != p2) return false;
++                if (p1 < 0) break;
++            }
++            return true;
++        };
++        int most = 0;
++        for (int i = 0; i < n_at; ++i) {
++            int count = 0;
++            for (int j = 0; j < n_at; ++j) count += same(at[i], at[j]) ? 1 : 0;
++            if (count > most) {
++                most = count;
++                best.end = at[i];
++            }
++        }
++    }
++    return best;
++}
++
++common_token_corpus::Hit common_token_corpus::find(const int32_t* tail, int n_tail, bool first) const {
++    const Hit h = search(long_, kLong, tail, n_tail, first);
++    return h.len > 0 ? h : search(short_, kShort, tail, n_tail, first);
++}
++
++size_t common_token_corpus::known(const int32_t* t, size_t n) const {
++    if (n < kLong || long_.head.empty()) return 0;
++    size_t best = 0;
++    uint32_t p = long_.head[bucket(t, kLong)];
++    for (int step = 0; p != 0 && step < kCandidates; p = long_.prev[p - 1], ++step) {
++        const size_t from = p - kLong;                             // where t[0] would stand
++        size_t len = 0;
++        while (len < n && from + len < tok_.size() && tok_[from + len] == t[len]) ++len;
++        if (len >= kLong) best = std::max(best, len);
++    }
++    return best;
++}
++
++int common_token_corpus::follow(const Hit& h, int max_k, int32_t* out) const {
++    int k = 0;
++    for (size_t q = h.end + 1; q < tok_.size() && tok_[q] >= 0 && k < max_k; ++q) out[k++] = tok_[q];
++    return k;
++}
++
++void common_token_corpus::shrink(size_t keep) {
++    if (tok_.size() <= keep) return;
++    size_t from = tok_.size() - keep;
++    while (from < tok_.size() && tok_[from - 1] >= 0) ++from;      // the next document's start
++    std::vector<int32_t> rest(tok_.begin() + (std::ptrdiff_t) from, tok_.end());
++    clear();
++    for (size_t i = 0; i < rest.size(); ++i) {
++        tok_.push_back(rest[i]);
++        link(short_, kShort, i);
++        link(long_, kLong, i);
++    }
++}
++
++// ---------------------------------------------------------------- common_draft_store
++
++common_draft_store::common_draft_store(common_draft_store_config cfg) : cfg_(cfg) { cfg_.min_match = std::max(3, cfg_.min_match); }
++
++void common_draft_store::remember(const int32_t* t, size_t n) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (n < 16) return;
++    // an agent sends its history again with every request: only what the corpus does not hold yet is added
++    size_t from = 0;
++    auto add = [&](size_t to) {
++        if (to <= from) return;
++        const size_t lo = from >= kOverlap ? from - kOverlap : 0;
++        session_.add(t + lo, std::min(n, to + kOverlap) - lo);
++    };
++    for (size_t i = 0; i < n;) {
++        const size_t len = session_.known(t + i, n - i);
++        if (len >= kKnownRun) {
++            add(i);
++            i += len;
++            from = i;
++        } else {
++            ++i;
++        }
++    }
++    add(n);
++    if (session_.size() > cfg_.session_tokens) session_.shrink(cfg_.session_tokens * 3 / 4);
++}
++
++int common_draft_store::propose(const int32_t* tail, int n_tail, int own_match, int max_k, int32_t* out, int* match) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    *match = 0;
++    if (max_k <= 0) return 0;
++    if (muted_ > 0) {
++        --muted_;
++        return 0;
++    }
++    const common_token_corpus::Hit s = session_.find(tail, n_tail, false);
++    const common_token_corpus::Hit w = workspace_.find(tail, n_tail, true);
++    const common_token_corpus::Hit r = reference_.find(tail, n_tail, false);
++    const common_token_corpus* from = &session_;
++    common_token_corpus::Hit hit = s;
++    if (w.len > s.len) {
++        from = &workspace_;
++        hit = w;
++    }
++    if (r.len > hit.len + cfg_.margin) {
++        from = &reference_;
++        hit = r;
++    }
++    if (hit.len < cfg_.min_match || hit.len <= own_match) return 0;
++    const int want = std::max(1, (int) std::lround(alpha_ * hit.len));
++    capped_at_ = want >= max_k ? max_k : 0;
++    const int k = from->follow(hit, std::min(want, max_k), out);
++    if (k > 0) *match = hit.len;
++    return k;
++}
++
++void common_draft_store::observe(int proposed, int accepted) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (proposed <= 0) return;
++    const bool all = accepted >= proposed;
++    if (!(all && capped_at_ > 0 && proposed >= capped_at_))       // a full window says nothing about longer drafts
++        alpha_ = std::clamp(alpha_ + cfg_.eta * ((1.0 - cfg_.lambda) - (all ? 0.0 : 1.0)), 0.05, 12.0);
++    recent_.emplace_back(proposed, accepted);
++    if (recent_.size() < 8) return;
++    int sum_p = 0, sum_a = 0;
++    for (const auto& [p, a] : recent_) sum_p += p, sum_a += a;
++    if (sum_a * 4 < sum_p && sum_a < 12) {                        // mostly wrong: sit out for a while
++        muted_ = 128;
++        recent_.clear();
++    } else {
++        recent_.pop_front();
++    }
++}
++
++void common_draft_store::set_tokenizer(void* ctx, Encode encode) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (encode_ != nullptr || encode == nullptr) return;
++    encode_ctx_ = ctx;
++    encode_ = encode;
++}
++
++void common_draft_store::set_files(std::vector<std::string> workspace_dirs, std::vector<std::string> reference_files) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    workspace_dirs_ = std::move(workspace_dirs);
++    reference_files_ = std::move(reference_files);
++    signature_ = 0;
++    checked_ms_ = -1;
++}
++
++void common_draft_store::load(const std::vector<std::pair<std::string, uint64_t>>& found, std::map<std::string, File>& cache,
++                      common_token_corpus& into, bool emission_forms) {
++    std::map<std::string, File> next;
++    into.clear();
++    auto read = [](const std::string& path, std::string& text) {
++        std::ifstream in(path, std::ios::binary);
++        std::stringstream all;
++        all << in.rdbuf();
++        text = all.str();
++        return in && !text.empty() && std::memchr(text.data(), 0, std::min<size_t>(text.size(), 4096)) == nullptr;
++    };
++    auto encode = [&](const std::string& form, File& file) {
++        std::vector<int32_t> ids;
++        if (encode_(encode_ctx_, form.data(), form.size(), ids) && ids.size() >= 3) file.forms.push_back(std::move(ids));
++    };
++    auto add = [&](const std::vector<int32_t>& ids) {
++        if (into.size() + ids.size() < cfg_.file_tokens) into.add(ids.data(), ids.size());
++    };
++    // every file as it is first ...
++    for (const auto& [path, stamp] : found) {
++        if (into.size() >= cfg_.file_tokens) break;
++        File file;
++        std::string text;
++        const auto old = cache.find(path);
++        if (old != cache.end() && old->second.stamp == stamp) {
++            file = std::move(old->second);
++        } else if (read(path, text)) {
++            file.stamp = stamp;
++            encode(text, file);
++        }
++        if (file.forms.empty()) continue;
++        add(file.forms[0]);
++        next.emplace(path, std::move(file));
++    }
++    // ... then as it looks inside a diff or a JSON string, while there is room
++    for (const auto& [path, stamp] : found) {
++        if (!emission_forms || into.size() >= cfg_.file_tokens) break;
++        const auto it = next.find(path);
++        if (it == next.end()) continue;
++        File& file = it->second;
++        std::string text;
++        if (file.forms.size() == 1 && read(path, text)) {
++            encode(prefixed(text, ' '), file);                    // a kept line of a unified diff
++            encode(prefixed(text, '-'), file);                    // a removed one
++            encode(json_escape(text), file);               // inside a JSON string
++        }
++        for (size_t i = 1; i < file.forms.size(); ++i) add(file.forms[i]);
++    }
++    cache = std::move(next);
++}
++
++void common_draft_store::refresh(bool now) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (encode_ == nullptr || (workspace_dirs_.empty() && reference_files_.empty())) return;
++    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (!now && checked_ms_ >= 0 && ms - checked_ms_ < 2000) return;
++    checked_ms_ = ms;
++
++    namespace fs = std::filesystem;
++    std::vector<std::pair<std::string, uint64_t>> work, refs;
++    for (const std::string& dir : workspace_dirs_) {
++        std::error_code ec;
++        fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
++        while (!ec && it != end && work.size() < kFiles) {
++            std::error_code one;
++            const std::string name = it->path().filename().string();
++            if (it->is_directory(one)) {
++                if (skip_folder(name)) it.disable_recursion_pending();
++            } else if (!it->is_symlink(one) && it->is_regular_file(one) && !skip_file(name)) {   // a link may lead outside the folder
++                const uintmax_t size = it->file_size(one);
++                if (!one && size <= kFileBytes) work.emplace_back(it->path().string(), stamp_of(it->path(), size));
++            }
++            it.increment(ec);
++        }
++    }
++    for (const std::string& file : reference_files_) {
++        std::error_code ec;
++        const uintmax_t size = fs::file_size(file, ec);
++        if (!ec) refs.emplace_back(file, stamp_of(file, size));
++    }
++    std::sort(work.begin(), work.end());
++
++    uint64_t signature = 0x517cc1b727220a95ull;
++    for (const auto* list : {&work, &refs})
++        for (const auto& [path, stamp] : *list)
++            signature = (signature ^ std::hash<std::string>{}(path) ^ stamp) * 0x100000001b3ull;
++    if (signature == signature_) return;
++    signature_ = signature;
++    load(work, workspace_cache_, workspace_, true);
++    load(refs, reference_cache_, reference_, false);
++    std::fprintf(stderr, "draft store: workspace %zu files, %zu tokens; reference %zu files, %zu tokens\n",
++                 workspace_cache_.size(), workspace_.size(), reference_cache_.size(), reference_.size());
++}
++
++double common_draft_store::scale() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return alpha_;
++}
++size_t common_draft_store::session_size() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return session_.size();
++}
++size_t common_draft_store::workspace_size() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return workspace_.size();
++}
++size_t common_draft_store::reference_size() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return reference_.size();
++}
+diff --git a/common/draft-store.h b/common/draft-store.h
+new file mode 100644
+index 000000000..29aab48c1
+--- /dev/null
++++ b/common/draft-store.h
+@@ -0,0 +1,99 @@
++// Draft tokens from text outside the running reply, after AgSpec (arXiv 2610.01108): earlier requests, the files of project folders, and
++// reference texts. Ported from bun-engine's draft store for Strata. The target model checks every draft, so it can change the speed only.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <deque>
++#include <map>
++#include <mutex>
++#include <string>
++#include <utility>
++#include <vector>
++
++struct common_draft_store_config {
++    int min_match = 4;
++    int margin = 5;                       // the reference corpus must beat the live ones by more than this (AgSpec's delta)
++    double lambda = 0.1;
++    double eta = 0.5;                     // step of the draft length scale
++    size_t session_tokens = 1u << 20;
++    size_t file_tokens = 1u << 22;        // each of workspace and reference
++};
++
++/// Documents of tokens with an index of their trigrams. No match or continuation crosses a document's border.
++class common_token_corpus {
++public:
++    struct Hit {
++        int len = 0;                      // tokens of the tail found
++        size_t end = 0;                   // place of the last of them
++    };
++    void clear();
++    void add(const int32_t* t, size_t n);             // one document
++    size_t size() const { return tok_.size(); }
++    /// The longest occurrence of the tail's end that has a continuation. Among equally long ones: the earliest place
++    /// (first = true), else the most common next three tokens, newest first.
++    Hit find(const int32_t* tail, int n_tail, bool first) const;
++    /// How many tokens from t[0] on already stand somewhere in the corpus.
++    size_t known(const int32_t* t, size_t n) const;
++    int follow(const Hit& h, int max_k, int32_t* out) const;
++    /// Drops the oldest documents until at most `keep` tokens are left.
++    void shrink(size_t keep);
++
++private:
++    static constexpr int kShort = 3, kLong = 6;
++    struct Index {                        // places by the last k tokens ending there
++        std::vector<uint32_t> head;       // the newest place of each bucket, + 1 (0: none)
++        std::vector<uint32_t> prev;       // the earlier place with the same bucket, + 1
++    };
++    static size_t bucket(const int32_t* t, int k);
++    void link(Index& x, int k, size_t i);
++    Hit search(const Index& x, int k, const int32_t* tail, int n_tail, bool first) const;
++    std::vector<int32_t> tok_;            // -1 ends a document
++    Index short_, long_;                  // a common last trigram cannot hide a long match behind newer places
++};
++
++class common_draft_store {
++public:
++    using Encode = bool (*)(void* ctx, const char* data, size_t len, std::vector<int32_t>& out);
++
++    explicit common_draft_store(common_draft_store_config cfg = {});
++
++    /// A finished request (prompt and reply): what is new in it joins the session corpus.
++    void remember(const int32_t* t, size_t n);
++    /// Propose what follows the context. `tail` holds its last tokens (at most 64). `own_match` is the match length of
++    /// the request's own lookup (0: none); the store only speaks with a longer one. Returns the number of tokens.
++    int propose(const int32_t* tail, int n_tail, int own_match, int max_k, int32_t* out, int* match);
++    /// The target model's check's verdict on a proposal of the store.
++    void observe(int proposed, int accepted);
++
++    void set_tokenizer(void* ctx, Encode encode);     // the first one given stays
++    void set_files(std::vector<std::string> workspace_dirs, std::vector<std::string> reference_files);
++    /// Reads the folders and files again if something changed. `now`: also within 2 seconds of the last time.
++    void refresh(bool now = false);
++
++    double scale() const;
++    size_t session_size() const;
++    size_t workspace_size() const;
++    size_t reference_size() const;
++
++private:
++    struct File {
++        uint64_t stamp = 0;                           // size and time of the last change
++        std::vector<std::vector<int32_t>> forms;
++    };
++    void load(const std::vector<std::pair<std::string, uint64_t>>& found, std::map<std::string, File>& cache,
++              common_token_corpus& into, bool emission_forms);
++    common_draft_store_config cfg_;
++    mutable std::mutex mutex_;
++    common_token_corpus session_, workspace_, reference_;
++    void* encode_ctx_ = nullptr;
++    Encode encode_ = nullptr;
++    std::vector<std::string> workspace_dirs_, reference_files_;
++    std::map<std::string, File> workspace_cache_, reference_cache_;
++    uint64_t signature_ = 0;
++    int64_t checked_ms_ = -1;
++    double alpha_ = 1.0;                              // drafts = alpha * match length
++    int capped_at_ = 0;                               // the last proposal was cut by the window, not by alpha
++    std::deque<std::pair<int, int>> recent_;          // proposed, accepted
++    int muted_ = 0;                                   // proposals to sit out
++};
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index f0efb267d..f0d0d459e 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -9,6 +9,7 @@
+ #include "ngram-cache.h"
+ #include "ngram-map.h"
+ #include "ngram-mod.h"
++#include "draft-store.h"
+ #include "sampling.h"
+ 
+ #include <algorithm>
+@@ -83,6 +84,7 @@ const std::map<std::string, common_speculative_type> common_speculative_type_fro
+     {"ngram-map-k",    COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K},
+     {"ngram-map-k4v",  COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V},
+     {"ngram-mod",      COMMON_SPECULATIVE_TYPE_NGRAM_MOD},
++    {"store",          COMMON_SPECULATIVE_TYPE_STORE},
+     {"ngram-cache",    COMMON_SPECULATIVE_TYPE_NGRAM_CACHE}
+ };
+ 
+@@ -2849,6 +2851,105 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+     }
+ };
+ 
++// drafts from earlier requests, project folders and reference texts (draft-store.h)
++struct common_speculative_impl_store : public common_speculative_impl {
++    common_draft_store store;
++
++    struct seq_info {
++        llama_tokens seen; // the request's tokens so far, to be remembered for later requests
++        int32_t n_draft_last = 0;
++    };
++
++    std::vector<seq_info> sinfos;
++
++    static common_draft_store_config config(const common_params_speculative_store & params) {
++        common_draft_store_config cfg;
++        cfg.min_match = params.n_match;
++        return cfg;
++    }
++
++    static std::vector<std::string> paths(const std::string & list) {
++        std::vector<std::string> out;
++        for (const auto & p : string_split<std::string>(list, ':')) {
++            if (!p.empty()) {
++                out.push_back(p);
++            }
++        }
++        return out;
++    }
++
++    static bool encode(void * ctx, const char * data, size_t len, std::vector<int32_t> & out) {
++        out = common_tokenize((const llama_vocab *) ctx, std::string(data, len), false, false);
++        return true;
++    }
++
++    common_speculative_impl_store(const common_params_speculative & params, uint32_t n_seq)
++        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_STORE, n_seq, std::max(0, params.store.n_max))
++        , store(config(params.store))
++        , sinfos(n_seq) {
++        const auto dirs  = paths(params.store.dirs);
++        const auto texts = paths(params.store.texts);
++        if (!dirs.empty() || !texts.empty()) {
++            if (params.store.vocab == nullptr) {
++                throw std::runtime_error("the draft store needs the target's vocabulary to read files");
++            }
++            store.set_tokenizer((void *) params.store.vocab, encode);
++            store.set_files(dirs, texts);
++            store.refresh(true);
++        }
++        SPC_INF("draft store: on, shortest match %d, up to %d tokens; earlier requests stay in memory until the server stops\n",
++                params.store.n_match, params.store.n_max);
++    }
++
++    void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
++        auto & sinfo = sinfos[seq_id];
++        // the last request with its reply, then this prompt: only what the store does not hold yet is added
++        store.remember(sinfo.seen.data(), sinfo.seen.size());
++        store.remember(prompt.data(), prompt.size());
++        store.refresh();
++        sinfo.seen = prompt;
++        sinfo.n_draft_last = 0;
++    }
++
++    bool process(const common_batch & /*batch*/) override {
++        return true;
++    }
++
++    void draft(common_speculative_draft_params_vec & dparams) override {
++        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
++            auto & dp = dparams[seq_id];
++            if (!dp.drafting) {
++                continue;
++            }
++
++            auto & sinfo = sinfos[seq_id];
++            const auto & prompt = *dp.prompt;
++            if (prompt.size() > sinfo.seen.size()) {
++                sinfo.seen.insert(sinfo.seen.end(), prompt.begin() + sinfo.seen.size(), prompt.end());
++            }
++
++            // the last tokens of the request, the newest one not yet part of the prompt
++            llama_tokens tail(prompt.end() - std::min<size_t>(prompt.size(), 63), prompt.end());
++            tail.push_back(dp.id_last);
++
++            auto & result = *dp.result;
++            result.resize((size_t) n_max);
++            int match = 0;
++            const int k = store.propose(tail.data(), (int) tail.size(), 0, n_max, result.data(), &match);
++            result.resize(std::max(0, k));
++            sinfo.n_draft_last = std::max(0, k);
++        }
++    }
++
++    void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) override {
++        auto & sinfo = sinfos[seq_id];
++        if (!is_other && sinfo.n_draft_last > 0) {
++            store.observe(sinfo.n_draft_last, n_accepted);
++        }
++        sinfo.n_draft_last = 0;
++    }
++};
++
+ struct common_speculative_impl_ngram_cache : public common_speculative_impl {
+     common_params_speculative_ngram_cache params;
+ 
+@@ -3066,6 +3167,7 @@ std::string common_speculative_type_to_str(common_speculative_type type) {
+         case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K:    return "ngram-map-k";
+         case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:  return "ngram-map-k4v";
+         case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:      return "ngram-mod";
++        case COMMON_SPECULATIVE_TYPE_STORE:          return "store";
+         case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:    return "ngram-cache";
+         default:                                     return "unknown";
+     }
+@@ -3164,6 +3266,9 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+             case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:
+                 n_max = std::max(n_max, (int32_t) spec->ngram_map_k4v.size_m);
+                 break;
++            case COMMON_SPECULATIVE_TYPE_STORE:
++                n_max = std::max(n_max, std::max(0, spec->store.n_max));
++                break;
+             case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:
+                 n_max = std::max(n_max, std::max(0, spec->ngram_mod.n_max));
+                 break;
+@@ -3465,7 +3570,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+         };
+ 
+         // when adding a new type - update here the logic above
+-        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 13);
++        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 14);
+ 
+         // this list here defines the priority of the speculators
+         // the one with highest priority are listed first
+@@ -3474,6 +3579,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V);
+         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MOD);
+         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_CACHE);
++        add_config_if_enabled(COMMON_SPECULATIVE_TYPE_STORE); // shorter matches than the n-gram drafters ask for
+ 
+         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE);
+         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3,   params.draft.ctx_dft != nullptr);
+@@ -3571,6 +3677,10 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+                             get_common_ngram_map(config.type, config.params.ngram_map_k4v), n_seq));
+                 break;
+             }
++            case COMMON_SPECULATIVE_TYPE_STORE: {
++                impls.push_back(std::make_unique<common_speculative_impl_store>(config.params, n_seq));
++                break;
++            }
+             case COMMON_SPECULATIVE_TYPE_NGRAM_MOD: {
+                 impls.push_back(
+                         std::make_unique<common_speculative_impl_ngram_mod>(config.params, n_seq));
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index bede8722b..6adb15bdb 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1628,6 +1628,7 @@ private:
+         // try speculative decoding
+         if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
+             try {
++                params_base.speculative.store.vocab = llama_model_get_vocab(model_tgt);
+                 spec.reset(common_speculative_init(params_base.speculative, params_base.n_parallel));
+             } catch (const std::exception & e) {
+                 SRV_ERR("failed to initialize speculative decoding context: %s\n", e.what());

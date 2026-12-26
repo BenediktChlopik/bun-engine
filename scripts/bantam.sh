@@ -36,7 +36,7 @@
 #                                      (a file you already have: download muse-iq3 --verify-only [FILE])
 #   scripts/bantam.sh download muse-fast   for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft
 #                                      model (0.9 GB), checksums checked; then "muse --fast" (docs/muse.md)
-#   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--fast] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
+#   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
@@ -259,6 +259,7 @@ build_fast() {
   [[ -d "$FAST" ]] || git clone -q --filter=blob:none https://github.com/ggml-org/llama.cpp "$FAST"
   git -C "$FAST" cat-file -e "$FAST_COMMIT^{commit}" 2>/dev/null || git -C "$FAST" fetch -q origin
   git -C "$FAST" checkout -q --force --detach "$FAST_COMMIT"  # our own clone: drop the patches of the last build
+  git -C "$FAST" clean -qfd common  # and the files that patches added
   local p
   for p in "$ROOT"/patches/fast-engine/*.patch; do git -C "$FAST" apply "$p"; done  # lets the boards work inside the GPU graph
   cmake -B "$FAST/build" -S "$FAST" -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_RPC=ON -DLLAMA_BUILD_TESTS=OFF \

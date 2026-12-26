@@ -2,7 +2,8 @@
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
   scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--kv-host] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
-                         [--draft-alpha A] [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
+                         [--draft-alpha A] [--lookup DIR[:DIR]] [--lookup-text FILE[:FILE]] [--lookup-session]
+                         [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
                          [-- extra llama-server args]
 
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
@@ -11,6 +12,10 @@ same probabilities). It helps most where the model repeats text, as in code edit
 --dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (scripts/bantam.sh download
 muse-fast) and leaves the draft model out if it would push layers off the GPU. --draft-alpha A (the paper takes 2.2) lets the draft model
 draft up to 15 tokens and hands the target only as many as it is sure of (LibraSpec, patches/fast-engine/05).
+
+--lookup also drafts from the files of project folders, --lookup-text from reference files, and both from earlier requests;
+--lookup-session from earlier requests only (AgSpec, patches/fast-engine/06; docs/lookup.md). The server keeps them in memory, and all
+its users share them.
 
 --kv-host keeps the K/V cache of the 13 full-attention layers in RAM (about 940 MiB at 256K); the 39 sliding-window layers stay on the
 GPU. The answers do not change, but the CPU computes those layers' attention, slower the longer the conversation is.
@@ -286,6 +291,9 @@ def options():
     ap.add_argument("--dflash", default="", metavar="GGUF")
     ap.add_argument("--fast", action="store_true", help="leave the --dflash model out if it would push layers off the GPU")
     ap.add_argument("--draft-alpha", type=float, default=0.0, metavar="A", help="cut drafts of the --dflash model by its confidence; 2.2 in the paper (0: off)")
+    ap.add_argument("--lookup", default="", metavar="DIR[:DIR]", help="draft from the files of these folders and from earlier requests")
+    ap.add_argument("--lookup-text", default="", metavar="FILE[:FILE]", help="draft from these texts and from earlier requests")
+    ap.add_argument("--lookup-session", action="store_true", help="draft from earlier requests")
     ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
     ap.add_argument("--mmproj", default="", metavar="GGUF", help="image input; the vision encoder runs on the CPU")
     ap.add_argument("--board-layers", type=int, default=1000, help="at most this many feed-forward layers on the boards")
@@ -303,6 +311,11 @@ def options():
         a.share = -1
     if not a.draft_alpha >= 0:
         raise SystemExit("--draft-alpha 0 or more")
+    for name, paths, is_there in (("--lookup", a.lookup, os.path.isdir), ("--lookup-text", a.lookup_text, os.path.isfile)):
+        for x in filter(None, paths.split(":")):
+            if not is_there(x):
+                raise SystemExit("%s: no such %s: %s" % (name, "folder" if name == "--lookup" else "file", x))
+    a.store = bool(a.lookup or a.lookup_text or a.lookup_session)
     if (a.share is not None and not 0 <= a.share <= 0.9) or (a.cpu_bw is not None and not a.cpu_bw > 0):
         raise SystemExit("--cpu-rows auto or 0 .. 0.9, --cpu-bw above 0")
     # tokens of one step: one per user, with a draft the drafted ones too. A board computes up to 4 tokens in the time of one and takes
@@ -321,8 +334,9 @@ def main():
     can_host = lib.has_option(a.bin, "--kv-full-host")
     if a.kv_host and not can_host:
         raise SystemExit("this engine has no --kv-full-host: run scripts/bantam.sh build-fast again")
-    if a.draft_alpha and a.dflash and not lib.has_option(a.bin, "--spec-draft-alpha"):
-        raise SystemExit("this engine has no --spec-draft-alpha: run scripts/bantam.sh build-fast again")
+    for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
+        if wanted and not lib.has_option(a.bin, flag):
+            raise SystemExit("this engine has no %s: run scripts/bantam.sh build-fast again" % flag)
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
@@ -373,20 +387,28 @@ def main():
     if a.draft_alpha:
         say("alpha   : drafts cut by the draft model's confidence, %g" % a.draft_alpha if a.dflash else
             "note    : --draft-alpha does nothing without a draft model (--dflash, --fast)")
+    if a.store:
+        say("lookup  : drafts also from earlier requests%s%s; all users of this server share them"
+            % (", folders " + a.lookup if a.lookup else "", ", texts " + a.lookup_text if a.lookup_text else ""))
     if a.users > 1:
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
     # Meta's recommended sampling; a request can override it
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port]
-    # ngram-mod goes first where it has a draft. "draft-dflash" takes DFlash and DFlash2 files; "draft-dflash2" would refuse a plain
-    # DFlash file and then draft nothing
-    drafts = (["ngram-mod"] if a.ngram else []) + (["draft-dflash"] if a.dflash else [])
+    # the first with a draft wins: ngram-mod (24 tokens matched), then the store, then the draft model
+    # "draft-dflash" takes DFlash and DFlash2 files; "draft-dflash2" would refuse a plain DFlash file and then draft nothing
+    drafts = (["ngram-mod"] if a.ngram else []) + (["store"] if a.store else []) + (["draft-dflash"] if a.dflash else [])
     if cpu or a.embd_cpu:
         cmd += ["--load-mode", "none"]  # llama.cpp advises it when tensors stay on the CPU; options after "--" override it
     if drafts:
         cmd += ["--spec-type", ",".join(drafts)]
     if a.ngram:  # n-min 0: also short continuations; n-max 32 was the best of 16, 32 and llama.cpp's defaults for code on an RTX 3060 (0xVirlx)
         cmd += ["--spec-ngram-mod-n-min", "0", "--spec-ngram-mod-n-max", "32"]
+    if a.store:  # beside a draft model the store speaks only after a long match, else its short guesses would replace the model's
+        cmd += ["--spec-store-min-match", "8" if a.dflash else "4"]
+        for flag, paths in (("--spec-store-dir", a.lookup), ("--spec-store-text", a.lookup_text)):
+            if paths:
+                cmd += [flag, paths]
     if a.dflash:  # 3 drafted tokens with boards: a board computes up to 4 tokens in the time of one. With --draft-alpha the engine
         # takes the whole block of the draft model (at most 15) and cuts it
         cmd += lib.dflash_args(a, main_gpu, 15 if a.draft_alpha else 3 if a.cards else 4) + ["--spec-draft-n-ubatch", str(min(a.ub, 256))]
