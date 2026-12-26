@@ -12,7 +12,7 @@ plus Qwen4's setup (~20 GB) fill the disk: set up one model first.
 
 ## Ternary model (secondary path)
 
-**Not for the target PC** (24 GB of RAM, [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): this path needs 32 GB or more.
+**Not for the target PC** (16 GB of RAM, [issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): this path needs 32 GB or more.
 
 Model files are **not committed** (git-ignored). **Keep the GGUF on an SSD**: its 13.1 GiB PLE n-gram table is read
 16 rows per token at random offsets and does not stay in the file cache of a 32 GB machine, so from a hard disk new

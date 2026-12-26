@@ -6,15 +6,57 @@ around a failed check: report it.
 
 On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not from `apt-get`.
 
-**Unless the human asks for something else, install this way:**
+## 1. Qwen4 on an RTX 2060 or GTX 1660 (from 16 GB RAM)
+
+Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
+
+**What was tested (2026-12-26): only without hardware.** Stand-ins played an RTX 2060, a GTX 1660 and both. The dry runs of `strata setup` and `strata run`
+and Strata's own PC check took the cards. No model was downloaded, installed or run, so there is **no measured speed**.
+
+| Item | Need | Check |
+|---|---|---|
+| GPU | RTX 2060 (6 GB). GTX 1660 as second card. A GTX 1660 alone passes Strata's card check but has never run it | `nvidia-smi` lists it |
+| Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
+| RAM | 16 GB installs, but is **too little to run well** (below). 24 GB or more is better | `free -g` |
+| Disk | SSD with about 50 GB free | `df -h .` |
+| Tools | git, aria2, Python 3.10 or newer with venv | `python3 -c 'import venv, ensurepip'` prints nothing |
+
+**With 16 GB RAM:** Strata's own memory plan for this file wants about 30 GiB of card and RAM together at a 64K window. One 6 GB card and 16 GB make 22 GB.
+Setup warns and goes on; Strata says the model may not load or may be very slow, because parts are read from the SSD. Close other programs, and use
+`--ctx 65536` (it saves about 2 GB against the default 262144). With 24 GB or more you may leave `--ctx` out.
+
+Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On NixOS first do [the NixOS steps](#nixos).
+
+```bash
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
+scripts/bantam.sh download UD-IQ3_XXS
+scripts/bantam.sh strata setup --ctx 65536 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the RTX 2060
+scripts/bantam.sh strata setup --ctx 65536            # check: the last line starts with "ready"
+scripts/bantam.sh strata run --ctx 65536 --dry-run    # check: "cards" says the RTX 2060 computes; with two cards the GTX 1660 holds experts
+scripts/bantam.sh strata run --ctx 65536              # the first start takes a few minutes
+```
+
+In a second terminal:
+
+```bash
+curl -s http://127.0.0.1:8080/health                  # check: "status": "ok" and "loaded": true
+curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
+```
+
+If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+
+---
+
+**For every other setup, install this way:**
 
 | Want | Do |
 |---|---|
-| Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
-| Both models with an RTX 3060 12 GB | sections 0, 1, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
-| Muse Glimmer 30B (ternary) | sections 0, 1, 2, then [Muse, ternary](#muse-ternary) |
+| Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1b, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
+| Both models with an RTX 3060 12 GB | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
+| Muse Glimmer 30B (ternary) | sections 0, 1b, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
-| Any other ternary GGUF from Hugging Face | sections 0, 1, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
+| Any other ternary GGUF from Hugging Face | sections 0, 1b, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
 
 ### Model download pages
 
@@ -61,13 +103,13 @@ transport, the CUDA backend and all tok/s numbers are NOT verified on real hardw
 - Verify downloads with the SHA-256 given below; never disable TLS verification.
 - Work in a clone of this repository; all paths below are relative to the repo root (`$ROOT`).
 
-## 1. Requirements
+## 1b. Requirements
 
 | Item | Need | Check |
 |---|---|---|
 | OS | Linux x86-64, glibc (tested: Ubuntu 24.04) | `uname -m` prints `x86_64` |
 | CPU | AVX2 + FMA + F16C + BMI2 (Haswell or newer) | `grep -o -w -E 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo \| sort -u` lists all four |
-| RAM | target PC: 24 GB; this host-only AitherZeal path (sections 3-6) needs 32 GB or more | `free -g` |
+| RAM | target PC: 16 GB; this host-only AitherZeal path (sections 3-6) needs 32 GB or more | `free -g` |
 | Disk | 30 GB free **on an SSD** (the 13 GB PLE table is read at random; HDD is 2.5-4x slower) | `lsblk -d -o NAME,ROTA` shows `0` for the model disk |
 | Compiler | **clang >= 17** (required: the numerics rely on `#pragma clang fp contract`; gcc is not supported) | `clang++ --version` |
 | Build | cmake >= 3.20, ninja, git, python3 | `cmake --version; ninja --version` |
@@ -83,7 +125,7 @@ sudo apt-get install -y clang lld cmake ninja-build git python3 python3-pip curl
 
 ### NixOS
 
-For Strata and Muse on NVIDIA cards (sections 0-2, 7a, RTX 3060). `shell.nix` was only evaluated; **nothing here has run on a NixOS machine with a card.** The FPGA
+For Strata and Muse on NVIDIA cards (sections 0, 1b, 2, 7a, RTX 3060). `shell.nix` was only evaluated; **nothing here has run on a NixOS machine with a card.** The FPGA
 sections are not covered. Ask the human before changing the system configuration.
 
 1. Add to `/etc/nixos/configuration.nix`, then `sudo nixos-rebuild switch` and reboot:
@@ -107,7 +149,7 @@ nvcc --version                                            # check: release 12.x
 If `git` is missing for the clone: `nix-shell -p git`. With a driver older than 580 set
 `hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.latest;` (in `{ config, pkgs, ... }:`).
 
-Instead of the `apt-get` lines of section 1 nothing else is installed. Run every later command inside `nix-shell`.
+Instead of the `apt-get` lines of section 1b nothing else is installed. Run every later command inside `nix-shell`.
 
 ## 2. Get the source
 
@@ -264,7 +306,7 @@ setup install its ready-made engine and prepare the model, and starts it with se
 | Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | CUDA toolkit | not needed | - |
 | Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
-| RAM | 24 GB (target): the experts stay in RAM; with less it runs from the SSD in part, slower, not measured | `free -g` |
+| RAM | 16 GB (target): too little for all experts, parts are read from the SSD, slower, not measured; it may not load. 24 GB or more is better | `free -g` |
 | Disk | SSD with about 50 GB free: 28 GB model, 20 GB prepared files | `df -h .` |
 
 Ask the human before the first two commands: they download about 28 GB and 3 GB.
@@ -404,7 +446,7 @@ Every try loads the model again. Report the whole output and `runs/bantam/tune.j
 
 ### Several GPUs and boards together (cluster)
 ```bash
-CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM
+CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM (not on 16 GB)
 CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
 CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
 # check in the log: "[bun-engine] experts: N MoE layer calls on the FPGAs" with N > 0
@@ -424,7 +466,7 @@ Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works
 
 ### Muse Glimmer 1.5 30B
 Dense model, other files and another planner than Qwen4. Default file: ternary hybrid, see [Muse, ternary](#muse-ternary). **With boards** you
-need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`. On one RTX 3060 the ternary hybrid is the
+need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`, more than the 16 GB target PC has free. On one RTX 3060 the ternary hybrid is the
 main path ([Muse ternary on one RTX 3060](#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)); Q4_K is the
 [second option](#second-option-on-one-rtx-3060-12-gb-muse-glimmer-q4_k).
 ```bash
@@ -515,7 +557,7 @@ bin/bun-engine start pool
 
 **Separate models (one card each, or `cluster` with `vram`).** Each is its own process with its own files, chosen with `--quant`
 (`strata`, `cluster`) or `--label` (`strata setup --label NAME`). Each may keep about 14 GB of expert weights in RAM, so two need
-far more than 24 GB. Not tried on real cards.
+far more than 16 GB. Not tried on real cards.
 
 ```bash
 bin/bun-engine model add qwen --gpus 0
@@ -606,7 +648,7 @@ To keep the server running in the background instead: `bin/bun-engine start muse
 
 The Q4_K file is 15.7 GB and the card has 12 GB of video memory, so some layers stay in system RAM and every token is slower.
 The estimate is 4-7 tok/s at 16K, and it is probably too high ([docs/muse.md](docs/muse.md#with-an-rtx-3060-12-gb)). **Nothing measured.**
-Needs about 24 GB RAM and the CUDA toolkit. Ask the human before the download (15.7 GB).
+Needs about 24 GB RAM (more than the 16 GB target PC has) and the CUDA toolkit. Ask the human before the download (15.7 GB).
 
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below).
 2. Build and download:
@@ -865,7 +907,7 @@ Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#
 
 ### Speed estimates with a 256K window (tok/s)
 
-> **Estimates, not measurements.** UD-IQ3_XXS (3-bit).
+> **Estimates, not measurements.** UD-IQ3_XXS (3-bit). They assume enough RAM for the experts: with the 16 GB of the target PC, expect Qwen4 to be slower.
 
 **Strata, no FPGA**
 
@@ -940,7 +982,7 @@ Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/beric
 | System | x86-64 Linux (built on Ubuntu 24.04), CPU with AVX2 |
 | GPU | NVIDIA RTX 20 / GTX 16 or newer, driver 525.60.13 or newer, CUDA 12 toolkit |
 | Tools | clang 17 or newer, cmake, ninja, git, Python 3, aria2 |
-| RAM | 24 GB (target); about 43 GiB for `dual` |
+| RAM | 16 GB (target, tight for Qwen4: parts are read from the SSD); about 43 GiB for `dual` |
 | Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 11.7 GB for Muse |
 
 #### GPUs: Strata
@@ -960,7 +1002,7 @@ runs/strata/start-tuned.sh               # starts the fastest
 CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
 ```
 
-Needs driver 580 or newer, 24 GB of RAM (less works, slower) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
+Needs driver 580 or newer, 16 GB of RAM (tight: parts are read from the SSD, it may not load; 24 GB or more is better) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
 Every step with its check: [this guide](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 
 #### GPUs: llama.cpp

@@ -3,7 +3,7 @@
 Open work only. What is finished is described in the [README](README.md), [INSTALLATION.md](INSTALLATION.md) and [docs](docs/). All tok/s are
 estimates unless marked as measured.
 
-**Target PC: NixOS, Ryzen 7 5800X, 24 GB RAM, one RTX 3060 12 GB** ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)). `dual` needs more RAM. Estimates for other cards or CPUs do not carry over.
+**Target PC: NixOS, Ryzen 7 5800X, 16 GB RAM, one RTX 3060 12 GB** ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)). `dual` needs more RAM. Estimates for other cards or CPUs do not carry over.
 **Use:** coding and agents, general chat, long contexts up to 256K.
 **Run on this PC so far** (26 December 2026): `build-fast`. No model has answered there and nothing is measured.
 

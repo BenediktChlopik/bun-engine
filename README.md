@@ -6,7 +6,7 @@
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
-Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 24 GB RAM, RTX 3060 12 GB,
+Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 16 GB RAM, RTX 3060 12 GB,
 no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as well ([their speeds](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)).
 
 > ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
@@ -271,7 +271,7 @@ Source for the Qwen4 and Muse rows: [All speed tables](INSTALLATION.md#speed-est
 
 ## 🚀 Speed
 
-On one RTX 3060 12 GB. All estimates, nothing measured.
+On one RTX 3060 12 GB. All estimates, nothing measured. The Qwen4 figures assume enough RAM; with 16 GB expect less.
 
 | Model | Chat tok/s | Code tok/s |
 |---|---:|---:|
@@ -295,11 +295,12 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 
 ## 🏁 Start
 
-x86-64 Linux, NVIDIA driver 580+, **24 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one RTX 3060 12 GB.
+x86-64 Linux, NVIDIA driver 580+, **16 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one RTX 3060 12 GB.
 
 On NixOS first read [the NixOS steps](INSTALLATION.md#nixos) and run everything inside `nix-shell`.
 
-With less RAM, Qwen4 reads part of its weights from the SSD again and again and is slower (not measured).
+16 GB is tight for Qwen4: it reads part of its weights from the SSD again and again, is slower (not measured) and may
+not load at all. 24 GB or more avoids most of that.
 
 **Disk:** Qwen4 (~28 GB download, ~20 GB setup) and one Muse file (~11 GB) are ~59 GB. With ~60 GB free that leaves no room for CUDA and the
 builds: set up one of the two first.
