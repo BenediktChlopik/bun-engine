@@ -727,6 +727,12 @@ def status(names, got, extra):
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
 
 
+@command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed", options=[opt("json", label="as JSON")],
+         reads=True)
+def hardware(names, got, extra):
+    sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")] + (["--json"] if "json" in got else [])))
+
+
 @command("logs", "the output of a server, also after it ended (-f: keep showing it)", args=[arg("SERVER", "servers", required=False)],
          options=[opt("follow", short="f", web=False), opt("lines", "N", "lines", short="n")], label="Log", when="started", reads=True)
 def logs(names, got, extra):
