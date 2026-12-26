@@ -21,13 +21,14 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
 - [x] `embed` (embeddings on the CPU) and `measure muse|qwen` (one report of all measuring steps)
 - [x] `speak`: text to speech with NeuTTS Mini 1 on the CPU ([how](INSTALLATION.md#speech-text-to-speech), [#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
-- [x] `lora`: load a coding adapter ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
+- [x] `lora`: tools to check, convert and load a coding adapter, not yet run with the real one ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
 
 ### ⬜ Open
 
-Everything open in [PLAN.md](PLAN.md), which has the details and commands, and the open issues.
+Everything open in [PLAN.md](PLAN.md), which has the details and commands, and the open issues. The [research ideas](#-research-ideas-december-2026)
+further down are candidates, not planned work, apart from LuckySpec.
 
 **[Muse on the RTX 3060](PLAN.md#1-muse-ternary-hybrid-on-the-rtx-3060)**
 
@@ -62,6 +63,7 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 **[StepJEPA](PLAN.md#6-stepjepa)**
 
 - [ ] Longer runs, 3 seeds, with and without the JEPA loss
+- [ ] MiniCPM5-1B against chain-of-thought, as [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) asked: never run
 - [ ] Ask the authors for code and weights, check the licence
 - [ ] Only if it comes close to chain-of-thought: baselines on Muse
 - [ ] Then: train a small adapter on a rented GPU
@@ -89,7 +91,17 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 - [ ] Run NeuTTS with the real model on the PC: does German sound right?
 - [ ] `speak measure`: first audio, speed, memory, and what it costs the chat model
 
-**Open issues beyond the plan**
+**[Built, never run for real](PLAN.md#built-never-run-for-real)**
+
+- [ ] Muse image input (`--mmproj`)
+- [ ] Muse with several users (`--users`)
+- [ ] Muse with Meta's draft file (`--dflash`)
+- [ ] An adapter of our own (`lora train`): none trained
+- [ ] `ternary`: other models from Hugging Face
+- [ ] Docker images: never built
+- [ ] GPU backend of `host/`: never compiled
+
+**[Open issues, not yet in the order](PLAN.md#open-issues-not-yet-in-the-order)**
 
 - [ ] IQ3_XXS on NixOS with one RTX 3060 ([#5](https://github.com/BenediktChlopik/bun-engine/issues/5))
 - [ ] Faster engines for Qwen4 and Muse ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), [#12](https://github.com/BenediktChlopik/bun-engine/issues/12))
@@ -112,6 +124,11 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 - [ ] How much the two `dual` servers slow each other
 - [ ] llama.cpp: all ten kernel fusions
 - [ ] Four user slots in the new core
+
+**[Work packages](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)** ([the list](docs/agent-tasks.md))
+
+- [ ] No hardware or Quartus package is done
+- [ ] Also open: 001, 005, 018, 036, 045-051, 096
 
 **[New FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)**
 

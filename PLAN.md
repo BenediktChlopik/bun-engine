@@ -22,6 +22,10 @@ estimates unless marked as measured.
 The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
 Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
 
+Also open, without a place in this order: [built, never run for real](#built-never-run-for-real) and
+[open issues](#open-issues-not-yet-in-the-order). The papers under [Research ideas](README.md#-research-ideas-december-2026) are candidates, not
+planned work: AgSpec lookup and LibraSpec are built, LuckySpec is section 3.
+
 ## 1. Muse ternary hybrid on the RTX 3060
 
 The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). By llama.cpp's
@@ -102,6 +106,8 @@ Feasibility and effect only, no engine integration.
 did no better than answering directly, and chain-of-thought is far ahead. Without the JEPA loss it did worse still. No sign of an advantage yet. The paper's results come from models of 19M to 164M parameters.
 
 - [ ] Longer runs on the small model (better on a GPU), 3 seeds, with the ablation without the JEPA loss (`nojepa`; 1 seed is done).
+- [ ] What [issue #4](https://github.com/BenediktChlopik/bun-engine/issues/4) asked for: the comparison with MiniCPM5-1B as the base (`stepjepa.py compare --backbone openbmb/MiniCPM5-1B`,
+      needs peft and a GPU). Never run, although the issue is closed as completed.
 - [ ] Ask the authors for code and weights, check the licence.
 
 **Only if** StepJEPA comes close to CoT at the trained depths, go on to Muse (`muse-q4k`, the ternary files answer worse):
@@ -170,6 +176,45 @@ It has not run with the model.
 
 - [ ] Accept the model's terms, read its licence, `speak setup`, `download neutts`, `bun-engine start speak` on the PC (NixOS): does German sound right?
 - [ ] `speak measure`: time to the first audio, speed, memory. Then `bench` alone and during `speak measure --repeat 20`: what does it cost the chat model?
+
+## Built, never run for real
+
+On `main`, without a step above. None of this has run with the real files on a GPU.
+
+- [ ] **Muse image input:** `muse --mmproj FILE` is not tested.
+- [ ] **Muse with several users:** `muse --users N` was checked with a tiny model and simulated boards only ([docs](docs/muse.md#several-users)).
+- [ ] **Muse with Meta's draft file:** `download muse-dflash`, then `muse --dflash`. Drafting with a plain DFlash file was fixed (`73db222`), but
+      not checked with this one.
+- [ ] **An adapter of our own:** `lora prepare` and `lora train` ([docs](docs/lora.md)) were tried with a tiny model; no adapter has been trained.
+      Never on the FABLE-5 traces.
+- [ ] **Other ternary models:** `scripts/bantam.sh ternary` ([docs](docs/ternary.md)) is not tested with a released model, the CUDA kernels or a real
+      download.
+- [ ] **Docker images** ([steps](INSTALLATION.md#11-docker-linux-host-only)): written, never built. They hold `host/`, the AitherZeal path, which
+      needs more RAM than this PC has.
+- [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): the docs say it was never compiled with nvcc. AitherZeal only, too.
+
+## Open issues, not yet in the order
+
+Speed figures in these issues are estimates or were reported by others; none was measured here. Ask before downloading models.
+[#5](https://github.com/BenediktChlopik/bun-engine/issues/5), about IQ3_XXS on this PC, is open too; no model has answered there yet.
+
+**Faster engines** ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), [#12](https://github.com/BenediktChlopik/bun-engine/issues/12)). Read source and install scripts first; switch only if it is faster and answers as well.
+
+- [ ] Qwen4: build [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) from a pinned tag on NixOS and compare it with upstream Strata, same
+      prompts and card.
+- [ ] Muse: compare Betelgeuse and the [alesha-pro Strata branch](https://github.com/alesha-pro/Strata/tree/muse-glimmer15-sm86) against
+      `measure muse` with our ternary file. Betelgeuse needs its own conversion of Meta's weights.
+
+**RTX 2060 or GTX 1660 alone at 256K** ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14) to [#17](https://github.com/BenediktChlopik/bun-engine/issues/17)). Not the target PC.
+
+- [ ] Qwen4 ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14), [#16](https://github.com/BenediktChlopik/bun-engine/issues/16)): `strata setup --ctx 262144`, `strata tune`, `measure qwen` with RAM and swap. Code and guide are there; nothing
+      has run on these cards.
+- [ ] Muse ([#15](https://github.com/BenediktChlopik/bun-engine/issues/15), [#17](https://github.com/BenediktChlopik/bun-engine/issues/17)): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? Measure with and without `--kv-host`.
+
+**Music**
+
+- [ ] **ACE Music v1 Flash**, songs from text ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18)): read licence and install script, try `acemusic` with vLLM on NixOS, measure on the 3060, add it
+      to `bin/bun-engine`. Nothing tried.
 
 ## FPGA boards (optional)
 
@@ -281,6 +326,13 @@ The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are si
 Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 
 All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
+
+That file tracks no status. A check against the code on 26 December 2026 found these still open (not every package was checked):
+
+- [ ] Every **[HW]** and **[Q]** package: nothing in this fork was measured on a card or board, and the new core has had no Quartus run.
+- [ ] 001: `measure` exists, `docs/benchmarking.md` does not. 005: the plugin writes no per-layer timing CSV.
+- [ ] 018: experts are grouped by number, not by how often they are picked together. 036: `--miss-share` defaults to a fixed 0.8.
+- [ ] 045-051: no fusion kernel in `patches/`. 096: the board temperature is only logged; no stop on overheating found.
 
 ## Speed details
 
