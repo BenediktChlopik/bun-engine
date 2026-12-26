@@ -43,6 +43,8 @@ SERVERS = {
              "help": "Qwen4 on Strata; options as for \"scripts/bantam.sh strata run\", with runs/strata/start-tuned.sh of \"strata tune\""},
     "embed": {"run": ["embed"], "port": 8081, "path": "/v1/embeddings", "options": "--gpu 0",
               "help": "embeddings; options as for \"scripts/bantam.sh embed\""},
+    "speak": {"run": ["speak"], "port": 8082, "path": "/v1/audio/speech", "options": "--language de",
+              "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"scripts/bantam.sh speak\""},
     "pool": {"port": 8000, "path": "/v1", "gpu": True, "models": True, "help": "the models of runs/pools.json behind one address"},
     "web": {"port": 8090, "path": "/", "web": False, "help": "the web page"},
 }

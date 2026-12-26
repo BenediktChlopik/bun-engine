@@ -29,6 +29,9 @@
 #                                      lookup: drafts from project files and earlier requests (docs/lookup.md)
 #   scripts/bantam.sh embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 #                                      (download embed first; llama-server options go behind "--")
+#   scripts/bantam.sh speak setup|measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on the
+#                                      CPU, OpenAI /v1/audio/speech on this PC only (scripts/speak.py -h; first: speak setup, download neutts)
+#   scripts/bantam.sh download neutts / neutts-clone / neutts-japanese   its model (terms to accept on Hugging Face), cloning, Japanese
 #   scripts/bantam.sh trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on the GPUs before
 #                                      PLAN.md step 8 is built on it (scripts/trunk4.py -h)
 #   scripts/bantam.sh ternary list|check|build|download|run   ternary GGUF models from Hugging Face (docs/ternary.md)
@@ -435,6 +438,7 @@ case "$cmd" in
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   muse) muse "$@" ;;
   embed) embed "$@" ;;
+  speak) exec python3 "$ROOT/scripts/speak.py" "$@" ;;
   strata) exec python3 "$ROOT/scripts/strata.py" "$@" ;;
   trunk4) exec python3 "$ROOT/scripts/trunk4.py" "$@" ;;
   lora) exec python3 "$ROOT/scripts/lora.py" "$@" ;;
@@ -447,7 +451,8 @@ case "$cmd" in
   cpu-speed) cpu_speed ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   measure) exec python3 "$ROOT/scripts/measure.py" "$@" ;;
-  download) need_submodule
+  download) [[ "${1:-}" != neutts* ]] || exec python3 "$ROOT/scripts/speak.py" download "$@"
+    need_submodule
     case "${1:-}" in
       muse-q4k)  # the boards take only this one. The checksums here and below are the hub's of 26 December 2026.
         [[ "${2:-}" == --verify-only ]] || fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR"
