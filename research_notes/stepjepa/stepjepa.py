@@ -261,22 +261,31 @@ class StepJEPA(nn.Module):
         t = steps - 1
         z = self.encode(s.reshape(b * steps, ls), sm.reshape(b * steps, ls)).reshape(b, steps, self.k, -1)
         jitter = torch.randint(0, self.jitter + 1, (b,), device=x.device) if self.training else None
-        first = guess = None
+        first = first_stop = guess = None
         committed = z[:, :t]  # round 1: the true earlier steps; later rounds: its own predictions
         for r in range(self.rollouts):
             guess, stop = self.predict(x, xm, committed, jitter)
-            first = guess if first is None else first
+            first, first_stop = (guess, stop) if first is None else (first, first_stop)
             committed = torch.cat([z[:, :1], guess[:, :-1]], 1)
-        target = torch.zeros_like(stop)
-        target[:, -1] = 1
         labels = s[:, 1:].masked_fill(~sm[:, 1:], -100).reshape(b * t, ls)
-        both = self.decode_logits(torch.cat([z[:, 1:], guess]).reshape(2 * b * t, self.k, -1), s[:, 1:].reshape(b * t, ls).repeat(2, 1))
+        steps_in = s[:, 1:].reshape(b * t, ls)
         answer = y.masked_fill(~ym, -100)
-        out = {"jepa": F.mse_loss(guess, z[:, 1:].detach()),
-               "sigreg": (sigreg(z.flatten(0, 2)) + sigreg(first.flatten(0, 2)) + sigreg(guess.flatten(0, 2))) / 3,
-               "decode": F.cross_entropy(both[:b * t].flatten(0, 1), labels.flatten()) + F.cross_entropy(both[b * t:].flatten(0, 1), labels.flatten()),
-               "halt": F.binary_cross_entropy_with_logits(stop, target),
-               "answer": F.cross_entropy(self.answer_logits(x, xm, guess, y, jitter, self.drop if self.training else 0.0).flatten(0, 1), answer.flatten())}
+
+        def on_pass(z_hat, halting):
+            """the losses of one set of predicted steps (paper, A.1: on the teacher-forced pass and on the last rollout)"""
+            target = torch.zeros_like(halting)
+            target[:, -1] = 1
+            read = self.answer_logits(x, xm, z_hat, y, jitter, self.drop if self.training else 0.0)
+            return {"jepa": F.mse_loss(z_hat, z[:, 1:].detach()),
+                    "decode": F.cross_entropy(self.decode_logits(z_hat.reshape(b * t, self.k, -1), steps_in).flatten(0, 1), labels.flatten()),
+                    "halt": F.binary_cross_entropy_with_logits(halting, target),
+                    "answer": F.cross_entropy(read.flatten(0, 1), answer.flatten())}
+
+        passes = [on_pass(guess, stop)] + ([on_pass(first, first_stop)] if self.rollouts > 1 else [])
+        out = {n: sum(p[n] for p in passes) for n in passes[0]}
+        out["sigreg"] = (sigreg(z.flatten(0, 2)) + sigreg(first.flatten(0, 2)) + sigreg(guess.flatten(0, 2))) / 3
+        true_steps = self.decode_logits(z[:, 1:].reshape(b * t, self.k, -1), steps_in)  # the decoder on the true latents: once
+        out["decode"] = out["decode"] + F.cross_entropy(true_steps.flatten(0, 1), labels.flatten())
         total = jepa_weight * out["jepa"] + out["sigreg"] + out["decode"] + out["halt"] + out["answer"]
         if cot_weight:
             out["cot"] = cot_loss(self.lm, data)
