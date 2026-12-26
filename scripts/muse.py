@@ -2,14 +2,15 @@
 """Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
 
   scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--kv-host] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
-                         [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
+                         [--draft-alpha A] [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
                          [-- extra llama-server args]
 
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
 same probabilities). It helps most where the model repeats text, as in code edits. On by default for one user when no board computes layers.
 
 --dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (scripts/bantam.sh download
-muse-fast) and leaves the draft model out if it would push layers off the GPU.
+muse-fast) and leaves the draft model out if it would push layers off the GPU. --draft-alpha A (the paper takes 2.2) lets the draft model
+draft up to 15 tokens and hands the target only as many as it is sure of (LibraSpec, patches/fast-engine/05).
 
 --kv-host keeps the K/V cache of the 13 full-attention layers in RAM (about 940 MiB at 256K); the 39 sliding-window layers stay on the
 GPU. The answers do not change, but the CPU computes those layers' attention, slower the longer the conversation is.
@@ -284,6 +285,7 @@ def options():
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally")
     ap.add_argument("--dflash", default="", metavar="GGUF")
     ap.add_argument("--fast", action="store_true", help="leave the --dflash model out if it would push layers off the GPU")
+    ap.add_argument("--draft-alpha", type=float, default=0.0, metavar="A", help="cut drafts of the --dflash model by its confidence; 2.2 in the paper (0: off)")
     ap.add_argument("--ngram", action=argparse.BooleanOptionalAction, help="draft from text that came up before (default: one user, no layers on boards)")
     ap.add_argument("--mmproj", default="", metavar="GGUF", help="image input; the vision encoder runs on the CPU")
     ap.add_argument("--board-layers", type=int, default=1000, help="at most this many feed-forward layers on the boards")
@@ -299,6 +301,8 @@ def options():
         a.share = None if a.cpu_rows == "auto" else float(a.cpu_rows)
     except ValueError:
         a.share = -1
+    if not a.draft_alpha >= 0:
+        raise SystemExit("--draft-alpha 0 or more")
     if (a.share is not None and not 0 <= a.share <= 0.9) or (a.cpu_bw is not None and not a.cpu_bw > 0):
         raise SystemExit("--cpu-rows auto or 0 .. 0.9, --cpu-bw above 0")
     # tokens of one step: one per user, with a draft the drafted ones too. A board computes up to 4 tokens in the time of one and takes
@@ -317,6 +321,8 @@ def main():
     can_host = lib.has_option(a.bin, "--kv-full-host")
     if a.kv_host and not can_host:
         raise SystemExit("this engine has no --kv-full-host: run scripts/bantam.sh build-fast again")
+    if a.draft_alpha and a.dflash and not lib.has_option(a.bin, "--spec-draft-alpha"):
+        raise SystemExit("this engine has no --spec-draft-alpha: run scripts/bantam.sh build-fast again")
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
@@ -364,6 +370,9 @@ def main():
         say("draft   : DFlash2 on %s, %d MiB" % (main_gpu, plan.draft))
     if a.ngram:
         say("ngram   : drafts up to 32 tokens from text that came up before (--no-ngram: off)")
+    if a.draft_alpha:
+        say("alpha   : drafts cut by the draft model's confidence, %g" % a.draft_alpha if a.dflash else
+            "note    : --draft-alpha does nothing without a draft model (--dflash, --fast)")
     if a.users > 1:
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
     # Meta's recommended sampling; a request can override it
@@ -378,8 +387,11 @@ def main():
         cmd += ["--spec-type", ",".join(drafts)]
     if a.ngram:  # n-min 0: also short continuations; n-max 32 was the best of 16, 32 and llama.cpp's defaults for code on an RTX 3060 (0xVirlx)
         cmd += ["--spec-ngram-mod-n-min", "0", "--spec-ngram-mod-n-max", "32"]
-    if a.dflash:  # 3 drafted tokens with boards: a board computes up to 4 tokens in the time of one
-        cmd += lib.dflash_args(a, main_gpu, 3 if a.cards else 4) + ["--spec-draft-n-ubatch", str(min(a.ub, 256))]
+    if a.dflash:  # 3 drafted tokens with boards: a board computes up to 4 tokens in the time of one. With --draft-alpha the engine
+        # takes the whole block of the draft model (at most 15) and cuts it
+        cmd += lib.dflash_args(a, main_gpu, 15 if a.draft_alpha else 3 if a.cards else 4) + ["--spec-draft-n-ubatch", str(min(a.ub, 256))]
+        if a.draft_alpha:
+            cmd += ["--spec-draft-alpha", str(a.draft_alpha)]
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
     env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
