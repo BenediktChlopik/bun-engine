@@ -124,7 +124,7 @@ async function api(path, body) {
 // ---- what the table says about a command
 const offered = () => spec.commands.filter(c => c.web);
 const source = c => c.args.length ? c.args[0].from : null;  // whether it names a server, a model or a card pool
-const inRows = (c, from) => source(c) === from && !c.options.some(o => o.required);  // a button beside each of them
+const inRows = (c, from) => source(c) === from && !c.pick && !c.options.some(o => o.required);  // a button beside each of them
 const choosable = c => c.options.filter(o => o.web);
 const hasFields = c => c.args.length > 0 || choosable(c).length > 0 || Boolean(c.extra);
 const isForm = c => source(c) === null ? hasFields(c)
@@ -165,15 +165,17 @@ function runs(service) {
 // ---- fields, as the table describes them
 function choices(select, names) {
   if (select.dataset.names === JSON.stringify(names)) return;
-  const chosen = select.value;
-  select.replaceChildren(el("option", { value: "", textContent: "–" }), ...names.map(n => el("option", { value: n, textContent: n })));
-  select.value = names.includes(chosen) ? chosen : "";
+  const chosen = [...select.selectedOptions].map(o => o.value);
+  const none = select.multiple ? [] : [el("option", { value: "", textContent: "–" })];
+  select.replaceChildren(...none, ...names.map(n => el("option", { value: n, textContent: n })));
+  if (select.multiple) for (const o of select.options) o.selected = chosen.includes(o.value);
+  else select.value = names.includes(chosen[0]) ? chosen[0] : "";
   select.dataset.names = JSON.stringify(names);
 }
 
 // a list to pick from: fixed, or of the servers, models or card pools there are
-function picker(name, from, required = false) {
-  const select = el("select", { name, required });
+function picker(name, from, required = false, multiple = false) {
+  const select = el("select", { name, required, multiple });
   if (Array.isArray(from)) choices(select, from);
   else select.dataset.from = from;
   return select;
@@ -207,7 +209,7 @@ function values(c, box) {
 function form(c) {
   const f = el("form", { id: "form-" + c.words.join("-") });
   c.args.forEach((a, i) => {
-    const input = a.from ? picker("arg" + i, a.from, a.required) : el("input", { name: "arg" + i, required: a.required, placeholder: a.hint });
+    const input = a.from ? picker("arg" + i, a.from, a.required, a.many) : el("input", { name: "arg" + i, required: a.required, placeholder: a.hint });
     f.append(el("label", {}, a.name[0] + a.name.slice(1).toLowerCase(), input));
   });
   for (const o of choosable(c)) f.append(labelled(o));
@@ -219,7 +221,9 @@ function form(c) {
   f.onsubmit = async event => {
     event.preventDefault();
     const args = c.args.flatMap((a, i) => {
-      const value = f.elements["arg" + i].value.trim();
+      const input = f.elements["arg" + i];
+      if (input.multiple) return [...input.selectedOptions].map(o => o.value);
+      const value = input.value.trim();
       return !value ? [] : a.many ? value.split(/\s+/) : [value];
     });
     if (await run(c, args, values(c, f))) f.reset();
@@ -296,7 +300,7 @@ function build() {
   for (const c of offered().filter(isForm)) {
     const group = c.words[0];
     if (group === "pool") $("poolforms").append(form(c));
-    else $(group === "model" ? "modelforms" : "otherforms").append(el("details", {}, el("summary", { textContent: c.label, title: c.help }), form(c)));
+    else $(group === "model" ? "modelforms" : "otherforms").append(el("details", { open: c.pick }, el("summary", { textContent: c.label, title: c.help }), form(c)));
   }
   reader = offered().find(c => c.reads && inRows(c, "servers")) || null;
   $("logsection").hidden = !reader;
@@ -347,7 +351,7 @@ function paint() {
       .map(c => button(c.label, () => run(c, [m.name]), style(c), false, c.help));
     return el("div", { className: "item" },
       el("div", { className: "row" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
-        el("span", { className: "dim", textContent: m.engine + " · " + where })),
+        el("span", { className: "dim", textContent: m.engine + (m.variant ? " · " + m.variant : "") + " · " + where })),
       el("div", { className: "row" }, ...buttons));
   }));
   if (!pool.models.length) $("models").append(el("p", { className: "dim", textContent: "No models yet." }));

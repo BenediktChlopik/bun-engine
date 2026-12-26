@@ -268,6 +268,16 @@ def server(a, cfg, path):
     return cmd + (["--parallel", str(a.parallel)] if a.parallel > 1 else [])
 
 
+def instance_files(cfg, name):
+    """where the run config goes. Several servers of the pool share one setup: each has its own config and its own engine log (name: the model)"""
+    if not name:
+        return STATE + "/run.json"
+    if cfg.get("log"):
+        stem, ext = os.path.splitext(cfg["log"])
+        cfg["log"] = "%s-%s%s" % (stem, name, ext)
+    return "%s/run-%s.json" % (STATE, name)
+
+
 def large_pages(cfg):
     """hint on 2 MB pages: the engine takes them for its copy of the experts if enough of them are reserved"""
     model, need = option(cfg["args"], "--native"), 0
@@ -306,8 +316,9 @@ def run(argv):
     if cfg.get("env", {}).get("STRATA_STORE") == "1":
         say("lookup  : drafts also from earlier requests%s; every client of this server shares that memory" % "".join(" and " + p for p in (a.lookup, a.lookup_text) if p))
     os.makedirs(STATE, exist_ok=True)
-    cmd = server(a, cfg, STATE + "/run.json")
-    say("engine  : %s\nconfig  : %s/run.json\ncommand : %s" % (cfg["exe"], STATE, shlex.join(cmd)))
+    path = instance_files(cfg, os.environ.get("STRATA_INSTANCE", ""))
+    cmd = server(a, cfg, path)
+    say("engine  : %s\nconfig  : %s\ncommand : %s" % (cfg["exe"], path, shlex.join(cmd)))
     if a.dry_run:
         return
     os.chdir(SRC + "/terminal")

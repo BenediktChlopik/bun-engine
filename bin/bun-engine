@@ -4,7 +4,8 @@
 The commands are in the table made with @command below. The parser, the help text and the web page all come from that table and from
 SERVERS: a new command, option or server is in all three at once, and nothing has to be changed for the web page.
 """
-NOTES = """A request to the pool (port 8000) picks a model with "model". --engine can be left out for models named muse and qwen.
+NOTES = """A request to the pool (port 8000) picks a model with "model". --engine can be left out for a model named muse or qwen...
+(qwen, qwen2, qwen-code: Strata). Several Qwen4 models run side by side, each with its own card; --quant and --label pick its files.
 A model has to be there already (scripts/bantam.sh download ..., "strata setup"). State and logs are in runs/cli/.
 CARDS, Q4_HOST, CUDA_VISIBLE_DEVICES and the other variables of bantam.sh work as they do there."""
 import hashlib
@@ -201,15 +202,16 @@ def opt(name, value=None, label="", short=None, choices=None, required=False, we
             "button": button, "needs": needs, "hint": hint}
 
 
-def command(words, help, args=(), options=(), extra=None, label=None, confirm=None, danger=False, when=None, reads=False, web=True):
+def command(words, help, args=(), options=(), extra=None, label=None, confirm=None, danger=False, when=None, reads=False, web=True,
+            pick=False):
     """puts the function below into the table. extra: "server" (unknown words go to the server) or "engine" (words behind "--").
     For the web page: label of the button, question before it runs ({0}: the name), danger: a red button, when the button works
-    ("stopped", "started" for a server; "loaded", "unloaded" for a model), reads: it only shows something and its output goes to the
+    ("stopped", "started" for a server; "loaded", "unloaded" for a model), pick: a form with a list to choose several from, reads: it only shows something and its output goes to the
     Log section, web: False = not on the page at all"""
     def add(run):
         COMMANDS.append({"words": words.split(), "help": help, "args": list(args), "options": list(options), "extra": extra,
                          "label": label or words.split()[-1].capitalize(), "confirm": confirm, "danger": danger, "when": when,
-                         "reads": reads, "web": web, "run": run})
+                         "reads": reads, "web": web, "pick": pick, "run": run})
         return run
     return add
 
@@ -522,9 +524,22 @@ def numbers(text, what):
     return [int(x) for x in text.split(",")]
 
 
+def base_of(cfg, name):
+    """the model whose server answers for this name: itself, or what it is a copy of"""
+    return cfg["pools"].get(name, {}).get("like", name)
+
+
 def cards_of(cfg, model):
+    model = cfg["pools"].get(model.get("like"), model)
     g = model.get("gpus", [])
     return set(cfg["gpu_pools"].get(g, {}).get("gpus", []) if isinstance(g, str) else g)
+
+
+def variant(model):
+    """which files of its engine a model runs, if not the usual ones"""
+    args = model.get("args", [])
+    label = args[args.index("--label") + 1] if "--label" in args[:-1] else ""
+    return " ".join(x for x in (model.get("env", {}).get("QUANT_NAME"), label) if x)
 
 
 def pool_info():
@@ -534,15 +549,18 @@ def pool_info():
     live = (pool_state(load("pool")) or {"models": {}})["models"] if running else {}
     models = []
     for name, m in cfg["pools"].items():
+        of = base_of(cfg, name)
         if m.get("off"):
             state = "not loaded"
         elif not running:
             state = "loads with the server"
-        elif name in live:
-            state = "failed" if live[name]["state"] == "ended" else live[name]["state"]
+        elif of in live:
+            state = "failed" if live[of]["state"] == "ended" else live[of]["state"]
         else:
             state = "not applied"
-        models.append({"name": name, "engine": m.get("engine"), "pool": m.get("gpus") if isinstance(m.get("gpus"), str) else None,
+        base = cfg["pools"].get(of, m)
+        models.append({"name": name, "engine": base.get("engine"), "variant": "copy of " + of if of != name else variant(m),
+                       "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models}
 
@@ -556,7 +574,7 @@ def overview():
     for m in info["models"]:
         where = "pool %s" % m["pool"] if m["pool"] else "GPU %s" % (",".join(map(str, m["gpus"])) or "-")
         what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload"}.get(m["state"], m["state"])
-        say("model %-10s %-8s %-16s %s" % (m["name"], m["engine"], where, what))
+        say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
     if not info["models"]:
         say("no models yet: bun-engine model add NAME --engine muse --gpus 0")
 
@@ -787,16 +805,33 @@ def model_list(names, got, extra):
 
 
 @command("model add", "add a model to the pool and load it", args=[arg("NAME", hint="muse")],
-         options=[opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
+         options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"), opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
                   opt("gpus", "0[,1]", "Cards (without a pool)", hint="0 or 0,1"), opt("vram", "MiB", "VRAM per card, MiB", hint="all"),
                   opt("cores", "N", "CPU cores", hint="equal part"), opt("boards", "N", "FPGA boards", hint="none"),
-                  opt("model", "FILE", "Model file (muse) or repo (ternary)", hint="default"), opt("off", label="add without loading it"), NO_WAIT],
+                  opt("model", "FILE", "Model file (muse) or repo (ternary)", hint="default"),
+                  opt("quant", "Q", "Qwen4 quant", hint="UD-IQ3_XXS"), opt("label", "NAME", "Own Qwen4 files (strata setup --label)", hint="none"),
+                  opt("off", label="add without loading it"), NO_WAIT],
          extra="engine", label="Add model")
 def model_add(names, got, extra):
     cfg, name = config(), names[0]
     if name in cfg["pools"]:
         die("there is a model \"%s\" already: bun-engine model remove %s first" % (name, name))
-    engine = got.get("engine") or {"muse": "muse", "qwen": "strata"}.get(name)
+    if "like" in got:
+        if set(got) - {"like", "off", "no-wait"} or extra:
+            die("--like takes no other settings: the copy runs on the server of that model")
+        m = {"like": got["like"]}
+        if got["like"] not in cfg["pools"]:
+            die("no model \"%s\" to copy" % got["like"])
+        base = {k: v for k, v in cfg["pools"][got["like"]].items() if k != "off"}
+        checked({"gpu_pools": cfg["gpu_pools"], "pools": {got["like"]: base, name: m}})
+        if got.get("off"):
+            m["off"] = True
+        else:
+            cfg["pools"][got["like"]].pop("off", None)
+        cfg["pools"][name] = m
+        say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
+        return apply(cfg, [got["like"]], "no-wait" not in got)
+    engine = got.get("engine") or ("muse" if name == "muse" else "strata" if name.startswith("qwen") else None)
     if not engine:
         die("which engine? --engine muse, strata, cluster, ternary or board")
     m = {"engine": engine}
@@ -817,6 +852,14 @@ def model_add(names, got, extra):
             m[key] = numbers(got[key], "--" + key)[0]
     if "model" in got:
         m["model"] = os.path.abspath(got["model"]) if os.path.exists(got["model"]) else got["model"]
+    if "quant" in got:
+        if engine not in ("strata", "cluster"):
+            die("--quant is for the Qwen4 engines strata and cluster")
+        m["env"] = {"QUANT_NAME": got["quant"]}
+    if "label" in got:
+        if engine != "strata":
+            die("--label is for the strata engine")
+        extra = ["--label", got["label"]] + extra
     if extra:
         m["args"] = extra
     checked({"gpu_pools": cfg["gpu_pools"], "pools": {name: m}})  # the model by itself, also with --off
@@ -837,14 +880,15 @@ def models_named(names):
 
 
 def load_models(cfg, names, waits, switching=False):
-    for name in names:
-        cfg["pools"][name].pop("off", None)
+    bases = [base_of(cfg, n) for n in names]
+    for name in [*names, *bases]:  # a copy needs the model it is a copy of
+        cfg["pools"].get(name, {}).pop("off", None)
     if switching:
-        mine = cards_of(cfg, cfg["pools"][names[0]])
+        mine = cards_of(cfg, cfg["pools"][bases[0]])
         for name, m in cfg["pools"].items():
-            if name != names[0] and not m.get("off") and mine & cards_of(cfg, m):
+            if base_of(cfg, name) != bases[0] and not m.get("off") and mine & cards_of(cfg, m):
                 m["off"] = True
-    apply(cfg, names, waits, hint="To load it in place of the other one: bun-engine model switch %s" % names[0])
+    apply(cfg, list(dict.fromkeys(bases)), waits, hint="To load it in place of the other one: bun-engine model switch %s" % names[0])
 
 
 @command("model load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
@@ -853,11 +897,23 @@ def model_load(names, got, extra):
     load_models(models_named(names), names, "no-wait" not in got)
 
 
+@command("model use", "run exactly these models: load them and unload all others", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
+         label="Run these", confirm="Run only {0} and unload every other model?", pick=True)
+def model_use(names, got, extra):
+    cfg = models_named(names)
+    keep = set(names) | {base_of(cfg, n) for n in names}
+    for name, m in cfg["pools"].items():
+        if name not in keep:
+            m["off"] = True
+    load_models(cfg, names, "no-wait" not in got)
+
+
 @command("model unload", "unload models; they stay in the file", args=[arg("NAME", "models", many=True)], options=[NO_WAIT], when="loaded")
 def model_unload(names, got, extra):
     cfg = models_named(names)
-    for name in names:
-        cfg["pools"][name]["off"] = True
+    for name, m in cfg["pools"].items():
+        if name in names or m.get("like") in names:  # without its model a copy answers nothing
+            m["off"] = True
     apply(cfg, waits="no-wait" not in got)
 
 
@@ -871,6 +927,9 @@ def model_switch(names, got, extra):
          confirm="Remove {0} from the pool file?", danger=True)
 def model_remove(names, got, extra):
     cfg = models_named(names)
+    copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0]]
+    if copies:
+        die("%s has copies (%s): remove them first" % (names[0], ", ".join(copies)))
     del cfg["pools"][names[0]]
     say("removed : model %s" % names[0])
     apply(cfg, waits="no-wait" not in got)

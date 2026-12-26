@@ -499,6 +499,30 @@ scripts/bantam.sh pools plan                        # check: every pool with its
 scripts/bantam.sh pools up                          # check: "ready   : NAME" for every pool
 ```
 
+#### Several Qwen4 models
+There are two ways. Both work with `bin/bun-engine` and with its web page.
+
+**Copies (fits one 12 GB card).** One model is loaded and answers under several names. Each copy counts as one more parallel user of that
+server, so no second model is loaded. The names share its speed; with `cluster` and `muse` they also share the window equally.
+Adding or removing a copy restarts that server.
+
+```bash
+bin/bun-engine model add qwen --engine strata
+bin/bun-engine model add qwen-agent --like qwen
+bin/bun-engine model add qwen-chat --like qwen
+bin/bun-engine start pool
+```
+
+**Separate models (one card each, or `cluster` with `vram`).** Each is its own process with its own files, chosen with `--quant`
+(`strata`, `cluster`) or `--label` (`strata setup --label NAME`). Each may keep about 14 GB of expert weights in RAM, so two need
+far more than 24 GB. Not tried on real cards.
+
+```bash
+bin/bun-engine model add qwen --gpus 0
+bin/bun-engine model add qwen-own --gpus 1 --label mine
+bin/bun-engine model use qwen qwen-own     # run exactly these, unload all others
+```
+
 | Setting | Meaning |
 |---|---|
 | `engine` | `strata`, `cluster`, `muse`, `ternary` or `board` |
@@ -507,6 +531,7 @@ scripts/bantam.sh pools up                          # check: "ready   : NAME" fo
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
 | `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
 | `off` | `true`: in the file, but not loaded; it takes no card, board or core |
+| `like` | name of another model: this one is a copy that shares its server (see above) |
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.

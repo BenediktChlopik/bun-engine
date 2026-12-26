@@ -67,6 +67,11 @@ check("boards are handed out one after the other", [j["boards"] for j in jobs] =
 check("every pool sees only its GPU", [a["env"]["CUDA_VISIBLE_DEVICES"], b["env"]["CUDA_VISIBLE_DEVICES"], c["env"]["CUDA_VISIBLE_DEVICES"]] == ["0", "1", ""])
 cpus = [set(j["cpus"].split(",")) for j in jobs]
 check("no core is in two pools, none is lost", sum(map(len, cpus)) == 8 == len(set().union(*cpus)) and a["cores"] == 3)
+two, _ = pools.plan({"pools": {"qwen": {"engine": "strata", "gpus": [0]}, "qwen2": {"engine": "strata", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)
+check("two Strata models share one setup, each with its own instance", [j["env"]["STRATA_INSTANCE"] for j in two] == ["qwen", "qwen2"])
+one, _ = pools.plan({"pools": {"qwen": {"engine": "strata", "gpus": [0]}, "b": {"like": "qwen"}, "c": {"like": "qwen"}}}, {0: 6144}, 0, PHYS)
+check("copies make one server with that many users", len(one) == 1 and "--parallel 3" in " ".join(one[0]["cmd"]) and one[0]["spec"]["copies"] == 2)
+check("a copy of a model that is not loaded is refused", refused({"a": {"engine": "muse", "gpus": [0], "off": True}, "b": {"like": "a"}}, "is a copy of"))
 jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("strata gets its cards by number", "--main 1 --helpers 0" in " ".join(jobs[0]["cmd"]) and "CUDA_VISIBLE_DEVICES" not in jobs[0]["env"])
 check("a GPU in two pools is refused", refused({"a": {"engine": "muse", "gpus": [0]}, "b": {"engine": "cluster", "gpus": [0]}}, "GPU 0 is in"))
@@ -81,7 +86,6 @@ check("an unknown gpu_pool is refused", refused({"a": {"engine": "muse", "gpus":
 check("a missing GPU is refused", refused({"a": {"engine": "muse", "gpus": [5]}}, "no GPU 5"))
 check("too many boards are refused", refused({"a": {"engine": "board", "boards": 3}}, "3 board(s) asked", boards=2))
 check("too many cores are refused", refused({"a": {"engine": "muse", "gpus": [0], "cores": 9}}, "not enough"))
-check("two Strata pools on one setup are refused", refused({"a": {"engine": "strata", "gpus": [0]}, "b": {"engine": "strata", "gpus": [1]}}, "own setups"))
 check("a mistyped setting is refused", refused({"a": {"engine": "muse", "gpu": [0]}}, "unknown setting gpu"))
 
 # up: two stand-ins behind one address

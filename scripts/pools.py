@@ -22,7 +22,10 @@ FILE (default runs/pools.json):
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
                       "model": "",        muse: a GGUF file; ternary: a file or org/repo
-                      "env": {}}}}
+                      "env": {}},
+             "NAME2": {"like": "NAME"}}}   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
+                      users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
+                      window equally), for itself and every loaded copy
 Other people in the network (Q4_HOST=address) need a key: scripts/bantam.sh users add NAME
 """
 import hmac
@@ -50,7 +53,7 @@ GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary"), ("cluster
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": "strata", "gpus": "big"},
-    "muse": {"engine": "muse", "gpus": "small", "args": ["--ctx", "8192"]},
+    "qwen2": {"engine": "strata", "gpus": "small"},
 }}
 
 
@@ -113,6 +116,16 @@ def plan(cfg, gpus, boards, phys):
         if not isinstance(p.get("off", False), bool):
             die('%s: "off" is true or false' % name)
     pools = {n: dict(p) for n, p in pools.items() if not p.get("off")}
+    copies = {}  # {loaded model: its loaded copies}
+    for name, base in [(n, p["like"]) for n, p in pools.items() if "like" in p]:
+        if set(pools[name]) - {"like", "off"} or not name or ":" in name or "/" in name:
+            die('%s: a copy has only "like" and "off", and its name no ":" or "/"' % name)
+        if not isinstance(base, str) or base not in pools or "like" in pools[base]:
+            die('%s is a copy of "%s": that model has to be in the file, loaded, and no copy itself' % (name, base))
+        if pools[base].get("engine") not in ("strata", "cluster", "muse"):
+            die("%s: only strata, cluster and muse answer several users" % name)
+        copies.setdefault(base, []).append(name)
+        del pools[name]
     for name, p in pools.items():
         if isinstance(p.get("gpus"), str):
             if p["gpus"] not in groups:
@@ -168,9 +181,9 @@ def plan(cfg, gpus, boards, phys):
     asked = sum(p.get("boards", 0) for p in pools.values())
     if asked > boards:
         die("%d board(s) asked for, this PC has %d" % (asked, boards))
-    strata = [n for n, p in pools.items() if p["engine"] == "strata"]
-    if len(strata) > 1 and len({pools[n].get("env", {}).get("STRATA_DIR", "") for n in strata}) < len(strata):
-        die("%s: two Strata pools need their own setups: \"env\": {\"STRATA_DIR\": ...}" % ", ".join(strata))
+    qwen = [n for n, p in pools.items() if p["engine"] in ("strata", "cluster")]
+    if len(qwen) > 1 and 0 < ram_gib() < 48:
+        warnings.append("%s: every Qwen4 model may keep its own copy of about 14 GB of expert weights in RAM; this PC has %.0f GB" % (" and ".join(qwen), ram_gib()))
 
     fixed = {n: p["cores"] for n, p in pools.items() if "cores" in p}
     if not all(number(c) and c > 0 for c in fixed.values()):
@@ -190,11 +203,17 @@ def plan(cfg, gpus, boards, phys):
         if cards:
             env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % next_board
         args = list(p.get("args", []))
+        if name in copies:
+            many = "--parallel" if engine == "strata" else "--users"
+            if many in args:
+                die('%s has copies: they set "%s", take it out of "args"' % (name, many))
+            args = [many, str(1 + len(copies[name]))] + args
         if "vram" in p:  # the cards of a pool are CUDA0, CUDA1, ... for its server
             args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
         cut = args.index("--") if "--" in args else len(args)
         head, tail = args[:cut], args[cut:]
         if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
+            env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
             del env["CUDA_VISIBLE_DEVICES"]
             cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
@@ -212,7 +231,8 @@ def plan(cfg, gpus, boards, phys):
         env.update({k: str(v) for k, v in p.get("env", {}).items()})
         next_board += cards
         out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
-                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd, "spec": p})
+                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
+                    "spec": dict(p, copies=len(copies.get(name, [])))})  # another number of copies restarts the server
     return out, warnings
 
 
@@ -225,8 +245,15 @@ def show(jobs, warnings):
         print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))
 
 
-def gate(address, ports, alive, open_door, off=()):
-    """one address for all pools; ports: {name: port}, alive: {name: bool}, off: names that are not loaded. up() changes them while it serves"""
+def copies_of(cfg):
+    """{name of a loaded copy: the model whose server answers it}"""
+    return {n: p["like"] for n, p in cfg["pools"].items() if "like" in p and not p.get("off")}
+
+
+def gate(address, ports, alive, open_door, off=(), like=None):
+    """one address for all pools; ports: {name: port}, alive: {name: bool}, off: names that are not loaded, like: {copy: model}.
+    up() changes them while it serves"""
+    like = {} if like is None else like
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
         timeout = 600
@@ -254,12 +281,12 @@ def gate(address, ports, alive, open_door, off=()):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/health":
-                return self.answer(200, {"status": "ok", "pools": dict(alive)})
+                return self.answer(200, {"status": "ok", "pools": {**alive, **{c: alive.get(m, False) for c, m in dict(like).items()}}})
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             if path != "/v1/models":
                 return self.refuse(404, "not available here")
-            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in dict(alive).items() if on]})
+            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in {**alive, **{c: alive.get(m) for c, m in dict(like).items()}}.items() if on]})
 
         def do_POST(self):
             if not self.allowed():
@@ -277,13 +304,17 @@ def gate(address, ports, alive, open_door, off=()):
             except (ValueError, AttributeError):
                 return self.refuse(400, "not a JSON object")
             known = dict(ports)
+            running = dict(alive)
+            for copy, base in dict(like).items():
+                if base in known:
+                    known[copy], running[copy] = known[base], running.get(base)
             if not name and len(known) == 1:
                 name = next(iter(known))
             if name in off:
                 return self.refuse(503, "the pool %s is not loaded" % name)
             if name not in known:
                 return self.refuse(404, '"model" must be one of: ' + ", ".join(known))
-            if not alive.get(name):
+            if not running.get(name):
                 return self.refuse(503, "the pool %s is not running" % name)
             upstream = http.client.HTTPConnection("127.0.0.1", known[name], timeout=3600)
             try:
@@ -353,7 +384,8 @@ def up(cfg, jobs, path):
         die("make keys before you open this to the network: scripts/bantam.sh users add NAME")
     state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
     ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
-    door = gate((host, port), ports, alive, open_door, off)  # first, so that a busy port shows before a model is loaded
+    like = copies_of(cfg)
+    door = gate((host, port), ports, alive, open_door, off, like)  # first, so that a busy port shows before a model is loaded
 
     def interrupted(*_):
         raise KeyboardInterrupt
@@ -431,6 +463,8 @@ def up(cfg, jobs, path):
                     show(jobs, warnings)
                     off.clear()
                     off.update(n for n, p in cfg["pools"].items() if p.get("off"))
+                    like.clear()
+                    like.update(copies_of(cfg))
                     change(jobs)
                 seq += 1
             for name, m in models.items():

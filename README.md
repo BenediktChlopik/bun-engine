@@ -388,6 +388,16 @@ bun-engine model switch qwen               # unloads muse, loads qwen; the addre
 bun-engine pool                            # what there is and what is loaded
 ```
 
+**Several Qwen4 on one card:** a copy has its own name but shares the loaded model, as one more parallel user. No second copy of the model;
+the names share the speed.
+
+```bash
+bun-engine model add qwen-agent --like qwen   # a second Qwen4 name
+bun-engine model use qwen qwen-agent          # run exactly these, unload the rest
+```
+
+With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](INSTALLATION.md#several-qwen4-models).
+
 The list is `runs/pools.json`; `scripts/bantam.sh pools up` runs the same file in the foreground. With two cards both can be loaded:
 
 ```json
@@ -414,7 +424,7 @@ bun-engine stop web
 ```
 
 - **Servers:** start, stop and logs of muse, qwen and embed, with your own options; a dry run for muse and qwen.
-- **Pool:** start and stop it; add, load, unload, switch and remove models; name groups of cards.
+- **Pool:** start and stop it; add (also as a copy), load, unload, switch and remove models; pick several to run; name groups of cards.
 - **On top:** the video memory of each card. Below: what the last command answered, and the logs.
 - **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
