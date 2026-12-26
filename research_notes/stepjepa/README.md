@@ -25,14 +25,18 @@ The table at the end has the accuracy for each number of steps (`*`: deeper than
 | Task | Method | 1 | 2 | 3 | 4* | 5* |
 |---|---|---:|---:|---:|---:|---:|
 | chain | StepJEPA | 32 | 24 | 28 | 16 | 13 |
+| chain | StepJEPA without the JEPA loss (`nojepa`) | 21 | 22 | 18 | 14 | 10 |
 | chain | Chain-of-Thought | 100 | 74 | 100 | 15 | 14 |
 | chain | direct | 31 | 30 | 30 | 22 | 18 |
 | pronto | StepJEPA | 50 | 47 | 60 | 50 | 47 |
 | pronto | Chain-of-Thought | 51 | 46 | 57 | 52 | 48 |
 
 - **chain:** StepJEPA stops after the right number of steps at the trained depths, but its latent steps mostly decode to wrong digits.
+- **The control:** without the JEPA loss it is worse at the trained depths (18-22 against 24-32 %), so the loss seems to help, but not enough to beat
+  answering directly. The control was run later the same day, in a second run of all four methods that gave the other three rows again, digit for digit.
 - **pronto** (true or false, so 50 is guessing): neither method learned it, so it says nothing about either.
-- **Not finished:** the control without the JEPA loss, direct answering on pronto, more seeds. The effect of the JEPA loss is therefore not known.
+- **Not finished:** on pronto the control and direct answering; more seeds for chain (about an hour of one CPU core each). With one seed, a few
+  points of difference mean nothing.
 
 ## Against the paper
 

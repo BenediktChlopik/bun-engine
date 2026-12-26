@@ -93,9 +93,9 @@ Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1)
 Feasibility and effect only, no engine integration.
 
 **So far:** a prototype on a small model of our own, with its own toy tasks. In the [first run](research_notes/stepjepa/README.md#first-run) (1 seed) StepJEPA
-did no better than answering directly. No sign of an advantage yet. The paper's results come from models of 19M to 164M parameters.
+did no better than answering directly, and chain-of-thought is far ahead. Without the JEPA loss it did worse still. No sign of an advantage yet. The paper's results come from models of 19M to 164M parameters.
 
-- [ ] Longer runs on the small model (better on a GPU), 3 seeds, with the ablation without the JEPA loss (`nojepa`).
+- [ ] Longer runs on the small model (better on a GPU), 3 seeds, with the ablation without the JEPA loss (`nojepa`; 1 seed is done).
 - [ ] Ask the authors for code and weights, check the licence.
 
 **Only if** StepJEPA comes close to CoT at the trained depths, go on to Muse (`muse-q4k`, the ternary files answer worse):
