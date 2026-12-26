@@ -18,7 +18,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-26
 
 - **`bun-engine`** (`83e7e72`): `start`, `stop`, `status` and `logs` for muse, qwen, embed and the pool, in the background ([commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-ins and a tiny model on the CPU, **not on a card**.
-- **Web page** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
+- **[Web page](#-web-page)** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
 - **Models in the running pool** (`92af83c`): `bun-engine model add|load|unload|switch`; the other models keep running. With one card, `switch` swaps Muse and Qwen4 (**not tried with the real models**).
 - **Muse setup fixes** (`4fb643c`, `ee7eed0`, `850b021`, `fa5925c`): the planner tries `--ub 32` before it leaves a layer off the card, a set `MUSE_MODEL` is announced, and two fixes for the model downloads (one for NixOS).
 - **Coding adapter** (`c6ac530`): `lora` reads the DeepSeek adapter as published.
@@ -351,7 +351,7 @@ export PATH="$PWD/bin:$PATH"          # once per shell, in this folder
 bun-engine start muse --ctx 16384     # or: start qwen, start embed
 bun-engine status                     # what runs, and where
 bun-engine stop
-bun-engine web                        # the same as a dark web page on this PC; prints its link
+bun-engine web                        # the same as a web page, see "Web page" below
 ```
 
 ## 🧩 Pick your setup
@@ -397,6 +397,28 @@ The list is `runs/pools.json`; `scripts/bantam.sh pools up` runs the same file i
 ```
 
 [All settings and commands](INSTALLATION.md#hardware-pools-several-models)
+
+## 🌐 Web page
+
+The commands of `bun-engine` as a dark page in the browser.
+
+![The web page: servers, the pool with two models, the last command and a log](docs/media/web-ui.png)
+
+*Example data: stand-in servers and a made-up RTX 3060, not a real run.*
+
+```bash
+export PATH="$PWD/bin:$PATH"   # once per shell, in this folder
+bun-engine web                 # prints the link: http://127.0.0.1:8090/#...
+bun-engine stop web
+```
+
+- **Servers:** start, stop and logs of muse, qwen and embed, with your own options; a dry run for muse and qwen.
+- **Pool:** start and stop it; add, load, unload, switch and remove models; name groups of cards.
+- **On top:** the video memory of each card. Below: what the last command answered, and the logs.
+- **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
+- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on.
+
+[More about it](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)
 
 ## 🔬 Research ideas (December 2026)
 
@@ -883,7 +905,7 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 ## 📚 More
 
 - [Install step by step](INSTALLATION.md)
-- [`bun-engine`: start, stop, status, web page](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)
+- [`bun-engine`: start, stop, status](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) · [web page](#-web-page)
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
 - [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](INSTALLATION.md#several-users)
