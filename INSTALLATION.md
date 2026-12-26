@@ -133,7 +133,7 @@ transport, the CUDA backend and all tok/s numbers are NOT verified on real hardw
   HF tokens) into files in the repo or into your replies.
 - Verify downloads with the SHA-256 given below; never disable TLS verification.
 - Work in a clone of this repository; all paths below are relative to the repo root (`$ROOT`).
-- Start, stop and watch the Muse, Qwen4, embeddings and pool servers with [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page). Both Muse and
+- Start, stop and watch the Muse, Qwen4, embeddings, speech and pool servers with [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page). Both Muse and
   Qwen4 use port 8080: `bin/bun-engine stop` one before the other.
 
 ## 1b. Requirements
@@ -540,6 +540,42 @@ It takes about 2 GB of memory (estimated: the weights and the cache for 8192 tok
 less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
 
+### Speech (text to speech)
+
+[NeuTTS Mini 1](https://huggingface.co/neuphonic/neutts-mini-1) speaks text in nine languages (German and English among them) with 22 built-in
+voices. It runs on the processor (AVX2), so the card stays with the chat model. Tried with stand-ins only, **not yet with the model**: nothing about
+its speed or sound on this PC is measured.
+
+**Before the download, the human does this:** accept the model's terms at the link above with their own Hugging Face account, read its licence
+(NeuTTS Open License 1.1) and make a token with read access. Ask before downloading (the package about 125 MB, the model about 80 MB).
+
+```bash
+scripts/bantam.sh speak setup                        # its own Python environment in runs/speak, with neutts 2.0.1
+runs/speak/venv/bin/hf auth login                    # once, the human: paste the token
+scripts/bantam.sh download neutts                    # check: "downloaded into .../models/speak/neutts-mini-1"
+bin/bun-engine start speak --language de             # check: "ready   : http://127.0.0.1:8082/v1/audio/speech"
+curl -s http://127.0.0.1:8082/v1/audio/speech -H 'Content-Type: application/json' \
+  -d '{"input":"Guten Morgen.","voice":"jonas","response_format":"wav"}' -o speech.wav   # check: speech.wav plays
+scripts/bantam.sh speak measure                      # first audio, speed and memory: runs/measure/speak.md
+```
+
+On NixOS run these inside `nix-shell`: the package's libraries need what the shell puts into `LD_LIBRARY_PATH`.
+
+| Request field | Meaning |
+|---|---|
+| `input` | the text, up to 4096 characters; long text is spoken sentence by sentence |
+| `voice` | a voice from `GET /v1/audio/voices` (German: `jonas`, `lena`, `felix`); none or `alloy`: `--voice`, else the first voice of the language |
+| `language` | the text's language (`de`, `en`, ...); without it the voice's, without a voice `--language` (`en`) |
+| `response_format` | `mp3` (default), `wav`, `flac`, `opus`, or `pcm` (16 bit, 24 kHz, one channel), which is sent while it is made |
+
+- **This PC only.** It listens on 127.0.0.1, also with `Q4_HOST`, and has no key: every program on this PC can use it.
+- **Nothing is sent or fetched.** The library's usage report is off, and the server never downloads: all files come from the `download` commands.
+- **Cloned voices:** clone a voice only with the speaker's permission. Run `download neutts-clone` (about 50 MB), then put a recording of 5 to 8
+  seconds and its exact words into `models/speak/voices/` as `NAME.de.wav` and `NAME.de.txt` (without `.de`: the server's language). `NAME` is the
+  voice after the next start. Recordings stay out of git.
+- **Japanese** needs `download neutts-japanese` (107 MB).
+- **Beside the chat model:** run `scripts/bantam.sh bench` once alone and once during `speak measure --repeat 20` to see what speaking costs it.
+
 ### bun-engine: start, stop, status and a web page
 [`bin/bun-engine`](bin/bun-engine) runs the servers of the sections above in the background; build and download first, as described there. Tried with
 stand-in servers (`python3 tests/bantam/cli_check.py`) and with llama-server and a tiny model on the CPU, not with a card or a real model file.
@@ -555,7 +591,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|embed [options]` | starts and returns when the server answers; options as for `bantam.sh muse`, `strata run`, `embed`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start muse\|qwen\|embed\|speak [options]` | starts and returns when the server answers; options as for `bantam.sh muse`, `strata run`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
 | `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |

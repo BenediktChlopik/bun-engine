@@ -20,6 +20,7 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
 - [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
 - [x] `embed` (embeddings on the CPU) and `measure muse|qwen` (one report of all measuring steps)
+- [x] `speak`: text to speech with NeuTTS Mini 1 on the CPU ([how](INSTALLATION.md#speech-text-to-speech), [#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
 - [x] `lora`: load a coding adapter ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
@@ -83,6 +84,11 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 - [ ] All three cards: 64K, 128K, 256K
 - [ ] Decide: Abyss, port to our Strata, or drop it
 
+**[Speech](PLAN.md#9-speech)** ([#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
+
+- [ ] Run NeuTTS with the real model on the PC: does German sound right?
+- [ ] `speak measure`: first audio, speed, memory, and what it costs the chat model
+
 **Open issues beyond the plan**
 
 - [ ] IQ3_XXS on NixOS with one RTX 3060 ([#5](https://github.com/BenediktChlopik/bun-engine/issues/5))
@@ -90,7 +96,6 @@ Everything open in [PLAN.md](PLAN.md), which has the details and commands, and t
 - [ ] Qwen4 on an RTX 2060 or GTX 1660 at 256K: code and guide done, not measured ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14), [#16](https://github.com/BenediktChlopik/bun-engine/issues/16))
 - [ ] Muse on an RTX 2060 or GTX 1660 at 256K ([#15](https://github.com/BenediktChlopik/bun-engine/issues/15), [#17](https://github.com/BenediktChlopik/bun-engine/issues/17))
 - [ ] ACE Music v1 Flash ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18))
-- [ ] NeuTTS Mini 1 ([#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
 
 **[Testing](PLAN.md#tests)**
 
@@ -498,7 +503,7 @@ CPU, not on a card.
 
 ```bash
 export PATH="$PWD/bin:$PATH"          # once per shell, in this folder
-bun-engine start muse --ctx 16384     # or: start qwen, start embed
+bun-engine start muse --ctx 16384     # or: start qwen, start embed, start speak
 bun-engine status                     # what runs, and where
 bun-engine stop
 bun-engine web                        # the same as a web page, see "Web page" below
@@ -512,6 +517,8 @@ bun-engine web                        # the same as a web page, see "Web page" b
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) on the CPU,
   port 8081 (untested with the real model)
+- **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](INSTALLATION.md#speech-text-to-speech) on the CPU, port 8082
+  (untested with the real model)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU
@@ -572,7 +579,7 @@ bun-engine web                 # prints the link: http://127.0.0.1:8090/#...
 bun-engine stop web
 ```
 
-- **Servers:** start, stop and logs of muse, qwen and embed, with your own options. **Check** shows the plan of muse or qwen without starting it.
+- **Servers:** start, stop and logs of muse, qwen, embed and speak, with your own options. **Check** shows the plan of muse or qwen without starting it.
 - **Pool:** start and stop it, or reload its file. Add models (also a copy of one), load, unload, switch and remove them.
 - **Run these:** pick several models in the list; they are loaded and all others unloaded, after a question.
 - **Card pools:** name a group of cards and use it for models.
