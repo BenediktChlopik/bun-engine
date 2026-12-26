@@ -415,8 +415,8 @@ case "$cmd" in
     case "${1:-}" in
       muse-q4k) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;  # the boards take only this one
       # ternary feed-forward weights (HCHs), TQ1_0 repacks: GPUs through build-fast, the boards cannot take them
-      muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
-      muse | muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
+      muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
+      muse | muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
       # IQ3_XXS (AtomicChat, Apache 2.0), 3 bit: fits a 12 GB card whole. The checksum is the hub's of 25 December 2026.
       muse-iq3) if [[ "${2:-}" != --verify-only ]]; then fetch AtomicChat/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-IQ3_XXS.gguf "$MUSE_DIR"; fi
         iq3="${3:-$MUSE_DIR/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf}"  # --verify-only [FILE]: check a file that is already there
