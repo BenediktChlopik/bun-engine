@@ -143,8 +143,8 @@ file and from an earlier request, secret and hidden files left out. Not tested: 
 
 The KV cache is `q4_0`, the smallest type (less precise; `--kv q8_0` or `f16` for more). Without boards and `--ub`, the first of these
 with all layers on the GPUs, else the one with the most there: `--ub 512`, `--ub 256`, `--ub 256` with the input embedding in RAM, then
-`--ub 128` with it. Smaller `--ub` reads a prompt more slowly. With weights in RAM the model is loaded with `--load-mode none`, in 2 MB pages
-(nothing to reserve).
+`--ub 128` with it, and last `--ub 32`, taken only if it gets every layer onto the GPUs. Smaller `--ub` reads a prompt more slowly. With
+weights in RAM the model is loaded with `--load-mode none`, in 2 MB pages (nothing to reserve).
 
 ### One RTX 3060 and IQ3_XXS: what fits
 
