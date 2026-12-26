@@ -15,7 +15,7 @@ runs its servers in the background and manages the pool. Behind them:
 | Script | Purpose |
 |---|---|
 | [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
-| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine` |
+| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine`, built from its command table |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |

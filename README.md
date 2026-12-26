@@ -415,6 +415,7 @@ bun-engine stop web
 - **Servers:** start, stop and logs of muse, qwen and embed, with your own options; a dry run for muse and qwen.
 - **Pool:** start and stop it; add, load, unload, switch and remove models; name groups of cards.
 - **On top:** the video memory of each card. Below: what the last command answered, and the logs.
+- **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
 - The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on.
 

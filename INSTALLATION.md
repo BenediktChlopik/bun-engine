@@ -474,6 +474,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
+| `help [--json]` | all commands; `--json` is what the web page is built from |
 
 `muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
 Nothing starts by itself after a reboot.
@@ -482,6 +483,11 @@ Nothing starts by itself after a reboot.
 the commands above. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
 The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link. Servers started from
 the page get the environment (`CARDS`, `Q4_HOST`, ...) of the shell that ran `bun-engine web`.
+
+**Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the table in `bin/bun-engine`. After an update
+(`git pull`) the running web server takes over the new table, restarts itself in place if `scripts/web.py` changed, and an open page loads itself
+again; the link stays the same. A web server started before 26 December 2026 cannot do that yet: `bun-engine stop web`, then `bun-engine web`, once.
+A running pool server keeps its old code until it is stopped and started.
 
 ### Hardware pools: several models
 `scripts/bantam.sh pools up` ([`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
