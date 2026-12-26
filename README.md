@@ -304,6 +304,8 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 - **Fastest chat:** `strata run`, then `strata tune`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
+- **Search in your own files:** `download embed`, then `embed`: [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) on the CPU,
+  port 8081 (untested with the real model)
 - **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU

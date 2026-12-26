@@ -436,6 +436,23 @@ CARDS=4 scripts/bantam.sh muse                # check in the log: "[bun-engine] 
 ```
 Details and limits: `docs/muse.md`.
 
+### Embeddings (for search in your own files)
+
+A small model beside the chat model, [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF) (Apache 2.0, many languages,
+1024 numbers per text), served by llama-server on the CPU, so the card stays with the chat model. Ask before downloading (640 MB). Tried on a CPU
+with a small stand-in model only, not yet with this one.
+
+```bash
+scripts/bantam.sh build-fast                                 # if not done already
+scripts/bantam.sh download embed                             # check: "checksum ok"
+scripts/bantam.sh embed                                      # keeps running; OpenAI /v1/embeddings on port 8081
+curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
+```
+
+It takes about 2 GB of memory (estimated: the weights and the cache for 8192 tokens). `--gpu N` puts it on card N instead, which then has that much
+less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
+little better with a one-line instruction in front, as the model page shows.
+
 ### Hardware pools: several models
 `scripts/bantam.sh pools up` ([`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.

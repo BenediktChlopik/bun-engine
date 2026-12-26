@@ -84,7 +84,8 @@ The [tools](docs/lora.md) are built and tested with a tiny model. No training on
 Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1) is closed as not planned. The FPGA route needs an AMD card
 ([Brainsmith](research_notes/brainsmith/README.md)), so this is GPU or CPU work.
 
-- [ ] Serve a small embedding model with `llama-server --embeddings` on the CPU or the GPU.
+- [ ] `scripts/bantam.sh download embed`, then `scripts/bantam.sh embed` ([steps](INSTALLATION.md#embeddings-for-search-in-your-own-files)) serves
+      Qwen3-Embedding-0.6B. Tried with a small stand-in model only: run it with the real one.
 
 ## 6. StepJEPA
 
@@ -273,7 +274,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl

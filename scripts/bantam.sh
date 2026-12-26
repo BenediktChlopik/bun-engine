@@ -27,6 +27,8 @@
 #   scripts/bantam.sh strata setup|run|tune|check|build|lookup   Qwen4-35B-A3B on Strata, a second engine made for this model: usually the
 #                                      fastest way with GPUs only; the slower cards hold experts (scripts/strata.py -h, INSTALLATION.md).
 #                                      lookup: drafts from project files and earlier requests (docs/lookup.md)
+#   scripts/bantam.sh embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
+#                                      (download embed first; llama-server options go behind "--")
 #   scripts/bantam.sh trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on the GPUs before
 #                                      PLAN.md step 8 is built on it (scripts/trunk4.py -h)
 #   scripts/bantam.sh ternary list|check|build|download|run   ternary GGUF models from Hugging Face (docs/ternary.md)
@@ -316,6 +318,33 @@ muse() {
     --threads "$(threads)" --host "${Q4_HOST:-127.0.0.1}" ${args[@]+"${args[@]}"}
 }
 
+# A small embedding model beside the chat model: llama-server with --embeddings, on the CPU so that the card stays with the chat model
+embed() {
+  local gpu="" port=8081 bin="${Q4_BIN:-}" model="${EMBED_MODEL:-$ROOT/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf}" more=() place
+  while (($#)); do
+    case "$1" in
+      --gpu) gpu="${2:-}"; [[ "$gpu" =~ ^[0-9]+$ ]] || die "--gpu wants the card's number"; shift 2 ;;
+      --port) port="${2:-}"; [[ "$port" =~ ^[0-9]+$ ]] || die "--port wants a number"; shift 2 ;;
+      --) shift; more=("$@"); break ;;
+      *) die "embed: unknown option $1 (llama-server's options go behind \"--\")" ;;
+    esac
+  done
+  [[ -f "$model" ]] || die "model not found: $model (scripts/bantam.sh download embed, or set EMBED_MODEL)"
+  if [[ -z "$bin" ]]; then bin="$FAST/build/bin"; [[ -x "$bin/llama-server" ]] || bin="$BIN"; fi
+  [[ -x "$bin/llama-server" ]] || die "no llama-server: scripts/bantam.sh build-fast"
+  if [[ -n "$gpu" ]]; then
+    export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$gpu"
+    place=(-ngl 99)
+  else
+    export CUDA_VISIBLE_DEVICES=""  # a CUDA program takes a few hundred MiB of a card just by looking at it
+    place=(--device none -ngl 0)
+  fi
+  echo "embeddings on http://${Q4_HOST:-127.0.0.1}:$port/v1/embeddings ($( [[ -n "$gpu" ]] && echo "card $gpu" || echo CPU ))"
+  # one request at a time and all of its text in one pass: a text of up to 8192 tokens
+  exec "$bin/llama-server" -m "$model" --embeddings --pooling last -c 8192 -b 8192 -ub 8192 -np 1 -t "$(threads)" "${place[@]}" \
+    --host "${Q4_HOST:-127.0.0.1}" --port "$port" ${more[@]+"${more[@]}"}
+}
+
 # Several GPUs + the boards: scripts/cluster.py plans the layers and starts llama-server
 cluster() {
   local quant="${QUANT_NAME:-UD-IQ3_XXS}"
@@ -405,6 +434,7 @@ case "$cmd" in
   worker) worker "$@" ;;
   tune) python3 "$ROOT/scripts/tune.py" "$@" ;;
   muse) muse "$@" ;;
+  embed) embed "$@" ;;
   strata) exec python3 "$ROOT/scripts/strata.py" "$@" ;;
   trunk4) exec python3 "$ROOT/scripts/trunk4.py" "$@" ;;
   lora) exec python3 "$ROOT/scripts/lora.py" "$@" ;;
@@ -438,6 +468,9 @@ case "$cmd" in
         check_sha256 "$MUSE_FAST" 744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762
         [[ "${2:-}" == --verify-only ]] || fetch ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM "${MUSE_DRAFT_SMALL##*/}" "$MUSE_DIR"
         check_sha256 "$MUSE_DRAFT_SMALL" e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f ;;
+      embed)  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB. The checksum is the hub's of 26 December 2026.
+        [[ "${2:-}" == --verify-only ]] || fetch Qwen/Qwen3-Embedding-0.6B-GGUF Qwen3-Embedding-0.6B-Q8_0.gguf "$ROOT/models/embed"
+        check_sha256 "$ROOT/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf" 06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439 ;;
       dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
       *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;
     esac ;;
