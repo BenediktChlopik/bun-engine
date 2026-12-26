@@ -124,14 +124,16 @@ Muse Q4_K is not checked on this kind of task.
 
 ## 7. Muse through Strata
 
-**Goal: in the future Muse runs through Strata**, as Qwen4 does; today it runs through llama.cpp. The pinned Strata already lists a Muse Glimmer family
-(`strata-glimmer`: GSQ-RCO, Unsloth and Meta GGUF files). Nothing of it has been tried here, and llama.cpp stays the Muse path until Strata is at least as good.
+**Goal: in the future Muse runs through Strata**, as Qwen4 does; today it runs through llama.cpp. llama.cpp stays the Muse path until Strata is at
+least as good. `strata setup --muse` and `muse --strata` are there ([docs](docs/muse.md#muse-on-strata)); nothing of it has run on a card.
 
-- [ ] **What it needs:** can the pinned version install `strata-glimmer` ready-made, on the RTX 3060 with 16 GB of RAM?
-- [ ] **Which files:** the ISTA-DASLab IQ3_XXS file that `download muse-fast` fetches is in Strata's list. The ternary hybrid, the main Muse file today,
-      is not: can Strata read it? If not, decide between 3-bit in Strata and ternary in llama.cpp.
-- [ ] **Build it:** `scripts/bantam.sh strata setup` and `run` take Muse; `muse`, `bun-engine` and the pool can use it.
-- [ ] **Compare on the card:** tok/s and answers against llama.cpp with the same questions (`measure muse`). Check that drafting from files still works.
+- The engine is ready-made (`strata-glimmer` 0.1.94, CUDA 12 and 13). By Strata's estimate a 12 GB card with 16 GB of RAM runs it, with part of the
+  file in RAM.
+- It reads the IQ3_XXS file of `download muse-fast` and Meta's Q4_K, **not the ternary files**. So the ternary hybrid stays on llama.cpp.
+- Drafting from files (`--lookup`) is llama.cpp's only.
+
+- [ ] **Compare on the card:** `strata setup --muse`, then `measure muse`: "3-bit in Strata" beside llama.cpp's 3-bit rows, tok/s and the three
+      answers. Then decide the path for the 3-bit file.
 
 ## 8. A 100B+ model on three cards
 
@@ -162,6 +164,9 @@ No Kimi model is listed there.
 Steps:
 
 - [ ] **Read first:** does Abyss build for sm_75 (RTX 2060, GTX 1660), split over three unlike cards (`--gpus`), reach 256K and serve 2 requests at once?
+      Read in part on 26 December 2026 (its source at `4709591`, nothing built): ready-made binaries cover RTX 30-50, an RTX 20 compiles from source with
+      CUDA 13; its tests are on an RTX 5090 and 3090. `--gpus` splits the layers and stays on one card where that is faster. Several requests at once exist only
+      for Inkling 2 Mini with every expert in VRAM, so a second connection to the 122B would wait. Still open: the GTX 1660 (no tensor cores) and 256K.
 - [ ] **Calculate:** video memory and RAM for 256K with 2 connections, per candidate (q4 KV cache).
 - [ ] **Kimi:** find an engine and a file that fit, or drop it.
 - [ ] **Space:** make room on the NVMe SSD; ask before downloading.
@@ -330,9 +335,10 @@ All 100 work packages: [docs/agent-tasks.md](docs/agent-tasks.md).
 That file tracks no status. A check against the code on 26 December 2026 found these still open (not every package was checked):
 
 - [ ] Every **[HW]** and **[Q]** package: nothing in this fork was measured on a card or board, and the new core has had no Quartus run.
-- [ ] 001: `measure` exists, `docs/benchmarking.md` does not. 005: the plugin writes no per-layer timing CSV.
-- [ ] 018: experts are grouped by number, not by how often they are picked together. 036: `--miss-share` defaults to a fixed 0.8.
-- [ ] 045-051: no fusion kernel in `patches/`. 096: the board temperature is only logged; no stop on overheating found.
+- [ ] 001: run the commands of [docs/benchmarking.md](docs/benchmarking.md) on the PC; none has been run.
+- [ ] 018: record router traces on the real model and see what `scripts/expert_groups.py` saves ([how](docs/bantam.md#router-traces-and-the-cache-simulator)).
+- [ ] 036 and 096: `tune` with `--miss-share`, and the stop on a hot or failing board, on a real board.
+- [ ] 045-051: no fusion kernel in `patches/`.
 
 ## Speed details
 
@@ -387,7 +393,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl

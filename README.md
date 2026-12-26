@@ -17,6 +17,7 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 
 - [x] Qwen4-35B (UD-IQ3_XXS) on Strata: `strata setup`, `run`, `tune`, `check`
 - [x] Muse Glimmer 30B on llama.cpp for one 12 GB card, with `muse --fast` and `--kv-host`
+- [x] Muse (3-bit or Q4_K) also on Strata, to compare: `strata setup --muse`, `muse --strata` ([how](docs/muse.md#muse-on-strata))
 - [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
 - [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
 - [x] `embed` (embeddings on the CPU) and `measure muse|qwen` (one report of all measuring steps)
@@ -25,6 +26,11 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
 - [x] Parts of Strata forks for the RTX 3060: three kernels, a second Muse engine, `pool mode per-card|bundled` ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
+- [x] `hardware`: names what slows this PC down (PCIe, RAM, cooling, disk), without root ([`bin/bun-engine hardware`](scripts/hardware.py))
+- [x] A [measuring protocol](docs/benchmarking.md): texts, window sizes, warm-up, repeats, one command per run
+- [x] Boards stop cleanly when one fails or gets too hot, instead of answering wrongly ([how](docs/bantam.md#emergency-stop); simulated boards only)
+- [x] Boards: time per layer as CSV (`BUN_ENGINE_TRACE`), `tune` picks `--miss-share` by measuring, experts used together can
+      [share a matrix](docs/bantam.md#router-traces-and-the-cache-simulator) (`expert_groups.py`; gain not measured)
 
 ### ⬜ Open
 
@@ -77,10 +83,7 @@ further down are candidates, not planned work, apart from LuckySpec.
 
 **[Muse through Strata](PLAN.md#7-muse-through-strata)**
 
-- [ ] Can the pinned Strata install its Muse family on the 3060 with 16 GB of RAM?
-- [ ] Which files work: IQ3_XXS, ternary hybrid?
-- [ ] `strata setup` and `run` take Muse
-- [ ] Compare with llama.cpp on the card
+- [ ] Compare with llama.cpp on the card (`measure muse`)
 
 **[A 100B+ model on three cards](PLAN.md#8-a-100b-model-on-three-cards)** ([#13](https://github.com/BenediktChlopik/bun-engine/issues/13))
 
@@ -134,7 +137,7 @@ further down are candidates, not planned work, apart from LuckySpec.
 **[Work packages](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)** ([the list](docs/agent-tasks.md))
 
 - [ ] No hardware or Quartus package is done
-- [ ] Also open: 001, 005, 018, 036, 045-051, 096
+- [ ] Also open: 045-051 (kernel fusions), and the gain of 018 on real router traces
 
 **[New FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)**
 
@@ -168,6 +171,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **Parts of Strata forks** (`d5df7e6`, `b474f4c`): three kernels in `strata build`, and a second Muse engine, `muse --glimmer15`, both for the RTX 3060 ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). Built, **not run on a card**; the speed gain is unknown.
 - **Two pool modes** (`2735604`): `bun-engine pool mode per-card` gives each model a card, `bundled` gives one model all cards.
+- **Boards, safety and measuring** (not run on a GPU or a real board): boards [stop on a fault or above 90 C](docs/bantam.md#emergency-stop), time per
+  layer as CSV, a new `hardware` command, a [measuring protocol](docs/benchmarking.md), `tune` picks `--miss-share`, and experts used together can share a
+  matrix. With a random-weight model and a simulated board, every mode of `cluster` (also two users and `--mtp`) passed through llama.cpp.
+- **Muse on Strata** (`strata setup --muse`, `muse --strata`): the 3-bit or Q4_K file on Strata, to [compare](docs/muse.md#muse-on-strata) with llama.cpp. **Not run on a card.**
 - **Text to speech** (`c5c864b`): `bun-engine start speak` serves [NeuTTS Mini 1](INSTALLATION.md#speech-text-to-speech) on the CPU with an OpenAI-compatible API, on this PC only. Tried with stand-ins, **not yet with the model**.
 - **Implemented and open** (`5f482e0`): a [checklist](#-implemented) of what is built and what is still to do.
 - **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
@@ -536,6 +543,7 @@ CPU, not on a card.
 export PATH="$PWD/bin:$PATH"          # once per shell, in this folder
 bun-engine start muse --ctx 16384     # or: start qwen, start embed, start speak
 bun-engine status                     # what runs, and where
+bun-engine hardware                   # what on this PC slows it down
 bun-engine stop
 bun-engine web                        # the same as a web page, see "Web page" below
 ```
@@ -1110,6 +1118,7 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
 - [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](INSTALLATION.md#several-users)
+- [Measuring protocol](docs/benchmarking.md) · [Muse on Strata](docs/muse.md#muse-on-strata) · [boards: emergency stop](docs/bantam.md#emergency-stop)
 - [Roadmap](PLAN.md) · [new FPGA core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)
 - Notes: [LuckySpec](research_notes/luckyspec/README.md) · [embeddings with Brainsmith](research_notes/brainsmith/README.md) · [coding LoRA](research_notes/fable5_lora/README.md)
 - [How it works](INSTALLATION.md#how-it-works) · [tests](PLAN.md#tests) · [problems](INSTALLATION.md#problems)

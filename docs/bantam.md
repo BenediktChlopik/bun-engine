@@ -132,6 +132,15 @@ python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bi
   --trunk /tmp/trunk.gguf --experts /tmp/orig.gguf --tokens /tmp/p.json --trace /tmp/ref.trace
 ```
 
+## Emergency stop
+
+A board that reports an error, does not answer, or is hotter than **90 °C** is not used again: llama.cpp answers "Compute error." and no
+result of that batch is used. The server then has to be started again, after checking the cooling. `BUN_ENGINE_TEMP_LIMIT` sets the limit
+(0: none). The die temperature is read at most every 10 ms, before new work and before results are taken.
+In the newer engine's miss path (`--experts misses` with `ENGINE=fast`) a failure stops the server itself, because llama.cpp has no way to
+answer with an error there. That path needs CUDA and has not run.
+Checked with simulated boards (`test_board_guard`); the mock's faults: `--fpga-mock-temp`, `--fpga-mock-hot-after`, `--fpga-mock-fail-after`.
+
 ## Limits
 - GPU and boards take turns within a layer (the experts need the attention result), so their times add up.
 - Prompt processing sends every token's experts to the boards; expect it to be slower than Bantam's GPU-only prefill numbers.
@@ -180,7 +189,8 @@ over RPC and a real network are untested.
 
 ### Boards compute the cache misses (`--experts misses`)
 The default with boards when all experts fit pinned in RAM. The other GPUs hold whole layers, the main GPU caches the experts of the rest
-(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8) marks the misses that are not uploaded. The
+(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8; [`tune`](#tuning-scriptsbantamsh-tune) picks
+it by measuring) marks the misses that are not uploaded. The
 plugin (`BUN_ENGINE_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
 miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
 with a CPU backend of its own; `patches/fast-engine` hands that part to the boards. That patch is compiled but has never run (CUDA only).
@@ -207,7 +217,8 @@ Tested with stand-in servers only (`tests/bantam/dual_check.py`).
 
 ## Tuning (`scripts/bantam.sh tune`)
 Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
-faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. With one
+faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. Where the
+boards compute cache misses, it also tries 50, 65, 95 and 100 % of the misses for them (`--miss-share`) and keeps the fastest. With one
 GPU, Bantam's own `run.sh` plan (`scripts/bantam.sh run`) is not part of it: compare with `bench` while that server runs.
 
 ## DFlash2 draft model (`cluster --dflash`)
@@ -279,6 +290,16 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 Check first: `sim FILE --cache <the server's --moe-cache-mib>MiB --policies engine --skip 0` should give the hit rate that the server logs when it
 stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent layers to the compute buffer (log: `moved N layers`); the trace does not say so.
 At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py` tests the simulator without a model.
+
+**Groups of four for the boards:** a board job computes the down matrix of a whole group of four experts, by default experts 0-3, 4-7, ...
+Experts that are chosen together can share a group instead:
+
+    python3 scripts/expert_groups.py runs/traces/*.mct --out runs/groups.json
+    BUN_ENGINE_EXPERT_GROUPS=$PWD/runs/groups.json scripts/bantam.sh cluster    # or any other Qwen run with boards
+
+The script reports, on tokens it held out, how many groups a token touches compared with today's layout and with random groups; the fewer,
+the fewer down matrices the boards compute. Tested on a mock board and on made-up traces (`tests/bantam/expert_groups_check.py`); the gain on
+real traces has not been measured. Outputs stay the same up to rounding (`test_kquant_experts`).
 
 ## Several users (`scripts/bantam.sh serve`)
 `scripts/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
