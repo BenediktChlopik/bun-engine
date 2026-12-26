@@ -1,0 +1,799 @@
+#!/usr/bin/env python3
+"""bun-engine: the servers of this repository, running in the background, and the models of the pool.
+
+Servers
+  bun-engine start muse|qwen|embed [--port N] [--no-wait] [options]   start, and return when it answers
+  bun-engine start pool [--no-wait]                                   the models of runs/pools.json behind one address
+  bun-engine stop [muse|qwen|embed|pool]                              stop one, or all of them
+  bun-engine status [--json]                                          what runs, where, since when
+  bun-engine logs [NAME] [-f] [-n N]                                  a server's output (-f: keep showing it)
+  bun-engine web [--port N]                                           the same as a web page (port 8090), prints its link
+
+Pool: several models behind one address (port 8000); a request picks one with "model"
+  bun-engine pool                                                     GPU pools, models and what is loaded
+  bun-engine pool add NAME --gpus 0[,1] [--vram MiB]                  name a group of cards (or change it)
+  bun-engine pool remove NAME
+  bun-engine pool reload                                              after editing runs/pools.json by hand
+  bun-engine model add NAME [--engine E] [--pool P | --gpus 0[,1]] [--vram MiB] [--cores N] [--boards N]
+                            [--model FILE] [--off] [--no-wait] [-- options of the engine]
+  bun-engine model remove NAME
+  bun-engine model load NAME... | unload NAME...                      while the pool runs; the others keep running
+  bun-engine model switch NAME                                        load NAME in place of the models on its cards
+
+muse    Muse Glimmer, port 8080; options as for "scripts/bantam.sh muse" (--ctx N, --fast, --kv-host, ...)
+qwen    Qwen4 on Strata, port 8080; options as for "scripts/bantam.sh strata run". Uses runs/strata/start-tuned.sh of "strata tune" if it is there
+embed   embeddings, port 8081; options as for "scripts/bantam.sh embed"
+
+Engines of the pool: muse, strata, cluster, ternary, board (scripts/pools.py). --engine can be left out for the names muse and qwen.
+A model has to be there already (scripts/bantam.sh download ..., "strata setup"). State and logs are in runs/cli/.
+CARDS, Q4_HOST, CUDA_VISIBLE_DEVICES and the other variables of bantam.sh work as they do there.
+"""
+import json
+import os
+import secrets
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.dont_write_bytecode = True
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # also through a link to this file
+STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
+LAUNCH = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh"]  # the tests replace it
+STRATA = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
+POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json")
+SERVICES = {"muse": (["muse"], 8080), "qwen": (["strata", "run"], 8080), "embed": (["embed"], 8081), "pool": ([], 8000), "web": ([], 8090)}
+ON_GPU = ("muse", "qwen", "pool")
+READY_WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a start waits for the server
+STOP_WAIT = float(os.environ.get("BUN_ENGINE_STOP_WAIT", 20))  # seconds a server has to end by itself (the pool: 6 times that)
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy of the shell is not asked about this PC
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def die(message):
+    sys.exit("bun-engine: " + message)
+
+
+def path(name, kind):
+    return "%s/%s.%s" % (STATE, name, kind)
+
+
+def rel(file):
+    short = os.path.relpath(file, ROOT)
+    return file if short.startswith("..") else short
+
+
+def read_json(file):
+    try:
+        with open(file) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+# ---- processes: every server is started in a process group of its own, so that "stop" also ends what it started.
+# The pool server starts one more group per model and lists them in pool.state.json.
+
+def boot():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def stat(pid):
+    """(state, process group, start time) of a process, or None"""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            text = f.read()
+    except OSError:
+        return None
+    rest = text[text.rindex(")") + 2:].split()
+    return rest[0], int(rest[2]), int(rest[19])
+
+
+def members(pid, start):
+    """the processes that still run in a started group. A number that now belongs to another program does not count."""
+    leader = stat(pid)
+    if leader and leader[2] != start:
+        return []
+    return [int(e) for e in os.listdir("/proc") if e.isdigit() and (got := stat(int(e))) and got[1] == pid and got[0] != "Z"]
+
+
+def load(name):
+    return read_json(path(name, "json"))
+
+
+def pool_state(s=None):
+    """what the pool server says it runs, if it is the one of s"""
+    state = read_json(path("pool", "state.json"))
+    return state if state and (s is None or state["pid"] == s["pid"]) else None
+
+
+def groups(name, s):
+    found = [(s["pid"], s["start"])]
+    if name == "pool":
+        found += [(m["pid"], m["start"]) for m in (pool_state(s) or {"models": {}})["models"].values()]
+    return found
+
+
+def alive(name):
+    """the processes of a started server that still run"""
+    s = load(name)
+    if not s or s["boot"] != boot():
+        return []
+    return [p for group in groups(name, s) for p in members(*group)]
+
+
+def server_runs(name):
+    """the started process itself (or what it left in its group)"""
+    s = load(name)
+    return bool(s and s["boot"] == boot() and members(s["pid"], s["start"]))
+
+
+def forget(name):
+    for file in [path(name, "json")] + ([path(name, "state.json")] if name == "pool" else []):
+        if os.path.isfile(file):
+            os.remove(file)
+
+
+# ---- the server's address
+
+def address(port):
+    host = os.environ.get("Q4_HOST") or "127.0.0.1"
+    if host in ("0.0.0.0", "::"):
+        host = "127.0.0.1"
+    return "http://%s:%d" % ("[%s]" % host if ":" in host else host, port)
+
+
+def health(url):
+    """"ready", "loading" or None (nothing answers)"""
+    try:
+        with LOCAL.open(url + "/health", timeout=3) as r:
+            got = json.load(r)
+        return "ready" if got.get("status") == "ok" and got.get("loaded", True) else "loading"
+    except urllib.error.HTTPError:
+        return "loading"
+    except (OSError, ValueError):
+        return None
+
+
+def taken(url):
+    host, port = url[len("http://"):].rsplit(":", 1)
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def endpoint(name, url):
+    return url + {"embed": "/v1/embeddings", "web": "/"}.get(name, "/v1")
+
+
+def tail(name, n):
+    try:
+        with open(path(name, "log"), errors="replace") as f:
+            return f.read().splitlines()[-n:]
+    except OSError:
+        return []
+
+
+# ---- start
+
+def command(name, options, port):
+    base = LAUNCH + SERVICES[name][0]
+    tuned = STRATA + "/start-tuned.sh"
+    if name == "qwen" and os.path.isfile(tuned):
+        with open(tuned) as f:
+            line = next((x for x in f if " exec " in x or x.startswith("exec ")), "")
+        if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
+            base = ["bash", tuned]
+            say("qwen    : with the settings of %s" % rel(tuned))
+        else:
+            say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
+    return base + ["--port", str(port)] + options
+
+
+def free_to_start(name, port):
+    if alive(name):
+        die("%s is already running. First: bun-engine stop %s" % (name, name))
+    if taken(address(port)):
+        holder = next((n for n in SERVICES if (load(n) or {}).get("port") == port and alive(n)), "another program")
+        die("port %d is taken by %s. Stop it, or choose another port" % (port, holder))
+    for other in ON_GPU:
+        if name in ON_GPU and other != name and alive(other):
+            say("note    : %s is running too; the models then all have to fit the card" % other)
+    if name in ("muse", "pool") and os.environ.get("MUSE_MODEL"):
+        say("note    : MUSE_MODEL is set: %s" % os.environ["MUSE_MODEL"])
+
+
+def spawn(name, cmd, port, url=None, **env):
+    os.makedirs(STATE, exist_ok=True)
+    forget(name)
+    with open(path(name, "log"), "w") as log:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                             env=dict(os.environ, PYTHONUNBUFFERED="1", **env))
+    s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or address(port), "time": time.time(), "command": shlex.join(cmd)}
+    with open(path(name, "json"), "w") as f:
+        json.dump(s, f, indent=1)
+    return p, s
+
+
+def wait(name, done, exited):
+    """until done(); ends with the server's last lines if exited()"""
+    began = told = time.time()
+    try:
+        while True:
+            if exited():
+                for group in groups(name, load(name)):
+                    signal_group(group, signal.SIGKILL)
+                forget(name)
+                say("\n".join(tail(name, 15)) or "(no output)")
+                die("%s did not start; the lines above are the end of %s" % (name, rel(path(name, "log"))))
+            if done():
+                return time.time() - began
+            if time.time() - began > READY_WAIT:
+                die("%s is not ready after %.0f s. It keeps running: bun-engine logs %s -f, or bun-engine stop %s" % (name, READY_WAIT, name, name))
+            if time.time() - told >= 30:
+                told = time.time()
+                say("loading : %.0f s ..." % (told - began))
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        say("\n%s keeps loading in the background. See: bun-engine status; end it: bun-engine stop %s" % (name, name))
+        sys.exit(130)
+
+
+def start(args):
+    name, rest = (args[0], args[1:]) if args else ("", [])
+    name = "pool" if name == "pools" else name
+    if name not in SERVICES:
+        die("start what? muse, qwen, embed, pool or web")
+    if name == "pool":
+        return start_pool(rest)
+    if name == "web":
+        return start_web(rest)
+    cut = rest.index("--") if "--" in rest else len(rest)
+    ours, engine = rest[:cut], rest[cut:]
+    port, waits, opts = SERVICES[name][1], True, []
+    i = 0
+    while i < len(ours):
+        if ours[i] == "--no-wait":
+            waits = False
+        elif ours[i] == "--port" or ours[i].startswith("--port="):
+            value = ours[i][7:] if "=" in ours[i] else (ours[i + 1] if i + 1 < len(ours) else "")
+            if not value.isdigit() or not 0 < int(value) < 65536:
+                die("--port wants a number")
+            port, i = int(value), i + ("=" not in ours[i])
+        else:
+            opts.append(ours[i])
+        i += 1
+    opts += engine
+    if {"--dry-run", "--plan-compare", "-h", "--help"} & set(ours):  # these only print: nothing to put in the background
+        cmd = command(name, opts, port)
+        os.execvp(cmd[0], cmd)
+    free_to_start(name, port)
+    p, s = spawn(name, command(name, opts, port), port)
+    if not waits:
+        say("starting: %s. See: bun-engine status, bun-engine logs %s -f" % (name, name))
+        return
+    say("starting: %s (log: %s)" % (name, rel(path(name, "log"))))
+    seconds = wait(name, lambda: p.poll() is None and health(s["url"]) == "ready", lambda: p.poll() is not None and not alive(name))
+    say("ready   : %s after %.0f s\nstop    : bun-engine stop %s" % (endpoint(name, s["url"]), seconds, name))
+
+
+# ---- the web page: scripts/web.py runs the commands of this file
+
+def web_link(url):
+    """the page's address with its key; the key stays the same, so a bookmark keeps working"""
+    file = STATE + "/web.key"
+    if not os.path.isfile(file):
+        os.makedirs(STATE, exist_ok=True)
+        with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(18))
+    with open(file) as f:
+        return "%s/#%s" % (url, f.read().strip())
+
+
+def start_web(args):
+    names, got, more = options(args, {"port": True})
+    if names or more:
+        die("start web [--port N]")
+    port = numbers(got["port"], "--port")[0] if "port" in got else SERVICES["web"][1]
+    free_to_start("web", port)
+    web_link("")  # the key exists before the server reads it
+    url = "http://127.0.0.1:%d" % port  # this PC only, also with Q4_HOST
+    p, s = spawn("web", [sys.executable, ROOT + "/scripts/web.py", "--port", str(port), "--key-file", STATE + "/web.key"], port, url=url)
+    wait("web", lambda: p.poll() is None and health(url) == "ready", lambda: p.poll() is not None)
+    say("web     : %s\nstop    : bun-engine stop web" % web_link(url))
+    say("note    : only this PC can open it. From another one: ssh -L %d:127.0.0.1:%d USER@THIS-PC, then the same link" % (port, port))
+
+
+def web(args):
+    if not args and server_runs("web"):
+        return say("web     : %s\nstop    : bun-engine stop web" % web_link(load("web")["url"]))
+    start_web(args)
+
+
+# ---- the pool: runs/pools.json says which models there are, scripts/pools.py runs them
+
+def pools_module():
+    sys.path.insert(0, ROOT + "/scripts")
+    import pools
+    return pools
+
+
+def config():
+    try:
+        with open(POOLS) as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        cfg = {"port": 8000}
+    except ValueError as e:
+        die("%s is not JSON: %s" % (rel(POOLS), e))
+    cfg.setdefault("gpu_pools", {})
+    cfg.setdefault("pools", {})
+    return cfg
+
+
+def save(cfg):
+    os.makedirs(os.path.dirname(POOLS), exist_ok=True)
+    with open(POOLS + ".tmp", "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    os.replace(POOLS + ".tmp", POOLS)
+
+
+def checked(cfg, hint=""):
+    """the plan for this PC, or the reason why it does not work; nothing is started or written"""
+    pools = pools_module()
+    try:
+        return pools.plan(cfg, *pools.this_pc())
+    except SystemExit as e:
+        text = str(e).removeprefix("pools: ")
+        die(text + ("\n" + hint if hint and text.startswith("GPU ") else ""))
+
+
+def url_of(cfg):
+    return address(cfg.get("port", 8000))
+
+
+def report(names):
+    """say which of the models came up; end with the log if one did not"""
+    models = pool_state()["models"]
+    for n in names:
+        if models[n]["state"] == "ready":
+            say("ready   : %s" % n)
+    failed = [n for n in names if models[n]["state"] == "ended"]
+    if failed:
+        say("\n".join(tail("pool", 15)))
+        die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine model unload %s"
+            % (", ".join(failed), rel(path("pool", "log")), failed[0]))
+
+
+def loaded_all(names, s):
+    state = pool_state(s)
+    return state is not None and all(state["models"].get(n, {}).get("state") != "loading" for n in names)
+
+
+def start_pool(args):
+    if set(args) - {"--no-wait"}:
+        die("start pool takes only --no-wait; models and port are in %s (bun-engine model add ...)" % rel(POOLS))
+    cfg = config()
+    if not cfg["pools"]:
+        die("no models yet: bun-engine model add NAME --engine muse --gpus 0")
+    jobs, _ = checked(cfg)
+    if not jobs:
+        die("no model is loaded: bun-engine model load NAME")
+    free_to_start("pool", cfg.get("port", 8000))
+    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up", POOLS], cfg.get("port", 8000), POOLS_STATE=path("pool", "state.json"))
+    names = [j["name"] for j in jobs]
+    if "--no-wait" in args:
+        say("starting: pool (%s). See: bun-engine status, bun-engine logs pool -f" % ", ".join(names))
+        return
+    say("starting: pool with %s (log: %s)" % (", ".join(names), rel(path("pool", "log"))))
+    exited = lambda: p.poll() is not None
+    seconds = wait("pool", lambda: loaded_all(names, s), exited)
+    state = pool_state(s)
+    if all(state["models"][n]["state"] == "ended" for n in names):  # nothing came up: leave nothing behind
+        for group in groups("pool", s):
+            signal_group(group, signal.SIGTERM)
+        p.wait(STOP_WAIT * 6)
+        forget("pool")
+        say("\n".join(tail("pool", 15)))
+        die("no model of the pool started; the lines above are the end of %s" % rel(path("pool", "log")))
+    report(names)
+    say("address : %s/v1 (after %.0f s); \"model\" in a request picks one\nstop    : bun-engine stop pool" % (s["url"], seconds))
+
+
+def apply(cfg, asked=(), waits=True, hint="", write=True):
+    """check the file, save it, and have a running pool server follow it"""
+    checked(cfg, hint)
+    if write:
+        save(cfg)
+    if not alive("pool"):
+        say("saved   : %s. Start the pool with: bun-engine start pool" % rel(POOLS))
+        return
+    s = load("pool")
+    if not server_runs("pool"):
+        die("the pool server is gone: bun-engine stop pool, then bun-engine start pool")
+    gone = lambda: not members(s["pid"], s["start"])
+    wait("pool", lambda: pool_state(s) is not None, gone)  # it takes the signal from now on
+    before = pool_state(s)
+    os.kill(s["pid"], signal.SIGHUP)
+    wait("pool", lambda: pool_state(s)["seq"] > before["seq"], gone)
+    after = pool_state(s)
+    if after["error"]:
+        die("the pool server did not take it over: " + after["error"].removeprefix("pools: "))
+    old, new = before["models"], after["models"]
+    for n in old:
+        if n not in new:
+            say("unloaded: %s" % n)
+    started = [n for n in new if new[n]["pid"] != old.get(n, {}).get("pid")]
+    for n in started:
+        if n in old and n not in asked and old[n]["state"] != "ended":
+            say("note    : %s is restarted: its settings or its share of the CPU cores changed" % n)
+    if not started:
+        return
+    if not waits:
+        say("loading : %s in the background. See: bun-engine status" % ", ".join(started))
+        return
+    say("loading : %s" % ", ".join(started))
+    wait("pool", lambda: loaded_all(started, s), gone)
+    report(started)
+
+
+def options(args, known):
+    """(names, {option: value}, what is behind "--"); known: {option: takes a value}"""
+    names, got, rest, i = [], {}, [], 0
+    while i < len(args):
+        if args[i] == "--":
+            rest = args[i + 1:]
+            break
+        if args[i].startswith("--"):
+            key, eq, value = args[i][2:].partition("=")
+            if key not in known:
+                die("unknown option --%s (options of the engine go behind \"--\")" % key)
+            if not known[key]:
+                value = True
+            elif not eq:
+                i += 1
+                if i >= len(args):
+                    die("--%s wants a value" % key)
+                value = args[i]
+            got[key] = value
+        else:
+            names.append(args[i])
+        i += 1
+    return names, got, rest
+
+
+def one(names, usage):
+    if len(names) != 1:
+        die(usage)
+    return names[0]
+
+
+def numbers(text, what):
+    if not all(x.isdigit() for x in text.split(",")):
+        die("%s wants a number%s" % (what, "s like 0 or 0,1" if what == "--gpus" else ""))
+    return [int(x) for x in text.split(",")]
+
+
+def cards_of(cfg, model):
+    g = model.get("gpus", [])
+    return set(cfg["gpu_pools"].get(g, {}).get("gpus", []) if isinstance(g, str) else g)
+
+
+def pool_info():
+    """the pool file and what the pool server does with each model of it"""
+    cfg = config()
+    running = server_runs("pool")
+    live = (pool_state(load("pool")) or {"models": {}})["models"] if running else {}
+    models = []
+    for name, m in cfg["pools"].items():
+        if m.get("off"):
+            state = "not loaded"
+        elif not running:
+            state = "loads with the server"
+        elif name in live:
+            state = "failed" if live[name]["state"] == "ended" else live[name]["state"]
+        else:
+            state = "not applied"
+        models.append({"name": name, "engine": m.get("engine"), "pool": m.get("gpus") if isinstance(m.get("gpus"), str) else None,
+                       "gpus": sorted(cards_of(cfg, m)), "state": state})
+    return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models}
+
+
+def overview():
+    info = pool_info()
+    say("file    : %s" % info["file"])
+    say("server  : %s" % (info["url"] or "not running (bun-engine start pool)"))
+    for name, g in info["gpu_pools"].items():
+        say("pool  %-10s GPU %s%s" % (name, ",".join(map(str, g.get("gpus", []))), ", %d MiB per card" % g["vram"] if "vram" in g else ""))
+    for m in info["models"]:
+        where = "pool %s" % m["pool"] if m["pool"] else "GPU %s" % (",".join(map(str, m["gpus"])) or "-")
+        what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload"}.get(m["state"], m["state"])
+        say("model %-10s %-8s %-16s %s" % (m["name"], m["engine"], where, what))
+    if not info["models"]:
+        say("no models yet: bun-engine model add NAME --engine muse --gpus 0")
+
+
+def pool(args):
+    what, rest = (args[0], args[1:]) if args else ("list", [])
+    if what in ("list", "status") and not rest:
+        return overview()
+    if what == "start":
+        return start_pool(rest)
+    if what == "stop" and not rest:
+        return stop(["pool"])
+    if what == "logs":
+        return logs(["pool"] + rest)
+    waits = "--no-wait" not in rest
+    rest = [a for a in rest if a != "--no-wait"]
+    if what == "reload" and not rest:
+        return apply(config(), waits=waits, write=False)
+    cfg = config()
+    if what == "add":
+        names, got, more = options(rest, {"gpus": True, "vram": True})
+        name = one(names, "pool add NAME --gpus 0[,1] [--vram MiB]")
+        if "gpus" not in got or more:
+            die("pool add NAME --gpus 0[,1] [--vram MiB]")
+        g = {"gpus": numbers(got["gpus"], "--gpus")}
+        if "vram" in got:
+            g["vram"] = numbers(got["vram"], "--vram")[0]
+        gpus_here = pools_module().this_pc()[0]
+        for card in g["gpus"]:
+            if gpus_here is not None and card not in gpus_here:
+                die("this PC has no GPU %d (it has %s)" % (card, ", ".join(map(str, gpus_here)) or "none"))
+        say("%s: pool %s, GPU %s" % ("changed" if name in cfg["gpu_pools"] else "added  ", name, got["gpus"]))
+        cfg["gpu_pools"][name] = g
+        return apply(cfg, waits=waits)
+    if what == "remove":
+        name = one(rest, "pool remove NAME")
+        if name not in cfg["gpu_pools"]:
+            die("no pool \"%s\"" % name)
+        users = [n for n, m in cfg["pools"].items() if m.get("gpus") == name]
+        if users:
+            die("pool %s is used by %s: remove that first (bun-engine model remove NAME)" % (name, ", ".join(users)))
+        del cfg["gpu_pools"][name]
+        say("removed : pool %s" % name)
+        return apply(cfg, waits=waits)
+    die("pool [list] | add NAME --gpus 0 | remove NAME | reload | start | stop | logs")
+
+
+def model_add(cfg, args):
+    usage = "model add NAME [--engine E] [--pool P | --gpus 0] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]"
+    names, got, more = options(args, {"engine": True, "pool": True, "gpus": True, "vram": True, "cores": True, "boards": True,
+                                      "model": True, "off": False, "no-wait": False})
+    name = one(names, usage)
+    if name in cfg["pools"]:
+        die("there is a model \"%s\" already: bun-engine model remove %s first" % (name, name))
+    engine = got.get("engine") or {"muse": "muse", "qwen": "strata"}.get(name)
+    if not engine:
+        die("which engine? --engine muse, strata, cluster, ternary or board")
+    m = {"engine": engine}
+    if "pool" in got and "gpus" in got:
+        die("--pool or --gpus, not both")
+    if "pool" in got:
+        if got["pool"] not in cfg["gpu_pools"]:
+            die("no pool \"%s\": bun-engine pool add %s --gpus 0" % (got["pool"], got["pool"]))
+        m["gpus"] = got["pool"]
+    elif "gpus" in got:
+        m["gpus"] = numbers(got["gpus"], "--gpus")
+    elif engine in ("muse", "strata", "cluster"):
+        here = pools_module().this_pc()[0]
+        if here and len(here) == 1:  # one card: there is nothing to choose
+            m["gpus"] = list(here)
+    for key in ("vram", "cores", "boards"):
+        if key in got:
+            m[key] = numbers(got[key], "--" + key)[0]
+    if "model" in got:
+        m["model"] = os.path.abspath(got["model"]) if os.path.exists(got["model"]) else got["model"]
+    if more:
+        m["args"] = more
+    checked({"gpu_pools": cfg["gpu_pools"], "pools": {name: m}})  # the model by itself, also with --off
+    if got.get("off"):
+        m["off"] = True
+    cfg["pools"][name] = m
+    say("added   : model %s (%s)%s" % (name, engine, ", not loaded" if got.get("off") else ""))
+    apply(cfg, [name], "no-wait" not in got,
+          hint="To have it in the file without loading it: add --off. Then: bun-engine model switch %s" % name)
+
+
+def model(args):
+    what, rest = (args[0], args[1:]) if args else ("list", [])
+    if what == "list" and not rest:
+        return overview()
+    cfg = config()
+    if what == "add":
+        return model_add(cfg, rest)
+    if what not in ("remove", "load", "unload", "switch"):
+        die("model [list] | add NAME ... | remove NAME | load NAME | unload NAME | switch NAME")
+    names, got, more = options(rest, {"no-wait": False})
+    if not names or more or (what in ("remove", "switch") and len(names) != 1):
+        die("model %s NAME%s" % (what, "..." if what in ("load", "unload") else ""))
+    for name in names:
+        if name not in cfg["pools"]:
+            die("no model \"%s\" (there: %s)" % (name, ", ".join(cfg["pools"]) or "none; bun-engine model add ..."))
+    waits = "no-wait" not in got
+    if what == "remove":
+        del cfg["pools"][names[0]]
+        say("removed : model %s" % names[0])
+        return apply(cfg, waits=waits)
+    if what == "unload":
+        for name in names:
+            cfg["pools"][name]["off"] = True
+        return apply(cfg, waits=waits)
+    for name in names:
+        cfg["pools"][name].pop("off", None)
+    if what == "switch":
+        mine = cards_of(cfg, cfg["pools"][names[0]])
+        for name, m in cfg["pools"].items():
+            if name != names[0] and not m.get("off") and mine & cards_of(cfg, m):
+                m["off"] = True
+    apply(cfg, names, waits, hint="To load it in place of the other one: bun-engine model switch %s" % names[0])
+
+
+# ---- stop, status, logs
+
+def signal_group(group, sig):
+    if members(*group):
+        try:
+            os.killpg(group[0], sig)
+        except ProcessLookupError:
+            pass
+
+
+def gone(name, seconds):
+    end = time.time() + seconds
+    while alive(name):
+        if time.time() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def stop(args):
+    args = ["pool" if a == "pools" else a for a in args]
+    if len(args) > 1 or (args and args[0] not in SERVICES):
+        die("stop what? muse, qwen, embed, pool, web, or nothing for all")
+    names = args or [n for n in SERVICES if load(n)]
+    if not names:
+        say("nothing to stop")
+    for name in names:
+        s = load(name)
+        if not s:
+            say("%-6s not running" % name)
+            continue
+        if not alive(name):
+            forget(name)
+            say("%-6s had already stopped by itself (bun-engine logs %s)" % (name, name))
+            continue
+        # the pool server stops its models itself; only if it is gone, their groups are asked directly
+        for group in (groups(name, s)[:1] if server_runs(name) else groups(name, s)):
+            signal_group(group, signal.SIGTERM)
+        if not gone(name, STOP_WAIT * (6 if name == "pool" else 1)):
+            say("%-6s does not end by itself; killing it" % name)
+            for group in groups(name, s):
+                signal_group(group, signal.SIGKILL)
+            if not gone(name, 10):
+                die("%s still runs (process %s)" % (name, ", ".join(map(str, alive(name)))))
+        forget(name)
+        say("%-6s stopped" % name)
+
+
+def since(seconds):
+    return "%.0f s" % seconds if seconds < 90 else "%.0f min" % (seconds / 60) if seconds < 5400 else "%.1f h" % (seconds / 3600)
+
+
+def service_info(name):
+    """a server that bun-engine started (running or ended), or None"""
+    s = load(name)
+    if not s:
+        return None
+    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"])}
+    if name == "pool" and alive(name) and not server_runs(name):
+        return dict(got, state="broken")
+    if not alive(name):
+        return dict(got, state="stopped", last=next((x for x in reversed(tail(name, 5)) if x.strip()), "")[:150])
+    models = (pool_state(s) or {"models": {}})["models"] if name == "pool" else {}
+    if any(m["state"] == "loading" for m in models.values()):
+        return dict(got, state="loading")
+    if models and all(m["state"] == "ended" for m in models.values()):
+        return dict(got, state="failed")
+    return dict(got, state="ready" if health(s["url"]) == "ready" else "loading")
+
+
+def gpu_cards():
+    try:
+        found = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.used,memory.total", "--format=csv,noheader"],
+                               capture_output=True, text=True, timeout=20, check=True).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [dict(zip(("index", "name", "used", "total"), (x.strip() for x in line.split(",", 3)))) for line in found]
+
+
+def status(args):
+    if args not in ([], ["--json"]):
+        die("status [--json]")
+    services = {name: info for name in SERVICES if (info := service_info(name))}
+    held = {i["port"] for i in services.values() if i["state"] != "stopped"}
+    usual = {p for _, p in SERVICES.values()} | {(read_json(POOLS) or {}).get("port", 8000)}
+    foreign = [port for port in sorted(usual - held) if health(address(port))]
+    cards = gpu_cards()
+    if args:
+        return say(json.dumps({"services": services, "pool": pool_info(), "cards": cards, "foreign": foreign}))
+    for name, i in services.items():
+        if i["state"] == "broken":
+            say("%-6s %-8s the pool server is gone, its models still run: bun-engine stop pool" % (name, "broken"))
+        elif i["state"] == "stopped":
+            say("%-6s %-8s it ended by itself; bun-engine logs %s%s" % (name, "stopped", name, "\n       " + i["last"] if i["last"] else ""))
+        else:
+            say("%-6s %-8s %-36s process %d, up %s" % (name, i["state"], i["url"], i["pid"], since(i["up"])))
+            if name == "pool":
+                for m in pool_info()["models"]:
+                    if m["state"] != "not loaded":
+                        say("       %-10s %s" % (m["name"], m["state"]))
+    if all(i["state"] == "stopped" for i in services.values()):
+        say("nothing is running")
+    for port in foreign:
+        say("note   : a server on port %d answers that was not started with bun-engine" % port)
+    for c in cards:
+        say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
+
+
+def logs(args):
+    follow, n, name = False, 40, None
+    args = ["pool" if a == "pools" else a for a in args]
+    i = 0
+    while i < len(args):
+        if args[i] == "-f":
+            follow = True
+        elif args[i] == "-n" and i + 1 < len(args) and args[i + 1].isdigit():
+            n, i = int(args[i + 1]), i + 1
+        elif args[i] in SERVICES and not name:
+            name = args[i]
+        else:
+            die("logs [muse|qwen|embed|pool|web] [-f] [-n N]")
+        i += 1
+    have = [x for x in SERVICES if os.path.isfile(path(x, "log"))]
+    name = name or max(have, key=lambda x: os.path.getmtime(path(x, "log")), default=None)
+    if name not in have:
+        die("no log yet: nothing was started%s" % (" as " + name if name else ""))
+    with open(path(name, "log"), errors="replace") as f:
+        lines = f.read().splitlines(True)
+        sys.stdout.write("".join(lines[-n:] if n else []))
+        sys.stdout.flush()
+        try:
+            while follow:
+                more = f.read()
+                if more:
+                    sys.stdout.write(more)
+                    sys.stdout.flush()
+                else:
+                    time.sleep(0.3)
+        except KeyboardInterrupt:
+            pass
+
+
+def main(argv):
+    what, rest = (argv[0], argv[1:]) if argv else ("help", [])
+    commands = {"start": start, "stop": stop, "status": status, "logs": logs, "web": web, "pool": pool, "pools": pool, "model": model, "models": model}
+    if what in commands:
+        return commands[what](rest)
+    say(__doc__.rstrip())
+    if what not in ("help", "-h", "--help"):
+        die("no such command: %s (everything else: scripts/bantam.sh)" % what)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

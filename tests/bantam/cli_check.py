@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""bin/bun-engine against stand-in servers: start, status, logs, stop, the pool with several models, and what it must not do.
+No model, GPU or board needed. python3 tests/bantam/cli_check.py"""
+import json
+import os
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def serve(args):
+    """the stand-in: notes how it was started, starts a process of its own (as Strata starts its engine), answers /health"""
+    mode = os.environ.get("STANDIN", "ok")
+    with open(os.environ["STARTS"], "a") as f:
+        f.write(json.dumps(args) + "\n")
+    if mode == "fail" or "--fail" in args:
+        sys.exit("error: not even attention and KV cache fit the GPUs")
+    if "--dry-run" in args:
+        return print("stand-in: dry run")
+    ignore = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)"
+    child = subprocess.Popen([sys.executable, "-c", ignore if mode == "stubborn" else "import time; time.sleep(300)"])
+    with open(os.environ["STARTS"] + ".child", "w") as f:
+        f.write(str(child.pid))
+    print("stand-in: listening", flush=True)
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(503 if mode == "loading" else 200)
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"args": args, "pid": os.getpid(), "child": child.pid, "gpus": os.environ.get("CUDA_VISIBLE_DEVICES")}).encode())
+
+    ThreadingHTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), H).serve_forever()
+
+
+ok = True
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def check(name, cond, got=""):
+    global ok
+    print("[%s] %s%s" % ("PASS" if cond else "FAIL", name, "" if cond else ": " + str(got)), flush=True)
+    ok &= bool(cond)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return str(s.getsockname()[1])
+
+
+def running(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(") ", 1)[1][0] != "Z"
+    except OSError:
+        return False
+
+
+def web_checks(d, env, cli):
+    """the web page: what it serves, who it turns away, and that its commands are those of the tool"""
+    env["BUN_ENGINE_POOLS"] = d + "/web-pools.json"
+    port = free_port()
+    url = "http://127.0.0.1:%s" % port
+
+    def get(path, key=None, host=None, body=None, kind="application/json"):
+        headers = {"X-Bun-Key": key} if key else {}
+        if host:
+            headers["Host"] = host
+        if body is not None:
+            headers["Content-Type"] = kind
+        try:
+            with LOCAL.open(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), headers), timeout=60) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def run(*args, options=""):
+        code, text = get("/api/run", key, body={"args": list(args), "options": options})
+        return code, json.loads(text)
+
+    try:
+        r = cli("web", "--port", port)
+        link = next((x.split()[-1] for x in r.stdout.splitlines() if x.startswith("web     :")), "")
+        key = link.rsplit("#", 1)[-1]
+        check("web: starts and prints its link with a key", r.returncode == 0 and link == "%s/#%s" % (url, key) and len(key) >= 16, r.stdout + r.stderr)
+        check("... the key is only for its owner to read", os.stat(d + "/state/web.key").st_mode & 0o77 == 0)
+        check("... asked again, it prints the same link", link in cli("web").stdout)
+        code, page = get("/")
+        check("the page", code == 200 and "<title>bun-engine</title>" in page and key not in page, code)
+        check("without the key, or with a wrong one: nothing", get("/api/state")[0] == 401 and get("/api/state", "x" * 24)[0] == 401
+              and get("/api/logs?name=web")[0] == 401 and get("/api/run", body={"args": ["stop", "web"]})[0] == 401)
+        check("another host name is turned away (DNS rebinding)", get("/api/state", key, host="evil.example")[0] == 403
+              and get("/", host="evil.example:" + port)[0] == 403)
+        check("a form of another page cannot send commands", get("/api/run", key, body={"args": ["start", "muse"]}, kind="text/plain")[0] == 400)
+        for bad in (["logs", "muse"], ["start", "web"], ["web", "x"], ["stop", "web"], ["start"], ["model", "add", "x", "--"]):
+            code, got = run(*bad)
+            check("web refuses: " + " ".join(bad), code == 400 and "error" in got, got)
+        code, got = run("start", "muse", options="--port %s --ctx 4096" % free_port())
+        check("web: start runs the tool's command without waiting", code == 200 and got["code"] == 0 and "--no-wait" in got["command"], got)
+        for _ in range(100):
+            state = json.loads(get("/api/state", key)[1])
+            if state["services"].get("muse", {}).get("state") == "ready":
+                break
+            time.sleep(0.1)
+        check("web: the state follows", state["services"]["muse"]["state"] == "ready" and state["services"]["web"]["state"] == "ready"
+              and state["pool"]["models"] == [], state)
+        check("web: the log", "stand-in: listening" in json.loads(get("/api/logs?name=muse", key)[1])["text"])
+        code, got = run("stop", "muse")
+        code, dry = run("start", "muse", options="--dry-run -- --flash-attn")
+        check("web: a dry run with engine options starts nothing", "--dry-run" in dry["command"] and not os.path.exists(d + "/state/muse.json"), dry)
+        check("web: stop", got["code"] == 0 and "muse   stopped" in got["output"], got)
+        code, got = run("pool", "add", "big", "--gpus", "0")
+        code, added = run("model", "add", "muse", "--pool", "big", options="--ctx 4096 --chat 'two words'")
+        with open(d + "/web-pools.json") as f:
+            saved = json.load(f)
+        check("web: add a card pool and a model", got["code"] == 0 and added["code"] == 0
+              and saved["pools"]["muse"] == {"engine": "muse", "gpus": "big", "args": ["--ctx", "4096", "--chat", "two words"]}, (got, added, saved))
+        code, got = run("model", "add", "other", "--engine", "muse", "--gpus", "0")
+        check("web: a refusal of the tool arrives as it is", code == 200 and got["code"] != 0 and "GPU 0 is in" in got["output"], got)
+        r = cli("status", "--json")
+        state = json.loads(r.stdout)
+        check("status --json", state["pool"]["models"][0]["state"] == "loads with the server" and state["pool"]["models"][0]["gpus"] == [0]
+              and state["services"]["web"]["url"] == url + "/", state)
+        r = cli("stop")
+        check("stop without a name ends the web server too", "web    stopped" in r.stdout and "nothing is running" in cli("status").stdout, r.stdout)
+    finally:
+        cli("stop")
+
+
+def pool_checks(d, env, cli):
+    """the pool server with stand-in engines: two 6 GB cards as far as nvidia-smi tells"""
+    with open(d + "/nvidia-smi", "w") as f:
+        f.write('#!/bin/sh\ncase "$*" in *index,memory.total*) printf "0, 6144\\n1, 6144\\n";; *) exit 1;; esac\n')
+    os.chmod(d + "/nvidia-smi", 0o755)
+    file = d + "/pools.json"
+    env.update(PATH=d + ":" + env["PATH"], BUN_ENGINE_POOLS=file, USERS_FILE=d + "/no-users",
+               POOLS_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]))
+
+    def cfg():
+        with open(file) as f:
+            return json.load(f)
+
+    def write(value):
+        with open(file, "w") as f:
+            json.dump(value, f)
+
+    def ask(model):
+        req = urllib.request.Request(url + "/v1/chat/completions", json.dumps({"model": model}).encode(), {"Content-Type": "application/json"})
+        try:
+            with LOCAL.open(req, timeout=10) as r:
+                return 200, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    def server():
+        with open(d + "/state/pool.json") as f:
+            return json.load(f)["pid"]
+
+    def out(r):
+        return r.stdout + r.stderr
+
+    r = cli("pool")
+    check("pool without a file: says how to begin", r.returncode == 0 and "no models yet" in r.stdout and not os.path.exists(file), out(r))
+    r = cli("start", "pool")
+    check("start pool without models is refused", r.returncode != 0 and "no models yet" in r.stderr, out(r))
+    port = int(free_port())
+    write({"port": port})
+    url = "http://127.0.0.1:%d" % port
+    cli("pool", "add", "big", "--gpus", "0")
+    r = cli("pool", "add", "small", "--gpus=1", "--vram", "3000")
+    check("pool add: groups of cards", r.returncode == 0 and cfg()["gpu_pools"] == {"big": {"gpus": [0]}, "small": {"gpus": [1], "vram": 3000}}, out(r))
+    r = cli("pool", "add", "gone", "--gpus", "5")
+    check("pool add: a card this PC does not have is refused", r.returncode != 0 and "no GPU 5" in r.stderr and "gone" not in cfg()["gpu_pools"], out(r))
+    r = cli("model", "add", "muse", "--pool", "big", "--", "--ctx", "4096")
+    check("model add: saved for the next start", r.returncode == 0 and "bun-engine start pool" in r.stdout
+          and cfg()["pools"]["muse"] == {"engine": "muse", "gpus": "big", "args": ["--ctx", "4096"]}, out(r))
+    r = cli("model", "add", "qwen", "--pool", "big")
+    check("model add: two models on one card are refused, with the way out", r.returncode != 0 and "GPU 0 is in" in r.stderr
+          and "--off" in r.stderr and "qwen" not in cfg()["pools"], out(r))
+    r = cli("model", "add", "qwen", "--pool", "big", "--off")
+    check("model add --off: in the file, not loaded", r.returncode == 0 and cfg()["pools"]["qwen"]["off"] is True and cfg()["pools"]["qwen"]["engine"] == "strata", out(r))
+
+    r = cli("start", "pool")
+    check("start pool: ready behind one address", r.returncode == 0 and "ready   : muse" in r.stdout and url + "/v1" in r.stdout, out(r))
+    code, muse = ask("muse")
+    check("a request reaches the model it names", code == 200 and muse["args"][:3] == ["muse", "--ctx", "4096"] and "--port" in muse["args"] and muse["gpus"] == "0", muse)
+    code, got = ask("qwen")
+    check("a model that is not loaded: 503 that says so", code == 503 and "not loaded" in got["error"]["message"], got)
+    r = cli("status")
+    check("status lists the pool and its models", "pool   ready" in r.stdout and "muse       ready" in r.stdout, out(r))
+    r = cli("pool")
+    check("pool: every model with where it is and what it does", "model muse" in r.stdout and "pool big" in r.stdout and "not loaded" in r.stdout
+          and url + "/v1" in r.stdout, out(r))
+    r = cli("model", "load", "qwen")
+    check("load on a taken card is refused, naming switch", r.returncode != 0 and "model switch qwen" in r.stderr and cfg()["pools"]["qwen"]["off"] is True, out(r))
+
+    first = server()
+    r = cli("model", "switch", "qwen")
+    check("switch: the other model on the card is unloaded", r.returncode == 0 and "unloaded: muse" in r.stdout and "ready   : qwen" in r.stdout, out(r))
+    check("... with everything it started, the server stays", not running(muse["pid"]) and not running(muse["child"]) and server() == first and running(first))
+    code, qwen = ask("qwen")
+    check("requests follow the switch", code == 200 and qwen["args"][:2] == ["strata", "run"] and ask("muse")[0] == 503, qwen)
+
+    r = cli("model", "add", "tiny", "--engine", "muse", "--pool", "small")
+    code, tiny = ask("tiny")
+    check("a second model on another card is loaded alongside", r.returncode == 0 and "ready   : tiny" in r.stdout and code == 200 and tiny["gpus"] == "1", out(r))
+    check("... vram of the pool reaches it", "CUDA0=3000" in tiny["args"], tiny)
+    code, again = ask("qwen")
+    check("... the running one gave cores up: restarted, and said so", code == 200 and again["pid"] != qwen["pid"] and not running(qwen["pid"])
+          and "qwen is restarted" in r.stdout, out(r))
+    r = cli("model", "unload", "tiny")
+    check("unload never restarts the others", r.returncode == 0 and ask("qwen")[1].get("pid") == again["pid"] and "restarted" not in r.stdout, out(r))
+    r = cli("model", "load", "tiny")
+    check("... and loading it again neither: the cores are free", r.returncode == 0 and ask("qwen")[1].get("pid") == again["pid"] and "restarted" not in r.stdout, out(r))
+    value = cfg()
+    value["pools"]["qwen"]["cores"] = value["pools"]["tiny"]["cores"] = 1
+    write(value)
+    r = cli("pool", "reload")
+    check("reload takes over a file edited by hand", r.returncode == 0 and cfg() == value, out(r))
+    code, qwen = ask("qwen")
+    r = cli("model", "unload", "tiny")
+    check("unload: that model ends, the other keeps running untouched", r.returncode == 0 and "unloaded: tiny" in r.stdout and ask("tiny")[0] == 503
+          and ask("qwen")[1].get("pid") == qwen["pid"], out(r))
+    r = cli("model", "load", "tiny")
+    check("load: back again, nothing else restarts", r.returncode == 0 and ask("tiny")[0] == 200 and ask("qwen")[1].get("pid") == qwen["pid"]
+          and "restarted" not in r.stdout, out(r))
+
+    r = cli("model", "add", "bad", "--engine", "muse", "--gpus", "1", "--vram", "1000", "--cores", "1", "--", "--fail")
+    check("two physical cores are not enough for a third model: refused, not saved", len(os.sched_getaffinity(0)) > 3 or
+          (r.returncode != 0 and "cores" in r.stderr and "bad" not in cfg()["pools"]), out(r))
+    cli("model", "remove", "tiny")
+    r = cli("model", "add", "bad", "--engine", "muse", "--gpus", "1", "--cores", "1", "--", "--fail")
+    check("a model that does not start: said, with the log; the others keep running", r.returncode != 0 and "bad did not start" in r.stderr
+          and "not even attention" in r.stdout and ask("qwen")[0] == 200 and server() == first, out(r))
+    r = cli("status")
+    check("... status shows it as failed", "bad        failed" in r.stdout, out(r))
+    r = cli("model", "remove", "bad")
+    check("model remove", r.returncode == 0 and "bad" not in cfg()["pools"] and ask("bad")[0] == 404, out(r))
+    r = cli("pool", "remove", "big")
+    check("pool remove: refused while a model uses it", r.returncode != 0 and "used by" in r.stderr and "big" in cfg()["gpu_pools"], out(r))
+    r = cli("pool", "remove", "small")
+    check("pool remove", r.returncode == 0 and "small" not in cfg()["gpu_pools"], out(r))
+    r = cli("model", "unload", "qwen")
+    check("everything unloaded: the address stays up", r.returncode == 0 and ask("qwen")[0] == 503 and running(first), out(r))
+    r = cli("model", "load", "muse")
+    code, muse = ask("muse")
+    check("... and takes a model again", r.returncode == 0 and code == 200, out(r))
+    r = cli("start", "pool")
+    check("refused: the pool twice", r.returncode != 0 and "already running" in r.stderr, out(r))
+    r = cli("stop")
+    check("stop ends the pool server and every model", "pool   stopped" in r.stdout and not any(map(running, (first, muse["pid"], muse["child"])))
+          and not os.path.exists(d + "/state/pool.state.json"), out(r))
+
+    cli("start", "pool")
+    code, muse = ask("muse")
+    second = server()
+    os.kill(second, signal.SIGKILL)
+    time.sleep(0.5)
+    r = cli("status")
+    check("a pool server that was killed: status says that the models still run", "broken" in r.stdout and running(muse["pid"]), out(r))
+    r = cli("stop", "pool")
+    check("... and stop ends them", "pool   stopped" in r.stdout and not running(muse["pid"]) and not running(muse["child"]), out(r))
+
+    value = cfg()
+    value["pools"]["muse"]["args"] = ["--fail"]
+    write(value)
+    r = cli("start", "pool")
+    check("no model starts: an error, nothing left running", r.returncode != 0 and "no model of the pool started" in r.stderr
+          and not os.path.exists(d + "/state/pool.json") and "nothing is running" in cli("status").stdout, out(r))
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
+        env.update(BUN_ENGINE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), BUN_ENGINE_STATE=d + "/state",
+                   STRATA_DIR=d + "/strata", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
+
+        def cli(*args, **more):
+            return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *args], env=dict(env, **more), capture_output=True, text=True, timeout=120)
+
+        def started():
+            with open(d + "/starts") as f:
+                return json.loads(f.read().splitlines()[-1])
+
+        def pids(name):
+            with open("%s/state/%s.json" % (d, name)) as f:
+                s = json.load(f)
+            with open(d + "/starts.child") as f:
+                return [s["pid"], int(f.read())]
+
+        r = cli("status")
+        check("status before anything: nothing is running", r.returncode == 0 and "nothing is running" in r.stdout, r.stdout + r.stderr)
+        port = free_port()
+        try:
+            r = cli("start", "muse", "--port", port, "--ctx", "4096")
+            check("start returns when the server answers", r.returncode == 0 and "ready   : http://127.0.0.1:%s/v1" % port in r.stdout, r.stdout + r.stderr)
+            check("the server got its options and the port", started() == ["muse", "--port", port, "--ctx", "4096"], started())
+            r = cli("status")
+            check("status: ready, with address and process", "muse   ready" in r.stdout and port in r.stdout and "process %d" % pids("muse")[0] in r.stdout, r.stdout)
+            r = cli("start", "muse", "--port", free_port())
+            check("refused: the same server twice", r.returncode != 0 and "already running" in r.stderr, r.stdout + r.stderr)
+            r = cli("start", "qwen", "--port", port)
+            check("refused: a port that is taken, naming who has it", r.returncode != 0 and "taken by muse" in r.stderr, r.stdout + r.stderr)
+            r = cli("logs")
+            check("logs shows the server's output", "stand-in: listening" in r.stdout, r.stdout + r.stderr)
+            both = pids("muse")
+            r = cli("stop", "muse")
+            check("stop ends the server and what it started", "muse   stopped" in r.stdout and not any(map(running, both)), r.stdout + r.stderr)
+
+            r = cli("start", "muse", "--port", free_port(), STANDIN="fail")
+            check("a server that does not start: its last lines, an error, nothing left behind",
+                  r.returncode == 1 and "not even attention" in r.stdout and "did not start" in r.stderr and not os.path.exists(d + "/state/muse.json"), r.stdout + r.stderr)
+
+            port = free_port()
+            r = cli("start", "embed", "--port=" + port, "--no-wait", "--", "--port", "1", STANDIN="loading")
+            check("--no-wait returns at once; what is behind \"--\" stays there", r.returncode == 0 and "starting: embed" in r.stdout, r.stdout + r.stderr)
+            for _ in range(100):
+                if os.path.exists(d + "/starts.child") and "loading" in cli("status").stdout:
+                    break
+                time.sleep(0.1)
+            r = cli("status")
+            check("status: loading while the model loads", "embed  loading" in r.stdout and "/v1/embeddings" in r.stdout and started() == ["embed", "--port", port, "--", "--port", "1"], r.stdout)
+            cli("stop")
+
+            cli("start", "muse", "--port", free_port(), STANDIN="stubborn")
+            both = pids("muse")
+            r = cli("stop")
+            check("stop kills what does not end by itself", "killing it" in r.stdout and "muse   stopped" in r.stdout and not any(map(running, both)), r.stdout + r.stderr)
+
+            cli("start", "muse", "--port", free_port())
+            both = pids("muse")
+            os.killpg(both[0], signal.SIGKILL)
+            time.sleep(0.5)
+            r = cli("status")
+            check("status: a server that died is reported", "muse   stopped" in r.stdout and "nothing is running" in r.stdout, r.stdout)
+            r = cli("stop")
+            check("stop: and forgotten", "had already stopped" in r.stdout and not os.path.exists(d + "/state/muse.json"), r.stdout)
+
+            # a number that the system has given to another program since: this one
+            bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+            with open("/proc/sys/kernel/random/boot_id") as f:
+                boot = f.read().strip()
+            with open(d + "/state/muse.json", "w") as f:
+                json.dump({"pid": bystander.pid, "start": 1, "boot": boot, "port": 1, "url": "http://127.0.0.1:1", "time": 0}, f)
+            r = cli("stop", "muse")
+            check("stop leaves another program with the same number alone", "had already stopped" in r.stdout and bystander.poll() is None, r.stdout + r.stderr)
+            bystander.kill()
+            bystander.wait()
+
+            os.makedirs(d + "/strata")
+            tuned = d + "/strata/start-tuned.sh"
+            with open(tuned, "w") as f:
+                f.write("#!/usr/bin/env bash\n# tuned\n exec %s strata run --kv q4_0 \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
+            port = free_port()
+            r = cli("start", "qwen", "--port", port, "--ctx", "8192")
+            check("qwen: with the settings of strata tune", r.returncode == 0 and started() == ["strata", "run", "--kv", "q4_0", "--port", port, "--ctx", "8192"], r.stdout + r.stderr)
+            cli("stop")
+            with open(tuned, "w") as f:
+                f.write("#!/usr/bin/env bash\n# tuned\n exec %s strata run -- --stats \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
+            r = cli("start", "qwen", "--port", port)
+            check("qwen: a tuned start with engine options is left out, so that --port arrives", r.returncode == 0 and "not used here" in r.stdout
+                  and started() == ["strata", "run", "--port", port], r.stdout + r.stderr)
+            cli("stop")
+
+            r = cli("start", "muse", "--dry-run", STANDIN="fail")
+            check("--dry-run stays in the foreground", r.returncode == 1 and "not even attention" in r.stderr and not os.path.exists(d + "/state/muse.json"), r.stdout + r.stderr)
+            for bad in (["start"], ["start", "x"], ["stop", "x"], ["start", "muse", "--port", "no"], ["nothing"]):
+                r = cli(*bad)
+                check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr, r.stdout + r.stderr)
+        finally:
+            cli("stop")
+        web_checks(d, env, cli)
+        if len(os.sched_getaffinity(0)) < 2:
+            print("skip  the pool: needs two physical cores")
+        else:
+            pool_checks(d, env, cli)
+    print("[%s] cli" % ("PASS" if ok else "FAIL"))
+    raise SystemExit(not ok)
+
+
+if __name__ == "__main__":
+    serve(sys.argv[2:]) if sys.argv[1:2] == ["--serve"] else main()
