@@ -9,6 +9,7 @@
 
 #include "bun_engine/iq3_tables.hpp"
 #include "bun_engine/iq3s_table.hpp"
+#include "bun_engine/json_lite.hpp"
 #include "bun_engine/kernels.hpp"
 
 namespace bun_engine::kq {
@@ -296,6 +297,42 @@ void KquantExperts::upload(const Layer& l, bool down, const BlockQ4_K* ch0, cons
     });
 }
 
+void KquantExperts::order(int il, const std::vector<std::vector<int>>& groups) {
+    if (il < 0 || static_cast<size_t>(il) >= layers_.size() || layers_[static_cast<size_t>(il)].slot < 0) throw std::invalid_argument("kquant experts: layer not planned");
+    Layer& l = layers_[static_cast<size_t>(il)];
+    if (l.gu || l.down || !l.gate.empty() || !l.up.empty()) throw std::logic_error("kquant experts: order() comes before the weights");
+    std::vector<int32_t> place(kNExp, -1);
+    int at = 0;
+    for (const std::vector<int>& g : groups) {
+        if (g.size() != static_cast<size_t>(kGroup)) throw std::invalid_argument("kquant experts: a group of layer " + std::to_string(il) + " does not have 4 experts");
+        for (const int e : g) {
+            if (e < 0 || e >= kNExp || place[static_cast<size_t>(e)] >= 0) throw std::invalid_argument("kquant experts: layer " + std::to_string(il) + ": expert missing or twice");
+            place[static_cast<size_t>(e)] = at++;
+        }
+    }
+    if (at != kNExp) throw std::invalid_argument("kquant experts: layer " + std::to_string(il) + ": the groups do not hold every expert");
+    l.place = std::move(place);
+}
+
+int KquantExperts::order_from(const std::filesystem::path& file) {
+    const json::Value j = json::parse_file(file);
+    const json::Value* layers = j.get("layers");
+    if (!layers) throw std::invalid_argument("kquant experts: no \"layers\" in " + file.string());
+    int n = 0;
+    for (size_t il = 0; il < layers_.size(); ++il)
+        if (layers_[il].slot >= 0)
+            if (const json::Value* groups = layers->get(std::to_string(il))) {
+                std::vector<std::vector<int>> g;
+                for (const json::Value& x : groups->arr()) {
+                    const std::vector<int32_t> ids = x.ints();
+                    g.emplace_back(ids.begin(), ids.end());
+                }
+                order(static_cast<int>(il), g);
+                ++n;
+            }
+    return n;
+}
+
 void KquantExperts::load(int il, Part part, int type, const uint8_t* data) {
     if (il < 0 || static_cast<size_t>(il) >= layers_.size() || layers_[static_cast<size_t>(il)].slot < 0) throw std::invalid_argument("kquant experts: layer not planned");
     Layer& l = layers_[static_cast<size_t>(il)];
@@ -303,7 +340,10 @@ void KquantExperts::load(int il, Part part, int type, const uint8_t* data) {
     const size_t bb = block_bytes(type), stride = static_cast<size_t>(per_expert);
     std::vector<BlockQ4_K> q(static_cast<size_t>(per_expert * kNExp));
     pool_.parallel_for(kNExp, [&](int64_t e0, int64_t e1, int) {
-        to_q4k(type, data + static_cast<size_t>(e0 * per_expert) * bb, q.data() + e0 * per_expert, (e1 - e0) * per_expert);
+        for (int64_t e = e0; e < e1; ++e) {  // expert e at its place: from here on the place is its number
+            const int64_t p = l.place.empty() ? e : l.place[static_cast<size_t>(e)];
+            to_q4k(type, data + static_cast<size_t>(e * per_expert) * bb, q.data() + p * per_expert, per_expert);
+        }
     });
     // the CPU's tail rows of both halves, per expert
     const auto keep = [&](std::vector<BlockQ4_K>& dst, const BlockQ4_K* h0, const BlockQ4_K* h1, size_t blk) {
@@ -380,10 +420,13 @@ void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const in
         int32_t start[kNExp + 1] = {};
         for (int t = 0; t < nt; ++t)
             for (int k = 0; k < n_used; ++k) {
-                const int32_t e = sel[(b + t) * ld_sel + k];
+                int32_t e = sel[(b + t) * ld_sel + k];
+                if (e != -1) {
+                    if (e < 0 || e >= kNExp) throw std::out_of_range("kquant experts: expert id out of range");
+                    if (!l.place.empty()) e = l.place[static_cast<size_t>(e)];
+                }
                 expert_[static_cast<size_t>(t * n_used + k)] = e;
                 if (e == -1) continue;  // not ours (a cache hit on the GPU): its output is zero
-                if (e < 0 || e >= kNExp) throw std::out_of_range("kquant experts: expert id out of range");
                 ++start[e + 1];
             }
         for (int e = 0; e < kNExp; ++e) start[e + 1] += start[e];

@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -181,12 +184,18 @@ int main(int argc, char**) {
     CHECK(kq::layer_capacity(1) == 10 && kq::layer_capacity(2) == 21 && kq::layer_capacity(3) == 31 && kq::layer_capacity(4) == 40, "layer capacity");
     std::vector<float> first, first_one;
     // rounds 4 and 5 plan 40 layers (2 loaded), so the CPU computes its share of the rows; round 6 uses the arithmetic of the RTL
-    for (int round = 1; round <= 7; ++round) {  // 7: round 3 with down rows moved to the CPU
+    std::vector<int> shuffled(kq::kNExp);
+    std::iota(shuffled.begin(), shuffled.end(), 0);
+    std::shuffle(shuffled.begin(), shuffled.end(), std::mt19937(5));
+    std::vector<std::vector<int>> groups;
+    for (int e = 0; e < kq::kNExp; e += kq::kGroup) groups.emplace_back(shuffled.begin() + e, shuffled.begin() + e + kq::kGroup);
+    // 7: round 3 with down rows moved to the CPU; 8: round 4 with other experts sharing the down matrices
+    for (int round = 1; round <= 8; ++round) {
         const int n = round <= 3 ? round : round == 5 ? 1 : 3;
         const kq::CpuOptions cpu{.speed = round == 7 ? 1e12 : 0};
         const bool dsp = round == 6;
         std::vector<int> planned{3, 7};
-        if (round == 4 || round == 5 || round == 7)
+        if (round == 4 || round == 5 || round == 7 || round == 8)
             for (int l = 0; l < 40; ++l)
                 if (l != 3 && l != 7) planned.push_back(l);
         std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
@@ -198,7 +207,18 @@ int main(int argc, char**) {
             bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
         }
         kq::KquantExperts ex(std::move(bs), planned, 2, cpu);
-        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5 || round == 7), "CPU rows only when the boards are full");
+        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5 || round == 7 || round == 8), "CPU rows only when the boards are full");
+        if (round == 8) {  // as scripts/expert_groups.py writes them; there is no layer 99
+            const auto file = std::filesystem::temp_directory_path() / "bun_engine_test_groups.json";
+            {
+                std::ofstream f(file);
+                std::string list;
+                for (const auto& g : groups) list += (list.empty() ? "[[" : ",[") + std::to_string(g[0]) + "," + std::to_string(g[1]) + "," + std::to_string(g[2]) + "," + std::to_string(g[3]) + "]";
+                f << "{\"group\": 4, \"layers\": {\"7\": " << list << "], \"99\": []}, \"touched\": {\"found\": 2.2}}\n";
+            }
+            CHECK(ex.order_from(file) == 1, "one planned layer is in the file");
+            std::filesystem::remove(file);
+        }
         ex.load(7, kq::Part::Down, td, down.data());
         CHECK(!ex.ready(7), "a layer without gate / up is not ready");
         ex.load(7, kq::Part::Up, tg, up.data());
@@ -212,11 +232,16 @@ int main(int argc, char**) {
         std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
         CHECK(rel < (argc > 1 ? 0.12 : 0.04), "%d boards: outputs differ", n);
         if (round == 1) first = out;
-        else if (!dsp) CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
+        else if (round == 8) {  // the same results, up to the rounding of other down jobs
+            double far = 0;
+            for (size_t i = 0; i < out.size(); ++i) far = std::max(far, std::fabs(static_cast<double>(out[i]) - first[i]));
+            CHECK(far < 1e-2 * std::sqrt(s2 / static_cast<double>(ref.size())), "grouped experts: worst difference %.3g", far);
+            std::printf("  grouped experts: worst difference to experts 0-3, 4-7, ...: %.3g\n", far);
+        } else if (!dsp) CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
         std::vector<float> one(static_cast<size_t>(K) * kq::kE);
         ex.compute(7, 1, x.data() + 5 * kq::kE, kq::kE, sel.data() + 5 * 256, 256, K, one.data());
         if (round == 1) first_one = one;
-        else if (!dsp) CHECK(one == first_one, "round %d: one token differs from one board", round);
+        else if (!dsp && round != 8) CHECK(one == first_one, "round %d: one token differs from one board", round);
         double w = 0;
         for (size_t i = 0; i < one.size(); ++i) w = std::max(w, std::fabs(static_cast<double>(one[i]) - out[static_cast<size_t>(5 * K * kq::kE) + i]));
         std::vector<int32_t> some(sel);  // cache misses only: the other slots are -1 and must come back as zero
@@ -253,6 +278,27 @@ int main(int argc, char**) {
         CHECK(apart < tol, "experts that share a down job: worst difference %.3g (tolerance %.3g)", apart, tol);
         std::printf("  shared down jobs: worst difference %.3g\n", apart);
         CHECK(w < 1e-3 * std::sqrt(s2 / static_cast<double>(ref.size())) * 10, "decode and batch agree");
+    }
+    {   // groups that do not hold every expert once, or that come too late, are refused
+        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
+        bs.push_back(std::make_unique<fpga::MockFpgaTransport>(fpga::MockOptions{}));
+        kq::KquantExperts ex(std::move(bs), {3}, 1, {.speed = 0});
+        const auto refused = [&](const std::vector<std::vector<int>>& g) {
+            try {
+                ex.order(3, g);
+            } catch (const std::logic_error&) {  // std::invalid_argument is one
+                return true;
+            }
+            return false;
+        };
+        auto twice = groups, missing = groups, wide = groups;
+        twice[1][0] = twice[0][0];
+        missing.pop_back();
+        wide[0].push_back(wide[1].back());
+        wide[1].pop_back();
+        CHECK(refused(twice) && refused(missing) && refused(wide), "bad groups were taken");
+        ex.load(3, kq::Part::Gate, tg, gate.data());
+        CHECK(refused(groups), "groups after the weights were taken");
     }
     // one wrong bit in board memory must stop the upload, wherever it is
     for (const int64_t word : {int64_t{8 + 24 * 512 * 77 + 3}, int64_t{8 + 24 * 512 * 77 + 4 * 16 * 512 + 5}}) {  // a gate / up row, a down row

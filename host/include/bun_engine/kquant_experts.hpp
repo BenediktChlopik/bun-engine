@@ -27,6 +27,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -90,6 +91,12 @@ public:
     // Opened transports are not expected; the object opens and closes them.
     KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, CpuOptions cpu = {});
 
+    // Which experts share a down matrix (scripts/expert_groups.py): groups of kGroup experts, every one of the layer's kNExp once.
+    // Before the layer's weights are loaded; without it experts 0-3, 4-7, ... share one.
+    void order(int layer, const std::vector<std::vector<int>>& groups);
+    // order() for every planned layer that the file of scripts/expert_groups.py lists ({"layers": {"3": [[e, e, e, e], ...]}});
+    // returns how many layers those were.
+    int order_from(const std::filesystem::path& file);
     // Uploads one whole expert tensor [n_in, n_out, 256] (gate and up of a layer are sent together).
     void load(int layer, Part part, int ggml_type, const uint8_t* data);
     bool ready(int layer) const;
@@ -106,6 +113,7 @@ private:
         int slot = -1;
         std::vector<BlockQ4_K> gate, up;           // waiting for the other one
         std::vector<BlockQ4_K> cpu_gu, cpu_dn;     // the CPU's rows: per expert [gate tail | up tail] and [down tail Ch0 | Ch1]
+        std::vector<int32_t> place;                // of each expert among the layer's, order(); empty: its own number
         bool gu = false, down = false;
     };
     struct Job {  // up to 32 positions: gate / up of expert `id`, or down of group `id`

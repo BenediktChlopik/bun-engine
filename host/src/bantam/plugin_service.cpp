@@ -84,7 +84,10 @@ kq::KquantExperts& Service::kquant() {
     const std::string bw = env("BUN_ENGINE_CPU_BW", "0");
     cpu.speed = bw == "auto" ? kq::CpuOptions::kMeasure : 1e9 * std::max(0.0, std::atof(bw.c_str()));
     cpu.extra_ram = spare_ram();
-    kq_ = std::make_unique<kq::KquantExperts>(open_boards(f), kq_layers(), threads(), cpu);
+    auto ex = std::make_unique<kq::KquantExperts>(open_boards(f), kq_layers(), threads(), cpu);
+    if (const std::string path = env("BUN_ENGINE_EXPERT_GROUPS"); !path.empty())
+        std::fprintf(stderr, "[bun-engine] experts of %d layers grouped as in %s\n", ex->order_from(path), path.c_str());
+    kq_ = std::move(ex);
     const kq::RowPlan& p = kq_->rows();
     std::fprintf(stderr, "[bun-engine] %zu expert layers go to %d FPGA board(s), %.0f %% of their weights to the CPU (%.1f GiB of RAM)\n", kq_layers().size(), f.cards,
                  100.0 * p.cpu_share(), static_cast<double>(p.cpu_bytes(static_cast<int>(kq_layers().size()))) / (1 << 30));
