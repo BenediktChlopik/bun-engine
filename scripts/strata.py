@@ -321,7 +321,7 @@ def run(argv):
         say("model   : your own files \"%s\"" % a.label)
     say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
     if ram_gib() < 24:
-        say("warning : %.0f GB of RAM; the experts alone take 14 GB of it, with less than 24 GB they are read from disk again and again" % ram_gib())
+        say("warning : %.0f GB of RAM; the experts take 14 GB, what does not fit is read from the SSD (offloading, slower)" % ram_gib())
     large_pages(cfg)
     if cfg.get("env", {}).get("STRATA_STORE") == "1":
         say("lookup  : drafts also from earlier requests%s; every client of this server shares that memory" % "".join(" and " + p for p in (a.lookup, a.lookup_text) if p))

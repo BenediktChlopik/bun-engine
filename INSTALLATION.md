@@ -6,7 +6,7 @@ around a failed check: report it.
 
 On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not from `apt-get`.
 
-## 1. Qwen4 on an RTX 2060 or GTX 1660 (from 16 GB RAM)
+## 1. Qwen4 on an RTX 2060 or GTX 1660 (16 GB RAM, 256K window)
 
 Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
 
@@ -17,23 +17,25 @@ and Strata's own PC check took the cards. No model was downloaded, installed or 
 |---|---|---|
 | GPU | RTX 2060 (6 GB). GTX 1660 as second card. A GTX 1660 alone passes Strata's card check but has never run it | `nvidia-smi` lists it |
 | Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
-| RAM | 16 GB installs, but is **too little to run well** (below). 24 GB or more is better | `free -g` |
+| RAM | 16 GB is enough: what does not fit in it is read from the SSD (offloading), slower | `free -g` |
 | Disk | SSD with about 50 GB free | `df -h .` |
 | Tools | git, aria2, Python 3.10 or newer with venv | `python3 -c 'import venv, ensurepip'` prints nothing |
 
-**With 16 GB RAM:** Strata's own memory plan for this file wants about 30 GiB of card and RAM together at a 64K window. One 6 GB card and 16 GB make 22 GB.
-Setup warns and goes on; Strata says the model may not load or may be very slow, because parts are read from the SSD. Close other programs, and use
-`--ctx 65536` (it saves about 2 GB against the default 262144). With 24 GB or more you may leave `--ctx` out.
+**The 256K window on 16 GB works by offloading.** The experts (about 14 GB) do not all stay in RAM; Strata reads what does not fit from the SSD by itself,
+with nothing to set. The older part of the window is in RAM as well (about 3 GB at 256K). That is slower than with everything in RAM; how much is **not
+measured**. Setup warns that the model may not load or may be very slow: go on, and report what happens. Close other programs first. To free about 1 GB of
+RAM and keep 256K, add `--kv q4_0` to `run` (answers change a little).
 
 Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On NixOS first do [the NixOS steps](#nixos).
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --ctx 65536 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the RTX 2060
-scripts/bantam.sh strata setup --ctx 65536            # check: the last line starts with "ready"
-scripts/bantam.sh strata run --ctx 65536 --dry-run    # check: "cards" says the RTX 2060 computes; with two cards the GTX 1660 holds experts
-scripts/bantam.sh strata run --ctx 65536              # the first start takes a few minutes
+scripts/bantam.sh strata setup --ctx 262144 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the RTX 2060
+scripts/bantam.sh strata setup --ctx 262144            # check: the last line starts with "ready"
+scripts/bantam.sh strata run --ctx 262144 --dry-run    # check: "cards" says the RTX 2060 computes (with two cards the GTX 1660 holds experts);
+                                                       # "window" says 262144 tokens, 32768 of them on the card. A RAM warning is expected
+scripts/bantam.sh strata run --ctx 262144              # the first start takes a few minutes
 ```
 
 In a second terminal:
@@ -44,7 +46,9 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
 ```
 
-If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+In the engine log (`runs/strata/src/terminal/strata-*.log`), `not enough RAM for the expert arena` or `experts via mmap` means it offloads to the SSD:
+expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+With the GTX 1660 alone also read [its notes](#a-gtx-1660-computes-the-model).
 
 ---
 
@@ -306,7 +310,7 @@ setup install its ready-made engine and prepare the model, and starts it with se
 | Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | CUDA toolkit | not needed | - |
 | Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
-| RAM | 16 GB (target): too little for all experts, parts are read from the SSD, slower, not measured; it may not load. 24 GB or more is better | `free -g` |
+| RAM | 16 GB (target), also for the 256K window: experts that do not fit are read from the SSD (offloading), slower, not measured | `free -g` |
 | Disk | SSD with about 50 GB free: 28 GB model, 20 GB prepared files | `df -h .` |
 
 Ask the human before the first two commands: they download about 28 GB and 3 GB.
@@ -1011,7 +1015,7 @@ runs/strata/start-tuned.sh               # starts the fastest
 CARDS=1 scripts/bantam.sh dual --strata  # the same with one board as a second server on port 8081
 ```
 
-Needs driver 580 or newer, 16 GB of RAM (tight: parts are read from the SSD, it may not load; 24 GB or more is better) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
+Needs driver 580 or newer, 16 GB of RAM (what does not fit is read from the SSD: slower, not measured) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
 Every step with its check: [this guide](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 
 #### GPUs: llama.cpp

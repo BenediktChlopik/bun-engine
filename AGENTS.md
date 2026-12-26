@@ -15,10 +15,11 @@
 
 - Plan, default and document for this PC (values from issue #5; RAM set to 16 GB by the user on 26 December 2026). Say so where something needs more.
   - NixOS 25.05, kernel 7.3.7 ([`shell.nix`](shell.nix)); Ryzen 7 5800X (8C/16T, AVX2)
-  - **16 GB RAM**; one **RTX 3060 12 GB** (driver 595, sm_86); NVMe SSD with about 60 GB free
+  - **16 GB RAM** (a hard cap: do not plan for more); one **RTX 3060 12 GB** (driver 595, sm_86); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
+- Qwen4 uses the **256K window** and offloads what does not fit in RAM to the SSD, even though it is slower (set by the user on 26 December 2026).
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
-  parts are read from the SSD (slower, not measured). Strata warns and may not load the model.
+  parts are read from the SSD (slower, not measured). Strata warns that it may not load the model.
 - Outside the scope (they need more): `dual`, 2 MB memory pages and the host-only AitherZeal path (32 GB or more), two models at once (24 GB or
   more and a second GPU).
 - Measurements and speed estimates made with 32 GB or more do not carry over.
