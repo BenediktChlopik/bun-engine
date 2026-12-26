@@ -10,6 +10,7 @@ from strata import die, say
 from tune import free_port, run_once
 
 LAUNCH = shlex.split(os.environ.get("STRATA_LAUNCH", "")) or [S.ROOT + "/scripts/bantam.sh", "strata", "run"]  # the tests replace it
+SMALL_CARD = 8192  # MiB: an RTX 2060 or GTX 1660 has 6144
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "STRATA_DIR", "THREADS")
 
 
@@ -43,6 +44,7 @@ def tune(argv):
     long = a.ctx >= S.LONG and a.fill
     a.fill = min(a.fill, max(a.ctx - 8192, 0))  # the long prompt must fit the window beside the answers
     results, best = [], None
+    small = next((g[2] for g in gpus if g[0] == main), 0) <= SMALL_CARD
 
     def measure(label, c, fill, tokens=None):
         port = free_port()
@@ -74,8 +76,10 @@ def tune(argv):
             best = r
         return better
 
-    say("every try loads the model again: about %d minutes in all" % (60 if long else 40))
+    say("every try loads the model again: about %d minutes in all" % ((70 if small else 60) if long else 40))
     go("as set up")
+    if not best and a.ctx >= S.LONG:  # on a 6 GB card the usual window on the card may be what does not fit
+        go("again, 8192 tokens of the window on the card", {"--kv-resident": 8192})
     if not best:
         die("it does not start; see %s/tune.log" % S.STATE)
     on = lambda k: best["config"]["args"].get(k)
@@ -113,7 +117,7 @@ def tune(argv):
         say("now behind a long prompt")
         c = best["config"]
         r = measure("the best so far", c, a.fill)
-        if "error" in r:
+        if "error" in r:  # perhaps the window on the card: the tries below change it
             say("%-40s failed: %s" % (r["label"], r["error"]))
         else:
             best = r
@@ -124,11 +128,14 @@ def tune(argv):
                 go(label, env=env, key="filled", margin=1.01, offer=True)
             if rest and on("--helpers") is None and not on("--split") and str(on("--draft") or "mtp").startswith("mtp"):
                 go("card %d: the first 12 layers" % rest[0], split(12), key="filled")  # it then also keeps the window of these layers
-            for n in (16384, 65536, 131072):
-                if n < a.ctx:
-                    go("%d tokens of the window on the card" % n, {"--kv-resident": n}, key="filled")
-            if a.kv == "int8":
-                go("the window in 4 bits (--kv q4_0)", {"--kv": "q4_0"}, key="filled", margin=1.03, offer=True)
+        # a small card gains room for experts with less of the window on it: Strata's own setup keeps 8192 there
+        for n in ((16384, 8192, 4096) if small else (16384,)) + (65536, 131072):
+            if n < a.ctx:
+                go("%d tokens of the window on the card" % n, {"--kv-resident": n}, key="filled")
+        if a.kv == "int8":
+            go("the window in 4 bits (--kv q4_0)", {"--kv": "q4_0"}, key="filled", margin=1.03, offer=True)
+        if "filled" not in best:
+            say("warning : nothing ran behind the long prompt; see %s/tune.log" % S.STATE)
     path = S.STATE + "/start-tuned.sh"
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by scripts/bantam.sh strata tune: %.1f tok/s\n%s exec %s \"$@\"\n"

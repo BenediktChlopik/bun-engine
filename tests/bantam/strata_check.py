@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SMI = """#!/bin/sh
 case "$*" in
-  *index,name,memory.total,memory.used*) if [ "$ALONE" ]; then printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n'; else
+  *index,name,memory.total,memory.used*) if [ "$BIG" ]; then printf '0, NVIDIA GeForce RTX 3060, 12288, 5\\n'; elif [ "$ALONE" ]; then printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n'; else
     printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n1, NVIDIA GeForce RTX 2060, 6144, 412\\n'; fi ;;
   *driver_version*) echo ${DRIVER:-590.48.01} ;;
   *) echo 7.5 ;;
@@ -40,7 +40,10 @@ def serve(argv):
     if cfg.get("mtp") is not False:
         gen += {2: 3, 3: 5, 4: 4}[cfg["qwen4_mtp_spec"]] + 3 * (cfg.get("qwen4_draft_vocab") == "latin") + 1.5 * cfg["qwen4_mtp"].endswith("mtp-rt-small")
     gen += 6 * (env.get("STRATA_EXP_MODE") == "8") - 20 * (env.get("STRATA_SIDE_MIXER") == "2") + 0.1 * (env.get("STRATA_L3_PF") == "1")
-    rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + {"16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")] + 9 * (value("--kv") == "q4_0")
+    if os.environ.get("TIGHT") and value("--kv-resident") == "32768":  # a card on which the usual window does not fit
+        sys.exit("strata: error: not enough video memory")
+    rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + 9 * (value("--kv") == "q4_0") + {
+        "4096": -5, "8192": 8 if os.environ.get("LITTLE") else -1, "16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")]
     gen += 3 * (env.get("STRATA_Q8_V70") == "1")
     rows += 4 * (env.get("STRATA_SELECT_SIMT") == "1")
     reads = 1100 if env.get("STRATA_SM75_PERF") == "0" else 900  # only the prompt is faster
@@ -211,6 +214,18 @@ def main():
         r5 = strata("tune", "--ctx", "65536", "--tokens", "8", ALONE="1")
         check("tune, 64K window: the long prompt is cut to fit it", r5.returncode == 0 and "behind 57344 tokens" in r5.stdout
               and not any(x.startswith("the best so far") and "failed" in x for x in r5.stdout.splitlines()), r5.stdout + r5.stderr)
+        tuned = lambda: open(d + "/strata/start-tuned.sh").read()
+        tried = lambda r, n: any(x.startswith("%d tokens of the window on the card" % n) for x in r.stdout.splitlines())
+        r6 = strata("tune", "--tokens", "8", "--fill", "30000", "--main", "1", "--helpers", "none", LITTLE="1")
+        check("tune, 6 GB card alone: less of the window on it is tried and kept where faster", r6.returncode == 0 and tried(r6, 8192) and tried(r6, 4096)
+              and "--kv-resident 8192" in tuned() and "--main 1 --helpers none" in tuned(), tuned() + r6.stdout + r6.stderr)
+        r7 = strata("tune", "--tokens", "8", "--fill", "30000", BIG="1")
+        check("tune, 12 GB card: no window under 16384 tries", r7.returncode == 0 and tried(r7, 16384) and not tried(r7, 8192) and not tried(r7, 4096),
+              r7.stdout + r7.stderr)
+        r8 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1", TIGHT="1")
+        check("tune: if the usual window on the card does not start, 8192 tokens are tried", r8.returncode == 0 and "again, 8192 tokens" in r8.stdout
+              and "--kv-resident 32768" not in tuned() and "--kv-resident" in tuned(), tuned() + r8.stdout + r8.stderr)
+        strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")  # back to what "check" below compares
         r = strata("check", ALONE="1")
         check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
         r = strata("check", ALONE="1", BREAK="1")

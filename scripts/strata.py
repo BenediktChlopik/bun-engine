@@ -22,6 +22,8 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
+        On a card of 8 GB or less also with only 16384, 8192 or 4096 tokens of the window on the card (more room for experts).
+        One card alone: --main N --helpers none
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
 build   [-- cmake options]  compile the pinned engine as it is, beside the installed one (runs/strata/own; CUDA toolkit needed); then "run --own"
 lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
