@@ -51,6 +51,32 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 With the GTX 1660 alone also read [its notes](#a-gtx-1660-computes-the-model).
 
+### Each card alone at 256K: tune and measure
+
+For issues [#14](https://github.com/BenediktChlopik/bun-engine/issues/14) (RTX 2060) and [#16](https://github.com/BenediktChlopik/bun-engine/issues/16)
+(GTX 1660). `nvidia-smi -L` gives the card numbers; below the RTX 2060 is `0` and the GTX 1660 is `1`. With a third card in the PC, run
+`strata setup --ctx 262144 --main 0` so that setup takes the 2060. Stop a running server first (`bin/bun-engine stop qwen`). Finish one card
+before the next: `tune` overwrites `runs/strata/start-tuned.sh`, and `measure` starts with it.
+
+```bash
+# RTX 2060 (issue #14)
+scripts/bantam.sh strata tune --main 0 --helpers none      # an hour or more; check: the last lines start with "best" and "start it"
+scripts/bantam.sh strata check                             # check: "same answers" or "nothing to check"
+MEASURE_DIR=runs/measure/2060 scripts/bantam.sh measure qwen --fill 245000 -- --main 0 --helpers none
+
+# GTX 1660 (issue #16): the same with its number
+scripts/bantam.sh strata tune --main 1 --helpers none
+scripts/bantam.sh strata check
+MEASURE_DIR=runs/measure/1660 scripts/bantam.sh measure qwen --fill 245000 -- --main 1 --helpers none
+```
+
+Send back `runs/measure/2060/qwen.md` and `runs/measure/1660/qwen.md`. Each has the speed in a new chat and behind 245,000 tokens, the most RAM
+and swap in use, and the same with `--kv q4_0` beside the answers of both, to judge what the smaller window format changes.
+
+**What `tune` does for 6 GB.** The part of the window that stays on the card (32,768 tokens) takes room from the experts. `tune` also tries 16,384,
+8,192 and 4,096 (8,192 is what Strata's own setup takes on such a card; it frees about 340 MiB, roughly 250 experts) and keeps one only if it is
+faster behind the long prompt. If 32,768 does not start at all, it goes on with 8,192. **Never run on either card:** no speed gain is known yet.
+
 ---
 
 **For every other setup, install this way:**
@@ -367,7 +393,8 @@ bin/bun-engine start qwen                 # from now on: uses runs/strata/start-
 - Memory is the tight part. `tune` tries the smaller draft layer (0.4 GB less on the card). A monitor on another card frees more.
 
 **All numbers in one report** (with the tuned settings, if there are any): `scripts/bantam.sh measure qwen` writes `runs/measure/qwen.md`, send this back.
-It also measures behind a long prompt and 2 requests at once.
+It also measures behind a long prompt, with the window in 4 bits and 2 requests at once, and notes the most RAM and swap in use. For an RTX 2060 or
+GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 
 **Two cards** can work together in three ways. `tune` tries them all:
 
@@ -382,7 +409,7 @@ It also measures behind a long prompt and 2 requests at once.
 | Option | Effect |
 |---|---|
 | `--ctx 32768` | everything on the card: about as fast in a new chat, a little more room for experts |
-| `--kv-resident N` | tokens of the window that stay on the card (32768). `strata-*.log` in `runs/strata/src/terminal` says `OVERFLOW (too few resident cells)` if that is too little |
+| `--kv-resident N` | tokens of the window that stay on the card (32768; on a card of 8 GB or less `tune` also tries 16384, 8192 and 4096). `strata-*.log` in `runs/strata/src/terminal` says `OVERFLOW (too few resident cells)` if that is too little |
 | `--kv q4_0` | half the space, answers change a little |
 | `tune --fill 150000` | tunes behind a longer prompt than the default 70000 tokens; every such try takes several minutes |
 
