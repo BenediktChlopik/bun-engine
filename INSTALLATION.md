@@ -414,7 +414,7 @@ Dense model, other files and another planner than Qwen4. Default file: ternary h
 need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of free RAM with `CARDS=0`. On one RTX 3060 the Q4_K file is the
 main path ([Muse Glimmer Q4_K on one RTX 3060](#muse-glimmer-q4_k-on-one-rtx-3060-12-gb-the-main-path-for-muse)); the 3-bit file is the faster choice on that card.
 ```bash
-scripts/bantam.sh build-fast                  # check: ends with "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
+scripts/bantam.sh build-fast                  # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
 scripts/bantam.sh download muse-q4k
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 scripts/bantam.sh muse --dry-run      # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
@@ -457,9 +457,10 @@ scripts/bantam.sh build-fast                      # check: no error at the end
 scripts/bantam.sh download muse-q4k               # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 ```
-3. Check the memory plan before the first run. It shows how much of the model and KV cache fit on the card (`--plan-compare` prints the
-   video memory per part):
+3. Check the memory plan before the first run. `--dry-run` shows what goes on the card and the video memory per part (the `VRAM    :`
+   line). `--plan-compare` lists, per KV cache type and buffer size, how many layers stay off the card:
 ```bash
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --plan-compare
 ```
 4. Run:
@@ -474,8 +475,11 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh mu
 
 #### Second option on one RTX 3060 12 GB: Muse ternary
 
-The ternary files fit the 3060 whole, so there is no spill to system RAM. They answer worse than Q4_K: perplexity 9.25 for the hybrid and
-16.93 for the pure file, against 6.3 for Q4_K (the authors' WikiText-2 numbers, [docs/muse.md](docs/muse.md#the-model-files)).
+The ternary files fit the 3060 whole, with no layer in system RAM, if enough of its memory is free: about 11,150 MiB for the hybrid and
+8,500 MiB for the pure file (planned at 16K, not measured on a card). Check with `nvidia-smi --query-gpu=memory.free --format=csv`. A
+desktop on the same card can leave too little for the hybrid: run the PC without one, or take the pure file. They answer worse than Q4_K:
+perplexity 9.25 for the hybrid and 16.93 for the pure file, against 6.3 for Q4_K (the authors' WikiText-2 numbers,
+[docs/muse.md](docs/muse.md#the-model-files)).
 
 - **Hybrid** (default, 11.7 GB): estimated 22-23 tok/s on the 3060 alone, 16K, no draft. **Nothing measured.**
 - **Pure ternary** (8.8 GB): estimated ~34 tok/s, same conditions. **Nothing measured.**
@@ -484,7 +488,7 @@ The ternary files fit the 3060 whole, so there is no spill to system RAM. They a
 scripts/bantam.sh build-fast                                  # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # still set from the Q4_K steps: muse would run that file
 scripts/bantam.sh download muse                               # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --dry-run   # check: a plan, no error
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
