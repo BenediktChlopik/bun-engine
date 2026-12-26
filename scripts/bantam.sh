@@ -297,6 +297,9 @@ muse() {
     esac
   done
   ((fast)) && model="${MUSE_MODEL:-$MUSE_FAST}"
+  if ((fast)) && [[ -n "${MUSE_MODEL:-}" && "$MUSE_MODEL" != "$MUSE_FAST" ]]; then  # easy to leave exported from the IQ3 steps
+    echo "note: MUSE_MODEL is set, so --fast runs $MUSE_MODEL, not the file of download muse-fast (unset MUSE_MODEL)"
+  fi
   [[ -f "$model" ]] || die "model not found: $model (scripts/bantam.sh download muse$( ((fast)) && echo -fast), or set MUSE_MODEL)"
   [[ -x "$bin/llama-server" && -x "$bin/llama-fit-params" ]] || die "the newer engine is not built: scripts/bantam.sh build-fast"
   ((CARDS == 0)) || [[ -f "$FAST_PLUGIN" ]] || die "no FPGA plugin for this engine: scripts/bantam.sh build-fast"
@@ -356,10 +359,11 @@ worker() {
 fetch() {
   command -v aria2c >/dev/null || die "install aria2c"
   mkdir -p "$3"
-  "$BANTAM/scripts/dl.sh" "$@"
+  bash "$BANTAM/scripts/dl.sh" "$@"  # not executed directly: its #!/bin/bash does not exist on NixOS
 }
 
 check_sha256() {
+  [[ -f "$1" ]] || die "no such file: $1"
   echo "$2  $1" | sha256sum --check --quiet || die "wrong checksum: delete $1 and download it again"
   echo "checksum ok: $1"
 }
@@ -413,10 +417,14 @@ case "$cmd" in
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   download) need_submodule
     case "${1:-}" in
-      muse-q4k) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;  # the boards take only this one
+      muse-q4k)  # the boards take only this one. The checksums here and below are the hub's of 26 December 2026.
+        [[ "${2:-}" == --verify-only ]] || fetch meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR"
+        check_sha256 "$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf" ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91 ;;
       # ternary feed-forward weights (HCHs), TQ1_0 repacks: GPUs through build-fast, the boards cannot take them
-      muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
-      muse | muse-ternary-hybrid) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR" ;;
+      muse-ternary) fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf "$MUSE_DIR" ;;
+      muse | muse-ternary-hybrid)
+        [[ "${2:-}" == --verify-only ]] || fetch HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf "$MUSE_DIR"
+        check_sha256 "$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf" 8f3efe68862e4ab8109b3c3d32a09777354ab06ef7d9667323d2654aef6643fd ;;
       # IQ3_XXS (AtomicChat, Apache 2.0), 3 bit: fits a 12 GB card whole. The checksum is the hub's of 25 December 2026.
       muse-iq3) if [[ "${2:-}" != --verify-only ]]; then fetch AtomicChat/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-IQ3_XXS.gguf "$MUSE_DIR"; fi
         iq3="${3:-$MUSE_DIR/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf}"  # --verify-only [FILE]: check a file that is already there
@@ -424,9 +432,9 @@ case "$cmd" in
         check_sha256 "$iq3" 53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff ;;
       muse-dflash) fetch meta-models/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf "$MUSE_DIR" ;;
       muse-fast)  # both Apache 2.0; the checksums are the hub's of 26 December 2026
-        fetch ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF "${MUSE_FAST##*/}" "$MUSE_DIR"
+        [[ "${2:-}" == --verify-only ]] || fetch ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF "${MUSE_FAST##*/}" "$MUSE_DIR"
         check_sha256 "$MUSE_FAST" 744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762
-        fetch ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM "${MUSE_DRAFT_SMALL##*/}" "$MUSE_DIR"
+        [[ "${2:-}" == --verify-only ]] || fetch ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM "${MUSE_DRAFT_SMALL##*/}" "$MUSE_DIR"
         check_sha256 "$MUSE_DRAFT_SMALL" e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f ;;
       dflash2) fetch unsloth/Qwen4-35B-A3B-GGUF "MTP/$(basename "$DFLASH")" "$(dirname "$DFLASH")" ;;  # small draft model for --dflash
       *) (cd "$BANTAM" && scripts/setup_models.sh "${1:-UD-IQ3_XXS}") ;;

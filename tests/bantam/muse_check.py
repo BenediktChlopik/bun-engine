@@ -140,7 +140,7 @@ workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p"
 try:
     time.sleep(2)
     cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
-           "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--"] + small
+           "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--kv", "f16", "--"] + small
     got, log = run("muse", cmd, dict(clean, BUN_ENGINE_FPGA="--fpga-mock"), o.users)
 finally:
     for w in workers:
