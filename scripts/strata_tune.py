@@ -107,8 +107,10 @@ def tune(argv):
         if os.path.exists(S.small_draft_dir(base) + "/dense.bin"):
             go("drafts: the smaller draft layer", {"--small-draft": True})
         go("drafts: word table in 4 bits", {"--draft-q4": True})
-    gtx16 = S.gtx16(next(g[1] for g in gpus if g[0] == main))
-    for label, env in S.SWITCHES + (S.GTX16_SWITCHES if gtx16 else []):
+    name = next(g[1] for g in gpus if g[0] == main)
+    gtx16 = S.gtx16(name)
+    forks = S.FORK_SWITCHES if a.own and "RTX 30" in name.upper() else []
+    for label, env in S.SWITCHES + (S.GTX16_SWITCHES if gtx16 else []) + forks:
         go(label, env=env, margin=1.01, reading=True)
     offers = S.GTX16_OFFERS if gtx16 else []
     for label, env in [] if long else offers:
@@ -170,7 +172,7 @@ def check(argv):
     words = shlex.split(line)[:-1]  # without "$@"
     tuned = words[words.index("run") + 1:]
     a, c = start_config(tuned + argv)
-    ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES + S.GTX16_SWITCHES + S.GTX16_OFFERS for k in env}
+    ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES + S.GTX16_SWITCHES + S.GTX16_OFFERS + S.FORK_SWITCHES for k in env}
     if not ours & set(c["set"]):
         say("start-tuned.sh uses no speed switch: nothing to check")
         return

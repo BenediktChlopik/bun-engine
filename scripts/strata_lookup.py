@@ -18,6 +18,7 @@ import strata as S
 from strata import die, say
 
 PATCHES = S.ROOT + "/patches/strata"
+FORKS = S.ROOT + "/patches/strata-forks"  # kernels out of Strata forks, all off unless named
 HOME = S.STATE + "/lookup"  # our own patched copy of Strata's source: the installed engine stays as it is
 TREE, BUILD, REPLAY = HOME + "/src", HOME + "/build", HOME + "/build-replay"
 ENGINE = BUILD + "/strata"
@@ -86,9 +87,9 @@ def build(argv):
 
 
 def build_own(argv):
-    """"strata build": the pinned source as it is, beside the installed engine (PLAN.md, LuckySpec step 1)"""
-    engine = cuda_build(argv, "strata build", None, S.STATE + "/own/src", S.STATE + "/own/build")
-    say("built   : %s\nnow     : scripts/bantam.sh strata run --own     (to compare with the installed one: scripts/bantam.sh measure qwen)" % engine)
+    """"strata build": the pinned source with the fork kernels of patches/strata-forks, beside the installed engine"""
+    engine = cuda_build(argv, "strata build", FORKS, S.STATE + "/own/src", S.STATE + "/own/build")
+    say("built   : %s\nnow     : scripts/bantam.sh strata run --own     (which fork kernels are faster here: scripts/bantam.sh strata tune --own)" % engine)
 
 
 # ---- settings of a run

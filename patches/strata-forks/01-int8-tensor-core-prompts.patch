@@ -1,0 +1,533 @@
+diff --git a/engine/include/strata/kernels/i8_expert_rule.hpp b/engine/include/strata/kernels/i8_expert_rule.hpp
+index ee7452ab3..c8e5296f5 100644
+--- a/engine/include/strata/kernels/i8_expert_rule.hpp
++++ b/engine/include/strata/kernels/i8_expert_rule.hpp
+@@ -141,6 +141,46 @@ inline int i8_tile_volta(int two_block_tile, int64_t avg, bool h_ok) { return h_
+ /// STRATA_I8_SM70 read as a state (1 / 0 / -1 not set): the Volta tile rule above and the global grid are on unless it is 0.
+ inline bool i8_volta_rule_on(int state) { return state != 0; }
+ 
++// Tile 6 (src/kernels/cuda/i8t_ampere.cuh: the int8 products on the m16n8k32 tensor cores, bit-identical output) runs only in the configurations it was measured in: an
++// sm_86 card (RTX 3090), the Qwen4-35B-A3B expert format pairs of i8t_pair at its shape (n_embd 2048, n_ff 512; the q4_lite build, whose compiled geometry is
++// 256 experts / top 8), in the q4_lite CUDA build with the q4_opt changes on (strata/core/q4_opt.hpp: STRATA_Q4_OPT defined, not 0 at run time).
++// On request only (STRATA_I8_MMA=1); anywhere else, and with the switch unset, the stock tiles run.
++inline constexpr int64_t kI8tEmbd = 2048, kI8tFf = 512;
++/// entries an expert a launch needs on average before tile 6 takes it (below that the dp4a tiles are as fast)
++inline constexpr int64_t kI8tMinAvg = 24;
++/// The expert format pairs tile 6 was measured on, both projections.
++struct I8tPair { int gu, d; };
++inline constexpr I8tPair kI8tPairs[] = {
++    {23, 12},   // UD-IQ4_XS: IQ4_XS gate/up, Q4_K down
++    {12, 12},   // ggml-org Q4_K_M, 20 of its 40 layers: Q4_K gate/up and down
++    {12, 14},   // ggml-org Q4_K_M, the other 20: Q4_K gate/up, Q6_K down (its two-scale form)
++    {12, 13},   // Unsloth UD-Q4_K_XL: Q4_K gate/up, Q5_K down
++    {13, 14},   // Unsloth UD-Q4_K_XL: Q5_K gate/up, Q6_K down
++    {21, 12},   // Unsloth UD-Q3_K_XL: IQ3_S gate/up, Q4_K down
++    {14, 14},   // Unsloth UD-Q5_K_XL: Q6_K gate/up and down (the two-scale form on both)
++};
++constexpr bool i8t_pair(int gu_type, int d_type) {
++    for (const I8tPair& p : kI8tPairs)
++        if (p.gu == gu_type && p.d == d_type) return true;
++    return false;
++}
++/// The formats kI8tPairs names, per projection: the only tile-6 instances compiled (i8_launch).
++constexpr bool i8t_built(int type, bool gate_up) {
++    for (const I8tPair& p : kI8tPairs)
++        if ((gate_up ? p.gu : p.d) == type) return true;
++    return false;
++}
++/// A compute capability 8.6 card that emulates no other one (`cc` = strata::cc_of(major, minor)).
++inline bool i8t_card(int major, int minor, int cc) { return major == 8 && minor == 6 && cc == 86; }
++/// `sm86` i8t_card, with sm_80+ code in the binary (HIP never); `q4_opt` strata::core::q4_opt_enabled().  The q4_lite build fixes the expert count (256, top 8).
++inline bool i8t_allowed(bool sm86, int gu_type, int d_type, int64_t n_embd, int64_t n_ff, bool q4_opt) {
++    return sm86 && q4_opt && i8t_pair(gu_type, d_type) && n_embd == kI8tEmbd && n_ff == kI8tFf;
++}
++/// STRATA_I8_MMA: on only when it starts with 1.
++inline bool i8t_switch_on(const char* v) { return v != nullptr && v[0] == '1'; }
++/// The pick with the switch `on`: from kI8tMinAvg entries an expert (`avg`); STRATA_I8_TM (`tm_req`, 0 not set) = 6 drops that floor, another tile keeps it out.
++inline bool i8t_takes(bool on, bool allowed, int tm_req, int64_t avg) { return on && allowed && (tm_req > 0 ? tm_req == 6 : avg >= kI8tMinAvg); }
++
+ // The Tesla P100 (compute capability 6.0) in a build without MMQ.  There the build WITH MMQ takes the FP16 prompt path by default (prefill.cpp gp100_fp16_default: GP100 has no
+ // dp4a), so the unset-switch int8 default of a build without MMQ (i8_switch_effective) must not replace it where the int8 kernel loses to it.  Measured on the P100 (OUT build,
+ // prompt read ms int8 / FP16, par/RESULTS-P100-GATE.md): 300 0.874, 600 0.865, 1,000 0.844, then 1,200 1.196, 1,500 1.142, 2,048 1.085, 8,192 1.081: the step sits at the chunk size from
+diff --git a/engine/src/kernels/cuda/i8_expert.cuh b/engine/src/kernels/cuda/i8_expert.cuh
+index b5d71e697..918106571 100644
+--- a/engine/src/kernels/cuda/i8_expert.cuh
++++ b/engine/src/kernels/cuda/i8_expert.cuh
+@@ -1237,6 +1237,10 @@ i8b_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
+ 
+ #if !defined(__HIPCC__)
+ #include "i8h_volta.cuh"   // TUNE-0216: the Volta tensor-core form (tile code 5)
++#ifdef STRATA_Q4_OPT   // the q4_lite build only
++#define I8T_BUILT 1
++#include "i8t_ampere.cuh"   // the sm_86 int8 tensor-core form (tile code 6)
++#endif
+ #endif
+ 
+ // ---------------------------------------------------------------- host side
+@@ -1315,6 +1319,9 @@ template <int T>
+ size_t i8_sm(int tm, bool gg = false) {
+ #if !defined(__HIPCC__)
+     if (tm == 5) return I8HSmem<T>::bytes;
++#endif
++#ifdef I8T_BUILT
++    if (tm == 6) return I8TSmem<T>::bytes;
+ #endif
+     if (gg && i8_gg_type(T) && tm != 8) return tm <= 2 ? I8Smem<T, 2, true>::bytes : tm == 3 ? I8Smem<T, 3, true>::bytes : I8Smem<T, 4, true>::bytes;
+     return tm == 8 ? I8BSmem<T>::bytes : tm <= 2 ? I8Smem<T, 2>::bytes : tm == 3 ? I8Smem<T, 3>::bytes : I8Smem<T, 4>::bytes;
+@@ -1369,12 +1376,31 @@ void i8h_launch(const I8Args& a, cudaStream_t s) {
+     i8_note_launch(GU, 5, smem);
+ }
+ #endif
++#ifdef I8T_BUILT
++template <int T, bool GU>
++void i8t_launch(const I8Args& a, cudaStream_t s) {
++    constexpr size_t smem = I8TSmem<T>::bytes;
++    static_assert(smem <= 48 * 1024);   // (no opt-in to more shared memory needed)
++    const dim3 grid((unsigned) a.tiles_ub, (unsigned) (GU ? a.L.n_ff / 32 : a.L.n_embd / 64));
++    if constexpr (GU)
++        i8t_kernel<T, true><<<grid, I8_NT, smem, s>>>(a.grp_ptr, a.grp_start, a.n_groups, a.tile_off, a.ent_tok, a.x, a.hq, a.out, a.L);
++    else
++        i8t_kernel<T, false><<<grid, I8_NT, smem, s>>>(a.grp_ptr, a.grp_start, a.n_groups, a.tile_off, a.ent_dst, a.hq, nullptr, a.out, a.L);
++    i8_note_launch(GU, 6, smem);
++}
++#endif
+ template <int T, bool GU>
+ void i8_launch(int tm, const I8Args& a, cudaStream_t s) {
+ #if !defined(__HIPCC__)
+     if constexpr (i8h_type(T)) {
+         if (tm == 5) { i8h_launch<T, GU>(a, s); return; }   // the Volta tensor-core form (native_expert_i8 takes tile 5 only on a compute capability 7.0 card)
+     }
++#ifdef I8T_BUILT
++    if constexpr (strata::kernels::i8t_built(T, GU)) {
++        static_assert(i8t_type(T));
++        if (tm == 6) { i8t_launch<T, GU>(a, s); return; }   // the sm_86 int8 tensor-core form (native_expert_i8 takes tile 6 only where i8t_allowed says so)
++    }
++#endif
+ #endif
+     if constexpr (T != 10 && T != 11) {
+         if (tm == 8) { i8b_launch<T, GU>(a, s); return; }
+diff --git a/engine/src/kernels/cuda/i8t_ampere.cuh b/engine/src/kernels/cuda/i8t_ampere.cuh
+new file mode 100644
+index 000000000..dfee4c5d4
+--- /dev/null
++++ b/engine/src/kernels/cuda/i8t_ampere.cuh
+@@ -0,0 +1,300 @@
++// src/kernels/cuda/i8t_ampere.cuh - the sm_86 int8 tensor-core form of the int8 expert kernels (tile code 6): the same products as i8_kernel, on mma.sync
++// m16n8k32 s8.  Included by i8_expert.cuh (inside iq_kernels.cu's anonymous namespace) after i8h_volta.cuh; it uses the tile kernels' decode (i8_load /
++// i8_pack / i8_convert), their activation image and their tile tables.  CUDA only; the device code is built for sm_80 to sm_86, every other architecture compiles a trap.
++//
++// Why.  Layers whose formats the fused kernels of moe_fused_iq.cu do not take (the K-quant packs of Qwen4-35B-A3B) run their prompt experts on the dp4a tile
++// kernels, which leave an RTX 30 card's tensor pipe idle.
++//
++// Exact, by construction (the argument of i8h_volta.cuh, with integer products).  The weights' int8 codes and the activations' int8 codes go to the int8
++// mma, which sums each 32-value sub-block exactly in int32 (a fresh accumulator per sub-block).  The accumulator starts at 0x4B400000 (the bits of 1.5 * 2^23)
++// and every sub-block sum s satisfies |s| <= 32 * 127 * 127 < 2^22, so as_float(D) is 1.5 * 2^23 + s exactly, and
++// fma(as_float(D), m, -1.5 * 2^23 * m) is s * m, rounded once.  The epilogue then does what the dp4a kernels do with their integer sums, in the same order: t = s m, acc =
++// fmaf(t, base * d_x, acc), and for the formats with a minimum acc = fmaf(min, d_x * sum(a), acc), sub-block after sub-block.  t is an integer below 2^24 (the
++// dp4a kernels' own bound: IQ4_XS 516,128 x 32 < 2^24), so the float product s * m is the same number as the dp4a kernels' int product: the output is
++// bit-identical to i8_kernel's.  Q6_K has two scales per sub-block: its 16-value halves run on an m16n8k16 mma each, and the two integer products are summed as the dp4a kernels do.  The other two-scale formats keep the other tiles.
++//
++// Shape (as i8h_volta.cuh).  A block of 256 threads (8 warps) owns 64 weight rows (gate/up: 32 gate + the same 32 up features) x 64 entries of one expert, K in
++// stages of 128 values (4 sub-blocks).  Warp w: rows 16 (w % 4) .. +16 (one m16 tile), entries 32 (w / 4) .. +32 (four n8 tiles).  int8 operands in shared
++// memory, K-contiguous rows of 32 + 4 words (ldmatrix loads); one buffer, the next stage's raw bytes held in registers meanwhile.
++//
++// The m16n8k32 fragments (PTX ISA, mma.m16n8k32 .row.col, s8 inputs, s32 accumulators), g = lane / 4, q = lane % 4: A a0 = row g, k 4q..4q+3; a1 = row g + 8,
++// the same k; a2 / a3 = the same rows, k + 16.  B b0 = column (entry) g, k 4q..4q+3; b1 = k + 16.  D d0, d1 = row g, columns 2q, 2q + 1; d2, d3 = row g + 8.
++#pragma once
++
++constexpr int I8T_BM = 64;    // entries of a tile
++constexpr int I8T_LD = 36;    // words per shared row: 32 (128 int8 codes) + 4 (bank spread)
++constexpr int I8T_RS = 20;    // words per row of the scale records: 4 sub-blocks x {float m0, float -1.5 * 2^23 * m0, base, min} + 4 (the
++                              // epilogue's 8 rows of a warp then fall on 8 different 4-bank groups: no conflict on its uint4 loads)
++constexpr int I8T_DS = 72;    // floats per sub-block row of the activation scales: 64 entries + 8 (store_a's 4 sub-blocks of a lane group
++                              // fall on different banks)
++// the formats this file has a decode path for (those of kI8tPairs)
++__host__ __device__ constexpr bool i8t_type(int t) { return t == 12 || t == 13 || t == 14 || t == 21 || t == 23; }
++
++template <int T>
++struct I8TSmem {
++    static constexpr int GW = (i8_grid_words(T) + 3) / 4 * 4;
++    static constexpr int SG = i8_sign_type(T) ? 512 : 0;
++    static constexpr int SZ_W = 64 * I8T_LD, SZ_A = I8T_BM * I8T_LD;                 // words
++    static constexpr int SZ_R = 64 * I8T_RS, SZ_D = I8T_DS * 4, SZ_S = i8_min_type(T) ? I8T_DS * 4 : 0;
++    static constexpr int o_sg = GW, o_w = o_sg + SG, o_a = o_w + SZ_W, o_r = o_a + SZ_A, o_d = o_r + SZ_R, o_s = o_d + SZ_D, o_src = o_s + SZ_S,
++                         total = (o_src + I8T_BM + 3) / 4 * 4;
++    static constexpr size_t bytes = (size_t) total * 4;
++    static_assert(64 * 65 <= SZ_W + SZ_A, "i8t: the gate/up epilogue's 64 x 65 floats must fit the operand buffers");
++};
++
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && __CUDA_ARCH__ <= 860   // what an sm_86 card can load
++// four 8 x 16-byte matrices from shared memory (each lane gives one row address): lane (g, q) gets row g, bytes 4q..4q+3 of each, which is the
++// m16n8k32 s8 fragment layout (A: rows g / g + 8 x k halves; B: entries g x k halves), so it replaces 4 scalar fragment loads with one instruction
++__device__ __forceinline__ void i8t_ldm4(uint32_t (&r)[4], const uint32_t* p) {
++    const unsigned a = (unsigned) __cvta_generic_to_shared(p);
++    asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n" : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(a));
++}
++// d = a . b + c with c the same int in all four accumulators (the 1.5 * 2^23 offset): c is a separate operand, so no accumulator is set
++// before each mma.  Not volatile: a register-only instruction, free to schedule.
++__device__ __forceinline__ void i8t_mma(int (&d)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1, int c) {
++    asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};\n"
++        : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3])
++        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(c));
++}
++// one 16-value half: A rows 0-7 / 8-15 of k 0-15 (a0, a1), B k 0-15 of an n8 tile (b), C zero: the exact integer sum of the 16 products
++__device__ __forceinline__ void i8t_mma16(int (&d)[4], uint32_t a0, uint32_t a1, uint32_t b) {
++    asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%7,%7,%7,%7};\n"
++        : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3])
++        : "r"(a0), "r"(a1), "r"(b), "r"(0));
++}
++#endif
++
++template <int T, bool GU>
++__global__ void __launch_bounds__(I8_NT, 2)
++i8t_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start, const int32_t* __restrict__ n_groups,
++           const int32_t* __restrict__ tile_off, const int32_t* __restrict__ ent_idx, const block_q8_1* __restrict__ A,
++           block_q8_1* __restrict__ hq, float* __restrict__ out, NativeExpertLayout L) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && __CUDA_ARCH__ <= 860   // what an sm_86 card can load
++    using SM = I8TSmem<T>;
++    extern __shared__ uint4 i8_dyn[];
++    uint32_t* const smem = (uint32_t*) i8_dyn;
++    uint32_t* const s_grid = smem;
++    uint32_t* const s_sg = smem + SM::o_sg;
++    uint32_t* const s_w = smem + SM::o_w;
++    uint32_t* const s_a = smem + SM::o_a;
++    uint32_t* const s_r = smem + SM::o_r;
++    float* const s_ad = (float*) (smem + SM::o_d);
++    float* const s_as = (float*) (smem + SM::o_s);   // the minimum formats only: d_x * the sum of the 32 activation codes, per (sub-block, entry)
++    int* const s_src = (int*) (smem + SM::o_src);
++
++    const int ng = *n_groups;
++    const int ti = blockIdx.x;
++    if (ti >= tile_off[ng]) return;
++    int lo = 0, hi = ng - 1;
++    while (lo < hi) {
++        const int mid = (lo + hi + 1) >> 1;
++        if (tile_off[mid] <= ti) lo = mid; else hi = mid - 1;
++    }
++    const int g = lo;
++    const int e_lo = grp_start[g] + (ti - tile_off[g]) * I8T_BM;
++    const int e_hi = min(grp_start[g + 1], e_lo + I8T_BM);
++    const int nv = e_hi - e_lo;
++    I8P blob = i8_uniform(I8_GPTR(grp_ptr[g]));
++    const int tid = threadIdx.x;
++    const int K = GU ? (int) L.n_embd : (int) L.n_ff;
++    const int ns = K / I8_KS;
++    const size_t wrb = GU ? L.gu_row : L.d_row;
++
++    if constexpr (i8_grid_words(T) > 4) {
++        const uint32_t* src = i8_grid_src<T>();
++        for (int i = tid; i < i8_grid_words(T); i += I8_NT) s_grid[i] = src[i];
++    }
++    if constexpr (i8_sign_type(T)) {   // IQ3_S: as i8_kernel's table
++        const uint32_t sb = (uint32_t) tid;
++        uint32_t mlo = 0, mhi = 0;
++#pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            mlo |= ((sb >> k) & 1u) ? (0xFFu << (8 * k)) : 0u;
++            mhi |= ((sb >> (4 + k)) & 1u) ? (0xFFu << (8 * k)) : 0u;
++        }
++        *(uint2*) (s_sg + 2 * sb) = make_uint2(mlo, mhi);
++    }
++    uint32_t kv[4] = {0, 0, 0, 0};
++    if constexpr (T == 23) {
++        const uint32_t* t = (const uint32_t*) kvalues_iq4nl;
++#pragma unroll
++        for (int i = 0; i < 4; ++i) kv[i] = t[i];
++    }
++    if (tid < I8T_BM) s_src[tid] = (e_lo + tid < e_hi) ? (GU ? ent_idx[e_lo + tid] : e_lo + tid) : -1;
++    __syncthreads();
++
++    // decode thread: row wr of the tile, sub-block wp of the stage (as i8_kernel); activation thread: q8_1 block (tid & 3) of entry (tid >> 2)
++    const int wr = tid >> 2, wp = tid & 3;
++    uint32_t row_off;
++    if constexpr (GU) row_off = (uint32_t) ((wr >= 32 ? L.up_off : (size_t) 0) + (size_t) (blockIdx.y * 32 + (wr & 31)) * wrb);
++    else row_off = (uint32_t) (L.down_off + (size_t) (blockIdx.y * 64 + wr) * wrb);
++    const I8Off woff = i8_offs<T>(row_off, wp);
++    I8P const abase = I8_GPTR(A);
++    uint32_t a_vo;
++    {
++        const int src = s_src[tid >> 2];
++        a_vo = (uint32_t) ((size_t) (src >= 0 ? src : 0) * (size_t) ((K / 32) * 36) + (size_t) (tid & 3) * 36);
++    }
++    auto store_w = [&](int st, const uint32_t (&r)[I8NR<T>]) {
++        uint32_t q[8], w[I8NW<T>];
++        int m0, m1;
++        float base, minv = 0.0f;
++        const int ibs = (st * 4 + wp) & 7;
++        i8_pack<T>(r, ibs, w);
++        i8_convert<T>(w, s_grid, (const uint2*) s_sg, kv, q, m0, m1, base, ibs, &minv);
++        uint4* dst = (uint4*) (s_w + wr * I8T_LD + wp * 8);
++        dst[0] = make_uint4(q[0], q[1], q[2], q[3]);
++        dst[1] = make_uint4(q[4], q[5], q[6], q[7]);
++        // {m0, -1.5 * 2^23 * m0} for the epilogue's one FFMA: exact for |m0| < 2^22 (here |m0| <= 64)
++        if constexpr (i8_two_scales(T)) {   // Q6_K: the two integer scales, as the dp4a kernels' record (their epilogue is integer)
++            *(uint4*) (s_r + wr * I8T_RS + wp * 4) = make_uint4((uint32_t) m0, (uint32_t) m1, __float_as_uint(base), __float_as_uint(minv));
++        } else {
++            (void) m1;
++            const float m0f = (float) m0;
++            *(uint4*) (s_r + wr * I8T_RS + wp * 4) =
++                make_uint4(__float_as_uint(m0f), __float_as_uint(-12582912.0f * m0f), __float_as_uint(base), __float_as_uint(minv));
++        }
++    };
++    auto store_a = [&](const uint32_t (&ar)[9]) {
++        uint4* d = (uint4*) (s_a + (tid >> 2) * I8T_LD + (tid & 3) * 8);
++        d[0] = make_uint4(ar[1], ar[2], ar[3], ar[4]);
++        d[1] = make_uint4(ar[5], ar[6], ar[7], ar[8]);
++        s_ad[(tid & 3) * I8T_DS + (tid >> 2)] = __uint_as_float(ar[0]);   // [sub-block][entry]: a lane's two adjacent entries in one 8-byte load
++        if constexpr (i8_min_type(T)) {   // d_x * the sum of the block's 32 codes (exact integer sum, then one float multiply: i8_kernel's store_a)
++            int sum = ggml_cuda_dp4a((int) ar[1], 0x01010101, 0);
++#pragma unroll
++            for (int k = 2; k < 9; ++k) sum = ggml_cuda_dp4a((int) ar[k], 0x01010101, sum);
++            s_as[(tid & 3) * I8T_DS + (tid >> 2)] = __uint_as_float(ar[0]) * (float) sum;
++        }
++    };
++
++    const int lane = tid & 31, warp = tid >> 5;
++    const int gq = lane >> 2, tq = lane & 3;
++    const int r0 = 16 * (warp & 3);    // the warp's 16 rows
++    const int c0 = 32 * (warp >> 2);   // its 32 entries (four n8 tiles)
++    const int ntiles = min(4, max(0, (nv - c0 + 7) >> 3));   // n8 tiles of the warp that hold an entry (uniform per warp)
++    // ldmatrix row addresses (lane l: matrix l / 8, row l % 8).  A: matrices {rows 0-7, 8-15} x {k 0-15, 16-31} = a0..a3.  B, two n8 tiles a load:
++    // {tile n k 0-15, tile n k 16-31, tile n + 1 k 0-15, tile n + 1 k 16-31} = b0 / b1 of tile n, b0 / b1 of tile n + 1
++    const uint32_t* const a_ld = s_w + (r0 + (lane & 7) + 8 * ((lane >> 3) & 1)) * I8T_LD + ((lane >> 4) & 1) * 4;
++    const uint32_t* const b_ld = s_a + (c0 + (lane & 7) + 8 * ((lane >> 4) & 1)) * I8T_LD + ((lane >> 3) & 1) * 4;
++    float acc[4][4];
++#pragma unroll
++    for (int n = 0; n < 4; ++n)
++#pragma unroll
++        for (int i = 0; i < 4; ++i) acc[n][i] = 0.0f;
++
++    uint32_t wraw[I8NR<T>], ar[9];
++    i8_load<T>(blob, woff, 0, wraw);
++    {
++        I8P p = abase + a_vo;
++#pragma unroll
++        for (int k = 0; k < 9; ++k) ar[k] = i8_ldw(p + 4 * k);
++    }
++    store_w(0, wraw);
++    store_a(ar);
++    __syncthreads();
++    for (int st = 0; st < ns; ++st) {
++        if (st + 1 < ns) {   // the next stage's raw bytes into registers while this one computes
++            i8_load<T>(blob, woff, st + 1, wraw);
++            I8P p = abase + (size_t) (st + 1) * 144 + a_vo;
++#pragma unroll
++            for (int k = 0; k < 9; ++k) ar[k] = i8_ldw(p + 4 * k);
++        }
++        // a warp whose 32 entries all lie past nv (the second half of a tile of at most 32 entries) has no product anyone reads:
++        // it skips the stage's loads and mmas (uniform per warp, no barrier inside), its accumulators stay 0 and are never read
++        if (ntiles > 0)
++#pragma unroll
++        for (int blk = 0; blk < 4; ++blk) {
++            uint32_t af[4], bf01[4], bf23[4];
++            i8t_ldm4(af, a_ld + blk * 8);
++            i8t_ldm4(bf01, b_ld + blk * 8);                       // tiles 0, 1 (the rows past nv hold stale codes: their products are not used)
++            i8t_ldm4(bf23, b_ld + blk * 8 + 16 * I8T_LD);         // tiles 2, 3
++            const uint32_t bq[4][2] = {{bf01[0], bf01[1]}, {bf01[2], bf01[3]}, {bf23[0], bf23[1]}, {bf23[2], bf23[3]}};
++            // all four n8 tiles, unpredicated: no branch or warp sync around each mma.  Never out of bounds: a tile past nv reads
++            // rows c0 .. c0 + 31 of s_a, which always holds I8T_BM = 64 rows (stale codes past nv, never written from or to global
++            // memory); its products are skipped below (n >= ntiles), the down store is masked by col < nv and the gate/up epilogue
++            // reads only entries el < nv of F
++            int d[4][4], d1[4][4];   // (d1: the second 16-value half's sums, Q6_K only)
++            if constexpr (i8_two_scales(T)) {
++#pragma unroll
++                for (int n = 0; n < 4; ++n) {
++                    i8t_mma16(d[n], af[0], af[1], bq[n][0]);    // k 0-15: s0
++                    i8t_mma16(d1[n], af[2], af[3], bq[n][1]);   // k 16-31: s1
++                }
++            } else {
++                (void) d1;
++#pragma unroll
++                for (int n = 0; n < 4; ++n) i8t_mma(d[n], af, bq[n][0], bq[n][1], 0x4B400000);
++            }
++            // epilogue of the sub-block: the dp4a kernels' arithmetic on the same integers, in the same order
++            const uint4 rc0 = *(const uint4*) (s_r + (r0 + gq) * I8T_RS + blk * 4);       // row g
++            const uint4 rc1 = *(const uint4*) (s_r + (r0 + gq + 8) * I8T_RS + blk * 4);   // row g + 8
++#pragma unroll
++            for (int n = 0; n < 4; ++n) {
++                if (n >= ntiles) break;   // uniform per warp
++                const int ent0 = c0 + 8 * n + 2 * tq;                     // even: the pair ent0, ent0 + 1 in one 8-byte load
++                const float2 ad2 = *(const float2*) (s_ad + blk * I8T_DS + ent0);
++                float2 as2 = make_float2(0.0f, 0.0f);
++                if constexpr (i8_min_type(T)) as2 = *(const float2*) (s_as + blk * I8T_DS + ent0);
++#pragma unroll
++                for (int i = 0; i < 4; ++i) {
++                    const uint4 rc = i < 2 ? rc0 : rc1;
++                    const float ax = (i & 1) ? ad2.y : ad2.x;
++                    // _rn intrinsics: no contraction, so the operations are the dp4a kernels' (proof: top of the file)
++                    float t;
++                    if constexpr (i8_two_scales(T))   // the dp4a kernels' integer t = s1 m1 + s0 m0 (|s m| < 2^23: exact), converted once
++                        t = (float) (__mul24(d1[n][i], (int) rc.y) + __mul24(d[n][i], (int) rc.x));
++                    else t = __fmaf_rn(__int_as_float(d[n][i]), __uint_as_float(rc.x), __uint_as_float(rc.y));
++                    acc[n][i] = __fmaf_rn(t, __fmul_rn(__uint_as_float(rc.z), ax), acc[n][i]);
++                    if constexpr (i8_min_type(T)) acc[n][i] = __fmaf_rn(__uint_as_float(rc.w), (i & 1) ? as2.y : as2.x, acc[n][i]);
++                }
++            }
++        }
++        if (st + 1 < ns) {
++            __syncthreads();
++            store_w(st + 1, wraw);
++            store_a(ar);
++        }
++        __syncthreads();
++    }
++
++    // epilogues (as i8h_volta.cuh)
++    if constexpr (GU) {
++        // the 64 rows x 64 entries of sums through shared memory (the weight and activation buffers are free now): F[row][entry]
++        float* const F = (float*) s_w;
++#pragma unroll
++        for (int n = 0; n < 4; ++n)
++#pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                const int row = r0 + gq + 8 * (i >> 1), col = c0 + 8 * n + 2 * tq + (i & 1);
++                F[row * 65 + col] = acc[n][i];
++            }
++        __syncthreads();
++        const int nb = (int) (L.n_ff / 32);
++        for (int e8 = 0; e8 < 8; ++e8) {   // warp w: entries 8 w .. 8 w + 7; lane: feature (gate row lane, up row 32 + lane)
++            const int el = 8 * warp + e8;
++            if (el >= nv) break;   // uniform per warp
++            const float gv = F[lane * 65 + el], uv = F[(32 + lane) * 65 + el];
++            const float h = (gv / (1.0f + __expf(-gv))) * uv;
++            float amax = fabsf(h);
++#pragma unroll
++            for (int o = 16; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
++            const float d_inv = 127.0f / amax;
++            block_q8_1* hb = hq + (size_t) (e_lo + el) * nb + blockIdx.y;
++            hb->qs[lane] = i8_code(h, d_inv, amax);
++            if (lane == 0) i8_put_scale(hb, amax, d_inv);
++        }
++    } else {
++#pragma unroll
++        for (int n = 0; n < 4; ++n)
++#pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                const int row = r0 + gq + 8 * (i >> 1), col = c0 + 8 * n + 2 * tq + (i & 1);
++                if (col < nv) out[(size_t) ent_idx[e_lo + col] * L.n_embd + (size_t) blockIdx.y * 64 + row] = acc[n][i];
++            }
++    }
++#else
++    (void) grp_ptr; (void) grp_start; (void) n_groups; (void) tile_off; (void) ent_idx; (void) A; (void) hq; (void) out; (void) L;
++    __trap();
++#endif
++}
+diff --git a/engine/src/kernels/cuda/iq_kernels.cu b/engine/src/kernels/cuda/iq_kernels.cu
+index 10623708a..30db66095 100644
+--- a/engine/src/kernels/cuda/iq_kernels.cu
++++ b/engine/src/kernels/cuda/iq_kernels.cu
+@@ -8,6 +8,7 @@
+ #include "strata/kernels/window_limits.hpp"
+ #include "strata/kernels/nvfp4_decode_sm120.hpp"
+ #include "strata/core/defaults_026.hpp"
++#include "strata/core/per_device_flag.hpp"
+ #include "strata/core/q4_opt.hpp"
+ #include "strata/core/r9700_q4_pf.hpp"
+ #if defined(STRATA_HAVE_Q4S)
+@@ -8874,6 +8875,39 @@ bool native_expert_i8_put_record(void* dst, const void* src, size_t bytes, void*
+     return cudaGetLastError() == cudaSuccess;
+ }
+ 
++// the current device is sm_86 and runs tile 6 from sm_80+ code (compute_75 PTX holds a trap in its place)
++bool i8t_sm86() {
++#ifndef I8T_BUILT   // (i8_expert.cuh: the q4_lite CUDA build only)
++    return false;
++#else
++    static strata::core::PerDeviceFlag<> yes;
++    int dev = -1;
++    if (cudaGetDevice(&dev) != cudaSuccess) { cudaGetLastError(); return false; }
++    return yes.get(dev, [](int d) {
++        int major = 0, minor = 0;
++        cudaFuncAttributes fa{};
++        const auto ok = [](cudaError_t e) { if (e != cudaSuccess) cudaGetLastError(); return e == cudaSuccess; };   // (clears a failed query's own error only)
++        return ok(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, d)) &&
++               ok(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, d)) &&
++               strata::kernels::i8t_card(major, minor, strata::cc_of(major, minor)) &&
++               ok(cudaFuncGetAttributes(&fa, i8t_kernel<12, false>)) && fa.ptxVersion >= 80;
++    });
++#endif
++}
++// Does tile 6 (i8t_ampere.cuh; bit-identical output) take this launch?  STRATA_I8_MMA=1 only (i8_expert_rule.hpp); unset: no device probe, the stock tiles.
++bool i8t_pick(const NativeExpertLayout& L, int tm_req, int64_t avg) {
++    const bool on = strata::kernels::i8t_switch_on(std::getenv("STRATA_I8_MMA"));
++    if (!on) return false;
++    const bool allowed = strata::kernels::i8t_allowed(i8t_sm86(), L.gu_type, L.d_type, L.n_embd, L.n_ff, strata::core::q4_opt_enabled());
++    if (!allowed) {   // asked for outside its measured configuration: the stock tile, said once
++        static std::atomic<bool> said_no{false};
++        if (!said_no.exchange(true))
++            std::fprintf(stderr, "strata i8: tile 6 runs only in its measured configuration (sm_86, the measured expert format pairs at 2048 x 512, the q4_lite build with "
++                                 "sm_80+ code and STRATA_Q4_OPT on); here gate/up %d, down %d at %lld x %lld take the stock tile\n", L.gu_type, L.d_type, (long long) L.n_embd, (long long) L.n_ff);
++    }
++    return strata::kernels::i8t_takes(on, allowed, tm_req, avg);
++}
++
+ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start, const int32_t* n_groups,
+                       const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups, int64_t cap_entries, const void* x_q8_1,
+                       void* scratch, float* out, void* stream) {
+@@ -8906,9 +8940,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+     const bool h_ok = vo.on && i8h_type(L.gu_type) && i8h_type(L.d_type) && L.n_ff % 32 == 0 && L.n_embd % 64 == 0;
+ #endif
+     if (tm == 5 && !h_ok) tm = 4;
++    const bool t6 = i8t_pick(L, tm_set ? tm : 0, avg);
+     const bool rdna23_t8 = strata::core::rdna23_active() && b_ok &&
+                            i8_smem_bytes(L.gu_type, L.d_type, 8) <= i8_smem_limit();
+     if (tm != 5) tm = tm <= 2 ? 2 : tm == 3 ? 3 : tm >= 8 && b_ok && i8_tile8_allowed(L.gu_type, L.d_type, rdna23_t8) ? 8 : 4;
++    if (t6) tm = 6;
+     // Volta (i8_expert_rule.hpp, i8_tile_two_blocks): the big-grid formats read their grid from global memory, and the pick is lowered to the largest tile that keeps two blocks
+     // per multiprocessor (a tile set by STRATA_I8_TM is kept; STRATA_I8_SM70=0 turns both off)
+     bool gg = vo.on && i8_gg_type(L.gu_type);
+@@ -8919,7 +8955,7 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+     const auto fitting_tile = [&](bool global_grid) {
+         int t = tm;
+         while (t > 2 && i8_smem_bytes(L.gu_type, L.d_type, t, global_grid) > smem_limit)
+-            t = t == 8 || t == 5 ? 4 : t - 1;
++            t = t == 8 || t == 5 || t == 6 ? 4 : t - 1;
+         return t;
+     };
+     const int stock_tile = fitting_tile(gg);
+@@ -8935,7 +8971,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+     } else {
+         tm = stock_tile;
+     }
+-    const int bm = tm == 8 ? 128 : tm == 5 ? 64 : 16 * tm;
++    const int bm = tm == 8 ? 128 : tm == 5 || tm == 6 ? 64 : 16 * tm;
++    if (tm == 6) {   // once per process: the log names the form (the gates read it)
++        static std::atomic<bool> said{false};
++        if (!said.exchange(true)) std::fprintf(stderr, "strata i8: prompt experts on the int8 tensor-core form (tile 6; bit-identical to the dp4a tiles)\n");
++    }
+     i8_tiles_kernel<<<1, 256, 0, s>>>(grp_start, n_groups, bm, tile_off);
+     I8Args a{grp_ptr, grp_start, n_groups, tile_off, ent_tok, ent_dst, (const block_q8_1*) x_q8_1, hq, out, L,
+              cap_entries / bm + cap_groups, i8_env_int("STRATA_I8_BISECT", 0), i8_n8_takes(i8_switch_parse(std::getenv("STRATA_I8_N8")), tm), gg};   // 8-entry slices: tile 2 by default, 2-4 with STRATA_I8_N8=1, none with 0
+diff --git a/engine/tests/prefill/i8_expert_rule_test.cpp b/engine/tests/prefill/i8_expert_rule_test.cpp
+index d84b5a372..8e8979afb 100644
+--- a/engine/tests/prefill/i8_expert_rule_test.cpp
++++ b/engine/tests/prefill/i8_expert_rule_test.cpp
+@@ -308,6 +308,28 @@ int main() {
+         CHECK(i8_tile_volta(3, 508, false) == 3);
+         CHECK(i8_tile_volta(2, 40, true) == 2);
+     }
++    {
++        // tile 6: only the measured configurations (sm_86, the 7 measured format pairs at 2048 x 512, the q4_lite build with STRATA_Q4_OPT on), and only with STRATA_I8_MMA=1
++        CHECK(i8t_allowed(true, 23, 12, 2048, 512, true));        // UD-IQ4_XS: IQ4_XS / Q4_K
++        CHECK(i8t_allowed(true, 12, 12, 2048, 512, true) && i8t_allowed(true, 12, 14, 2048, 512, true));   // Q4_K_M: Q4_K / Q4_K, Q4_K / Q6_K
++        CHECK(i8t_allowed(true, 12, 13, 2048, 512, true) && i8t_allowed(true, 13, 14, 2048, 512, true));   // UD-Q4_K_XL: Q4_K / Q5_K, Q5_K / Q6_K
++        CHECK(i8t_allowed(true, 21, 12, 2048, 512, true) && i8t_allowed(true, 14, 14, 2048, 512, true));   // UD-Q3_K_XL: IQ3_S / Q4_K; UD-Q5_K_XL: Q6_K / Q6_K
++        CHECK(!i8t_allowed(false, 23, 12, 2048, 512, true));      // sm_80 / sm_89 / sm_120, below sm_80, HIP
++        CHECK(!i8t_allowed(true, 23, 12, 2048, 512, false));      // another build, or STRATA_Q4_OPT=0
++        CHECK(!i8t_allowed(true, 12, 8, 2048, 512, true));        // an unmeasured pair: Q4_K / Q8_0
++        CHECK(!i8t_allowed(true, 13, 13, 2048, 512, true));       // an unmeasured pair: Q5_K / Q5_K
++        CHECK(!i8t_allowed(true, 23, 8, 2048, 512, true));        // UD-IQ4_XS's Q8_0 downs elsewhere
++        CHECK(!i8t_allowed(true, 21, 20, 2048, 512, true));       // the IQ3_S / IQ4_NL packs
++        CHECK(!i8t_allowed(true, 23, 12, 2560, 640, true));       // the same formats at Flash-Next's shape
++        CHECK(!i8t_allowed(true, 23, 12, 2048, 768, true));
++        CHECK(!i8t_allowed(true, 14, 12, 2048, 512, true) && !i8t_allowed(true, 18, 12, 2048, 512, true));   // Q6_K / Q4_K, IQ3_XXS / Q4_K
++        CHECK(i8t_built(23, true) && !i8t_built(23, false) && i8t_built(14, true) && i8t_built(14, false) && !i8t_built(18, true) && !i8t_built(8, false));
++        CHECK(i8t_card(8, 6, 86) && !i8t_card(8, 6, 75) && !i8t_card(8, 9, 86) && !i8t_card(8, 0, 80));   // no emulated card, either way
++        CHECK(!i8t_switch_on(nullptr) && !i8t_switch_on("") && !i8t_switch_on("0") && i8t_switch_on("1"));
++        CHECK(i8t_takes(true, true, 0, kI8tMinAvg) && !i8t_takes(true, true, 0, kI8tMinAvg - 1));   // =1: from kI8tMinAvg entries
++        CHECK(i8t_takes(true, true, 6, 1) && !i8t_takes(true, true, 4, 4096));                      // STRATA_I8_TM=6 drops the floor, another tile keeps it out
++        for (int tm : {0, 4, 6}) CHECK(!i8t_takes(false, true, tm, 4096) && !i8t_takes(true, false, tm, 4096));   // switch off, or outside: never
++    }
+     if (failed) {
+         std::fprintf(stderr, "i8_expert_rule_test: %d check(s) failed\n", failed);
+         return 1;

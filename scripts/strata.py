@@ -17,15 +17,15 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
         --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata lookup build)
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
-        --own          the engine of "strata build" instead of the installed one
+        --own          the engine of "strata build" instead of the installed one (with the kernels of patches/strata-forks)
         --dry-run      only write the config                options behind "--" go to the engine unchanged
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
         On a card of 8 GB or less also with only 16384, 8192 or 4096 tokens of the window on the card (more room for experts).
-        One card alone: --main N --helpers none
+        One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
-build   [-- cmake options]  compile the pinned engine as it is, beside the installed one (runs/strata/own; CUDA toolkit needed); then "run --own"
+build   [-- cmake options]  compile the pinned engine with patches/strata-forks, beside the installed one (runs/strata/own; CUDA toolkit needed)
 lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
 """
 import argparse
@@ -73,6 +73,11 @@ LONG_SWITCHES = [("long window: queries in registers", {"STRATA_QSA_ROWS": "1"})
 GTX16_SWITCHES = [("GTX 16: without the newer Turing kernels", {"STRATA_SM75_PERF": "0"}),
                   ("GTX 16: draft checks unrolled", {"STRATA_Q8_V70": "1"})]
 GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"})]  # sums in another order: offered, never taken
+# Kernels out of Strata forks (patches/strata-forks): only the engine of "strata build" has them, and only when named. Their authors call them exact
+# and measured them on an RTX 3090; nobody has on the smaller RTX 30 cards, so "tune --own" tries them there.
+FORK_SWITCHES = [("fork: prompt experts on tensor cores", {"STRATA_I8_MMA": "1"}),
+                 ("fork: draft check in 32 columns", {"STRATA_HC_Q8_UP32": "1"}),
+                 ("fork: table rows read together", {"STRATA_Q8_HOIST": "1"})]
 
 
 def say(*a):

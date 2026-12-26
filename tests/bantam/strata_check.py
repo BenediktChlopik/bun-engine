@@ -44,9 +44,9 @@ def serve(argv):
         sys.exit("strata: error: not enough video memory")
     rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + 9 * (value("--kv") == "q4_0") + {
         "4096": -5, "8192": 8 if os.environ.get("LITTLE") else -1, "16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")]
-    gen += 3 * (env.get("STRATA_Q8_V70") == "1")
+    gen += 3 * (env.get("STRATA_Q8_V70") == "1") + 2 * (env.get("STRATA_HC_Q8_UP32") == "1")
     rows += 4 * (env.get("STRATA_SELECT_SIMT") == "1")
-    reads = 1100 if env.get("STRATA_SM75_PERF") == "0" else 900  # only the prompt is faster
+    reads = 1100 if env.get("STRATA_SM75_PERF") == "0" or env.get("STRATA_I8_MMA") == "1" else 900  # only the prompt is faster
     changed = env.get("STRATA_EXP_MODE") == "8" and os.environ.get("BREAK") == "1"
 
     class H(BaseHTTPRequestHandler):
@@ -222,6 +222,20 @@ def main():
         r7 = strata("tune", "--tokens", "8", "--fill", "30000", BIG="1")
         check("tune, 12 GB card: no window under 16384 tries", r7.returncode == 0 and tried(r7, 16384) and not tried(r7, 8192) and not tried(r7, 4096),
               r7.stdout + r7.stderr)
+        os.makedirs(d + "/strata/own/build")
+        open(d + "/strata/own/build/strata", "w").close()
+        r = strata("tune", "--own", "--tokens", "8", "--fill", "0", BIG="1")
+        check("tune --own on an RTX 3060: keeps the fork kernels that are faster, only those", r.returncode == 0 and "--own" in tuned() and
+              "STRATA_HC_Q8_UP32=1" in tuned() and "STRATA_I8_MMA=1" in tuned() and "STRATA_Q8_HOIST" not in tuned() and "table rows read together" in r.stdout,
+              tuned() + r.stdout + r.stderr)
+        with open(d + "/strata/start-tuned.sh", "w") as f:
+            f.write('#!/usr/bin/env bash\n#\nexec bantam run --own --set STRATA_Q8_HOIST=1 "$@"\n')
+        r = strata("check", BIG="1")
+        check("check: a fork kernel is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
+        without = strata("tune", "--tokens", "8", "--fill", "0", BIG="1")
+        older = strata("tune", "--own", "--tokens", "8", "--fill", "0", ALONE="1")
+        check("tune: no fork kernel without --own, none on a GTX 1660", without.returncode == 0 and older.returncode == 0 and
+              "fork:" not in without.stdout + older.stdout, without.stdout + older.stdout + older.stderr)
         r8 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1", TIGHT="1")
         check("tune: if the usual window on the card does not start, 8192 tokens are tried", r8.returncode == 0 and "again, 8192 tokens" in r8.stdout
               and "--kv-resident 32768" not in tuned() and "--kv-resident" in tuned(), tuned() + r8.stdout + r8.stderr)
