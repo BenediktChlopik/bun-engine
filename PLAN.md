@@ -16,7 +16,7 @@ estimates unless marked as measured.
 5. [Embeddings](#5-embeddings)
 6. [StepJEPA](#6-stepjepa)
 7. [Muse through Strata](#7-muse-through-strata)
-8. [DeepSeek V4 Flash on three cards](#8-deepseek-v4-flash-on-three-cards)
+8. [A 100B+ model on three cards](#8-a-100b-model-on-three-cards)
 
 The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
 Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
@@ -126,28 +126,41 @@ Muse Q4_K is not checked on this kind of task.
 - [ ] **Build it:** `scripts/bantam.sh strata setup` and `run` take Muse; `muse`, `bun-engine` and the pool can use it.
 - [ ] **Compare on the card:** tok/s and answers against llama.cpp with the same questions (`measure muse`). Check that drafting from files still works.
 
-## 8. DeepSeek V4 Flash on three cards
+## 8. A 100B+ model on three cards
 
-**Goal: DeepSeek V4 Flash with a long context on the RTX 3060, the RTX 2060 and the GTX 1660 together, through Strata.** Nothing of it has been tried.
-The window to reach is 256K, as for the other models, more if it fits.
+**Goal: a model with 100 billion parameters or more (DeepSeek, Qwen, GLM or Kimi) on the RTX 3060, the RTX 2060 and the GTX 1660 together, with a
+window of at least 256K tokens and 2 connections at once** ([issue #13](https://github.com/BenediktChlopik/bun-engine/issues/13)). Nothing of it has been tried.
 
-**Strata itself cannot do it today:** the pinned version runs no DeepSeek model. It ran V4.1 Flash up to 0.2.13 and refuses it since; V4 Flash was not seen
-in it. [Abyss](https://github.com/zephel01/Abyss) (MIT, descended from Strata through Project Maya) runs DeepSeek V4 Flash; that is what to try first.
+**Strata itself has little for this:** the pinned version runs no DeepSeek model. [Abyss](https://github.com/zephel01/Abyss) (MIT, descended from
+Strata through Project Maya) is what to try first.
 
-**Known limits, from the Abyss README (26 December 2026), not checked here:**
+**Candidates, from the Abyss README (26 December 2026), not checked here:**
 
-- Its smallest DeepSeek V4 Flash file is 61.7 GB, meant for a 16 GB card and 64 GB of RAM. The three cards (24 GB) and 16 GB of RAM are 40 GB together,
-  so experts are read from the SSD: expect it to be slow.
-- The SSD has about 60 GB free, too little for that file and the engine. **Free space first.**
-- Measured there on the RTX 3090 and 5090; the RTX 2060 and GTX 1660 are not named.
+| Model | File | Built for (GPU / RAM) |
+|---|---|---|
+| Qwen3.5-122B-A10B, IQ3_XXS | 51.4 GB | 16 / 64 GB |
+| DeepSeek V4 Flash 0731, IQ1_S | 61.7 GB | 16 / 64 GB |
+| Qwen3.8-Flash-Next, IQ2_M (parameter count to check) | 67.5 GB | 12 / 32 GB |
+| GLM-5.3-Flash, IQ2_XS (parameter count to check) | 94.1 GB | 32 / 96 GB |
+
+No Kimi model is listed there.
+
+**Known limits:**
+
+- Every file is larger than the 40 GB of the three cards (24 GB) and the RAM (16 GB) together, so experts are read from the SSD: expect it to be slow.
+- Two connections need a second KV cache and share the SSD.
+- About 60 GB of the SSD are free: only the Qwen3.5-122B file would fit, with little to spare.
+- The RTX 2060 and GTX 1660 are not named there as measured.
 
 Steps:
 
-- [ ] **Read first:** does Abyss build for sm_75 (RTX 2060, GTX 1660), split over three unlike cards (`--gpus`), and what is its longest window for V4 Flash?
-- [ ] **Space:** make room on the NVMe SSD, at least 80 GB free.
-- [ ] **RTX 3060 alone:** ask before downloading (61.7 GB), a short window first, then tok/s and whether the answers are usable.
-- [ ] **All three cards, long context:** 64K, then 128K and 256K. Keep a card only if it makes it faster.
-- [ ] **Decide:** keep it in Abyss, or port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
+- [ ] **Read first:** does Abyss build for sm_75 (RTX 2060, GTX 1660), split over three unlike cards (`--gpus`), reach 256K and serve 2 requests at once?
+- [ ] **Calculate:** video memory and RAM for 256K with 2 connections, per candidate (q4 KV cache).
+- [ ] **Kimi:** find an engine and a file that fit, or drop it.
+- [ ] **Space:** make room on the NVMe SSD; ask before downloading.
+- [ ] **RTX 3060 alone:** start with Qwen3.5-122B and a short window: tok/s and whether the answers are usable.
+- [ ] **All three cards:** 64K, 128K, 256K, with 1 and 2 connections. Keep a card only if it makes it faster.
+- [ ] **Decide:** keep it in Abyss, port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
 
 ## FPGA boards (optional)
 
