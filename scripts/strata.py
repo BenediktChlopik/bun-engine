@@ -19,6 +19,9 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
         --own          the engine of "strata build" instead of the installed one (with the kernels of patches/strata-forks)
         --dry-run      only write the config                options behind "--" go to the engine unchanged
+        --muse         Muse Glimmer 30B instead of Qwen4, on one card (setup and run): the 3-bit file of "download muse-fast", or with
+                       MUSE_MODEL the Q4_K file of "download muse-q4k". Takes --ctx (16384), --port, --main, --kv (auto | fp16 | q8_0 |
+                       q5_0 | q4_1 | nvfp4 | q4_0), --parallel, --draft off, --set, --dry-run. Strata cannot read the ternary files
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
@@ -47,6 +50,14 @@ SRC = STATE + "/src"
 URL = "https://github.com/Niko1221/Strata"
 PIN = "64056e7d70b1a39ab2a69bb5bb33896e881a7bfd"  # 2026-12-24, engine 0.1.94; change it only together with tests/bantam/strata_check.py
 LONG = 65536  # from this window on the engine keeps old context in RAM
+MUSE_DIR = ROOT + "/models/muse-glimmer-1.5"
+# the Muse files of this repository that Strata's own setup knows, by file name: (its name for the file, the command that fetches it)
+MUSE_FILES = {"Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": ("GSQ-RCO-IQ3_XXS", "download muse-fast"),
+              "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": ("INT4-Q4_K", "download muse-q4k")}
+MUSE_KV = ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0")
+QWEN_KV = ("int8", "q4_0", "fp16")  # k8v4: less than half the speed once old context is in RAM
+QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "dflash2",
+             "lookup", "lookup_text", "lookup_session", "own", "label")  # options that --muse does not take
 # engine, settings and data stay in our folder, also next to another Strata on this PC
 ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config", XDG_DATA_HOME=STATE + "/share")
 
@@ -116,11 +127,34 @@ def base_config(label=""):
     """the run config that Strata's own setup wrote for this model; label: for the person's own files of that name"""
     for path in sorted(glob.glob(SRC + "/terminal/strata-*.json")):
         name = os.path.basename(path).lower()
+        if name.startswith("strata-glimmer-"):  # Muse has its own, see muse_base
+            continue
         if name.endswith("-custom-%s.json" % label) if label else quant().lower() in name and "-custom-" not in name:
             cfg = json.load(open(path))
             if isinstance(cfg.get("args"), list) and cfg.get("exe"):
                 return cfg
     die("%s is not set up yet: %s" % (label or quant(), "Q4_MODELS=FOLDER scripts/bantam.sh strata setup --label " + label if label else "scripts/bantam.sh strata setup"))
+
+
+def muse_file():
+    """(the Muse file that Strata is to run, Strata's name for it): MUSE_MODEL, else the 3-bit file of "download muse-fast" """
+    path = os.environ.get("MUSE_MODEL") or MUSE_DIR + "/" + next(iter(MUSE_FILES))
+    known = MUSE_FILES.get(os.path.basename(path))
+    if not known:
+        die("Strata has no setup for %s%s. It runs %s; the ternary files run with scripts/bantam.sh muse"
+            % (os.path.basename(path), " (MUSE_MODEL)" if os.environ.get("MUSE_MODEL") else "",
+               " or ".join('the file of "%s"' % fetched for _, fetched in MUSE_FILES.values())))
+    return path, known[0]
+
+
+def muse_base(build):
+    """the run config that Strata's own setup wrote for this Muse file"""
+    path = SRC + "/terminal/strata-glimmer-%s.json" % build.lower()
+    if os.path.isfile(path):
+        cfg = json.load(open(path))
+        if isinstance(cfg.get("args"), list) and cfg.get("exe"):
+            return cfg
+    die("Muse %s is not set up for Strata yet: scripts/bantam.sh strata setup --muse" % build)
 
 
 def with_options(args, change):
@@ -141,18 +175,19 @@ def option(args, name, default=None):
     return args[args.index(name) + 1] if name in args[:-1] else default
 
 
-def options():
+def options(muse=False):
     ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    ap.add_argument("--ctx", type=int, default=262144)
+    ap.add_argument("--muse", action="store_true")
+    ap.add_argument("--ctx", type=int, default=16384 if muse else 262144)  # Muse: the window of scripts/bantam.sh muse
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--main", type=int)
     ap.add_argument("--helpers", default="all")
     ap.add_argument("--experts", default="auto")
-    ap.add_argument("--draft", default="mtp:3")
+    ap.add_argument("--draft", default="" if muse else "mtp:3")
     ap.add_argument("--vocab", default="latin", choices=("latin", "en", "cjk", "fr", "cyrillic", "arabic", "full"))
     ap.add_argument("--small-draft", action="store_true")
     ap.add_argument("--draft-q4", action="store_true")
-    ap.add_argument("--kv", default="int8", choices=("int8", "q4_0", "fp16"))  # k8v4: less than half the speed once old context is in RAM
+    ap.add_argument("--kv", default="" if muse else "int8")  # Muse: "" leaves what Strata's setup chose for the card
     ap.add_argument("--kv-resident", type=int, default=32768)
     ap.add_argument("--parallel", type=int, default=1)
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
@@ -172,12 +207,24 @@ def options():
 
 def parse(argv):
     argv, extra = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
-    a = options().parse_args(argv)
+    a = options("--muse" in argv).parse_args(argv)
     a.extra = extra
     if a.label and not (re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a.label) and len(a.label) <= 40):
         die("--label: up to 40 of a-z, 0-9 and single dashes")
     if any("=" not in x for x in a.set):
         die("--set wants NAME=VALUE")
+    if a.muse:
+        plain = vars(options(True).parse_args([]))
+        wrong = [k for k in QWEN_ONLY if vars(a)[k] != plain[k]]
+        if wrong:
+            die("--%s does not go with --muse (Strata's Muse engine)" % wrong[0].replace("_", "-"))
+        if a.draft not in ("", "off"):
+            die("--muse: the only choice for --draft is off")
+        if a.kv and a.kv not in MUSE_KV:
+            die("--muse: --kv wants " + " | ".join(MUSE_KV))
+        return a
+    if a.kv not in QWEN_KV:
+        die("--kv wants " + " | ".join(QWEN_KV))
     if not re.fullmatch(r"mtp(:[1-8])?|dflash2|off", a.draft):
         die("--draft wants mtp:N, dflash2 or off")
     if a.experts != "auto" and not a.experts.isdigit():
@@ -272,6 +319,35 @@ def small_draft_dir(base):
     return os.path.join(os.path.dirname(base.get("qwen4_mtp") or option(base["args"], "--native", STATE + "/x")), "mtp-rt-small")
 
 
+def muse_card(a, gpus):
+    """--main, else the card of CUDA_VISIBLE_DEVICES (how llama.cpp's muse and the pool name it), else the fastest"""
+    main, seen = a.main, os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip()
+    if main is None:  # without PCI_BUS_ID the number is not nvidia-smi's
+        main = int(seen) if seen.isdigit() and os.environ.get("CUDA_DEVICE_ORDER") == "PCI_BUS_ID" else gpus[0][0]
+    if main not in [g[0] for g in gpus]:
+        die("card %d: this PC has the cards %s" % (main, ", ".join(str(g[0]) for g in gpus)))
+    return main
+
+
+def configure_muse(base, a, gpus):
+    """Strata's run config for Muse on one card, out of the one its setup wrote"""
+    cfg, env = json.loads(json.dumps(base)), dict(base.get("env") or {})
+    main = muse_card(a, gpus)
+    cfg.pop("gpu_roles", None)
+    cfg.update(gpu=[main], gpus_asked=True, open_browser=False)
+    change = {"--ctx": a.ctx, "--parallel": a.parallel}
+    if a.kv:
+        change["--kv"] = a.kv
+    if a.draft == "off":
+        change["--draft"] = None
+        cfg.pop("glimmer_draft", None)
+    env.update(x.split("=", 1) for x in a.set)
+    if env:
+        cfg["env"] = env
+    cfg["args"] = with_options(base["args"], change) + a.extra
+    return cfg
+
+
 def python():
     exe = SRC + "/terminal/.venv/bin/python"
     return exe if os.path.exists(exe) else die("no Python environment: scripts/bantam.sh strata setup")
@@ -308,11 +384,36 @@ def large_pages(cfg):
         say("faster  : reserve 2 MB pages for the experts, best right after booting: sudo sysctl vm.nr_hugepages=%d   (0 gives them back)" % need)
 
 
+def start(a, cfg, path):
+    """writes the run config and becomes Strata's server (--dry-run: only writes and tells)"""
+    cmd = server(a, cfg, path)
+    say("engine  : %s\nconfig  : %s\ncommand : %s" % (cfg["exe"], path, shlex.join(cmd)))
+    if a.dry_run:
+        return
+    os.chdir(SRC + "/terminal")
+    os.execve(cmd[0], cmd, ENV)
+
+
+def run_muse(a, gpus):
+    cfg = configure_muse(muse_base(muse_file()[1]), a, gpus)
+    card = next(g for g in gpus if g[0] == cfg["gpu"][0])
+    say("cards   : %d (%s, %.0f GB) computes Muse" % (card[0], card[1], card[2] / 1024))
+    if card[3] > 250:
+        say("faster  : other programs use %d MiB of card %d. A monitor on another card or on the CPU's graphics frees it" % (card[3], card[0]))
+    say("model   : %s" % option(cfg["args"], "--model"))
+    say("window  : %d tokens%s" % (a.ctx, ", %d requests at a time" % a.parallel if a.parallel > 1 else ""))
+    os.makedirs(STATE, exist_ok=True)
+    name = os.environ.get("STRATA_INSTANCE", "")
+    start(a, cfg, instance_files(cfg, name) if name else STATE + "/run-muse.json")
+
+
 def run(argv):
     a = parse(argv)
     gpus = cards()
     if not gpus:
         die("nvidia-smi finds no card")
+    if a.muse:
+        return run_muse(a, gpus)
     base = base_config(a.label)
     cfg = configure(base, a, gpus)
     main, rest, peer = helpers(a, gpus)
@@ -333,13 +434,7 @@ def run(argv):
     if cfg.get("env", {}).get("STRATA_STORE") == "1":
         say("lookup  : drafts also from earlier requests%s; every client of this server shares that memory" % "".join(" and " + p for p in (a.lookup, a.lookup_text) if p))
     os.makedirs(STATE, exist_ok=True)
-    path = instance_files(cfg, os.environ.get("STRATA_INSTANCE", ""))
-    cmd = server(a, cfg, path)
-    say("engine  : %s\nconfig  : %s\ncommand : %s" % (cfg["exe"], path, shlex.join(cmd)))
-    if a.dry_run:
-        return
-    os.chdir(SRC + "/terminal")
-    os.execve(cmd[0], cmd, ENV)
+    start(a, cfg, instance_files(cfg, os.environ.get("STRATA_INSTANCE", "")))
 
 
 def fetch():
@@ -363,19 +458,45 @@ def model_files():
     return folder if all(glob.glob("%s/*-0000%d-of-00002.gguf" % (folder, i)) for i in (1, 2)) else None
 
 
+def cuda_choice():
+    """the further setup option for an older driver"""
+    driver = subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True).stdout.split(".")[0]
+    if driver.strip().isdigit() and int(driver) < 580:
+        say("note    : driver %s is too old for the engine's CUDA 13 build, so the CUDA 12 one is used; better: update the driver to 580 or newer" % driver)
+        return ["--cuda", "12"]
+    return []
+
+
+def setup_muse(a, gpus):
+    path, build = muse_file()
+    if not os.path.isfile(path):
+        die("model not found: %s (scripts/bantam.sh %s)" % (path, MUSE_FILES[os.path.basename(path)][1]))
+    fetch()
+    cmd = ["sh", SRC + "/setup.sh", "--family", "glimmer", "--model", build, "--context", str(a.ctx), "--vision", "no", "--gpu", str(muse_card(a, gpus)),
+           "--data-dir", STATE + "/data", "--gguf-dir", os.path.dirname(os.path.abspath(path)), "--yes", "--no-start"]
+    cmd += (["--kv", a.kv] if a.kv else []) + cuda_choice()
+    say("model   : %s (yours, not changed)" % path)
+    say("command : " + shlex.join(cmd))
+    if a.dry_run:
+        return
+    if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
+        die("Strata's setup stopped, see above")
+    muse_base(build)  # the run config must be there
+    say("ready   : scripts/bantam.sh strata run --muse")
+
+
 def setup(argv):
     a = parse(argv)
     gpus = cards()
     if not gpus:
         die("nvidia-smi finds no card")
+    if a.muse:
+        return setup_muse(a, gpus)
     fetch()
     main = a.main if a.main is not None else gpus[0][0]
     cmd = ["sh", SRC + "/setup.sh", "--family", "qwen4-35b-a3b", "--model", quant(), "--context", str(a.ctx), "--kv", a.kv, "--vision", "no", "--mtp", "on",
            "--gpu", str(main), "--data-dir", STATE + "/data", "--yes", "--no-start"]
-    driver = subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True).stdout.split(".")[0]
-    if driver.strip().isdigit() and int(driver) < 580:
-        say("note    : driver %s is too old for the engine's CUDA 13 build, so the CUDA 12 one is used; better: update the driver to 580 or newer" % driver)
-        cmd += ["--cuda", "12"]
+    cmd += cuda_choice()
     folder = model_files()
     if a.label and not folder:
         die("--label is for your own model files: set Q4_MODELS to the folder that holds %s with both files" % quant())
@@ -409,6 +530,8 @@ def setup(argv):
 if __name__ == "__main__":
     what, rest = (sys.argv[1:2] or [""])[0], sys.argv[2:]
     sys.modules["strata"] = sys.modules["__main__"]
+    if what not in ("setup", "run") and "--muse" in rest:
+        die("--muse goes with setup and run only")
     if what in ("setup", "run"):
         {"setup": setup, "run": run}[what](rest)
     elif what in ("tune", "check"):

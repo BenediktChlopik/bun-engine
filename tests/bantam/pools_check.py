@@ -74,6 +74,12 @@ check("copies make one server with that many users", len(one) == 1 and "--parall
 check("a copy of a model that is not loaded is refused", refused({"a": {"engine": "muse", "gpus": [0], "off": True}, "b": {"like": "a"}}, "is a copy of"))
 jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("strata gets its cards by number", "--main 1 --helpers 0" in " ".join(jobs[0]["cmd"]) and "CUDA_VISIBLE_DEVICES" not in jobs[0]["env"])
+jobs, _ = pools.plan({"pools": {"m": {"engine": "muse", "gpus": [1], "args": ["--strata"], "model": "/m.gguf"}, "c": {"like": "m"}}}, {0: 6144, 1: 6144}, 0, PHYS)
+j = jobs[0]
+check("muse on Strata: its own run config, the card as for llama.cpp, copies as users", j["env"]["STRATA_INSTANCE"] == "m" and j["env"]["CUDA_VISIBLE_DEVICES"] == "1"
+      and j["cmd"][-6:] == ["muse", "--users", "2", "--strata", "--port", "{port}"] and j["env"]["MUSE_MODEL"] == "/m.gguf")
+check("muse on Strata takes no share of a card and no board", refused({"a": {"engine": "muse", "gpus": [0], "vram": 3000, "args": ["--strata"]}}, "--strata")
+      and refused({"a": {"engine": "muse", "gpus": [0], "boards": 1, "args": ["--strata"]}}, "--strata"))
 check("a GPU in two pools is refused", refused({"a": {"engine": "muse", "gpus": [0]}, "b": {"engine": "cluster", "gpus": [0]}}, "GPU 0 is in"))
 jobs, warn = pools.plan({"gpu_pools": {"half": {"gpus": [0], "vram": 3000}}, "pools": {"a": {"engine": "muse", "gpus": "half"}, "b": {"engine": "cluster", "gpus": "half"}}},
                         {0: 6144}, 0, PHYS)

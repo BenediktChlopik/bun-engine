@@ -139,6 +139,30 @@ What is left out of folders, and why not to share such a server between people w
 `tests/bantam/muse_draft_check.py` runs both options with tiny random models on the CPU: same tokens as llama.cpp alone, drafts from a project
 file and from an earlier request, secret and hidden files left out. Not tested: the real files, CUDA, any speed.
 
+## Muse on Strata
+
+Muse also runs on the Muse Glimmer engine of [Strata](https://github.com/Niko1221/Strata), at the commit that `strata setup` pins. It is here to be
+compared with llama.cpp, which stays the default. **Nothing of it has run on a card.**
+
+```bash
+scripts/bantam.sh download muse-fast        # the 3-bit file (12.6 GB), if it is not there yet
+scripts/bantam.sh strata setup --muse       # Strata's installer: its engine (about 600 MB with CUDA 13, 900 MB with CUDA 12) and tokenizer; your model file stays where it is
+bin/bun-engine start muse --strata          # or scripts/bantam.sh muse --strata; OpenAI API on 127.0.0.1:8080
+```
+
+- **Files:** the IQ3_XXS file of `download muse-fast` (the default), or Meta's Q4_K file of `download muse-q4k` with `MUSE_MODEL` set to it (set up each
+  file once). **Not the ternary files:** Strata's engine does not read TQ1_0. They run on llama.cpp.
+- **One card,** no boards: `--main N`, else the card in `CUDA_VISIBLE_DEVICES` (with `CUDA_DEVICE_ORDER=PCI_BUS_ID`), else the fastest.
+- **Options:** `--ctx` (16384), `--kv` (left out: Strata chooses for the card; or `auto`, `fp16`, `q8_0`, `q5_0`, `q4_1`, `nvfp4`, `q4_0`),
+  `--parallel N` (`muse --strata` also takes `--users N`), `--draft off`, `--set NAME=VALUE`, `--port`, `--dry-run`. `--fast`, `--dflash`,
+  `--lookup`, `--kv-host` and `--mmproj` belong to llama.cpp.
+- **Memory on a 12 GB card, by Strata's own estimate:** the files do not fit whole. About 0.7 GiB of the IQ3_XXS file, or 3.5 GiB of Q4_K, stays
+  in RAM, and those feed-forward layers run there. Strata's setup warns that 16 GB of RAM is little; that warning is about its large Qwen models.
+- **Drafting:** the engine drafts from text that came up before; with these files it uses no draft model on a 12 GB card.
+- **Driver:** below 580 setup takes the CUDA 12 engine (575.51 or newer).
+- **Compare:** after the setup, `scripts/bantam.sh measure muse` also has the row "3-bit in Strata" (and "Q4_K in Strata"), with the same three
+  questions.
+
 ## What the planner chooses by itself
 
 The KV cache is `q4_0`, the smallest type (less precise; `--kv q8_0` or `f16` for more). Without boards and `--ub`, the first of these

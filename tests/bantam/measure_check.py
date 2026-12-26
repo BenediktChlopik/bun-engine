@@ -106,6 +106,15 @@ def main():
         open(d + "/strata/own/build/strata", "w").close()
         p, starts = run("qwen", "--only", "our build", "--fill", "0")
         check("qwen: after \"strata build\" our engine is measured beside the installed one", p.returncode == 0 and len(starts) == 1 and "--own" in starts[0]["args"])
+        os.makedirs(d + "/strata/src/terminal")
+        p, _ = run("muse", "--list")
+        check("muse: no Strata setting before \"strata setup --muse\"", "in Strata" not in p.stdout)
+        open(d + "/strata/src/terminal/strata-glimmer-gsq-rco-iq3_xxs.json", "w").close()
+        p, starts = run("muse", "--only", "in strata")
+        by = {r["name"]: r for r in json.loads(read(d + "/out/muse.json"))["results"]}
+        check("muse: after it, Muse on Strata with the 3-bit file and the same questions", p.returncode == 0 and list(by) == ["3-bit in Strata"]
+              and starts[0]["args"][:4] == ["muse", "--strata", "--ctx", "16384"] and starts[0]["env"]["MUSE_MODEL"].endswith("GSQ-RCO-IQ3_XXS.gguf")
+              and len(by["3-bit in Strata"]["answers"]) == 3, p.stdout + p.stderr)
         p, _ = run("muse", "--only", "no such setting")
         check("nothing to do is an error", p.returncode == 1 and "nothing to do" in p.stderr)
     print("[%s] measure" % ("FAIL" if failed else "PASS"))

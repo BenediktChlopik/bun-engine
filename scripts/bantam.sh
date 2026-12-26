@@ -43,6 +43,7 @@
 #   scripts/bantam.sh download muse-fast   for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft
 #                                      model (0.9 GB), checksums checked; then "muse --fast" (docs/muse.md)
 #   scripts/bantam.sh muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]   run it: a dense model without experts, so the boards take whole
+#                                      (--strata: with Strata's Muse engine instead, after "strata setup --muse"; docs/muse.md)
 #                                      feed-forward layers that do not fit the GPUs (docs/muse.md; needs build-fast; MUSE_MODEL = another file)
 #   scripts/bantam.sh serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
@@ -294,7 +295,7 @@ MUSE_FAST="$MUSE_DIR/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
 MUSE_DRAFT_SMALL="$MUSE_DIR/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf"
 MUSE_DRAFT_Q4K="$MUSE_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
 muse() {
-  local a args=() bin="${Q4_BIN:-$FAST/build/bin}" draft=0 fast=0
+  local a args=() bin="${Q4_BIN:-$FAST/build/bin}" draft=0 fast=0 strata=0
   local model="${MUSE_MODEL:-$MUSE_DIR/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf}" dflash="${MUSE_DFLASH:-}"
   for a in "$@"; do  # another engine, with options of its own
     [[ "$a" != --glimmer15 ]] || { local rest=() b; for b in "$@"; do [[ "$b" == --glimmer15 ]] || rest+=("$b"); done
@@ -302,11 +303,20 @@ muse() {
   done
   for a in "$@"; do
     case "$a" in
+      --strata) strata=1 ;;
       --dflash) draft=1 ;;
       --fast) draft=1 fast=1; args+=(--fast) ;;
       *) args+=("$a") ;;
     esac
   done
+  if ((strata)); then  # Strata's Muse engine instead of llama.cpp (docs/muse.md, "Muse on Strata")
+    ((draft)) && die "--strata takes no --dflash or --fast: Strata picks the draft model itself"
+    local rest=()
+    for a in ${args[@]+"${args[@]}"}; do  # --users is what the pool adds for copies of a model
+      case "$a" in --users) rest+=(--parallel) ;; --users=*) rest+=("--parallel=${a#*=}") ;; *) rest+=("$a") ;; esac
+    done
+    exec python3 "$ROOT/scripts/strata.py" run --muse ${rest[@]+"${rest[@]}"}
+  fi
   ((fast)) && model="${MUSE_MODEL:-$MUSE_FAST}"
   if ((fast)) && [[ -n "${MUSE_MODEL:-}" && "$MUSE_MODEL" != "$MUSE_FAST" ]]; then  # easy to leave exported from the IQ3 steps
     echo "note: MUSE_MODEL is set, so --fast runs $MUSE_MODEL, not the file of download muse-fast (unset MUSE_MODEL)"

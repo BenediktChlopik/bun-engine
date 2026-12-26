@@ -173,6 +173,50 @@ def main():
         check("refused: lookup before its engine is built", r.returncode != 0 and "strata lookup build" in r.stderr, r.stdout + r.stderr)
         r = strata("run", "--dry-run")
         check("memory in use on the main card is pointed out", "412 MiB of card 1" in r.stdout, r.stdout)
+
+        # Muse Glimmer, as Strata's setup writes it (terminal/setup.py, install_glimmer; strata_control/glimmer_fit.py, launch_plan)
+        iq3, q4k = d + "/muse/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf", d + "/muse/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+        os.makedirs(d + "/muse")
+        r = strata("run", "--muse", "--dry-run", MUSE_MODEL=iq3)
+        check("muse: refused before its setup", r.returncode != 0 and "strata setup --muse" in r.stderr, r.stdout + r.stderr)
+        r = strata("setup", "--muse", "--dry-run", MUSE_MODEL=iq3)
+        check("muse setup: says how to get a missing file", r.returncode != 0 and "download muse-fast" in r.stderr, r.stdout + r.stderr)
+        r = strata("setup", "--muse", "--dry-run", MUSE_MODEL=d + "/muse/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf")
+        check("muse: a ternary file is refused, with the way that runs it", r.returncode != 0 and "scripts/bantam.sh muse" in r.stderr, r.stdout + r.stderr)
+        for f in (iq3, q4k):
+            open(f, "w").close()
+        muse = dict(exe="component:strata-glimmer", arch="muse-glimmer", model_name="glimmer-gsq-rco-iq3_xxs", drafting="off", family="glimmer", gpu=1, port=8080,
+                    log="/x/strata-glimmer-gsq-rco-iq3_xxs.log", glimmer_draft="/m/dflash.gguf",
+                    args=["--model", iq3, "--ctx", "131072", "--parallel", "1", "--kv", "auto", "--draft", "/m/dflash.gguf"])
+        with open(term + "/strata-glimmer-gsq-rco-iq3_xxs.json", "w") as f:
+            json.dump(muse, f)
+        with open(term + "/strata-glimmer-ud-iq3_xxs.json", "w") as f:  # an Unsloth Muse file of the same quant name must not pass for Qwen4's
+            json.dump(dict(muse, model_name="glimmer-ud-iq3_xxs"), f)
+        c, a = config()
+        check("muse: Qwen4 still takes its own config", c["model_name"].startswith("qwen4") and "--native" in a, c)
+
+        def muse_config(*args, **more):
+            r = strata("run", "--muse", "--dry-run", *args, **dict({"MUSE_MODEL": iq3}, **more))
+            if r.returncode:
+                return r.stdout + r.stderr, [], r.stdout
+            cfg = json.load(open(d + "/strata/run-muse.json"))
+            return cfg, cfg["args"], r.stdout
+
+        c, a, out = muse_config()
+        check("muse: one card, the 16K window of llama.cpp's muse, the card's KV format", c["gpu"] == [1] and opt(a, "--ctx") == "16384" and opt(a, "--kv") == "auto"
+              and opt(a, "--model") == iq3 and opt(a, "--parallel") == "1" and opt(a, "--draft") == "/m/dflash.gguf" and "computes Muse" in out, (c, out))
+        c, a, out = muse_config("--ctx", "65536", "--kv", "q8_0", "--parallel", "2", "--main", "0", "--draft", "off", "--set", "X=1", "--", "--stats")
+        check("muse: other choices", c["gpu"] == [0] and opt(a, "--ctx") == "65536" and opt(a, "--kv") == "q8_0" and opt(a, "--parallel") == "2" and "--draft" not in a
+              and "glimmer_draft" not in c and c["env"] == {"X": "1"} and a[-1] == "--stats" and "--parallel 2" in out, (c, out))
+        for bad in (["--helpers", "none"], ["--experts", "3"], ["--split", "9"], ["--label", "mine"], ["--draft", "mtp:2"], ["--kv", "int8"], ["--main", "7"]):
+            c, _, _ = muse_config(*bad)
+            check("muse refused: " + " ".join(bad), isinstance(c, str) and "strata:" in c, c)
+        r = strata("tune", "--muse", MUSE_MODEL=iq3)
+        check("muse refused: tune", r.returncode != 0 and "setup and run only" in r.stderr, r.stdout + r.stderr)
+        c, _, _ = muse_config(MUSE_MODEL=q4k)
+        check("muse: another file needs its own setup", isinstance(c, str) and "INT4-Q4_K is not set up" in c, c)
+        r = strata("run", "--dry-run", "--kv", "auto")
+        check("refused: a KV format that only Muse takes", r.returncode != 0 and "--kv wants" in r.stderr, r.stdout + r.stderr)
         for i in (1, 2):
             open(d + "/models/UD-IQ3_XXS/x-0000%d-of-00002.gguf" % i, "w").close()
         git = lambda *x: subprocess.run(["git", "-C", d + "/up", *x], check=True, capture_output=True, text=True).stdout.strip()
@@ -182,6 +226,12 @@ def main():
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
               and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout and "--custom-label" not in r.stdout, r.stdout + r.stderr)
+        for extra, want in ((dict(MUSE_MODEL=iq3), "GSQ-RCO-IQ3_XXS"), (dict(MUSE_MODEL=q4k), "INT4-Q4_K")):
+            r = subprocess.run([sys.executable, "-c", code.replace("S.setup(['--dry-run'])", "S.setup(['--dry-run', '--muse'])")],
+                               env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1", **extra), capture_output=True, text=True)
+            check("muse setup: Strata's installer for %s, our file, no pictures" % want, r.returncode == 0 and "--family glimmer --model %s " % want in r.stdout
+                  and "--gguf-dir %s/muse" % d in r.stdout and "--vision no" in r.stdout and "--context 16384" in r.stdout and "--mtp" not in r.stdout
+                  and "--cuda" not in r.stdout and "--kv" not in r.stdout, r.stdout + r.stderr)
         labelled = code.replace("S.setup(['--dry-run'])", "S.setup(['--dry-run', '--label', 'mine'])")
         r = subprocess.run([sys.executable, "-c", labelled], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup --label: your files as your own model", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--custom-label mine" in r.stdout, r.stdout + r.stderr)

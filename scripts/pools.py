@@ -161,6 +161,8 @@ def plan(cfg, gpus, boards, phys):
             die('%s: the ternary engine needs "model" (scripts/bantam.sh ternary list)' % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
             die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
+        if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
+            die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
         for g in p.get("gpus", []):
             if gpus is not None and g not in gpus:
                 die("%s: this PC has no GPU %d (it has %s)" % (name, g, ", ".join(map(str, gpus)) or "none"))
@@ -220,6 +222,8 @@ def plan(cfg, gpus, boards, phys):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
             if engine == "muse" and p.get("model"):
                 env["MUSE_MODEL"] = p["model"]
+            if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
+                env["STRATA_INSTANCE"] = name
         elif engine == "ternary":
             cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
         else:

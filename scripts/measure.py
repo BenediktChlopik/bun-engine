@@ -5,7 +5,8 @@ The measuring steps of PLAN.md in one go. Starts the model once per setting, mea
 runs/measure/muse.md or qwen.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
 out, and the report names the download. Close other programs that use the card first; every setting loads the model again.
 muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 64K on also behind a long prompt), and three sample answers;
-       with the files of "download muse-fast" and "download muse-iq3" also those, at 16K
+       with the files of "download muse-fast" and "download muse-iq3" also those, at 16K. After "strata setup --muse" also Muse on Strata
+       at 16K, with the same three questions, to compare
 qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata tune" if it is there), also behind a long prompt, and
        the window in 4 bits (--kv q4_0) and 2 requests at once; after "strata build" also with our own build of the engine, to compare
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
@@ -29,6 +30,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_tps import crowd, environment, summary  # noqa: E402
+from strata import MUSE_FILES  # noqa: E402
 from tune import free_port, run_once  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,6 +41,7 @@ HYBRID = MODELS + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
 FAST = MODELS + "/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
 DRAFT = MODELS + "/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf"
 IQ3 = MODELS + "/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf"
+STRATA_ROWS = {"GSQ-RCO-IQ3_XXS": "3-bit in Strata", "INT4-Q4_K": "Q4_K in Strata"}  # Strata's name of a file: the setting
 TUNED = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
 # variables that would silently change what a setting means
 UNSET = ("MUSE_MODEL", "MUSE_DRAFT", "MUSE_DFLASH", "DFLASH_N", "DFLASH_MODEL")
@@ -109,6 +112,10 @@ def muse_settings(lookup):
             s("3-bit fast, draft-alpha 2.2", ["--fast", "--draft-alpha", "2.2", "--ctx", "16384"], fast),
             s("IQ3_XXS", ["--ctx", "16384"], {IQ3: "muse-iq3"}, MUSE_MODEL=IQ3),
             s("IQ3_XXS, no n-gram drafts", ["--ctx", "16384", "--no-ngram"], {IQ3: "muse-iq3"}, MUSE_MODEL=IQ3)]
+    for file, (build, download) in MUSE_FILES.items():  # only what "strata setup --muse" has set up
+        if os.path.isfile(TUNED + "/src/terminal/strata-glimmer-%s.json" % build.lower()):
+            path = MODELS + "/" + file
+            out.append(s(STRATA_ROWS[build], ["--strata", "--ctx", "16384"], {path: download.split()[-1]}, MUSE_MODEL=path))
     return out
 
 
@@ -261,7 +268,7 @@ def main(argv):
             os.remove(old)
     for i, s in enumerate(ready):
         say("%d/%d %s ..." % (i + 1, len(ready), s[0]))
-        r = measure(a.what, s, extra, i == 0 or s[0] == SMALL_WINDOW)  # its answers beside the first ones: are they still good?
+        r = measure(a.what, s, extra, i == 0 or s[0] == SMALL_WINDOW or s[0] in STRATA_ROWS.values())  # answers beside the first ones
         results.append(r)
         say("      " + ("failed: %s (%s)" % (r["error"], r["log"]) if "error" in r else "%.1f tok/s" % r["gen"]))
         with open(path + ".json", "w") as f:  # after every setting, so that a stop loses nothing

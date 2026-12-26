@@ -755,6 +755,20 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start
 - Boards do not help a single 3060 setup on this path unless you add them as described under [Muse Glimmer 1.5 30B](#muse-glimmer-15-30b).
 - `unset MUSE_MODEL` before going back to the ternary files.
 
+#### Muse on Strata, to compare (3-bit or Q4_K)
+
+Nothing to build: Strata's setup downloads a ready-made engine (about 600 MB with CUDA 13, 900 MB with CUDA 12) and Python packages. **Nothing has run on a card**, and the ternary
+files do not work here. Ask the human before the downloads. `N` is the 3060's number (`nvidia-smi -L`).
+
+```bash
+scripts/bantam.sh download muse-fast                       # check: "checksum ok" twice
+scripts/bantam.sh strata setup --muse --main N             # check: the last line starts with "ready"
+bin/bun-engine start muse --strata --main N                # check: "ready   : http://127.0.0.1:8080/v1"
+```
+
+Memory, options and limits: [docs/muse.md](docs/muse.md#muse-on-strata). Compare the two with `scripts/bantam.sh measure muse`
+(row "3-bit in Strata").
+
 #### RTX 3060 12 GB: Qwen4 and Muse
 The 3060 is **added** to the RTX 2060 and the GTX 1660: Qwen4 runs on the 2060, Muse on the 3060 and the 1660. No board needed. Not tested on real cards.
 Needs the CUDA toolkit (for Muse) and three PCIe slots. Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
