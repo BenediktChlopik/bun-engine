@@ -369,7 +369,9 @@ def main():
     # Meta's recommended sampling; a request can override it
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port]
-    drafts = (["ngram-mod"] if a.ngram else []) + (["draft-dflash2"] if a.dflash else [])  # ngram-mod goes first where it has a draft
+    # ngram-mod goes first where it has a draft. "draft-dflash" takes DFlash and DFlash2 files; "draft-dflash2" would refuse a plain
+    # DFlash file and then draft nothing
+    drafts = (["ngram-mod"] if a.ngram else []) + (["draft-dflash"] if a.dflash else [])
     if cpu or a.embd_cpu:
         cmd += ["--load-mode", "none"]  # llama.cpp advises it when tensors stay on the CPU; options after "--" override it
     if drafts:
