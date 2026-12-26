@@ -42,6 +42,8 @@ SERVERS = {
              "help": "Muse Glimmer; options as for \"scripts/bantam.sh muse\" (--ctx N, --fast, --kv-host, --strata, --glimmer15, ...)"},
     "qwen": {"run": ["strata", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "options of strata run", "dry_run": True,
              "help": "Qwen4 on Strata; options as for \"scripts/bantam.sh strata run\", with runs/strata/start-tuned.sh of \"strata tune\""},
+    "rusting": {"run": ["rusting", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
+                "help": "Qwen4 on RustingStrata, a second engine; options as for \"scripts/bantam.sh rusting run\""},
     "embed": {"run": ["embed"], "port": 8081, "path": "/v1/embeddings", "options": "--gpu 0",
               "help": "embeddings; options as for \"scripts/bantam.sh embed\""},
     "speak": {"run": ["speak"], "port": 8082, "path": "/v1/audio/speech", "options": "--language de",

@@ -216,6 +216,10 @@ Speed figures in these issues are estimates or were reported by others; none was
       has run on these cards.
 - [ ] Muse ([#15](https://github.com/BenediktChlopik/bun-engine/issues/15), [#17](https://github.com/BenediktChlopik/bun-engine/issues/17)): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? Measure with and without `--kv-host`.
 
+- [ ] **Which engine on these cards:** same prompts and card, [RustingStrata](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060)
+      (`rusting build`, `rusting run`) against `strata`, on the GTX 1660 and the RTX 2060: tok/s, RAM with 16 GB, and whether the answers are the same.
+      Built into the repository on 26 December 2026, never run on a card.
+
 **Music**
 
 - [ ] **ACE Music v1 Flash**, songs from text ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18)): read licence and install script, try `acemusic` with vLLM on NixOS, measure on the 3060, add it
@@ -393,7 +397,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups rusting; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl

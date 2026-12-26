@@ -59,6 +59,7 @@
 #                                      corrected on the real board by "tune" (scripts/board.py -h)
 #   scripts/bantam.sh bench URL --with URL2   each server alone, then both at once: how much they slow each other down
 #   scripts/bantam.sh cpu-speed        GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share
+#   scripts/bantam.sh rusting build | run   Qwen4 on a second engine, third_party/rustingstrata, for the GTX 1660 / RTX 2060
 #   scripts/bantam.sh hardware [--json]  what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed
 #   ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS   one GPU with the build-fast engine (--ctx default 16384)
 #   scripts/bantam.sh update           move the submodule to Bantam's newest main, rebuild, check; go back if that fails
@@ -467,6 +468,7 @@ case "$cmd" in
   board) CARDS="$CARDS" exec python3 "$ROOT/scripts/board.py" "$@" ;;
   cpu-speed) cpu_speed ;;
   hardware) exec python3 "$ROOT/scripts/hardware.py" "$@" ;;
+  rusting) exec python3 "$ROOT/scripts/rusting.py" "$@" ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
   measure) exec python3 "$ROOT/scripts/measure.py" "$@" ;;
   download) [[ "${1:-}" != neutts* ]] || exec python3 "$ROOT/scripts/speak.py" download "$@"

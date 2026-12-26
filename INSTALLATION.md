@@ -454,6 +454,24 @@ human first) to comparing the answers with and without it: [docs/lora.md](docs/l
 
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 
+#### RustingStrata: a second engine for the GTX 1660 and RTX 2060
+[`third_party/rustingstrata`](third_party/rustingstrata) is the source of [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.0
+(by Vasyl Trefilov, its own license): an engine written in Rust, **not a fork of Strata**. It is copied into this repository, so that it can be
+patched here. Its testers report, for a **GTX 1660 SUPER** with Qwen4 UD-IQ2_XXS, 46.8 tok/s, and 54.1 with `--mtp 1`
+([their table](third_party/rustingstrata/docs/SUPPORTED_GPUS.md); Ryzen 7 5700X, 32 GB of RAM). They give no figure for an RTX 2060. **Nobody has
+measured it against Strata on one PC, and it has not run on a card of this project**, so Strata stays the default.
+
+```bash
+git submodule update --init                     # once, for the model download script
+scripts/bantam.sh download UD-IQ3_XXS           # about 28 GB; ask the human first
+nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer and the CUDA toolkit
+scripts/bantam.sh rusting build                 # check: a line starting with "built   :"
+bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
+bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
+```
+`--main N` takes another card (the RTX 2060), `--mtp 1` drafts, `--ctx N` sets the window (16384), and what follows `--` goes to the engine.
+The server has no key and no web page here: leave the address at 127.0.0.1. **Remove it:** delete `runs/rusting`.
+
 ## 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)
 
 Bantam runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,

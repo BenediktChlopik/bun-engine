@@ -65,7 +65,8 @@
 - `reports/` — measured milestone reports (`m2b`–`m7`).
 - `configs/` — hardware and model manifests.
 - `host/` — standalone C++20 inference engine (`clang-cl` + ThinLTO + PGO + AVX2 + Xbyak), incl. the vision tower (`src/vision/`).
-- `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder).
+- `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder); `rustingstrata/`, a whole second engine under its own
+  license ([third_party/README.md](third_party/README.md): say there what is changed in it).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
 - `scripts/` — on Linux everything starts through `bantam.sh` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server

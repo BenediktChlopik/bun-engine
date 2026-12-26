@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), a second engine for the GTX 1660 and RTX 2060.
+
+usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
+       scripts/bantam.sh rusting run [options] [-- engine options]
+       --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
+       --ctx N       window in tokens (16384)      --port N      (8080)
+       --mtp N       draft N tokens a step (without it the engine decides)
+       --parallel N  requests answered at once     --dry-run     only show the command
+The model is the one of "scripts/bantam.sh download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
+The server listens on 127.0.0.1 only, without its web page. Never run on a card of this project.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = ROOT + "/third_party/rustingstrata"
+STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
+BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
+NEEDS = (1, 95)  # rust-version in its Cargo.toml
+
+
+def die(text):
+    raise SystemExit("rusting: " + text)
+
+
+def model():
+    if os.environ.get("RUSTING_MODEL"):
+        return os.environ["RUSTING_MODEL"]
+    quant = os.environ.get("QUANT_NAME", "UD-IQ3_XXS")
+    folder = os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth"
+    return "%s/%s/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % (folder, quant, quant)
+
+
+def cards():
+    """[(number as nvidia-smi counts, name)]"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,name", "--format=csv,noheader"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = (x.split(",", 1) for x in r.stdout.splitlines())
+    return [(int(p[0]), p[1].strip()) for p in rows if len(p) == 2 and p[0].strip().isdigit()]
+
+
+def build():
+    cargo = shutil.which("cargo") or die("no cargo: on NixOS run this inside nix-shell shell-rusting.nix, elsewhere install Rust 1.95 or newer")
+    out = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
+    found = re.match(r"rustc (\d+)\.(\d+)", out)
+    if found and (int(found[1]), int(found[2])) < NEEDS:
+        die("%s is too old, it wants %d.%d or newer (NixOS: nix-shell shell-rusting.nix)" % ((out.strip(),) + NEEDS))
+    target = STATE + "/target"
+    # from inside the folder, so that its .cargo/config.toml (target-cpu=native) counts; --locked: only the listed versions
+    if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC):
+        die("the build failed (see above)")
+    print("built   : %s/release/rustingstrata" % target)
+
+
+def run(argv):
+    cut = argv.index("--") if "--" in argv else len(argv)
+    ap = argparse.ArgumentParser(prog="scripts/bantam.sh rusting run", allow_abbrev=False)
+    ap.add_argument("--main", type=int)
+    ap.add_argument("--ctx", type=int, default=16384)
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--mtp", type=int)
+    ap.add_argument("--parallel", type=int)
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv[:cut])
+    found = cards()
+    main = a.main
+    if main is not None and found and main not in [n for n, _ in found]:
+        die("no card %d; nvidia-smi lists %s" % (main, ", ".join("%d %s" % c for c in found)))
+    if main is None and found:
+        main = next((n for n, name in found if "GTX 16" in name.upper()), found[0][0])
+    cmd = [BIN, "serve", "--gpu", "--backend", "cuda", "--device", "0", "--model", model(), "--ctx", str(a.ctx),
+           "--addr", "127.0.0.1:%d" % a.port, "--no-webui", "--alias", "qwen4"]
+    for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
+        if value is not None:
+            cmd += [flag, str(value)]
+    cmd += argv[cut + 1:]
+    env = dict(os.environ)
+    if main is not None:
+        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(main))
+        print("card    : %d%s" % (main, next((" (%s)" % name for n, name in found if n == main), "")))
+    cuda = os.environ.get("CUDA_PATH", "")
+    if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
+        env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
+        env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
+    print("command : %s" % " ".join(cmd), flush=True)
+    if a.dry_run:
+        return
+    if not os.path.isfile(BIN):
+        die("not built yet: scripts/bantam.sh rusting build")
+    if not os.path.isfile(model()):
+        die("no model at %s: scripts/bantam.sh download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
+    os.makedirs(STATE, exist_ok=True)
+    os.chdir(STATE)  # whatever the server writes lands here
+    os.execve(BIN, cmd, env)
+
+
+if __name__ == "__main__":
+    what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
+    if what == "build" and not rest:
+        build()
+    elif what == "run":
+        run(rest)
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if what in ("-h", "--help") else 2)

@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""scripts/rusting.py with a stand-in engine, cargo and nvidia-smi: the card, the command and the refusals. No GPU, no model."""
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+failed = []
+
+
+def check(name, ok, note=""):
+    print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + note))
+    if not ok:
+        failed.append(name)
+
+
+def script(path, text):
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + text)
+    os.chmod(path, 0o755)
+
+
+with tempfile.TemporaryDirectory() as d:
+    script(d + "/nvidia-smi", "echo '0, NVIDIA GeForce RTX 2060'\necho '1, NVIDIA GeForce GTX 1660 SUPER'\n")
+    script(d + "/engine", 'echo "cards=$CUDA_VISIBLE_DEVICES order=$CUDA_DEVICE_ORDER"\necho "args=$*"\n')
+    script(d + "/cargo", 'echo "cargo $* in $PWD"\n')
+    script(d + "/rustc", "echo 'rustc ${FAKE_RUST:-1.95.0} (x)'\n".replace("'", '"'))
+    open(d + "/model.gguf", "w").close()
+    base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine",
+                RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="")
+
+    def rusting(*args, **env):
+        r = subprocess.run([sys.executable, ROOT + "/scripts/rusting.py", *args], capture_output=True, text=True, env=dict(base, **env))
+        return r.returncode, r.stdout + r.stderr
+
+    code, out = rusting("run")
+    check("the GTX 16 is taken by itself", code == 0 and "cards=1 order=PCI_BUS_ID" in out, out)
+    check("local address, no web page, CUDA", "--addr 127.0.0.1:8080 --no-webui" in out and "--backend cuda --device 0" in out, out)
+    check("no drafting flag unless asked", "--mtp" not in out, out)
+    code, out = rusting("run", "--main", "0", "--port", "8200", "--ctx", "4096", "--mtp", "1", "--parallel", "2", "--", "--kv", "q8")
+    check("options and engine options arrive",
+          code == 0 and "cards=0 " in out and "--ctx 4096" in out and ":8200" in out and "--mtp 1 --parallel 2 --kv q8" in out, out)
+    code, out = rusting("run", "--main", "7")
+    check("an unknown card is refused", code != 0 and "no card 7" in out, out)
+    code, out = rusting("run", RUSTING_MODEL=d + "/none.gguf")
+    check("a missing model is named", code != 0 and "no model at" in out and "download UD-IQ3_XXS" in out, out)
+    code, out = rusting("run", "--dry-run", RUSTING_BIN=d + "/none", RUSTING_MODEL=d + "/none.gguf")
+    check("--dry-run needs neither", code == 0 and "command :" in out, out)
+    code, out = rusting("run", "--dry-run", RUSTING_MODEL="", Q4_MODELS="/m", QUANT_NAME="UD-IQ2_XXS")
+    check("the downloaded file is found", "/m/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf" in out, out)
+    code, out = rusting("build")
+    check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "third_party/rustingstrata" in out, out)
+    code, out = rusting("build", FAKE_RUST="1.86.0")
+    check("an old Rust is refused", code != 0 and "too old" in out, out)
+
+sys.exit("rusting_check: %d failed" % len(failed) if failed else 0)

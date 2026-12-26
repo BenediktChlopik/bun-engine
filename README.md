@@ -26,6 +26,8 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
 - [x] Parts of Strata forks for the RTX 3060: three kernels, a second Muse engine, `pool mode per-card|bundled` ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
+- [x] A second Qwen4 engine for the GTX 1660 and RTX 2060, [RustingStrata](third_party/rustingstrata), source included: `rusting build | run`
+  ([how](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060); not run on a card here)
 - [x] `hardware`: names what slows this PC down (PCIe, RAM, cooling, disk), without root ([`bin/bun-engine hardware`](scripts/hardware.py))
 - [x] A [measuring protocol](docs/benchmarking.md): texts, window sizes, warm-up, repeats, one command per run
 - [x] Boards stop cleanly when one fails or gets too hot, instead of answering wrongly ([how](docs/bantam.md#emergency-stop); simulated boards only)
@@ -169,6 +171,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-26
 
+- **A second engine for the GTX 1660 and RTX 2060**: the source of [RustingStrata](third_party/rustingstrata) 1.9.0 is in the repository, with
+  `bin/bun-engine start rusting`. Its testers report 54 tok/s on a GTX 1660 SUPER (Qwen4 IQ2_XXS, 32 GB RAM); not measured here.
 - **Parts of Strata forks** (`d5df7e6`, `b474f4c`): three kernels in `strata build`, and a second Muse engine, `muse --glimmer15`, both for the RTX 3060 ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). Built, **not run on a card**; the speed gain is unknown.
 - **Two pool modes** (`2735604`): `bun-engine pool mode per-card` gives each model a card, `bundled` gives one model all cards.
 - **Boards, safety and measuring** (not run on a GPU or a real board): boards [stop on a fault or above 90 C](docs/bantam.md#emergency-stop), time per
@@ -1124,4 +1128,6 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 - [How it works](INSTALLATION.md#how-it-works) · [tests](PLAN.md#tests) · [problems](INSTALLATION.md#problems)
 
 Built on [TritFabric](https://github.com/flufy3d/TritFabric), [Bantam](https://github.com/mohamed-rabee3/bantam) and
-[Strata](https://github.com/Niko1221/Strata). [MIT](LICENSE).
+[Strata](https://github.com/Niko1221/Strata). [MIT](LICENSE); `third_party/rustingstrata/` has [its own license](third_party/rustingstrata/LICENSE.md).
+
+> Uses RustingStrata by Vasyl Trefilov.
