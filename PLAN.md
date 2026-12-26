@@ -26,7 +26,7 @@ estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context
 11,300 MiB free, as with a desktop on the card). At 16K it needs 11,125 MiB free to sit on the card whole.
 
 - [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
-      (expect 0 layers on the CPU), then `muse --ctx 16384`. Are the answers usable?
+      (expect 0 layers on the CPU), then `muse --ctx 16384` (or `bin/bun-engine start muse --ctx 16384`, in the background). Are the answers usable?
 - [ ] **Measure:** `scripts/bantam.sh measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
       [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
       attention; issue #5 still waits for this run), and keeps three sample answers.
@@ -44,6 +44,9 @@ Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-stra
       one at a time with drafts (0.99-1.15x, [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
 - [ ] `strata lookup build`, then `strata lookup replay` on your own sessions and `measure qwen --lookup /your/project`.
 - [ ] DFlash2 acceptance and tok/s.
+- [ ] Swapping on the real card: both models in the pool ([commands](INSTALLATION.md#add-load-unload-and-swap-models-while-the-pool-runs)),
+      `bin/bun-engine model switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does Strata end with
+      everything it started? Only tried with stand-ins and a tiny model.
 
 ## 3. LuckySpec: expert pruning in Strata
 
@@ -274,7 +277,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl

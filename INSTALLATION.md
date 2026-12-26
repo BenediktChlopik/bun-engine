@@ -453,6 +453,36 @@ It takes about 2 GB of memory (estimated: the weights and the cache for 8192 tok
 less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
 
+### bun-engine: start, stop, status and a web page
+[`bin/bun-engine`](bin/bun-engine) runs the servers of the sections above in the background; build and download first, as described there. Tried with
+stand-in servers (`python3 tests/bantam/cli_check.py`) and with llama-server and a tiny model on the CPU, not with a card or a real model file.
+On NixOS run it inside `nix-shell`.
+
+```bash
+export PATH="$PWD/bin:$PATH"          # once per shell, in the repo
+bun-engine start muse --ctx 16384     # check: "ready   : http://127.0.0.1:8080/v1"
+bun-engine status                     # check: "muse   ready"
+bun-engine logs muse -f               # the server's output; Ctrl-C ends only the watching
+bun-engine stop                       # check: "muse   stopped"
+```
+
+| Command | What it does |
+|---|---|
+| `start muse\|qwen\|embed [options]` | starts and returns when the server answers; options as for `bantam.sh muse`, `strata run`, `embed`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
+| `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
+| `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
+| `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
+| `web [--port N]` | the web page, port 8090 |
+
+`muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
+Nothing starts by itself after a reboot.
+
+**Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. The page shows the servers, the pool and the logs, and its buttons run
+the commands above. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
+The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link. Servers started from
+the page get the environment (`CARDS`, `Q4_HOST`, ...) of the shell that ran `bun-engine web`.
+
 ### Hardware pools: several models
 `scripts/bantam.sh pools up` ([`scripts/pools.py`](scripts/pools.py)) starts one model server per pool and one address in front of them
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
@@ -470,10 +500,37 @@ scripts/bantam.sh pools up                          # check: "ready   : NAME" fo
 | `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
 | `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
+| `off` | `true`: in the file, but not loaded; it takes no card, board or core |
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
-- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` (stand-in servers).
+- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` and `cli_check.py` (stand-in servers).
+
+#### Add, load, unload and swap models while the pool runs
+With [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.
+On one RTX 3060 one of the two big models fits at a time:
+
+```bash
+bun-engine pool add main --gpus 0                       # optional: a name for a group of cards
+bun-engine model add muse --pool main -- --ctx 16384    # check: "added   : model muse"
+bun-engine model add qwen --pool main --off             # in the file, not loaded
+bun-engine start pool                                   # check: "ready   : muse"
+bun-engine model switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
+bun-engine pool                                         # card pools, models and what is loaded
+```
+
+| Command | What it does |
+|---|---|
+| `model add NAME [--engine E] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
+| `model load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
+| `model switch NAME` | loads NAME and unloads the models on its cards |
+| `pool add NAME --gpus 0 [--vram MiB]` / `pool remove NAME` | the named groups of cards (`gpu_pools`) |
+| `pool reload` | takes over a `runs/pools.json` edited by hand |
+
+- Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
+  says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`model unload`, then `model load`).
+- A request for a model that is not loaded gets HTTP 503; it is not loaded by itself. Requests to a model that is being unloaded are cut off.
+- In the pool Qwen4 starts with plain `strata run`, not with `start-tuned.sh`: put the settings of `strata tune` into the model's `args` and `env`.
 
 #### Muse ternary on one RTX 3060 12 GB (the main path for Muse)
 
@@ -510,6 +567,9 @@ report and the next one still runs. `--lookup /your/project` adds drafts from yo
 
 The ternary files answer worse than Q4_K: perplexity 9.25 for the hybrid and 16.93 for the pure file, against 6.3 for Q4_K (the authors'
 WikiText-2 numbers, [docs/muse.md](docs/muse.md#the-model-files)).
+
+To keep the server running in the background instead: `bin/bun-engine start muse --ctx 16384`, then `status`, `logs`, `stop`
+([commands](#bun-engine-start-stop-status-and-a-web-page)).
 
 #### Second option on one RTX 3060 12 GB: Muse Glimmer Q4_K
 

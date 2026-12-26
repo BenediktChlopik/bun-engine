@@ -9,11 +9,13 @@
 | [`inspect-gguf-header.py`](inspect-gguf-header.py) | read a GGUF header / tensor table from a (possibly truncated) file, stdlib only |
 | [`monitor-ram.ps1`](monitor-ram.ps1) | sample a process's working set to CSV |
 
-On Linux everything starts through [`bantam.sh`](bantam.sh) (run it without arguments for the list of commands). Behind it:
+On Linux everything starts through [`bantam.sh`](bantam.sh) (run it without arguments for the list of commands). [`../bin/bun-engine`](../bin/bun-engine)
+runs its servers in the background and manages the pool. Behind them:
 
 | Script | Purpose |
 |---|---|
 | [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
+| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine` |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |

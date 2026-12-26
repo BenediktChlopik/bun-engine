@@ -69,6 +69,8 @@
 - `scripts/` — on Linux everything starts through `bantam.sh` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
   (`start_server.ps1`) and verification (`verify_bun_engine.ps1`) of the ternary path. List: [scripts/README.md](scripts/README.md).
 - `patches/` — changes to the pinned engines. Code ported from others keeps their licence next to it (`patches/fast-engine/LICENSE-0xVirlx`).
+- `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
+  The web page only runs the tool's commands and listens on 127.0.0.1 with a key; keep it that way.
 - `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,

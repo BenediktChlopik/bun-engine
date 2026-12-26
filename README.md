@@ -304,9 +304,22 @@ scripts/bantam.sh download muse-ternary   # 8.8 GB
 MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
 ```
 
+**In the background, with short commands:** `bin/bun-engine` starts the same servers, waits until they answer and keeps them running after the
+terminal closes ([all commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-in servers and a tiny model on the
+CPU, not on a card.
+
+```bash
+export PATH="$PWD/bin:$PATH"          # once per shell, in this folder
+bun-engine start muse --ctx 16384     # or: start qwen, start embed
+bun-engine status                     # what runs, and where
+bun-engine stop
+bun-engine web                        # the same as a dark web page on this PC; prints its link
+```
+
 ## 🧩 Pick your setup
 
 - **Fastest chat:** `strata run`, then `strata tune`
+- **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine model switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) on the CPU,
@@ -322,16 +335,21 @@ With more hardware than the target PC:
 
 All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 
-## 🧱 Several models: hardware pools
+## 🧱 Several models: the pool
 
-One command and one address for several models, each on its own GPUs, boards and CPU cores. The example needs two GPUs, so more than the
-target PC has. Untested on real hardware.
+One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
+One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
+on a card.
 
 ```bash
-scripts/bantam.sh pools example > runs/pools.json   # edit it
-scripts/bantam.sh pools plan                        # check, starts nothing
-scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, "model": "qwen" or "muse"
+bun-engine model add muse --gpus 0 -- --ctx 16384
+bun-engine model add qwen --gpus 0 --off   # in the list, not loaded
+bun-engine start pool                      # http://127.0.0.1:8000/v1, "model": "muse"
+bun-engine model switch qwen               # unloads muse, loads qwen; the address stays
+bun-engine pool                            # what there is and what is loaded
 ```
+
+The list is `runs/pools.json`; `scripts/bantam.sh pools up` runs the same file in the foreground. With two cards both can be loaded:
 
 ```json
 {"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
@@ -340,7 +358,7 @@ scripts/bantam.sh pools up                          # http://127.0.0.1:8000/v1, 
   "muse": {"engine": "muse", "gpus": "small"}}}
 ```
 
-[All settings](INSTALLATION.md#hardware-pools-several-models)
+[All settings and commands](INSTALLATION.md#hardware-pools-several-models)
 
 ## 🔬 Research ideas (December 2026)
 
@@ -827,6 +845,7 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 ## 📚 More
 
 - [Install step by step](INSTALLATION.md)
+- [`bun-engine`: start, stop, status, web page](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
 - [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](INSTALLATION.md#several-users)
