@@ -24,7 +24,7 @@
 #   scripts/bantam.sh download dflash2 a small draft model for "cluster --dflash" (instead of --mtp, newer engine)
 #   scripts/bantam.sh tune [cluster options]  start the model with one setting after another, measure, keep the fastest
 #                                      (engine, expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)
-#   scripts/bantam.sh strata setup|run|tune|check|lookup   Qwen4-35B-A3B on Strata, a second engine made for this model: usually the
+#   scripts/bantam.sh strata setup|run|tune|check|build|lookup   Qwen4-35B-A3B on Strata, a second engine made for this model: usually the
 #                                      fastest way with GPUs only; the slower cards hold experts (scripts/strata.py -h, INSTALLATION.md).
 #                                      lookup: drafts from project files and earlier requests (docs/lookup.md)
 #   scripts/bantam.sh trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on the GPUs before

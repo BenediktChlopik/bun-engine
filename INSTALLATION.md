@@ -342,6 +342,16 @@ scripts/bantam.sh strata lookup build                        # check: the last l
 scripts/bantam.sh strata run --lookup /path/to/your/project  # check: the log says "strata store: workspace ... files"
 ```
 
+**Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
+later ([PLAN.md](PLAN.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
+RTX 3060's generation (40 minutes on 2 CPU cores, less with more); **never run on a GPU**.
+
+```bash
+scripts/bantam.sh strata build                               # check: the last lines start with "built" and "now"
+scripts/bantam.sh strata run --own                           # the same settings, our engine
+scripts/bantam.sh measure qwen                               # then also has the line "strata, our build" to compare
+```
+
 **Optional: a LoRA adapter** (a small trained add-on, for example for coding; [every step](docs/lora.md)). No adapter comes with this repository, and
 nothing of it has run on a GPU. With an `adapter.gguf` for Qwen4:
 

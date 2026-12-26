@@ -27,28 +27,28 @@ MARK = b"STRATA_STORE_TOKENIZER"  # only a binary with the store holds this text
 
 # ---- the engine
 
-def tree():
-    """the pinned Strata with our patches, in runs/strata/lookup/src"""
+def tree(where=TREE, patches=PATCHES):
+    """the pinned Strata, with the patches of that folder (None: unchanged), in a copy of our own"""
     S.fetch()
     run = lambda *x: subprocess.run(["git", *x], check=True)
     # without its own .git, git would act on the repository around it: this one
-    if not os.path.exists(TREE + "/.git") or subprocess.run(["git", "-C", TREE, "rev-parse"], capture_output=True).returncode:
-        shutil.rmtree(TREE, ignore_errors=True)
-        os.makedirs(HOME, exist_ok=True)
+    if not os.path.exists(where + "/.git") or subprocess.run(["git", "-C", where, "rev-parse"], capture_output=True).returncode:
+        shutil.rmtree(where, ignore_errors=True)
+        os.makedirs(os.path.dirname(where), exist_ok=True)
         run("-C", S.SRC, "worktree", "prune")
-        run("-C", S.SRC, "worktree", "add", "-q", "--detach", TREE, S.PIN)
-    run("-C", TREE, "checkout", "-q", "--force", "--detach", S.PIN)  # our own copy: drops the patches of the last build
-    run("-C", TREE, "clean", "-qfd", "engine")
-    for p in sorted(glob.glob(PATCHES + "/*.patch")):
-        run("-C", TREE, "apply", p)
+        run("-C", S.SRC, "worktree", "add", "-q", "--detach", where, S.PIN)
+    run("-C", where, "checkout", "-q", "--force", "--detach", S.PIN)  # drops the patches of the last build
+    run("-C", where, "clean", "-qfd", "engine")
+    for p in sorted(glob.glob(patches + "/*.patch")) if patches else []:
+        run("-C", where, "apply", p)
 
 
-def compile_engine(folder, target, defines):
+def compile_engine(folder, target, defines, source=TREE):
     if not shutil.which("cmake"):
         die("cmake is missing")
     first = not os.path.exists(folder + "/CMakeCache.txt")
     ninja = ["-G", "Ninja"] if first and shutil.which("ninja") else []
-    subprocess.run(["cmake", "-S", TREE + "/engine", "-B", folder, "-DCMAKE_BUILD_TYPE=Release", *ninja, *defines], check=True)
+    subprocess.run(["cmake", "-S", source + "/engine", "-B", folder, "-DCMAKE_BUILD_TYPE=Release", *ninja, *defines], check=True)
     subprocess.run(["cmake", "--build", folder, "--target", target, "-j", str(max(2, (os.cpu_count() or 4) // 2))], check=True)
 
 
@@ -61,21 +61,34 @@ def card_archs():
     return [a for a in archs if a >= 75] or die("no card from the RTX 20 / GTX 16 generation on")
 
 
-def build(argv):
-    nvcc = shutil.which("nvcc") or die("lookup build compiles the engine: install the CUDA toolkit (nvcc) first")
+def cuda_build(argv, command, patches, source, folder):
+    """compile the engine for the cards of this PC; returns the program"""
+    nvcc = shutil.which("nvcc") or die("%s compiles the engine: install the CUDA toolkit (nvcc) first" % command)
     archs = card_archs()
-    tree()
+    tree(source, patches)
     old = " release 12." in subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout
     defines = ["-DSTRATA_ENABLE_CUDA=ON", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_Q6K_EXPERTS=ON", "-DSTRATA_GEOMETRY=" + GEOMETRY,
                "-DCMAKE_CUDA_ARCHITECTURES=" + ";".join(map(str, archs))]
     defines += ["-DSTRATA_EXPERIMENTAL_SM60=ON"] if old else []  # as Strata's own setup does for a CUDA 12 toolkit
-    compile_engine(BUILD, "strata", defines + [x for x in argv if x != "--"])
-    named = subprocess.run([ENGINE, "--geometry"], capture_output=True, text=True).stdout.strip()
+    compile_engine(folder, "strata", defines + [x for x in argv if x != "--"], source)
+    engine = folder + "/strata"
+    named = subprocess.run([engine, "--geometry"], capture_output=True, text=True).stdout.strip()
     if named != GEOMETRY:
-        die("%s says --geometry %r, not %s" % (ENGINE, named, GEOMETRY))
-    if MARK not in open(ENGINE, "rb").read():
-        die("%s is built without the draft store" % ENGINE)
-    say("built   : %s\nnow     : scripts/bantam.sh strata run --lookup /your/project" % ENGINE)
+        die("%s says --geometry %r, not %s" % (engine, named, GEOMETRY))
+    return engine
+
+
+def build(argv):
+    engine = cuda_build(argv, "lookup build", PATCHES, TREE, BUILD)
+    if MARK not in open(engine, "rb").read():
+        die("%s is built without the draft store" % engine)
+    say("built   : %s\nnow     : scripts/bantam.sh strata run --lookup /your/project" % engine)
+
+
+def build_own(argv):
+    """"strata build": the pinned source as it is, beside the installed engine (PLAN.md, LuckySpec step 1)"""
+    engine = cuda_build(argv, "strata build", None, S.STATE + "/own/src", S.STATE + "/own/build")
+    say("built   : %s\nnow     : scripts/bantam.sh strata run --own     (to compare with the installed one: scripts/bantam.sh measure qwen)" % engine)
 
 
 # ---- settings of a run

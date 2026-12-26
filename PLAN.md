@@ -55,7 +55,8 @@ and accuracy close to unpruned (HumanEval 89.0 against 90.2 %, GSM8K 96 against 
 experts of UD-IQ3_XXS are computed on the CPU or uploaded, so the gain can be larger, smaller or none. For that case the paper has a variant that weighs whether
 an expert is already in VRAM (CoPrune-Cost).
 
-- [ ] **1. Build Strata from source.** `strata setup` installs a ready-made engine; the source of the pinned commit is in `runs/strata/src/engine`. **Goal:** an unchanged build of our own, as fast as the ready-made one.
+- [ ] **1. Build Strata from source.** `scripts/bantam.sh strata build` compiles the pinned source unchanged, beside the installed engine
+      (`strata run --own`); it compiles with CUDA 12.8 for the 3060, not run on a GPU. Open: run it on the PC, then `measure qwen` (line "strata, our build"). **Goal:** as fast as the ready-made one.
 - [ ] **2. Baseline.** `strata tune`, then `bench --runs 5 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
       `strata tune` already tries `STRATA_SPEC_COST` (draft length follows cost), so measure with the tuned setting.
 - [ ] **3. Count first.** `analyze.py summary` on Strata's route dump, `analyze.py prune` on a llama.cpp trace with router weights (Strata writes none for checks).

@@ -146,6 +146,13 @@ def main():
         check("lookup: earlier requests only", store(c) == {"STRATA_STORE": "1"}, c)
         c, _ = config("--lookup", d + "/nowhere")
         check("refused: a folder that is not there", isinstance(c, str) and "is not there" in c, c)
+        c, a = config("--own")
+        check("own build: our engine, the installed config's options", c["exe"] == d + "/strata/own/build/strata" and opt(a, "--max-context") == "262144"
+              and not store(c), c)
+        c, _ = config("--own", "--lookup-session")
+        check("refused: --own together with --lookup", isinstance(c, str) and "two different engines" in c, c)
+        r = strata("run", "--own")
+        check("refused: --own before it is built", r.returncode != 0 and "strata build" in r.stderr, r.stdout + r.stderr)
         c, _ = config()
         c2, a = config("--label", "mine")
         check("--label: your own model files have their own config, the official one stays", c["model_name"].endswith("iq3_xxs") and c2["model_name"].endswith("custom-mine")

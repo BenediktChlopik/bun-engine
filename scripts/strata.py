@@ -17,10 +17,12 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
         --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata lookup build)
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
+        --own          the engine of "strata build" instead of the installed one
         --dry-run      only write the config                options behind "--" go to the engine unchanged
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens; 0 = never)
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
+build   [-- cmake options]  compile the pinned engine as it is, beside the installed one (runs/strata/own; CUDA toolkit needed); then "run --own"
 lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
 """
 import argparse
@@ -146,6 +148,7 @@ def options():
     ap.add_argument("--lookup", default="")
     ap.add_argument("--lookup-text", default="")
     ap.add_argument("--lookup-session", action="store_true")
+    ap.add_argument("--own", action="store_true")
     ap.add_argument("--label", default="")
     return ap
 
@@ -232,6 +235,12 @@ def configure(base, a, gpus):
             change["--mtp-draft-vocab"] = SRC + "/terminal/data/draft_vocab%s.bin" % ("" if a.vocab == "cjk" else "_" + a.vocab)
         else:
             cfg["qwen4_draft_vocab"] = a.vocab
+    if a.own:
+        if a.lookup or a.lookup_text or a.lookup_session:
+            die("--own and --lookup are two different engines: choose one")
+        cfg["exe"] = STATE + "/own/build/strata"
+        if not os.path.isfile(cfg["exe"]) and not a.dry_run:
+            die("--own needs the engine of: scripts/bantam.sh strata build")
     if a.lookup or a.lookup_text or a.lookup_session:
         import strata_lookup
         env.update(strata_lookup.configure(cfg, a))
@@ -377,8 +386,8 @@ if __name__ == "__main__":
     elif what in ("tune", "check"):
         import strata_tune
         getattr(strata_tune, what)(rest)
-    elif what == "lookup":
+    elif what in ("build", "lookup"):
         import strata_lookup
-        strata_lookup.main(rest)
+        (strata_lookup.build_own if what == "build" else strata_lookup.main)(rest)
     else:
         raise SystemExit(__doc__)
