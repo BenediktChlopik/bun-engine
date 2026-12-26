@@ -166,6 +166,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-26
 
+- **Parts of Strata forks** (`d5df7e6`, `b474f4c`): three kernels in `strata build`, and a second Muse engine, `muse --glimmer15`, both for the RTX 3060 ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). Built, **not run on a card**; the speed gain is unknown.
+- **Two pool modes** (`2735604`): `bun-engine pool mode per-card` gives each model a card, `bundled` gives one model all cards.
 - **Text to speech** (`c5c864b`): `bun-engine start speak` serves [NeuTTS Mini 1](INSTALLATION.md#speech-text-to-speech) on the CPU with an OpenAI-compatible API, on this PC only. Tried with stand-ins, **not yet with the model**.
 - **Implemented and open** (`5f482e0`): a [checklist](#-implemented) of what is built and what is still to do.
 - **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
