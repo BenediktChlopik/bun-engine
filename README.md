@@ -13,7 +13,7 @@ no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as wel
 
 ## 🆕 Updates
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `35f3936`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `63f8b7c`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
 
 ### 2026-12-26
 
@@ -22,6 +22,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Models in the running pool** (`92af83c`): `bun-engine model add|load|unload|switch`; the other models keep running. With one card, `switch` swaps Muse and Qwen4 (**not tried with the real models**).
 - **Muse setup fixes** (`4fb643c`, `ee7eed0`, `850b021`, `fa5925c`): the planner tries `--ub 32` before it leaves a layer off the card, a set `MUSE_MODEL` is announced, and two fixes for the model downloads (one for NixOS).
 - **Coding adapter** (`c6ac530`): `lora` reads the DeepSeek adapter as published.
+- **Coding tasks** (`8889bb1`): small tasks to compare a model with and without its adapter.
+- **Plan** (`71f8112`): [PLAN.md](PLAN.md) lists open work only, the Muse ternary hybrid on the 3060 first.
+- **Papers** (`66a0ac6`): popular new inference engine papers, with a click-through [questionnaire](#-questionnaire-which-paper-fits-you) below.
 - **`measure muse|qwen`** (`a8bb37f`): every measuring step of [PLAN.md](PLAN.md) in one command, with one report to send back. **Nothing measured on a card yet.**
 - **`strata build`, `strata run --own`** (`9cac2e2`): the pinned Strata compiled unchanged, beside the installed engine (LuckySpec step 1). Compiles with CUDA 12.8, **never run on a GPU**.
 - **`embed`** (`04ea783`): [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) with Qwen3-Embedding-0.6B on the CPU (`download embed`). Tried with a stand-in model only.
@@ -34,8 +37,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
 
 <details>
-<summary>All 38 commits of 2026-12-26</summary>
+<summary>All 39 commits of 2026-12-26</summary>
 
+- [`63f8b7c`](https://github.com/BenediktChlopik/bun-engine/commit/63f8b7c) docs: README changelog with bun-engine, its web page and the pool, all commits of 26 December
 - [`35f3936`](https://github.com/BenediktChlopik/bun-engine/commit/35f3936) docs: bun-engine, its web page and model management in the pool
 - [`83e7e72`](https://github.com/BenediktChlopik/bun-engine/commit/83e7e72) **host: bun-engine, a command line tool and web page for the servers and the pool**
 - [`92af83c`](https://github.com/BenediktChlopik/bun-engine/commit/92af83c) **host: pools: models are loaded and unloaded while the pool server runs**
