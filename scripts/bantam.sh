@@ -42,6 +42,7 @@
 #                                      (--muse: Muse Glimmer instead of Qwen4, with muse options)
 #   scripts/bantam.sh users add|remove NAME, users list   their keys (scripts/users.py)
 #   scripts/bantam.sh bench URL --users N    N requests at once: speed of each one and in total
+#   scripts/bantam.sh measure muse|qwen [--lookup DIR] [--list]   all measuring steps of PLAN.md in one go, report in runs/measure/
 #   scripts/bantam.sh lora prepare|train|convert|check|fit|merge|on|off|compare   a LoRA adapter for Qwen4: train it on a large
 #                                      GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)
 #   scripts/bantam.sh pools example|plan|up   several models at once, each on its own GPUs, boards and cores (scripts/pools.py)
@@ -415,6 +416,7 @@ case "$cmd" in
   board) CARDS="$CARDS" exec python3 "$ROOT/scripts/board.py" "$@" ;;
   cpu-speed) cpu_speed ;;
   bench) python3 "$ROOT/scripts/bench_tps.py" "$@" ;;
+  measure) exec python3 "$ROOT/scripts/measure.py" "$@" ;;
   download) need_submodule
     case "${1:-}" in
       muse-q4k)  # the boards take only this one. The checksums here and below are the hub's of 26 December 2026.

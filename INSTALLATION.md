@@ -306,6 +306,9 @@ runs/strata/start-tuned.sh                # from now on; takes the options of "s
 
 `failed` behind a try is normal for settings that do not fit these cards.
 
+**All numbers in one report** (with the tuned settings, if there are any): `scripts/bantam.sh measure qwen` writes `runs/measure/qwen.md`, send this back.
+It also measures behind a long prompt and 2 requests at once.
+
 **Two cards** can work together in three ways. `tune` tries them all:
 
 | Option | Main card | Second card |
@@ -466,6 +469,17 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh mu
 
 For the pure file, run `scripts/bantam.sh download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
 before the last command. The ternary kernels in CUDA have not been measured on these cards.
+
+**Measure it** (nothing of this has been measured on a card yet). Stop the server first; every setting loads the model again:
+
+```bash
+CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh measure muse --list   # the settings, and which download a missing one needs
+CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh measure muse          # report: runs/measure/muse.md, send this back
+```
+
+It runs the hybrid at 16K, 64K, 128K, 256K and 256K with the KV cache in RAM (`--kv-host`), from 64K on also behind a long prompt, and keeps three
+sample answers. With the files of `download muse-fast` and `download muse-iq3` it measures those too. A setting that does not start is noted in the
+report and the next one still runs. `--lookup /your/project` adds drafts from your files, `--only 256K` runs a part.
 
 The ternary files answer worse than Q4_K: perplexity 9.25 for the hybrid and 16.93 for the pure file, against 6.3 for Q4_K (the authors'
 WikiText-2 numbers, [docs/muse.md](docs/muse.md#the-model-files)).
@@ -928,6 +942,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 
 ```bash
 scripts/bantam.sh bench --runs 3 --german --json result.json   # median and range, draft acceptance, every run saved
+scripts/bantam.sh measure muse                                 # start, measure and stop one setting after another; also "qwen"
 scripts/bantam.sh cpu-speed                                    # how fast the CPU can help the boards
 python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU

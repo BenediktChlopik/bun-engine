@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""scripts/bantam.sh measure muse|qwen [--lookup DIR] [--only TEXT] [--fill N] [--list] [-- options for every start]
+
+The measuring steps of PLAN.md in one go. Starts the model once per setting, measures it (bench_tps.py), stops it, and writes
+runs/measure/muse.md or qwen.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
+out, and the report names the download. Close other programs that use the card first; every setting loads the model again.
+muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 64K on also behind a long prompt), and three sample answers;
+       with the files of "download muse-fast" and "download muse-iq3" also those, at 16K
+qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata tune" if it is there), also behind a long prompt, and
+       2 requests at once; after "strata build" also with our own build of the engine, to compare
+--lookup DIR   also with drafts from the files of this folder (qwen: first "strata lookup build")
+--only TEXT    only the settings whose name contains TEXT
+--fill N       tokens of the long prompt (muse 30000, qwen 200000); 0: without it
+--list         show the settings and what each needs, start nothing
+"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import shlex
+import subprocess
+import sys
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_tps import crowd, environment, summary  # noqa: E402
+from tune import free_port, run_once  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.environ.get("MEASURE_DIR") or ROOT + "/runs/measure"
+LAUNCH = shlex.split(os.environ.get("MEASURE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh"]  # the tests replace it
+MODELS = os.environ.get("MEASURE_MODELS") or ROOT + "/models/muse-glimmer-1.5"  # the tests replace it
+HYBRID = MODELS + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
+FAST = MODELS + "/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
+DRAFT = MODELS + "/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf"
+IQ3 = MODELS + "/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf"
+TUNED = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
+# variables that would silently change what a setting means
+UNSET = ("MUSE_MODEL", "MUSE_DRAFT", "MUSE_DFLASH", "DFLASH_N", "DFLASH_MODEL")
+QUESTIONS = ("Write a Python function that merges overlapping intervals, with two tests.",
+             "Erkläre in fünf Sätzen, warum der Himmel blau ist.",
+             "A train leaves at 9:40 and needs 2 hours 35 minutes. When does it arrive? Answer with the time and one line of reasoning.")
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def muse_settings(lookup):
+    """(name, command, variables, fill, files with the download that brings them, users)"""
+    hybrid = {HYBRID: "muse"}
+    fast = {FAST: "muse-fast", DRAFT: "muse-fast"}
+
+    def s(name, args, files, fill=0, **env):
+        return (name, ["muse", *args], env, fill, files, 0)
+
+    out = [s("hybrid 16K", ["--ctx", "16384"], hybrid)]
+    out += [s("hybrid %dK" % (ctx // 1024), ["--ctx", str(ctx)], hybrid, 30000) for ctx in (65536, 131072, 262144)]
+    out += [s("hybrid 256K, cache in RAM", ["--ctx", "262144", "--kv-host"], hybrid, 30000)]
+    if lookup:
+        out += [s("hybrid 16K, lookup", ["--ctx", "16384", "--lookup", lookup], hybrid)]
+    out += [s("3-bit fast", ["--fast", "--ctx", "16384"], fast),
+            s("3-bit fast, no draft model", ["--ctx", "16384"], {FAST: "muse-fast"}, MUSE_MODEL=FAST),
+            s("3-bit fast, DFLASH_N=2", ["--fast", "--ctx", "16384"], fast, DFLASH_N="2"),
+            s("3-bit fast, DFLASH_N=8", ["--fast", "--ctx", "16384"], fast, DFLASH_N="8"),
+            s("3-bit fast, draft-alpha 2.2", ["--fast", "--draft-alpha", "2.2", "--ctx", "16384"], fast),
+            s("IQ3_XXS", ["--ctx", "16384"], {IQ3: "muse-iq3"}, MUSE_MODEL=IQ3),
+            s("IQ3_XXS, no n-gram drafts", ["--ctx", "16384", "--no-ngram"], {IQ3: "muse-iq3"}, MUSE_MODEL=IQ3)]
+    return out
+
+
+def qwen_settings(lookup):
+    out = [("strata", [], {}, 200000, {}, 0)]
+    if os.path.isfile(TUNED + "/own/build/strata"):
+        out.append(("strata, our build", ["--own"], {}, 200000, {}, 0))
+    if lookup:
+        out.append(("strata, lookup", ["--lookup", lookup], {}, 0, {}, 0))
+    out.append(("strata, 2 at once", ["--parallel", "2"], {}, 0, {}, 2))
+    return out
+
+
+def command(what, args, extra):
+    if what == "qwen":
+        tuned = TUNED + "/start-tuned.sh"
+        start = ["bash", tuned] if os.path.isfile(tuned) and not os.environ.get("MEASURE_LAUNCH") else [*LAUNCH, "strata", "run"]
+        return start + args + extra
+    return LAUNCH + args + extra
+
+
+def plan_lines(log):
+    """what the planner said about memory"""
+    try:
+        with open(log, errors="replace") as f:
+            return [x.rstrip() for x in f if x.startswith(("plan    :", "VRAM    :", "CPU     :", "kv      :", "draft   :", "note    :"))]
+    except OSError:
+        return []
+
+
+def answers(url):
+    out = []
+    for q in QUESTIONS:
+        body = {"messages": [{"role": "user", "content": q}], "max_tokens": 1200, "temperature": 0, "chat_template_kwargs": {"reasoning_effort": "low"}}
+        req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        try:
+            m = json.load(urllib.request.urlopen(req, timeout=1800))["choices"][0]["message"]
+            text = m.get("content") or "(no answer within 1200 tokens)"
+        except (OSError, ValueError, LookupError) as e:
+            text = "(failed: %s)" % e
+        out.append({"question": q, "answer": text})
+    return out
+
+
+def measure(what, setting, extra, ask_questions):
+    name, args, env, fill, _, users = setting
+    log = "%s/%s-%s.log" % (OUT, what, "".join(c if c.isalnum() else "-" for c in name).strip("-"))
+    port, runs = free_port(), []
+    full = {k: v for k, v in os.environ.items() if k not in UNSET} | env
+    if "CUDA_VISIBLE_DEVICES" in full:
+        full.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")  # so that the number is the one of nvidia-smi
+
+    def more(url):
+        got = {}
+        if users:
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                crowd(url, users)
+            got["together"] = text.getvalue().strip().splitlines()[-1]
+        if ask_questions:
+            got["answers"] = answers(url)
+        return got
+
+    r = run_once(command(what, args + ["--port", str(port)], extra), full, log, port, 512, fill, runs=runs, then=more)
+    rates = [x["draft_acceptance"] for x in summary(runs) if x["draft_acceptance"] is not None]
+    return dict(r, name=name, fill=fill, plan=plan_lines(log), log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
+                command=shlex.join([k + "=" + v for k, v in env.items()] + command(what, args, extra)))
+
+
+def free_memory():
+    try:
+        return subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.free,memory.total", "--format=csv,noheader"],
+                              capture_output=True, text=True, timeout=30, check=True).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def report(what, env, memory, results, skipped):
+    lines = ["# Measured: %s" % what, "",
+             "- time: %s, commit %s%s" % (env["time"], (env["commit"] or "?")[:9], ", with local changes" if env["modified"] else ""),
+             "- cards before the start: %s" % ("; ".join(memory) or "nvidia-smi not found"), "",
+             "| Setting | tok/s | reading tok/s | behind a long prompt | drafts accepted | layers on the CPU |",
+             "|---|---:|---:|---:|---:|---|"]
+    for r in results:
+        cpu = next((x.split(":", 1)[1].strip().replace("feed-forward weights of ", "") for x in r["plan"] if x.startswith("CPU     :")), "")
+        if "error" in r:
+            lines.append("| %s | failed: %s | | | | %s |" % (r["name"], r["error"].replace("|", "/"), cpu))
+        else:
+            lines.append("| %s | %.1f | %.0f | %s | %s | %s |" % (
+                r["name"], r["gen"], r["prompt"], "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
+                "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "", cpu))
+    lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each."]
+    for r in results:
+        if r.get("together"):
+            lines += ["", "%s: %s" % (r["name"], r["together"])]
+    if skipped:
+        lines += ["", "Left out (file missing):", ""] + ["- %s: `scripts/bantam.sh download %s`" % (n, ", ".join(sorted(set(d)))) for n, d in skipped]
+    for r in results:
+        if r.get("answers"):
+            lines += ["", "## Answers (%s)" % r["name"]]
+            for a in r["answers"]:
+                lines += ["", "**%s**" % a["question"], "", "~~~~", a["answer"], "~~~~"]
+    lines += ["", "## Commands and memory plans"]
+    for r in results:
+        lines += ["", "### %s" % r["name"], "", "`%s`" % r["command"], "", "~~~~", *(r["plan"] or ["(no plan printed; see %s)" % r["log"]]), "~~~~"]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    extra = []
+    if "--" in argv:
+        argv, extra = argv[:argv.index("--")], argv[argv.index("--") + 1:]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=("muse", "qwen"))
+    ap.add_argument("--lookup", metavar="DIR")
+    ap.add_argument("--only", metavar="TEXT", default="")
+    ap.add_argument("--fill", type=int, metavar="N")
+    ap.add_argument("--list", action="store_true")
+    a = ap.parse_args(argv)
+    if a.lookup:
+        a.lookup = os.path.abspath(a.lookup)
+        if not os.path.isdir(a.lookup):
+            ap.error("no such folder: " + a.lookup)
+    settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
+    settings = [s for s in settings if a.only.lower() in s[0].lower()]
+    if a.fill is not None:
+        settings = [(n, args, env, a.fill if fill else 0, files, users) for n, args, env, fill, files, users in settings]
+    ready, skipped = [], []
+    for s in settings:
+        missing = [d for f, d in s[4].items() if not os.path.isfile(f)]
+        (skipped.append((s[0], missing)) if missing else ready.append(s))
+    if a.list:
+        for s in settings:
+            missing = sorted({d for f, d in s[4].items() if not os.path.isfile(f)})
+            say("%-30s %s" % (s[0], "needs: download " + ", ".join(missing) if missing else "ready"))
+        return
+    if not ready:
+        sys.exit("measure: nothing to do: " + ("; ".join("%s needs download %s" % (n, ", ".join(sorted(set(d)))) for n, d in skipped) or "no setting has that name"))
+    os.makedirs(OUT, exist_ok=True)
+    env, memory, results = environment([]), free_memory(), []
+    path = "%s/%s" % (OUT, a.what)
+    for old in (path + ".md", path + ".json"):  # a run that is stopped early must not leave the report of the one before
+        if os.path.isfile(old):
+            os.remove(old)
+    for i, s in enumerate(ready):
+        say("%d/%d %s ..." % (i + 1, len(ready), s[0]))
+        r = measure(a.what, s, extra, i == 0)
+        results.append(r)
+        say("      " + ("failed: %s (%s)" % (r["error"], r["log"]) if "error" in r else "%.1f tok/s" % r["gen"]))
+        with open(path + ".json", "w") as f:  # after every setting, so that a stop loses nothing
+            json.dump(dict(env, memory=memory, results=results, skipped=skipped), f, indent=1, ensure_ascii=False)
+        with open(path + ".md", "w") as f:
+            f.write(report(a.what, env, memory, results, skipped))
+    say("report: %s.md (send this back)" % os.path.relpath(path, ROOT))
+    if all("error" in r for r in results):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

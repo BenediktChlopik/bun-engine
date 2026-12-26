@@ -27,24 +27,22 @@ estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context
 
 - [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
       (expect 0 layers on the CPU), then `muse --ctx 16384`. Are the answers usable?
-- [ ] **Measure:** `bench`, then `bench --fill 30000`.
-- [ ] **Long contexts:** 64K, 128K, 256K. At 256K with and without [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram): it keeps
-      every layer on the card, but the CPU then computes the full attention. Issue #5 still waits for this run.
-- [ ] **Drafting:** `bench` with and without [`--lookup`](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests).
-- [ ] **Compare with 3-bit for speed:** `download muse-fast`, then `bench` with [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the
-      draft model, with other `DFLASH_N`, and with and without [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence); also `muse-iq3`
-      with and without `--no-ngram`. Run `unset MUSE_MODEL` before going back to the hybrid.
-- [ ] **INSTALLATION.md** still calls Q4_K the main path for Muse on one 3060. Make it the hybrid.
+- [ ] **Measure:** `scripts/bantam.sh measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
+      [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
+      attention; issue #5 still waits for this run), and keeps three sample answers.
+- [ ] **Compare with 3-bit and with drafting from files:** `download muse-fast` and `download muse-iq3` first, then `measure muse` also covers
+      [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the draft model, other `DFLASH_N`,
+      [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence) and IQ3_XXS with and without `--no-ngram`. Add `--lookup /your/project`
+      for [drafts from files](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests).
 
 ## 2. Qwen4 with Strata, for coding
 
 Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It has not run on this PC.
 
-- [ ] `strata setup`, `strata run`, `strata tune`, then `bench --runs 3 --json` and `bench --fill 200000`.
-- [ ] `strata lookup build`, then `strata lookup replay` on your own sessions; `strata run` with and without `--lookup`.
-- [ ] `strata run` with `--parallel 2` ([two commands](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It mainly shortens waiting.
-      On a similar model and a 12 GB card others got little more total speed than one at a time with drafts (0.99-1.15x,
-      [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
+- [ ] `strata setup`, `strata run`, `strata tune`, then `scripts/bantam.sh measure qwen` (also behind a long prompt and 2 requests at once) and send
+      back `runs/measure/qwen.md`. Two at once mainly shortens waiting: on a similar model and a 12 GB card others got little more total speed than
+      one at a time with drafts (0.99-1.15x, [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
+- [ ] `strata lookup build`, then `strata lookup replay` on your own sessions and `measure qwen --lookup /your/project`.
 - [ ] DFlash2 acceptance and tok/s.
 
 ## 3. LuckySpec: expert pruning in Strata

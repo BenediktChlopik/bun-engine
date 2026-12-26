@@ -53,8 +53,9 @@ def command(c, port=None):
     return args + (["--"] + extra if extra else [])
 
 
-def run_once(cmd, env, path, port, tokens, fill=0):
-    """starts a server and measures it: {gen, prompt, graph, filled} or {error}; path: its output; fill: also behind a prompt of that many tokens"""
+def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None):
+    """starts a server and measures it: {gen, prompt, graph, filled} or {error}; path: its output; fill: also behind a prompt of that many tokens
+    runs: keeps every request; then(url): more to ask the server before it stops, its dict joins the result"""
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
     try:
@@ -73,8 +74,9 @@ def run_once(cmd, env, path, port, tokens, fill=0):
             if time.time() > end:
                 return {"error": "not ready after 30 minutes"}
             time.sleep(0.2)
-        gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)))
+        gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
         long = {"filled": filled(url, fill, show=False)} if fill else {}
+        long.update(then(url) if then else {})
         return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in open(path, errors="replace").read())
     except Exception as e:  # the server died or hung in the middle: a result as well
         return {"error": "%s: %s" % (type(e).__name__, e)}

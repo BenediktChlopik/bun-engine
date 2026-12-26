@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""scripts/measure.py against a stand-in server: the settings it starts, what a failed and a missing one leave in the report. No model needed."""
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def serve(args):
+    """the stand-in: a llama-server that fails at 256K without --kv-host and keeps a note of how it was started"""
+    opt = lambda k: args[args.index(k) + 1] if k in args else None
+    with open(os.environ["STARTS"], "a") as f:
+        f.write(json.dumps({"args": args, "env": {k: os.environ[k] for k in ("MUSE_MODEL", "DFLASH_N") if k in os.environ}}) + "\n")
+    if opt("--ctx") == "262144" and "--kv-host" not in args:
+        sys.exit("error: not even attention and KV cache fit the GPUs")
+    print("plan    : --kv q4_0 --ub 512\nCPU     : feed-forward weights of %d layers, 0.0 GB" % (3 if "--kv-host" in args else 0), flush=True)
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, body):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def do_GET(self):
+            self.reply({"status": "ok"})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            prompt = len(body["messages"][0]["content"]) // 4 + 1
+            self.reply({"choices": [{"message": {"content": "stand-in answer"}, "finish_reason": "length"}],
+                        "timings": {"prompt_n": prompt, "prompt_ms": 10.0 * prompt, "prompt_per_second": 100.0, "predicted_n": body["max_tokens"],
+                                    "predicted_ms": 1000.0, "predicted_per_second": 20.0, "draft_n": 10, "draft_n_accepted": 6}})
+
+    ThreadingHTTPServer(("127.0.0.1", int(opt("--port"))), H).serve_forever()
+
+
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    failed += not ok
+    print("%s  %s" % ("ok  " if ok else "FAIL", name))
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(d + "/models")
+        for f in ("INT4-FFN-1.58bit-hybrid-TQ1_0", "GSQ-RCO-IQ3_XXS"):
+            open("%s/models/Muse-Glimmer-1.5-30B-%s.gguf" % (d, f), "w").close()
+        env = dict(os.environ, MEASURE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), MEASURE_MODELS=d + "/models",
+                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf")
+
+        def run(*args):
+            open(d + "/starts", "w").close()
+            p = subprocess.run([sys.executable, ROOT + "/scripts/measure.py", *args], env=env, capture_output=True, text=True, timeout=600)
+            with open(d + "/starts") as f:
+                return p, [json.loads(x) for x in f]
+
+        def read(path):
+            with open(path) as f:
+                return f.read()
+
+        p, starts = run("muse", "--list")
+        check("--list starts nothing and names the missing downloads", p.returncode == 0 and not starts and "download muse-iq3" in p.stdout
+              and "download muse-fast" in p.stdout and "hybrid 16K                     ready" in p.stdout)
+        p, starts = run("muse", "--fill", "2000", "--", "--more", "option")
+        result = json.loads(read(d + "/out/muse.json"))
+        by = {r["name"]: r for r in result["results"]}
+        report = read(d + "/out/muse.md")
+        check("muse: every setting with its files ran", p.returncode == 0 and list(by) == [
+            "hybrid 16K", "hybrid 64K", "hybrid 128K", "hybrid 256K", "hybrid 256K, cache in RAM", "3-bit fast, no draft model"])
+        check("a MUSE_MODEL left in the shell does not reach the hybrid runs",
+              all("MUSE_MODEL" not in s["env"] for s in starts[:5]) and starts[5]["env"]["MUSE_MODEL"].endswith("GSQ-RCO-IQ3_XXS.gguf"))
+        check("options behind -- reach every start", all(s["args"][-2:] == ["--more", "option"] for s in starts))
+        check("a setting that does not start is reported and the next ones still run",
+              "not even attention" in by["hybrid 256K"]["error"] and "filled" in by["hybrid 256K, cache in RAM"])
+        check("behind a long prompt only where asked", "filled" in by["hybrid 64K"] and "filled" not in by["hybrid 16K"])
+        check("answers once, from the first setting", len(by["hybrid 16K"]["answers"]) == 3 and not by["hybrid 64K"].get("answers")
+              and "stand-in answer" in report)
+        check("the report has speed, drafts, layers, the plan and what was left out", "| hybrid 16K | 20.0 | 100 |  | 60 % | 0 layers, 0.0 GB |" in report
+              and "| hybrid 256K, cache in RAM | 20.0 | 100 | 20.0 (2K) | 60 % | 3 layers, 0.0 GB |" in report
+              and "plan    : --kv q4_0 --ub 512" in report and "download muse-iq3" in report)
+        p, starts = run("qwen", "--lookup", d, "--fill", "0")
+        by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
+        check("qwen: plain, with lookup, two at once", p.returncode == 0 and list(by) == ["strata", "strata, lookup", "strata, 2 at once"]
+              and starts[0]["args"][:2] == ["strata", "run"] and "--lookup" in starts[1]["args"] and "in total" in by["strata, 2 at once"]["together"])
+        os.makedirs(d + "/strata/own/build")
+        open(d + "/strata/own/build/strata", "w").close()
+        p, starts = run("qwen", "--only", "our build", "--fill", "0")
+        check("qwen: after \"strata build\" our engine is measured beside the installed one", p.returncode == 0 and len(starts) == 1 and "--own" in starts[0]["args"])
+        p, _ = run("muse", "--only", "no such setting")
+        check("nothing to do is an error", p.returncode == 1 and "nothing to do" in p.stderr)
+    print("[%s] measure" % ("FAIL" if failed else "PASS"))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    serve(sys.argv[2:]) if sys.argv[1:2] == ["--serve"] else main()

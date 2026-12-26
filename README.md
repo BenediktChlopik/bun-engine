@@ -284,6 +284,14 @@ scripts/bantam.sh download muse-fast    # 13.5 GB
 CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
 ```
 
+**Measure your PC** (nothing is measured yet): after the download, this starts one setting after another and writes one report to send back
+([what it runs](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). Stop a running server first.
+
+```bash
+CARDS=0 scripts/bantam.sh measure muse    # report: runs/measure/muse.md
+scripts/bantam.sh measure qwen            # after "strata setup"
+```
+
 Pure ternary instead:
 
 ```bash
