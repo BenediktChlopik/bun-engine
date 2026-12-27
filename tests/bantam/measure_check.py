@@ -15,10 +15,13 @@ def serve(args):
     """the stand-in: a llama-server that fails at 256K without --kv-host and keeps a note of how it was started"""
     opt = lambda k: args[args.index(k) + 1] if k in args else None
     with open(os.environ["STARTS"], "a") as f:
-        f.write(json.dumps({"args": args, "env": {k: os.environ[k] for k in ("MUSE_MODEL", "DFLASH_N") if k in os.environ}}) + "\n")
-    if opt("--ctx") == "262144" and "--kv-host" not in args:
+        f.write(json.dumps({"args": args, "env": {k: os.environ[k] for k in ("MUSE_MODEL", "DFLASH_N", "LLAMA_TANDEM", "STRATA_DECODE_TIMING", "CUDA_VISIBLE_DEVICES") if k in os.environ}}) + "\n")
+    if opt("--ctx") == "262144" and "--kv-host" not in args and args[0] == "muse":
         sys.exit("error: not even attention and KV cache fit the GPUs")
     print("plan    : --kv q4_0 --ub 512\nCPU     : feed-forward weights of %d layers, 0.0 GB" % (3 if "--kv-host" in args else 0), flush=True)
+
+    print("strata decode timing: 7 windows, stand-in" if "STRATA_DECODE_TIMING" in os.environ else "", flush=True)
+    speed = 25.0 if "LLAMA_TANDEM" in os.environ else 20.0
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -37,7 +40,7 @@ def serve(args):
             prompt = len(body["messages"][0]["content"]) // 4 + 1
             self.reply({"choices": [{"message": {"content": "stand-in answer"}, "finish_reason": "length"}],
                         "timings": {"prompt_n": prompt, "prompt_ms": 10.0 * prompt, "prompt_per_second": 100.0, "predicted_n": body["max_tokens"],
-                                    "predicted_ms": 1000.0, "predicted_per_second": 20.0, "draft_n": 10, "draft_n_accepted": 6}})
+                                    "predicted_ms": 1000.0, "predicted_per_second": speed, "draft_n": 10, "draft_n_accepted": 6}})
 
     ThreadingHTTPServer(("127.0.0.1", int(opt("--port"))), H).serve_forever()
 
@@ -58,7 +61,8 @@ def main():
             open("%s/models/Muse-Glimmer-1.5-30B-%s.gguf" % (d, f), "w").close()
         env = dict(os.environ, MEASURE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), MEASURE_MODELS=d + "/models",
                    MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
-                   MEASURE_MEMINFO=d + "/meminfo")
+                   MEASURE_MEMINFO=d + "/meminfo", Q4_MODELS=d + "/ud", BUN_ENGINE_ENGINES=d + "/engines.json")
+        env.pop("CUDA_VISIBLE_DEVICES", None)
         with open(d + "/meminfo", "w") as f:  # 16 GB, 6 free, 2 of 8 GB swap in use
             f.write("MemTotal: 16777216 kB\nMemAvailable: 6291456 kB\nSwapTotal: 8388608 kB\nSwapFree: 6291456 kB\n")
 
@@ -95,7 +99,8 @@ def main():
         p, starts = run("qwen", "--lookup", d, "--fill", "0")
         by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
         check("qwen: plain, with lookup, the window in 4 bits, two at once", p.returncode == 0
-              and list(by) == ["strata", "strata, lookup", "strata, window in 4 bits", "strata, experts copied into RAM", "strata, 2 at once"]
+              and list(by) == ["strata", "strata, lookup", "strata, window in 4 bits", "strata, experts copied into RAM", "strata, 2 at once",
+                               "strata, where the time goes"]
               and starts[0]["args"][:2] == ["strata", "run"] and "--lookup" in starts[1]["args"] and "q4_0" in starts[2]["args"]
               and "in total" in by["strata, 2 at once"]["together"])
         report = read(d + "/out/qwen.md")
@@ -115,6 +120,20 @@ def main():
         check("muse: after it, Muse on Strata with the 3-bit file and the same questions", p.returncode == 0 and list(by) == ["3-bit in Strata"]
               and starts[0]["args"][:4] == ["muse", "--strata", "--ctx", "16384"] and starts[0]["env"]["MUSE_MODEL"].endswith("GSQ-RCO-IQ3_XXS.gguf")
               and len(by["3-bit in Strata"]["answers"]) == 3, p.stdout + p.stderr)
+        os.makedirs(d + "/ud/UD-IQ3_XXS")
+        for i in (1, 2):
+            open("%s/ud/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-0000%d-of-00002.gguf" % (d, i), "w").close()
+        p, starts = run("qwen", "--fill", "0", "--", "--main", "1", "--helpers", "none")
+        report, choice = read(d + "/out/qwen.md"), json.loads(read(d + "/engines.json"))["qwen"]
+        llama = [s for s in starts if s["args"][0] == "cluster"]
+        check("qwen: llama.cpp on the same model, on the same one card", p.returncode == 0 and len(llama) == 2 and "--helpers" not in llama[0]["args"]
+              and all(s["env"]["CUDA_VISIBLE_DEVICES"] == "1" and "262144" in s["args"] for s in llama), p.stdout + p.stderr)
+        check("... where the time goes is in the report", "## Where the time goes" in report and "strata decode timing: 7 windows" in report
+              and "Time until the server answers" in report, report)
+        check("... the faster engine is noted, with the card it was measured on", choice["engine"] == "tandem" and choice["gpu"] == "1"
+              and choice["measured"]["llama.cpp, tandem"]["gen"] == 25 and "strata, where the time goes" not in choice["measured"], choice)
+        p, _ = run("qwen", "--only", "tandem", "--fill", "0")
+        check("... one engine alone decides nothing", p.returncode == 0 and "fastest:" not in p.stdout, p.stdout)
         p, _ = run("muse", "--only", "no such setting")
         check("nothing to do is an error", p.returncode == 1 and "nothing to do" in p.stderr)
     print("[%s] measure" % ("FAIL" if failed else "PASS"))

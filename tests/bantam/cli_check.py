@@ -483,6 +483,79 @@ def six_checks(d, env, cli):
     check("six: aitherzeal is the server bantam", r.returncode == 0 and os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
     r = cli("stop", "aitherzeal")
     check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    engine_checks(d, env, cli)
+
+
+def engine_checks(d, env, cli):
+    """which engine "start" takes, and its --users, --lora and --keys"""
+    env["BUN_ENGINE_ENGINES"] = d + "/engines.json"
+
+    def note(engine, setting, cards=()):
+        with open(d + "/engines.json", "w") as f:
+            json.dump({"qwen": {"setting": setting, "engine": engine, "cards": list(cards), "gpu": None, "time": "today",
+                                "measured": {"strata": {"gen": 20, "prompt": 100}, setting: {"gen": 25, "prompt": 100}}}}, f)
+
+    def begun(*args):
+        port = free_port()
+        r = cli("start", *args, "--port", port)
+        with open(d + "/starts") as f:
+            words = json.loads(f.read().splitlines()[-1])
+        shown = cli("status").stdout
+        cli("stop")
+        return r, " ".join(words).replace("--port " + port, "--port P"), shown
+
+    r, words, _ = begun("qwen")
+    check("engine: without a measurement qwen is Strata", r.returncode == 0 and words == "strata run --port P", r.stdout + r.stderr + words)
+    note("tandem", "llama.cpp, tandem")
+    r, words, shown = begun("qwen")
+    check("engine: the faster one of the measurement is taken, and said", words == "cluster --mtp --ctx 262144 --port P" and "tandem, the fastest here" in r.stdout
+          and "engine tandem" in shown and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
+    check("... with another window", begun("qwen", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
+    check("... --engine strata is the usual one", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
+    check("... an option only Strata knows means Strata", begun("qwen", "--kv", "q4_0")[1] == "strata run --port P --kv q4_0")
+    note("tandem", "llama.cpp, tandem", ["0, another card"])
+    r, words, shown = begun("qwen")
+    check("... measured with other cards: the usual one", words == "strata run --port P" and "measured with other cards" in shown, words + shown)
+    check("--users: each engine's own word", begun("qwen", "--users", "2")[1] == "strata run --port P --parallel 2"
+          and begun("muse", "--users", "3")[1] == "muse --port P --users 3")
+    adapter = d + "/adapter.gguf"
+    open(adapter, "w").close()
+    check("--lora goes to llama.cpp", begun("qwen", "--lora", adapter)[1] == "cluster --mtp --ctx 262144 --port P -- --lora " + adapter)
+    r = cli("start", "qwen", "--engine", "strata", "--lora", adapter)
+    check("--lora on Strata is refused", r.returncode != 0 and "merged" in r.stderr, r.stdout + r.stderr)
+    r = cli("start", "embed", "--engine", "strata")
+    check("--engine for a model with one engine is refused", r.returncode != 0 and "--engine is for" in r.stderr, r.stdout + r.stderr)
+
+
+def pool_small_checks(d, env, cli):
+    """embed and speak in the pool, and "start MODEL --keys FILE\""""
+    env.update(BUN_ENGINE_POOLS=d + "/small-pools.json", POOLS_LAUNCH=env["BUN_ENGINE_LAUNCH"])
+    port = free_port()
+    with open(d + "/small-pools.json", "w") as f:
+        json.dump({"port": int(port), "gpu_pools": {}, "pools": {}}, f)
+    with open(d + "/keys.txt", "w") as f:
+        f.write("anna sk-anna\n")
+
+    def ask(path, model, key=None):
+        req = urllib.request.Request("http://127.0.0.1:%s%s" % (port, path), json.dumps({"model": model, "input": "x"}).encode(),
+                                     dict({"Content-Type": "application/json"}, **({"Authorization": "Bearer " + key} if key else {})))
+        try:
+            return LOCAL.open(req, timeout=20).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    try:
+        r = cli("pool", "add", "speak", "--off")
+        check("pool: speak can be added", r.returncode == 0 and "model speak (speak)" in r.stdout, r.stdout + r.stderr)
+        r = cli("start", "embed", "--keys", d + "/keys.txt")
+        check("start --keys: the model behind the pool's address", r.returncode == 0 and "address : http://127.0.0.1:%s/v1" % port in r.stdout, r.stdout + r.stderr)
+        check("... only with a key of the file", ask("/v1/embeddings", "embed") == 401 and ask("/v1/embeddings", "embed", "sk-anna") != 401)
+        r = cli("pool", "load", "speak")
+        check("pool: embed and speak side by side", r.returncode == 0 and ask("/v1/audio/speech", "speak", "sk-anna") not in (401, 404, 503), r.stdout + r.stderr)
+        r = cli("pool", "add", "aitherzeal", "--off")
+        check("pool: aitherzeal needs a board", r.returncode != 0 and "needs an FPGA board" in r.stderr, r.stdout + r.stderr)
+    finally:
+        cli("stop")
 
 
 def main():
@@ -584,6 +657,7 @@ def main():
                 r = cli(*bad)
                 check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr, r.stdout + r.stderr)
             six_checks(d, env, cli)
+            pool_small_checks(d, env, cli)
             terminal_checks(d, env, cli, started)
         finally:
             cli("stop")

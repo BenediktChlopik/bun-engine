@@ -14,7 +14,7 @@ In the background, and with single models loaded and unloaded while it runs: bin
 FILE (default runs/pools.json):
   {"port": 8000,
    "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
-   "pools": {"NAME": {"engine": "strata | cluster | muse | ternary | board",
+   "pools": {"NAME": {"engine": "strata | cluster | muse | ternary | board | embed | speak",
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
                       "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
                       "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
@@ -48,9 +48,10 @@ import users  # noqa: E402  keys, free_port()
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
-ENGINES = ("strata", "cluster", "muse", "ternary", "board")
-GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary"), ("cluster", "muse", "board")
-GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings")
+ENGINES = ("strata", "cluster", "muse", "ternary", "board", "embed", "speak")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board")
+SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
+GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": "strata", "gpus": "big"},
     "qwen2": {"engine": "strata", "gpus": "small"},
@@ -164,6 +165,8 @@ def plan(cfg, gpus, boards, phys):
             die('%s: the board engine needs "boards"' % name)
         if engine == "ternary" and not p.get("model"):
             die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
+        if engine == "embed" and len(p.get("gpus", [])) > 1:
+            die("%s: the embed engine takes one GPU or none" % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
             die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
@@ -181,8 +184,9 @@ def plan(cfg, gpus, boards, phys):
             die("GPU %d has %d MiB, %s ask for %d" % (g, gpus[g], " and ".join(names), total))
         if len(names) > 1:
             warnings.append("%s share GPU %d: each is slower while the other one computes" % (" and ".join(names), g))
-    if len(pools) > 1 and 0 < ram_gib() < 24:
-        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram_gib(), len(pools)))
+    big = [n for n, p in pools.items() if p["engine"] not in SMALL]
+    if len(big) > 1 and 0 < ram_gib() < 24:
+        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram_gib(), len(big)))
     if gpus is None:
         warnings.append("nvidia-smi does not answer: GPU numbers not checked")
     asked = sum(p.get("boards", 0) for p in pools.values())
@@ -230,6 +234,11 @@ def plan(cfg, gpus, boards, phys):
                 env["MUSE_MODEL"] = p["model"]
             if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
                 env["STRATA_INSTANCE"] = name
+        elif engine == "embed":  # on the CPU unless a card is named; it sets the variables of the card itself
+            del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+            cmd = LAUNCH + ["embed"] + (["--gpu", str(mine[0])] if mine else []) + head + ["--port", "{port}"] + tail
+        elif engine == "speak":
+            cmd = LAUNCH + ["speak", "--threads", str(len(part))] + head + ["--port", "{port}"] + tail
         elif engine == "ternary":
             cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
         else:

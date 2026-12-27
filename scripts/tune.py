@@ -59,7 +59,8 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None):
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
     try:
-        url, end = "http://127.0.0.1:%d" % port, time.time() + 1800
+        began = time.time()
+        url, end = "http://127.0.0.1:%d" % port, began + 1800
         while True:
             if p.poll() is not None:
                 lines = [x for x in open(path, errors="replace").read().splitlines() if x.strip()]
@@ -74,11 +75,12 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None):
             if time.time() > end:
                 return {"error": "not ready after 30 minutes"}
             time.sleep(0.2)
+        load = time.time() - began
         gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
         long = {"filled": filled(url, fill, show=False)} if fill else {}
         long.update(then(url) if then else {})
         log_text = open(path, errors="replace").read()
-        return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in log_text, misses="cache misses of" in log_text)
+        return dict(long, gen=gen, prompt=prompt, load=load, graph="fill the cache within the graph" in log_text, misses="cache misses of" in log_text)
     except Exception as e:  # the server died or hung in the middle: a result as well
         return {"error": "%s: %s" % (type(e).__name__, e)}
     finally:
