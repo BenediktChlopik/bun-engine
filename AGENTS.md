@@ -3,21 +3,25 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers.
-- **One RTX 3060 alone:** for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers. On the GTX 1660, try
+  RustingStrata (`rusting`) against Strata; neither has been measured there by us.
+- **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
 - **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. The coding adapter to try is the ready-made
   [DeepSeek-distilled one](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (issue #2); nothing is trained on the FABLE-5 traces. Which data may not be used: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
-## Target machine: NixOS, RTX 3060 12 GB, 16 GB of RAM
+## Target machine: NixOS, GTX 1660 (sometimes RTX 2060), 16 GB of RAM
 
-- Plan, default and document for this PC (values from issue #5; RAM set to 16 GB by the user on 26 December 2026). Say so where something needs more.
+- Plan, default and document for this PC (values from issue #5; RAM set to 16 GB on 26 December 2026, cards changed from an RTX 3060 to these on
+  27 December 2026, both by the user). Say so where something needs more. Other documents and defaults may still assume the RTX 3060.
   - NixOS 25.05, kernel 7.3.7 ([`shell.nix`](shell.nix)); Ryzen 7 5800X (8C/16T, AVX2)
-  - **16 GB RAM** (a hard cap: do not plan for more); one **RTX 3060 12 GB** (driver 595, sm_86); NVMe SSD with about 60 GB free
+  - **16 GB RAM** (a hard cap: do not plan for more); mainly a **GTX 1660 6 GB** (sm_75, no tensor cores), sometimes an
+    **RTX 2060 6 GB** (sm_75); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
 - Qwen4 uses the **256K window** and offloads what does not fit in RAM to the SSD, even though it is slower (set by the user on 26 December 2026).
+- RTX 30 kernels (`patches/strata-forks`) do nothing on these cards.
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
   parts are read from the SSD (slower, not measured). Strata warns that it may not load the model.
 - Outside the scope (they need more): `dual`, 2 MB memory pages and the host-only AitherZeal path (32 GB or more), two models at once (24 GB or
