@@ -40,10 +40,10 @@ def serve(argv):
     if cfg.get("mtp") is not False:
         gen += {2: 3, 3: 5, 4: 4}[cfg["qwen4_mtp_spec"]] + 3 * (cfg.get("qwen4_draft_vocab") == "latin") + 1.5 * cfg["qwen4_mtp"].endswith("mtp-rt-small")
     gen += 6 * (env.get("STRATA_EXP_MODE") == "8") - 20 * (env.get("STRATA_SIDE_MIXER") == "2") + 0.1 * (env.get("STRATA_L3_PF") == "1")
-    if os.environ.get("TIGHT") and value("--kv-resident") == "32768":  # a card on which the usual window does not fit
+    if os.environ.get("TIGHT") and value("--kv-resident") == "8192":  # a card on which the usual window does not fit
         sys.exit("strata: error: not enough video memory")
     rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + 9 * (value("--kv") == "q4_0") + {
-        "4096": -5, "8192": 8 if os.environ.get("LITTLE") else -1, "16384": -3, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")]
+        "4096": -5, "8192": 8 if os.environ.get("LITTLE") else -1, "16384": 6, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")]
     gen += 3 * (env.get("STRATA_Q8_V70") == "1") + 2 * (env.get("STRATA_HC_Q8_UP32") == "1")
     rows += 4 * (env.get("STRATA_SELECT_SIMT") == "1")
     reads = 1100 if env.get("STRATA_SM75_PERF") == "0" or env.get("STRATA_I8_MMA") == "1" else 900  # only the prompt is faster
@@ -132,7 +132,7 @@ def main():
               c["gpu"] == [1] and c["env"] == dict(LAZY, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES="1,0") and opt(a, "--expert-cache-device1") == "auto"
               and "--remote-expert-opt" in a and "--expert-cache-device2" not in a, c)
         check("256K window, old part in RAM, drafts with the small word table",
-              opt(a, "--max-context") == "262144" and opt(a, "--kv-resident") == "32768" and c["qwen4_draft_vocab"] == "latin" and c["qwen4_mtp_spec"] == 3 and c["exe"].startswith("component:"), c)
+              opt(a, "--max-context") == "262144" and opt(a, "--kv-resident") == "8192" and c["qwen4_draft_vocab"] == "latin" and c["qwen4_mtp_spec"] == 3 and c["exe"].startswith("component:"), c)
         check("every option once", len([x for x in a if x.startswith("--")]) == len({x for x in a if x.startswith("--")}), a)
         c, a = config("--ctx", "32768", "--helpers", "none", "--draft", "mtp:2", "--vocab", "full", "--set", "STRATA_QSA_ROWS=1", "--", "--stats")
         check("one card, 32K window", opt(a, "--max-context") == "32768" and "--kv-resident" not in a and "--remote-expert-opt" not in a and "CUDA_VISIBLE_DEVICES" not in c["env"]
@@ -255,6 +255,22 @@ def main():
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1"), capture_output=True, text=True)
         check("setup: a commit with a release takes that release's engine", r.returncode == 0 and "Strata release v9.9" in r.stdout + r.stderr and " --build" not in r.stdout,
               r.stdout + r.stderr)
+        hub = d + "/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/abc/UD-IQ3_XXS"
+        os.makedirs(hub)
+        elsewhere = dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1", MODEL_PLACES=d + "/hub", QUANT_NAME="UD-IQ3_XXS")
+        del elsewhere["Q4_MODELS"]
+        find = lambda: subprocess.run([sys.executable, "-c", code], env=elsewhere, capture_output=True, text=True)
+        r = find()
+        check("setup: no files here: says that it downloads, where it looked and what Q4_MODELS is for", r.returncode == 0 and "downloads it (about 28 GB)" in r.stdout
+              and d + "/hub" in r.stdout and "Q4_MODELS=/folder" in r.stdout and "--gguf-dir" not in r.stdout, r.stdout + r.stderr)
+        for i in (1, 2):
+            open(hub + "/Qwen4-35B-A3B-UD-IQ3_XXS-0000%d-of-00002.gguf" % i, "w").close()
+        r = find()
+        check("setup: finds the files in the cache of another program and uses them there", r.returncode == 0 and "--gguf-dir " + hub in r.stdout and "downloads it" not in r.stdout,
+              r.stdout + r.stderr)
+        open(hub + "/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf.aria2", "w").close()
+        r = find()
+        check("setup: a download that is not finished does not count", "downloads it" in r.stdout and "--gguf-dir" not in r.stdout, r.stdout + r.stderr)
         for extra, want in ((dict(MUSE_MODEL=iq3), "GSQ-RCO-IQ3_XXS"), (dict(MUSE_MODEL=q4k), "INT4-Q4_K")):
             r = subprocess.run([sys.executable, "-c", code.replace("S.setup(['--dry-run'])", "S.setup(['--dry-run', '--muse'])")],
                                env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1", **extra), capture_output=True, text=True)
@@ -267,7 +283,7 @@ def main():
 
         r = strata("tune", "--tokens", "8", "--fill", "30000")
         line = open(d + "/strata/start-tuned.sh").read() if os.path.exists(d + "/strata/start-tuned.sh") else ""
-        want = ("--experts 2200", "--small-draft", "STRATA_EXP_MODE=8", "STRATA_SELECT_LONG=1", "--kv-resident 65536")
+        want = ("--experts 2200", "--small-draft", "STRATA_EXP_MODE=8", "STRATA_SELECT_LONG=1", "--kv-resident 16384")
         bad = ("GU_SWIGLU", "SIDE_MIXER", "L3_PF", "mtp:4", "q4_0", "peer", "--draft-q4")
         check("tune keeps what is faster, and only that", r.returncode == 0 and all(x in line for x in want) and not any(x in line for x in bad), line + r.stdout + r.stderr)
         r2 = strata("tune", "--tokens", "8", "--fill", "0", SPLIT="1")
@@ -277,7 +293,7 @@ def main():
         check("tune: a try that fails is only a result", "failed: strata: error: a kernel of this switch is missing" in r.stdout, r.stdout)
         check("tune: what changes the answers is offered, not taken", "changes the answers a little" in r.stdout, r.stdout)
         check("tune: experts copied into RAM: offered with its price, not taken", "--ram all" not in line and any(
-              x.startswith("the experts copied into RAM") and "takes up to 14 GB of RAM" in x for x in r.stdout.splitlines()), line + r.stdout)
+              "] the experts copied into RAM" in x and "takes up to 14 GB of RAM" in x for x in r.stdout.splitlines()), line + r.stdout)
         print(r.stdout) if "-v" in sys.argv else None
         check("tune: nothing for a GTX 16 when an RTX card computes", "GTX 16:" not in r.stdout, r.stdout)
         r3 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1")
@@ -295,12 +311,12 @@ def main():
               and "attention without MMA, fp16" not in r4.stdout, r4.stdout + r4.stderr)
         r5 = strata("tune", "--ctx", "65536", "--tokens", "8", ALONE="1")
         check("tune, 64K window: the long prompt is cut to fit it", r5.returncode == 0 and "behind 57344 tokens" in r5.stdout
-              and not any(x.startswith("the best so far") and "failed" in x for x in r5.stdout.splitlines()), r5.stdout + r5.stderr)
+              and not any("] the best so far" in x and "failed" in x for x in r5.stdout.splitlines()), r5.stdout + r5.stderr)
         tuned = lambda: open(d + "/strata/start-tuned.sh").read()
-        tried = lambda r, n: any(x.startswith("%d tokens of the window on the card" % n) for x in r.stdout.splitlines())
+        tried = lambda r, n: any("] %d tokens of the window on the card" % n in x for x in r.stdout.splitlines())
         r6 = strata("tune", "--tokens", "8", "--fill", "30000", "--main", "1", "--helpers", "none", LITTLE="1")
-        check("tune, 6 GB card alone: less of the window on it is tried and kept where faster", r6.returncode == 0 and tried(r6, 8192) and tried(r6, 4096)
-              and "--kv-resident 8192" in tuned() and "--main 1 --helpers none" in tuned(), tuned() + r6.stdout + r6.stderr)
+        check("tune, 6 GB card alone: other parts of the window on it are tried, its 8192 stay where they are faster", r6.returncode == 0 and tried(r6, 16384) and tried(r6, 4096) and not tried(r6, 8192)
+              and "--kv-resident" not in tuned() and "--main 1 --helpers none" in tuned(), tuned() + r6.stdout + r6.stderr)
         r7 = strata("tune", "--tokens", "8", "--fill", "30000", BIG="1")
         check("tune, 12 GB card: no window under 16384 tries", r7.returncode == 0 and tried(r7, 16384) and not tried(r7, 8192) and not tried(r7, 4096),
               r7.stdout + r7.stderr)
@@ -314,6 +330,10 @@ def main():
             f.write('#!/usr/bin/env bash\n#\nexec bantam run --own --set STRATA_Q8_HOIST=1 "$@"\n')
         r = strata("check", BIG="1")
         check("check: a fork kernel is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
+        quick = strata("tune", "--quick", "--tokens", "8", "--fill", "30000", ALONE="1")
+        check("tune --quick: few tries, still the long prompt and the GTX 16 rows, says whether 30 / 300 are reached", quick.returncode == 0 and "[1/" in quick.stdout
+              and "GTX 16: without the newer" in quick.stdout and "now behind a long prompt" in quick.stdout and "layers: fewer launches" not in quick.stdout
+              and "goal    : 30 tok/s writing and 300 reading: reached" in quick.stdout and quick.stdout.count("\n[") < 20, quick.stdout + quick.stderr)
         without = strata("tune", "--tokens", "8", "--fill", "0", BIG="1")
         older = strata("tune", "--own", "--tokens", "8", "--fill", "0", ALONE="1")
         check("tune --own, GTX 1660: tries the fp16 attention of patch 07, offers only",
@@ -321,8 +341,8 @@ def main():
         check("tune: no fork kernel without --own, none on a GTX 1660", without.returncode == 0 and older.returncode == 0 and
               "fork:" not in without.stdout + older.stdout, without.stdout + older.stdout + older.stderr)
         r8 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1", TIGHT="1")
-        check("tune: if the usual window on the card does not start, 8192 tokens are tried", r8.returncode == 0 and "again, 8192 tokens" in r8.stdout
-              and "--kv-resident 32768" not in tuned() and "--kv-resident" in tuned(), tuned() + r8.stdout + r8.stderr)
+        check("tune: if the usual window on the card does not start, 4096 tokens are tried", r8.returncode == 0 and "again, 4096 tokens" in r8.stdout
+              and "--kv-resident 8192" not in tuned() and "--kv-resident" in tuned(), tuned() + r8.stdout + r8.stderr)
         os.remove(d + "/strata/start-tuned.sh")
         r = strata("tune", "--prompt", "--tokens", "8", ALONE="1", SLOW_PROMPTS="--own")
         check("tune --prompt, GTX 1660: keeps what reads faster, not what writes slower, says when the goal is missed",

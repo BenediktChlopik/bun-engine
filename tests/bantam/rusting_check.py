@@ -117,6 +117,13 @@ with tempfile.TemporaryDirectory() as d:
     check("--dry-run needs neither", code == 0 and "command :" in out, out)
     code, out = rusting("run", "--dry-run", RUSTING_MODEL="", Q4_MODELS="/m", QUANT_NAME="UD-IQ2_XXS")
     check("the downloaded file is found", "/m/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf" in out, out)
+    hub = d + "/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/abc/UD-IQ3_XXS"
+    os.makedirs(hub)
+    for i in (1, 2):
+        open(hub + "/Qwen4-35B-A3B-UD-IQ3_XXS-0000%d-of-00002.gguf" % i, "w").close()
+    if not os.path.exists(ROOT + "/third_party/bantam/models/unsloth/UD-IQ3_XXS"):
+        code, out = rusting("run", "--dry-run", RUSTING_MODEL="", Q4_MODELS="", QUANT_NAME="UD-IQ3_XXS", MODEL_PLACES=d + "/hub")
+        check("model files of another program are found (issue #33)", hub + "/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" in out, out)
     code, out = rusting("calibrate", "--minutes", "5", "--", "--kv", "q4")
     check("calibrate: the engine's own search on the same card and window, no server flags",
           code == 0 and "cards=1 " in out and "args=calibrate --backend cuda --device 0" in out
@@ -168,6 +175,32 @@ with tempfile.TemporaryDirectory() as d:
     check("tune: less room kept free is taken back where a long prompt does not fit then", "again, with the usual 512 MB kept free" in out and "--vram-margin" not in line, line + "\n" + out)
     r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
     check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "--chunk 2048" in r.stdout, r.stdout + r.stderr)
+    check("tune counts its tries, warms up first and names the goal", "[1/" in out and "to fill the file cache" in out and "not counted" in out and "noise   : " in out
+          and "goal    : 30 tok/s writing and 300 reading: reached" in out, out)
+    state = d + "/state/tune-state.json"
+    check("tune: a finished run is not used again", json.load(open(state))["done"] is True and "going on" not in rusting("tune", "--quick", "--tokens", "8", "--fill", "0", **fast)[1], out)
+    p = subprocess.Popen([sys.executable, ROOT + "/scripts/rusting.py", "tune", "--tokens", "8"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(base, **fast))
+    seen = []
+    for text in p.stdout:
+        seen.append(text)
+        if text.startswith("[4/"):
+            p.send_signal(signal.SIGTERM)
+            break
+    rest = p.communicate(timeout=60)[0]
+    left = subprocess.run(["pgrep", "-f", d + "/model.gguf"], capture_output=True, text=True).stdout
+    check("tune stopped with kill: ends its engine and says how to go on", p.returncode == 130 and "stopped : " in rest and "rusting tune --tokens 8" in rest and not left, "".join(seen) + rest + left)
+    before = len(json.load(open(state))["tries"])
+    code, again = rusting("tune", "--tokens", "8", **fast)
+    check("tune: the same command goes on from there and ends the same way", code == 0 and before >= 4 and "going on: %d results" % before in again and "--chunk 2048" in tuned()
+          and "--bridge" in tuned(), again)
+    json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
+    code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
+    check("tune --fresh starts over", code == 0 and "going on" not in again, again)
+    json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
+    code, again = rusting("tune", "--quick", "--tokens", "8", **fast)
+    check("tune --quick: other options, so nothing old counts; only the few tries that matter", code == 0 and "going on" not in again and "CPU: " not in again
+          and all(x in again for x in ("DraftBridge", "2048 tokens at once", "only the chosen cells")) and again.count("\n[") < 16, again)
+    rusting("tune", "--tokens", "8", **fast)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
     check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",
           code == 0 and "from    : the settings of start-tuned.sh" in out and "qsa_attn 80 %, gemm_iq3 20 %" in out and "NOT reached" in out, out)

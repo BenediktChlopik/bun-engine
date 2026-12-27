@@ -9,6 +9,7 @@ import rusting as R
 from bench_tps import ask, lines
 from rusting import die, say
 from strata_tune import TEXTS, joined
+from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn
 from tune import free_port, run_once
 
 LAUNCH = [R.ROOT + "/bin/bun-engine", "rusting", "run"]
@@ -43,9 +44,11 @@ def start_config(argv):
     ap.add_argument("--fill", type=int)
     ap.add_argument("--goal", type=float, default=0)
     ap.add_argument("--prompt", action="store_true")
+    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--fresh", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
-    own = ("set", "port", "dry_run", "tokens", "fill", "goal", "prompt")
+    own = ("set", "port", "dry_run", "tokens", "fill", "goal", "prompt", "quick", "fresh")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -92,16 +95,43 @@ def kernels(log):
 class Tries:
     """starts the engine with one setting after the other; `best` is the fastest one so far"""
 
-    def __init__(self, a, first, name, then=None):
+    def __init__(self, a, first, name, then=None, saved=None, counting=False):
+        """saved: where every result goes, for a run that is stopped.   counting: starts nothing, only counts the tries"""
         self.a, self.first, self.file, self.then = a, first, "%s/%s.json" % (R.STATE, name), then
-        self.results, self.best, self.high = [], None, {}
+        self.results, self.best, self.high, self.noise = [], None, {}, 1.0
+        self.saved, self.counting, self.count = saved, counting, 0
         os.makedirs(R.STATE, exist_ok=True)
 
-    def measure(self, label, c, fill=0, tokens=None):
-        port = free_port()
-        r = dict(run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=self.then), label=label, config=c)
-        if r.get("long_read"):
-            r["read"] = r["long_read"][1]
+    def say(self, *text):
+        if not self.counting:
+            say(*text)
+
+    def measure(self, label, c, fill=0, tokens=None, again=0, log=None):
+        """again: the same setting once more (or COLD).   log(text of the engine's output): more for the result"""
+        if self.counting:
+            self.count += again < 1
+            r = dict({k: 1.0 for k in ("gen", "prompt")}, **({k: 1.0 for k in ("filled", "read")} if fill or self.then else {}), label=label, config=c)
+            self.results.append(r)
+            return dict(r, turn=1.0)
+        if self.saved and again < 1:
+            self.saved.begin(label, 46)
+
+        def start():
+            port = free_port()
+            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=self.then)
+            if r.get("long_read"):
+                r["read"] = r["long_read"][1]
+            if log and "error" not in r:
+                with open(R.STATE + "/tune.log", errors="replace") as f:
+                    r["log"] = log(f.read())
+            return r
+
+        r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)], start) if self.saved else start()
+        r = dict(r, label=label, config=c)
+        if "error" not in r:
+            r["turn"] = turn(r)
+        if again == COLD:
+            return r
         self.results.append(r)
         with open(self.file, "w") as f:
             json.dump(self.results, f, indent=1)
@@ -112,12 +142,35 @@ class Tries:
         self.best = r
         self.high = {k: max(r[k], 0 if anew else self.high.get(k, 0)) for k in HOLD if k in r} | ({} if anew else {k: v for k, v in self.high.items() if k not in r})
 
+    def begin(self, key):
+        """the first starts: one that only brings the model from the disk into the file cache, then twice as set up. How far those two are apart
+        is what a gain must beat (issue #30: the same settings wrote 22 tok/s after a cold start and 32 later)"""
+        if self.saved.found:
+            say("going on: %d results of the run that was stopped are used again" % self.saved.found)
+        for line in conditions(R.STATE):
+            say("note    : " + line)
+        r = self.measure("as set up, to fill the file cache", self.first, again=COLD)
+        say("failed: %s" % r["error"] if "error" in r else "%s tok/s, not counted" % TIMES["gen"] % r["gen"])
+        self.go("as set up")
+        if self.best:
+            again = self.measure("as set up", self.first, again=1)
+            if "error" not in again:
+                a, b = self.best[key], again[key]
+                self.noise = 1 + min(abs(a - b) / max(a, b), 0.1)
+                self.keep(self.both(self.best, again), anew=True)
+                say("noise   : the same setting twice differs by %.1f %%; smaller gains do not count" % (100 * (self.noise - 1)))
+
+    @staticmethod
+    def both(a, b):
+        r = mean(a, b)
+        return dict(r, turn=turn(r))
+
     def on(self, option):
         return self.best["config"]["args"].get(option)
 
-    def go(self, label, args=None, env=None, key="gen", margin=1.015, offer="", reading=False, fill=0):
-        """tries a change of the best setting and keeps it if `key` gets better by the margin and nothing else suffers (HOLD).
-        offer: why it is only told, never kept.   reading: also kept when it reads prompts 10 % faster"""
+    def go(self, label, args=None, env=None, key="turn", margin=1.01, offer="", fill=0):
+        """tries a change of the best setting and keeps it if `key` gets better by the margin, twice, and nothing else suffers (HOLD).
+        key "turn": reading and writing together, over one turn of an agent.   offer: why it is only told, never kept"""
         old = self.best["config"] if self.best else self.first
         c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
         c = dict(c, args={k: v for k, v in c["args"].items() if v not in (None, False)}, set={k: v for k, v in c["set"].items() if v is not None})
@@ -125,13 +178,16 @@ class Tries:
             return False
         r, best = self.measure(label, c, fill), self.best
         if "error" in r:
-            say("%-50s failed: %s" % (label, r["error"]))
+            self.say("failed: %s" % r["error"])
             return False
-        faster = not best or key not in best or r[key] > best[key] * margin
-        faster = faster or reading and r["prompt"] > best["prompt"] * 1.1
-        worse = [k for k in HOLD if k in r and r[k] < self.high.get(k, 0) * HOLD[k]]
+        gains = lambda r: not best or key not in best or r[key] > best[key] * max(margin, self.noise)
+        suffers = lambda r: [k for k in HOLD if k in r and r[k] < self.high.get(k, 0) * HOLD[k]]
+        if best and gains(r) and not suffers(r) and not self.counting:  # one lucky start is not a gain
+            again = self.measure(label, c, fill, again=1)
+            r = r if "error" in again else self.both(r, again)
+        faster, worse = gains(r), suffers(r)
         said = "" if not faster else "   (not kept: slower elsewhere)" if worse else "   (faster, but %s: your choice)" % offer if offer else "   <- best"
-        say("%-50s %s tok/s%s" % (label, ", ".join(TIMES[k] % r[k] for k in TIMES if k in r), said))
+        self.say("%s tok/s%s" % (", ".join(TIMES[k] % r[k] for k in TIMES if k in r), said))
         if faster and not worse and not offer:
             self.keep(r)
             return True
@@ -155,72 +211,93 @@ def opening(a, first):
 def chunks(t, card, **how):
     """other sizes of the pieces in which a prompt is read"""
     usual = dict(R.small_card(t.a.ctx, card[2])).get("--chunk")
-    for n in CHUNKS:
+    for n in CHUNKS[:2] if t.a.quick else CHUNKS:
         if n != usual and (not n.isdigit() or int(n) < t.a.ctx) and not (n == "dynamic" and (t.a.parallel or 1) > 1):
             t.go("prompts: %s" % ("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n), {"--chunk": n}, **how)
 
 
 def tune(argv):
-    if "--prompt" in argv:
-        return tune_prompt(argv)
+    return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
+
+
+def about(a, first, card, fill):
+    """results of an earlier run count only if all of this is the same"""
+    return ["rusting", stamp(R.BIN), stamp(R.model()), card, first, a.tokens, fill, a.quick]
+
+
+def tune_all(argv):
     a, first = start_config(argv)
     card = opening(a, first)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
-    t = Tries(a, first, "tune")
-    small, alone = card[2] <= R.SMALL, (a.parallel or 1) == 1
-    say("card    : %d (%s). Up to about 25 tries, each loads the model again: plan one to two hours, with other programs closed" % card[:2])
-    t.go("as set up")
+    planned = tries(Tries(a, first, "tune", counting=True), card, fill).count + 1
+    t = Tries(a, first, "tune", saved=Saved(R.STATE + "/tune-state.json", about(a, first, card, fill), a.fresh, planned))
+    say("card    : %d (%s)" % card[:2])
+    say("tries   : about %d, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on" % planned)
+    t.begin("turn")
+    tries(t, card, fill)
+    t.saved.write(done=True)
+    best, start = t.best, next(r for r in t.results if "gen" in r)
+    path = write_start(best["config"], ", ".join(TIMES[k] % best[k] for k in TIMES if k in best) + " tok/s")
+    say("best    : %s tok/s (as set up: %s)\n%s\nstart it: bin/bun-engine start rusting   (%s)\nthen    : bin/bun-engine rusting check\nall     : %s"
+        % (", ".join(TIMES[k] % best[k] for k in TIMES if k in best), ", ".join(TIMES[k] % start[k] for k in ("gen", "prompt")), reached(best), path, t.file))
+
+
+def tries(t, card, fill):
+    """one setting after the other. a.quick: only those that mattered in the reports from a GTX 1660 (issues #30 and #31)"""
+    a, small, alone = t.a, card[2] <= R.SMALL, (t.a.parallel or 1) == 1
+    if t.counting:
+        t.go("as set up")
     if not t.best and not a.kv:
         t.go("again, the window in 4 bits", {"--kv": "q4"})
     if not t.best:
         die("it does not start; see %s/tune.log" % R.STATE)
-    start = t.best
-    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
-        for n in (1, 2, 3):
-            if not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
-                break
-        t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"})
-        t.go("drafts: from the text too (DraftBridge)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None})
-        t.go("drafts: only as many as pay off (SpecFit)", {"--specfit": True, "--mtp": 4})
-    if not a.chunk:
-        chunks(t, card, reading=True)
+    if not a.chunk:  # first what reading depends on: it also decides how much room the experts have
+        chunks(t, card)
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
-    if a.threads is None:
-        physical, logical = cores()
-        for n in sorted({max(physical - 1, 1), logical} - {physical}):
-            t.go("CPU: %d threads" % n, {"--threads": n})
-    t.go("CPU: threads pinned to cores", {"--pin": True}, margin=1.01)
-    if not a.ple_rows:
-        t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"}, margin=1.01)
-    for label, env in SWITCHES:
-        t.go(label, env=env, margin=1.01)
-    t.go("CPU: faster 8-bit way (--fast-cpu)", {"--fast-cpu": True}, margin=1.03, offer="changes the answers a little")
-    if R.ram_gib() >= 24:  # the engine wants 6 GiB to spare beside the model
-        t.go("the weights copied into RAM (--arena)", {"--arena": True}, margin=1.03, offer="takes about 17 GB of RAM for itself")
+    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
+        for n in (1,) if a.quick else (1, 2, 3):
+            if not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
+                break
+        if not a.quick:
+            t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"})
+        t.go("drafts: from the text too (DraftBridge)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None})
+        if not a.quick:
+            t.go("drafts: only as many as pay off (SpecFit)", {"--specfit": True, "--mtp": 4})
+    if not a.quick:
+        if a.threads is None:
+            physical, logical = cores()
+            for n in sorted({max(physical - 1, 1), logical} - {physical}):
+                t.go("CPU: %d threads" % n, {"--threads": n})
+        t.go("CPU: threads pinned to cores", {"--pin": True})
+        if not a.ple_rows:
+            t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
+        for label, env in SWITCHES:
+            t.go(label, env=env)
+        t.go("CPU: faster 8-bit way (--fast-cpu)", {"--fast-cpu": True}, margin=1.03, offer="changes the answers a little")
+        if R.ram_gib() >= 24:  # the engine wants 6 GiB to spare beside the model
+            t.go("the weights copied into RAM (--arena)", {"--arena": True}, margin=1.03, offer="takes about 17 GB of RAM for itself")
     if fill >= 2048:
-        say("now behind a prompt of about %d tokens" % fill)
+        t.say("now behind a prompt of about %d tokens" % fill)
         best = t.best
         r = t.measure("the best so far", best["config"], fill)
         if "error" in r and t.on("--vram-margin"):  # a long prompt may need the room that the experts took
-            say("%-50s failed: %s" % (r["label"], r["error"]))
+            t.say("failed: %s" % r["error"])
             args = {k: v for k, v in best["config"]["args"].items() if k != "--vram-margin"}
             r = t.measure("again, with the usual 512 MB kept free", dict(best["config"], args=args), fill)
         if "error" in r:
-            say("%-50s failed: %s\nwarning : nothing ran behind the long prompt; see %s/tune.log" % (r["label"], r["error"], R.STATE))
+            t.say("failed: %s\nwarning : nothing ran behind the long prompt; see %s/tune.log" % (r["error"], R.STATE))
         else:
             t.keep(r, anew=True)
-            say("%-50s %s tok/s" % (r["label"], ", ".join(TIMES[k] % r[k] for k in TIMES if k in r)))
+            t.say("%s tok/s" % ", ".join(TIMES[k] % r[k] for k in TIMES if k in r))
             t.go(GATHER[0], env=GATHER[1], key="read", margin=1.02, fill=fill)
             if not a.chunk:
                 chunks(t, card, key="read", margin=1.05, fill=fill)
-            t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer="changes the answers a little")
-            if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
-                t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer="changes the answers a little")
-    best = t.best
-    path = write_start(best["config"], ", ".join(TIMES[k] % best[k] for k in TIMES if k in best) + " tok/s")
-    say("best    : %s tok/s (as set up: %s)\nstart it: bin/bun-engine start rusting   (%s)\nthen    : bin/bun-engine rusting check\nall     : %s"
-        % (", ".join(TIMES[k] % best[k] for k in TIMES if k in best), ", ".join(TIMES[k] % start[k] for k in ("gen", "prompt")), path, t.file))
+            if not a.quick:
+                t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer="changes the answers a little")
+                if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
+                    t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer="changes the answers a little")
+    return t
 
 
 def tune_prompt(argv):
@@ -241,7 +318,8 @@ def tune_prompt(argv):
             speeds.append(got["prompt_per_second"])
         return {"read": sum(speeds[1:]) / 2, "read_n": got["prompt_n"]}
 
-    t = Tries(a, first, "tune-prompt", then=read)
+    usual = dict(R.small_card(a.ctx, card[2])).get("--chunk")
+    t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 11 + (card[2] <= R.SMALL)))
 
     def go(label, args=None, env=None, offer=""):
         if not t.best or not a.goal or t.best["read"] < a.goal:
@@ -249,22 +327,20 @@ def tune_prompt(argv):
 
     def where(c):
         """the kernels that take the card's time, in a run of its own: the engine waits after each of them then"""
-        r = t.measure("where the time goes", dict(c, set=dict(c["set"], STRATA_KPROF="1")), tokens=1)
-        with open(R.STATE + "/tune.log", errors="replace") as f:
-            parts = kernels(f.read()) if "error" not in r else []
+        parts = t.measure("where the time goes", dict(c, set=dict(c["set"], STRATA_KPROF="1")), tokens=1, log=kernels).get("log")
+        say("" if parts else "nothing in the log")
         if parts:
             say("  the card's time by kernel (copies from the RAM and the CPU's work are not in it): %s" % ", ".join("%s %.0f %%" % (n, p) for p, n in parts[:8]))
 
-    say("goal    : %s for unseen prompts of about %d tokens. Up to about 10 tries, each loads the model again" % ("%.0f tok/s" % a.goal if a.goal else "as fast as it gets", fill))
+    say("goal    : %s for unseen prompts of about %d tokens. Each try loads the model again. Ctrl-C stops, the same command goes on" % ("%.0f tok/s" % a.goal if a.goal else "as fast as it gets", fill))
     if known:
         say("from    : the settings of start-tuned.sh")
-    go("as set up")
+    t.begin("read")
     if not t.best:
         die("it does not start; see %s/tune.log" % R.STATE)
     start = t.best
     where(start["config"])
     go(GATHER[0], env=GATHER[1])
-    usual = dict(R.small_card(a.ctx, card[2])).get("--chunk")
     for n in ("512",) + CHUNKS:
         if n != (t.on("--chunk") or usual) and (not n.isdigit() or int(n) < a.ctx):
             go("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n, {"--chunk": n})
@@ -274,6 +350,7 @@ def tune_prompt(argv):
     best = t.best
     if best is not start:
         where(best["config"])
+    t.saved.write(done=True)
     path = write_start(best["config"], "reads %.0f tok/s, writes %.1f" % (best["read"], best["gen"]))
     goal = "" if not a.goal else "goal    : reached\n" if best["read"] >= a.goal else "goal    : NOT reached, %.0f tok/s are missing\n" % (a.goal - best["read"])
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%sstart it: bin/bun-engine start rusting   (%s)\nall     : %s"

@@ -24,6 +24,7 @@ downloads, runs servers here or in the background and manages the pool. Behind i
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |
 | [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
+| [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the third engine |
 | [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py), [`measure.py`](measure.py) | find the fastest settings, measure tok/s, run the measuring steps of the plan in README.md in one go |
 | [`estimate_tps.py`](estimate_tps.py), [`estimate_bitstream.py`](estimate_bitstream.py), [`count_launches.py`](count_launches.py), [`cache_sim.py`](cache_sim.py) | models and simulators, no measurements of real hardware |

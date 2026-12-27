@@ -24,6 +24,8 @@ usage: bin/bun-engine rusting build                     compile it with patches/
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
                      prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken
+                     Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     --quick: only what mattered on a GTX 1660. A stopped run (Ctrl-C) goes on with the same command; --fresh starts over
        bin/bun-engine rusting tune --prompt [--goal N] [--fill N]
                      only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels take the time
        bin/bun-engine rusting check [run options]
@@ -45,6 +47,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
+from launchlib import find_qwen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
@@ -73,7 +76,9 @@ def model():
         return os.environ["RUSTING_MODEL"]
     quant = os.environ.get("QUANT_NAME", "UD-IQ3_XXS")
     folder = os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth"
-    return "%s/%s/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % (folder, quant, quant)
+    name = "/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % quant
+    usual = "%s/%s" % (folder, quant)
+    return (usual if os.path.isfile(usual + name) else find_qwen(quant) or usual) + name
 
 
 def cards():

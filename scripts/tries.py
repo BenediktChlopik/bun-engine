@@ -1,0 +1,111 @@
+"""What "strata tune" and "rusting tune" share: results that outlive a stop, a count of the tries, a second look at every gain (issues #30, #34)"""
+import json
+import os
+import re
+import shutil
+import signal
+import time
+
+from engine_choice import TURN
+
+SPEEDS = ("gen", "prompt", "filled", "read", "both")
+GOAL = (30, 300)  # tok/s, writing and reading: what this project wants from Qwen4 with 256K on a 6 GB card
+COLD = -1  # for measure(again=...): the first start of all, which reads the model from the disk
+
+
+def stamp(path):
+    """changes when the file does; None without one"""
+    try:
+        s = os.stat(path)
+        return [path, s.st_size, int(s.st_mtime)]
+    except (OSError, TypeError):
+        return None
+
+
+def mean(a, b):
+    """both measurements of one setting as one"""
+    out = dict(a, **{k: (a[k] + b[k]) / 2 for k in SPEEDS if k in a and k in b})
+    if a.get("long_read") and b.get("long_read"):
+        out["long_read"] = [a["long_read"][0], (a["long_read"][1] + b["long_read"][1]) / 2]
+    return out
+
+
+def turn(r):
+    """tok/s over one turn of an agent (4000 tokens read, 500 written): one figure for reading and writing together"""
+    return sum(TURN) / (TURN[0] / r["prompt"] + TURN[1] / r["gen"])
+
+
+def reached(r):
+    """the line about the goal; r: a result with "gen" and "prompt" or "read" """
+    gen, read = min(r["gen"], r.get("filled", r["gen"])), r.get("read", r["prompt"])
+    missing = ["%.0f tok/s in %s" % (want - got, how) for got, want, how in ((gen, GOAL[0], "writing"), (read, GOAL[1], "reading")) if got < want - 0.5]
+    return "goal    : %d tok/s writing and %d reading: %s" % (GOAL + ("missing " + " and ".join(missing) if missing else "reached",))
+
+
+def conditions(folder):
+    """what makes measurements on this PC jump, as lines to print"""
+    try:
+        with open("/proc/meminfo") as f:
+            kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
+        swap = (kb.get("SwapTotal", 0) - kb.get("SwapFree", 0)) / 2**20
+        if swap > 2:
+            yield "%.1f GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)" % swap
+    except (OSError, ValueError):
+        pass
+    disk = shutil.disk_usage(folder)
+    if disk.free < 0.05 * disk.total:
+        yield "the disk of %s is %.0f %% full: an SSD gets slower then" % (folder, 100 - 100 * disk.free / disk.total)
+
+
+class Saved:
+    """The tries of one tuning. Every result is written at once, so the same command goes on where a stopped one was.
+    about: what must be the same for an old result to count (engine, model, card, options)"""
+
+    def __init__(self, path, about, fresh=False, total=0):
+        self.path, self.about, self.total = path, json.loads(json.dumps(about)), total
+        self.n, self.new, self.times, self.reused = 0, 0, [], 0
+        try:
+            with open(path) as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            got = {}
+        self.kept = got["tries"] if not fresh and got.get("about") == self.about and not got.get("done") and isinstance(got.get("tries"), dict) else {}
+        self.kept = {k: r for k, r in self.kept.items() if "error" not in r}  # what failed may work now
+        self.found = len(self.kept)
+
+    def begin(self, label, width):
+        """the start of a try's line: which one of how many, and how long the rest may take"""
+        self.n += 1
+        left = max(self.total - self.n + 1, 1)
+        minutes = " about %d min left" % (left * sum(self.times) / len(self.times) / 60 + 1) if self.times else ""
+        print("[%d/%d%s] %-*s " % (self.n, max(self.total, self.n), "," + minutes if minutes else "", width, label), end="", flush=True)
+
+    def run(self, key, start):
+        name = json.dumps(key, sort_keys=True)
+        if name in self.kept:
+            self.reused += 1
+            return dict(self.kept[name])
+        began = time.time()
+        r = start()
+        self.times.append(time.time() - began)
+        self.kept[name] = r
+        self.write()
+        return dict(r)
+
+    def write(self, done=False):
+        with open(self.path + ".tmp", "w") as f:
+            json.dump({"about": self.about, "done": done, "tries": self.kept}, f)
+        os.replace(self.path + ".tmp", self.path)
+
+
+def stoppable(what, words):
+    """runs what(). Ctrl-C and "kill" end the engine as well (not only this program) and say how to go on"""
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        return what()
+    except KeyboardInterrupt:
+        print("\nstopped : the results so far are kept. The same command goes on from here: %s   (--fresh starts over)" % words, flush=True)
+        raise SystemExit(130)

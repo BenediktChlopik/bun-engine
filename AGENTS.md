@@ -3,7 +3,8 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). Third engine: RustingStrata (`rusting`, Qwen4), which reads prompts fastest on a GTX 1660. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). Third engine: RustingStrata (`rusting`, Qwen4). On a user's GTX 1660 (issue #31) both reach 30 tok/s writing and 300 reading,
+  Strata only with 8,192 tokens of the window on the card (`--kv-resident`, the default on 8 GB or less); do not raise that default without a measurement. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
   our own switches for it; nothing has been measured there by us.
 - **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
