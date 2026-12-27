@@ -3193,7 +3193,10 @@ new version on the card before merging. The planned flake has to set `inputs.sel
 - [ ] **3. `pool` as the 7th command** (medium), everything of `pool` and `model`, tested against stand-ins, then on the two cards.
       The commands are built and pass the stand-in tests; open is the run on the cards. `pool add` takes `embed` and `speak` too, and
       `aitherzeal` where there is an FPGA board (without one it starts alone). The old `pool add NAME --gpus` for a group of cards is now `pool group`.
-- [ ] **4. Link test** (small): llama.cpp and Strata with CUDA in one binary.
+- [x] **4. Link test:** it works. [`scripts/link_test.py`](scripts/link_test.py) joins the finished builds of both engines, all CUDA code included, into one
+      program of 203 MB (`nvcc` 13.0, sm_75) and hides every name but the two starts. All 236 compiled CUDA files are in it, no name collides, and
+      on a tiny model on the CPU its llama.cpp gives the same tokens as the separate one; of Strata only the start was run. **Not run on a GPU.** An
+      own `libcuda.so` stood in for the driver.
 - [ ] **5. The binary** (large): the 7 commands, the web page inside; what is not ported yet still calls the scripts.
 - [ ] **6. Link the rest in** (large), delete the Python command line and the old build steps, update the docs.
 
@@ -3272,10 +3275,11 @@ It has not run with the model.
 **Question:** does StepJEPA (latent step-by-step reasoning with a JEPA transition loss, arXiv 2611.40377) beat chain-of-thought (CoT) on a dense 30B model?
 Feasibility and effect only, no engine integration.
 
-**So far:** a prototype on a small model of our own, with its own toy tasks. In the [first run](research_notes/stepjepa/README.md#first-run) (1 seed) StepJEPA
-did no better than answering directly, and chain-of-thought is far ahead. Without the JEPA loss it did worse still. No sign of an advantage yet. The paper's results come from models of 19M to 164M parameters.
+**So far:** a prototype on a small model of our own, with its own toy tasks. With [three seeds](research_notes/stepjepa/README.md#three-seeds) StepJEPA
+did no better than answering directly (28-30 % right at the trained depths), and chain-of-thought is far ahead (90-100 %). The JEPA loss helped in two of three seeds. No sign of an advantage. The paper's results come from models of 19M to 164M parameters.
 
-- [ ] Longer runs on the small model (better on a GPU), 3 seeds, with the ablation without the JEPA loss (`nojepa`; 1 seed is done).
+- [x] Three seeds on the small model with the ablation without the JEPA loss (`nojepa`), 3,000 steps each.
+- [ ] Longer training on the small model (better on a GPU).
 - [ ] What [issue #4](https://github.com/BenediktChlopik/bun-engine/issues/4) asked for: the comparison with MiniCPM5-1B as the base (`stepjepa.py compare --backbone openbmb/MiniCPM5-1B`,
       needs peft and a GPU). Never run, although the issue is closed as completed.
 - [ ] Ask the authors for code and weights, check the licence.
@@ -3634,6 +3638,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
   faster on your card ([how](#which-engine-start-takes)). New: `start --engine`, `--users`, `--keys`, `--lora`, `get aitherzeal`, and `embed` and `speak` in
   the pool. Tested with stand-ins only.
 - **FPGA, new core:** the convolution, the norms of q and k and the gated output norm of the linear attention exist and are simulated.
+- **Strata and llama.cpp fit into one program**, CUDA code included ([`scripts/link_test.py`](scripts/link_test.py)): the way to a single binary is open. **Not run on a GPU.**
+- **The GPU backend of `host/` compiles with `nvcc`** for the first time, after three small fixes. **Not run on a card.**
+- **StepJEPA, three seeds:** no better than answering directly ([numbers](research_notes/stepjepa/README.md#three-seeds)).
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
 - **Much less RAM** ([how](#less-ram)), after RustingStrata: `strata run` leaves the experts in the model file instead of locking about 14 GB of RAM, the

@@ -97,13 +97,15 @@ def main():
     for f in (strata, llama):
         os.remove(f)
     print("linked   : %s, %.0f MB" % (a.out, os.path.getsize(a.out) / 1e6))
-    print("CUDA code: %s" % ", ".join("%s %d" % (k, v) for k, v in kernels(a.out).items()))
+    apart = cuda_files(a.strata + "/strata") + cuda_files(a.llama + "/bin/llama-server")
+    print("CUDA     : %d compiled CUDA files register their kernels, %d in the two programs apart" % (cuda_files(a.out), apart))
+    if cuda_files(a.out) != apart:
+        sys.exit("link_test: CUDA code was lost")
 
 
-def kernels(file):
-    """how many host stubs of CUDA kernels the program registers"""
-    out = run(["nm", file])
-    return {"kernel stubs": sum("__device_stub__" in x for x in out.splitlines()), "fat binaries": sum("__cudaRegisterAll" in x or "_ZL24__sti____cudaRegisterAll" in x for x in out.splitlines())}
+def cuda_files(file):
+    """how many compiled .cu files a program registers with the CUDA runtime"""
+    return sum("__sti____cudaRegisterAll" in x for x in run(["nm", file]).splitlines())
 
 
 if __name__ == "__main__":

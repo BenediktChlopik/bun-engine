@@ -5,7 +5,7 @@ written from the paper (version 3) and compares it with three controls on one ca
 direct answering. No code of the authors or of others is used.
 
 **State:** the parts work ([test](../../tests/bantam/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
-In a first short run StepJEPA did not get ahead of answering directly ([numbers](#first-run)).
+In short runs with three seeds StepJEPA did not get ahead of answering directly ([numbers](#three-seeds)).
 
 ```bash
 # tiny model from scratch, CPU; needs torch and transformers. 3,000 steps on one core: about 25 minutes for StepJEPA (and its control), 3 for Chain-of-Thought
@@ -35,8 +35,25 @@ The table at the end has the accuracy for each number of steps (`*`: deeper than
 - **The control:** without the JEPA loss it is worse at the trained depths (18-22 against 24-32 %), so the loss seems to help, but not enough to beat
   answering directly. The control was run later the same day, in a second run of all four methods that gave the other three rows again, digit for digit.
 - **pronto** (true or false, so 50 is guessing): neither method learned it, so it says nothing about either.
-- **Not finished:** on pronto the control and direct answering; more seeds for chain (about an hour of one CPU core each). With one seed, a few
-  points of difference mean nothing.
+- **Not finished:** on pronto the control and direct answering. With one seed, a few points of difference mean nothing.
+
+## Three seeds
+
+27 December 2026: `chain` again with seeds 1 and 2, everything else as in the first run (3,000 steps, one CPU core). Accuracy in %, mean of the three
+seeds, 600 test problems per number (about 4 points either way by chance alone):
+
+| Method | 1 | 2 | 3 | 4* | 5* |
+|---|---:|---:|---:|---:|---:|
+| StepJEPA | 32 | 26 | 29 | 20 | 16 |
+| without the JEPA loss (`nojepa`) | 26 | 22 | 21 | 16 | 14 |
+| Chain-of-Thought | 100 | 90 | 99 | 12 | 13 |
+| direct | 32 | 28 | 30 | 22 | 18 |
+
+- **StepJEPA is as good as answering directly** at every number of steps, and Chain-of-Thought is far ahead of both where it was trained.
+- **The JEPA loss** helped in two of three seeds (mean of 1 to 3 steps: 28 / 30 / 29 % with it, 20 / 29 / 19 % without). It lifts the method to the level of direct answering, not above.
+- **Cost:** 20 minutes of training against 2 for Chain-of-Thought and direct answering.
+- **By the plan's own rule** ("only if StepJEPA comes close to Chain-of-Thought at the trained depths") this does not justify going on to Muse. Open: longer training, and
+  MiniCPM5-1B on a GPU. A fault of the prototype cannot be excluded without the authors' code.
 
 ## Against the paper
 
