@@ -181,6 +181,16 @@ Two changes of ours to Strata help cards like this one, at least on paper; **nei
 prompt attention in fp16 (`STRATA_PA_F16=1`, a GTX 16 only) and longer drafts from the text of the chat
 (`STRATA_DRAFTBRIDGE=1`). `bin/bun-engine strata build`, then `bin/bun-engine strata tune --own`, tries both.
 
+**Reading prompts faster** (137 tok/s measured by a user, the goal is 300):
+
+```bash
+bin/bun-engine strata build            # once, takes long; check: the line starting with "built   :"
+bin/bun-engine strata tune --prompt    # up to an hour; check: the line starting with "goal    :" says reached or NOT reached
+bin/bun-engine strata check            # are the answers still the same? Some of these settings round differently
+```
+
+Then `bin/bun-engine start qwen` uses what it found. Run a plain `strata tune` before it, not after: that one starts over. **Never run on a card.**
+
 #### Each card alone at 256K: tune and measure
 
 For issues [#14](https://github.com/BenediktChlopik/bun-engine/issues/14) (RTX 2060) and [#16](https://github.com/BenediktChlopik/bun-engine/issues/16)
@@ -2308,7 +2318,9 @@ Tap your answer to open the next question.
 <summary>Only change settings</summary>
 <blockquote>
 
-- `strata run -- --prefill 8192` (or 4096, default `auto`): bigger pieces mean fewer passes over the experts ([Tideway](https://arxiv.org/abs/2611.14848)). Needs more video memory, which a 6 GB card may not have; answers can differ very slightly. Not tried here
+- **`strata tune --prompt`** tries all of this by itself until it reads 300 tok/s ([how](#1-more-toks-on-the-gtx-1660)). Never run on a card
+- `strata run --set STRATA_BF16_TC=1`: the hyper-connections through fp16 instead of BF16, which this card has no hardware for; answers can differ slightly
+- `strata run --prefill 8192` (or 4096): bigger pieces mean fewer passes over the experts ([Tideway](https://arxiv.org/abs/2611.14848)). Needs more video memory, which a 6 GB card may not have; answers can differ very slightly. Not tried here
 - `strata run --set STRATA_PROMPT_ATTN_OLD=1`: prompt attention without tensor-core instructions; `strata tune` tries it by itself
 
 </blockquote>
@@ -2319,6 +2331,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Patch 08** (`strata build`, `strata run --own`): no tensor-core instructions in any prompt kernel, after RustingStrata. Never run on a card
+- **Patch 09**, `STRATA_BF16_F32=1`: the hyper-connections through FP32, the way Strata does it on a GTX 10. Never run on a card
 - **Patch 07**, `STRATA_PA_F16=1`: fp16 prompt attention; answers can differ slightly
 
 </blockquote>
@@ -2842,7 +2855,8 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 <summary><b>11. Reading prompts faster on a GTX 1660, Strata (added 2026-12-27)</b></summary>
 
 Measured by a user with our setup: [about 137 tok/s](https://github.com/BenediktChlopik/bun-engine/issues/23) reading against 32-34 writing. Which part of
-reading is slow on this card (kernels, loading experts, or the CPU) is **not measured**; do that first with `STRATA_PREFILL_TIMING`, so the right idea gets built.
+reading is slow on this card (kernels, loading experts, or the CPU) is **not measured**; `strata tune --prompt` shows it, so the right idea gets built. One hint: a file
+of half the size (Strata's own formats) read only 8 % faster there (135 against 124 tok/s), so loading experts is probably not the main part.
 None of the reports below is for a GTX 16 running Strata.
 
 #### [Tideway](https://arxiv.org/abs/2611.14848) ★
@@ -3018,13 +3032,25 @@ not repeated here; Qwen4 UD-IQ3_XXS, 256K window):
 | `strata setup` (ready-made Strata 0.2.44) | about 32-34 | about 137 |
 | RustingStrata 1.9.0 (no longer in this repository) | 28-32 | 343-366 |
 
-So writing is level and **reading the prompt is the gap**.
+So writing is level and **reading the prompt is the gap**. **Goal: 300 tok/s with Strata** (not reached or measured yet).
+
+What the source shows for UD-IQ3_XXS on this card (read, not measured):
+
+| part of the prompt | how a GTX 16 computes it | faster way to try |
+|---|---|---|
+| hyper-connections (Strata keeps them as BF16) | cuBLAS's plain BF16 call, though the card has no BF16 hardware. GTX 10 and RTX 20 have a faster way, a GTX 16 is in neither list | `STRATA_BF16_F32=1` (patch 09) or `STRATA_BF16_TC=1` |
+| attention | tensor-core instructions, which the card does not have | patch 08, patch 07 or `STRATA_PROMPT_ATTN_OLD=1` |
+| experts and the other matrices | already integer math (`dp4a`) | tile size, tokens per piece |
+
+- [ ] **Run the prompt tuner:** `strata build` (long), then `strata tune --prompt`. It reads prompts of 8,000 tokens, shows which part takes the
+      time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
+      the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
 - [ ] **Prompt reading without tensor-core instructions** (Strata patch 08, after RustingStrata): `strata build`, then `strata run --own`;
       compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU; no run on a GPU yet.
       Its first `nvcc` build did not link (reported by gredo11dev, [#28](https://github.com/BenediktChlopik/bun-engine/issues/28)); fixed by their
       [pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29), and with it the build went through on their GTX 1660.
-      Still open: let `tests/strata_tu11x_check.py` link the header from two files, so this is caught without a GPU.
+      `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap and SSD reads.
@@ -3368,7 +3394,7 @@ Ask before downloading models.
 | [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | a full 256K prompt; a run with patch 08 |
 | [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
 | [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
-| [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | fixed by pull request 29; a link check in our test, and the speed on the card |
+| [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | fixed by pull request 29; the speed on the card |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
@@ -3583,6 +3609,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **300 tok/s for prompts on a GTX 1660, the goal:** `strata tune --prompt` measures unseen prompts, shows which part takes the time and keeps what
+  reads faster. New Strata patch 09 (`STRATA_BF16_F32=1`): the hyper-connections no longer go through BF16, which this card has no hardware for.
+  The whole engine builds with `nvcc` 12.8 for this card. **Not run on a card, speed unknown.**
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
 - **Much less RAM** ([how](#less-ram)), after RustingStrata: `strata run` leaves the experts in the model file instead of locking about 14 GB of RAM, the
