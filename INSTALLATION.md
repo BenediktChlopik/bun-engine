@@ -481,6 +481,7 @@ nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or
 git submodule update --init                     # once, for the model download script
 scripts/bantam.sh download UD-IQ3_XXS           # about 28 GB; ask the human first; not again if section 1 did it
 scripts/bantam.sh rusting build                 # check: a line starting with "built   :"
+scripts/bantam.sh rusting tune                  # optional, up to 30 minutes and more: keeps the fastest settings; close other programs
 bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
 bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
 ```

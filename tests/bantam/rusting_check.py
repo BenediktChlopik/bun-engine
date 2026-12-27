@@ -49,6 +49,10 @@ with tempfile.TemporaryDirectory() as d:
     check("--dry-run needs neither", code == 0 and "command :" in out, out)
     code, out = rusting("run", "--dry-run", RUSTING_MODEL="", Q4_MODELS="/m", QUANT_NAME="UD-IQ2_XXS")
     check("the downloaded file is found", "/m/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf" in out, out)
+    code, out = rusting("tune", "--minutes", "5", "--", "--kv", "q4")
+    check("tune: calibrate on the same card and window, no server flags",
+          code == 0 and "cards=1 " in out and "args=calibrate --backend cuda --device 0" in out
+          and "--ctx 16384 --minutes 5 --kv q4" in out and "--addr" not in out, out)
     code, out = rusting("build")
     check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "third_party/rustingstrata" in out, out)
     code, out = rusting("build", FAKE_RUST="1.86.0")

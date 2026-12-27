@@ -18,7 +18,7 @@ runs its servers in the background and manages the pool. Behind them:
 | [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine`, built from its command table |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
-| [`rusting.py`](rusting.py) | build and run Qwen4 on the second engine, [RustingStrata](../third_party/rustingstrata) (GTX 1660, RTX 2060) |
+| [`rusting.py`](rusting.py) | build, run and tune Qwen4 on the second engine, [RustingStrata](../third_party/rustingstrata) (GTX 1660, RTX 2060) |
 | [`speak.py`](speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../INSTALLATION.md#speech-text-to-speech)) |
 | [`glimmer15.py`](glimmer15.py) | Muse on the engine of a Strata fork, on one RTX 30 card ([guide](../INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |

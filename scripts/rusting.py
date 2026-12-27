@@ -7,6 +7,10 @@ usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or
        --ctx N       window in tokens (16384)      --port N      (8080)
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  requests answered at once     --dry-run     only show the command
+       scripts/bantam.sh rusting tune [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
+                     like "strata tune": RustingStrata's "calibrate" tries prefill chunks, draft counts and CPU threads on this PC
+                     and keeps the fastest in ~/.cache/rusting_strata/, which "rusting run" then reads by itself (--mtp still wins).
+                     Use the same --ctx and --main as for "run"; engine options such as --kv q4 go behind "--" in both.
 The model is the one of "scripts/bantam.sh download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The server listens on 127.0.0.1 only, without its web page. Never run on a card of this project.
 """
@@ -59,14 +63,17 @@ def build():
     print("built   : %s/release/rustingstrata" % target)
 
 
-def run(argv):
+def start(argv, what):
     cut = argv.index("--") if "--" in argv else len(argv)
-    ap = argparse.ArgumentParser(prog="scripts/bantam.sh rusting run", allow_abbrev=False)
+    ap = argparse.ArgumentParser(prog="scripts/bantam.sh rusting " + what, allow_abbrev=False)
     ap.add_argument("--main", type=int)
     ap.add_argument("--ctx", type=int, default=16384)
-    ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--mtp", type=int)
-    ap.add_argument("--parallel", type=int)
+    if what == "run":
+        ap.add_argument("--port", type=int, default=8080)
+        ap.add_argument("--mtp", type=int)
+        ap.add_argument("--parallel", type=int)
+    else:
+        ap.add_argument("--minutes", type=int, default=30)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv[:cut])
     found = cards()
@@ -75,11 +82,14 @@ def run(argv):
         die("no card %d; nvidia-smi lists %s" % (main, ", ".join("%d %s" % c for c in found)))
     if main is None and found:
         main = next((n for n, name in found if "GTX 16" in name.upper()), found[0][0])
-    cmd = [BIN, "serve", "--gpu", "--backend", "cuda", "--device", "0", "--model", model(), "--ctx", str(a.ctx),
-           "--addr", "127.0.0.1:%d" % a.port, "--no-webui", "--alias", "qwen4"]
-    for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
-        if value is not None:
-            cmd += [flag, str(value)]
+    shared = ["--backend", "cuda", "--device", "0", "--model", model(), "--ctx", str(a.ctx)]
+    if what == "run":
+        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "127.0.0.1:%d" % a.port, "--no-webui", "--alias", "qwen4"]
+        for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
+            if value is not None:
+                cmd += [flag, str(value)]
+    else:
+        cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     cmd += argv[cut + 1:]
     env = dict(os.environ)
     if main is not None:
@@ -105,8 +115,8 @@ if __name__ == "__main__":
     what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
     if what == "build" and not rest:
         build()
-    elif what == "run":
-        run(rest)
+    elif what in ("run", "tune"):
+        start(rest, what)
     else:
         print(__doc__.strip())
         sys.exit(0 if what in ("-h", "--help") else 2)
