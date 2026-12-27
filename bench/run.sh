@@ -60,8 +60,15 @@ done
 
 # 2) Strata-Server starten (laeuft im Container; Preset bench-<profile>)
 say "starte Strata-Server (Port $PORT, ctx $CTX, mtp $MTP, ple q4) ..."
-docker exec -d -e STRATA_DATA_DIR=/strata/data -e STRATA_BIN_DIR=/strata/bin "$CONTAINER" bash -c \
-  "export PATH=/strata/bin:\$PATH; strata launch --model-path /strata/models/$PACK --context $CTX --mtp $MTP --ple q4 --vision off --access lan --port $PORT --no-tui --yes --restart --save-preset $PRESET > /strata/logs/bench_launch_$PROFILE.log 2>&1"
+LAUNCH_CMD="export PATH=/strata/bin:\$PATH; strata launch --model-path /strata/models/$PACK --context $CTX --mtp $MTP --ple q4 --vision off --access lan --port $PORT --no-tui --yes --restart --save-preset $PRESET > /strata/logs/bench_launch_$PROFILE.log 2>&1"
+for attempt in 1 2 3; do
+  if docker exec -d -e STRATA_DATA_DIR=/strata/data -e STRATA_BIN_DIR=/strata/bin "$CONTAINER" bash -c "$LAUNCH_CMD"; then
+    break
+  fi
+  say "Launch-Versuch $attempt fehlgeschlagen (transienter Daemon-Fehler?) — neuer Versuch in 10 s"
+  sleep 10
+  [ "$attempt" = "3" ] && { echo "Launch nach 3 Versuchen fehlgeschlagen" >&2; exit 1; }
+done
 
 # 3) Key holen + auf Listener warten (max ~30 min; kaltes Laden von 34 GB dauert)
 say "warte auf Key + Listener ..."
