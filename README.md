@@ -3515,7 +3515,7 @@ The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are si
   `build-linux/nc_probe --p2p`.
 - [ ] **4. The missing blocks** in simulation, each checked against a reference:
   - [ ] sparse attention, sequencer with its compiler and the weight packer, second PCIe window in the shell
-  - [ ] in the linear attention: convolution, norm of q and k, gated output norm
+  - [x] in the linear attention: convolution, norm of q and k, gated output norm (`nc_gdn_io.sv`, simulated alone, error below 1e-6)
 - [ ] **5. GPU program for the most used experts**, a kernel that stays on the GPU. **Gain (estimate):** code 82-101 → 112-146 tok/s with 4 boards.
 - [ ] **6. One whole layer** in simulation, same numbers as the reference.
 - [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
