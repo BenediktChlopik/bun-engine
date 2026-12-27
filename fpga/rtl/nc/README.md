@@ -52,6 +52,7 @@ program for the GPUs does not exist.
 | Matrix block | `nc_mat.sv` | matrix unit + job list + memory | simulated |
 | Experts | `nc_moe.sv` | router, top 8, shared expert, all chosen experts, weighted sum | simulated against double precision |
 | Linear attention | `nc_gdn.sv`, `nc_gdn_mem.sv` | one pass over the state for 8 tokens, next to the matrix unit | simulated |
+| Around it | `nc_gdn_io.sv` | before: convolution over 4 tokens, SiLU, q and k to length 1; behind: norm and gate of the output | simulated, error below 1e-6 |
 | Hyper-connections | `nc_hc.sv` | norm, gate, new residual stream; 16 values per cycle | simulated, error below 1e-6 |
 | Functions | `nc_func.sv` | sigmoid, SiLU, softplus, exp, 1/sqrt | simulated, error below 1e-6 |
 | Quantizer | `nc_quant.sv` | fp32 to 8 bit with a scale per 256 values | simulated |
@@ -86,6 +87,10 @@ program for the GPUs does not exist.
 - The state of a head (128 x 128, fp32) is read and written **once** per step, not once per token. The effect of the 8 tokens on each other comes
   from 8 x 8 small products, see the header of `nc_gdn.sv`.
 - The write-back contains only the tokens accepted in the step before, so a rejected guess never reaches the state.
+- **Before and behind it** (`nc_gdn_io.sv`): the convolution takes one row of 8 tokens every 4 cycles, 512 cycles per vector of 128 rows, and keeps
+  the 8 inputs of a step beside the 3 older ones. The next step picks the right 3 by the accepted count, so here too a rejected guess leaves nothing
+  behind. q and k are shared by two heads, so a head costs 1,024 cycles on average; the gated norm needs 1,024 as well. Both are shorter than the
+  state pass and run next to it. Tested alone; not yet wired to `nc_gdn_sys`, which needs the sequencer.
 - 2,491 cycles per head. It starts when the first head's rows leave the matrix unit and runs next to it; the states share DDR4 with the weights. That saves
   1.8 ms per step on 4 boards against one after the other.
 - Error against double precision over 400 steps with random acceptance: 1e-5 on average, 8e-5 at most. The 8-bit activations that follow are coarser.
@@ -120,7 +125,7 @@ Four user slots are part of the design. The sequencer that will run them is not 
 
 ## Does it fit?
 
-Of 1,518 DSP blocks per board: matrix unit 1,104, linear attention 150, hyper-connections 132, quantizer 22, experts about 19 = **about 1,427**. The 90 left
+Of 1,518 DSP blocks per board: matrix unit 1,104, linear attention 150 and about 32 around it, hyper-connections 132, quantizer 22, experts about 19 = **about 1,459**. The 59 left
 have to do for the sparse attention, so its products must run on the matrix unit. That is tight.
 Block RAM: about 1,050 of 2,713 (read-ahead 464, activations 240, code books 128, exchange 98, state buffers 60, rest).
 Logic: the matrix unit needed 90-100K of 427K ALMs before the x2 mode. All counts come from yosys or by hand, not from Quartus.
@@ -129,7 +134,7 @@ Logic: the matrix unit needed 90-100K of 427K ALMs before the x2 mode. All count
 
 ```bash
 fpga/sim/nc/run.sh                      # Verilator, everything: about 20 minutes on 2 cores
-fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnmem chain func xchg hc quant topk
+fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk
 build-linux/nc_probe --mock             # the board tool without a board
 ```
 
@@ -138,6 +143,7 @@ build-linux/nc_probe --mock             # the board tool without a board
 | `mvu`, `probe` | every format, 1 to 8 tokens, x2, jobs back to back: bit for bit what ggml's weights demand (845,000 results) |
 | `moe` | a complete expert layer from random ggml blocks: relative error 2e-7 against doubles, up to 3e-4 when an activation lies exactly between two 8-bit steps; also with experts left to a GPU |
 | `gdnmem` | states in DDR4 stay right over many steps while weights stream past, also with a full read-ahead memory; 4 users take turns and begin new chats |
+| `gdnpre`, `gdnpost` | convolution history over 60 steps with random acceptance, rows with and without pauses, 60 heads back to back: largest error 5e-7 against doubles |
 | `chain` | time of all matrices of a layer on N boards, real matrix unit, real linear attention, one DDR4 |
 | `xchg` | random stalls, packets out of order, a dead board, GPUs that answer in shuffled pieces |
 | `topk` | ties, NaN, infinities, padding rows, and output matrices straight from the matrix unit: every rank equals a full sort |

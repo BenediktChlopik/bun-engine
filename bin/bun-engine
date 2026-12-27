@@ -758,6 +758,10 @@ def download(args):
     elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
         get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
         check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
+    elif name == "aitherzeal":  # the checksum is the one of configs/models/qwen4-35b-a3b-mote.yaml
+        folder = ROOT + "/models/qwen4-ternary"
+        get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)
+        check_sha256(folder + "/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", "100ba4d5f1bcc919d419416a03ae137d26d902785e11f52207d28cbfbf97c637")
     elif name == "dflash2":  # small draft model for --dflash
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
     else:
@@ -957,7 +961,8 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
 
 MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
-start: --ctx N, --port N, --fast, --gpu N, --foreground, --dry-run, the engine's own behind "--".
+start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
+the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
 "bun-engine help --all": the older commands, which still work."""
 
 
@@ -1040,14 +1045,18 @@ def table():
 
 # ---- start
 
+PICKED = {}  # {server: (words, engine)} where "start" does not take the usual engine (choose_engine)
+
+
 def launch_command(name, options, port):
-    base = LAUNCH + SERVERS[name]["run"]
+    words = PICKED.get(name, (SERVERS[name]["run"],))[0]
+    base = LAUNCH + words
     tuned = STRATA + "/start-tuned.sh"
-    if name == "qwen" and os.path.isfile(tuned):
+    if name == "qwen" and words[:2] == ["strata", "run"] and os.path.isfile(tuned):
         with open(tuned) as f:
             line = next((x for x in f if " exec " in x or x.startswith("exec ")), "")
         if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
-            base = ["bash", tuned]
+            base = ["bash", tuned] + words[2:]
             say("qwen    : with the settings of %s" % rel(tuned))
         else:
             say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
@@ -1073,7 +1082,8 @@ def spawn(name, cmd, port, url=None, **env):
     with open(path(name, "log"), "w") as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                              env=dict(os.environ, PYTHONUNBUFFERED="1", **env))
-    s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or address(port), "time": time.time(), "command": shlex.join(cmd)}
+    s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or address(port), "time": time.time(), "command": shlex.join(cmd),
+         "engine": PICKED.get(name, (None, None))[1]}
     with open(path(name, "json"), "w") as f:
         json.dump(s, f, indent=1)
     return p, s
@@ -1339,7 +1349,7 @@ def service_info(name):
     s = load(name)
     if not s:
         return None
-    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"])}
+    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine")}
     if name == "pool" and alive(name) and not server_runs(name):
         return dict(got, state="broken")
     if not alive(name):
@@ -1446,7 +1456,7 @@ def status(names, got, extra):
         elif i["state"] == "stopped":
             say("%-6s %-8s it ended by itself; bun-engine logs %s%s" % (name, "stopped", name, "\n       " + i["last"] if i["last"] else ""))
         else:
-            say("%-6s %-8s %-36s process %d, up %s" % (name, i["state"], i["url"], i["pid"], since(i["up"])))
+            say("%-6s %-8s %-36s process %d, up %s%s" % (name, i["state"], i["url"], i["pid"], since(i["up"]), ", engine " + i["engine"] if i["engine"] else ""))
             if name == "pool":
                 for m in pool_info()["models"]:
                     if m["state"] != "not loaded":
@@ -1458,6 +1468,8 @@ def status(names, got, extra):
     for c in cards:
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
     say("models  : %s" % installed())
+    for line in engine_lines():
+        say("engine  : " + line)
     sys.stdout.flush()
     subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")])
 
@@ -1602,8 +1614,6 @@ def model_add(names, got, extra):
             if old in got:
                 die("--%s or --%s, not both" % (new, old))
             got[old] = got.pop(new)
-    if name in ("embed", "speak", "aitherzeal"):
-        die("%s is not in the pool yet: bun-engine start %s" % (name, name))
     if name.endswith(".gguf"):  # a ternary file, as "bun-engine start FILE.gguf" takes it
         got.setdefault("engine", "ternary")
         got.setdefault("model", name)
@@ -1625,10 +1635,15 @@ def model_add(names, got, extra):
         cfg["pools"][name] = m
         say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
         return apply(cfg, [got["like"]], "no-wait" not in got)
-    engine = got.get("engine") or ("muse" if name == "muse" else "strata" if name.startswith("qwen") else None)
+    engine = got.get("engine") or {"muse": "muse", "embed": "embed", "speak": "speak", "aitherzeal": "board"}.get(name) or ("strata" if name.startswith("qwen") else None)
     if not engine:
-        die("which engine? --engine muse, strata, cluster, ternary or board")
+        die("which engine? --engine %s" % ", ".join(pools_module().ENGINES))
     m = {"engine": engine}
+    if engine == "board" and "boards" not in got:  # AitherZeal in the pool runs on the boards; without one: bun-engine start aitherzeal
+        found = pools_module().this_pc()[1]
+        if not found:
+            die("%s needs an FPGA board in the pool, and this PC has none; on its own it runs with: bun-engine start aitherzeal" % name)
+        got["boards"] = str(found)
     if "pool" in got and "gpus" in got:
         die("--pool or --gpus, not both")
     if "pool" in got:
@@ -1834,7 +1849,9 @@ def models():
                  [["download", "muse"]] + build),
         "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
         "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
-                  os.path.isdir(ROOT + "/models/neutts"), [["speak", "setup"], ["download", "neutts"]]),
+                  os.path.isdir(env("SPEAK_MODEL") or ROOT + "/models/speak/neutts-mini-1"), [["speak", "setup"], ["download", "neutts"]]),
+        "aitherzeal": ("AitherZeal, ternary Qwen4 (23.5 GB, 16 GB more for the split file; wants 32 GB of RAM)",
+                       os.path.isfile(TRUNK) and engine_built(), [["download", "aitherzeal"]] + build + [["split-model"]]),
     }
 
 
@@ -1848,7 +1865,7 @@ def get(args):
     known = models()
     if not args or args[0].startswith("-"):
         for name, (what, there, _) in known.items():
-            say("%-6s %-9s %s" % (name, "installed" if there else "-", what))
+            say("%-10s %-9s %s" % (name, "installed" if there else "-", what))
         return say("get one with: bun-engine get MODEL")
     name, more = args[0], args[1:]
     if name not in known:
@@ -1934,6 +1951,97 @@ def start_several(names, args):
         call([sys.executable, os.path.realpath(__file__), "start", name] + args)
 
 
+def engine_choice():
+    sys.path.insert(0, ROOT + "/scripts")
+    import engine_choice
+    return engine_choice
+
+
+def cards_now():
+    return ["%s, %s" % (c["index"], c["name"]) for c in gpu_cards()]
+
+
+def engine_lines():
+    """for "status": what "start" would take, and why"""
+    c = engine_choice()
+    for what, entry in c.read().items():
+        if what not in c.ENGINES or "measured" not in entry:
+            continue
+        if entry.get("cards") != c.names(cards_now()):
+            yield "%s: measured with other cards, so the usual one is used" % what
+        else:
+            yield "%s: %s, the fastest of %s (writes / reads, tok/s; %s)" % (what, entry["engine"], "; ".join(
+                "%s %.0f / %.0f" % (n, m["gen"], m["prompt"]) for n, m in entry["measured"].items()), entry.get("time", "?"))
+
+
+def before_dashes(args):
+    return args[:args.index("--")] if "--" in args else args
+
+
+def choose_engine(name, args, gpu):
+    """--engine, --users and --lora of "start"; puts another engine than the usual one into PICKED. Returns the engine's options"""
+    engine, users, lora = option(args, "--engine"), option(args, "--users"), option(args, "--lora")
+    what = "qwen" if name == "qwen" else "muse --fast" if name == "muse" and "--fast" in before_dashes(args) else None
+    c = engine_choice()
+    if users is not None and (not users.isdigit() or int(users) < 1 or name not in ("qwen", "muse", "cluster")):
+        die("--users N is for qwen, muse and cluster")
+    if engine is not None and not what:
+        die("--engine is for qwen and muse --fast")
+    if lora is not None:
+        if name not in ("qwen", "cluster") or engine not in (None, "llama.cpp", "tandem"):
+            die("--lora is for qwen on llama.cpp; for Strata the adapter is merged into the model (docs/lora.md)")
+        if not os.path.isfile(lora):
+            die("no such file: " + lora)
+        engine = (engine or "llama.cpp") if name == "qwen" else None
+    if engine is not None:
+        found = c.by_engine(what, engine)
+        if not found:
+            die("--engine for %s: %s" % (what, ", ".join(short for short, _, _ in c.ENGINES[what].values())))
+    else:
+        entry, found = None, None
+        # options other than these are the usual engine's own, which another one would not know
+        words = [x.split("=")[0] for x in before_dashes(args) if x.startswith("-")]
+        if what and "--" not in args and set(words) <= {"--ctx", "--port", "--no-wait", "--dry-run", "--foreground", "--fast"}:
+            entry = c.chosen(what, cards_now(), gpu)
+        if entry:
+            engine = entry["engine"]
+            found = c.by_engine(what, engine)
+            if engine != next(iter(c.ENGINES[what].values()))[0]:
+                say("engine  : %s, the fastest here (bun-engine status; --engine %s: the usual one)" % (engine, next(iter(c.ENGINES[what].values()))[0]))
+    if found:
+        words, more = list(found[0]), found[1]
+        if what == "muse --fast":
+            args = [a for a in args if a != "--fast"]
+        if "--ctx" in words and any(a.split("=")[0] == "--ctx" for a in before_dashes(args)):  # said by the user: not twice
+            del words[words.index("--ctx"):words.index("--ctx") + 2]
+        PICKED[name] = (words, engine)
+        os.environ.update(more)
+    if users is not None:
+        args = ["--parallel" if PICKED.get(name, (SERVERS[name]["run"],))[0][0] in ("strata", "rusting") else "--users", users] + args
+    if lora is not None:
+        args = args + ([] if "--" in args else ["--"]) + ["--lora", os.path.abspath(lora)]
+    return args
+
+
+def start_with_keys(name, keys, args):
+    """"start MODEL --keys FILE": the model behind the pool's address, which asks for the keys of "bun-engine users" """
+    keys = os.path.abspath(keys)
+    if not os.path.isfile(keys):
+        die("no such file: %s (make it with: USERS_FILE=%s bun-engine users add NAME)" % (keys, keys))
+    if name not in ("qwen", "muse", "embed", "speak"):
+        die("--keys is for qwen, muse, embed and speak")
+    if set(args) - {"--no-wait"}:
+        die("--keys takes no further options; set them with: bun-engine pool add %s -- OPTIONS" % name)
+    if alive("pool"):
+        die("the pool is running already. First: bun-engine stop pool")
+    os.environ["USERS_FILE"] = keys
+    tool = [sys.executable, os.path.realpath(__file__), "pool"]
+    if name not in config()["pools"]:
+        call(tool + ["add", name, "--off"])
+    call(tool + ["use", name])
+    start_pool("--no-wait" not in args)
+
+
 def six(argv):
     """rewrites what the six commands allow into what the table of commands takes; None: it is done here"""
     verb, args = argv[0], argv[1:]
@@ -1966,12 +2074,19 @@ def six(argv):
     name = names[0]
     if name.endswith(".gguf"):
         name, args = "ternary", [os.path.abspath(name)] + args
+    keys = option(args, "--keys")
+    if keys is not None:
+        return start_with_keys(name, keys, args)
     gpu = option(args, "--gpu") if name != "embed" else None
+    if gpu is not None and not gpu.isdigit():
+        die("--gpu wants the card's number")
+    args = choose_engine(name, args, gpu)
     if gpu is not None:
-        if not gpu.isdigit():
-            die("--gpu wants the card's number")
-        if name == "qwen":
+        engine = PICKED.get(name, (SERVERS[name].get("run") or [""],))[0][0]
+        if name == "qwen" and engine == "strata":
             args = ["--main", gpu, "--helpers", "none"] + args
+        elif engine == "rusting":  # its launcher picks the card itself
+            args = ["--main", gpu] + args
         else:
             os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
     if "--foreground" in args:

@@ -2,7 +2,7 @@
 
 > **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](decisions/0008-three-bit-first.md); nothing here loads a 3-bit file.
 
-> **For GPU use, prefer [Bantam + FPGA experts](bantam.md).** The CUDA backend described here has never been compiled or run.
+> **For GPU use, prefer [Bantam + FPGA experts](bantam.md).** The CUDA backend described here compiles (nvcc 13.0, for the GTX 16 and RTX 20) but has never run on a card.
 
 An NVIDIA GPU (built for a GTX 1660 / 1660 Ti / 1660 Super, sm_75, 6 GB) joins the boards as one more shard of the pool.
 
@@ -23,7 +23,7 @@ The planner refuses to start if the GPU's slices exceed the VRAM budget (`--gpu-
 
 ## Limits - read before trusting it
 - **Not bit-identical.** The GPU multiplies dequantised weights with f32 activations; the host quantises activations to Q8_K. Expect ~1e-3 relative differences on GPU rows, so greedy tokens can occasionally differ from the host-only / board-only run. Multi-board alone stays bit-identical; with `--gpu` it no longer is.
-- **Never run on a GPU.** `src/cuda/cuda_backend.cu` was not even compiled here (no nvcc, no GPU in the build container). The math is tested through its CPU twin (`gpu_kernels.hpp`, `test_gpu_pool`); launch code, streams, tickets and memory handling are unverified. Expect first-compile fixes.
+- **Never run on a GPU.** `src/cuda/cuda_backend.cu` was first compiled and linked on 27 December 2026 (nvcc 13.0.88, sm_75); that took three fixes: a clang flag went to nvcc, two includes had a wrong folder, and the file needs C++20. The math is tested through its CPU twin (`gpu_kernels.hpp`, `test_gpu_pool`); launch code, streams, tickets and memory handling are unverified.
 - Kernel v1 is simple (warp per row, per-element dequant); it is correct-by-construction but not tuned. First token is slow (lazy weight upload).
 - Every matmul group adds one PCIe round trip to the GPU; with many small matrices this eats part of the gain.
 - Prefill phase map stays off in pooled mode (as with multiple boards).

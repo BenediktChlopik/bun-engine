@@ -22,3 +22,4 @@ rtl/nc/nc_xchg.sv
 rtl/nc/nc_hc.sv
 rtl/nc/nc_quant.sv
 rtl/nc/nc_probe_core.sv
+rtl/nc/nc_gdn_io.sv

@@ -9,7 +9,9 @@ muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 
        at 16K, with the same three questions, to compare
 qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata tune" if it is there), also behind a long prompt, and
        the window in 4 bits (--kv q4_0), all experts copied into RAM (--ram all) and 2 requests at once; after "strata build" also with
-       our own build of the engine, to compare
+       our own build of the engine, to compare; after "build" and "download UD-IQ3_XXS" also llama.cpp on the same model, with and
+       without tandem.cpp's changes, and after "rusting build" RustingStrata. The last row runs Strata with its own clocks on: where the time goes.
+       The fastest engine is noted for "bun-engine start qwen" (scripts/engine_choice.py)
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
 rusting  RustingStrata on one card, after "rusting build": plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
@@ -23,6 +25,7 @@ rusting  RustingStrata on one card, after "rusting build": plain, the 4-bit KV c
 """
 import argparse
 import contextlib
+import glob
 import io
 import json
 import os
@@ -37,6 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rusting  # noqa: E402
 from bench_tps import TASKS, crowd, environment, summary  # noqa: E402
 from strata import MUSE_FILES  # noqa: E402
+import engine_choice  # noqa: E402
 from tune import free_port, run_once  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,6 +65,11 @@ EDIT = ("Repeat this function, renaming total to grand_total and adding type hin
 
 
 SMALL_WINDOW = "strata, window in 4 bits"
+PHASES = "strata, where the time goes"
+CLOCKS = {"STRATA_DECODE_TIMING": "1", "STRATA_VERIFY_PROFILE": "1", "STRATA_PREFILL_TIMING": "1", "STRATA_INSTANCE": "phases"}
+PHASE_LINES = ("strata prefill timing", "strata decode timing", "strata decode GPU stages", "prompt eval time", " eval time =", "draft acceptance")
+QWEN = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-0000%d-of-00002.gguf"
+LLAMA = (os.environ.get("Q4_BIN") or ROOT + "/runs/llama.cpp/build/bin") + "/llama-server"
 MEMINFO = os.environ.get("MEASURE_MEMINFO") or "/proc/meminfo"  # the tests replace it
 DISKSTATS = os.environ.get("MEASURE_DISKSTATS") or "/proc/diskstats"  # the tests replace it
 VMSTAT = os.environ.get("MEASURE_VMSTAT") or "/proc/vmstat"  # the tests replace it
@@ -89,10 +98,19 @@ def in_use():
         return None
 
 
+def disk_read():
+    """GiB read from the disks since the PC started; None where the system does not tell"""
+    try:
+        with open("/proc/vmstat") as f:
+            return next(int(x.split()[1]) for x in f if x.startswith("pgpgin ")) / 2**20
+    except (OSError, StopIteration):
+        return None
+
+
 @contextlib.contextmanager
 def memory_peak(got):
     """puts into `got` what was in use before the block ("before") and the most while it ran ("ram", "swap"), looked at every second"""
-    first, stop = in_use(), threading.Event()
+    first, stop, disk = in_use(), threading.Event(), disk_read()
 
     def watch():
         while True:
@@ -111,6 +129,8 @@ def memory_peak(got):
     finally:
         stop.set()
         thread.join()
+        if disk is not None:
+            got["disk"] = disk_read() - disk
 
 
 def say(*a):
@@ -153,6 +173,15 @@ def qwen_settings(lookup):
     out.append((SMALL_WINDOW, ["--kv", "q4_0"], {}, 200000, {}, 0))
     out.append(("strata, experts copied into RAM", ["--ram", "all"], {}, 0, {}, 0))
     out.append(("strata, 2 at once", ["--parallel", "2"], {}, 0, {}, 2))
+    files = {QWEN % 1: "UD-IQ3_XXS", QWEN % 2: "UD-IQ3_XXS"}
+    if os.path.isfile(LLAMA) or os.environ.get("MEASURE_LAUNCH"):
+        for name in ("llama.cpp", "llama.cpp, tandem"):
+            _, words, env = engine_choice.ENGINES["qwen"][name]
+            out.append((name, words, env, 200000, files, 0))
+    if os.path.isfile(rusting.BIN) or os.environ.get("MEASURE_LAUNCH"):  # after "rusting build"
+        _, words, env = engine_choice.ENGINES["qwen"]["rustingstrata"]
+        out.append(("rustingstrata", words, env, 200000, {rusting.model(): "UD-IQ3_XXS"}, 0))
+    out.append((PHASES, [], CLOCKS, 0, {}, 0))
     return out
 
 
@@ -179,7 +208,11 @@ def command(what, args, extra, port=()):
         e = extra.index("--") if "--" in extra else len(extra)
         engine = args[a + 1:] + extra[e + 1:]
         return LAUNCH + ["rusting", "run", *args[:a], *port, *extra[:e], *(["--", *engine] if engine else [])]
+    if what == "qwen" and args[:1] == ["rusting"]:  # the third engine beside Strata, on the same card
+        return LAUNCH + args + list(port) + engine_choice.for_rusting(extra)
     args = args + list(port)
+    if what == "qwen" and args[:1] == ["cluster"]:
+        return LAUNCH + args + engine_choice.for_llama(extra)[0]
     if what == "qwen":
         tuned = TUNED + "/start-tuned.sh"
         start = ["bash", tuned] if os.path.isfile(tuned) and not os.environ.get("MEASURE_LAUNCH") else [*LAUNCH, "strata", "run"]
@@ -206,6 +239,21 @@ def rusting_lines(log):
         return []
 
 
+def phase_lines(log, instance):
+    """what the engines say about their own time: the last line of each kind, from the server's output and Strata's own log"""
+    found, own = {}, glob.glob("%s/**/*-%s.log" % (TUNED, instance), recursive=True) if instance else []
+    for file in [log, *own]:
+        try:
+            with open(file, errors="replace") as f:
+                for line in f:
+                    kind = next((k for k in PHASE_LINES if k in line), None)
+                    if kind:
+                        found[kind] = line.strip()[-1500:]
+        except OSError:
+            pass
+    return list(found.values())
+
+
 def answers(url, questions=QUESTIONS):
     out = []
     for q in questions:
@@ -225,7 +273,7 @@ def measure(what, setting, extra, ask_questions):
     name, args, env, fill, _, users = setting
     log = "%s/%s-%s.log" % (OUT, what, "".join(c if c.isalnum() else "-" for c in name).strip("-"))
     port, runs = free_port(), []
-    full = {k: v for k, v in os.environ.items() if k not in UNSET} | env
+    full = {k: v for k, v in os.environ.items() if k not in UNSET} | env | (engine_choice.for_llama(extra)[1] if args[:1] == ["cluster"] else {})
     if "CUDA_VISIBLE_DEVICES" in full:
         full.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")  # so that the number is the one of nvidia-smi
 
@@ -251,7 +299,8 @@ def measure(what, setting, extra, ask_questions):
                      ready=lambda: disk.append(disk_use()))
     rates = [x["draft_acceptance"] for x in summary(runs) if x["draft_acceptance"] is not None]
     tasks = {x["text"]: x["median"] for x in summary(runs) if x["phase"] == "alone" and x["text"] in TASKS}
-    return dict(r, **memory, name=name, fill=fill, plan=(rusting_lines if what == "rusting" else plan_lines)(log), tasks=tasks,
+    lines = rusting_lines if what == "rusting" or args[:1] == ["rusting"] else plan_lines
+    return dict(r, **memory, name=name, fill=fill, plan=lines(log), tasks=tasks, phases=phase_lines(log, env.get("STRATA_INSTANCE")),
                 log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
                 command=shlex.join([k + "=" + v for k, v in env.items()] + command(what, args, extra)))
 
@@ -323,6 +372,14 @@ def report(what, env, memory, results, skipped):
     if any("ram" in r for r in results):
         lines += ["", "Most in use on this PC during each setting, in GiB (RAM without the file cache; in brackets: before the start):", ""]
         lines += ["- %s: RAM %.1f (%.1f), swap %.1f (%.1f)" % (r["name"], r["ram"], r["before"][0], r["swap"], r["before"][1]) for r in results if "ram" in r]
+    if any("load" in r for r in results):
+        lines += ["", "Time until the server answers, and what was read from the disks from the start to the end of each setting:", ""]
+        lines += ["- %s: %.0f s%s" % (r["name"], r["load"], ", %.1f GiB" % r["disk"] if "disk" in r else "") for r in results if "load" in r]
+    if any(r.get("phases") for r in results):
+        lines += ["", "## Where the time goes", "", "What the engines say themselves, the last request of each setting. \"%s\" is slowed down by its clocks." % PHASES]
+        for r in results:
+            if r.get("phases"):
+                lines += ["", "%s:" % r["name"], "", "~~~~", *r["phases"], "~~~~"]
     for r in results:
         if r.get("together"):
             lines += ["", "%s: %s" % (r["name"], r["together"])]
@@ -393,6 +450,10 @@ def main(argv):
         with open(path + ".md", "w") as f:
             f.write(report(a.what, env, memory, results, skipped))
     say("report: %s.md (send this back)" % os.path.relpath(path, ROOT))
+    key = "qwen" if a.what == "qwen" else "muse --fast"
+    choice = engine_choice.keep(key, results, memory, extra, env["time"])
+    if choice:
+        say("fastest: %s; \"bin/bun-engine start %s\" uses it from now on (--engine NAME takes another one)" % (choice["setting"], key))
     if all("error" in r for r in results):
         sys.exit(1)
 

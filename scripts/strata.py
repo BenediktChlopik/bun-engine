@@ -14,6 +14,7 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --label NAME   your own model files, set up with "setup --label NAME" (a fine-tune, or "lora merge": docs/lora.md)
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
+        --prefill N    tokens of a prompt read at once (default: what the setup chose; auto: the engine decides)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
         --ram X        where the experts wait that are not on the card: file (usual: in the model file, which Linux caches in the RAM that
                        is free and gives up when a program needs it) | N (the most used N GiB fixed in RAM, the rest in the file) |
@@ -31,6 +32,9 @@ tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed swit
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
         On a card of 8 GB or less also with only 16384, 8192 or 4096 tokens of the window on the card (more room for experts).
         One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
+tune --prompt [run options] [--goal 300] [--fill 8000]   the same for reading prompts: measures long prompts it has not seen, shows where the time goes,
+        tries what may read faster on this card until it reaches the goal (tok/s) and adds it to runs/strata/start-tuned.sh. Run "strata build" first on a
+        GTX 16: half of the tries need that engine. What it keeps can round differently, so an answer may differ in places
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
 build   [-- cmake options]  compile third_party/strata with patches/strata (fork kernels, draft store), beside the installed engine
         (runs/strata/own; CUDA toolkit needed)
@@ -63,7 +67,7 @@ MUSE_FILES = {"Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": ("GSQ-RCO-IQ3_XXS", "
 MUSE_KV = ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0")
 QWEN_KV = ("int8", "q4_0", "fp16")  # k8v4: less than half the speed once old context is in RAM
 QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "dflash2",
-             "lookup", "lookup_text", "lookup_session", "own", "label", "ram")  # options that --muse does not take
+             "lookup", "lookup_text", "lookup_session", "own", "label", "ram", "prefill", "prompt")  # options that --muse does not take
 EXPERTS_GIB = 14  # UD-IQ3_XXS, all of them
 CHATS_MIB = 2048  # parked chats in RAM, about 150,000 tokens with --kv int8. Strata alone takes 40 % of the free RAM, up to 8 GiB
 KV_BYTES = {"int8": 1056, "q4_0": 576, "fp16": 2112}  # per token and layer (13 of them), terminal/strata_control/vram_fit.py
@@ -97,6 +101,18 @@ GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT":
                 ("GTX 16: attention without MMA, FP32", {"STRATA_PROMPT_ATTN_OLD": "1"})]
 # The same in fp16, our patch (patches/strata/07): only the engine of "strata build" has it, and nobody has run it on a card yet.
 OWN_GTX16_OFFERS = [("GTX 16: attention without MMA, fp16", {"STRATA_PA_F16": "1"})]
+# "tune --prompt" on a GTX 16: (label, switches, needs the engine of "strata build"?). Strata keeps the hyper-connections as BF16 and has a fast way for them on GTX 10
+# (FP32) and RTX 20 (FP16, tensor cores), but leaves a GTX 16 on cuBLAS's plain BF16 call. These change the rounding, except the tile sizes and SM75_PERF.
+PROMPT_GTX16 = [("BF16 matrices through FP32", {"STRATA_BF16_F32": "1"}, True),
+                ("BF16 matrices through FP16", {"STRATA_BF16_F32": None, "STRATA_BF16_TC": "1"}, False),
+                ("attention: the kernels of the answers", {"STRATA_PROMPT_ATTN_OLD": "1"}, False),
+                ("attention: fp16 on the CUDA cores", {"STRATA_PROMPT_ATTN_OLD": None, "STRATA_PA_F16": "1"}, True),
+                ("window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"}, False),
+                ("delta-net in chunks", {"STRATA_GDN_CHUNKED": "2"}, False),
+                ("experts: tiles of 48 rows", {"STRATA_I8_TM": "3"}, False),
+                ("experts: tiles of 32 rows", {"STRATA_I8_TM": "2"}, False),
+                ("without the newer Turing kernels", {"STRATA_SM75_PERF": "0"}, False)]
+PROMPT_CHUNKS = (2048, 4096, 8192)  # tokens read at once: bigger means the experts are loaded less often, and less video memory for them
 # Kernels out of Strata forks (patches/strata): only the engine of "strata build" has them, and only when named. Their authors call them exact
 # and measured them on an RTX 3090; nobody has on the smaller RTX 30 cards, so "tune --own" tries them there.
 FORK_SWITCHES = [("fork: prompt experts on tensor cores", {"STRATA_I8_MMA": "1"}),
@@ -205,6 +221,7 @@ def options(muse=False):
     ap.add_argument("--draft-q4", action="store_true")
     ap.add_argument("--kv", default="" if muse else "int8")  # Muse: "" leaves what Strata's setup chose for the card
     ap.add_argument("--kv-resident", type=int, default=32768)
+    ap.add_argument("--prefill", default="")
     ap.add_argument("--parallel", type=int, default=1)
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--split", default="")
@@ -212,6 +229,8 @@ def options(muse=False):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--tokens", type=int, default=256)
     ap.add_argument("--fill", type=int, default=70000)
+    ap.add_argument("--prompt", action="store_true")
+    ap.add_argument("--goal", type=float, default=300)
     ap.add_argument("--dflash2", action="store_true")
     ap.add_argument("--lookup", default="")
     ap.add_argument("--lookup-text", default="")
@@ -246,6 +265,8 @@ def parse(argv):
         die("--draft wants mtp:N, dflash2 or off")
     if a.ram not in ("file", "all") and not (re.fullmatch(r"\d+(\.\d+)?", a.ram) and float(a.ram) > 0):
         die("--ram wants file, all or a number of GiB")
+    if a.prefill not in ("", "auto") and not a.prefill.isdigit():
+        die("--prefill wants a number of tokens or auto")
     if a.experts != "auto" and not a.experts.isdigit():
         die("--experts wants a number or auto")
     if a.split and not (a.split.isdigit() and 2 <= int(a.split) <= 38):
@@ -291,6 +312,8 @@ def configure(base, a, gpus):
     cfg.update(gpu=[main], gpus_asked=True, open_browser=False)
     # Strata's setup keeps only 8,192 tokens on a 6 GB card; a report on an RTX 4070 had 77 % hits with 4,096 and 99 % with 32,768
     change = {"--max-context": a.ctx, "--kv": a.kv, "--kv-resident": a.kv_resident if a.ctx >= LONG and 0 < a.kv_resident < a.ctx else None}
+    if a.prefill:
+        change["--prefill"] = a.prefill
     if a.split:  # the last card in the list also has the output, the draft layer and the check of its guesses
         if not rest:
             die("--split needs a second card")

@@ -1,0 +1,82 @@
+bun-engine: the BF16 matrix products of the prompt path through FP32 on Turing cards, off unless STRATA_BF16_F32=1. Built in with
+-DSTRATA_TU11X_MMA=ON (`strata build` on a GTX 16) or -DSTRATA_EXPERIMENTAL_SM60=ON; without either nothing changes.
+
+Strata keeps the hyper-connections of Qwen4 as BF16 whatever the GGUF holds, so every prompt token passes through them. A card without
+BF16 hardware has to convert: Strata does so on Pascal (FP32, cublasSgemm) and on RTX 20 (FP16 tensor cores, STRATA_BF16_TC), but a
+GTX 16 is left out of both and gets cuBLAS's plain BF16 call. The switch gives it the Pascal way. The copies are exact and the sums
+FP32; only the order of the sums differs. It needs up to 64 MiB of video memory more for the activations, plus the largest matrix as
+FP32; if they do not fit, it works in tiles, and without any room in cuBLAS's BF16 call as before.
+
+The whole engine builds with nvcc 12.8 for sm_75. Never run on a GPU: the speed is unknown. `strata tune --prompt` tries it.
+
+diff --git a/engine/src/prefill/gemm.cu b/engine/src/prefill/gemm.cu
+--- a/engine/src/prefill/gemm.cu
++++ b/engine/src/prefill/gemm.cu
+@@ -1309,7 +1309,7 @@
+     if (n <= 0) return;
+     bf16_to_f16_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, st>>>(in, reinterpret_cast<__half*>(out), n);
+ }
+-#if defined(STRATA_EXPERIMENTAL_SM60)   // Pascal runs only the experimental build
++#if defined(STRATA_EXPERIMENTAL_SM60) || defined(STRATA_TU11X_MMA)   // Pascal runs only the experimental build; a GTX 16 build: STRATA_BF16_F32
+ __global__ void bf16_to_f32_kernel(const uint16_t* __restrict__ in, float* __restrict__ out, int64_t n) {
+     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+     if (i < n) out[i] = __uint_as_float((uint32_t) in[i] << 16);
+@@ -1338,13 +1338,30 @@
+     }
+     return v;
+ }
+-// 0: cuBLAS's BF16 GEMM, 1: through FP16 (tensor cores), 2: through FP32 (Pascal)
++// bun-engine: STRATA_BF16_F32=1 sends the BF16 products of a Turing card (7.5) through FP32 copies and cublasSgemm, the Pascal way. A GTX 16 has
++// neither BF16 nor tensor cores. The copies are exact and the sums FP32; only their order differs from cuBLAS's BF16 call. Built in with
++// -DSTRATA_TU11X_MMA=ON (or STRATA_EXPERIMENTAL_SM60), off unless asked for, and it wins over STRATA_BF16_TC.
++bool bf16_f32_turing() {
++#if defined(STRATA_EXPERIMENTAL_SM60) || defined(STRATA_TU11X_MMA)
++    static const bool on = [] {
++        const char* v = std::getenv("STRATA_BF16_F32");
++        const bool set = v != nullptr && v[0] == '1';
++        if (set) std::fprintf(stderr, "prefill gemm: BF16 products through FP32 on compute capability 7.5 cards (STRATA_BF16_F32=1)\n");
++        return set;
++    }();
++    return on;
++#else
++    return false;
++#endif
++}
++// 0: cuBLAS's BF16 GEMM, 1: through FP16 (tensor cores), 2: through FP32 (Pascal; Turing with STRATA_BF16_F32=1)
+ int bf16_path() {
+     static const int forced = [] {
+         const char* v = std::getenv("STRATA_BF16_TC");
+         return v != nullptr && v[0] != '\0' ? std::atoi(v) : -1;
+     }();
+     const int cc = current_cc();
++    if (cc == 75 && bf16_f32_turing()) return 2;
+     if (forced == 2 && cc > 0) return 1;   // a test mode: the FP16 path on any card (gemm_bf16_parity on sm_80+)
+     if (cc <= 0 || cc >= 80) return 0;
+     if (cc < 70) return 2;
+@@ -1727,7 +1744,7 @@
+     if (ldx == 0 && rdna2_sgemm(X, W, Y, T, N, K, ldy, beta, true)) return;
+ #endif
+ #if !defined(__HIPCC__)
+-#if defined(STRATA_EXPERIMENTAL_SM60)
++#if defined(STRATA_EXPERIMENTAL_SM60) || defined(STRATA_TU11X_MMA)
+     constexpr bool kPascalPath = true;
+ #else
+     constexpr bool kPascalPath = false;
+@@ -1749,7 +1766,7 @@
+             w_rows = std::max<int64_t>(std::min<int64_t>(w_rows, 64), w_rows / 2);
+             x_rows = std::max<int64_t>(std::min<int64_t>(x_rows, 64), x_rows / 2);
+         }
+-        if (!fit && path == 2) {   // Pascal has no BF16 cuBLAS call to fall back to; Volta keeps its raw one below
++        if (!fit && path == 2 && current_cc() < 70) {   // Pascal has no BF16 cuBLAS call to fall back to; Volta and Turing keep their raw one below
+             std::fprintf(stderr, "prefill gemm: no GPU memory left for the %s conversion buffers of a %lld x %lld BF16 weight "
+                                  "(Pascal cards run the BF16 products through them); free VRAM on this card: raise "
+                                  "--vram-reserve-mib, lower --max-context or --kv-resident, or give it fewer layers\n",
+@@ -1760,7 +1777,7 @@
+             for (int64_t n0 = 0; n0 < N; n0 += w_rows) {
+                 const int64_t nn = std::min<int64_t>(w_rows, N - n0);
+                 if (path == 2) {
+-#if defined(STRATA_EXPERIMENTAL_SM60)
++#if defined(STRATA_EXPERIMENTAL_SM60) || defined(STRATA_TU11X_MMA)
+                     float* const wf = reinterpret_cast<float*>(tc_w_);
+                     float* const xf = reinterpret_cast<float*>(tc_x_);
+                     bf16_to_f32(W + n0 * K, wf, nn * K, (cudaStream_t) stream_);

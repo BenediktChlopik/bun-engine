@@ -10,13 +10,15 @@ build() {  # TOP TB [DIR]: one directory per test, so that a second run never ta
     || { grep -E "%Error|error:" "$OUT/$D.log" | head -20; exit 1; }
 }
 mkdir -p "$OUT"
-[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnmem chain func xchg hc quant topk
+[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk
 for t in "$@"; do
   case $t in
     probe) build nc_probe_core tb_probe.cpp; "$OUT/nc_probe_core/sim" 175; "$OUT/nc_probe_core/sim" 200 ;;
     moe) build nc_moe tb_moe.cpp; "$OUT/nc_moe/sim" full; "$OUT/nc_moe/sim" share 4 ;;
     mvu) build nc_mvu tb_mvu.cpp; "$OUT/nc_mvu/sim" ;;
     gdn) build nc_gdn tb_gdn.cpp; "$OUT/nc_gdn/sim" 400 ;;
+    gdnpre) build nc_gdn_pre tb_gdnpre.cpp; "$OUT/nc_gdn_pre/sim" 60 ;;
+    gdnpost) build nc_gdn_post tb_gdnpost.cpp; "$OUT/nc_gdn_post/sim" ;;
     gdnmem) build nc_gdn_sys tb_gdnmem.cpp gdnmem; "$OUT/gdnmem/sim" 160 ;;
     chain) build nc_gdn_sys tb_chain.cpp chain; for n in 4 3 2; do "$OUT/chain/sim" $n; done ;;
     func) build nc_func tb_func.cpp; "$OUT/nc_func/sim" ;;
