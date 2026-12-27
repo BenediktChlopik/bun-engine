@@ -12,6 +12,7 @@ A switch is off unless named; `strata tune --own` tries the ones that fit the ca
 | 06 | `STRATA_DRAFTBRIDGE=1`: MTP drafts merged with what followed the same words earlier (arXiv 2612.23924) | any | ours |
 | 07 | `STRATA_PA_F16=1`: prompt attention in fp16 on the CUDA cores, int8 window | GTX 16 (sm_75 without tensor cores) | ours; the idea is RustingStrata's (PR #152) |
 | 08 | build option `STRATA_TU11X_MMA` (`strata build` sets it on a GTX 16): the prompt kernels' MMA instructions on the CUDA cores | GTX 16 | ours, after RustingStrata's `mma16816` (`LICENSE-RustingStrata`) |
+| 09 | `STRATA_BF16_F32=1`: the prompt's BF16 products (hyper-connections) through FP32, as Strata does on a GTX 10 | GTX 16, only in a build with 08's option or a CUDA 12 toolkit | ours |
 
 01-03: their authors call them exact. Here they are only compiled (sm_86, and the changed files for sm_75 too); `strata check`
 compares the answers with and without them.
@@ -21,8 +22,8 @@ a GPU. Without a patch, `STRATA_PROMPT_ATTN_OLD=1` also keeps the prompt attenti
 `strata tune` tries both on a GTX 16.
 
 08 covers every tensor-core instruction of the prompt kernels (f16 and int8). The header was run on the CPU against plain
-matrix products (`tests/strata_tu11x_check.py`); the changed files compile and assemble for sm_75 with no MMA left. gredo11dev built
-it with nvcc (CUDA 12.4) for a GTX 1660 (pull request 29); no run on a GPU is reported. `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
+matrix products (`tests/strata_tu11x_check.py`); the whole engine builds with nvcc for sm_75. Never run
+on a GPU by us; 09 neither (`strata tune --prompt` tries it). `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
 
 Uses RustingStrata by Vasyl Trefilov.
 
