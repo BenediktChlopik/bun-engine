@@ -65,6 +65,11 @@ def number(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def keeps_copy(args):
+    """does "strata run" with these options hold its own copy of all experts?"""
+    return "all" in [v for k, v in zip(args, args[1:]) if k == "--ram"][-1:] or "--ram=all" in args
+
+
 def ram_gib():
     """0 if unknown"""
     try:
@@ -183,7 +188,8 @@ def plan(cfg, gpus, boards, phys):
     asked = sum(p.get("boards", 0) for p in pools.values())
     if asked > boards:
         die("%d board(s) asked for, this PC has %d" % (asked, boards))
-    qwen = [n for n, p in pools.items() if p["engine"] in ("strata", "cluster")]
+    # Strata reads the experts from the model file (--ram file), which Linux keeps in RAM once for all models of that file
+    qwen = [n for n, p in pools.items() if p["engine"] == "cluster" or p["engine"] == "strata" and keeps_copy(p.get("args", []))]
     if len(qwen) > 1 and 0 < ram_gib() < 48:
         warnings.append("%s: every Qwen4 model may keep its own copy of about 14 GB of expert weights in RAM; this PC has %.0f GB" % (" and ".join(qwen), ram_gib()))
 

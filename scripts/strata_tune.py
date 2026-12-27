@@ -71,7 +71,7 @@ def tune(argv):
         prompts = reading and not better and r["gen"] >= best["gen"] * 0.99 and r["prompt"] > best["prompt"] * 1.1
         better = better or prompts
         text = "%6.1f tok/s, prompt %5.0f tok/s" % (r["gen"], r["prompt"]) + (", behind %d tokens %6.1f tok/s" % (a.fill, r["filled"]) if "filled" in r else "")
-        say("%-40s %s%s" % (label, text, "" if not better else "   (faster, but changes the answers a little: your choice)" if offer else "   <- best" + " (reads prompts faster)" * prompts))
+        say("%-40s %s%s" % (label, text, "" if not better else "   (faster, but %s: your choice)" % (offer if isinstance(offer, str) else "changes the answers a little") if offer else "   <- best" + " (reads prompts faster)" * prompts))
         if better and not offer:
             best = r
         return better
@@ -107,6 +107,8 @@ def tune(argv):
         if os.path.exists(S.small_draft_dir(base) + "/dense.bin"):
             go("drafts: the smaller draft layer", {"--small-draft": True})
         go("drafts: word table in 4 bits", {"--draft-q4": True})
+    if not on("--ram"):  # with 16 GB Strata itself then copies only the most used ones, as many as leave 4 GiB free
+        go("the experts copied into RAM (--ram all)", {"--ram": "all"}, margin=1.03, offer="takes up to %d GB of RAM for itself" % S.EXPERTS_GIB)
     name = next(g[1] for g in gpus if g[0] == main)
     gtx16 = S.gtx16(name)
     forks = S.FORK_SWITCHES if a.own and "RTX 30" in name.upper() else []

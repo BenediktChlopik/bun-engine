@@ -15,6 +15,10 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
+        --ram X        where the experts wait that are not on the card: file (usual: in the model file, which Linux caches in the RAM that
+                       is free and gives up when a program needs it) | N (the most used N GiB fixed in RAM, the rest in the file) |
+                       all (all fixed in RAM, about 14 GB more: for 32 GB of RAM). With file and N the RAM copy of the window grows
+                       with the chat, and parked chats take 2 GiB at most
         --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata build)
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
         --own          the engine of "strata build" instead of the installed one (with the fork kernels of patches/strata)
@@ -59,7 +63,10 @@ MUSE_FILES = {"Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": ("GSQ-RCO-IQ3_XXS", "
 MUSE_KV = ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0")
 QWEN_KV = ("int8", "q4_0", "fp16")  # k8v4: less than half the speed once old context is in RAM
 QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "dflash2",
-             "lookup", "lookup_text", "lookup_session", "own", "label")  # options that --muse does not take
+             "lookup", "lookup_text", "lookup_session", "own", "label", "ram")  # options that --muse does not take
+EXPERTS_GIB = 14  # UD-IQ3_XXS, all of them
+CHATS_MIB = 2048  # parked chats in RAM, about 150,000 tokens with --kv int8. Strata alone takes 40 % of the free RAM, up to 8 GiB
+KV_BYTES = {"int8": 1056, "q4_0": 576, "fp16": 2112}  # per token and layer (13 of them), terminal/strata_control/vram_fit.py
 # engine, settings and data stay in our folder, also next to another Strata on this PC
 ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config", XDG_DATA_HOME=STATE + "/share")
 
@@ -211,6 +218,7 @@ def options(muse=False):
     ap.add_argument("--lookup-session", action="store_true")
     ap.add_argument("--own", action="store_true")
     ap.add_argument("--label", default="")
+    ap.add_argument("--ram", default="file")
     return ap
 
 
@@ -236,6 +244,8 @@ def parse(argv):
         die("--kv wants " + " | ".join(QWEN_KV))
     if not re.fullmatch(r"mtp(:[1-8])?|dflash2|off", a.draft):
         die("--draft wants mtp:N, dflash2 or off")
+    if a.ram not in ("file", "all") and not (re.fullmatch(r"\d+(\.\d+)?", a.ram) and float(a.ram) > 0):
+        die("--ram wants file, all or a number of GiB")
     if a.experts != "auto" and not a.experts.isdigit():
         die("--experts wants a number or auto")
     if a.split and not (a.split.isdigit() and 2 <= int(a.split) <= 38):
@@ -262,6 +272,17 @@ def helpers(a, gpus):
     return main, rest[:1] if peer else rest[:3], peer
 
 
+def ram_options(a):
+    """(engine options, environment) that leave the RAM to other programs; nothing with --ram all. Options behind "--" win"""
+    if a.ram == "all":  # Strata's own way: a page-locked copy of all experts, the whole window locked from the start
+        return {}, {}
+    change = {"--mmap-experts": True} if a.ram == "file" else {"--resident-budget-gib": a.ram}
+    # the n-gram table (11.5 GB) stays on the SSD: with much free RAM Strata would lock it there
+    change.update({"--ple-io": "direct", "--conversation-cache-mib": CHATS_MIB})
+    env = {"STRATA_KV_HOST_LAZY": "1", "STRATA_KV_HOST_SHRINK": "1"} if a.ctx >= LONG else {}  # below it the window is on the card alone
+    return {k: v for k, v in change.items() if k not in a.extra}, env
+
+
 def configure(base, a, gpus):
     """Strata's run config for this PC, out of the one its setup wrote"""
     cfg, env = json.loads(json.dumps(base)), dict(base.get("env") or {})
@@ -286,6 +307,9 @@ def configure(base, a, gpus):
         change["--remote-expert-opt"] = True
     if os.environ.get("THREADS", "").isdigit():  # "dual" gives the other server its own cores
         change["--pool-workers"] = max(1, int(os.environ["THREADS"]) - 1)  # the engine's main thread computes too
+    options, settings = ram_options(a)
+    change.update(options)
+    env.update(settings)
     cfg.pop("qwen4_draft_vocab", None)
     if a.draft == "off":
         cfg.update(mtp=False, drafting="off")
@@ -379,6 +403,15 @@ def instance_files(cfg, name):
     return "%s/run-%s.json" % (STATE, name)
 
 
+def ram_text(a):
+    if a.ram == "all":
+        return "all experts are copied into RAM and stay there (--ram all), about %d GB" % EXPERTS_GIB
+    where = "the experts stay in the model file; Linux keeps them in RAM that nobody else needs" if a.ram == "file" else \
+            "%s GiB of the experts are fixed in RAM, the rest stays in the model file" % a.ram
+    window = a.ctx * 13 * KV_BYTES[a.kv] / 2**30 if a.ctx >= LONG else 0
+    return where + ". On top: %sparked chats up to %d GiB" % ("the window, growing with the chat to %.1f GiB; " % window if window else "", CHATS_MIB // 1024)
+
+
 def large_pages(cfg):
     """hint on 2 MB pages: the engine takes them for its copy of the experts if enough of them are reserved"""
     model, need = option(cfg["args"], "--native"), 0
@@ -436,9 +469,11 @@ def run(argv):
     if a.label:
         say("model   : your own files \"%s\"" % a.label)
     say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
+    say("ram     : " + ram_text(a))
     if ram_gib() < 24:
-        say("warning : %.0f GB of RAM; the experts take 14 GB, what does not fit is read from the SSD (offloading, slower)" % ram_gib())
-    large_pages(cfg)
+        say("warning : %.0f GB of RAM; the experts take %d GB, what does not fit is read from the SSD (offloading, slower)" % (ram_gib(), EXPERTS_GIB))
+    if a.ram == "all":  # only this copy can be in large pages
+        large_pages(cfg)
     if cfg.get("env", {}).get("STRATA_STORE") == "1":
         say("lookup  : drafts also from earlier requests%s; every client of this server shares that memory" % "".join(" and " + p for p in (a.lookup, a.lookup_text) if p))
     os.makedirs(STATE, exist_ok=True)

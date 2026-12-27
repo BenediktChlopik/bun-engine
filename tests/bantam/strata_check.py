@@ -31,7 +31,7 @@ def serve(argv):
     value = lambda k: args[args.index(k) + 1] if k in args else None
     if env.get("STRATA_GU_SWIGLU"):
         sys.exit("strata: error: a kernel of this switch is missing")
-    gen = 40.0
+    gen = 40.0 if "--mmap-experts" in args else 43.0
     if "--expert-cache-device1" in args:
         gen += {"auto": 10, "3000": 12, "2200": 13, "1500": 9}[value("--expert-cache-device1")]
     gen += 4 * ("--peer-device" in args)
@@ -120,9 +120,10 @@ def main():
             return cfg, cfg["args"]
 
         opt = lambda a, k: a[a.index(k) + 1] if k in a else None
+        LAZY = {"STRATA_KV_HOST_LAZY": "1", "STRATA_KV_HOST_SHRINK": "1"}  # the window's RAM copy grows with the chat
         c, a = config()
         check("two cards: the RTX 2060 computes, the GTX 1660 holds experts, no layer split",
-              c["gpu"] == [1] and c["env"] == {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": "1,0"} and opt(a, "--expert-cache-device1") == "auto"
+              c["gpu"] == [1] and c["env"] == dict(LAZY, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES="1,0") and opt(a, "--expert-cache-device1") == "auto"
               and "--remote-expert-opt" in a and "--expert-cache-device2" not in a, c)
         check("256K window, old part in RAM, drafts with the small word table",
               opt(a, "--max-context") == "262144" and opt(a, "--kv-resident") == "32768" and c["qwen4_draft_vocab"] == "latin" and c["qwen4_mtp_spec"] == 3 and c["exe"].startswith("component:"), c)
@@ -130,6 +131,23 @@ def main():
         c, a = config("--ctx", "32768", "--helpers", "none", "--draft", "mtp:2", "--vocab", "full", "--set", "STRATA_QSA_ROWS=1", "--", "--stats")
         check("one card, 32K window", opt(a, "--max-context") == "32768" and "--kv-resident" not in a and "--remote-expert-opt" not in a and "CUDA_VISIBLE_DEVICES" not in c["env"]
               and c["env"]["STRATA_QSA_ROWS"] == "1" and "qwen4_draft_vocab" not in c and c["qwen4_mtp_spec"] == 2 and a[-1] == "--stats", c)
+        c, a = config()
+        out = strata("run", "--dry-run").stdout
+        check("RAM: usually the experts stay in the model file, few parked chats, the n-gram table on the SSD", "--mmap-experts" in a and "--resident-budget-gib" not in a
+              and opt(a, "--conversation-cache-mib") == "2048" and opt(a, "--ple-io") == "direct" and "stay in the model file" in out and "to 3.4 GiB" in out
+              and "2 MB pages" not in out, (a, out))
+        c, a = config("--ram", "6")
+        check("RAM: --ram 6 fixes 6 GiB of them", opt(a, "--resident-budget-gib") == "6" and "--mmap-experts" not in a and opt(a, "--conversation-cache-mib") == "2048", a)
+        c, a = config("--ram", "all")
+        check("RAM: --ram all is Strata's own way", not any(x in a for x in ("--mmap-experts", "--resident-budget-gib", "--conversation-cache-mib", "--ple-io"))
+              and not set(LAZY) & set(c["env"]), c)
+        c, a = config("--ctx", "32768")
+        check("RAM: a small window is on the card alone", "--mmap-experts" in a and not set(LAZY) & set(c["env"]), c)
+        c, a = config("--set", "STRATA_KV_HOST_LAZY=0", "--", "--conversation-cache-mib", "4096")
+        check("RAM: your own options win", a.count("--conversation-cache-mib") == 1 and opt(a, "--conversation-cache-mib") == "4096" and c["env"]["STRATA_KV_HOST_LAZY"] == "0", c)
+        for bad in ("some", "0", "-3"):
+            c, _ = config("--ram", bad)
+            check("refused: --ram " + bad, isinstance(c, str) and "strata" in c, c)
         c, a = config("--helpers", "peer:0", "--draft", "off")
         check("second card also computes prompts", c["gpu"] == [1, 0] and opt(a, "--peer-device") == "1" and "--expert-cache-device1" not in a and c["mtp"] is False and "CUDA_VISIBLE_DEVICES" not in c.get("env", {}), c)
         c, a = config("--main", "0", "--experts", "900", "--small-draft", "--draft-q4", "--kv", "q4_0", "--kv-resident", "65536", THREADS="4")
@@ -252,6 +270,8 @@ def main():
         strata("tune", "--tokens", "8", "--fill", "0")
         check("tune: a try that fails is only a result", "failed: strata: error: a kernel of this switch is missing" in r.stdout, r.stdout)
         check("tune: what changes the answers is offered, not taken", "changes the answers a little" in r.stdout, r.stdout)
+        check("tune: experts copied into RAM: offered with its price, not taken", "--ram all" not in line and any(
+              x.startswith("the experts copied into RAM") and "takes up to 14 GB of RAM" in x for x in r.stdout.splitlines()), line + r.stdout)
         print(r.stdout) if "-v" in sys.argv else None
         check("tune: nothing for a GTX 16 when an RTX card computes", "GTX 16:" not in r.stdout, r.stdout)
         r3 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1")
