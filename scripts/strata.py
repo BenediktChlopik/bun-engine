@@ -48,7 +48,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
 SRC = STATE + "/src"
 URL = "https://github.com/Niko1221/Strata"
-PIN = "64056e7d70b1a39ab2a69bb5bb33896e881a7bfd"  # 2026-12-24, engine 0.1.94; change it only together with tests/bantam/strata_check.py
+PIN = "464a7bde8c67caf98a65a971fa8bc9856720941c"  # 2026-12-25, v0.2.44, engine 0.1.94; change it only together with tests/bantam/strata_check.py
 LONG = 65536  # from this window on the engine keeps old context in RAM
 MUSE_DIR = ROOT + "/models/muse-glimmer-1.5"
 # the Muse files of this repository that Strata's own setup knows, by file name: (its name for the file, the command that fetches it)
