@@ -21,8 +21,8 @@ a GPU. Without a patch, `STRATA_PROMPT_ATTN_OLD=1` also keeps the prompt attenti
 `strata tune` tries both on a GTX 16.
 
 08 covers every tensor-core instruction of the prompt kernels (f16 and int8). The header was run on the CPU against plain
-matrix products (`tests/strata_tu11x_check.py`); the changed files compile and assemble for sm_75 with no MMA left. Never built
-with nvcc or run on a GPU. `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
+matrix products (`tests/strata_tu11x_check.py`); the changed files compile and assemble for sm_75 with no MMA left. gredo11dev built
+it with nvcc (CUDA 12.4) for a GTX 1660 (pull request 29); no run on a GPU is reported. `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
 
 Uses RustingStrata by Vasyl Trefilov.
 

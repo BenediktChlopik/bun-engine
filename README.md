@@ -1181,7 +1181,7 @@ machines without a board).
 | `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine board pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
-| `strata build` on a GTX 16: `multiple definition of tu11x_m16n8k8_f16_call` | Patch 08 lacks `static` before that function ([details](#1-more-toks-on-the-gtx-1660)). Until it is fixed: `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. |
+| `strata build` on a GTX 16: `multiple definition of tu11x_m16n8k8_f16_call` | A checkout from before the fix (pull request 29): `git pull`, then `bin/bun-engine strata build` again. |
 | Strata: `lost host child is still present` in a container | A killed server is left as a zombie: `docker restart NAME`, and start containers with `--init` ([Docker](#11-docker-linux-host-only)). |
 
 ### 11. Docker (Linux host only)
@@ -2983,11 +2983,10 @@ not repeated here; Qwen4 UD-IQ3_XXS, 256K window):
 So writing is level and **reading the prompt is the gap**.
 
 - [ ] **Prompt reading without tensor-core instructions** (Strata patch 08, after RustingStrata): `strata build`, then `strata run --own`;
-      compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU, never run on a GPU.
-      **Known fault:** with nvcc (CUDA 12.4) `strata build` stops at the link step with `multiple definition of tu11x_m16n8k8_f16_call`,
-      because the patch's shared header defines that function without `static` (reported by gredo11dev, [#28](https://github.com/BenediktChlopik/bun-engine/issues/28)). With `static` added
-      ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29)) their build went through on a GTX 1660; speed not measured yet.
-      Also open: let `tests/strata_tu11x_check.py` link the header from two files, so this is caught without a GPU.
+      compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU; no run on a GPU yet.
+      Its first `nvcc` build did not link (reported by gredo11dev, [#28](https://github.com/BenediktChlopik/bun-engine/issues/28)); fixed by their
+      [pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29), and with it the build went through on their GTX 1660.
+      Still open: let `tests/strata_tu11x_check.py` link the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap and SSD reads.
@@ -3329,7 +3328,7 @@ Ask before downloading models.
 | [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | a full 256K prompt; a run with patch 08 |
 | [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
 | [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
-| [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | the one-word fix is in pull request 29, not merged yet |
+| [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | fixed by pull request 29; a link check in our test, and the speed on the card |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
@@ -3545,7 +3544,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-27
 
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
-- **Known fault in Strata patch 08:** `strata build` for a GTX 16 does not link with nvcc ([details](#1-more-toks-on-the-gtx-1660)).
+- **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
 - **Prompt reading on a GTX 16** (Strata patch 08): a GTX 1660 has no tensor cores; with this option the prompt kernels do that math on the normal
   cores, the trick that made RustingStrata read prompts faster (137 against 343-366 tok/s [measured by a user](https://github.com/BenediktChlopik/bun-engine/issues/23)).
   `strata build` turns it on for a GTX 16; use `strata run --own`. Uses RustingStrata by Vasyl Trefilov. **Not run on a card, speed unknown.**
