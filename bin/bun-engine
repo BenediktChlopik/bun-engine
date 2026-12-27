@@ -1005,8 +1005,22 @@ def usage(c):
     return " ".join(text)
 
 
-def help_text():
+SHORT = """  bun-engine status               what runs, what is installed, what limits this PC (also plain "bun-engine")
+  bun-engine get [MODEL]          download and prepare; asks first. Without MODEL: the list
+  bun-engine start [MODEL...]     the API of each model; without MODEL: the web page
+  bun-engine stop [MODEL...]      without MODEL: everything
+  bun-engine logs [MODEL] [-f]
+  bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
+
+MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
+start: --ctx N, --port N, --fast, --gpu N, --foreground, --dry-run, the engine's own behind "--".
+"bun-engine help --all": the older commands, which still work."""
+
+
+def help_text(full=True):
     lines = [__doc__.split("\n")[0], ""]
+    if not full:
+        return "\n".join(lines + [SHORT])
     for c in COMMANDS:
         if c["extra"] != "all":
             lines += ["  " + usage(c), "      " + c["help"]]
@@ -1499,6 +1513,9 @@ def status(names, got, extra):
         say("note   : a server on port %d answers that was not started with bun-engine" % port)
     for c in cards:
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
+    say("models  : %s" % installed())
+    sys.stdout.flush()
+    subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")])
 
 
 @command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed", options=[opt("json", label="as JSON")],
@@ -1800,7 +1817,6 @@ for row in (
         ("layers", "which expert layers go to the boards", layers),
         ("update", "Bantam's newest version, rebuilt and checked", update),
         ("tune", "try the settings of \"cluster\" and keep the fastest", of_script("tune.py")),
-        ("bench", "tok/s of a running server: [URL]", of_script("bench_tps.py")),
         ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
         ("cpu-speed", "how fast the CPU works through expert weights", cpu_speed),
         ("board", "the board server: pack | tune | plan", of_script("board.py", with_cards=True)),
@@ -1813,13 +1829,194 @@ for row in (
     terminal(*row)
 
 
+# ---- the six commands (PLAN.md section 10): status, get, start, stop, logs, bench. MODEL stands for the server or engine behind it;
+# the older words below still work.
+
+ALIASES = {"aitherzeal": "bantam"}
+CHATS = {"muse": "muse", "qwen": "strata"}  # the two that can run side by side in the pool, with their engine
+NOW = {"strata": "get qwen, start qwen", "rusting": "start rusting", "muse": "start muse", "run": "start aitherzeal",
+       "cluster": "start cluster", "ternary": "start FILE.gguf", "embed": "start embed", "speak": "get speak, start speak",
+       "host": "start host", "web": "start", "download": "get MODEL", "hardware": "status", "measure": "bench MODEL --report",
+       "tune": "bench --tune", "worker": "start --lend ADDRESS"}  # what "note" says to whoever types an old word
+
+
+def muse_file():
+    return MUSE_DIR + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
+
+
+def engine_built():
+    return executable((env("Q4_BIN") or FAST + "/build/bin") + "/llama-server") or executable(bantam_bin() + "/llama-server")
+
+
+def models():
+    """MODEL: (what it is, is it there, the steps of "get" as words of this tool)"""
+    embed_file = env("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
+    build = [] if engine_built() else [["build-fast"]]
+    return {
+        "qwen": ("Qwen4 on Strata", os.path.isfile(STRATA + "/start-tuned.sh") or os.path.isdir(STRATA + "/data/models"),
+                 [["strata", "setup"]]),
+        "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB)", os.path.isfile(muse_file()) and engine_built(),
+                 [["download", "muse"]] + build),
+        "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
+        "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
+                  os.path.isdir(ROOT + "/models/neutts"), [["speak", "setup"], ["download", "neutts"]]),
+    }
+
+
+def installed():
+    return ", ".join(n for n, m in models().items() if m[1]) or "nothing yet (bun-engine get)"
+
+
+def get(args):
+    yes = "--yes" in args
+    args = [a for a in args if a != "--yes"]
+    known = models()
+    if not args or args[0].startswith("-"):
+        for name, (what, there, _) in known.items():
+            say("%-6s %-9s %s" % (name, "installed" if there else "-", what))
+        return say("get one with: bun-engine get MODEL")
+    name, more = args[0], args[1:]
+    if name not in known:
+        die("get what? %s (other files: bun-engine download NAME)" % ", ".join(known))
+    what, _, steps = known[name]
+    if more and name != "qwen":
+        die("get %s takes no options" % name)
+    steps = [step + more for step in steps]  # qwen: the options of "strata setup", e.g. --ctx 262144
+    say("%s\n%s" % (what, "\n".join("step    : bun-engine " + " ".join(x) for x in steps)))
+    if "--dry-run" in more:
+        yes = True  # nothing is fetched
+    if not yes:
+        if not sys.stdin.isatty():
+            die("get asks before it downloads; without a terminal: bun-engine get %s --yes" % name)
+        if input("download and prepare? [y/N] ").strip().lower() not in ("y", "yes"):
+            die("nothing done")
+    for step in steps:
+        call([sys.executable, os.path.realpath(__file__)] + step)
+
+
+def bench(args):
+    """tok/s of a running server; --report: all measuring steps; --tune: keep the fastest settings"""
+    report, tune = "--report" in args, "--tune" in args
+    args = [a for a in args if a not in ("--report", "--tune")]
+    name = ALIASES.get(args[0], args[0]) if args and args[0] in [*SERVERS, *ALIASES] else None
+    more = args[1:] if name else args
+    if report and tune:
+        die("--report or --tune, not both")
+    if report:
+        if name not in ("muse", "qwen", "rusting"):
+            die("bench --report what? muse, qwen or rusting")
+        python("measure.py", [name] + more)
+    if tune:
+        if name in ("qwen", "rusting"):
+            become([sys.executable, os.path.realpath(__file__), "strata" if name == "qwen" else "rusting", "tune"] + more)
+        if name not in (None, "cluster"):
+            die("bench --tune is for qwen, rusting and cluster")
+        python("tune.py", more)
+    if not any(a.startswith("http") for a in more):
+        chat = [n for n in ([name] if name else ["muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "pool"]) if alive(n)]
+        if name and not chat:
+            die("%s is not running: bun-engine start %s" % (name, name))
+        if chat:
+            more = [load(chat[0])["url"]] + more
+    python("bench_tps.py", more)
+
+
+def option(args, flag):
+    """takes "flag VALUE" or "flag=VALUE" out of the words before "--"; returns the value"""
+    for i, word in enumerate(args):
+        if word == "--":
+            break
+        if word == flag:
+            if i + 1 >= len(args):
+                die("%s wants a value" % flag)
+            value = args[i + 1]
+            del args[i:i + 2]
+            return value
+        if word.startswith(flag + "="):
+            del args[i]
+            return word.split("=", 1)[1]
+    return None
+
+
+def start_several(names, args):
+    """"start A B": chat models share the pool, the others are servers of their own"""
+    if set(args) - {"--no-wait"}:
+        die("several models at once take only --no-wait; set options with one model at a time")
+    chats = [n for n in names if n in CHATS]
+    if len(chats) < 2:
+        chats = []
+    others = [n for n in names if n not in chats]
+    if any(n not in SERVERS or n in ("pool", "web") for n in others):
+        die("start what? muse, qwen, embed, speak")
+    if chats:
+        if not config()["pools"]:
+            call([sys.executable, os.path.realpath(__file__), "pool", "mode", "per-card"])
+        cfg = models_named(chats)
+        load_models(cfg, chats, "--no-wait" not in args)
+        if not alive("pool"):
+            start_pool("--no-wait" not in args)
+    for name in others:
+        call([sys.executable, os.path.realpath(__file__), "start", name] + args)
+
+
+def six(argv):
+    """rewrites what the six commands allow into what the table of commands takes; None: it is done here"""
+    verb, args = argv[0], argv[1:]
+    if verb in ("logs", "stop"):
+        args = [ALIASES.get(a, a) for a in args]
+    if verb == "stop" and args and all(a in SERVERS for a in args):
+        for name in args:
+            if name in CHATS and not load(name) and server_runs("pool") and name in config()["pools"]:
+                call([sys.executable, os.path.realpath(__file__), "model", "unload", name])
+            else:
+                COMMANDS[[c["words"] for c in COMMANDS].index(["stop"])]["run"]([name], {}, [])
+        return None
+    if verb != "start" or {"-h", "--help"} & set(args):
+        return [verb] + args
+    lend = option(args, "--lend")
+    if lend is not None:
+        return ["worker", lend] + args
+    names = []
+    while args and not args[0].startswith("-") and (args[0] in SERVERS or args[0] in ALIASES or args[0].endswith(".gguf")):
+        names.append(ALIASES.get(args[0], args[0]))
+        args = args[1:]
+        if names[0] == "ternary":  # its MODEL follows
+            break
+    if not names:
+        if not args or args[0].partition("=")[0] == "--port":
+            return ["web"] + args
+        return [verb] + args
+    if len(names) > 1:
+        return start_several(names, args)
+    name = names[0]
+    if name.endswith(".gguf"):
+        name, args = "ternary", [os.path.abspath(name)] + args
+    gpu = option(args, "--gpu") if name != "embed" else None
+    if gpu is not None:
+        if not gpu.isdigit():
+            die("--gpu wants the card's number")
+        if name == "qwen":
+            args = ["--main", gpu, "--helpers", "none"] + args
+        else:
+            os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
+    if "--foreground" in args:
+        args.remove("--foreground")
+        port = option(args, "--port")
+        become(launch_command(name, args, port_of({} if port is None else {"port": port}, name)))
+    return ["start", name] + args
+
+
+terminal("get", "download and prepare a model: [MODEL]; without it the list", get)
+terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune]", bench)
+
+
 @command("help", "this text; help COMMAND: more about one (--json: the commands as the web page reads them)",
-         args=[arg("COMMAND", required=False, many=True)], options=[opt("json", label="as JSON")], web=False)
+         args=[arg("COMMAND", required=False, many=True)], options=[opt("json", label="as JSON"), opt("all", label="every command")], web=False)
 def show_help(names, got, extra):
     if "json" in got:
         return say(json.dumps(table()))
     if not names:
-        return say(help_text())
+        return say(help_text("all" in got))
     words = ["pool" if n == "pools" else n for n in names]
     found = [c for c in COMMANDS if c["words"][:len(words)] == words]
     if not found:
@@ -1848,10 +2045,17 @@ def old_start_files():
 
 def main(argv):
     old_start_files()
-    argv = list(argv) or ["help"]
+    argv = list(argv) or ["status"]
     argv[0] = {"pools": "pool", "models": "model", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
     if tuple(argv[:2]) in SHORTHANDS:
         argv[:2] = SHORTHANDS[tuple(argv[:2])]
+    if argv[0] in NOW and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
+        print("note    : the short form is now: bun-engine %s" % NOW[argv[0]], file=sys.stderr)
+    os.environ["BUN_ENGINE_INTERNAL"] = "1"  # what this tool starts itself gets no such note
+    if argv[0] in ("start", "stop", "logs"):
+        argv = six(argv)
+        if argv is None:
+            return
     for n in (2, 1):
         c = next((c for c in COMMANDS if c["words"] == argv[:n]), None)
         if c:

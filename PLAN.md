@@ -185,7 +185,7 @@ It has not run with the model.
 
 ## 10. One binary, few commands
 
-Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. **A plan only, nothing is built.** It is written for the GTX 1660
+Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
 PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 11,000 lines of Python, three build shells and
 seven engines.
 
@@ -254,7 +254,10 @@ llama.cpp or Rust.**
 - [ ] **0. Measure and decide** (small, needs the PC): `measure qwen` and `measure rusting` on the GTX 1660; try the Muse files in RustingStrata.
 - [ ] **1. Link test** (small): RustingStrata, a llama.cpp with CUDA and a second ggml in one binary. If it fails, the fallback is one file that carries the
       other programs and unpacks them: one file, but not one program.
-- [ ] **2. The 6 commands on today's Python** (medium). The old words keep working for a while and print the new form. Usable before anything is merged.
+- [x] **2. The 6 commands on today's Python.** The old words keep working and print the new form. Tested with stand-ins only, never on a card.
+      Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
+      `start` has no `--users`, `--keys`, `--lora` or `--config` (use `serve`, `lora on`, `runs/pools.json`), `--fast` is Muse's and
+      RustingStrata's only, and `get` has no `aitherzeal`.
 - [ ] **3. One llama.cpp** (large): Bantam's, `fast-engine` and PrismML's patches on one commit; the tests give the same answers as before.
 - [ ] **4. The Rust binary** (large): the 6 commands, the web page inside; what is not ported yet still calls the scripts.
 - [ ] **5. Link the rest in** (large), delete the Python command line, the ported scripts and the old build steps, update the docs.

@@ -658,6 +658,18 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 
 ## 📊 Dashboard and command line
 
+Six commands cover everyday use; `MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or a GGUF file. The older commands still work
+(`bin/bun-engine help --all`). Tested with stand-ins, **not on a card**.
+
+```bash
+bin/bun-engine                  # status: what runs, what is installed, what limits this PC
+bin/bun-engine get muse         # download and prepare; asks first. Without a model: the list
+bin/bun-engine start muse       # without a model: the web page
+bin/bun-engine stop             # everything, or: stop muse
+bin/bun-engine logs muse -f
+bin/bun-engine bench muse       # tok/s; --report: all measuring steps; --tune (qwen, rusting, cluster)
+```
+
 Everything runs through one tool, `bin/bun-engine`. The dashboard is its web page: it shows what runs and starts and stops it. Building,
 downloading, tuning and measuring stay in the terminal.
 

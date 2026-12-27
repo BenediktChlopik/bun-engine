@@ -457,6 +457,28 @@ def terminal_checks(d, env, cli, started):
     check("a start-tuned.sh that calls the old script now calls this tool", "exec /some/where/bin/bun-engine strata run" in text and "note" in r.stderr, text + r.stderr)
 
 
+def six_checks(d, env, cli):
+    """the six commands (PLAN.md section 10)"""
+    r = cli()
+    check("six: without a word it is status", r.returncode == 0 and "nothing is running" in r.stdout and "models  :" in r.stdout, r.stdout + r.stderr)
+    r, full = cli("help"), cli("help", "--all")
+    check("six: help is short, --all has the older commands", "bun-engine get [MODEL]" in r.stdout and "model add" not in r.stdout
+          and "model add" in full.stdout, r.stdout)
+    r = cli("get")
+    check("six: get lists the models", r.returncode == 0 and all(n in r.stdout for n in ("qwen", "muse", "embed", "speak")), r.stdout + r.stderr)
+    r = cli("get", "qwen")
+    check("six: get asks before it downloads", r.returncode != 0 and "--yes" in r.stderr, r.stdout + r.stderr)
+    port = free_port()
+    r = cli("start", "--port", port)
+    check("six: start without a model is the web page", r.returncode == 0 and "web     : http://127.0.0.1:%s/#" % port in r.stdout, r.stdout + r.stderr)
+    cli("stop")
+    port = free_port()
+    r = cli("start", "aitherzeal", "--port", port)
+    check("six: aitherzeal is the server bantam", r.returncode == 0 and os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    r = cli("stop", "aitherzeal")
+    check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
@@ -552,9 +574,10 @@ def main():
 
             r = cli("start", "muse", "--dry-run", STANDIN="fail")
             check("--dry-run stays in the foreground", r.returncode == 1 and "not even attention" in r.stderr and not os.path.exists(d + "/state/muse.json"), r.stdout + r.stderr)
-            for bad in (["start"], ["start", "x"], ["stop", "x"], ["start", "muse", "--port", "no"], ["start", "ternary"], ["nothing"]):
+            for bad in (["start", "x"], ["stop", "x"], ["start", "muse", "--port", "no"], ["start", "ternary"], ["nothing"]):
                 r = cli(*bad)
                 check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr, r.stdout + r.stderr)
+            six_checks(d, env, cli)
             terminal_checks(d, env, cli, started)
         finally:
             cli("stop")
