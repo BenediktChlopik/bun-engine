@@ -40,7 +40,9 @@ A server that does not send llama.cpp's own timings is measured from outside, by
 ## All steps of PLAN.md
 
 `scripts/bantam.sh measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
-report in `runs/measure/`. `--list` shows the settings.
+report in `runs/measure/`. `--list` shows the settings. `measure rusting` does the same for the drafting settings of
+[RustingStrata](../INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060) on one card, and says in how many answers each
+setting matches the one without drafting.
 
 ## Time per layer on the boards' path
 
