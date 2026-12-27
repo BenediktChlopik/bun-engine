@@ -5055,15 +5055,23 @@ impl<'a> GpuModel<'a> {
             hid = self.tail().mtp.as_ref().unwrap().x.addr() + 4 * ((if i == 0 { nf } else { 1 } - 1) * self.row_width()) as u64;
             toks.push(d);
         }
+        // bun-engine: STRATA_DRAFTBRIDGE=1 lengthens the head's draft with text from the context (needs --spec-type).
+        if std::env::var_os("STRATA_DRAFTBRIDGE").is_some_and(|v| v == "1") {
+            let most = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
+            let most = most.min(self.tmax() - 1).min(self.ctx.saturating_sub(self.pos + 1));
+            let more = self.ngram.as_ref().map_or_else(Vec::new, |ng| ng.bridge(&toks, most.saturating_sub(toks.len() - 1)));
+            toks.extend(more);
+        }
+        let m = toks.len() - 1;
         let start = self.pos;
         let (n, next) = if smp.temp <= 0.0 {
-            self.verify_greedy(&toks, |am| (0..k_eff).take_while(|&i| am[i] == toks[i + 1]).count())?
+            self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
         } else {
             self.verify_spec_sampled(&toks, smp)?
         };
-        self.drafts.0 += k_eff;
+        self.drafts.0 += m;
         self.drafts.1 += n;
-        if n < k_eff { self.rollback(start, n + 1)?; }
+        if n < m { self.rollback(start, n + 1)?; }
         // Draft head entries past t were made from draft hidden states: the next call redoes them from main rows.
         let h = self.tail_mut().mtp.as_mut().unwrap();
         h.pos = hp + 1;

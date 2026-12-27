@@ -485,6 +485,7 @@ scripts/bantam.sh rusting tune                  # optional, up to 30 minutes and
 bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
 bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
 # for more speed, answers can differ slightly, not measured: "scripts/bantam.sh rusting tune --fast", then "scripts/bantam.sh rusting run --fast"
+# to try, never run on a card: STRATA_DRAFTBRIDGE=1 scripts/bantam.sh rusting run --fast    (longer drafts from the context, after DraftBridge)
 ```
 `--main N` takes another card (the RTX 2060), `--mtp 1` drafts, `--ctx N` sets the window (16384), and what follows `--` goes to the engine.
 The server has no key and no web page here: leave the address at 127.0.0.1. **Remove it:** delete `runs/rusting`.

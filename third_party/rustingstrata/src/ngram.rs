@@ -171,6 +171,23 @@ pub fn ngram_simple_draft_eos(
     tokens[match_pos + n..match_pos + n + take].to_vec()
 }
 
+/// bun-engine, after DraftBridge (arXiv 2612.23924), linear only: the model's first drafted tokens help to find the place.
+/// Looks for the last `key` tokens of `history` + `drafted` earlier in that text (latest place first) and returns up to
+/// `max` tokens that followed them. `drafted` is the current token and at least one drafted token; EOS ends the answer.
+pub fn bridge_extend(history: &[u32], drafted: &[u32], key: usize, max: usize, eos: &[u32]) -> Vec<u32> {
+    let total = history.len() + drafted.len();
+    if key == 0 || max == 0 || drafted.len() < 2 || total <= key {
+        return Vec::new();
+    }
+    let at = |i: usize| if i < history.len() { history[i] } else { drafted[i - history.len()] };
+    for end in (key..total).rev() {
+        if (0..key).all(|j| at(end - key + j) == at(total - key + j)) {
+            return (end..total).take(max).map(at).take_while(|t| !eos.contains(t)).collect();
+        }
+    }
+    Vec::new()
+}
+
 /// Multi-order rolling suffix matcher (n = 16 -> 4, plus unanimous-repeat n = 3) returning `(draft, matched_n)`.
 pub fn suffix_draft_with_order(tokens: &[u32], sampled: u32, max_draft: usize, eos: &[u32]) -> (Vec<u32>, usize) {
     let cur_len = tokens.len();
@@ -1043,6 +1060,11 @@ impl NgramDrafter {
         let d = self.draft(sampled, max_draft);
         let n = if d.is_empty() { 0 } else { self.last_matched_n };
         (d, n)
+    }
+
+    /// `bridge_extend` over this drafter's text, with a key of 4 tokens.
+    pub fn bridge(&self, drafted: &[u32], max: usize) -> Vec<u32> {
+        bridge_extend(&self.history, drafted, 4, max, &self.eos)
     }
 
     /// Propose up to `max_draft` tokens following `sampled` (which is not yet in `self.history`).
