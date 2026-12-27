@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh embed without a model or a card: which llama-server does it start, with what?
+"""bin/bun-engine embed without a model or a card: which llama-server does it start, with what?
 
 A stand-in takes the server's place and writes down its options. That the real server answers with these options was tried once with a small
 model; this test does not repeat it.
 """
 import os
 import subprocess
+import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -32,7 +33,7 @@ def main():
         env.update(Q4_BIN=d, EMBED_MODEL=d + "/model.gguf", CARDS="0", THREADS="3")
 
         def embed(*args, **more):
-            return subprocess.run(["bash", ROOT + "/scripts/bantam.sh", "embed", *args], env=dict(env, **more), capture_output=True, text=True, timeout=60)
+            return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "embed", *args], env=dict(env, **more), capture_output=True, text=True, timeout=60)
 
         r = embed()
         check("the CPU by default, and the card stays untouched", r.returncode == 0 and "--device none -ngl 0" in r.stdout and "cards: []" in r.stdout, r.stdout + r.stderr)
@@ -43,7 +44,7 @@ def main():
               and "--device none" not in r.stdout and r.stdout.rstrip().split("\n")[-2].endswith("--port 9000 --no-webui"), r.stdout + r.stderr)
         for bad in (["--gpu", "x"], ["--port"], ["--ctx", "1"]):
             r = embed(*bad)
-            check("refused: " + " ".join(bad), r.returncode != 0 and "bantam.sh:" in r.stderr and "args:" not in r.stdout, r.stdout + r.stderr)
+            check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "args:" not in r.stdout, r.stdout + r.stderr)
         r = embed(EMBED_MODEL=d + "/none.gguf")
         check("refused: no model, with the way to get it", r.returncode != 0 and "download embed" in r.stderr, r.stdout + r.stderr)
     print("[%s] embed" % ("PASS" if ok else "FAIL"))

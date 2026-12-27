@@ -621,7 +621,7 @@ target_link_libraries(test_expert_server PRIVATE bun_engine_fpga1768)
 add_executable(bench_board_host EXCLUDE_FROM_ALL tests/bench_board_host.cpp src/bantam/board_host.cpp src/bantam/kquant_experts.cpp src/bantam/dense_ffn.cpp)
 target_link_libraries(bench_board_host PRIVATE bun_engine_fpga1768)
 
-# GB/s of this CPU on Q4_K rows: scripts/bantam.sh cpu-speed; the launchers use it to share work between CPU and boards
+# GB/s of this CPU on Q4_K rows: bin/bun-engine cpu-speed; the launchers use it to share work between CPU and boards
 add_executable(tf_cpu_speed tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
 target_link_libraries(tf_cpu_speed PRIVATE bun_engine_fpga1768)
 

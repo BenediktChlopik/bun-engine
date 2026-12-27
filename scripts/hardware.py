@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What limits this PC: mainboard, PCIe width and speed, NUMA, RAM speed, temperatures, free disk. No root, changes nothing.
 
-usage: scripts/bantam.sh hardware [--json]
+usage: bin/bun-engine hardware [--json]
 Reads /sys and /proc, udev's memory data (udevadm) and nvidia-smi; what none of them says is "unknown".
 """
 import argparse

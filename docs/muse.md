@@ -19,9 +19,9 @@ The quality numbers are the authors' (WikiText-2, state of December 2026), not o
 one much worse**.
 
 ```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse
-scripts/bantam.sh muse --ctx 16384
+bin/bun-engine build-fast
+bin/bun-engine download muse
+bin/bun-engine muse --ctx 16384
 ```
 
 - **Boards:** not usable with the ternary files; `muse.py` gives them Q4_K layers only.
@@ -52,13 +52,13 @@ assumes enough RAM.
   1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
 
 ```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse
-scripts/bantam.sh pools plan configs/pools-rtx3060.json   # check, starts nothing
-scripts/bantam.sh pools up configs/pools-rtx3060.json     # needs Qwen4 set up too (strata setup)
+bin/bun-engine build-fast
+bin/bun-engine download muse
+bin/bun-engine pool plan configs/pools-rtx3060.json       # check, starts nothing
+bin/bun-engine pool up configs/pools-rtx3060.json         # needs Qwen4 set up too (strata setup)
 ```
 
-Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 scripts/bantam.sh muse --ctx 16384`.
+Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 bin/bun-engine muse --ctx 16384`.
 `--dflash` with Meta's draft model needs about 2 GB more, which a single 3060 does not have beside these files (for one card see
 [`--fast`](#--fast-drafting-with-a-small-model)); with a second card not tested.
 
@@ -78,15 +78,15 @@ For the most tok/s on one card. Measured figures are those of [0xVirlx](https://
    such as rewriting a file.
 
 ```bash
-scripts/bantam.sh build-fast                        # also after an update: the kernel is a patch
-scripts/bantam.sh download muse-iq3                 # 11.1 GB, checksum checked
+bin/bun-engine build-fast                           # also after an update: the kernel is a patch
+bin/bun-engine download muse-iq3                    # 11.1 GB, checksum checked
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
-scripts/bantam.sh muse --ctx 16384 --dry-run        # check: "CPU     : feed-forward weights of 0 layers"
-scripts/bantam.sh muse --ctx 16384
+bin/bun-engine muse --ctx 16384 --dry-run           # check: "CPU     : feed-forward weights of 0 layers"
+bin/bun-engine muse --ctx 16384
 ```
 
 - **Keep other programs off the card.** Layers that do not fit run on the CPU, many times slower; the plan says so and names the programs.
-- Less thinking gives an answer sooner (fewer tokens, not more per second): `scripts/bantam.sh muse -- --chat-template-kwargs
+- Less thinking gives an answer sooner (fewer tokens, not more per second): `bin/bun-engine muse -- --chat-template-kwargs
   '{"reasoning_effort":"low"}'`. The model's default is the highest effort; with `low` they passed 17 of their 18 test tasks.
 - **Not taken over:** their mixed KV cache for a 256K window (we keep q4_0 everywhere) and their kernel for IQ2_S (no gain
   in their data).
@@ -94,9 +94,9 @@ scripts/bantam.sh muse --ctx 16384
 ### `--fast`: drafting with a small model
 
 ```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-fast                # 13.5 GB, checksums checked (--verify-only: only check the files)
-CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
+bin/bun-engine build-fast
+bin/bun-engine download muse-fast                   # 13.5 GB, checksums checked (--verify-only: only check the files)
+CARDS=0 bin/bun-engine muse --fast --ctx 16384
 ```
 
 - **What it takes:** ISTA-DASLab's [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF) (12.6 GB, about
@@ -108,14 +108,14 @@ CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
   [two 3060s and a 4-bit file](https://udero.io/blog/running-muse-glimmer-15-30b-dflash-2-at-67-toks-with-576k-context-on-dual-rtx-3060-12gb),
   but on one 3060 with a 3-bit file 4x on one coding task and
   [no gain on average over agent tasks](https://www.alphaxiv.org/abs/2612.muse-glimmer-1-5-30b-speed-reports-dflash-2.pdf).
-- **Compare on your own work:** `scripts/bantam.sh bench --runs 3` with `--fast`, then with `MUSE_MODEL` set to the same file without it.
+- **Compare on your own work:** `bin/bun-engine bench --runs 3` with `--fast`, then with `MUSE_MODEL` set to the same file without it.
   `DFLASH_N=8` drafts more tokens per step (default 4).
 
 ### `--draft-alpha`: draft length by confidence
 
 ```bash
-scripts/bantam.sh build-fast                                   # once: patches/fast-engine/05 and 06
-CARDS=0 scripts/bantam.sh muse --fast --draft-alpha 2.2 --ctx 16384
+bin/bun-engine build-fast                                      # once: patches/fast-engine/05 and 06
+CARDS=0 bin/bun-engine muse --fast --draft-alpha 2.2 --ctx 16384
 ```
 
 Without it the draft model drafts 4 tokens each time. With it, it drafts up to 15 and the engine hands Muse only as many as the draft model is
@@ -126,7 +126,7 @@ reports about 10 % over plain DFlash on Qwen3, on data-centre GPUs.
 ### `--lookup`: drafts from files and earlier requests
 
 ```bash
-CARDS=0 scripts/bantam.sh muse --ctx 16384 --lookup ~/code/my-project        # several folders: A:B
+CARDS=0 bin/bun-engine muse --ctx 16384 --lookup ~/code/my-project           # several folders: A:B
 ```
 
 `ngram-mod` (on by default) copies from the running chat once 24 tokens match. The draft store of [AgSpec](https://arxiv.org/abs/2610.01108)
@@ -145,9 +145,9 @@ Muse also runs on the Muse Glimmer engine of [Strata](https://github.com/Niko122
 compared with llama.cpp, which stays the default. **Nothing of it has run on a card.**
 
 ```bash
-scripts/bantam.sh download muse-fast        # the 3-bit file (12.6 GB), if it is not there yet
-scripts/bantam.sh strata setup --muse       # Strata's installer: its engine (about 600 MB with CUDA 13, 900 MB with CUDA 12) and tokenizer; your model file stays where it is
-bin/bun-engine start muse --strata          # or scripts/bantam.sh muse --strata; OpenAI API on 127.0.0.1:8080
+bin/bun-engine download muse-fast           # the 3-bit file (12.6 GB), if it is not there yet
+bin/bun-engine strata setup --muse          # Strata's installer: its engine (about 600 MB with CUDA 13, 900 MB with CUDA 12) and tokenizer; your model file stays where it is
+bin/bun-engine start muse --strata          # or bin/bun-engine muse --strata; OpenAI API on 127.0.0.1:8080
 ```
 
 - **Files:** the IQ3_XXS file of `download muse-fast` (the default), or Meta's Q4_K file of `download muse-q4k` with `MUSE_MODEL` set to it (set up each
@@ -160,7 +160,7 @@ bin/bun-engine start muse --strata          # or scripts/bantam.sh muse --strata
   in RAM, and those feed-forward layers run there. Strata's setup warns that 16 GB of RAM is little; that warning is about its large Qwen models.
 - **Drafting:** the engine drafts from text that came up before; with these files it uses no draft model on a 12 GB card.
 - **Driver:** below 580 setup takes the CUDA 12 engine (575.51 or newer).
-- **Compare:** after the setup, `scripts/bantam.sh measure muse` also has the row "3-bit in Strata" (and "Q4_K in Strata"), with the same three
+- **Compare:** after the setup, `bin/bun-engine measure muse` also has the row "3-bit in Strata" (and "Q4_K in Strata"), with the same three
   questions.
 
 ## What the planner chooses by itself
@@ -187,16 +187,16 @@ At 256K on this card, [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3
 `--dry-run` prints where the memory goes (`VRAM    :`), and `--plan-compare` the result for every KV type and buffer size:
 
 ```bash
-scripts/bantam.sh muse --ctx 262144 --dry-run
-scripts/bantam.sh muse --ctx 262144 --plan-compare
-scripts/bantam.sh bench --runs 3 --json muse.json    # the running server: tok/s, drafts accepted
+bin/bun-engine muse --ctx 262144 --dry-run
+bin/bun-engine muse --ctx 262144 --plan-compare
+bin/bun-engine bench --runs 3 --json muse.json       # the running server: tok/s, drafts accepted
 ```
 
 ### `--kv-host`: the big part of the KV cache in RAM
 
 ```bash
-scripts/bantam.sh build-fast                                   # once: patches/fast-engine/04
-CARDS=0 scripts/bantam.sh muse --ctx 262144 --kv-host
+bin/bun-engine build-fast                                      # once: patches/fast-engine/04
+CARDS=0 bin/bun-engine muse --ctx 262144 --kv-host
 ```
 
 Muse has 39 layers with a sliding window of 2048 tokens and 13 that look at the whole conversation. At 256K their `q4_0` caches hold 27 and
@@ -204,7 +204,7 @@ Muse has 39 layers with a sliding window of 2048 tokens and 13 that look at the 
 
 - **Fits (estimate):** at 256K with 11,200 MiB free all 52 layers then stay on the card; without it 5 go to the CPU.
 - **Speed: not measured.** The CPU reads the cache of those layers for every token, so it gets slower as the conversation grows: at a full
-  window at least 30 ms per token (937 MiB at 30 GB/s). Compare with and without (`scripts/bantam.sh bench --fill 30000`).
+  window at least 30 ms per token (937 MiB at 30 GB/s). Compare with and without (`bin/bun-engine bench --fill 30000`).
 
 llama.cpp alone has `--cache-type-k-swa` / `--cache-type-v-swa` with the same patch: own types for the sliding-window layers. Left unset they
 follow `--kv`, so everything is `q4_0`.
@@ -226,12 +226,12 @@ follow `--kv`, so everything is `q4_0`.
 ## Q4_K with the boards
 
 ```bash
-scripts/bantam.sh build-fast                       # llama.cpp that knows the model, and the FPGA plugin for it
-scripts/bantam.sh download muse-q4k                # Meta's Q4_K file, 15.7 GB
+bin/bun-engine build-fast                          # llama.cpp that knows the model, and the FPGA plugin for it
+bin/bun-engine download muse-q4k                   # Meta's Q4_K file, 15.7 GB
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
-CARDS=4 scripts/bantam.sh muse --dry-run           # shows the plan
-CARDS=4 scripts/bantam.sh muse --ctx 16384         # OpenAI API on 127.0.0.1:8080; CARDS=0: GPUs + CPU
-scripts/bantam.sh download muse-dflash             # optional: draft model, 1.9 GB of VRAM; then add --dflash and compare with "bench"
+CARDS=4 bin/bun-engine muse --dry-run              # shows the plan
+CARDS=4 bin/bun-engine muse --ctx 16384            # OpenAI API on 127.0.0.1:8080; CARDS=0: GPUs + CPU
+bin/bun-engine download muse-dflash                # optional: draft model, 1.9 GB of VRAM; then add --dflash and compare with "bench"
 ```
 
 `MUSE_MODEL=/path/file.gguf` runs another file. The boards take only layers whose three feed-forward tensors are Q4_K; Q4_K_S fits, in
@@ -252,7 +252,7 @@ Here the boards do useful work even for one chat: they replace slow CPU memory, 
 channel at 175 MHz, the CPU works through its weights at the speed that is measured at every start (0.2 s). The share with the shortest time wins, usually the one where both finish
 together. With one board it is large enough that all remaining layers fit.
 
-- `scripts/bantam.sh cpu-speed` prints that speed, `--cpu-bw GB/S` replaces it. Without the measuring tool (old build) 15 GB/s are assumed.
+- `bin/bun-engine cpu-speed` prints that speed, `--cpu-bw GB/S` replaces it. Without the measuring tool (old build) 15 GB/s are assumed.
   Too low only leaves the CPU waiting; too high makes the boards wait, and then a share can be slower than none.
 - The CPU's rows stay in RAM, 0.8 to 2.2 GB in the table below, more with a faster CPU. The plan prints how much.
 - With `--dflash` a step has several tokens. 1 to 4 cost the boards the same time but not the CPU, so the speed is measured with that many
@@ -280,8 +280,8 @@ For the Q4_K file. **Estimates, nothing measured** (`scripts/estimate_tps.py`): 
 ## Several users
 
 ```bash
-CARDS=4 scripts/bantam.sh muse --users 4 --ctx 65536     # 4 answers at a time; --ctx is shared: 16,384 tokens each
-CARDS=4 scripts/bantam.sh serve --muse --users 4         # a key per person, --ctx is per person (INSTALLATION.md, "Several people")
+CARDS=4 bin/bun-engine muse --users 4 --ctx 65536        # 4 answers at a time; --ctx is shared: 16,384 tokens each
+CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --ctx is per person (INSTALLATION.md, "Several people")
 ```
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.

@@ -3,7 +3,7 @@
 Strata already guesses the next tokens by looking them up in the request's own prompt and answer, and the model checks each guess. The **draft store** adds text
 that the request does not contain, after [AgSpec](https://arxiv.org/abs/2610.01108). A guess that is wrong costs time, not correctness.
 
-**Muse** has the same store: `scripts/bantam.sh muse --lookup DIR` ([docs/muse.md](muse.md#--lookup-drafts-from-files-and-earlier-requests)). This page is about Strata.
+**Muse** has the same store: `bin/bun-engine muse --lookup DIR` ([docs/muse.md](muse.md#--lookup-drafts-from-files-and-earlier-requests)). This page is about Strata.
 
 > **Never run on a GPU.** The store's code and the replay are tested on a CPU. The engine with the store has not been compiled with CUDA yet.
 
@@ -12,8 +12,8 @@ that the request does not contain, after [AgSpec](https://arxiv.org/abs/2610.011
 Building needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; running needs `strata setup` as before.
 
 ```bash
-scripts/bantam.sh strata lookup build                      # once: our own engine in runs/strata/lookup, the installed one stays
-scripts/bantam.sh strata run --lookup ~/code/my-project    # several folders: A:B
+bin/bun-engine strata lookup build                         # once: our own engine in runs/strata/lookup, the installed one stays
+bin/bun-engine strata run --lookup ~/code/my-project       # several folders: A:B
 ```
 
 | Option of `strata run` | Guesses also come from |
@@ -44,7 +44,7 @@ of an answer can hint at what another client sent. Do not use it on a server sha
 Count it on your own sessions, without a GPU or the model (needs the model's tokenizer from `strata setup`):
 
 ```bash
-scripts/bantam.sh strata lookup replay ~/.claude/projects/*my-project*/*.jsonl --lookup ~/code/my-project
+bin/bun-engine strata lookup replay ~/.claude/projects/*my-project*/*.jsonl --lookup ~/code/my-project
 ```
 
 A first measurement, **indicative only**: edits and new files from recent commits of this repository (up to `cca657d`), written as tool calls, up to 7 guesses a step. The tokenizer
@@ -58,7 +58,7 @@ was a stand-in (30,000 tokens, trained on Strata's source), and there was no dra
 | the 81 edits, the file not in the chat | 1.76 | 2.70 | 35 % |
 
 The last row is an upper bound: a model cannot quote lines it has not seen. **So expect little in normal agent work.** Fewer steps is also not the same as less
-time: a step with guesses costs more on the GPU. Whether it pays off has to be measured there (`scripts/bantam.sh bench`). The memory of earlier requests was not
+time: a step with guesses costs more on the GPU. Whether it pays off has to be measured there (`bin/bun-engine bench`). The memory of earlier requests was not
 measured.
 
 ## Code

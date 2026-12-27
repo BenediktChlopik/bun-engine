@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
+"""bin/bun-engine tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
 
 Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
 CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.
@@ -20,7 +20,7 @@ from bench_tps import filled, measure  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
-LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace it
+LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster"]  # the tests replace it
 # settings that are not options of "cluster" but variables of the environment
 VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
         "short_spin": {"BUN_ENGINE_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
@@ -181,7 +181,7 @@ def main():
     env.update(variables(best["config"]))
     path = STATE + "/start-tuned.sh"
     with open(path, "w") as f:
-        f.write("#!/usr/bin/env bash\n# written by scripts/bantam.sh tune: %.1f tok/s\n%s exec %s \"$@\"\n"
+        f.write("#!/usr/bin/env bash\n# written by bin/bun-engine tune: %.1f tok/s\n%s exec %s \"$@\"\n"
                 % (best["gen"], " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(best["config"])))))
     os.chmod(path, 0o755)
     print("best    : %s, %.1f tok/s (first try: %s)\nstart it: %s" % (best["label"], best["gen"], "%.1f" % results[0]["gen"] if "gen" in results[0] else "failed", path))

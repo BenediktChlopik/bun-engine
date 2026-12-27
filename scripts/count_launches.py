@@ -5,7 +5,7 @@ usage: count_launches.py LLAMA_DIR [--arch 610,800] [--types ud|bf16|same] [--la
 LLAMA_DIR is a llama.cpp source tree with a shared-library build in build/bin (CPU is enough). It is only read.
 The model is a header without weights (a sparse file), loaded with no_alloc. The graph is the one libllama builds for one token. The fusions
 are decided by llama.cpp's own fusion.cu (count_launches.cpp compiles it with stubs). See docs/gpu-launches.md for what that leaves out.
---arch:  the compiled CUDA architectures; 610,800 is what bantam.sh build-fast uses, 610,750,800 adds Turing
+--arch:  the compiled CUDA architectures; 610,800 is what bun-engine build-fast uses, 610,750,800 adds Turing
 --types: ud = the types that explain Bantam's profile (hyper-connections Q8_0, router quantized; a deduction, see the doc);
          bf16 = the trunk types of AitherZeal. The routed experts are IQ3 in both;
          same = ud with the experts in the shared expert's type (Q4_K), which lets the routed + shared expert fusion match

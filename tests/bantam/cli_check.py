@@ -127,7 +127,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["model", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "embed", "speak", "pool", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -411,6 +411,52 @@ def pool_checks(d, env, cli):
     check("pool mode: only per-card and bundled", r.returncode != 0 and "per-card" in r.stderr and cfg() == before, out(r))
 
 
+def terminal_checks(d, env, cli, started):
+    """the commands that were scripts/bantam.sh: all there, words in their order, and the servers "start" got with them"""
+    listed = [" ".join(c["words"]) for c in json.loads(cli("help", "--json").stdout)["commands"]]
+    old = ("build split-model pack check run build-fast cluster worker tune muse build-glimmer15 embed speak strata trunk4 lora ternary serve users "
+           "dual board cpu-speed hardware rusting bench measure download layers update").split() + ["pool example", "pool plan", "pool up"]
+    check("every command of the old bantam.sh is a command", not [x for x in old if x not in listed], [x for x in old if x not in listed])
+
+    os.makedirs(d + "/path")
+    with open(d + "/path/python3", "w") as f:  # stands in for the scripts: says what it got, and which signals it ignores
+        f.write('#!/bin/sh\necho "args: $*"\ngrep SigIgn /proc/$$/status\n')
+    os.chmod(f.name, 0o755)
+    path = d + "/path:" + env["PATH"]
+    for words, want in ((["strata", "run", "--fill", "2000", "--", "-x"], "scripts/strata.py run --fill 2000 -- -x"),
+                        (["rusting", "run", "--fast", "-h"], "scripts/rusting.py run --fast -h"),
+                        (["pools", "plan", "a.json"], "scripts/pools.py plan a.json"),
+                        (["serve", "--users", "2"], "scripts/users.py serve --users 2"),
+                        (["build-glimmer15"], "scripts/glimmer15.py build"),
+                        (["muse", "--users", "2", "--glimmer15"], "scripts/glimmer15.py run --users 2")):
+        r = cli(*words, PATH=path, CARDS="0")
+        lines = r.stdout.splitlines()
+        check(words[0] + ": the words go on as they are", r.returncode == 0 and lines[0].endswith("/" + want), r.stdout + r.stderr)
+    check("what takes over gets broken pipes as usual", not int(lines[1].split()[1], 16) & 1 << signal.SIGPIPE - 1, lines)
+    r = cli("run", CARDS="9")
+    check("refused: CARDS=9", r.returncode != 0 and "CARDS must be 0..8" in r.stderr, r.stdout + r.stderr)
+    r = cli("help", "run")
+    check("help COMMAND says more about it", "--quant UD-IQ3_XXS --mtp" in r.stdout and "CPU_SHARE" in r.stdout, r.stdout + r.stderr)
+    check("help of an unknown command is refused", cli("help", "nothing").returncode != 0)
+    r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
+    check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
+
+    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
+        port = free_port()
+        more = ["some-model"] if name == "ternary" else []
+        r = cli("start", name, "--port", port, *more)
+        check("start " + name, r.returncode == 0 and started() == words + ["--port", port] + more, r.stdout + r.stderr)
+        cli("stop")
+
+    os.makedirs(d + "/old")
+    with open(d + "/old/start-tuned.sh", "w") as f:
+        f.write('#!/usr/bin/env bash\n# tuned\n exec /some/where/scripts/bantam.sh strata run "$@"\n')
+    r = cli("status", STRATA_DIR=d + "/old")
+    with open(d + "/old/start-tuned.sh") as f:
+        text = f.read()
+    check("a start-tuned.sh that calls the old script now calls this tool", "exec /some/where/bin/bun-engine strata run" in text and "note" in r.stderr, text + r.stderr)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
@@ -506,9 +552,10 @@ def main():
 
             r = cli("start", "muse", "--dry-run", STANDIN="fail")
             check("--dry-run stays in the foreground", r.returncode == 1 and "not even attention" in r.stderr and not os.path.exists(d + "/state/muse.json"), r.stdout + r.stderr)
-            for bad in (["start"], ["start", "x"], ["stop", "x"], ["start", "muse", "--port", "no"], ["nothing"]):
+            for bad in (["start"], ["start", "x"], ["stop", "x"], ["start", "muse", "--port", "no"], ["start", "ternary"], ["nothing"]):
                 r = cli(*bad)
                 check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr, r.stdout + r.stderr)
+            terminal_checks(d, env, cli, started)
         finally:
             cli("stop")
         web_checks(d, env, cli)

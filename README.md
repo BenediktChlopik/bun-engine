@@ -20,6 +20,7 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] Muse (3-bit or Q4_K) also on Strata, to compare: `strata setup --muse`, `muse --strata` ([how](docs/muse.md#muse-on-strata))
 - [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
 - [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
+- [x] One command line: `bin/bun-engine` took over everything `scripts/bantam.sh` did (same names, `model` is now `split-model`); tried with stand-ins, not on a card
 - [x] `embed` (embeddings on the CPU) and `measure muse|qwen|rusting` (one report of all measuring steps)
 - [x] `speak`: text to speech with NeuTTS Mini 1 on the CPU ([how](INSTALLATION.md#speech-text-to-speech), [#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
 - [x] `lora`: tools to check, convert and load a coding adapter, not yet run with the real one ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
@@ -185,7 +186,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
 - **`measure qwen`** (`de2e064`): the report shows the most RAM and swap in use, and also tries the window in 4 bits. **Nothing measured on a card yet.**
 - **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#8-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
-- **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`. Download, setup, tune and bench stay with `scripts/bantam.sh`.
+- **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`.
 - **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
 - **Fix** (`45e11a1`): with a 64K window `strata tune` skipped all its long-prompt tries.
 - **Strata on a GTX 1660** (`99a300b`): `strata tune` tries settings for a card without tensor cores, and keeps exact ones that only read prompts faster ([notes](INSTALLATION.md#a-gtx-1660-computes-the-model)). **Not run on a GPU.**
@@ -406,7 +407,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - [`0eeae94`](https://github.com/BenediktChlopik/bun-engine/commit/0eeae94) host: above 64K context use Bantam's engine and q4\_0 KV by default
 - [`5a13fcf`](https://github.com/BenediktChlopik/bun-engine/commit/5a13fcf) docs: README for 256K context
 - [`afa344a`](https://github.com/BenediktChlopik/bun-engine/commit/afa344a) docs: tune first, laptop as a third GPU, caution on the upper estimates
-- [`6f965bb`](https://github.com/BenediktChlopik/bun-engine/commit/6f965bb) **bench: scripts/bantam.sh tune measures one setting after another and keeps the fastest**
+- [`6f965bb`](https://github.com/BenediktChlopik/bun-engine/commit/6f965bb) **bench: bin/bun-engine tune measures one setting after another and keeps the fastest**
 - [`56ae3f8`](https://github.com/BenediktChlopik/bun-engine/commit/56ae3f8) host: newer engine for one GPU, draft experts on the GPU, expert cache on the main GPU only (--experts main)
 - [`1cddb9b`](https://github.com/BenediktChlopik/bun-engine/commit/1cddb9b) host: fixed placement with --rpc; docs: laptop GPU as a second machine
 - [`5d7083c`](https://github.com/BenediktChlopik/bun-engine/commit/5d7083c) docs: speed estimates for FPGAs next to two GPUs
@@ -509,41 +510,41 @@ builds: set up one of the two first.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
-scripts/bantam.sh download UD-IQ3_XXS   # ~28 GB
-scripts/bantam.sh strata setup          # ~20 GB more
-scripts/bantam.sh strata run            # http://127.0.0.1:8080/v1
+bin/bun-engine download UD-IQ3_XXS      # ~28 GB
+bin/bun-engine strata setup             # ~20 GB more
+bin/bun-engine strata run               # http://127.0.0.1:8080/v1
 ```
 
 Muse Glimmer (GPUs + CPU; untested with the real file):
 
 ```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse         # 11.7 GB
-CARDS=0 scripts/bantam.sh muse --ctx 16384
+bin/bun-engine build-fast
+bin/bun-engine download muse            # 11.7 GB
+CARDS=0 bin/bun-engine muse --ctx 16384
 ```
 
 One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
 untested with our build):
 
 ```bash
-scripts/bantam.sh build-fast
-scripts/bantam.sh download muse-fast    # 13.5 GB
-CARDS=0 scripts/bantam.sh muse --fast --ctx 16384
+bin/bun-engine build-fast
+bin/bun-engine download muse-fast       # 13.5 GB
+CARDS=0 bin/bun-engine muse --fast --ctx 16384
 ```
 
 **Measure your PC** (nothing is measured yet): after the download, this starts one setting after another and writes one report to send back
 ([what it runs](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). Stop a running server first.
 
 ```bash
-CARDS=0 scripts/bantam.sh measure muse    # report: runs/measure/muse.md
-scripts/bantam.sh measure qwen            # after "strata setup"
+CARDS=0 bin/bun-engine measure muse       # report: runs/measure/muse.md
+bin/bun-engine measure qwen               # after "strata setup"
 ```
 
 Pure ternary instead:
 
 ```bash
-scripts/bantam.sh download muse-ternary   # 8.8 GB
-MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 scripts/bantam.sh muse --ctx 16384
+bin/bun-engine download muse-ternary      # 8.8 GB
+MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf CARDS=0 bin/bun-engine muse --ctx 16384
 ```
 
 **In the background, with short commands:** `bin/bun-engine` starts the same servers, waits until they answer and keeps them running after the
@@ -575,10 +576,10 @@ bun-engine web                        # the same as a web page, see "Web page" b
 
 With more hardware than the target PC:
 
-- **A second GPU:** Qwen4 and Muse at once, `pools up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
+- **A second GPU:** Qwen4 and Muse at once, `pool up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
 - **An FPGA board:** a second model on it, `board pack`, then `dual --strata` (needs more RAM)
 
-All run as `scripts/bantam.sh <command>`. [Full options](INSTALLATION.md#which-setup-fits)
+All run as `bin/bun-engine <command>`. [Full options](INSTALLATION.md#which-setup-fits)
 
 ## 🧱 Several models: the pool
 
@@ -604,7 +605,7 @@ bun-engine model use qwen qwen-agent          # run exactly these, unload the re
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](INSTALLATION.md#several-qwen4-models).
 
-The list is `runs/pools.json`; `scripts/bantam.sh pools up` runs the same file in the foreground. With two cards both can be loaded:
+The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
 
 ```json
 {"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},

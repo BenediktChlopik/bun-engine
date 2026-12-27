@@ -131,8 +131,8 @@ def main():
         env.update(SPEAK_VENV=d + "/venv", SPEAK_MODEL=d + "/model", SPEAK_VOICES=d + "/voices", FAKE_LOG=d + "/log", MEASURE_DIR=d + "/measure",
                    BUN_ENGINE_STATE=d + "/state", PYTHONDONTWRITEBYTECODE="1", CARDS="0")
 
-        def bantam(*args, **more):
-            return subprocess.run(["bash", ROOT + "/scripts/bantam.sh", *args], env=dict(env, **more), capture_output=True, text=True, timeout=60)
+        def tool(*args, **more):
+            return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *args], env=dict(env, **more), capture_output=True, text=True, timeout=60)
 
         def calls(kind):
             try:
@@ -144,21 +144,21 @@ def main():
         def out(r):
             return r.stdout + r.stderr
 
-        r = bantam("speak", SPEAK_VENV=d + "/none")
+        r = tool("speak", SPEAK_VENV=d + "/none")
         check("without the environment: says to set it up", r.returncode != 0 and "speak setup" in r.stderr, out(r))
-        r = bantam("speak")
+        r = tool("speak")
         check("without the model: says to download it", r.returncode != 0 and "download neutts" in r.stderr and not calls("open"), out(r))
-        r = bantam("download", "neutts", FAKE_REFUSE="1")
+        r = tool("download", "neutts", FAKE_REFUSE="1")
         check("terms not accepted: says where, and how to log in", r.returncode != 0 and "huggingface.co/neuphonic/neutts-mini-1" in r.stderr
               and "hf auth login" in r.stderr, out(r))
-        r = bantam("download", "neutts")
+        r = tool("download", "neutts")
         got = calls("download")[-1] if calls("download") else []
         check("download: the pinned commit, two model files and config.json", r.returncode == 0 and got == [
             speak.REPO, speak.REVISION, ["config.json", "neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"], d + "/model"], (got, out(r)))
-        r, r2 = bantam("download", "neutts-clone"), bantam("download", "neutts-japanese")
+        r, r2 = tool("download", "neutts-clone"), tool("download", "neutts-japanese")
         check("download: cloning and Japanese on their own", r.returncode == 0 and r2.returncode == 0 and os.path.isfile(d + "/model/japanese/sys.dic")
               and [c[2] for c in calls("download")[-2:]] == [[speak.ENCODER_FILE], ["japanese/*"]], out(r) + out(r2))
-        check("download: an unknown name is refused", bantam("download", "neutts-x").returncode != 0)
+        check("download: an unknown name is refused", tool("download", "neutts-x").returncode != 0)
 
         os.makedirs(d + "/voices")
         for name, data in (("bene.de.wav", ""), ("bene.de.txt", "Hallo, das bin ich.\n"), ("stumm.wav", "")):
@@ -168,7 +168,7 @@ def main():
         port = free_port()
         url = "http://127.0.0.1:%d" % port
         with open(d + "/server.log", "w") as log:
-            server = subprocess.Popen(["bash", ROOT + "/scripts/bantam.sh", "speak", "--port", str(port), "--threads", "2"], env=env,
+            server = subprocess.Popen([sys.executable, ROOT + "/bin/bun-engine", "speak", "--port", str(port), "--threads", "2"], env=env,
                                       stdout=log, stderr=log, start_new_session=True)
 
         def ask(body, path="/v1/audio/speech", **headers):
@@ -242,7 +242,7 @@ def main():
             os.killpg(server.pid, signal.SIGKILL)
             server.wait()
 
-        r = bantam("speak", "measure", "--repeat", "2")
+        r = tool("speak", "measure", "--repeat", "2")
         report = open(d + "/measure/speak.md").read() if r.returncode == 0 else ""
         check("measure: both languages, twice, with the memory", r.returncode == 0 and report.count("\n| de |") == 2 and report.count("\n| en |") == 2
               and "Most memory" in report, out(r))

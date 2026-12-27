@@ -1,4 +1,4 @@
-"""scripts/bantam.sh strata lookup   drafts from text outside the request, after AgSpec (arXiv 2610.01108), inside Strata (docs/lookup.md)
+"""bin/bun-engine strata lookup      drafts from text outside the request, after AgSpec (arXiv 2610.01108), inside Strata (docs/lookup.md)
 
 lookup build [-- cmake options]   compile the engine with the draft store (patches/strata) beside the installed one; needs the CUDA toolkit
 lookup replay SESSION...          recorded sessions: tokens per step with and without the store. CPU only, no model
@@ -83,13 +83,13 @@ def build(argv):
     engine = cuda_build(argv, "lookup build", PATCHES, TREE, BUILD)
     if MARK not in open(engine, "rb").read():
         die("%s is built without the draft store" % engine)
-    say("built   : %s\nnow     : scripts/bantam.sh strata run --lookup /your/project" % engine)
+    say("built   : %s\nnow     : bin/bun-engine strata run --lookup /your/project" % engine)
 
 
 def build_own(argv):
     """"strata build": the pinned source with the fork kernels of patches/strata-forks, beside the installed engine"""
     engine = cuda_build(argv, "strata build", FORKS, S.STATE + "/own/src", S.STATE + "/own/build")
-    say("built   : %s\nnow     : scripts/bantam.sh strata run --own     (which fork kernels are faster here: scripts/bantam.sh strata tune --own)" % engine)
+    say("built   : %s\nnow     : bin/bun-engine strata run --own        (which fork kernels are faster here: bin/bun-engine strata tune --own)" % engine)
 
 
 # ---- settings of a run
@@ -120,7 +120,7 @@ def store_env(a, tokenizer):
 def configure(cfg, a):
     """the run config of "run --lookup...": our engine instead of the installed one, and the store's settings"""
     if not os.path.isfile(ENGINE) and not a.dry_run:
-        die("--lookup needs the engine with the draft store: scripts/bantam.sh strata lookup build")
+        die("--lookup needs the engine with the draft store: bin/bun-engine strata lookup build")
     cfg["exe"] = ENGINE
     return store_env(a, cfg.get("tokenizer"))
 

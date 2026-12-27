@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run one ordinary quant (UD-IQ3_XXS ...) on several GPUs plus the FPGA boards. Started by: scripts/bantam.sh cluster
+"""Run one ordinary quant (UD-IQ3_XXS ...) on several GPUs plus the FPGA boards. Started by: bin/bun-engine cluster
 
-  scripts/bantam.sh cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P]
+  bin/bun-engine cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P]
                             [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--experts auto|cache|misses|place] [--dry-run] [-- extra llama-server args]
 
 Every GPU gets whole layers. The "main" GPU (the fastest one in this machine) has the last layers and the output; each other GPU
@@ -159,7 +159,7 @@ def options():
     ap = argparse.ArgumentParser(usage=__doc__)
     lib.common_options(ap)
     ap.add_argument("--cpu-share", type=float, default=0.5)
-    ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally (scripts/bantam.sh serve)")
+    ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally (bin/bun-engine serve)")
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16, above 64K context q4_0")
     ap.add_argument("--mtp", action="store_true")
     ap.add_argument("--dflash", default="", metavar="GGUF", help="draft with this DFlash2 model instead of the MTP head (newer engine only)")
@@ -300,7 +300,7 @@ def command(a, plan, pinned, fpga, cpu):
         else:
             cmd += ["-b", str(a.ub)]
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow. "
-                "Run scripts/bantam.sh build-fast again and use ENGINE=fast")
+                "Run bin/bun-engine build-fast again and use ENGINE=fast")
     if layers:
         busy_cpu = bool(cpu) and not plan.misses  # layers whose experts llama.cpp computes on the CPU
         env.update(lib.board_env(a, threads, busy_cpu), BUN_ENGINE_LAYERS=",".join(map(str, sorted(layers))))

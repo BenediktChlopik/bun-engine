@@ -12,7 +12,7 @@ On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not
 
 The main path: a GTX 1660 (6 GB, no tensor cores). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).
 Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
-[`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) runs the server in the background; downloading and setting up stay with `scripts/bantam.sh`.
+[`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) is the one command line: it downloads, sets up and runs the servers.
 
 **What was tested (2026-12-26): only without hardware.** Stand-ins played an RTX 2060, a GTX 1660 and both. The dry runs of `strata setup` and `strata run`
 and Strata's own PC check took the cards. No model was downloaded, installed or run, so there is **no measured speed**.
@@ -34,9 +34,9 @@ Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On 
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
-scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --ctx 262144 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the GTX 1660
-scripts/bantam.sh strata setup --ctx 262144            # check: the last line starts with "ready"
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine strata setup --ctx 262144 --dry-run     # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the GTX 1660
+bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
 bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the GTX 1660 computes;
                                                        # "window" says 262144 tokens, 32768 of them on the card. A RAM warning is expected
 bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
@@ -74,14 +74,14 @@ before the next: `tune` overwrites `runs/strata/start-tuned.sh`, and `measure` s
 
 ```bash
 # GTX 1660 (issue #16), the card this PC mostly has
-scripts/bantam.sh strata tune --main 1 --helpers none      # an hour or more; check: the last lines start with "best" and "start it"
-scripts/bantam.sh strata check                             # check: "same answers" or "nothing to check"
-MEASURE_DIR=runs/measure/1660 scripts/bantam.sh measure qwen --fill 245000 -- --main 1 --helpers none
+bin/bun-engine strata tune --main 1 --helpers none         # an hour or more; check: the last lines start with "best" and "start it"
+bin/bun-engine strata check                                # check: "same answers" or "nothing to check"
+MEASURE_DIR=runs/measure/1660 bin/bun-engine measure qwen --fill 245000 -- --main 1 --helpers none
 
 # RTX 2060 (issue #14): the same with its number
-scripts/bantam.sh strata tune --main 0 --helpers none
-scripts/bantam.sh strata check
-MEASURE_DIR=runs/measure/2060 scripts/bantam.sh measure qwen --fill 245000 -- --main 0 --helpers none
+bin/bun-engine strata tune --main 0 --helpers none
+bin/bun-engine strata check
+MEASURE_DIR=runs/measure/2060 bin/bun-engine measure qwen --fill 245000 -- --main 0 --helpers none
 ```
 
 Send back `runs/measure/2060/qwen.md` and `runs/measure/1660/qwen.md`. Each has the speed in a new chat and behind 245,000 tokens, the most RAM
@@ -102,7 +102,7 @@ faster behind the long prompt. If 32,768 does not start at all, it goes on with 
 | Both models with an RTX 3060 12 GB (not this PC's card any more) | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
 | Muse Glimmer 30B (ternary) | sections 0, 1b, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
-| Any other ternary GGUF from Hugging Face | sections 0, 1b, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
+| Any other ternary GGUF from Hugging Face | sections 0, 1b, 2, then `bin/bun-engine ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
 
 ### Model download pages
 
@@ -124,8 +124,8 @@ Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file
 
 ```bash
 git submodule update --init
-scripts/bantam.sh build-fast                          # needs the CUDA toolkit
-scripts/bantam.sh download muse                       # ternary hybrid
+bin/bun-engine build-fast                             # needs the CUDA toolkit
+bin/bun-engine download muse                          # ternary hybrid
 CARDS=0 bin/bun-engine start muse --dry-run           # check: a plan, no error
 CARDS=0 bin/bun-engine start muse --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
 ```
@@ -300,10 +300,10 @@ Make the weight images for this PC. Board and CPU compute every matrix together;
 Needs `models/.../AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` (section 4), `ninja -C build-linux`, and about 11 GB of free disk space per board.
 
 ```bash
-CARDS=1 scripts/bantam.sh board plan    # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
-CARDS=1 scripts/bantam.sh board rank    # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: board rank FILE FILE
-CARDS=1 scripts/bantam.sh board pack    # check: the last line starts with "ready"
-CARDS=1 scripts/bantam.sh board tune    # board bound, no server running, 15 minutes. check: the last line starts with "result"
+CARDS=1 bin/bun-engine board plan       # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
+CARDS=1 bin/bun-engine board rank       # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: board rank FILE FILE
+CARDS=1 bin/bun-engine board pack       # check: the last line starts with "ready"
+CARDS=1 bin/bun-engine board tune       # board bound, no server running, 15 minutes. check: the last line starts with "result"
 ```
 
 - Report the whole output of `plan` and `tune`; all measurements are in `runs/board-tune.log`.
@@ -329,8 +329,8 @@ The new core ([reference](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)) 
 
 1. **The GPUs alone, with Strata** ([section 7a](#7a-nvidia-gpus-with-strata-recommended-for-gpus)). Start it, then in a second terminal:
    ```bash
-   scripts/bantam.sh bench --runs 3 --json strata.json
-   scripts/bantam.sh bench --fill 200000             # the same behind a long prompt (takes long)
+   bin/bun-engine bench --runs 3 --json strata.json
+   bin/bun-engine bench --fill 200000                # the same behind a long prompt (takes long)
    ```
 2. **Board to board**, two boards, today's bitstream, both bound to vfio-pci:
    ```bash
@@ -345,7 +345,7 @@ The new core ([reference](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)) 
 
 ## 7a. NVIDIA GPUs with Strata (recommended for GPUs)
 
-[Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for models of this kind. `scripts/bantam.sh strata` fetches a pinned, unchanged version, lets Strata's own
+[Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for models of this kind. `bin/bun-engine strata` fetches a pinned, unchanged version, lets Strata's own
 setup install its ready-made engine and prepare the model, and starts it with settings for small cards. **Never run on a real GPU with these settings: report errors word for word.**
 
 | Item | Need | Check |
@@ -360,9 +360,9 @@ setup install its ready-made engine and prepare the model, and starts it with se
 Ask the human before the first two commands: they download about 28 GB and 3 GB.
 
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS     # needs aria2 and the submodule
-scripts/bantam.sh strata setup --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)" and "--gpu N" with N = the fastest card
-scripts/bantam.sh strata setup            # check: the last line starts with "ready"
+bin/bun-engine download UD-IQ3_XXS        # needs aria2 and the submodule
+bin/bun-engine strata setup --dry-run     # check: "model   : .../UD-IQ3_XXS (yours, not changed)" and "--gpu N" with N = the fastest card
+bin/bun-engine strata setup               # check: the last line starts with "ready"
 bin/bun-engine start qwen --dry-run       # check: "cards" names the right cards, "window" the wanted size
 bin/bun-engine start qwen                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
@@ -373,7 +373,7 @@ The server runs in the background: `bin/bun-engine logs qwen` shows its output, 
 bin/bun-engine status                    # check: "qwen   ready"
 curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'     # check: a sensible answer
-scripts/bantam.sh bench --runs 3 --json strata.json  # report the numbers
+bin/bun-engine bench --runs 3 --json strata.json     # report the numbers
 ```
 
 If the answer is nonsense, stop it and start it with `--helpers none` (main card only), then with `--set STRATA_SM75_PERF=0`, and report which of them helps.
@@ -382,9 +382,9 @@ If the answer is nonsense, stop it and start it with `--helpers none` (main card
 server and compare the lines "in total":
 
 ```bash
-scripts/bantam.sh bench --users 2 --json strata-queued.json     # server started as above (or with start-tuned.sh)
+bin/bun-engine bench --users 2 --json strata-queued.json        # server started as above (or with start-tuned.sh)
 bin/bun-engine stop qwen && bin/bun-engine start qwen --parallel 2
-scripts/bantam.sh bench --users 2 --json strata-parallel.json
+bin/bun-engine bench --users 2 --json strata-parallel.json
 ```
 
 **Find the fastest settings** (stop the server first; about an hour, nobody needs to be there). It keeps what makes answers faster, and an exact
@@ -392,8 +392,8 @@ switch also when it only reads prompts 10 % faster:
 
 ```bash
 bin/bun-engine stop qwen                  # tune starts and stops the server itself
-scripts/bantam.sh strata tune             # report the whole output and runs/strata/tune.json
-scripts/bantam.sh strata check            # check: "same answers". Otherwise leave out switches as it says
+bin/bun-engine strata tune                # report the whole output and runs/strata/tune.json
+bin/bun-engine strata check               # check: "same answers". Otherwise leave out switches as it says
 bin/bun-engine start qwen                 # from now on: uses runs/strata/start-tuned.sh
 ```
 
@@ -407,7 +407,7 @@ bin/bun-engine start qwen                 # from now on: uses runs/strata/start-
 - `tune` also tries `STRATA_SM75_PERF=0` and `STRATA_Q8_V70=1` (same answers), and offers `STRATA_SELECT_SIMT=1` (answers change a little: add it with `--set` yourself).
 - Memory is the tight part. `tune` tries the smaller draft layer (0.4 GB less on the card). A monitor on another card frees more.
 
-**All numbers in one report** (with the tuned settings, if there are any): `scripts/bantam.sh measure qwen` writes `runs/measure/qwen.md`, send this back.
+**All numbers in one report** (with the tuned settings, if there are any): `bin/bun-engine measure qwen` writes `runs/measure/qwen.md`, send this back.
 It also measures behind a long prompt, with the window in 4 bits and 2 requests at once, and notes the most RAM and swap in use. For an RTX 2060 or
 GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 
@@ -434,13 +434,13 @@ GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 - **2 MB memory pages:** `strata run` prints the command with the right number. Ask the human (sudo). It needs 32 GB of RAM or more and works best right after booting.
 - **Do not use** Strata's `STRATA_ROUTE_PRIOR`, `STRATA_ROUTE_TAIL_SKIP` or `STRATA_KVA` without the human's consent: they are faster because they change the answers.
 
-**One board as well:** `CARDS=1 scripts/bantam.sh dual --strata` ([details](#two-servers-gpus-and-boards-side-by-side-dual)).
+**One board as well:** `CARDS=1 bin/bun-engine dual --strata` ([details](#two-servers-gpus-and-boards-side-by-side-dual)).
 
 **Optional: guesses from your project** (for coding; [what it does and gains](docs/lookup.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler.
 Never run on a real GPU: report errors word for word.
 
 ```bash
-scripts/bantam.sh strata lookup build                        # check: the last lines start with "built" and "now"
+bin/bun-engine strata lookup build                           # check: the last lines start with "built" and "now"
 bin/bun-engine start qwen --lookup /path/to/your/project     # check: the engine log says "strata store: workspace ... files"
 ```
 
@@ -449,17 +449,17 @@ later ([PLAN.md](PLAN.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ com
 RTX 3060's generation (40 minutes on 2 CPU cores, less with more); **never run on a GPU**.
 
 ```bash
-scripts/bantam.sh strata build                               # check: the last lines start with "built" and "now"
+bin/bun-engine strata build                                  # check: the last lines start with "built" and "now"
 bin/bun-engine start qwen --own                              # the same settings, our engine (stop a running one first)
-scripts/bantam.sh measure qwen                               # then also has the line "strata, our build" to compare
+bin/bun-engine measure qwen                                  # then also has the line "strata, our build" to compare
 ```
 
 **Optional: a LoRA adapter** (a small trained add-on, for example for coding; [every step](docs/lora.md)). No adapter comes with this repository, and
 nothing of it has run on a GPU. With an `adapter.gguf` for Qwen4:
 
 ```bash
-scripts/bantam.sh lora merge adapter.gguf --name coder      # a copy of the model files with the adapter added; needs build-fast
-Q4_MODELS=$PWD/models/lora/coder scripts/bantam.sh strata setup --label coder
+bin/bun-engine lora merge adapter.gguf --name coder         # a copy of the model files with the adapter added; needs build-fast
+Q4_MODELS=$PWD/models/lora/coder bin/bun-engine strata setup --label coder
 bin/bun-engine start qwen --label coder                     # without --label: the model as it was
 ```
 
@@ -479,15 +479,15 @@ measured it against Strata on one PC, and it has not run on a card of this proje
 ```bash
 nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer, the CUDA toolkit and aria2
 git submodule update --init                     # once, for the model download script
-scripts/bantam.sh download UD-IQ3_XXS           # about 28 GB; ask the human first; not again if section 1 did it
-scripts/bantam.sh rusting build                 # check: a line starting with "built   :"
-scripts/bantam.sh rusting tune                  # optional, up to 30 minutes and more: keeps the fastest settings; close other programs
+bin/bun-engine download UD-IQ3_XXS              # about 28 GB; ask the human first; not again if section 1 did it
+bin/bun-engine rusting build                    # check: a line starting with "built   :"
+bin/bun-engine rusting tune                     # optional, up to 30 minutes and more: keeps the fastest settings; close other programs
 bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
 bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
-# for more speed, answers can differ slightly, not measured: "scripts/bantam.sh rusting tune --fast", then "scripts/bantam.sh rusting run --fast"
+# for more speed, answers can differ slightly, not measured: "bin/bun-engine rusting tune --fast", then "bin/bun-engine rusting run --fast"
 # to try, never run on a card: add --bridge (longer drafts from the context, after DraftBridge) or --specfit (4 MTP drafts, each step
 # checks as many as pay off, after SpecFit)
-scripts/bantam.sh measure rusting                # compares these settings on your card, report: runs/measure/rusting.md
+bin/bun-engine measure rusting                   # compares these settings on your card, report: runs/measure/rusting.md
 ```
 `measure rusting` starts the engine eight times (plain, 4-bit KV, MTP drafts, context drafts, `--fast`, `--bridge`, `--specfit`), so close
 other programs first. The report has tok/s of a story, a program and an edit, whether the answers are the same, and how much was read from
@@ -503,28 +503,28 @@ cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or
 ```bash
 git submodule update --init
 scripts/gpu_driver.sh           # check: last line "result    ready"; otherwise ask the human before: scripts/gpu_driver.sh install
-scripts/bantam.sh build          # check: the last line starts with "BUN_ENGINE:"
-scripts/bantam.sh model          # MODEL=... if the GGUF is elsewhere
-CARDS=0 scripts/bantam.sh run --dry-run   # check: a line "plan    : AitherZeal ..."
-CARDS=0 scripts/bantam.sh run    # GPU + CPU experts; test it with the curl command of section 5
+bin/bun-engine build             # check: the last line starts with "BUN_ENGINE:"
+bin/bun-engine split-model       # MODEL=... if the GGUF is elsewhere
+CARDS=0 bin/bun-engine run --dry-run      # check: a line "plan    : AitherZeal ..."
+CARDS=0 bin/bun-engine run       # GPU + CPU experts; test it with the curl command of section 5
 ```
 With boards (after section 6 up to the vfio setup; the images here are different ones, experts only):
 ```bash
-CARDS=3 scripts/bantam.sh pack
-CARDS=3 scripts/bantam.sh run    # check: "[bun-engine] experts on 3 FPGA board(s): 10240 of 10240 resident"
+CARDS=3 bin/bun-engine pack
+CARDS=3 bin/bun-engine run       # check: "[bun-engine] experts on 3 FPGA board(s): 10240 of 10240 resident"
 ```
-Unsloth's UD-IQ3_XXS instead of AitherZeal (no `model` / `pack` step):
+Unsloth's UD-IQ3_XXS instead of AitherZeal (no `split-model` / `pack` step):
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS
-CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # check: "... layers go to the boards"; report the type list
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # check: "[bun-engine] N expert layers go to 3 FPGA board(s)"
+bin/bun-engine download UD-IQ3_XXS
+CARDS=3 bin/bun-engine layers UD-IQ3_XXS              # check: "... layers go to the boards"; report the type list
+CARDS=3 bin/bun-engine run --quant UD-IQ3_XXS         # check: "[bun-engine] N expert layers go to 3 FPGA board(s)"
 ```
-Newer Bantam: `scripts/bantam.sh update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
+Newer Bantam: `bin/bun-engine update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
 ### Find the fastest settings (do this first on real hardware)
 ```bash
-scripts/bantam.sh build-fast           # newer engine next to Bantam's (check: the GPUs are listed at the end)
-CARDS=0 scripts/bantam.sh tune         # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
+bin/bun-engine build-fast              # newer engine next to Bantam's (check: the GPUs are listed at the end)
+CARDS=0 bin/bun-engine tune            # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
 runs/bantam/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
 ```
 Every try loads the model again. Report the whole output and `runs/bantam/tune.json` to the human; the log of the last try is
@@ -532,9 +532,9 @@ Every try loads the model again. Report the whole output and `runs/bantam/tune.j
 
 ### Several GPUs and boards together (cluster)
 ```bash
-CARDS=0 scripts/bantam.sh cluster --mtp       # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM (not on 16 GB)
-CARDS=1 scripts/bantam.sh cluster --dry-run   # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
-CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0.1:8080
+CARDS=0 bin/bun-engine cluster --mtp          # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM (not on 16 GB)
+CARDS=1 bin/bun-engine cluster --dry-run      # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)
+CARDS=1 bin/bun-engine cluster                # OpenAI-compatible API on 127.0.0.1:8080
 # check in the log: "[bun-engine] experts: N MoE layer calls on the FPGAs" with N > 0
 # optional, untested: ENGINE=fast uses the newer engine with patches/fast-engine
 ```
@@ -542,11 +542,11 @@ CARDS=1 scripts/bantam.sh cluster             # OpenAI-compatible API on 127.0.0
 ### Several people at the same time (serve)
 Ask the human before you open a port to the network: plain HTTP, no encryption.
 ```bash
-scripts/bantam.sh build-fast                                       # needed once after an update: contains the equal time split
-scripts/bantam.sh users add NAME                                   # one key per person; hand it over privately
-CARDS=0 scripts/bantam.sh serve --users 4 --mtp --dry-run          # check: "users   : 4 at a time" and no note about a missing time split
-CARDS=0 Q4_HOST=<LAN address> scripts/bantam.sh serve --users 4 --mtp   # check: "ready   : http://..."
-BENCH_KEYS=<key1>,<key2> scripts/bantam.sh bench http://<LAN address>:8080 --users 2   # check: similar tok/s for every user
+bin/bun-engine build-fast                                          # needed once after an update: contains the equal time split
+bin/bun-engine users add NAME                                      # one key per person; hand it over privately
+CARDS=0 bin/bun-engine serve --users 4 --mtp --dry-run             # check: "users   : 4 at a time" and no note about a missing time split
+CARDS=0 Q4_HOST=<LAN address> bin/bun-engine serve --users 4 --mtp      # check: "ready   : http://..."
+BENCH_KEYS=<key1>,<key2> bin/bun-engine bench http://<LAN address>:8080 --users 2      # check: similar tok/s for every user
 ```
 Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works while the server runs.
 
@@ -556,8 +556,8 @@ need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of fr
 main path ([Muse ternary on one RTX 3060](#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)); Q4_K is the
 [second option](#second-option-on-one-rtx-3060-12-gb-muse-glimmer-q4_k).
 ```bash
-scripts/bantam.sh build-fast                  # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
-scripts/bantam.sh download muse-q4k
+bin/bun-engine build-fast                     # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
+bin/bun-engine download muse-q4k
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 bin/bun-engine start muse --dry-run   # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
 CARDS=4 bin/bun-engine start muse             # check in "bin/bun-engine logs muse": "[bun-engine] N feed-forward layers (6656 x 19968) go to 4 FPGA board(s)"
@@ -571,8 +571,8 @@ A small model beside the chat model, [Qwen3-Embedding-0.6B](https://huggingface.
 with a small stand-in model only, not yet with this one.
 
 ```bash
-scripts/bantam.sh build-fast                                 # if not done already
-scripts/bantam.sh download embed                             # check: "checksum ok"
+bin/bun-engine build-fast                                    # if not done already
+bin/bun-engine download embed                                # check: "checksum ok"
 bin/bun-engine start embed                                   # check: "ready   : http://127.0.0.1:8081/v1/embeddings"
 curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
 ```
@@ -591,13 +591,13 @@ its speed or sound on this PC is measured.
 (NeuTTS Open License 1.1) and make a token with read access. Ask before downloading (the package about 125 MB, the model about 80 MB).
 
 ```bash
-scripts/bantam.sh speak setup                        # its own Python environment in runs/speak, with neutts 2.0.1
+bin/bun-engine speak setup                           # its own Python environment in runs/speak, with neutts 2.0.1
 runs/speak/venv/bin/hf auth login                    # once, the human: paste the token
-scripts/bantam.sh download neutts                    # check: "downloaded into .../models/speak/neutts-mini-1"
+bin/bun-engine download neutts                       # check: "downloaded into .../models/speak/neutts-mini-1"
 bin/bun-engine start speak --language de             # check: "ready   : http://127.0.0.1:8082/v1/audio/speech"
 curl -s http://127.0.0.1:8082/v1/audio/speech -H 'Content-Type: application/json' \
   -d '{"input":"Guten Morgen.","voice":"jonas","response_format":"wav"}' -o speech.wav   # check: speech.wav plays
-scripts/bantam.sh speak measure                      # first audio, speed and memory: runs/measure/speak.md
+bin/bun-engine speak measure                         # first audio, speed and memory: runs/measure/speak.md
 ```
 
 On NixOS run these inside `nix-shell`: the package's libraries need what the shell puts into `LD_LIBRARY_PATH`.
@@ -615,11 +615,13 @@ On NixOS run these inside `nix-shell`: the package's libraries need what the she
   seconds and its exact words into `models/speak/voices/` as `NAME.de.wav` and `NAME.de.txt` (without `.de`: the server's language). `NAME` is the
   voice after the next start. Recordings stay out of git.
 - **Japanese** needs `download neutts-japanese` (107 MB).
-- **Beside the chat model:** run `scripts/bantam.sh bench` once alone and once during `speak measure --repeat 20` to see what speaking costs it.
+- **Beside the chat model:** run `bin/bun-engine bench` once alone and once during `speak measure --repeat 20` to see what speaking costs it.
 
 ### bun-engine: start, stop, status and a web page
-[`bin/bun-engine`](bin/bun-engine) runs the servers of the sections above in the background; build and download first, as described there. Tried with
-stand-in servers (`python3 tests/bantam/cli_check.py`) and with llama-server and a tiny model on the CPU, not with a card or a real model file.
+[`bin/bun-engine`](bin/bun-engine) is the one command line of the repo. `start` runs a server of the sections above in the background; build and
+download first, as described there. It took over from `scripts/bantam.sh`, which is gone: the commands have the same names (only `model` is now
+`split-model`), and `bun-engine help NAME` explains one. Tried with stand-ins only (`python3 tests/bantam/cli_check.py`), and the background
+servers also with llama-server and a tiny model on the CPU; not with a card or a real model file.
 On NixOS run it inside `nix-shell`.
 
 ```bash
@@ -632,13 +634,14 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|embed\|speak [options]` | starts and returns when the server answers; options as for `bantam.sh muse`, `strata run`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|host\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `host`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
 | `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
-| `help [--json]` | all commands; `--json` is what the web page is built from |
+| `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
+| `strata`, `rusting`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
 `muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
 Nothing starts by itself after a reboot.
@@ -658,8 +661,8 @@ A running pool server keeps its old code until it is stopped and started.
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
 
 ```bash
-scripts/bantam.sh pools example > runs/pools.json   # then edit
-scripts/bantam.sh pools plan                        # check: every pool with its GPU, boards and cores, no "pools:" error
+bin/bun-engine pool example > runs/pools.json       # then edit
+bin/bun-engine pool plan                            # check: every pool with its GPU, boards and cores, no "pools:" error
 bin/bun-engine start pool                           # check: "ready   : NAME" for every model
 ```
 
@@ -740,21 +743,21 @@ PC without one, or take the pure file.
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below), and its free memory: `nvidia-smi --query-gpu=memory.free --format=csv`.
 2. Build, download and run:
 ```bash
-scripts/bantam.sh build-fast                                  # needs the CUDA toolkit; check: no error at the end
+bin/bun-engine build-fast                                     # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # if it is still set, muse would run that file
-scripts/bantam.sh download muse                               # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
+bin/bun-engine download muse                                  # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384
 ```
 
-For the pure file, run `scripts/bantam.sh download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
+For the pure file, run `bin/bun-engine download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
 before the last command. The ternary kernels in CUDA have not been measured on these cards.
 
 **Measure it** (nothing of this has been measured on a card yet). Stop the server first (`bin/bun-engine stop muse`); every setting loads the model again:
 
 ```bash
-CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh measure muse --list   # the settings, and which download a missing one needs
-CUDA_VISIBLE_DEVICES=N CARDS=0 scripts/bantam.sh measure muse          # report: runs/measure/muse.md, send this back
+CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine measure muse --list      # the settings, and which download a missing one needs
+CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine measure muse             # report: runs/measure/muse.md, send this back
 ```
 
 It runs the hybrid at 16K, 64K, 128K, 256K and 256K with the KV cache in RAM (`--kv-host`), from 64K on also behind a long prompt, and keeps three
@@ -775,8 +778,8 @@ Needs about 24 GB RAM (more than the 16 GB target PC has) and the CUDA toolkit. 
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below).
 2. Build and download:
 ```bash
-scripts/bantam.sh build-fast                      # check: no error at the end
-scripts/bantam.sh download muse-q4k               # check: "checksum ok"
+bin/bun-engine build-fast                         # check: no error at the end
+bin/bun-engine download muse-q4k                  # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 ```
 3. Check the memory plan before the first run. `--dry-run` shows what goes on the card and the video memory per part (the `VRAM    :`
@@ -802,12 +805,12 @@ Nothing to build: Strata's setup downloads a ready-made engine (about 600 MB wit
 files do not work here. Ask the human before the downloads. `N` is the 3060's number (`nvidia-smi -L`).
 
 ```bash
-scripts/bantam.sh download muse-fast                       # check: "checksum ok" twice
-scripts/bantam.sh strata setup --muse --main N             # check: the last line starts with "ready"
+bin/bun-engine download muse-fast                          # check: "checksum ok" twice
+bin/bun-engine strata setup --muse --main N                # check: the last line starts with "ready"
 bin/bun-engine start muse --strata --main N                # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 
-Memory, options and limits: [docs/muse.md](docs/muse.md#muse-on-strata). Compare the two with `scripts/bantam.sh measure muse`
+Memory, options and limits: [docs/muse.md](docs/muse.md#muse-on-strata). Compare the two with `bin/bun-engine measure muse`
 (row "3-bit in Strata").
 
 #### RTX 3060 12 GB: Qwen4 and Muse
@@ -821,29 +824,29 @@ nvidia-smi -L                                     # check: three cards, one of t
 ```
 2. Prepare both models:
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --main 0           # check: the last line starts with "ready"
-scripts/bantam.sh build-fast                      # check: no error at the end
-scripts/bantam.sh download muse
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine strata setup --main 0              # check: the last line starts with "ready"
+bin/bun-engine build-fast                         # check: no error at the end
+bin/bun-engine download muse
 ```
 3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
 ```bash
-scripts/bantam.sh pools plan configs/pools-rtx3060.json   # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
+bin/bun-engine pool plan configs/pools-rtx3060.json       # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
 mkdir -p runs && cp -i configs/pools-rtx3060.json runs/pools.json   # ask the human before replacing an existing one
 bin/bun-engine start pool                                 # check: "ready   : qwen" and "ready   : muse"
 ```
 
 - **With less than 24 GB RAM, or with the 3060 as the only card, run one model alone,** as below.
 - **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 bin/bun-engine start muse --ctx 16384` (`2,1` adds the 1660).
-- **Qwen4 alone:** `scripts/bantam.sh strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code.
+- **Qwen4 alone:** `bin/bun-engine strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code.
 - **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
 - Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
 - **Most tok/s for Muse on the 3060 alone:** a 3-bit file with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model)). Ask the human
   before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
 ```bash
-scripts/bantam.sh build-fast                                       # check: no error at the end
-scripts/bantam.sh download muse-fast                               # check: "checksum ok" twice
+bin/bun-engine build-fast                                          # check: no error at the end
+bin/bun-engine download muse-fast                                  # check: "checksum ok" twice
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384
 ```
@@ -854,9 +857,9 @@ they gain on an RTX 3060 is unknown: measure. The RTX 2060 and the GTX 1660 get 
 
 **Qwen4:** three kernels ([`patches/strata-forks`](patches/strata-forks/README.md)) in our own build of Strata, after `strata setup`. In `nix-shell` on NixOS.
 ```bash
-scripts/bantam.sh strata build          # check: the line starting with "built   :" (compiles for a long time)
-scripts/bantam.sh strata tune --own     # check: lines starting with "fork:", then "best    :"
-scripts/bantam.sh strata check          # check: "same answers"
+bin/bun-engine strata build             # check: the line starting with "built   :" (compiles for a long time)
+bin/bun-engine strata tune --own        # check: lines starting with "fork:", then "best    :"
+bin/bun-engine strata check             # check: "same answers"
 ```
 `strata tune` without `--own` measures the installed engine; keep the start file of the faster of the two (`tune` overwrites it). `bin/bun-engine start qwen`
 uses that file.
@@ -865,8 +868,8 @@ uses that file.
 not have: [`shell-glimmer.nix`](shell-glimmer.nix) takes it from nixos-26.05 and changes nothing on the system. Ask the human before the download (12.6 GB).
 ```bash
 nix-shell shell-glimmer.nix                         # once, to build (NixOS; elsewhere: CUDA 13, cmake, OpenSSL, Python with jinja2 and tokenizers)
-scripts/bantam.sh build-glimmer15                   # check: the line starting with "built   :"
-scripts/bantam.sh download muse-glimmer15           # check: "checksum ok" twice
+bin/bun-engine build-glimmer15                      # check: the line starting with "built   :"
+bin/bun-engine download muse-glimmer15              # check: "checksum ok" twice
 exit
 bin/bun-engine start muse --glimmer15 --dry-run     # check: "on card" names the number of the RTX 3060
 bin/bun-engine start muse --glimmer15               # check: "ready   : http://127.0.0.1:8080/v1"
@@ -897,13 +900,13 @@ nvidia-smi -L                                     # check: one line per card, wi
 ```
 2. Prepare Qwen4 (Strata, on the 2060):
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --main 0           # check: the last line starts with "ready"
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine strata setup --main 0              # check: the last line starts with "ready"
 ```
 3. Prepare Muse (llama.cpp, on the 1660):
 ```bash
-scripts/bantam.sh build-fast                      # check: no error at the end
-scripts/bantam.sh download muse
+bin/bun-engine build-fast                         # check: no error at the end
+bin/bun-engine download muse
 CARDS=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 bin/bun-engine start muse --ctx 8192 --dry-run   # check: it names the GTX 1660, no error
 ```
 4. Write `runs/pools.json` (`cores`: physical CPU cores per model; these are for a CPU with 6, adjust to yours):
@@ -919,7 +922,7 @@ JSON
 ```
 5. Check, then start:
 ```bash
-scripts/bantam.sh pools plan    # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
+bin/bun-engine pool plan        # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
 bin/bun-engine start pool       # check: "ready   : qwen" and "ready   : muse"
 ```
 6. One request per model:
@@ -937,13 +940,13 @@ done                            # check: a sensible answer from each
 
 ### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
-section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `scripts/bantam.sh build-fast`. The expert-only
-images of `bantam.sh pack` do not work here.
+section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `bin/bun-engine build-fast`. The expert-only
+images of `bin/bun-engine pack` do not work here.
 ```bash
-CARDS=1 scripts/bantam.sh dual --strata --dry-run   # check: two "command" lines, no CPU number in both "taskset" lists, no "note"
-CARDS=1 scripts/bantam.sh dual --strata             # check: "ready" for the GPUs and for the boards; Ctrl-C stops both
-scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # in a second terminal
-CARDS=1 scripts/bantam.sh dual --ctx 65536          # the same with llama.cpp on the GPUs
+CARDS=1 bin/bun-engine dual --strata --dry-run      # check: two "command" lines, no CPU number in both "taskset" lists, no "note"
+CARDS=1 bin/bun-engine dual --strata                # check: "ready" for the GPUs and for the boards; Ctrl-C stops both
+bin/bun-engine bench http://127.0.0.1:8080 --with http://127.0.0.1:8081      # in a second terminal
+CARDS=1 bin/bun-engine dual --ctx 65536             # the same with llama.cpp on the GPUs
 ```
 Window of the board server: 65536 tokens; `CTX=131072` in front of the command costs about 2 % of its speed (measured by the original project).
 
@@ -955,15 +958,15 @@ Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance
 same engine. The laptop does not need the model file.
 ```bash
 # laptop (no board in use):
-scripts/bantam.sh build-fast
-ENGINE=fast scripts/bantam.sh worker <laptop LAN address>
+bin/bun-engine build-fast
+ENGINE=fast bin/bun-engine worker <laptop LAN address>
 # main PC (two GPUs):
-scripts/bantam.sh build-fast
-CARDS=0 scripts/bantam.sh cluster --rpc <laptop LAN address>:50052 --mtp --dry-run   # check: an "RPC0" line with the laptop's GPU
-CARDS=0 scripts/bantam.sh tune --rpc <laptop LAN address>:50052                      # also measures without the laptop
+bin/bun-engine build-fast
+CARDS=0 bin/bun-engine cluster --rpc <laptop LAN address>:50052 --mtp --dry-run      # check: an "RPC0" line with the laptop's GPU
+CARDS=0 bin/bun-engine tune --rpc <laptop LAN address>:50052                         # also measures without the laptop
 ```
 With `--rpc` the other GPUs (the laptop too) hold fixed layers with their experts, and only the main GPU caches experts, so that no expert
-crosses the network. A board in the main PC needs Bantam's engine: then `scripts/bantam.sh build --rpc` on both and `worker` without
+crosses the network. A board in the main PC needs Bantam's engine: then `bin/bun-engine build --rpc` on both and `worker` without
 `ENGINE=fast`. The link has no login and no encryption: ask the human before opening the port, trusted LAN only.
 A report of crashes with MoE offload on this laptop type is open in llama.cpp (issue #33480): run a long test before relying on it.
 
@@ -1021,7 +1024,7 @@ machines without a board).
 | Very slow first tokens | Model on HDD or cold page cache. Move to SSD; wait for warm-up. |
 | `IOMMU inactive` | VT-d off in BIOS or kernel lacks `intel_iommu=on`; needs a reboot (human). |
 | `no 1172:E003 device found` | Bitstream not loaded / no warm reboot after loading / board not seated. |
-| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `scripts/bantam.sh board pack` again; it still runs, but starts slowly. |
+| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine board pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
 
@@ -1170,15 +1173,15 @@ starts it with settings for small cards: the faster card computes the model, the
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
-scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
-scripts/bantam.sh strata setup           # engine and prepared model, ~20 GB more; no CUDA toolkit needed
+bin/bun-engine download UD-IQ3_XXS       # ~28 GB
+bin/bun-engine strata setup              # engine and prepared model, ~20 GB more; no CUDA toolkit needed
 bin/bun-engine start qwen                # 256K window, http://127.0.0.1:8080/v1
 
 bin/bun-engine stop qwen                 # tune needs the card free
-scripts/bantam.sh strata tune            # about an hour: tries cards, drafts and speed switches, keeps what is faster
-scripts/bantam.sh strata check           # do the chosen switches leave the answers unchanged?
+bin/bun-engine strata tune               # about an hour: tries cards, drafts and speed switches, keeps what is faster
+bin/bun-engine strata check              # do the chosen switches leave the answers unchanged?
 bin/bun-engine start qwen                # starts with the tuned settings
-CARDS=1 scripts/bantam.sh dual --strata  # or, with qwen stopped: the same with one board as a second server on port 8081
+CARDS=1 bin/bun-engine dual --strata     # or, with qwen stopped: the same with one board as a second server on port 8081
 ```
 
 Needs driver 580 or newer, 16 GB of RAM (what does not fit is read from the SSD: slower, not measured) and an SSD. Everything is in `runs/strata`; deleting that folder removes it.
@@ -1188,12 +1191,12 @@ Every step with its check: [this guide](#7a-nvidia-gpus-with-strata-recommended-
 
 ```bash
 scripts/gpu_driver.sh                    # checks card, driver and toolkit
-scripts/bantam.sh build                  # engine 1 (Bantam)
-scripts/bantam.sh build-fast             # engine 2 (newer llama.cpp)
-scripts/bantam.sh download UD-IQ3_XXS    # ~28 GB
-scripts/bantam.sh download dflash2       # small draft model (optional)
+bin/bun-engine build                     # engine 1 (Bantam)
+bin/bun-engine build-fast                # engine 2 (newer llama.cpp)
+bin/bun-engine download UD-IQ3_XXS       # ~28 GB
+bin/bun-engine download dflash2          # small draft model (optional)
 
-CARDS=0 scripts/bantam.sh tune --ctx 262144   # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+CARDS=0 bin/bun-engine tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
 runs/bantam/start-tuned.sh               # starts that one
 ```
 
@@ -1203,16 +1206,16 @@ block size. Every try loads the model again, so it takes a while. For one of two
 #### By hand
 
 ```bash
-CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU
-CARDS=0 ENGINE=fast scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144   # newer engine
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS --ctx 262144               # one GPU + 3 FPGAs
-CARDS=0 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs
-CARDS=1 scripts/bantam.sh cluster --ctx 262144 --mtp                        # two GPUs + 1 FPGA
-CARDS=4 scripts/bantam.sh dual --ctx 65536 --mtp                             # GPUs on port 8080, 4 FPGAs as a second server on 8081
+CARDS=0 bin/bun-engine run --quant UD-IQ3_XXS --ctx 262144                  # one GPU
+CARDS=0 ENGINE=fast bin/bun-engine run --quant UD-IQ3_XXS --ctx 262144      # newer engine
+CARDS=3 bin/bun-engine run --quant UD-IQ3_XXS --ctx 262144                  # one GPU + 3 FPGAs
+CARDS=0 bin/bun-engine cluster --ctx 262144 --mtp                           # two GPUs
+CARDS=1 bin/bun-engine cluster --ctx 262144 --mtp                           # two GPUs + 1 FPGA
+CARDS=4 bin/bun-engine dual --ctx 65536 --mtp                                # GPUs on port 8080, 4 FPGAs as a second server on 8081
 CARDS=4 bin/bun-engine start muse --ctx 16384                                # Muse Glimmer 1.5 30B, first: download muse
-scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081   # both alone, then at the same time
-scripts/bantam.sh bench                                        # tok/s of the running server; please open an issue with yours
-scripts/bantam.sh bench --fill 200000                                        # the same behind a nearly full window (takes long)
+bin/bun-engine bench http://127.0.0.1:8080 --with http://127.0.0.1:8081      # both alone, then at the same time
+bin/bun-engine bench                                           # tok/s of the running server; please open an issue with yours
+bin/bun-engine bench --fill 200000                                           # the same behind a nearly full window (takes long)
 ```
 
 The server speaks the OpenAI API on `http://127.0.0.1:8080/v1`:
@@ -1227,17 +1230,17 @@ To run it as a service or in a container: [systemd](#8-optional-systemd-service)
 #### Several users
 
 ```bash
-scripts/bantam.sh users add anna                                          # prints anna's key; one per person
-CARDS=0 Q4_HOST=192.168.1.10 scripts/bantam.sh serve --users 4 --mtp      # your LAN address; port 8080
+bin/bun-engine users add anna                                             # prints anna's key; one per person
+CARDS=0 Q4_HOST=192.168.1.10 bin/bun-engine serve --users 4 --mtp         # your LAN address; port 8080
 ```
 
 Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 
-- Everyone gets an equal share. The speed is shared, not multiplied; measure with `scripts/bantam.sh bench --users 4`.
+- Everyone gets an equal share. The speed is shared, not multiplied; measure with `bin/bun-engine bench --users 4`.
 - `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). With the Q4_K file the boards make the total grow with the users.
 - While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
 - `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
-- After an update run `scripts/bantam.sh build-fast` again.
+- After an update run `bin/bun-engine build-fast` again.
 
 #### FPGAs
 
@@ -1250,9 +1253,9 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 5. **`dual` and boards without a GPU** need AitherZeal and images made for your CPU:
 
    ```bash
-   scripts/bantam.sh board rank     # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
-   scripts/bantam.sh board pack     # measures the CPU, writes about 5.5 GB per board
-   scripts/bantam.sh board tune     # measures the real board, corrects the shares, keeps what is faster
+   bin/bun-engine board rank        # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
+   bin/bun-engine board pack        # measures the CPU, writes about 5.5 GB per board
+   bin/bun-engine board tune        # measures the real board, corrects the shares, keeps what is faster
    ```
 
 Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
@@ -1260,7 +1263,7 @@ Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
 
 #### Laptop as a third GPU
 
-For example a Legion 5 with RTX 2060: `scripts/bantam.sh worker <its address>` there, `--rpc <address>:50052` here
+For example a Legion 5 with RTX 2060: `bin/bun-engine worker <its address>` there, `--rpc <address>:50052` here
 ([steps](#a-laptop-with-a-gpu-as-second-machine-eg-lenovo-legion-5-rtx-2060-6-gb)). It can also make things slower, so let
 `tune --rpc ...` compare. The link has no login and no encryption: trusted LAN only.
 
@@ -1280,15 +1283,15 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 ### Measuring and analysis tools
 
 ```bash
-scripts/bantam.sh bench --runs 3 --german --json result.json   # median and range, draft acceptance, every run saved
-scripts/bantam.sh measure muse                                 # start, measure and stop one setting after another; also "qwen"
-scripts/bantam.sh cpu-speed                                    # how fast the CPU can help the boards
+bin/bun-engine bench --runs 3 --german --json result.json      # median and range, draft acceptance, every run saved
+bin/bun-engine measure muse                                    # start, measure and stop one setting after another; also "qwen"
+bin/bun-engine cpu-speed                                       # how fast the CPU can help the boards
 python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
-scripts/bantam.sh board table                                  # the boards' own server: slower and faster CPUs, 1 to 4 boards
-scripts/bantam.sh lora compare tasks.jsonl --json result.json  # tasks with and without a LoRA adapter (docs/lora.md)
+bin/bun-engine board table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
+bin/bun-engine lora compare tasks.jsonl --json result.json     # tasks with and without a LoRA adapter (docs/lora.md)
 ```
 
 Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-scriptsbantamsh-cluster).
@@ -1301,7 +1304,7 @@ Which drafts work together with the boards: [table](docs/bantam.md#which-combina
 - **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
 - **`IOMMU inactive`:** VT-d is off or the kernel option is missing
 - **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `board pack`
-- **`image cache ... is not usable`:** `scripts/bantam.sh board pack` again, and start with the same `CARDS`
+- **`image cache ... is not usable`:** `bin/bun-engine board pack` again, and start with the same `CARDS`
 
 More: [troubleshooting](#9-troubleshooting).
 

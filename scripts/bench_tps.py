@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Measure tok/s of a running llama-server: scripts/bantam.sh bench [URL] [--fill N]   (default http://127.0.0.1:8080)
+"""Measure tok/s of a running llama-server: bin/bun-engine bench [URL] [--fill N]      (default http://127.0.0.1:8080)
 Other OpenAI-compatible servers (Strata, vLLM) work too: without llama.cpp's own timings the stream is measured from outside.
 Three kinds of text, 512 tokens each, twice; the first round also fills the expert cache and is not counted. Then one long prompt.
---with URL2: measure both servers alone and then at the same time (scripts/bantam.sh dual).
+--with URL2: measure both servers alone and then at the same time (bin/bun-engine dual).
 --users N: N requests at the same time, speed of each and in total; the key comes from BENCH_KEYS (comma-separated, one per user).
 --fill N: instead, read a prompt of about N tokens and measure generation behind it: the speed with a full context window.
 --runs N: count N rounds instead of one, so that median and spread mean something. --german: then a German text too, never part of the mean.

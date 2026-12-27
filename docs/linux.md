@@ -40,7 +40,7 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 
 - `test_toolchain_smoke`, `test_qsa_kernels`, `test_weights_memory` pass.
 - With a random-weight model of the real size: the engine gives the same tokens and bit-identical logits as before the changes to memory and disk reads; the server
-  starts on a simulated board with the images of `scripts/bantam.sh board pack`.
+  starts on a simulated board with the images of `bin/bun-engine board pack`.
 - `test_trunk_xbyak`: every model-free parity block passes (0 mismatches, rel L2 = 0); the run stops at the first
   block that opens the GGUF.
 - `fpga_gate_g4_verify --mock --skip-golden` PASSED; `test_fpga1768_backend --skip-engine --skip-golden` PASSED.

@@ -1,14 +1,14 @@
 # Ternary models from Hugging Face
 
-`scripts/bantam.sh ternary` ([`scripts/ternary.py`](../scripts/ternary.py)) runs ternary GGUF files with
+`bin/bun-engine ternary` ([`scripts/ternary.py`](../scripts/ternary.py)) runs ternary GGUF files with
 [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp), pinned to `30256a29`, plus two small patches.
 It does not use the host engine `host/`, which still loads AitherZeal v2 only, and it does not use the FPGA boards.
 
 ```bash
-scripts/bantam.sh ternary list
-scripts/bantam.sh ternary check org/repo          # reads the file header over the network, not the weights
-scripts/bantam.sh ternary build                   # CUDA if nvcc is found, else CPU
-scripts/bantam.sh ternary run org/repo -- -ngl 99 -c 32768
+bin/bun-engine ternary list
+bin/bun-engine ternary check org/repo             # reads the file header over the network, not the weights
+bin/bun-engine ternary build                      # CUDA if nvcc is found, else CPU
+bin/bun-engine ternary run org/repo -- -ngl 99 -c 32768
 ```
 
 `run` downloads into `models/ternary/` (resumable, sha256 checked against the hub), checks the header, repairs repeated

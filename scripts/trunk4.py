@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A copy of the model with the big matrices outside the experts at 4 bits (Q4_K) instead of 6 and 8. Started by: scripts/bantam.sh trunk4
+"""A copy of the model with the big matrices outside the experts at 4 bits (Q4_K) instead of 6 and 8. Started by: bin/bun-engine trunk4
 
-  scripts/bantam.sh trunk4 [--in FIRST.gguf] [--out FILE.gguf] [--bin LLAMA_BIN] [--dry-run]
+  bin/bun-engine trunk4 [--in FIRST.gguf] [--out FILE.gguf] [--bin LLAMA_BIN] [--dry-run]
 
 PLAN.md, step 8: the new FPGA core would read less per step, but the answers get weaker by an unknown amount. This makes the file to measure that
 with, on the GPUs, before anything is built on it. Experts, router, norms, embeddings, hyper-connections, n-gram layer and draft layer keep their
-bytes. The default input is UD-IQ3_XXS from "scripts/bantam.sh download"; llama-quantize of build-fast is built if it is missing.
+bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of build-fast is built if it is missing.
 """
 import argparse
 import glob
@@ -81,7 +81,7 @@ def main():
         folder = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/" + QUANT
         found = sorted(glob.glob(folder + "/*-00001-of-*.gguf"))
         if not found:
-            raise SystemExit("no model in %s: scripts/bantam.sh download %s, or --in FILE" % (folder, QUANT))
+            raise SystemExit("no model in %s: bin/bun-engine download %s, or --in FILE" % (folder, QUANT))
         a.src = found[0]
     out = a.out or ROOT + "/runs/trunk4/" + os.path.basename(a.src).split("-00001-of-")[0].replace(".gguf", "") + "-trunk4.gguf"
     if os.path.abspath(out) == os.path.abspath(a.src):
@@ -100,7 +100,7 @@ def main():
         raise SystemExit("nothing to convert in this model")
     if not os.access(quantize, os.X_OK):
         if a.bin or not os.path.isdir(FAST):
-            raise SystemExit("no %s: run scripts/bantam.sh build-fast first" % quantize)
+            raise SystemExit("no %s: run bin/bun-engine build-fast first" % quantize)
         say("building llama-quantize")
         subprocess.run(["cmake", "--build", FAST, "-j", str(os.cpu_count()), "--target", "llama-quantize"], check=True)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)

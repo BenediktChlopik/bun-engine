@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh lora train DATA_DIR --base MODEL   train a LoRA adapter with PEFT and TRL (docs/lora.md)
+"""bin/bun-engine lora train DATA_DIR --base MODEL      train a LoRA adapter with PEFT and TRL (docs/lora.md)
 
 DATA_DIR holds train.jsonl and val.jsonl of "lora prepare". MODEL is the unquantized base model: a folder or a Hugging Face id.
 Every answer of the assistant is one example, with the chat before it as context that is not learned.
@@ -63,7 +63,7 @@ def examples(tok, path, max_length):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(prog="scripts/bantam.sh lora train", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    ap = argparse.ArgumentParser(prog="bin/bun-engine lora train", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     ap.add_argument("data")
     ap.add_argument("--base", required=True)
     ap.add_argument("--out", default=ROOT + "/runs/lora/adapter")
@@ -145,7 +145,7 @@ def main(argv):
         json.dump(report, f, indent=1)
     if before is not None:
         print("val loss: %.4f without, %.4f with the adapter%s" % (before, after, "" if after < before else "   (not better: do not use it)"))
-    print("adapter : %s\nnext    : scripts/bantam.sh lora convert %s --base %s" % (a.out, a.out, a.base))
+    print("adapter : %s\nnext    : bin/bun-engine lora convert %s --base %s" % (a.out, a.out, a.base))
 
 
 if __name__ == "__main__":

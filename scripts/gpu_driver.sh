@@ -53,7 +53,7 @@ check() {
     say "toolkit" "CUDA $v"
     if [[ "${v%%.*}" != 12 ]]; then say "problem" "Bantam's build is tested with CUDA 12.x; 13.x cannot build one of its targets (sm_61)"; ok=0; fi
   else
-    say "toolkit" "no nvcc: needed for scripts/bantam.sh build (CUDA toolkit 12.x), not for Bantam's Docker image"
+    say "toolkit" "no nvcc: needed for bin/bun-engine build (CUDA toolkit 12.x), not for Bantam's Docker image"
   fi
   ((ok)) && say "result" "ready" || say "result" "not ready; on Ubuntu: scripts/gpu_driver.sh install"
   ((ok))

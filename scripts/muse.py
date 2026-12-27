@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: scripts/bantam.sh muse
+"""Run Muse Glimmer 1.5 30B, a dense model, on one or more GPUs plus the FPGA boards. Started by: bin/bun-engine muse
 
-  scripts/bantam.sh muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--kv-host] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
+  bin/bun-engine muse [--ctx N] [--users N] [--ub N] [--kv q4_0|q8_0|f16] [--kv-host] [--port P] [--dflash] [--fast] [--mmproj FILE] [--main DEVICE]
                          [--draft-alpha A] [--lookup DIR[:DIR]] [--lookup-text FILE[:FILE]] [--lookup-session]
                          [--vram DEV=MIB,...] [--no-ngram] [--board-layers N] [--cpu-rows F] [--cpu-bw GB/S] [--dry-run] [--plan-compare]
                          [-- extra llama-server args]
@@ -9,7 +9,7 @@
 Text that came up before is drafted again, up to 32 tokens at a time (llama.cpp's ngram-mod; needs no memory; the answers come from the
 same probabilities). It helps most where the model repeats text, as in code edits. On by default for one user when no board computes layers.
 
---dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (scripts/bantam.sh download
+--dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (bin/bun-engine download
 muse-fast) and leaves the draft model out if it would push layers off the GPU. --draft-alpha A (the paper takes 2.2) lets the draft model
 draft up to 15 tokens and hands the target only as many as it is sure of (LibraSpec, patches/fast-engine/05).
 
@@ -21,7 +21,7 @@ its users share them.
 GPU. The answers do not change, but the CPU computes those layers' attention, slower the longer the conversation is.
 
 --users N answers N requests at the same time; --ctx is shared equally. A board computes up to 4 tokens in the time of one, so the
-total speed grows with the users while each one gets less than alone. "scripts/bantam.sh serve --muse" adds keys and equal turns.
+total speed grows with the users while each one gets less than alone. "bin/bun-engine serve --muse" adds keys and equal turns.
 
 Every token needs every weight, and 16 GB of them do not fit two 6 GB cards. Attention, KV cache and output (a fifth of the model) always
 go to the GPUs, which then take as many feed-forward layers as fit. The boards hold the rest in their own memory, all of them working on
@@ -334,10 +334,10 @@ def main():
     layers = model[2]
     can_host = lib.has_option(a.bin, "--kv-full-host")
     if a.kv_host and not can_host:
-        raise SystemExit("this engine has no --kv-full-host: run scripts/bantam.sh build-fast again")
+        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine build-fast again")
     for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
         if wanted and not lib.has_option(a.bin, flag):
-            raise SystemExit("this engine has no %s: run scripts/bantam.sh build-fast again" % flag)
+            raise SystemExit("this engine has no %s: run bin/bun-engine build-fast again" % flag)
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))

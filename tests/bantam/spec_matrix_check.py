@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which combinations of engine, --dflash, --mtp, --experts and boards does "bantam.sh cluster" start, and are the boards used?
+"""Which combinations of engine, --dflash, --mtp, --experts and boards does "bun-engine cluster" start, and are the boards used?
 
 Runs copies of the real scripts against stand-in binaries and an empty model file (GGUF header only): two GPUs, 0 or 4 boards.
 Checks plans and command lines, not llama.cpp. No model, GPU or board needed. With --table it prints every combination.
@@ -52,9 +52,10 @@ def gguf(path, layers=40, draft_block=True):
 
 def install(root):
     """the scripts of this repository with everything that they expect next to them"""
-    for d in ("scripts", "build-bantam", "build-fast", "third_party/bantam/llama.cpp/build/bin", "runs/bantam/llama.cpp-fast/build/bin"):
+    for d in ("bin", "scripts", "build-bantam", "build-fast", "third_party/bantam/llama.cpp/build/bin", "runs/bantam/llama.cpp-fast/build/bin"):
         os.makedirs(root + "/" + d)
-    for f in ("bantam.sh", "cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
+    shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
+    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
     for d in ("third_party/bantam/llama.cpp/build/bin", "runs/bantam/llama.cpp-fast/build/bin"):
         for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
@@ -81,7 +82,7 @@ def start(root, engine, cards, *args, ram="64", **env):
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_ENGINE_", "GGML_BACKEND", "LLAMA_ARG_", "Q4_")) and k not in ("CPU_SHARE", "CPU_BW", "MTP_N", "DFLASH_N", "THREADS")}
     e = dict(clean, ENGINE=engine, CARDS=str(cards), CLUSTER_MODEL=root + "/model.gguf", DFLASH_MODEL=root + "/draft.gguf", SPEC_OUT=out, SPEC_RAM_GIB=ram,
              PYTHONDONTWRITEBYTECODE="1", **env)
-    p = subprocess.run(["bash", root + "/scripts/bantam.sh", "cluster", *args], env=e, capture_output=True, text=True, timeout=120)
+    p = subprocess.run([sys.executable, root + "/bin/bun-engine", "cluster", *args], env=e, capture_output=True, text=True, timeout=120)
     return p.returncode, p.stdout + p.stderr, json.load(open(out)) if os.path.exists(out) else None
 
 
@@ -166,7 +167,7 @@ def main():
             code, text, run = start(root, *args)
             check("refused: " + name, code != 0 and run is None and want in text, text)
 
-        # which plugin and binary "cluster" takes (bantam.sh)
+        # which plugin and binary "cluster" takes (bun-engine)
         code, text, run = start(root, "fast", 4, "--dflash", "--experts", "misses")
         check("the newer engine gets the plugin that was built against it", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-fast/libggml-bun-engine.so"), text)
         shutil.rmtree(root + "/build-bantam")

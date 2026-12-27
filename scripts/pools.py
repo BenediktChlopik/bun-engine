@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh pools example | plan [FILE] | up [FILE]   several models at once, each on its own part of the PC
+"""bin/bun-engine pool example | plan [FILE] | up [FILE]       several models at once, each on its own part of the PC
 
 A virtual hardware pool is a part of the PC with one model on it: GPUs, FPGA boards and CPU cores. One command and one address run all of
 them; underneath, every model has its own server process. Boards and cores are never in two pools. A GPU is in two pools only if each takes a
 fixed part of its memory ("vram"): then both models compute on it in turns. All pools share the RAM's bandwidth and the PCIe bus.
 
-  example   print a configuration to start from: scripts/bantam.sh pools example > runs/pools.json
+  example   print a configuration to start from: bin/bun-engine pool example > runs/pools.json
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
@@ -26,7 +26,7 @@ FILE (default runs/pools.json):
              "NAME2": {"like": "NAME"}}}   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
                       window equally), for itself and every loaded copy
-Other people in the network (Q4_HOST=address) need a key: scripts/bantam.sh users add NAME
+Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users add NAME
 """
 import hmac
 import http.client
@@ -46,7 +46,7 @@ sys.path.insert(0, ROOT + "/scripts")
 import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
 import users  # noqa: E402  keys, free_port()
 
-LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh"]  # the tests replace these two
+LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
 ENGINES = ("strata", "cluster", "muse", "ternary", "board")
 GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary"), ("cluster", "muse", "board")
@@ -96,7 +96,7 @@ def read(path):
         with open(path) as f:
             cfg = json.load(f)
     except OSError:
-        die("no %s: scripts/bantam.sh pools example > runs/pools.json" % path)
+        die("no %s: bin/bun-engine pool example > runs/pools.json" % path)
     except ValueError as e:
         die("%s is not JSON: %s" % (path, e))
     if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or (not cfg["pools"] and not os.environ.get("POOLS_STATE")):
@@ -158,7 +158,7 @@ def plan(cfg, gpus, boards, phys):
         if engine == "board" and not p.get("boards"):
             die('%s: the board engine needs "boards"' % name)
         if engine == "ternary" and not p.get("model"):
-            die('%s: the ternary engine needs "model" (scripts/bantam.sh ternary list)' % name)
+            die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
             die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
@@ -385,7 +385,7 @@ def up(cfg, jobs, path):
     port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
-        die("make keys before you open this to the network: scripts/bantam.sh users add NAME")
+        die("make keys before you open this to the network: bin/bun-engine users add NAME")
     state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
     ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
     like = copies_of(cfg)

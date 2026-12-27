@@ -1,6 +1,6 @@
 # Scripts
 
-> **[3 bit first](../docs/decisions/0008-three-bit-first.md):** use `bantam.sh` (`strata`, `muse`, `run --quant UD-IQ3_XXS`). The PowerShell scripts below serve the ternary model only.
+> **[3 bit first](../docs/decisions/0008-three-bit-first.md):** use `bin/bun-engine` (`strata`, `muse`, `run --quant UD-IQ3_XXS`). The PowerShell scripts below serve the ternary model only.
 
 | Script | Purpose |
 |---|---|
@@ -9,8 +9,8 @@
 | [`inspect-gguf-header.py`](inspect-gguf-header.py) | read a GGUF header / tensor table from a (possibly truncated) file, stdlib only |
 | [`monitor-ram.ps1`](monitor-ram.ps1) | sample a process's working set to CSV |
 
-On Linux everything starts through [`bantam.sh`](bantam.sh) (run it without arguments for the list of commands). [`../bin/bun-engine`](../bin/bun-engine)
-runs its servers in the background and manages the pool. Behind them:
+On Linux everything starts through [`../bin/bun-engine`](../bin/bun-engine) (run it without arguments for the list of commands): it builds,
+downloads, runs servers here or in the background and manages the pool. Behind it:
 
 | Script | Purpose |
 |---|---|

@@ -171,7 +171,7 @@ const char* fpga_options_usage() {
            "                               add the NVIDIA GPU to the pool (W = speed vs one board, default 5; not bit-identical, docs/gpu-pool.md)\n"
            "    --gpu-share auto|F         GPU alone (no --fpga): auto (default) measures host and GPU at start-up and balances them so both finish\n"
            "                               together; F = fixed GPU row share of the big classes (0.8 = what auto gives for a 4x faster GPU)\n"
-           "    --fpga-first K             leave the first K boards to other programs: use boards K .. K+N-1 (scripts/bantam.sh pools)\n"
+           "    --fpga-first K             leave the first K boards to other programs: use boards K .. K+N-1 (bin/bun-engine pool)\n"
            "    --fpga-cards N             use N boards (1..8): each holds 1/N of the device rows and every N-th hot expert; images live in\n"
            "                               --fpga-images DIR/card0 .. cardN-1; no prefill phase map (decode map for prefill too)\n"
            "  WP-3.2 (ADR 0007) phase-level DDR4 residency for long prefills:\n"

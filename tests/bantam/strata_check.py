@@ -182,7 +182,7 @@ def main():
         r = strata("setup", "--muse", "--dry-run", MUSE_MODEL=iq3)
         check("muse setup: says how to get a missing file", r.returncode != 0 and "download muse-fast" in r.stderr, r.stdout + r.stderr)
         r = strata("setup", "--muse", "--dry-run", MUSE_MODEL=d + "/muse/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf")
-        check("muse: a ternary file is refused, with the way that runs it", r.returncode != 0 and "scripts/bantam.sh muse" in r.stderr, r.stdout + r.stderr)
+        check("muse: a ternary file is refused, with the way that runs it", r.returncode != 0 and "bin/bun-engine muse" in r.stderr, r.stdout + r.stderr)
         for f in (iq3, q4k):
             open(f, "w").close()
         muse = dict(exe="component:strata-glimmer", arch="muse-glimmer", model_name="glimmer-gsq-rco-iq3_xxs", drafting="off", family="glimmer", gpu=1, port=8080,

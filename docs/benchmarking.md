@@ -23,13 +23,13 @@ Results of one server against another are only comparable with the same answers:
 
 ## One run
 
-Qwen4 on Strata (set up with `scripts/bantam.sh strata setup`):
+Qwen4 on Strata (set up with `bin/bun-engine strata setup`):
 
 ```bash
 mkdir -p runs/bench
 bin/bun-engine start qwen --ctx 262144
-scripts/bantam.sh bench --runs 3 --json runs/bench/qwen.json
-for n in 2000 16000 200000; do scripts/bantam.sh bench --fill $n --json runs/bench/qwen-$n.json; done
+bin/bun-engine bench --runs 3 --json runs/bench/qwen.json
+for n in 2000 16000 200000; do bin/bun-engine bench --fill $n --json runs/bench/qwen-$n.json; done
 bin/bun-engine stop qwen
 ```
 
@@ -39,7 +39,7 @@ A server that does not send llama.cpp's own timings is measured from outside, by
 
 ## All steps of PLAN.md
 
-`scripts/bantam.sh measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
+`bin/bun-engine measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
 report in `runs/measure/`. `--list` shows the settings. `measure rusting` does the same for the drafting settings of
 [RustingStrata](../INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060) on one card, and says in how many answers each
 setting matches the one without drafting.

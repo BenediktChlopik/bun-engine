@@ -6,7 +6,7 @@
 
 - Each matrix's device rows `[M-D, M)` are cut into N consecutive slices, one per card; hot experts go round-robin by hotness rank.
 - PCIe still carries only activations and partial sums. The host sums experts in router order, so output stays bit-identical to one card.
-- Images: `CARDS=3 scripts/bantam.sh board pack` measures the CPU, chooses the shares of board and CPU for every kind of matrix and writes
+- Images: `CARDS=3 bin/bun-engine board pack` measures the CPU, chooses the shares of board and CPU for every kind of matrix and writes
   `runs/fpga-images-rebal/card0..card2`; `board tune` corrects them on the real boards.
 - By hand: `fpga_pack_weights --model M --hotness H --out-dir DIR --cards 3 --bf16-raw --hc-down-fpga-frac ...`; run with `--fpga-images DIR`. Its default split
   `default_split_for_cards(N)` only knows the memory bandwidth and is much slower: the boards read one kind of matrix (`hc_up`) at 5 instead of 23 GB/s without
@@ -18,7 +18,7 @@
 `test_multicard` (no model, no board): shard tiling, N=1..4 matmul bit-identical to the reference, expert residency union/overlap, tickets. **Not tested:** real boards, real model, tok/s.
 
 ## Speed estimate
-`scripts/bantam.sh board table` prints it: a model with the speeds that were measured for every kind of matrix on one real board and on its i7-5820K
+`bin/bun-engine board table` prints it: a model with the speeds that were measured for every kind of matrix on one real board and on its i7-5820K
 (reports/m5-live-heterogeneous.md). It is within 4 % of nine settings measured there. Several boards are calculated from that. tok/s, one chat, 64K window:
 
 | CPU, relative to the i7-5820K (four memory channels) | none | 1 board | 2 | 3 | 4 |

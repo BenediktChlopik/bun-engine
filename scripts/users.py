@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """One model for several people at the same time, everybody with the same share of the speed.
 
-  scripts/bantam.sh users add NAME            make a key for a person (printed once more by "users list")
-  scripts/bantam.sh users remove NAME
-  scripts/bantam.sh users list
-  scripts/bantam.sh serve --users N [--ctx TOKENS PER PERSON] [--port P] [cluster options, e.g. --mtp]
-  scripts/bantam.sh serve --muse --users N [--ctx TOKENS PER PERSON] [--port P] [muse options]
+  bin/bun-engine users add NAME               make a key for a person (printed once more by "users list")
+  bin/bun-engine users remove NAME
+  bin/bun-engine users list
+  bin/bun-engine serve --users N [--ctx TOKENS PER PERSON] [--port P] [cluster options, e.g. --mtp]
+  bin/bun-engine serve --muse --users N [--ctx TOKENS PER PERSON] [--port P] [muse options]
 
 serve starts "cluster" (--muse: "muse") with N slots on a local port and a gate in front of it on --port (default 8080, address: Q4_HOST):
   - the engine gives every slot one step in turn, and splits the time between people who read a prompt and people who get an answer
@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
-LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/scripts/bantam.sh"]  # the tests replace it
+LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/bin/bun-engine"]  # the tests replace it
 # everything else stays closed: /slots, for example, shows the chats of the others
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")
 READ = ("/v1/models", "/health")
@@ -251,7 +251,7 @@ def serve(argv):
     users, ctx, port = int(opt["--users"]), int(opt["--ctx"]), int(opt["--port"])
     host, open_door = os.environ.get("Q4_HOST", "127.0.0.1"), not load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
-        raise SystemExit("serve: make keys before you open this to the network: scripts/bantam.sh users add NAME")
+        raise SystemExit("serve: make keys before you open this to the network: bin/bun-engine users add NAME")
     inner = free_port()
     cmd = LAUNCH + [model, "--users", str(users), "--ctx", str(users * ctx), "--port", str(inner)] + rest
     env = dict(os.environ, Q4_HOST="127.0.0.1")

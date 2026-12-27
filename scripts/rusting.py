@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), a second engine for the GTX 1660 and RTX 2060.
 
-usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
-       scripts/bantam.sh rusting run [options] [-- engine options]
+usage: bin/bun-engine rusting build                     compile it (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
+       bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --ctx N       window in tokens (16384)      --port N      (8080)
        --mtp N       draft N tokens a step (without it the engine decides)
@@ -14,11 +14,11 @@ usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or
                      STRATA_DRAFTBRIDGE=1, --spec-type ngram-mod and, without --mtp, 1 MTP draft. Not measured.
        --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1
                      and, without --mtp, 4 MTP drafts. Not measured.
-       scripts/bantam.sh rusting tune [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
+       bin/bun-engine rusting tune [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
                      like "strata tune": RustingStrata's "calibrate" tries prefill chunks, draft counts and CPU threads on this PC
                      and keeps the fastest in ~/.cache/rusting_strata/, which "rusting run" then reads by itself (--mtp still wins).
                      Use the same --ctx and --main as for "run"; engine options such as --kv q4 go behind "--" in both.
-The model is the one of "scripts/bantam.sh download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
+The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The server listens on 127.0.0.1 only, without its web page. Never run on a card of this project.
 """
 import argparse
@@ -72,7 +72,7 @@ def build():
 
 def start(argv, what):
     cut = argv.index("--") if "--" in argv else len(argv)
-    ap = argparse.ArgumentParser(prog="scripts/bantam.sh rusting " + what, allow_abbrev=False)
+    ap = argparse.ArgumentParser(prog="bin/bun-engine rusting " + what, allow_abbrev=False)
     ap.add_argument("--main", type=int)
     ap.add_argument("--ctx", type=int, default=16384)
     if what == "run":
@@ -137,9 +137,9 @@ def start(argv, what):
     if a.dry_run:
         return
     if not os.path.isfile(BIN):
-        die("not built yet: scripts/bantam.sh rusting build")
+        die("not built yet: bin/bun-engine rusting build")
     if not os.path.isfile(model()):
-        die("no model at %s: scripts/bantam.sh download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
+        die("no model at %s: bin/bun-engine download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
     os.makedirs(STATE, exist_ok=True)
     os.chdir(STATE)  # whatever the server writes lands here
     os.execve(BIN, cmd, env)

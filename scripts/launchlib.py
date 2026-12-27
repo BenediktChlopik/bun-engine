@@ -68,7 +68,7 @@ def devices(a):
     text = out.stdout + out.stderr
     found = [(m[1], m[2].strip(), int(m[3])) for m in re.finditer(r"^\s*((?:CUDA|RPC)\d+): (.*) \(\d+ MiB, (\d+) MiB free\)", text, re.M)]
     if a.rpc and sum(d[0].startswith("RPC") for d in found) < len(a.rpc.split(",")):
-        raise SystemExit("not every --rpc machine answers (or this build has no RPC: scripts/bantam.sh build --rpc)\n" + text)
+        raise SystemExit("not every --rpc machine answers (or this build has no RPC: bin/bun-engine build --rpc)\n" + text)
     limit = dict(x.split("=") for x in a.vram.split(",")) if a.vram else {}
     return [(d, n, min(free, int(limit.get(d, free)))) for d, n, free in found]
 

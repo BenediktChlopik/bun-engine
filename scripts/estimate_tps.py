@@ -110,7 +110,7 @@ gpu = gpu_time(336e9) * 17 / 40 + gpu_time(192e9) * 23 / 40 + 2e-3 * (17 + 23 * 
 up = lambda miss: 320 * miss * 306 * 2**20 / 256 / 8.4e9
 print("  RTX 2060 + GTX 1660, shared expert cache                  = %2.0f - %2.0f tok/s" % (1 / (gpu + up(0.08)), 1 / (gpu + up(0.04))))
 print("  the same + draft head (--mtp)                             = %2.0f - %2.0f tok/s" % (1.74 / (1.45 * gpu + 2 * up(0.10)), 1.93 / (1.45 * gpu + 2 * up(0.05))))
-# bantam.sh build-fast: the lookup runs inside the GPU graph, no stop at the CPU per layer, plus fused kernels. Assumed: 0.05 .. 0.1 ms
+# bun-engine build-fast: the lookup runs inside the GPU graph, no stop at the CPU per layer, plus fused kernels. Assumed: 0.05 .. 0.1 ms
 # saved per layer (nobody has published a number for this model on these cards).
 f = [gpu - 40 * x for x in (0.05e-3, 0.1e-3)]
 print("  newer engine, shared expert cache                         = %2.0f - %2.0f tok/s" % (1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04))))
@@ -152,7 +152,7 @@ one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
 for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
     print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
-# bantam.sh dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards: the model of board.py, which fits the runs
+# bun-engine dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards: the model of board.py, which fits the runs
 # measured on one board; the board server has half the CPU, counted as 60 .. 100 % of an i7-5820K. Plain sums: both servers share the RAM's
 # bandwidth, and nobody has measured how much that costs, so these are upper bounds. With Strata on the GPUs: estimate_strata.py.
 print("two servers (dual), RTX 2060 + GTX 1660 without --mtp at 16K, upper bound, one request on each")
@@ -160,7 +160,7 @@ for n in range(1, 5):
     lo, hi = (1000 / step_ms(s, best_k(s, cpu, n, False), cpu, n, False) for cpu, s in ((c, balanced(c, n)) for c in (0.6, 1.0)))
     print("  %d board(s): GPUs %2.0f - %2.0f + boards %2.0f - %2.0f = up to %2.0f - %2.0f tok/s in total"
           % (n, 1 / (f[0] + up(0.08)), 1 / (f[1] + up(0.04)), lo, hi, 1 / (f[0] + up(0.08)) + lo, 1 / (f[1] + up(0.04)) + hi))
-# scripts/bantam.sh muse: Muse Glimmer 1.5 30B, dense, Q4_K. Bytes from the shapes at 4.5 bits per weight: feed-forward 3 x 6656 x 19968 per
+# bin/bun-engine muse: Muse Glimmer 1.5 30B, dense, Q4_K. Bytes from the shapes at 4.5 bits per weight: feed-forward 3 x 6656 x 19968 per
 # layer; attention with its gate and the output go to the GPUs. Boards: 1 word per cycle and channel, columns padded to 8192 / 20480
 # (dense_ffn.hpp). Assumed: 4.8 GB of weights fit a 6 GB card at 16K context, GPUs reach 75 % of their memory bandwidth, a handoff per
 # layer outside the GPUs 0.1 .. 0.2 ms, the CPU 20 .. 40 GB/s. Nobody has measured any of it.

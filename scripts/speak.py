@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Text to speech with NeuTTS Mini 1 on the processor, as an OpenAI-compatible server on this PC; "scripts/bantam.sh speak ...".
+"""Text to speech with NeuTTS Mini 1 on the processor, as an OpenAI-compatible server on this PC; "bin/bun-engine speak ...".
 
   speak setup                      its own Python environment in runs/speak with neutts (about 125 MB)
   download neutts                  the model, about 80 MB (first: accept its terms on Hugging Face and log in there)
@@ -66,7 +66,7 @@ def in_venv():
         return
     python = VENV + "/bin/python"
     if not os.path.isfile(python):
-        die("not set up yet: scripts/bantam.sh speak setup")
+        die("not set up yet: bin/bun-engine speak setup")
     sys.stdout.flush()
     os.execve(python, [python, os.path.abspath(__file__)] + sys.argv[1:], dict(os.environ, SPEAK_IN_VENV="1"))
 
@@ -76,7 +76,7 @@ def setup():
     if not os.path.isfile(python):
         subprocess.run([sys.executable, "-m", "venv", VENV], check=True)
     subprocess.run([python, "-m", "pip", "install", "neutts==" + VERSION], check=True)
-    say("ready: next scripts/bantam.sh download neutts")
+    say("ready: next bin/bun-engine download neutts")
 
 
 def download(what):
@@ -149,7 +149,7 @@ class Speaker:
     def __init__(self, language, voice=None, threads=0):
         missing = [f for f in MODEL_FILES if not os.path.isfile("%s/%s" % (MODEL, f))]
         if missing:
-            die("no model in %s (%s): scripts/bantam.sh download neutts" % (MODEL, ", ".join(missing)))
+            die("no model in %s (%s): bin/bun-engine download neutts" % (MODEL, ", ".join(missing)))
         os.environ["NEUTTS_TELEMETRY"] = "0"  # no usage report
         os.environ["HF_HUB_OFFLINE"] = "1"    # the server downloads nothing
         warnings.simplefilter("always")       # "the audio stopped at the 30 s limit" belongs in the log every time
@@ -185,7 +185,7 @@ class Speaker:
             except (OSError, ValueError, RuntimeError) as e:
                 say("voice %s is left out: %s" % (file, e))
                 if not os.path.isfile(MODEL + "/" + ENCODER_FILE):
-                    say("to clone voices: scripts/bantam.sh download neutts-clone")
+                    say("to clone voices: bin/bun-engine download neutts-clone")
                 continue
             self.voices[name] = (language, True)
 
@@ -378,7 +378,7 @@ def main():
     what = argv.pop(0) if argv and not argv[0].startswith("-") else "serve"
     if what not in ("serve", "setup", "download", "measure"):
         die("speak [setup | measure] [--port N] [--language de] [--voice NAME] [--threads N]")
-    ap = argparse.ArgumentParser(prog="scripts/bantam.sh speak" + ("" if what == "serve" else " " + what))
+    ap = argparse.ArgumentParser(prog="bin/bun-engine speak" + ("" if what == "serve" else " " + what))
     if what == "download":
         ap.add_argument("what", choices=sorted(DOWNLOADS))
     if what in ("serve", "measure"):

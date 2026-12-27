@@ -234,7 +234,7 @@ void usage() {
                  "  --no-lock-weights:  read them but do not pin them in RAM (VirtualLock)\n"
                  "  --no-huge-weights:  Linux: leave them in the mapped file instead of 2 MB pages of their own (automatic with little RAM)\n"
                  "  --expert-counts FILE: add up how often every expert is chosen; one board then gets the most used ones\n"
-                 "                      (scripts/bantam.sh board pack)\n"
+                 "                      (bin/bun-engine board pack)\n"
                  "  --no-warm-ple:      do not read the 13 GiB PLE n-gram table into the OS file cache in the background after\n"
                  "                      startup (without it every new n-gram costs 16 disk seeks: ~3 tok/s from an HDD). Skipped\n"
                  "                      automatically when the machine's RAM cannot hold the whole model file\n"

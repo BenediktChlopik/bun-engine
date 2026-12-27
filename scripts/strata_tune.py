@@ -9,7 +9,7 @@ import strata as S
 from strata import die, say
 from tune import free_port, run_once
 
-LAUNCH = shlex.split(os.environ.get("STRATA_LAUNCH", "")) or [S.ROOT + "/scripts/bantam.sh", "strata", "run"]  # the tests replace it
+LAUNCH = shlex.split(os.environ.get("STRATA_LAUNCH", "")) or [S.ROOT + "/bin/bun-engine", "strata", "run"]  # the tests replace it
 SMALL_CARD = 8192  # MiB: an RTX 2060 or GTX 1660 has 6144
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "STRATA_DIR", "THREADS")
 
@@ -140,11 +140,11 @@ def tune(argv):
             say("warning : nothing ran behind the long prompt; see %s/tune.log" % S.STATE)
     path = S.STATE + "/start-tuned.sh"
     with open(path, "w") as f:
-        f.write("#!/usr/bin/env bash\n# written by scripts/bantam.sh strata tune: %.1f tok/s\n%s exec %s \"$@\"\n"
+        f.write("#!/usr/bin/env bash\n# written by bin/bun-engine strata tune: %.1f tok/s\n%s exec %s \"$@\"\n"
                 % (best["gen"], " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(best["config"])))))
     os.chmod(path, 0o755)
     start = next(r for r in results if "gen" in r)
-    say("best    : %.1f tok/s (as set up: %.1f)\nstart it: %s\nthen    : scripts/bantam.sh strata check" % (best["gen"], start["gen"], path))
+    say("best    : %.1f tok/s (as set up: %.1f)\nstart it: %s\nthen    : bin/bun-engine strata check" % (best["gen"], start["gen"], path))
 
 
 # ---- check
@@ -168,7 +168,7 @@ def check(argv):
     try:
         line = open(S.STATE + "/start-tuned.sh").read().splitlines()[2]
     except (OSError, IndexError):
-        die("no start-tuned.sh yet: scripts/bantam.sh strata tune")
+        die("no start-tuned.sh yet: bin/bun-engine strata tune")
     words = shlex.split(line)[:-1]  # without "$@"
     tuned = words[words.index("run") + 1:]
     a, c = start_config(tuned + argv)

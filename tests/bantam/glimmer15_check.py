@@ -110,8 +110,8 @@ with tempfile.TemporaryDirectory() as d:
     for argv, text in ((["--users", "2"], "takes --ctx"), (["--ctx", "300000"], "262144"), (["--ctx"], "wants a value"), (["--port", "x"], "wants a number")):
         r = said(argv)
         check("refused: %s" % " ".join(argv), "ended" in r and text in r, r)
-    r = subprocess.run(["bash", ROOT + "/scripts/bantam.sh", "muse", "--users", "2", "--glimmer15"], capture_output=True, text=True)
-    check("bantam.sh muse --glimmer15 reaches this engine", r.returncode != 0 and "glimmer15: --users" in r.stderr, r.stdout + r.stderr)
+    r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "muse", "--users", "2", "--glimmer15"], capture_output=True, text=True)
+    check("bun-engine muse --glimmer15 reaches this engine", r.returncode != 0 and "glimmer15: --users" in r.stderr, r.stdout + r.stderr)
 
     # the engine's server: any model name, and /health beside a running request
     src = d + "/state/src/engine/src/glimmer15"

@@ -3,8 +3,8 @@
 ## Main models first
 
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS        # Qwen4-35B-A3B, ~28 GB, into third_party/bantam/models/
-scripts/bantam.sh download muse               # Muse Glimmer 30B, ternary hybrid, 11.7 GB, into models/muse-glimmer-1.5/
+bin/bun-engine download UD-IQ3_XXS           # Qwen4-35B-A3B, ~28 GB, into third_party/bantam/models/
+bin/bun-engine download muse                  # Muse Glimmer 30B, ternary hybrid, 11.7 GB, into models/muse-glimmer-1.5/
 ```
 
 Target PC (one RTX 3060, ~60 GB free): for the most tok/s with Muse take `download muse-iq3` (11.1 GB) instead of `muse`. Both downloads above

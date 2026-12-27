@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh strata setup | run | tune | check   Qwen4-35B-A3B on the GPU engine Strata (MIT, github.com/Niko1221/Strata)
+"""bin/bun-engine strata setup | run | tune | check      Qwen4-35B-A3B on the GPU engine Strata (MIT, github.com/Niko1221/Strata)
 
 setup   once: fetch the pinned Strata, let its own setup install the engine and prepare the model (about 20 GB beside the download)
-        Takes the files of "scripts/bantam.sh download" if they are there.   --ctx N   --dflash2 (its second kind of draft model as well)
+        Takes the files of "bin/bun-engine download" if they are there.      --ctx N   --dflash2 (its second kind of draft model as well)
         --label NAME   set up the files of Q4_MODELS as your own model beside the official one, which stays
 run     server on http://127.0.0.1:8080/v1. The fastest card computes the model, every other card holds experts for it.
         --ctx N        window in tokens (262144)            --port N       (8080; address: Q4_HOST)
@@ -133,7 +133,7 @@ def base_config(label=""):
             cfg = json.load(open(path))
             if isinstance(cfg.get("args"), list) and cfg.get("exe"):
                 return cfg
-    die("%s is not set up yet: %s" % (label or quant(), "Q4_MODELS=FOLDER scripts/bantam.sh strata setup --label " + label if label else "scripts/bantam.sh strata setup"))
+    die("%s is not set up yet: %s" % (label or quant(), "Q4_MODELS=FOLDER bin/bun-engine strata setup --label " + label if label else "bin/bun-engine strata setup"))
 
 
 def muse_file():
@@ -141,7 +141,7 @@ def muse_file():
     path = os.environ.get("MUSE_MODEL") or MUSE_DIR + "/" + next(iter(MUSE_FILES))
     known = MUSE_FILES.get(os.path.basename(path))
     if not known:
-        die("Strata has no setup for %s%s. It runs %s; the ternary files run with scripts/bantam.sh muse"
+        die("Strata has no setup for %s%s. It runs %s; the ternary files run with bin/bun-engine muse"
             % (os.path.basename(path), " (MUSE_MODEL)" if os.environ.get("MUSE_MODEL") else "",
                " or ".join('the file of "%s"' % fetched for _, fetched in MUSE_FILES.values())))
     return path, known[0]
@@ -154,7 +154,7 @@ def muse_base(build):
         cfg = json.load(open(path))
         if isinstance(cfg.get("args"), list) and cfg.get("exe"):
             return cfg
-    die("Muse %s is not set up for Strata yet: scripts/bantam.sh strata setup --muse" % build)
+    die("Muse %s is not set up for Strata yet: bin/bun-engine strata setup --muse" % build)
 
 
 def with_options(args, change):
@@ -178,7 +178,7 @@ def option(args, name, default=None):
 def options(muse=False):
     ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap.add_argument("--muse", action="store_true")
-    ap.add_argument("--ctx", type=int, default=16384 if muse else 262144)  # Muse: the window of scripts/bantam.sh muse
+    ap.add_argument("--ctx", type=int, default=16384 if muse else 262144)  # Muse: the window of bin/bun-engine muse
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--main", type=int)
     ap.add_argument("--helpers", default="all")
@@ -287,7 +287,7 @@ def configure(base, a, gpus):
         if a.small_draft:
             small = small_draft_dir(base)
             if not os.path.exists(small + "/dense.bin"):
-                die("no small draft layer in %s: run scripts/bantam.sh strata setup again" % small)
+                die("no small draft layer in %s: run bin/bun-engine strata setup again" % small)
             cfg["qwen4_mtp"] = small
         elif not cfg.get("qwen4_mtp"):
             die("the setup made no draft layer; run it again, or use --draft off")
@@ -304,7 +304,7 @@ def configure(base, a, gpus):
             die("--own and --lookup are two different engines: choose one")
         cfg["exe"] = STATE + "/own/build/strata"
         if not os.path.isfile(cfg["exe"]) and not a.dry_run:
-            die("--own needs the engine of: scripts/bantam.sh strata build")
+            die("--own needs the engine of: bin/bun-engine strata build")
     if a.lookup or a.lookup_text or a.lookup_session:
         import strata_lookup
         env.update(strata_lookup.configure(cfg, a))
@@ -350,7 +350,7 @@ def configure_muse(base, a, gpus):
 
 def python():
     exe = SRC + "/terminal/.venv/bin/python"
-    return exe if os.path.exists(exe) else die("no Python environment: scripts/bantam.sh strata setup")
+    return exe if os.path.exists(exe) else die("no Python environment: bin/bun-engine strata setup")
 
 
 def server(a, cfg, path):
@@ -453,7 +453,7 @@ def fetch():
 
 
 def model_files():
-    """folder with both files of the model from "scripts/bantam.sh download", or None"""
+    """folder with both files of the model from "bin/bun-engine download", or None"""
     folder = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/" + quant()
     return folder if all(glob.glob("%s/*-0000%d-of-00002.gguf" % (folder, i)) for i in (1, 2)) else None
 
@@ -470,7 +470,7 @@ def cuda_choice():
 def setup_muse(a, gpus):
     path, build = muse_file()
     if not os.path.isfile(path):
-        die("model not found: %s (scripts/bantam.sh %s)" % (path, MUSE_FILES[os.path.basename(path)][1]))
+        die("model not found: %s (bin/bun-engine %s)" % (path, MUSE_FILES[os.path.basename(path)][1]))
     fetch()
     cmd = ["sh", SRC + "/setup.sh", "--family", "glimmer", "--model", build, "--context", str(a.ctx), "--vision", "no", "--gpu", str(muse_card(a, gpus)),
            "--data-dir", STATE + "/data", "--gguf-dir", os.path.dirname(os.path.abspath(path)), "--yes", "--no-start"]
@@ -482,7 +482,7 @@ def setup_muse(a, gpus):
     if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
         die("Strata's setup stopped, see above")
     muse_base(build)  # the run config must be there
-    say("ready   : scripts/bantam.sh strata run --muse")
+    say("ready   : bin/bun-engine strata run --muse")
 
 
 def setup(argv):
@@ -524,7 +524,7 @@ def setup(argv):
         if subprocess.run([python(), SRC + "/terminal/strata.py", "drafting", "fetch", "--config", cfg, "--mode", "dflash2"], cwd=SRC + "/terminal", env=ENV).returncode:
             say("note    : no DFlash2 draft model, see above; everything else works")
     label = " --label " + a.label if a.label else ""
-    say("ready   : scripts/bantam.sh strata run%s     (then: scripts/bantam.sh strata tune%s)" % (label, label))
+    say("ready   : bin/bun-engine strata run%s        (then: bin/bun-engine strata tune%s)" % (label, label))
 
 
 if __name__ == "__main__":

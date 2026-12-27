@@ -4,9 +4,9 @@
 > The first layout of the down matrices was refused by the shipped bitstream. Fixed in simulation, not tested on a real board ([details](muse.md#experts-of-ud-iq3_xxs-on-real-boards)).
 
 ```bash
-scripts/bantam.sh download UD-IQ3_XXS                 # Bantam's own setup script
-CARDS=3 scripts/bantam.sh layers UD-IQ3_XXS           # which layers can go to the boards
-CARDS=3 scripts/bantam.sh run --quant UD-IQ3_XXS      # CARDS=0: plain Bantam
+bin/bun-engine download UD-IQ3_XXS                    # Bantam's own setup script
+CARDS=3 bin/bun-engine layers UD-IQ3_XXS              # which layers can go to the boards
+CARDS=3 bin/bun-engine run --quant UD-IQ3_XXS         # CARDS=0: plain Bantam
 ```
 No `model` or `pack` step: the original file is used, and the experts are converted and sent to the boards while it loads (at every start).
 
@@ -28,7 +28,7 @@ No `model` or `pack` step: the original file is used, and the experts are conver
 - **CPU speed:** when llama.cpp has no experts of its own on the CPU, the plugin measures at the start how fast the CPU works through Q4_K rows and
   gives it more `down` rows than the boards leave over, as long as that shortens a layer in the speed model. That takes up to 5.6 GiB of RAM; it
   stops where less than 20 GiB would stay free (n-gram table, rest of the model). The log says what it chose. `CPU_BW=0` turns it off,
-  `CPU_BW=25` skips the measurement, `scripts/bantam.sh cpu-speed` prints it.
+  `CPU_BW=25` skips the measurement, `bin/bun-engine cpu-speed` prints it.
 - **Threads:** in the same case the expert threads stay awake for 2 ms after a layer (`BUN_ENGINE_SPIN_US`) instead of 0.2 ms, because waking them in every
   layer cost 2-3 ms per token on the test machine. `tune` tries both.
 - **Types:** a layer qualifies when its gate, up and down experts are IQ3_XXS, IQ3_S, IQ4_XS or Q4_K. Others (Q3_K, IQ2_*, ...) stay with
@@ -55,11 +55,11 @@ experts: attention, delta-net layers, hyper-connections, router, shared expert, 
 FPGA boards compute the routed experts. This replaces bun-engine's own CUDA code (`docs/gpu-pool.md`) for GPU use.
 
 ```bash
-scripts/bantam.sh build                       # Bantam's own build.sh (CUDA toolkit) + the plugin
-MODEL=/path/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf scripts/bantam.sh model   # once, ~16 GB of extra disk space
-CARDS=0 scripts/bantam.sh run                 # GPU first: experts on the CPU, no board needed
-CARDS=3 scripts/bantam.sh pack                # later: experts-only images, then
-CARDS=3 scripts/bantam.sh run --ctx 262144    # GPU + 3 boards
+bin/bun-engine build                          # Bantam's own build.sh (CUDA toolkit) + the plugin
+MODEL=/path/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf bin/bun-engine split-model  # once, ~16 GB of extra disk space
+CARDS=0 bin/bun-engine run                    # GPU first: experts on the CPU, no board needed
+CARDS=3 bin/bun-engine pack                   # later: experts-only images, then
+CARDS=3 bin/bun-engine run --ctx 262144       # GPU + 3 boards
 ```
 `run` takes the options of Bantam's `run.sh` (`--ctx`, `--port`, `--cli`, `--dry-run`, `-- llama.cpp options`). Set `MODEL`
 for `pack` and `run` too if the file is not in `models/qwen4-ternary/`.
@@ -69,7 +69,7 @@ Nothing in Bantam or its llama.cpp is patched. `third_party/bantam` is a plain g
 `libggml-bun-engine.so`, an external ggml backend that llama.cpp loads through its own `GGML_BACKEND_PATH` hook. So a merge or
 update of Bantam never touches a file of ours. What *can* change is llama.cpp's backend ABI or its MoE graph:
 
-- `scripts/bantam.sh update` moves the submodule to Bantam's newest `main`, rebuilds both, asks the new build whether it accepts
+- `bin/bun-engine update` moves the submodule to Bantam's newest `main`, rebuilds both, asks the new build whether it accepts
   the backend, and returns to the old commit if any step fails.
 - That check does not run a model. After an update, run the end-to-end test below.
 
@@ -99,7 +99,7 @@ Bantam does not build or plan for RPC. Build it in addition on both machines, an
 ```bash
 cd third_party/bantam/llama.cpp && cmake -B build -DGGML_RPC=ON && cmake --build build -j --target llama-server ggml-rpc-server
 build/bin/ggml-rpc-server -H <LAN address> -p 50052          # on the GPU machine
-# on the FPGA machine: take the command that `bantam.sh run --dry-run` prints and add  --rpc <LAN address>:50052
+# on the FPGA machine: take the command that `bin/bun-engine run --dry-run` prints and add  --rpc <LAN address>:50052
 ```
 - Both machines need the same llama.cpp commit.
 - The RPC protocol has no login and no encryption: use it only in a trusted network, never on a public address.
@@ -149,12 +149,12 @@ Checked with simulated boards (`test_board_guard`); the mock's faults: `--fpga-m
 
 ## Draft head (MTP)
 
-`scripts/bantam.sh run --quant UD-IQ3_XXS --mtp` adds llama.cpp's `--spec-type draft-mtp` (one token per step, `MTP_N` to change) and
+`bin/bun-engine run --quant UD-IQ3_XXS --mtp` adds llama.cpp's `--spec-type draft-mtp` (one token per step, `MTP_N` to change) and
 puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `tests/bantam/mtp_check.py` checks with simulated
 boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 
 ## Cluster: several GPUs + the boards
-`scripts/bantam.sh cluster` runs `scripts/cluster.py`, which plans the layers and starts `llama-server` directly (not through Bantam's
+`bin/bun-engine cluster` runs `scripts/cluster.py`, which plans the layers and starts `llama-server` directly (not through Bantam's
 `run.sh`, which plans for one GPU). Ordinary quants only.
 
 - **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
@@ -164,13 +164,13 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
   share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
   `--experts place` gives every layer a fixed home instead.
-- **Newer engine (`scripts/bantam.sh build-fast`):** an unpatched llama.cpp at the commit pinned in `bantam.sh`, used by `cluster` when
+- **Newer engine (`bin/bun-engine build-fast`):** an unpatched llama.cpp at the commit pinned in `bin/bun-engine`, used by `cluster` when
   `CARDS=0`. With pinned experts and CUDA it looks up the cache within the GPU graph for up to 8 tokens
   ([its docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
   comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it, but it has an equivalent (row lists, llama.cpp #33007). With `--rpc`,
-  run `build-fast` on both machines and start `ENGINE=fast scripts/bantam.sh worker ...`; the lookup within the graph then does not apply
+  run `build-fast` on both machines and start `ENGINE=fast bin/bun-engine worker ...`; the lookup within the graph then does not apply
   to the remote GPU. The in-graph path needs CUDA and is untested here.
-- **`scripts/bantam.sh bench`** measures the running server (prose, code, editing). `--runs 3` counts three rounds and prints median and
+- **`bin/bun-engine bench`** measures the running server (prose, code, editing). `--runs 3` counts three rounds and prints median and
   range, `--german` adds a German text (never part of the mean), `--json FILE` keeps commit, model, GPUs and every single run. If the server
   drafts, it prints per text how many drafted tokens were accepted and the tokens per step. A step is one pass of the model:
   `predicted_n - 1 - draft_n_accepted`. The "mean len" in the server's log is higher, it leaves out the passes without a draft.
@@ -180,7 +180,7 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
   `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
 
-Second machine: `scripts/bantam.sh build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
+Second machine: `bin/bun-engine build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
 login and no encryption: trusted LAN only, and block the port in the firewall for everyone else.
 
 Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
@@ -201,7 +201,7 @@ The other GPUs hold whole layers with their experts, the main GPU caches the exp
 the default with `--rpc` (when the experts fit pinned in RAM and do not all fit the GPUs). All cached layers are on one GPU, which the
 newer engine needs for its lookup inside the graph. `--cache-cpu-share F` lets the CPU compute part of the misses (cache or main).
 
-## Two servers (`scripts/bantam.sh dual`)
+## Two servers (`bin/bun-engine dual`)
 Within one token the boards can only save expert time: GPU and boards take turns, and the GPU's part is bound by kernel launches.
 `scripts/estimate_tps.py` prints that ceiling. `dual` (`scripts/dual.py`) avoids the turns by running two models side by side:
 
@@ -215,18 +215,18 @@ Within one token the boards can only save expert time: GPU and boards take turns
 
 Tested with stand-in servers only (`tests/bantam/dual_check.py`).
 
-## Tuning (`scripts/bantam.sh tune`)
+## Tuning (`bin/bun-engine tune`)
 Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
 faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. Where the
 boards compute cache misses, it also tries 50, 65, 95 and 100 % of the misses for them (`--miss-share`) and keeps the fastest. With one
-GPU, Bantam's own `run.sh` plan (`scripts/bantam.sh run`) is not part of it: compare with `bench` while that server runs.
+GPU, Bantam's own `run.sh` plan (`bin/bun-engine run`) is not part of it: compare with `bench` while that server runs.
 
 ## DFlash2 draft model (`cluster --dflash`)
-`scripts/bantam.sh download dflash2` fetches it (`DFLASH_MODEL` picks another file), `DFLASH_N` sets the drafted tokens (default 3). Newer
+`bin/bun-engine download dflash2` fetches it (`DFLASH_MODEL` picks another file), `DFLASH_N` sets the drafted tokens (default 3). Newer
 engine only, instead of `--mtp`. It sits on the main GPU and takes its VRAM from the expert cache. Planned and started with a stand-in file
 only: neither the real draft model nor the download has been tried.
 
-### Which combinations work (`scripts/bantam.sh cluster`)
+### Which combinations work (`bin/bun-engine cluster`)
 From the launcher's command lines (`tests/bantam/spec_matrix_check.py --table`, stand-in binaries, two 6 GB GPUs) and the engine's source.
 No GPU or board was involved. "Boards" means `CARDS` of 1 or more.
 
@@ -264,7 +264,7 @@ Which experts does the model pick, and what would another cache policy gain? Two
 **1. From real chats, with the server.** llama.cpp writes a trace itself when `LLAMA_MOE_CACHE_TRACE` is set (format MCT1):
 
     mkdir -p runs/traces
-    CARDS=0 LLAMA_MOE_CACHE_TRACE=$PWD/runs/traces/chat.mct scripts/bantam.sh cluster
+    CARDS=0 LLAMA_MOE_CACHE_TRACE=$PWD/runs/traces/chat.mct bin/bun-engine cluster
     # chat as usual, one topic per file (German, code, chat); then Ctrl-C, not kill -9
 
 Only batches of at most 32 tokens and layers that use the expert cache are in it, so generated tokens but not long prompts. The lookup inside the
@@ -272,7 +272,7 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 
 **2. From a text file**, with every token of the prompt, all layers and optionally the router weights (format RTR1, 24 bytes per token and layer):
 
-    LC=$PWD/runs/bantam/llama.cpp-fast          # after scripts/bantam.sh build-fast
+    LC=$PWD/runs/bantam/llama.cpp-fast          # after bin/bun-engine build-fast
     g++ -std=c++17 -O2 scripts/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
         -L$LC/build/bin -lllama-common -lllama -lggml -lggml-base -Wl,-rpath,$LC/build/bin
     runs/router_trace runs/traces/code.rtr -m MODEL.gguf -f code.txt -n 2000 -c 16384 -ngl 99 -cmoe -lm none --moe-cache-mib 1000 --fit off
@@ -295,13 +295,13 @@ At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py
 Experts that are chosen together can share a group instead:
 
     python3 scripts/expert_groups.py runs/traces/*.mct --out runs/groups.json
-    BUN_ENGINE_EXPERT_GROUPS=$PWD/runs/groups.json scripts/bantam.sh cluster    # or any other Qwen run with boards
+    BUN_ENGINE_EXPERT_GROUPS=$PWD/runs/groups.json bin/bun-engine cluster       # or any other Qwen run with boards
 
 The script reports, on tokens it held out, how many groups a token touches compared with today's layout and with random groups; the fewer,
 the fewer down matrices the boards compute. Tested on a mock board and on made-up traces (`tests/bantam/expert_groups_check.py`); the gain on
 real traces has not been measured. Outputs stay the same up to rounding (`test_kquant_experts`).
 
-## Several users (`scripts/bantam.sh serve`)
+## Several users (`bin/bun-engine serve`)
 `scripts/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
 - **Engine:** `-np N -kvu --kv-unified-per-slot CTX/N`. llama.cpp puts all answers into one batch, so every slot gets a step in turn. With a
   draft (`--mtp`) a step brings more tokens where the draft is right, so users can differ a little.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run ternary GGUF models from Hugging Face through PrismML's llama.cpp fork. Started by: scripts/bantam.sh ternary
+"""Run ternary GGUF models from Hugging Face through PrismML's llama.cpp fork. Started by: bin/bun-engine ternary
 
   ternary list                          models that were looked at, and what stands in their way
   ternary check MODEL                   read only the header and say whether it can run. MODEL: file.gguf or org/repo[:file.gguf]
@@ -8,7 +8,7 @@
   ternary fix file.gguf                 write file.fixed.gguf without repeated metadata keys, which llama.cpp refuses
   ternary run MODEL [-- llama-server options]      check, fix if needed, then start llama-server on 127.0.0.1:8080
 
-The FPGA boards are not used here (only scripts/bantam.sh run uses them, for AitherZeal v2). Python 3 standard library only.
+The FPGA boards are not used here (only bin/bun-engine run uses them, for AitherZeal v2). Python 3 standard library only.
 """
 import glob
 import hashlib
@@ -314,7 +314,7 @@ def build(cmake_args):
 def run(model, extra):
     server = os.environ.get("TERNARY_SERVER", FORK + "/build/bin/llama-server")
     if not os.path.isfile(server):
-        die("not built: scripts/bantam.sh ternary build")
+        die("not built: bin/bun-engine ternary build")
     if not os.path.isfile(model):
         model = download(model)
     if not check(model):
@@ -333,6 +333,10 @@ def main(argv):
     if "--" in argv:
         argv, extra = argv[:argv.index("--")], argv[argv.index("--") + 1:]
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    port = []
+    if cmd == "run" and "--port" in rest[:-1]:  # llama-server takes the last one, so it may stand before the model
+        i = rest.index("--port")
+        port, rest = rest[i:i + 2], rest[:i] + rest[i + 2:]
     if cmd == "list" and not rest:
         for repo, name, note in CATALOG:
             print("%s\n    %s\n    %s" % (repo, name, note))
@@ -345,7 +349,7 @@ def main(argv):
     elif cmd == "fix" and len(rest) == 1:
         print(fix(rest[0]))
     elif cmd == "run" and len(rest) == 1:
-        run(rest[0], extra)
+        run(rest[0], port + extra)
     else:
         print(__doc__)
         return 2

@@ -26,21 +26,21 @@ python3 -m venv runs/lora/venv && . runs/lora/venv/bin/activate          # Pytho
 pip install torch --index-url https://download.pytorch.org/whl/cpu       # the CPU build is enough
 pip install transformers sentencepiece requests
 hf download banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF adapter_bf16.safetensors --local-dir runs/lora/deepseek
-scripts/bantam.sh lora convert runs/lora/deepseek/adapter_bf16.safetensors --base Qwen/Qwen4-35B-A3B --out runs/lora/deepseek.gguf
-scripts/bantam.sh lora check runs/lora/deepseek.gguf                     # does it fit? If not, stop and report the message
-scripts/bantam.sh lora merge runs/lora/deepseek.gguf --name deepseek     # -> models/lora/deepseek/UD-IQ3_XXS
+bin/bun-engine lora convert runs/lora/deepseek/adapter_bf16.safetensors --base Qwen/Qwen4-35B-A3B --out runs/lora/deepseek.gguf
+bin/bun-engine lora check runs/lora/deepseek.gguf                        # does it fit? If not, stop and report the message
+bin/bun-engine lora merge runs/lora/deepseek.gguf --name deepseek        # -> models/lora/deepseek/UD-IQ3_XXS
 deactivate
 ```
 
 Then compare on Strata. The two models do not fit at once, so run one after the other (`lora compare` in a second terminal):
 
 ```bash
-scripts/bantam.sh strata run                              # the model as it was (set up once: "strata setup")
-scripts/bantam.sh lora compare benchmarks/lora_tasks.jsonl --tokens 4096 --one --json runs/lora/base.json
+bin/bun-engine strata run                                 # the model as it was (set up once: "strata setup")
+bin/bun-engine lora compare benchmarks/lora_tasks.jsonl --tokens 4096 --one --json runs/lora/base.json
 # stop the server, then:
-Q4_MODELS=$PWD/models/lora/deepseek scripts/bantam.sh strata setup --label deepseek
-scripts/bantam.sh strata run --label deepseek
-scripts/bantam.sh lora compare benchmarks/lora_tasks.jsonl --tokens 4096 --against runs/lora/base.json --json runs/lora/deepseek.json
+Q4_MODELS=$PWD/models/lora/deepseek bin/bun-engine strata setup --label deepseek
+bin/bun-engine strata run --label deepseek
+bin/bun-engine lora compare benchmarks/lora_tasks.jsonl --tokens 4096 --against runs/lora/base.json --json runs/lora/deepseek.json
 ```
 
 ## 1. Data
@@ -54,7 +54,7 @@ One chat per line, as in the OpenAI API:
 `tools` and `id` are optional. Chats with the same `id` or the same first request stay on one side of the split.
 
 ```bash
-scripts/bantam.sh lora prepare my-chats.jsonl --out runs/lora/data    # -> train.jsonl, val.jsonl (10 % for validation, --val)
+bin/bun-engine lora prepare my-chats.jsonl --out runs/lora/data       # -> train.jsonl, val.jsonl (10 % for validation, --val)
 ```
 
 ## 2. Train (on a large rented GPU, not on your PC)
@@ -64,8 +64,8 @@ PC with a 12 GB card. There is no 4-bit (QLoRA) training here.
 
 ```bash
 pip install torch transformers peft trl datasets accelerate
-scripts/bantam.sh lora train runs/lora/data --base Qwen/Qwen4-35B-A3B --dry-run    # lists the modules; needs no weights
-scripts/bantam.sh lora train runs/lora/data --base Qwen/Qwen4-35B-A3B              # rank 16, alpha 32, 3 epochs
+bin/bun-engine lora train runs/lora/data --base Qwen/Qwen4-35B-A3B --dry-run       # lists the modules; needs no weights
+bin/bun-engine lora train runs/lora/data --base Qwen/Qwen4-35B-A3B                 # rank 16, alpha 32, 3 epochs
 ```
 
 Only the assistant's answers are learned, one example per answer. The adapter and `train_report.json` (validation loss without and with it)
@@ -79,7 +79,7 @@ go to `runs/lora/adapter`. A loss that did not drop means: do not use it.
 ## 3. Convert to GGUF
 
 ```bash
-scripts/bantam.sh lora convert runs/lora/adapter --base Qwen/Qwen4-35B-A3B    # -> runs/lora/adapter.gguf
+bin/bun-engine lora convert runs/lora/adapter --base Qwen/Qwen4-35B-A3B       # -> runs/lora/adapter.gguf
 ```
 
 Run it where you trained: it needs llama.cpp's converter (`--llama DIR`, a checkout; default: the one of `build-fast`), torch and transformers.
@@ -96,8 +96,8 @@ writes `adapter-fit.gguf`. The joined adapter changes the same numbers by the sa
 ## 4a. llama.cpp: load it and switch it while it runs
 
 ```bash
-ENGINE=fast CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS -- --lora-scaled "$PWD/adapter.gguf:0"    # loaded, but off
-scripts/bantam.sh lora on        # off | status | on --scale 0.5
+ENGINE=fast CARDS=0 bin/bun-engine run --quant UD-IQ3_XXS -- --lora-scaled "$PWD/adapter.gguf:0"       # loaded, but off
+bin/bun-engine lora on           # off | status | on --scale 0.5
 ```
 
 If `lora check` reports pairs, load the file that `lora fit` writes. One request can also switch it for itself: `"lora": [{"id": 0, "scale": 1}]`.
@@ -111,11 +111,11 @@ Strata, the faster engine, cannot load adapters. `lora merge` writes a copy of t
 Strata takes it as a model of your own, beside the official one:
 
 ```bash
-scripts/bantam.sh lora check adapter.gguf                        # does it fit the downloaded model?
-scripts/bantam.sh lora merge adapter.gguf --name coder           # -> models/lora/coder/UD-IQ3_XXS
-Q4_MODELS=$PWD/models/lora/coder scripts/bantam.sh strata setup --label coder
-scripts/bantam.sh strata run --label coder                       # with the adapter
-scripts/bantam.sh strata run                                     # the model as it was
+bin/bun-engine lora check adapter.gguf                           # does it fit the downloaded model?
+bin/bun-engine lora merge adapter.gguf --name coder              # -> models/lora/coder/UD-IQ3_XXS
+Q4_MODELS=$PWD/models/lora/coder bin/bun-engine strata setup --label coder
+bin/bun-engine strata run --label coder                          # with the adapter
+bin/bun-engine strata run                                        # the model as it was
 ```
 
 - Loading and unloading is a restart: stop one, start the other.
@@ -139,9 +139,9 @@ answer must contain; `messages` works in place of `prompt`, `tools` are passed o
 benchmark: one task more or less says little.
 
 ```bash
-scripts/bantam.sh lora compare tasks.jsonl --json result.json                # one llama-server with the adapter loaded
-scripts/bantam.sh lora compare tasks.jsonl --one --json base.json            # Strata: first the model as it was ...
-scripts/bantam.sh lora compare tasks.jsonl --against base.json               # ... then, restarted with --label coder
+bin/bun-engine lora compare tasks.jsonl --json result.json                   # one llama-server with the adapter loaded
+bin/bun-engine lora compare tasks.jsonl --one --json base.json               # Strata: first the model as it was ...
+bin/bun-engine lora compare tasks.jsonl --against base.json                  # ... then, restarted with --label coder
 ```
 
 It prints passed checks, tok/s, seconds until the answer starts, the GPU memory in use (`nvidia-smi`, all cards) and how many answers are the

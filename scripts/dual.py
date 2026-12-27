@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh dual [--strata] [--board-port N] [--board-cores N] [--dry-run] [cluster options, e.g. --ctx 32768 --mtp]
+"""bin/bun-engine dual [--strata] [--board-port N] [--board-cores N] [--dry-run] [cluster options, e.g. --ctx 32768 --mtp]
 
 Two independent servers instead of one shared model, so that GPUs and boards never wait for each other:
-  GPU server     scripts/bantam.sh cluster without boards, port 8080 (--port). --strata: Strata instead, with the settings that
+  GPU server     bin/bun-engine cluster without boards, port 8080 (--port). --strata: Strata instead, with the settings that
                  "strata tune" found, or else as "strata run" starts it; the other options are then those of "strata run"
   board server   scripts/start_server.sh on CARDS boards with AitherZeal, port 8081 (--board-port)
 One chat does not get faster. It pays off when two requests run at the same time, e.g. a chat and a background agent.
 Every physical CPU core belongs to one server only (--board-cores, default half). Ctrl-C stops both.
-Measure: scripts/bantam.sh bench http://127.0.0.1:8080 --with http://127.0.0.1:8081
+Measure: bin/bun-engine bench http://127.0.0.1:8080 --with http://127.0.0.1:8081
 """
 import glob
 import json
@@ -22,7 +22,7 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GPU = shlex.split(os.environ.get("DUAL_GPU_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh", "cluster"]  # the tests replace both
+GPU = shlex.split(os.environ.get("DUAL_GPU_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster"]  # the tests replace both
 TUNED = (os.environ.get("STRATA_DIR") or ROOT + "/runs/strata") + "/start-tuned.sh"
 BOARD = shlex.split(os.environ.get("DUAL_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh", "fg"]
 # pinned experts + margin (cluster.py), working set of the board server (docs/server.md), its n-gram table in the page cache
@@ -106,13 +106,13 @@ def main():
         elif k == "--dry-run":
             dry = True
         elif k == "--strata":
-            gpu = [TUNED] if os.path.exists(TUNED) else [ROOT + "/scripts/bantam.sh", "strata", "run"]
+            gpu = [TUNED] if os.path.exists(TUNED) else [ROOT + "/bin/bun-engine", "strata", "run"]
         else:
             rest.append(k)
     port, board_port = opt["--port"], opt["--board-port"]
     cards = os.environ.get("CARDS", "0")
     if cards == "0":
-        raise SystemExit("dual: no board (CARDS=0); without boards use scripts/bantam.sh cluster")
+        raise SystemExit("dual: no board (CARDS=0); without boards use bin/bun-engine cluster")
     if port == board_port:
         raise SystemExit("dual: both servers on port %d" % port)
     phys = cores()
@@ -133,10 +133,10 @@ def main():
         fitted = {}
         if "DUAL_BOARD_LAUNCH" not in os.environ:
             if not dry and not os.path.isdir(images):
-                raise SystemExit("dual: no images for the boards in %s: CARDS=%s scripts/bantam.sh board pack" % (images, cards))
-            say("note    : the images are not from \"scripts/bantam.sh board pack\", which fits the boards' share of the work to this CPU")
+                raise SystemExit("dual: no images for the boards in %s: CARDS=%s bin/bun-engine board pack" % (images, cards))
+            say("note    : the images are not from \"bin/bun-engine board pack\", which fits the boards' share of the work to this CPU")
     if fitted and str(fitted.get("cards")) != cards:
-        raise SystemExit("dual: the images are for %s board(s): CARDS=%s scripts/bantam.sh board pack" % (fitted.get("cards"), cards))
+        raise SystemExit("dual: the images are for %s board(s): CARDS=%s bin/bun-engine board pack" % (fitted.get("cards"), cards))
     logical = sum(len(c) for _, c in board_part)
     # NUMA=off: start_server.sh would otherwise bind to the whole socket and undo the split
     board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port),

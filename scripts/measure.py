@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh measure muse|qwen|rusting [--lookup DIR] [--only TEXT] [--fill N] [--ctx N] [--list] [-- options for every start]
+"""bin/bun-engine measure muse|qwen|rusting [--lookup DIR] [--only TEXT] [--fill N] [--ctx N] [--list] [-- options for every start]
 
 The measuring steps of PLAN.md in one go. Starts the model once per setting, measures it (bench_tps.py), stops it, and writes
 runs/measure/muse.md, qwen.md or rusting.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
@@ -40,7 +40,7 @@ from tune import free_port, run_once  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.environ.get("MEASURE_DIR") or ROOT + "/runs/measure"
-LAUNCH = shlex.split(os.environ.get("MEASURE_LAUNCH", "")) or [ROOT + "/scripts/bantam.sh"]  # the tests replace it
+LAUNCH = shlex.split(os.environ.get("MEASURE_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace it
 MODELS = os.environ.get("MEASURE_MODELS") or ROOT + "/models/muse-glimmer-1.5"  # the tests replace it
 HYBRID = MODELS + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
 FAST = MODELS + "/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
@@ -320,7 +320,7 @@ def report(what, env, memory, results, skipped):
         if r.get("together"):
             lines += ["", "%s: %s" % (r["name"], r["together"])]
     if skipped:
-        lines += ["", "Left out (file missing):", ""] + ["- %s: `scripts/bantam.sh download %s`" % (n, ", ".join(sorted(set(d)))) for n, d in skipped]
+        lines += ["", "Left out (file missing):", ""] + ["- %s: `bin/bun-engine download %s`" % (n, ", ".join(sorted(set(d)))) for n, d in skipped]
     for r in results:
         if r.get("answers"):
             lines += ["", "## Answers (%s)" % r["name"]]

@@ -73,7 +73,7 @@
   license ([third_party/README.md](third_party/README.md): say there what is changed in it).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
-- `scripts/` — on Linux everything starts through `bantam.sh` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
+- `scripts/` — on Linux everything starts through `bin/bun-engine` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
   (`start_server.ps1`) and verification (`verify_bun_engine.ps1`) of the ternary path. List: [scripts/README.md](scripts/README.md).
 - `patches/` — changes to the pinned engines. Code ported from others keeps their licence next to it (`patches/fast-engine/LICENSE-0xVirlx`).
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).

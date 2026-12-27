@@ -92,7 +92,7 @@ struct Options {
     bool stop_at_eog = true;
     bool high_priority = false;
     bool quiet = false;
-    std::string expert_counts;  // adds this run's chosen experts to that file (scripts/bantam.sh board rank)
+    std::string expert_counts;  // adds this run's chosen experts to that file (bin/bun-engine board rank)
     std::string trace_out;  // WP-3.1b parity traces
     std::string trace_ref;
     bool trace_strict = false;  // M6: exit code 3 unless the run equals --trace-ref token for token and row for row

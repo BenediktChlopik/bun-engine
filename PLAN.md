@@ -34,7 +34,7 @@ estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context
 
 - [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
       (expect 0 layers on the CPU), then `muse --ctx 16384` (or `bin/bun-engine start muse --ctx 16384`, in the background). Are the answers usable?
-- [ ] **Measure:** `scripts/bantam.sh measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
+- [ ] **Measure:** `bin/bun-engine measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
       [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
       attention; issue #5 still waits for this run), and keeps three sample answers.
 - [ ] **Compare with 3-bit and with drafting from files:** `download muse-fast` and `download muse-iq3` first, then `measure muse` also covers
@@ -46,7 +46,7 @@ estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context
 
 Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It has not run on this PC.
 
-- [ ] `strata setup`, `strata run`, `strata tune`, then `scripts/bantam.sh measure qwen` (also behind a long prompt and 2 requests at once) and send
+- [ ] `strata setup`, `strata run`, `strata tune`, then `bin/bun-engine measure qwen` (also behind a long prompt and 2 requests at once) and send
       back `runs/measure/qwen.md`. Two at once mainly shortens waiting: on a similar model and a 12 GB card others got little more total speed than
       one at a time with drafts (0.99-1.15x, [source](https://github.com/Niko1221/Strata/blob/main/docs/QWEN36.md)).
 - [ ] `strata lookup build`, then `strata lookup replay` on your own sessions and `measure qwen --lookup /your/project`.
@@ -65,7 +65,7 @@ and accuracy close to unpruned (HumanEval 89.0 against 90.2 %, GSM8K 96 against 
 experts of UD-IQ3_XXS are computed on the CPU or uploaded, so the gain can be larger, smaller or none. For that case the paper has a variant that weighs whether
 an expert is already in VRAM (CoPrune-Cost).
 
-- [ ] **1. Build Strata from source.** `scripts/bantam.sh strata build` compiles the pinned source unchanged, beside the installed engine
+- [ ] **1. Build Strata from source.** `bin/bun-engine strata build` compiles the pinned source unchanged, beside the installed engine
       (`strata run --own`); it compiles with CUDA 12.8 for the 3060, not run on a GPU. Open: run it on the PC, then `measure qwen` (line "strata, our build"). **Goal:** as fast as the ready-made one.
 - [ ] **2. Baseline.** `strata tune`, then `bench --runs 5 --json`, plus a fixed set of our own coding tasks. Note tok/s, accepted drafts and distinct experts per check.
       `strata tune` already tries `STRATA_SPEC_COST` (draft length follows cost), so measure with the tuned setting.
@@ -94,7 +94,7 @@ The [tools](docs/lora.md) are built and tested with a tiny model. No training on
 Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1) is closed as not planned. The FPGA route needs an AMD card
 ([Brainsmith](research_notes/brainsmith/README.md)), so this is GPU or CPU work.
 
-- [ ] `scripts/bantam.sh download embed`, then `scripts/bantam.sh embed` ([steps](INSTALLATION.md#embeddings-for-search-in-your-own-files)) serves
+- [ ] `bin/bun-engine download embed`, then `bin/bun-engine embed` ([steps](INSTALLATION.md#embeddings-for-search-in-your-own-files)) serves
       Qwen3-Embedding-0.6B. Tried with a small stand-in model only: run it with the real one.
 
 ## 6. StepJEPA
@@ -192,7 +192,7 @@ On `main`, without a step above. None of this has run with the real files on a G
       not checked with this one.
 - [ ] **An adapter of our own:** `lora prepare` and `lora train` ([docs](docs/lora.md)) were tried with a tiny model; no adapter has been trained.
       Never on the FABLE-5 traces.
-- [ ] **Other ternary models:** `scripts/bantam.sh ternary` ([docs](docs/ternary.md)) is not tested with a released model, the CUDA kernels or a real
+- [ ] **Other ternary models:** `bin/bun-engine ternary` ([docs](docs/ternary.md)) is not tested with a released model, the CUDA kernels or a real
       download.
 - [ ] **Docker images** ([steps](INSTALLATION.md#11-docker-linux-host-only)): written, never built. They hold `host/`, the AitherZeal path, which
       needs more RAM than this PC has.
@@ -219,7 +219,7 @@ Speed figures in these issues are estimates or were reported by others; none was
 - [ ] **Which engine on these cards:** same prompts and card, [RustingStrata](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060)
       (`rusting build`, `rusting run`) against `strata`, on the GTX 1660 and the RTX 2060: tok/s, RAM with 16 GB, and whether the answers are the same.
       Built into the repository on 26 December 2026, never run on a card.
-- [ ] **Which drafting pays off there:** `scripts/bantam.sh measure rusting` on the GTX 1660: plain, `--fast`, `--fast --bridge`, `--mtp 4`
+- [ ] **Which drafting pays off there:** `bin/bun-engine measure rusting` on the GTX 1660: plain, `--fast`, `--fast --bridge`, `--mtp 4`
       with and without `--specfit` ([#22](https://github.com/BenediktChlopik/bun-engine/issues/22)); tok/s, same answers, what was read from disk.
 
 **Music**
@@ -230,7 +230,7 @@ Speed figures in these issues are estimates or were reported by others; none was
 ## FPGA boards (optional)
 
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
-- [ ] `scripts/bantam.sh cpu-speed`: how much the CPU can take over from the boards.
+- [ ] `bin/bun-engine cpu-speed`: how much the CPU can take over from the boards.
 - [ ] One real board (`board pack`, `board tune`, `bench`), then several.
 - [ ] How much the two `dual` servers slow each other (`bench --with`).
 
@@ -319,7 +319,7 @@ Code, 4 boards, middle assumptions (94 tok/s):
 
 The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are simulated. Open steps (the numbers are referred to elsewhere):
 
-- [ ] **0. Compare first:** `scripts/bantam.sh strata run`, then `scripts/bantam.sh bench`. If that is already fast enough, stop here
+- [ ] **0. Compare first:** `bin/bun-engine strata run`, then `bin/bun-engine bench`. If that is already fast enough, stop here
   ([how](INSTALLATION.md#before-the-new-fpga-core-three-measurements)).
 - [ ] **2. Probe bitstream** for one board: 8 tokens per pass over the weights. **Goal:** at least 30 GB/s with IQ3_XXS. Built and simulated (all formats bit-exact, 37 GB/s
   at 200 MHz); left: a Quartus build and a board.
@@ -332,7 +332,7 @@ The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are si
 - [ ] **6. One whole layer** in simulation, same numbers as the reference.
 - [ ] **7. All 40 layers** on one board, then 2 to 4 boards.
 - [ ] **8. Quality:** weights outside the experts at 4 bits instead of 6 and 8. **Gain (estimate):** code 82-101 → 93-117 tok/s; loss unknown.
-  `scripts/bantam.sh trunk4` makes that model file; how much weaker it answers needs your GPUs.
+  `bin/bun-engine trunk4` makes that model file; how much weaker it answers needs your GPUs.
 
 Go on after 2 and 3 only if both goals are met. They need Quartus Prime Pro (paid) and a real board.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/bantam.sh build-glimmer15 | muse --glimmer15   Muse Glimmer 1.5 30B on the engine of a Strata fork, on one RTX 30 card
+"""bin/bun-engine build-glimmer15 | muse --glimmer15      Muse Glimmer 1.5 30B on the engine of a Strata fork, on one RTX 30 card
 
   build-glimmer15             fetch the pinned source and compile it (runs/glimmer15). CUDA 13: once inside nix-shell shell-glimmer.nix;
                               the server afterwards also starts from the usual shell
@@ -65,7 +65,7 @@ def build(argv):
     if subprocess.run([sys.executable, "-c", "import jinja2, tokenizers"], capture_output=True).returncode == 0:
         with open(PYTHON, "w") as f:
             f.write(sys.executable)
-    say("built   : %s\nnow     : scripts/bantam.sh download muse-glimmer15, then bin/bun-engine start muse --glimmer15" % RUNNER)
+    say("built   : %s\nnow     : bin/bun-engine download muse-glimmer15, then bin/bun-engine start muse --glimmer15" % RUNNER)
 
 
 def options(argv):
@@ -110,9 +110,9 @@ def run(argv):
     host = os.environ.get("Q4_HOST") or "127.0.0.1"
     missing = [p for p in [model] + [MODELS + "/packed-int4/" + f for f in TOKENIZER] if not os.path.isfile(p)]
     if missing:
-        die("not there: %s (scripts/bantam.sh download muse-glimmer15)" % ", ".join(missing))
+        die("not there: %s (bin/bun-engine download muse-glimmer15)" % ", ".join(missing))
     if not os.path.isfile(RUNNER):
-        die("the engine is not built: scripts/bantam.sh build-glimmer15")
+        die("the engine is not built: bin/bun-engine build-glimmer15")
     env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=card())
     if os.path.isdir(DRIVER):  # this engine is built with newer libraries than the usual shell has on its search path
         env["LD_LIBRARY_PATH"] = DRIVER
@@ -132,7 +132,7 @@ def run(argv):
         say("command : CUDA_VISIBLE_DEVICES=%s %s" % (env["CUDA_VISIBLE_DEVICES"], shlex.join(cmd)))
         return
     if subprocess.run([python, "-c", "import jinja2, tokenizers"], env=env, capture_output=True).returncode:
-        die("Python misses jinja2 or tokenizers: run scripts/bantam.sh build-glimmer15 again inside \"nix-shell shell-glimmer.nix\"")
+        die("Python misses jinja2 or tokenizers: run bin/bun-engine build-glimmer15 again inside \"nix-shell shell-glimmer.nix\"")
     os.execve(python, cmd, env)
 
 

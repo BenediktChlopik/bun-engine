@@ -1,5 +1,5 @@
 // bun-engine - how often every routed expert was chosen (bun-engine-server / bun-engine --expert-counts FILE). With one board only
-// a part of the experts fits; "scripts/bantam.sh board pack" gives it the ones that this PC's texts use most.
+// a part of the experts fits; "bin/bun-engine board pack" gives it the ones that this PC's texts use most.
 #pragma once
 
 #include <array>

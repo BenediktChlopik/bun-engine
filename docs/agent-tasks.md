@@ -79,7 +79,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 - **029** Zeitmodell für Schritte mit 1-8 Token in `estimate_tps.py` aufnehmen (026-028). Nach: 012, 026, 027
 - **030** Entscheidung: Lohnen sich Boards beim Vorausraten? Fertig, wenn eine Seite mit Ja/Nein je Aufbau vorliegt. Nach: 029
 - **031** `patches/fast-engine` am aktuellen Pin prüfen und den Boards-Weg im Simulator zum Laufen bringen. Nach: 024
-- **032** `cluster.py`, `bantam.sh`: `--dflash` zusammen mit `--experts misses` erlauben und planen. Nach: 030, 031
+- **032** `cluster.py`, `bin/bun-engine`: `--dflash` zusammen mit `--experts misses` erlauben und planen. Nach: 030, 031
 - **033** Speicherplanung für DFlash2 plus Expertencache prüfen. Fertig, wenn der Plan bei 4 Kontextgrößen aufgeht. Nach: 032
 - **034** Plugin: fehlende Experten mehrerer Token zu einem Auftrag je Experte sammeln (bis 4 Token kosten auf dem Board gleich viel). Nach: 017
 - **035** Plugin: Boards sofort starten, sobald die Expertennummern feststehen, nicht erst beim Einsammeln. Nach: 031
@@ -108,7 +108,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 - **055** Korrektheitstest: jeder neue Kernel gegen die Einzeloperationen, relative Abweichung unter 1e-5. Nach: 044
 - **056** Änderungen als kleine, getrennte Patches gegen den festgelegten llama.cpp-Commit ablegen. Nach: 054, 055
 - **057** Prüfen, welche Patches sich für llama.cpp selbst eignen. Nur Entwürfe, nichts einreichen. Nach: 056
-- **058** ~~Andere Engines (Strata) vergleichen: Lizenz, Starts je Token, Messwerte auf 6-GB-Karten, Anschluss für das Plugin.~~ Erledigt: `scripts/bantam.sh strata` (MIT, unverändert, ohne Plugin). Offen: Messwerte auf RTX 2060 + GTX 1660.
+- **058** ~~Andere Engines (Strata) vergleichen: Lizenz, Starts je Token, Messwerte auf 6-GB-Karten, Anschluss für das Plugin.~~ Erledigt: `bin/bun-engine strata` (MIT, unverändert, ohne Plugin). Offen: Messwerte auf RTX 2060 + GTX 1660.
 
 ## E. Expertencache und Verteilung
 
