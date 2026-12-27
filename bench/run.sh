@@ -63,10 +63,10 @@ say "starte Strata-Server (Port $PORT, ctx $CTX, mtp $MTP, ple q4) ..."
 docker exec -d -e STRATA_DATA_DIR=/strata/data -e STRATA_BIN_DIR=/strata/bin "$CONTAINER" bash -c \
   "export PATH=/strata/bin:\$PATH; strata launch --model-path /strata/models/$PACK --context $CTX --mtp $MTP --ple q4 --vision off --access lan --port $PORT --no-tui --yes --restart --save-preset $PRESET > /strata/logs/bench_launch_$PROFILE.log 2>&1"
 
-# 3) Key holen + auf Listener warten (max ~15 min)
+# 3) Key holen + auf Listener warten (max ~30 min; kaltes Laden von 34 GB dauert)
 say "warte auf Key + Listener ..."
 KEY=""
-for i in $(seq 1 90); do
+for i in $(seq 1 180); do
   sleep 10
   KEY="$(docker exec -e STRATA_DATA_DIR=/strata/data -e STRATA_BIN_DIR=/strata/bin "$CONTAINER" bash -c \
     "export PATH=/strata/bin:\$PATH; strata launch --show-key --preset $PRESET 2>/dev/null" | grep -oE 'sk-strata-[A-Za-z0-9_-]+' | head -1 || true)"
@@ -75,7 +75,7 @@ for i in $(seq 1 90); do
     CODE="$(docker exec "$CONTAINER" bash -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H \"Authorization: Bearer \$(cat $KEYFILE)\" http://127.0.0.1:$PORT/v1/models" || true)"
     if [ "$CODE" = "200" ]; then say "Listener bereit (Versuch $i)"; break; fi
   fi
-  [ "$i" = "90" ] && { echo "Server nicht bereit nach 15 min" >&2; exit 1; }
+  [ "$i" = "180" ] && { echo "Server nicht bereit nach 30 min" >&2; exit 1; }
 done
 
 # 4) Benchmark (stdout goes in den Output-Log des Aufrufers)
