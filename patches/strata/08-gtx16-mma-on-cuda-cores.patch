@@ -59,7 +59,7 @@ index 0000000..5546dea
 +// mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 with c += a b. A: a0 = row g, a1 = row g + 8 (k = 2t, 2t+1);
 +// B: b0 = column g (k = 2t, 2t+1); C: c[0], c[1] = row g, columns 2t, 2t+1; c[2], c[3] = row g + 8.
 +// Not inlined: the prompt kernels hold thousands of these, and inlined the code grows so large that ptxas runs for minutes.
-+__device__ __noinline__ float4 tu11x_m16n8k8_f16_call(float4 c, unsigned a0, unsigned a1, unsigned b0) {
++static __device__ __noinline__ float4 tu11x_m16n8k8_f16_call(float4 c, unsigned a0, unsigned a1, unsigned b0) {
 +    const int lane = (int) STRATA_TU11X_LANE(), g = lane >> 2, t = lane & 3;
 +    for (int tp = 0; tp < 4; tp++) {
 +        const unsigned r = __shfl_sync(0xffffffffu, a0, 4 * g + tp), r8 = __shfl_sync(0xffffffffu, a1, 4 * g + tp);
