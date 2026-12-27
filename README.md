@@ -3053,7 +3053,8 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap and SSD reads.
+- [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
+      from the disks, and in its last row Strata's own clocks per phase.
 - [ ] **Less RAM** ([`--ram file`](#less-ram), the new default): RAM in use and tok/s against `--ram all`; `measure qwen` has both. With 16 GB, is
       `--ram 6` faster?
 - [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
@@ -3071,10 +3072,23 @@ llama.cpp is possible in principle, but the two keep weights, experts and the ch
 for single kernels, so an update of either could break it. Instead both stay whole and updatable:
 
 - [ ] Time each phase on the 1660 in both engines: loading, reading the prompt, fetching experts (RAM, SSD, upload), expert multiplication,
-      attention, drafting.
-- [ ] `start` picks the faster engine for each model and card; `status` says which.
+      attention, drafting. **Built, to run on the card:** `bin/bun-engine bench qwen --report` measures Strata and llama.cpp (with and without
+      tandem.cpp's changes) on the same file and window; the report has a section "Where the time goes". llama.cpp says only how long reading
+      and writing took, Strata every phase.
+- [x] `start` picks the faster engine for each model and card; `status` says which ([how](#which-engine-start-takes)). Tested with stand-ins.
 - [ ] Where one part of the slower engine is clearly faster, port only that part to the faster one as its own patch. Keep it if the total gets
       faster and the answers stay the same.
+
+#### Which engine `start` takes
+
+`bench qwen --report` notes the fastest engine for these cards in `runs/engines.json`, and `start qwen` uses it from then on
+([`scripts/engine_choice.py`](scripts/engine_choice.py)). It compares only what gives the same model and window: Strata, our own Strata build,
+llama.cpp, and llama.cpp with tandem.cpp's changes. For `start muse --fast`: llama.cpp or Strata on the same 3-bit file.
+
+- What counts is one turn of an agent, 4,000 tokens read and 500 written, because an engine that writes fast but reads slowly keeps you waiting too.
+- Not measured, or other cards than then: Strata for Qwen4, llama.cpp for Muse, as before.
+- `start qwen --engine strata|strata-own|llama.cpp|tandem` decides by hand. An option that only Strata knows means Strata.
+- The pool always uses the engine its file names.
 
 ### 2. One binary, few commands
 
@@ -3094,7 +3108,7 @@ bun-engine bench [MODEL]        # tok/s; --report: all measuring steps; --tune: 
 bun-engine pool ...             # hardware pools: which model gets which cards, memory, cores and boards
 ```
 
-Six exist today on top of the Python tool; `pool` is still the old words.
+All seven exist today on top of the Python tool.
 
 **`pool`** takes over all of the hardware pool management (today `pool` and `model`, `scripts/pools.py`, `runs/pools.json`):
 
@@ -3172,11 +3186,13 @@ new version on the card before merging. The planned flake has to set `inputs.sel
 - [ ] **0. Measure** (section 1).
 - [x] **1. Engines as git submodules with patches**, one llama.cpp and one Strata; RustingStrata removed.
 - [x] **2. The 6 commands on today's Python.** The old words keep working and print the new form. Tested with stand-ins only, never on a card.
-      Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
-      `start` has no `--users`, `--keys` or `--lora`, `--fast` is Muse's only, and `get` has no `aitherzeal`.
+      `start` has `--users N` (qwen, muse, cluster), `--keys FILE` (the model behind the pool's address, which asks for a key), `--lora FILE`
+      (qwen on llama.cpp) and `--engine NAME`; `get` has `aitherzeal`.
+      Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port, and
+      `--fast` is Muse's only.
 - [ ] **3. `pool` as the 7th command** (medium), everything of `pool` and `model`, tested against stand-ins, then on the two cards.
-      The commands are built and pass the stand-in tests; open is the run on the cards. `pool add` takes `embed`, `speak` and `aitherzeal` not yet
-      (they start alone with `start`). The old `pool add NAME --gpus` for a group of cards is now `pool group`.
+      The commands are built and pass the stand-in tests; open is the run on the cards. `pool add` takes `embed` and `speak` too, and
+      `aitherzeal` where there is an FPGA board (without one it starts alone). The old `pool add NAME --gpus` for a group of cards is now `pool group`.
 - [ ] **4. Link test** (small): llama.cpp and Strata with CUDA in one binary.
 - [ ] **5. The binary** (large): the 7 commands, the web page inside; what is not ported yet still calls the scripts.
 - [ ] **6. Link the rest in** (large), delete the Python command line and the old build steps, update the docs.
@@ -3612,6 +3628,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **300 tok/s for prompts on a GTX 1660, the goal:** `strata tune --prompt` measures unseen prompts, shows which part takes the time and keeps what
   reads faster. New Strata patch 09 (`STRATA_BF16_F32=1`): the hyper-connections no longer go through BF16, which this card has no hardware for.
   The whole engine builds with `nvcc` 12.8 for this card. **Not run on a card, speed unknown.**
+- **`start` takes the faster engine:** `bench qwen --report` now also measures llama.cpp and says where the time goes; `start qwen` then uses whichever was
+  faster on your card ([how](#which-engine-start-takes)). New: `start --engine`, `--users`, `--keys`, `--lora`, `get aitherzeal`, and `embed` and `speak` in
+  the pool. Tested with stand-ins only.
+- **FPGA, new core:** the convolution, the norms of q and k and the gated output norm of the linear attention exist and are simulated.
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
 - **Much less RAM** ([how](#less-ram)), after RustingStrata: `strata run` leaves the experts in the model file instead of locking about 14 GB of RAM, the
