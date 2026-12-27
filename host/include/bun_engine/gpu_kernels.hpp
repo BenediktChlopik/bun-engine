@@ -28,10 +28,10 @@
 #if defined(__CUDACC__)
 // device copies of the IQ3_XXS tables in constant memory (the host path reads iq3::kGrid / kSigns directly)
 __constant__ uint32_t kIq3GridDev[256] = {
-#include "bun-engine/iq3_grid_dev.inc"
+#include "bun_engine/iq3_grid_dev.inc"
 };
 __constant__ uint8_t kIq3SignsDev[128] = {
-#include "bun-engine/iq3_signs_dev.inc"
+#include "bun_engine/iq3_signs_dev.inc"
 };
 #endif
 

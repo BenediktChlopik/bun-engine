@@ -75,7 +75,7 @@ else()
         -march=haswell -mavx2 -mfma -mf16c -mbmi2
         -include bun_engine/compat_linux.hpp  # _aligned_malloc / _aligned_free
         $<$<CONFIG:Release>:-O3>
-        $<$<AND:$<CXX_COMPILER_ID:Clang>,$<CONFIG:Release>>:-ffp-contract=fast-honor-pragmas>
+        $<$<AND:$<COMPILE_LANG_AND_ID:CXX,Clang>,$<CONFIG:Release>>:-ffp-contract=fast-honor-pragmas>
     )
     if (NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         message(WARNING "bun-engine needs clang on Linux for bit-exact kernels (fp contract pragmas); "
@@ -384,7 +384,7 @@ if (BUN_ENGINE_CUDA)
         set(CMAKE_CUDA_ARCHITECTURES 75)  # GTX 1660 / 1660 Ti / 1660 Super (Turing TU116)
     endif()
     add_library(bun_engine_cuda STATIC src/cuda/cuda_backend.cu)
-    set_target_properties(bun_engine_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    set_target_properties(bun_engine_cuda PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
     target_include_directories(bun_engine_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(bun_engine_cuda PUBLIC bun_engine_fpga)
     target_link_libraries(bun_engine_fpga1768 PUBLIC bun_engine_cuda)

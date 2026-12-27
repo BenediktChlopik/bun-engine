@@ -3388,7 +3388,8 @@ On `main`, without a step above. None of this has run with the real files on a G
       download.
 - [ ] **Docker images** ([steps](#11-docker-linux-host-only)): written, never built. They hold `host/`, the AitherZeal path, which
       needs more RAM than this PC has.
-- [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): the docs say it was never compiled with nvcc. AitherZeal only, too.
+- [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): compiles and links since 27 December 2026
+      (nvcc 13.0, sm_75, after three small fixes); never run on a card. AitherZeal only, too.
 - [ ] **llama.cpp with tandem.cpp's changes** and **Strata patches 06 and 07:** compile checked only, never run on a GPU.
 
 ### From the issues (all closed)
