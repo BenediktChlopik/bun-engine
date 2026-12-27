@@ -26,6 +26,7 @@ import urllib.request
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from launchlib import CACHE_ARGS  # noqa: E402
 from make_trunk_gguf import Reader  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -313,7 +314,7 @@ def run(model, extra):
     fixed = [fix(p) for p in parts]
     if fixed != parts and len(parts) > 1:
         die("repeated keys in a split model: not handled")
-    args = [server, "-m", fixed[0], "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "8192", "-np", "1"]
+    args = [server, "-m", fixed[0], "--host", "127.0.0.1", "--port", "8080", "--jinja", "-c", "8192", "-np", "1", *CACHE_ARGS]
     print("starting: llama-server, default http://127.0.0.1:8080/v1", flush=True)
     os.execv(server, args + extra)  # later options win over the defaults above
 

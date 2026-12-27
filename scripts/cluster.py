@@ -281,7 +281,8 @@ def command(a, plan, pinned, fpga, cpu):
     """(llama-server's command line, its environment)"""
     # the lookup within the GPU graph needs two free CPU threads when the host or a board computes misses
     threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
-    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port]
+    cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port,
+           *lib.CACHE_ARGS]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]

@@ -38,7 +38,7 @@ def main():
         r = embed()
         check("the CPU by default, and the card stays untouched", r.returncode == 0 and "--device none -ngl 0" in r.stdout and "cards: []" in r.stdout, r.stdout + r.stderr)
         check("embeddings of up to 8192 tokens on port 8081", all(x in r.stdout for x in (
-            "--embeddings --pooling last -c 8192 -b 8192 -ub 8192 -np 1 -t 3", "--host 127.0.0.1 --port 8081", "-m %s/model.gguf" % d)), r.stdout)
+            "--embeddings --pooling last -c 8192 -b 8192 -ub 512 -np 1 --cache-ram 0 -t 3", "--host 127.0.0.1 --port 8081", "-m %s/model.gguf" % d)), r.stdout)
         r = embed("--gpu", "1", "--port", "9000", "--", "--no-webui")
         check("--gpu: that card, counted as nvidia-smi counts", r.returncode == 0 and "cards: [1] PCI_BUS_ID" in r.stdout and "-ngl 99" in r.stdout
               and "--device none" not in r.stdout and r.stdout.rstrip().split("\n")[-2].endswith("--port 9000 --no-webui"), r.stdout + r.stderr)

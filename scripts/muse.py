@@ -396,7 +396,7 @@ def main():
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
     # Meta's recommended sampling; a request can override it
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
-           "--top-k", "64", "--host", a.host, "--port", a.port]
+           "--top-k", "64", "--host", a.host, "--port", a.port, *lib.CACHE_ARGS]
     # the first with a draft wins: ngram-mod (24 tokens matched), then the store, then the draft model
     # "draft-dflash" takes DFlash and DFlash2 files; "draft-dflash2" would refuse a plain DFlash file and then draft nothing
     drafts = (["ngram-mod"] if a.ngram else []) + (["store"] if a.store else []) + (["draft-dflash"] if a.dflash else [])

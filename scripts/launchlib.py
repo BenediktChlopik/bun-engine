@@ -199,6 +199,11 @@ def dflash_args(a, device, n=3):
     return ["-md", a.dflash, "-ngld", "all", "-devd", device, "-ctkd", "q4_0", "-ctvd", "q4_0", "--spec-draft-n-max", os.environ.get("DFLASH_N", str(n))]
 
 
+# llama-server alone keeps up to 8 GiB of earlier chats and 32 snapshots of the running one in RAM. Here 1 GiB (the last chat always stays) and 8
+# snapshots, one every 8192 tokens; options behind "--" override it
+CACHE_ARGS = ["--cache-ram", "1024", "--ctx-checkpoints", "8"]
+
+
 def start(a, cmd, env):
     say("command : " + " ".join(cmd))
     if not a.dry_run:

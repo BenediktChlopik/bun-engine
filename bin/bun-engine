@@ -481,6 +481,7 @@ def run_ud(quant, args):
         if n < every:
             os.environ["Q4_DISPLAY_MIB"] = str(int(env("Q4_DISPLAY_MIB", "500")) + 600)
         say("draft   : MTP head, %s token(s) per step" % env("MTP_N", "1"))
+    small_caches()
     become([BANTAM + "/run.sh", "--quant", quant, *ours, "--", *extra])
 
 
@@ -570,6 +571,7 @@ def llama_run(args):
     for write, target in pipes:
         os.dup2(write, target)
         os.close(write)
+    small_caches()
     become([BANTAM + "/run.sh", "--quant", QUANT, *ours, "--", *extra])
 
 
@@ -632,6 +634,12 @@ def muse(args):
                        "--host", env("Q4_HOST", "127.0.0.1"), *rest])
 
 
+def small_caches():
+    """llama-server's own copies of earlier chats: 1 GiB, not 8 (as CACHE_ARGS in scripts/launchlib.py; options behind "--" win)"""
+    os.environ.setdefault("LLAMA_ARG_CACHE_RAM", "1024")
+    os.environ.setdefault("LLAMA_ARG_CTX_CHECKPOINTS", "8")
+
+
 def embed(args):
     """a small embedding model beside the chat model: llama-server with --embeddings, on the CPU so that the card stays with the chat model"""
     cards()
@@ -662,8 +670,8 @@ def embed(args):
         place = ["--device", "none", "-ngl", "0"]
     host = env("Q4_HOST", "127.0.0.1")
     say("embeddings on http://%s:%s/v1/embeddings (%s)" % (host, port, "card " + gpu if gpu is not None else "CPU"))
-    # one request at a time and all of its text in one pass: a text of up to 8192 tokens
-    become([binary + "/llama-server", "-m", model, "--embeddings", "--pooling", "last", "-c", "8192", "-b", "8192", "-ub", "8192", "-np", "1",
+    # one request at a time, a text of up to 8192 tokens, computed 512 at a time: the same vectors as in one pass, with 0.4 GB less RAM
+    become([binary + "/llama-server", "-m", model, "--embeddings", "--pooling", "last", "-c", "8192", "-b", "8192", "-ub", "512", "-np", "1", "--cache-ram", "0",
             "-t", threads(), *place, "--host", host, "--port", port, *more])
 
 
