@@ -486,6 +486,10 @@ That file tracks no status. A check against the code on 26 December 2026 found t
 | RTX 2060 or 1660 SUPER | 24-25 / 20-21 | 1: 24-27 / 20-23, 3: 26-29 / 22-24 |
 | RTX 3060 12 GB alone | not estimated (Strata: 54-77, [README](README.md#-speed)) | not estimated |
 | GTX 1660 | 21-22 / 18-19 | 1: 22-24 / 19-21, 3: 23-25 / 20-22 |
+| ↳ writing code, `--mtp` ‡ | 23-24 / 20-22 | 1: 25-27 / 22-24, 3: 26-28 / 23-25 |
+
+‡ Estimate with drafting for code (1.93 tokens a step, a step costs 1.45 times as much); with boards, the same gain as without
+(1.12-1.15 times) is assumed. Nobody has measured it.
 
 **AitherZeal** (ternary, weaker answers, made for the FPGAs)
 

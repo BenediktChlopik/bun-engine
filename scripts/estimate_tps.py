@@ -151,6 +151,8 @@ for name, save in (("Bantam's engine", (0, 0)), ("newer engine", (0.05e-3, 0.1e-
 one = lambda bw, d, m: gpu_time(bw) + 2e-3 * 336e9 / bw + d + up(m)
 for name, bw in (("RTX 2060 / 1660 SUPER", 336e9), ("GTX 1660", 192e9)):  # 600 .. 850 MiB of cache = 5 .. 7 % of the experts: 57 .. 62 % hits
     print("  %-22s fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, 1 / one(bw, 0, 0.43), 1 / one(bw, 0, 0.38), 1 / one(bw, FULL[0], 0.43), 1 / one(bw, FULL[1], 0.38)))
+    code = [1.93 / (1.45 * (gpu_time(bw) + 2e-3 * 336e9 / bw + d) + 2 * up(m + 0.02)) for d, m in ((0, 0.43), (0, 0.38), (FULL[0], 0.43), (FULL[1], 0.38))]
+    print("  %-22s writing code, --mtp: fresh chat %2.0f - %2.0f, full window %2.0f - %2.0f tok/s" % (name, *code))
 print("for comparison, measured: GTX 1660 SUPER, Bantam alone, UD-IQ3_XXS, 16K context: 27 - 30 tok/s")
 # bun-engine dual: the GPUs (no boards) and the boards (AitherZeal, no GPU) as two servers. Boards: the model of board.py, which fits the runs
 # measured on one board; the board server has half the CPU, counted as 60 .. 100 % of an i7-5820K. Plain sums: both servers share the RAM's
