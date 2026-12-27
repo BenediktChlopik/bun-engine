@@ -391,7 +391,7 @@ def build(args):
     cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual"]  # for Turing
     call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda, *args])
     call(["cmake", "--build", LLAMA + "/build", "-j", cpus(), "--target",
-          "llama-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
+          "llama-server", "tandem-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
     call([LLAMA + "/build/bin/llama-server", "--list-devices"])
     if not shutil.which("clang++"):
         say("note: no clang++, so no FPGA plugin; without boards (CARDS=0) it is not needed")
@@ -1748,6 +1748,7 @@ for row in (
         ("update", "git pull and build", update),
         ("tune", "try the settings of \"cluster\" and keep the fastest", of_script("tune.py")),
         ("measure", "all measuring steps in one report: muse | qwen", of_script("measure.py")),
+        ("tandem", "compare llama.cpp with and without tandem.cpp's changes: tandem MODEL.gguf", of_script("tandem_compare.py")),
         ("cpu-speed", "how fast the CPU works through expert weights", cpu_speed),
         ("board", "the board server: pack | tune | plan", of_script("board.py", with_cards=True)),
         ("lora", "a coding adapter for Qwen4: prepare | train | convert | check | fit | merge | on | off | compare", of_script("lora.py")),

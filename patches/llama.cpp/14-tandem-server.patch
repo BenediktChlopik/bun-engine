@@ -1,0 +1,2218 @@
+tandem.cpp on llama.cpp, part 4 of 4: tandem-server, options and tests.
+
+From https://github.com/ewhacc/tandem.cpp at b22c7816 (MIT License, notice in LICENSE-tandem), moved from its base 0a069810e to our llama.cpp.
+Off unless switched on: the program tandem-server, or LLAMA_TANDEM=1. The patches 11 to 14 only work together.
+Compile checked, never run on a GPU.
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index d6186dde..3d28c434 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -1021,6 +1021,18 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
+         params.tensor_buft_overrides.push_back({nullptr, nullptr});
+     }
+ 
++    // an MTP draft over a vocabulary subset (LLAMA_MTP_DRAFT_VOCAB) reads only its copy of the subset's rows (made next to the
++    // MTP layer): its full head stays in host memory unless a draft override places it (Qwen3.8: 341 MiB of VRAM for the cache)
++    if (const char * dv = getenv("LLAMA_MTP_DRAFT_VOCAB"); dv && *dv && strcmp(dv, "0") != 0 &&
++            std::find(params.speculative.types.begin(), params.speculative.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params.speculative.types.end()) {
++        bool placed = false;
++        for (const auto & o : params.speculative.draft.tensor_buft_overrides) {
++            placed = placed || (o.pattern != nullptr && std::regex_search("output.weight", std::regex(o.pattern)));
++        }
++        if (!placed) {
++            params.speculative.draft.tensor_buft_overrides.push_back({ "^output\\.weight$", ggml_backend_cpu_buffer_type() });
++        }
++    }
+     if (!params.speculative.draft.tensor_buft_overrides.empty()) {
+         params.speculative.draft.tensor_buft_overrides.push_back({nullptr, nullptr});
+     }
+@@ -1345,6 +1357,40 @@ bool common_params_parse(int argc, char ** argv, common_params & params, llama_e
+             exit(0);
+         }
+         params.lr.init();
++        // MoE cache: prompts in 4096-token ubatches (LLAMA_MOE_UBATCH=N, 0: keep -ub) when -b/-ub are left at their defaults.
++        // Each ubatch streams every expert it uses that is not in the VRAM cache, so a 16k prompt at -ub 512 streamed the
++        // experts 31 times (pcbox1 128 GB + 5090, Qwen3.8 IQ3_S, 15.8k tokens: TTFT 19.4 s at 512, 10.1 at 2048, 7.3 at 4096;
++        // decode unchanged). The compute buffer grows (1.5 GiB at 4096 vs 0.24), taken from the auto-sized cache. Set here,
++        // on the parsed params, because the server sizes its batches from params.n_batch. Draft contexts keep 512 (their
++        // compute buffers are allocated after the cache): -ubd for a draft model, LLAMA_MTP_UBATCH for an MTP head.
++        const char * tandem = getenv("LLAMA_TANDEM");  // bun-engine: llama.cpp's own batches otherwise
++        if (tandem && atoi(tandem) != 0 && params.moe_cache_size != 0 && params.n_ubatch == 512 && params.n_batch == 2048) {
++            const char * e = getenv("LLAMA_MOE_UBATCH");
++            const int ub = e ? atoi(e) : 4096;
++            if (ub > 0) {
++                params.n_ubatch = ub;
++                params.n_batch  = std::max(params.n_batch, ub);
++                if (e == nullptr) {
++                    // the context may take 8192-token ubatches for models with large layers (llama_context: layer streaming)
++                    params.n_batch = std::max(params.n_batch, 8192);
++#if defined(_WIN32)
++                    _putenv_s("LLAMA_MOE_UBATCH_AUTO", "1");
++#else
++                    setenv("LLAMA_MOE_UBATCH_AUTO", "1", 1);
++#endif
++                }
++                if (params.speculative.draft.n_ubatch == 0) {
++                    params.speculative.draft.n_ubatch = 512;
++                }
++                if (getenv("LLAMA_MTP_UBATCH") == nullptr) {
++#if defined(_WIN32)
++                    _putenv_s("LLAMA_MTP_UBATCH", "512");
++#else
++                    setenv("LLAMA_MTP_UBATCH", "512", 0);
++#endif
++                }
++            }
++        }
+     } catch (const std::invalid_argument & ex) {
+         fprintf(stderr, "%s\n", ex.what());
+         ctx_arg.params = params_org;
+@@ -2886,15 +2932,32 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+         }
+     ).set_env("LLAMA_ARG_N_CPU_MOE"));
+     add_opt(common_arg(
+-        {"--moe-cache-mib"}, "N",
+-        "GPU cache size in MiB for the MoE experts kept in the CPU. with multiple GPUs, it is split among them like the layers (--tensor-split) (default: 0, disabled)",
++        {"--moe-cache-mib"}, "N|auto",
++        "GPU cache size in MiB for the MoE experts kept in the CPU. with multiple GPUs, it is split among them like the layers (--tensor-split); "
++        "'auto': the device memory left after the model, the KV cache and the compute buffers, minus --moe-cache-margin-mib "
++        "and the draft model (default: 0, disabled)",
++        [](common_params & params, const std::string & value) {
++            if (value == "auto") {
++                params.moe_cache_size = SIZE_MAX;
++                return;
++            }
++            const int v = std::stoi(value);
++            if (v < 0) {
++                throw std::invalid_argument("invalid value");
++            }
++            params.moe_cache_size = (size_t) v*1024*1024;
++        }
++    ).set_env("LLAMA_ARG_MOE_CACHE_MIB"));
++    add_opt(common_arg(
++        {"--moe-cache-margin-mib"}, "N",
++        "with --moe-cache-mib auto: device memory in MiB left free (default: 512 on CUDA, 1024 on ROCm; a draft model's GPU bytes are added)",
+         [](common_params & params, int value) {
+             if (value < 0) {
+                 throw std::invalid_argument("invalid value");
+             }
+-            params.moe_cache_size = (size_t) value*1024*1024;
++            params.moe_cache_margin = (size_t) value*1024*1024;
+         }
+-    ).set_env("LLAMA_ARG_MOE_CACHE_MIB"));
++    ).set_env("LLAMA_ARG_MOE_CACHE_MARGIN_MIB"));
+     add_opt(common_arg(
+         {"--moe-cache-cpu-share"}, "F",
+         string_format("share of the MoE cache misses that the CPU computes from the host experts instead of uploading them to the GPU once the cache is full, from 0 to 1 (default: %.2f)", (double) params.moe_cache_cpu_share),
+diff --git a/common/common.cpp b/common/common.cpp
+index 3e6043ea..59cf5c85 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "build-info.h"
+ #include "common.h"
++#include "../src/llama-prof.h"
+ 
+ #include "../src/llama-ext.h"
+ 
+@@ -14,6 +15,11 @@
+ #include "speculative.h"
+ #include "unicode.h"
+ 
++#ifdef _MSC_VER
++#define strcasecmp _stricmp
++#else
++#include <strings.h>
++#endif
+ #include <algorithm>
+ #include <cinttypes>
+ #include <climits>
+@@ -403,7 +409,58 @@ bool parse_cpu_mask(const std::string & mask, bool (&boolmask)[GGML_MAX_N_THREAD
+     return true;
+ }
+ 
++// tandem.cpp release defaults: the tuned paths that are exact (or differ only in rounding, as any kernel choice) and that
++// the benchmarks use. Applied to the environment when a variable is unset, before anything reads it; VAR=0 turns one off.
++// Model-specific paths (Qwen3.8 GDN/conv/PLE/hc, MTP) only act on their architecture. Not set here: LLAMA_MTP_DRAFT_VOCAB
++// (a draft vocabulary subset whose size depends on the model).
++static const char * const lc_release_defaults[][2] = {
++    { "GGML_CUDA_GRAPH_KEY_SHAPE", "1"    }, // one CUDA graph per batch shape (speculative windows do not evict each other)
++    { "GGML_SCHED_BATCH_INPUTS",   "3"    }, // the graph's host inputs in one packed upload
++    { "GGML_CUDA_MMVF_MAX",        "8"    }, // vector kernel for float weights up to 8 columns
++    { "GGML_CUDA_Q8_CACHE",        "1"    }, // reuse the q8_1 activations of a matvec input across matvecs
++    { "LLAMA_GRAPH_POOL",          "6"    }, // keep 6 more allocated graphs for alternating small batch shapes
++    { "LLAMA_SRV_USER_BREAK",      "0"    }, // server: no prompt checkpoint at every user message
++    { "LLAMA_MOE_CPU",             "auto" }, // MoE cache: the CPU computes a measured share of the missed experts
++    { "LLAMA_MOE_PREFILL_CPU",     "auto" }, // ... and of the prompt batches' missed experts
++    { "LLAMA_MOE_CPU_RB",          "64"   }, // CPU expert job: 64 gate/up rows per work item
++    { "LLAMA_MOE_CPU_DOWN_PE",     "64"   }, // CPU expert job: down rows per expert, 64 per item
++    { "LLAMA_MOE_ARENA_EARLY",     "1"    }, // store mode: VRAM victims copied back to RAM on a second stream
++    { "LLAMA_MOE_ARENA_EARLY_EV",  "1"    }, // ... ordered by GPU events, no host wait where only the GPU reads the arena
++    { "LLAMA_HC_FUSE",             "1"    }, // Qwen3.8 / DS4 hc: scale folded into the weights
++    { "GGML_CUDA_HC_MIX_FUSE",     "1"    }, // hc mix block in 2 kernels (different rounding)
++    { "LLAMA_PLE_GPU",             "1"    }, // per-layer embeddings read by the GPU from pinned host memory
++    { "LLAMA_MTP_DEFER",           "1"    }, // MTP: catch-up decode deferred to the next draft
++    { "LLAMA_MTP_DRAFT_TYPE",      "q4_K" }, // MTP draft-vocab head rows requantized (draft only; the target verifies)
++    { "LLAMA_MTP_EXPERT_TYPE",     "q4_K" }, // MTP layer experts in VRAM requantized at load (draft only; VRAM to the cache)
++    { "LLAMA_PLE_LATE",            "1"    }, // per-layer embeddings gathered where the first PLE layer needs them (Qwen4)
++};
++
++static void lc_apply_release_defaults() {
++    // bun-engine: tandem.cpp's defaults only in tandem mode (tandem-server, or LLAMA_TANDEM=1); else llama.cpp stays as it is
++    if (const char * on = getenv("LLAMA_TANDEM"); !on || atoi(on) == 0) {
++        return;
++    }
++    if (const char * off = getenv("LLAMA_MOE_NO_DEFAULTS"); off && atoi(off) != 0) {
++        return;
++    }
++    std::string set;
++    for (const auto & d : lc_release_defaults) {
++        if (getenv(d[0]) == nullptr) {
++#if defined(_WIN32)
++            _putenv_s(d[0], d[1]);
++#else
++            setenv(d[0], d[1], 0);
++#endif
++            set += string_format(" %s=%s", d[0], d[1]);
++        }
++    }
++    if (!set.empty()) {
++        LOG_INF("tandem.cpp defaults (unset variables; LLAMA_MOE_NO_DEFAULTS=1 for none):%s\n", set.c_str());
++    }
++}
++
+ void common_init() {
++    lc_apply_release_defaults();
+ #if defined(_WIN32)
+     SetConsoleOutputCP(CP_UTF8);
+     SetConsoleCP(CP_UTF8);
+@@ -1768,6 +1825,7 @@ void common_fit_apply(common_params & params, llama_model_params & mparams, llam
+     common_params params_dft = common_base_params_to_speculative(params);
+ 
+     auto mparams_dft = common_model_params_to_llama(params_dft);
++
+     auto cparams_dft = common_context_params_to_llama(params_dft);
+     if (spec_mtp) {
+         cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+@@ -1796,6 +1854,13 @@ common_init_result::common_init_result(common_params & params, bool model_only)
+     common_moe_cache_fit(params);
+ 
+     auto mparams = common_model_params_to_llama(params);
++    // MTP drafting from a separate model (-md): the target's own MTP layer (and its draft-vocab head copy, and its MoE cache
++    // pool) would sit unused, so it is not loaded; LLAMA_MTP_TARGET_LOAD=1 loads it as before (--mtp-collect keeps it too)
++    if (mparams.load_mtp && !params.load_mtp && params.speculative.has_dft() &&
++            !(getenv("LLAMA_MTP_TARGET_LOAD") && atoi(getenv("LLAMA_MTP_TARGET_LOAD")) != 0)) {
++        mparams.load_mtp = false;
++        LOG_INF("%s: MTP drafting from a separate model: the target's MTP layers are not loaded (LLAMA_MTP_TARGET_LOAD=1 loads them)\n", __func__);
++    }
+     auto cparams = common_context_params_to_llama(params);
+ 
+     common_fit_apply(params, mparams, cparams);
+@@ -2248,6 +2313,31 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
+     return mparams;
+ }
+ 
++// the device memory the auto cache size leaves free when --moe-cache-margin-mib is not given: 512 MiB on CUDA, where it covers
++// the kernels loaded on first use (lazy module loading: 256 MiB ran out in the first prompt's MMQ launch, pcbox1 5070 Ti; 512
++// left >= 513 MiB unused through W1 + W3), 1024 MiB on ROCm, whose runtime and kernel scratch take ~900 MiB more than the
++// accounted buffers (cfl1 7900 XTX: 1024 left 143 MiB at the least, 512 failed)
++// On CUDA cards under 8 GiB the margin is 256 MiB: there the dense weights leave ~0.75 GiB (Qwen4-35B-A3B on a 4 GB card),
++// 512 turned the cache off, and 256 ran W1 + W4 (6k/16k prompts) clean on a 3.7 GB stand-in (pcbox 5070 Ti, 2026-12-07)
++size_t common_moe_cache_margin(size_t margin) {
++    if (margin != SIZE_MAX) {
++        return margin;
++    }
++    if (ggml_backend_reg_by_name("ROCm") != nullptr) {
++        return (size_t) 1024*1024*1024;
++    }
++    size_t total_min = SIZE_MAX;
++    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
++        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
++        if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU) {
++            size_t free = 0, total = 0;
++            ggml_backend_dev_memory(dev, &free, &total);
++            total_min = std::min(total_min, total);
++        }
++    }
++    return (size_t) (total_min < ((size_t) 8 << 30) ? 256 : 512)*1024*1024;
++}
++
+ struct llama_model * common_model_load(const std::vector<std::string> & paths, const struct llama_model_params & mparams) {
+     if (paths.size() == 1) {
+         return llama_model_load_from_file(paths[0].c_str(), mparams);
+@@ -2300,7 +2390,96 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+     cparams.type_v_swa   = params.cache_type_v_swa;
+     cparams.kv_full_host = params.kv_full_host;
+ 
+-    cparams.moe_cache_size      = params.moe_cache_size;
++    cparams.moe_cache_size   = params.moe_cache_size;
++    cparams.moe_cache_margin = common_moe_cache_margin(params.moe_cache_margin);
++    if (params.moe_cache_size == SIZE_MAX && params.speculative.has_dft()) {
++        // the draft model is loaded after this context: keep its weights (plus its KV cache and graphs, ~512 MiB) free too
++        const auto & dft = params.speculative.draft;
++        std::error_code ec;
++        size_t sz = std::filesystem::file_size(dft.mparams.path, ec);
++        if (ec) {
++            sz = 0;
++        }
++        // not counted: its token_embd, which stays in host memory (the input layer) unless a draft override (-otd) places
++        // it, and every tensor a draft override sends to host memory (e.g. the full head with a draft vocabulary)
++        if (sz > 0) {
++            gguf_init_params gp = { /* .no_alloc = */ true, /* .ctx = */ nullptr };
++            ggml_context * meta = nullptr;
++            gp.ctx = &meta;
++            gguf_context_ptr g(gguf_init_from_file(dft.mparams.path.c_str(), gp));
++            ggml_type mtp_dt = GGML_TYPE_COUNT;
++            if (const char * te = getenv("LLAMA_MTP_EXPERT_TYPE"); te && *te && strcmp(te, "0") != 0 &&
++                    std::find(params.speculative.types.begin(), params.speculative.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params.speculative.types.end()) {
++                for (int ti = 0; ti < GGML_TYPE_COUNT; ++ti) {
++                    const char * name = ggml_type_name((ggml_type) ti);
++                    if (name && strcasecmp(name, te) == 0) { mtp_dt = (ggml_type) ti; break; }
++                }
++            }
++            // its KV cache, which grows with -c: per token the rows of each attention layer's K and V projections (an MTP head:
++            // one layer, 320 MiB for Qwen4-35B at -c 163840, past the flat allowance below: out of memory after a long prompt, issue #11)
++            size_t kv_tok = 0;
++            for (ggml_tensor * t = meta ? ggml_get_first_tensor(meta) : nullptr; t != nullptr; t = ggml_get_next_tensor(meta, t)) {
++                static const std::regex re_k("^blk\\.[0-9]+\\.attn_k\\.weight$"), re_v("^blk\\.[0-9]+\\.attn_v\\.weight$");
++                if (std::regex_search(ggml_get_name(t), re_k)) {
++                    kv_tok += ggml_row_size(dft.cache_type_k, t->ne[1]);
++                } else if (std::regex_search(ggml_get_name(t), re_v)) {
++                    kv_tok += ggml_row_size(dft.cache_type_v, t->ne[1]);
++                }
++            }
++            if (kv_tok > 0 && params.n_ctx > 0) {
++                sz += kv_tok*(size_t) params.n_ctx;
++            }
++            for (ggml_tensor * t = meta ? ggml_get_first_tensor(meta) : nullptr; t != nullptr; t = ggml_get_next_tensor(meta, t)) {
++                const llama_model_tensor_buft_override * hit = nullptr;
++                for (const auto & o : dft.tensor_buft_overrides) {
++                    if (o.pattern != nullptr && std::regex_search(ggml_get_name(t), std::regex(o.pattern))) {
++                        hit = &o;
++                        break;
++                    }
++                }
++                const bool host = hit ? hit->buft != nullptr && ggml_backend_buft_is_host(hit->buft) : strcmp(ggml_get_name(t), "token_embd.weight") == 0;
++                if (host && ggml_nbytes(t) < sz) {
++                    sz -= ggml_nbytes(t);
++                }
++                // an MTP draft's device-resident experts shrink at load with LLAMA_MTP_EXPERT_TYPE (llama-model-loader create_tensor)
++                if (!host && mtp_dt != GGML_TYPE_COUNT && t->type != mtp_dt && t->ne[0] % ggml_blck_size(mtp_dt) == 0 &&
++                        std::regex_search(ggml_get_name(t), std::regex("^blk\\.[0-9]+\\.ffn_(gate|up|down)_exps\\.weight$"))) {
++                    const size_t q = ggml_row_size(mtp_dt, t->ne[0]) * (size_t) ggml_nrows(t);
++                    if (q < ggml_nbytes(t) && ggml_nbytes(t) - q < sz) {
++                        sz -= ggml_nbytes(t) - q;
++                    }
++                }
++            }
++            if (meta) {
++                ggml_free(meta);
++            }
++        }
++        // LLAMA_MOE_DRAFT_EXTRA_MIB: that allowance (default 512; 1024 for an EAGLE3 draft, which also keeps the target's
++        // hidden states and a full-vocabulary output layer: gpt-oss-120b on a 32 GB card ran out of memory on the first
++        // request with 512, 1024 ran clean (2026-12-16); the memory fit cannot measure an EAGLE3 draft)
++        const char * dx = getenv("LLAMA_MOE_DRAFT_EXTRA_MIB");
++        const bool eagle3 = std::find(params.speculative.types.begin(), params.speculative.types.end(),
++            COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3) != params.speculative.types.end();
++        cparams.moe_cache_margin += sz + (size_t) (dx ? std::max(0, atoi(dx)) : eagle3 ? 1024 : 512)*1024*1024;
++        cparams.moe_cache_margin_draft = cparams.moe_cache_margin - common_moe_cache_margin(params.moe_cache_margin);
++        if (dft.p_min > 0.0f) {
++            // drafts cut short by p_min give verify batches of every size up to n_max+1, and each size keeps its own CUDA
++            // graphs (~150 MiB on DeepSeek-V4.1, measured on rome); a full-length draft always verifies the same size.
++            // LLAMA_MOE_PMIN_MARGIN_MIB sets the MiB per extra size (default 160)
++            const char * pm = getenv("LLAMA_MOE_PMIN_MARGIN_MIB");
++            cparams.moe_cache_margin += (size_t) std::max(dft.n_max, 0)*(pm ? (size_t) atoi(pm) : 160)*1024*1024;
++            cparams.moe_cache_margin_draft = cparams.moe_cache_margin - common_moe_cache_margin(params.moe_cache_margin);
++        }
++    } else if (params.moe_cache_size == SIZE_MAX && std::find(params.speculative.types.begin(), params.speculative.types.end(),
++                   COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params.speculative.types.end()) {
++        // drafting with the model's own MTP layer (draft-mtp without -md): its weights load with the model and are counted,
++        // but the draft context made after this one (its KV cache and graphs) is not: same allowance as for a separate head
++        // (LLAMA_MOE_DRAFT_EXTRA_MIB, default 512). Without it the first request ran out of memory (Qwen4-35B UD-Q4_K_XL,
++        // 16 GB card, 2026-12-18)
++        const char * dx = getenv("LLAMA_MOE_DRAFT_EXTRA_MIB");
++        cparams.moe_cache_margin += (size_t) (dx ? std::max(0, atoi(dx)) : 512)*1024*1024;
++        cparams.moe_cache_margin_draft = cparams.moe_cache_margin - common_moe_cache_margin(params.moe_cache_margin);
++    }
+     cparams.moe_cache_cpu_share = params.moe_cache_cpu_share;
+ 
+     cparams.kv_offload_dir = params.kv_offload_dir.empty() ? nullptr : params.kv_offload_dir.c_str();
+@@ -2998,6 +3177,39 @@ void common_prompt_checkpoint::update_pos(
+     this->pos_max  = pos_max;
+ }
+ 
++static std::mutex g_ckpt_pool_mu;
++static std::vector<common_state_data> g_ckpt_pool;
++
++void common_prompt_checkpoint_recycle(common_prompt_checkpoint & cur) {
++    static const bool on = getenv("LLAMA_CKPT_POOL") ? atoi(getenv("LLAMA_CKPT_POOL")) != 0
++                                                      : getenv("LLAMA_TANDEM") && atoi(getenv("LLAMA_TANDEM")) != 0;
++    if (!on) {
++        return;
++    }
++    std::lock_guard<std::mutex> lock(g_ckpt_pool_mu);
++    for (auto * v : { &cur.data_tgt, &cur.data_dft }) {
++        if (v->size() >= (1u << 20) && g_ckpt_pool.size() < 8) {
++            g_ckpt_pool.push_back(std::move(*v));
++            v->clear();
++        }
++    }
++}
++
++// a pooled buffer of exactly n bytes (its pages are already in memory), else dst is left as it is
++static void common_ckpt_take(common_state_data & dst, size_t n) {
++    if (dst.size() == n) {
++        return;
++    }
++    std::lock_guard<std::mutex> lock(g_ckpt_pool_mu);
++    for (auto it = g_ckpt_pool.begin(); it != g_ckpt_pool.end(); ++it) {
++        if (it->size() == n) {
++            dst.swap(*it);
++            g_ckpt_pool.erase(it);
++            return;
++        }
++    }
++}
++
+ void common_prompt_checkpoint::update_tgt(
+         llama_context * ctx,
+         llama_seq_id seq_id,
+@@ -3008,8 +3220,13 @@ void common_prompt_checkpoint::update_tgt(
+ 
+     const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
+ 
++    {
++    llama_prof_scope ps("ckpt.tgt.resize");
++    common_ckpt_take(data_tgt, ckpt_size);
+     data_tgt.resize(ckpt_size);
++    }
+ 
++    llama_prof_scope ps("ckpt.tgt.get");
+     const size_t n = llama_state_seq_get_data_ext(ctx, data_tgt.data(), ckpt_size, seq_id, flags);
+     if (n != ckpt_size) {
+         GGML_ABORT("checkpoint size mismatch: expected %zu, got %zu\n", ckpt_size, n);
+@@ -3026,8 +3243,13 @@ void common_prompt_checkpoint::update_dft(
+ 
+     const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
+ 
++    {
++    llama_prof_scope ps("ckpt.dft.resize");
++    common_ckpt_take(data_dft, ckpt_size);
+     data_dft.resize(ckpt_size);
++    }
+ 
++    llama_prof_scope ps("ckpt.dft.get");
+     const size_t n = llama_state_seq_get_data_ext(ctx, data_dft.data(), ckpt_size, seq_id, flags);
+     if (n != ckpt_size) {
+         GGML_ABORT("checkpoint size mismatch: expected %zu, got %zu\n", ckpt_size, n);
+diff --git a/common/common.h b/common/common.h
+index df7a2545..71e33aeb 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -642,7 +642,8 @@ struct common_params {
+     ggml_type cache_type_v_swa = GGML_TYPE_COUNT; // sliding-window layers; GGML_TYPE_COUNT: cache_type_v
+     bool      kv_full_host     = false;           // full-attention K/V cache in RAM
+ 
+-    size_t moe_cache_size      = 0;     // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers
++    size_t moe_cache_size      = 0;     // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers; --moe-cache-mib auto: SIZE_MAX (tandem only)
++    size_t moe_cache_margin = SIZE_MAX; // auto size: device memory left free (+ the draft's GPU bytes); SIZE_MAX: by backend (common_moe_cache_margin)
+     float  moe_cache_cpu_share = 0.0f;  // share of the MoE cache misses computed on the CPU instead of uploaded
+     bool   moe_cache_fit       = false; // pick the MoE cache parameters that are not set, see common_moe_cache_fit
+ 
+@@ -1099,6 +1100,7 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
+ 
+ struct llama_model_params   common_model_params_to_llama  (      common_params & params);
+ struct llama_context_params common_context_params_to_llama(const common_params & params);
++size_t common_moe_cache_margin(size_t margin); // --moe-cache-margin-mib, SIZE_MAX: the default of the backend
+ 
+ // --moe-cache-fit: pick the MoE cache params that the user did not set (experts in the CPU, cache size, load mode, threads, ubatch)
+ // from the free memory and the CPUs, no-op if params.moe_cache_fit is false
+@@ -1473,3 +1475,7 @@ struct common_prompt_checkpoint {
+     void clear_tgt();
+     void clear_dft();
+ };
++
++// lc-: hands the buffers of a checkpoint about to be erased to a small pool; update_tgt/update_dft take a pooled buffer of the
++// same size instead of a fresh one, which costs ~44 ms per 112 MiB to fault in and zero (asrok)
++void common_prompt_checkpoint_recycle(common_prompt_checkpoint & cur);
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index f0d0d459..64619341 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1,4 +1,5 @@
+ #include "speculative.h"
++#include "../src/llama-prof.h"
+ 
+ #include "common.h"
+ #include "ggml.h"
+@@ -390,6 +391,7 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+     }
+ 
+     void draft(common_speculative_draft_params_vec & dparams) override {
++        llama_prof_lap("lap.d_entry");
+         auto & ctx_dft = params.ctx_dft;
+ 
+         batch.clear();
+@@ -432,6 +434,7 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+         }
+ 
+         int i = 0;
++        llama_prof_lap("lap.d_setup");
+ 
+         while (n_drafting > 0) {
+             int i_batch = 0;
+@@ -2077,6 +2080,74 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     std::vector<int>                i_last;
+     std::vector<std::vector<float>> chain_h;
+ 
++    // LLAMA_MTP_DEFER=1: the catch-up decode of a processed batch waits for the next draft() (or process()), so after
++    // a verify it covers only the accepted tokens and shares one decode with the first draft step
++    struct mtp_stash {
++        std::vector<llama_token> tok;
++        std::vector<llama_pos>   pos;
++        std::vector<float>       h; // [n][n_embd], the target row each token pairs with
++    };
++    bool defer = false;
++    std::vector<mtp_stash> stash; // per seq
++    // llama-moe: the stash's previous buffers, reused (a prompt chunk stashes ~10 KB a token: fresh vectors each time paid
++    // page faults and regrowth, 70-170 ms per 4-8k-token chunk on pcbox1)
++    std::vector<mtp_stash> stash_spare;
++    std::vector<mtp_stash> & take_stash() {
++        stash_spare.swap(stash);
++        stash.resize(n_seq);
++        for (auto & st : stash) { st.tok.clear(); st.pos.clear(); st.h.clear(); }
++        return stash_spare;
++    }
++    // verify rows kept per seq: accept() reads row min(n_accepted, n_rows - 1), n_accepted <= n_max; the last row is kept
++    // at index verify_keep() when a batch has more rows (prompt chunks: copying all of them cost up to ~110 ms)
++    int32_t verify_keep() const { return this->params.n_max + 2; }
++
++    // decode whatever is stashed (no outputs), e.g. a prompt ubatch followed by another one
++    bool flush_stash() {
++        bool any = false;
++        for (const auto & st : stash) { any = any || !st.tok.empty(); }
++        if (!any) {
++            return true;
++        }
++        llama_prof_scope lc_prof_take("mtp.flush.take");
++        const std::vector<mtp_stash> & hold = take_stash();
++        batch.clear();
++        lc_prof_take.~llama_prof_scope(); new (&lc_prof_take) llama_prof_scope("mtp.flush.build");
++        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
++            const auto & st = hold[seq_id];
++            // a sequence restarted while its catch-up was deferred (the server cleared both memories, then a stale stash was
++            // flushed into the draft's): the newest stash wins, the draft memory from its first position on is dropped
++            if (!st.tok.empty()) {
++                auto * mem = llama_get_memory(params.ctx_dft);
++                if (st.pos[0] <= llama_memory_seq_pos_max(mem, seq_id)) {
++                    SPC_WRN("seq %d: deferred batch starts at %d, draft memory ends at %d: dropping the stale part\n",
++                        (int) seq_id, (int) st.pos[0], (int) llama_memory_seq_pos_max(mem, seq_id));
++                    llama_memory_seq_rm(mem, seq_id, st.pos[0], -1);
++                }
++            }
++            for (size_t k = 0; k < st.tok.size(); ++k) {
++                const int32_t idx = batch.add(st.tok[k], st.pos[k], seq_id, false);
++                batch.set_embd_state(idx, { st.h.data() + k*n_embd, 1, (size_t) n_embd });
++            }
++        }
++        lc_prof_take.~llama_prof_scope(); new (&lc_prof_take) llama_prof_scope("mtp.flush.none");
++        // in pieces of the draft context's batch size: a prompt can come as one batch larger than it (layer-major prompts set
++        // the target's n_batch to n_ctx; the draft keeps its own)
++        const int32_t n_all = batch.size();
++        const int32_t n_max = std::max<int32_t>(1, (int32_t) llama_n_batch(params.ctx_dft));
++        int32_t rc = 0;
++        for (int32_t off = 0; off < n_all && rc == 0; off += n_max) {
++            llama_prof_scope lc_prof_fb("mtp.flush.get_batch");
++            llama_batch_ext * fb = n_all <= n_max ? batch.get() : batch.get_sub_batch(off, std::min(n_max, n_all - off));
++            lc_prof_fb.~llama_prof_scope(); new (&lc_prof_fb) llama_prof_scope("mtp.flush.process");
++            rc = llama_process(params.ctx_dft, LLAMA_PROCESS_TYPE_DECODE, fb);
++        }
++        if (rc != 0) {
++            SPC_ERR("llama_process(ctx_dft) for the deferred batch failed rc=%d\n", (int) rc);
++        }
++        batch.clear();
++        return rc == 0;
++    }
+     // target h rows on the device (llama_set_embeddings_nextn_dev): the catch-up in process() reads row k - 1 of the last
+     // target decode in place, and row n_batch_tgt + seq_id for the first token of seq_id, uploaded from pending_h
+     // pending_h stays on the host: process() and accept() fetch it before the next target decode overwrites the rows
+@@ -2159,11 +2230,18 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         verify_h.assign(n_seq, {});
+         verify_h_rows.assign(n_seq, 0);
+ 
++        defer = getenv("LLAMA_MTP_DEFER") != nullptr && atoi(getenv("LLAMA_MTP_DEFER")) != 0 && !is_mem_shared && !chain_heads;
++        stash.assign(n_seq, {});
++        if (defer) {
++            SPC_TRC("%s", "- deferred catch-up decode (LLAMA_MTP_DEFER)\n");
++        }
++
+         n_batch_tgt = (int32_t) llama_n_batch(ctx_tgt);
+         verify_row0.assign(n_seq, -1);
+ 
+-        // shared memory and chained heads keep the host rows
+-        if (!is_mem_shared && !chain_heads) {
++        // shared memory and chained heads keep the host rows; so does llama-moe's deferred catch-up, whose stash copies them
++        // (LLAMA_MTP_DEFER=0 selects upstream's device rows: the A/B switch between the two)
++        if (!is_mem_shared && !chain_heads && !defer) {
+             dev_rows = llama_set_embeddings_nextn_dev(ctx_tgt, true) && llama_set_ctx_state_src(ctx_dft, ctx_tgt);
+             if (!dev_rows) {
+                 llama_set_ctx_state_src(ctx_dft, nullptr);
+@@ -2194,6 +2272,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
+         // reset here rather than per round, or two identical requests differ
+         common_sampler_reset(smpls[seq_id].get());
++        flush_stash();
+ 
+         const int32_t N = (int32_t) prompt.size();
+         if (N <= 0) {
+@@ -2243,8 +2322,50 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         const size_t row_bytes = (size_t) n_embd * sizeof(float);
+ 
++        const bool use_defer = defer && !batch_in.has_embd();
++        if (use_defer) {
++            // an earlier stash (no draft since) is decoded first, in order
++            {
++                LC_PROF("mtp.proc.flush");
++                if (!flush_stash()) {
++                    return false;
++                }
++            }
++            {
++                LC_PROF("mtp.proc.sync_tgt");
++                llama_synchronize(ctx_tgt);
++            }
++            llama_prof_scope lc_prof_p("mtp.proc.h_tgt");
++            const float * h_tgt = llama_get_embeddings_nextn(ctx_tgt);
++            lc_prof_p.~llama_prof_scope(); new (&lc_prof_p) llama_prof_scope("mtp.proc.stash");
++            // one sequence's tokens in one run (always with one sequence): the rows after its first are consecutive
++            // target rows, copied at once
++            const bool one_run = n_seq == 1 && i_batch_beg[0] == 0 && i_batch_end[0] == n_tokens - 1;
++            if (one_run) {
++                auto & st = stash[0];
++                st.h.reserve(st.h.size() + (size_t) n_tokens * n_embd);
++                st.tok.reserve(st.tok.size() + n_tokens);
++                st.pos.reserve(st.pos.size() + n_tokens);
++                for (int k = 0; k < n_tokens; ++k) {
++                    st.tok.push_back(batch_in.tokens[k].id);
++                    st.pos.push_back(batch_in.tokens[k].pos[0]);
++                }
++                st.h.insert(st.h.end(), pending_h[0].data(), pending_h[0].data() + n_embd);
++                st.h.insert(st.h.end(), h_tgt, h_tgt + (size_t) (n_tokens - 1) * n_embd);
++            } else {
++                for (int k = 0; k < n_tokens; ++k) {
++                    const auto & t = batch_in.tokens[k];
++                    auto & st = stash[t.seq_id];
++                    const float * h_row = k == i_batch_beg[t.seq_id] ? pending_h[t.seq_id].data() : h_tgt + (size_t) (k - 1) * n_embd;
++                    st.tok.push_back(t.id);
++                    st.pos.push_back(t.pos[0]);
++                    st.h.insert(st.h.end(), h_row, h_row + n_embd);
++                }
++            }
++        }
++
+         // if kv is shared with target (e.g Gemma4), then we can skip this catch-up decode
+-        if (!is_mem_shared) {
++        if (!is_mem_shared && !use_defer) {
+             batch.clear();
+ 
+             // pair each token with the tgt embedding shifted right by one position, and
+@@ -2323,6 +2444,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             }
+         }
+ 
++        LC_PROF("mtp.proc.verify_h");
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             if (i_batch_end[seq_id] < 0) {
+                 continue;
+@@ -2350,23 +2472,57 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 continue;
+             }
+ 
+-            verify_h[seq_id].resize((size_t) h_rows * n_embd);
++            // llama-moe: accept() reads row min(n_accepted, h_rows - 1): rows past verify_keep() are not copied, except the
++            // last one, stored at index verify_keep() (prompt chunks: copying all of them cost up to ~110 ms)
++            const int32_t n_keep = std::min(h_rows, verify_keep());
++            const int32_t n_copy = n_keep + (h_rows > n_keep ? 1 : 0);
++            verify_h[seq_id].resize((size_t) n_copy * n_embd);
+ 
+-            for (int32_t i = 0; i < h_rows; ++i) {
+-                const float * h = llama_get_embeddings_nextn_ith(ctx_tgt, h_offset + i);
++            for (int32_t i = 0; i < n_copy; ++i) {
++                const int32_t r = i < n_keep ? i : h_rows - 1;
++                const float * h = llama_get_embeddings_nextn_ith(ctx_tgt, h_offset + r);
+                 std::memcpy(verify_h[seq_id].data() + (size_t) i * n_embd, h, row_bytes);
+             }
+ 
+             std::memcpy(pending_h[seq_id].data(),
+-                    verify_h[seq_id].data() + (size_t) (h_rows - 1) * n_embd, row_bytes);
++                    verify_h[seq_id].data() + (size_t) (n_copy - 1) * n_embd, row_bytes);
+         }
+ 
+         return true;
+     }
+ 
++    // llama_ple_prefetch for the newest token of (prompt tail, id_last, drafts)
++    void ple_window(const llama_tokens & prompt, llama_token id_last, const llama_tokens * drafts) {
++        const llama_model * mt = llama_get_model(params.ctx_tgt);
++        llama_tokens w;
++        const size_t n_tail = std::min<size_t>(prompt.size(), 8);
++        w.insert(w.end(), prompt.end() - n_tail, prompt.end());
++        w.push_back(id_last);
++        if (drafts) w.insert(w.end(), drafts->begin(), drafts->end());
++        // 8 tail tokens cover every predecessor (n-gram <= 8); a shorter prompt starts at the sequence start, where a
++        // missing predecessor reads as EOS, as in set_input
++        llama_ple_prefetch(mt, w.data(), (int32_t) w.size(), 1);
++    }
++
+     void draft(common_speculative_draft_params_vec & dparams) override {
+         auto & ctx_dft = params.ctx_dft;
+ 
++        // a stash that does not end right before the draft position, or would not fit one batch together with the
++        // draft tokens, is decoded on its own first
++        size_t n_stash = 0;
++        for (const auto & st : stash) { n_stash += st.tok.size(); }
++        bool flush = n_stash + n_seq > (size_t) llama_n_batch(ctx_dft);
++        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq && !flush; ++seq_id) {
++            const auto & st = stash[seq_id];
++            flush = !st.tok.empty() && (!dparams[seq_id].drafting || st.pos.back() + 1 != dparams[seq_id].pos0);
++        }
++        if (flush) {
++            flush_stash();
++        }
++        std::vector<mtp_stash> hold; // keeps the stashed rows alive through the first decode
++        hold.swap(stash);
++        stash.assign(n_seq, {});
++
+         batch.clear();
+ 
+         // keep track of which sequences are still drafting
+@@ -2397,18 +2553,76 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 common_sampler_reset(smpls[seq_id].get());
+             }
+ 
++            if (!hold.empty()) {
++                const auto & st = hold[seq_id];
++                for (size_t k = 0; k < st.tok.size(); ++k) {
++                    const int32_t j = batch.add(st.tok[k], st.pos[k], seq_id, false);
++                    batch.set_embd_state(j, { st.h.data() + k*n_embd, 1, (size_t) n_embd });
++                }
++            }
++
+             const int32_t idx = batch.add(dp.id_last, dp.pos0, seq_id, true);
+             batch.set_embd_state(idx, { pending_h[seq_id].data(), 1, (size_t) n_embd });
+ 
+             i_last[seq_id] = idx;
+ 
++            // the verify's first token is known now: read its hash-embedding rows in while the drafts run
++            if (dp.prompt) {
++                ple_window(*dp.prompt, dp.id_last, nullptr);
++            }
++
+             if (chain_heads) {
+                 chain_h[seq_id].assign(pending_h[seq_id].begin(), pending_h[seq_id].end());
+             }
+         }
+ 
++        // LLAMA_MTP_CHAIN: one greedy sequence, no confidence cut: every step runs on the device back to back, the
++        // first one (catch-up plus the last token) included; the host launches them and reads the tokens once
++        if (n_drafting == 1 && params.p_min <= 0.0f && !chain_heads && !is_mem_shared && llama_mtp_chain_enabled(ctx_dft)) {
++            llama_seq_id sid = 0;
++            while (!drafting[sid]) { sid++; }
++            auto & dp = dparams[sid];
++            if (!dp.result_q) {
++                const int n_steps = std::min<int>(std::min(params.n_max, dp.n_max > 0 ? dp.n_max : params.n_max), 64);
++                llama_mtp_chain_begin(ctx_dft, dp.id_last, pending_h[sid].data());
++                int n_done = 0;
++                for (int k = 0; k < n_steps; ++k) {
++                    if (k > 0) {
++                        batch.clear();
++                        const int32_t idx = batch.add(dp.id_last, dp.pos0 + k, sid, true); // token and h: placeholders
++                        batch.set_embd_state(idx, { pending_h[sid].data(), 1, (size_t) n_embd });
++                    }
++                    LC_PROF("mtp.chain_decode");
++                    if (llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++                        SPC_ERR("chained llama_process[%d] failed\n", k);
++                        break;
++                    }
++                    llama_mtp_chain_record(ctx_dft, k);
++                    n_done++;
++                }
++                std::vector<llama_token> toks(n_done);
++                {
++                    LC_PROF("mtp.chain_end");
++                    llama_mtp_chain_end(ctx_dft, toks.data(), n_done);
++                }
++                dp.result->insert(dp.result->end(), toks.begin(), toks.end());
++                batch.clear();
++                if (dp.result->size() < (size_t) params.n_min) {
++                    dp.result->clear();
++                }
++                return;
++            }
++        }
++
+         int i = 0;
+ 
++        // LLAMA_MTP_CUM=<th> (hydev, opt-in): the cumulative draft-length rule (as Basalt's draft_cum.hpp): draft j stays
++        // while prod_{i<=j} acc(p_i) >= th, acc = the observed acceptance by the draft token's probability bin; a middling
++        // first draft is still proposed, a long run of merely high probabilities stops once the joint chance decays. Only
++        // what is proposed changes (rejection sampling keeps the output exact). LLAMA_MTP_PMIN_FLOOR still applies.
++        static const float cum_th = getenv("LLAMA_MTP_CUM") ? (float) atof(getenv("LLAMA_MTP_CUM")) : 0.0f;
++        std::vector<float> cum_c(n_seq, 1.0f);
++
+         while (n_drafting > 0) {
+             // each step decodes under a different head, i.e. a different decoder layer, and
+             // KV is per layer. process() filled this layer's KV only for positions < pos0
+@@ -2426,7 +2640,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 llama_set_nextn_layer_offset(ctx_dft, i);
+             }
+ 
+-            int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
++            int ret;
++            {
++                llama_prof_lap("lap.d_seqrm");
++                LC_PROF("mtp.draft_decode");
++                ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
++            }
+             if (ret != 0) {
+                 SPC_ERR("llama_process[%d] returned %d\n", i, ret);
+                 break;
+@@ -2444,8 +2663,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                 auto * smpl = smpls[seq_id].get();
+ 
++                {
++                    LC_PROF("mtp.sync");
++                    llama_synchronize(ctx_dft);
++                }
++                llama_prof_scope lc_prof_s("mtp.sample");
+                 const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
++                lc_prof_s.~llama_prof_scope(); new (&lc_prof_s) llama_prof_scope("mtp.h_row");
+                 const float * h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
++                lc_prof_s.~llama_prof_scope(); new (&lc_prof_s) llama_prof_scope("mtp.candidates_rest");
+ 
+                 const auto * cur_p = common_sampler_get_candidates(smpl, true);
+ 
+@@ -2459,12 +2685,29 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 const llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
+ 
+                 // only collect very high-confidence draft tokens
+-                if (cur_p->data[0].p < params.p_min) {
++                // LLAMA_MTP_PMIN_FLOOR=k (hydev): the cut applies only once k drafts exist (Strata always verifies at least
++                // one draft); a round without drafts is a plain 1-token decode
++                static const size_t pmin_floor = getenv("LLAMA_MTP_PMIN_FLOOR") ? (size_t) atoi(getenv("LLAMA_MTP_PMIN_FLOOR")) : 0;
++                if (cur_p->data[0].p < params.p_min && dparams.at(seq_id).result->size() >= pmin_floor) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+ 
+                     continue;
+                 }
++                if (cum_th > 0.0f && dparams.at(seq_id).result->size() >= pmin_floor) {
++                    float pd = 0.0f;
++                    for (size_t k = 0; k < cur_p->size; ++k) {
++                        if (cur_p->data[k].id == id) { pd = cur_p->data[k].p; break; }
++                    }
++                    const float acc = pd < 0.30f ? 0.12f : pd < 0.50f ? 0.26f : pd < 0.70f ? 0.43f : pd < 0.80f ? 0.51f
++                                    : pd < 0.90f ? 0.59f : pd < 0.95f ? 0.66f : pd < 0.99f ? 0.79f : 0.96f;
++                    cum_c[seq_id] *= acc;
++                    if (cum_c[seq_id] < cum_th) {
++                        drafting[seq_id] = false;
++                        n_drafting--;
++                        continue;
++                    }
++                }
+ 
+                 common_sampler_accept(smpl, id, true);
+ 
+@@ -2473,11 +2716,17 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                 result.push_back(id);
+ 
++                if (dp.prompt) {
++                    ple_window(*dp.prompt, dp.id_last, &result);
++                }
++
+                 if (dp.result_q) {
+                     dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+                 }
+ 
+-                if (params.n_max <= (int) result.size()) {
++                // the request's limit (server: context room, LLAMA_SPEC_AUTO's count) stops the drafting here instead of a
++                // truncation after the full draft
++                if (std::min(params.n_max, dp.n_max > 0 ? dp.n_max : params.n_max) <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+@@ -2500,6 +2749,34 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     const int32_t idx = batch.add(id, dp.pos0, seq_id, true);
+                     batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
+                     i_last[seq_id] = idx;
++                } else if (n_drafting == 1 && !dp.result_q && params.p_min <= 0.0f && llama_mtp_chain_enabled(ctx_dft)) {
++                    // LLAMA_MTP_CHAIN: the remaining greedy steps run back to back on the device, each reading the
++                    // token and h the previous one wrote; the host only launches them and reads the tokens once
++                    const int n_rest = std::min<int>(std::min(params.n_max, dp.n_max > 0 ? dp.n_max : params.n_max) - (int) result.size(), 64);
++                    std::vector<llama_token> toks(n_rest);
++                    llama_mtp_chain_begin(ctx_dft, id, h_row);
++                    int n_done = 0;
++                    for (int k = 0; k < n_rest; ++k) {
++                        batch.clear();
++                        const int32_t idx = batch.add(id, dp.pos0 + i + 1 + k, seq_id, true); // token and h: placeholders
++                        batch.set_embd_state(idx, { pending_h[seq_id].data(), 1, (size_t) n_embd });
++                        LC_PROF("mtp.chain_decode");
++                        if (llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++                            SPC_ERR("chained llama_process[%d] failed\n", k);
++                            break;
++                        }
++                        llama_mtp_chain_record(ctx_dft, k);
++                        n_done++;
++                    }
++                    {
++                        LC_PROF("mtp.chain_end");
++                        llama_mtp_chain_end(ctx_dft, toks.data(), n_done);
++                    }
++                    result.insert(result.end(), toks.begin(), toks.begin() + n_done);
++                    batch.clear();
++                    drafting[seq_id] = false;
++                    n_drafting--;
++                    continue;
+                 } else {
+                     const int32_t idx = batch.add(id, dp.pos0 + i + 1, seq_id, true);
+                     batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
+@@ -2548,8 +2825,20 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             }
+             return;
+         }
++        // rows past verify_keep() are not kept, except the last one, stored at index verify_keep()
++        GGML_ASSERT(i_h < verify_keep() || i_h == n_rows - 1);
++        const int32_t i_s = i_h < verify_keep() ? i_h : verify_keep();
+         const size_t row_bytes = (size_t) n_embd * sizeof(float);
+-        std::memcpy(pending_h[seq_id].data(), verify_h[seq_id].data() + (size_t) i_h * n_embd, row_bytes);
++        std::memcpy(pending_h[seq_id].data(), verify_h[seq_id].data() + (size_t) i_s * n_embd, row_bytes);
++
++        // the deferred catch-up only needs the sampled token and the accepted drafts
++        auto & st = stash[seq_id];
++        if (defer && !st.tok.empty()) {
++            const size_t keep = std::min(st.tok.size(), (size_t) n_accepted + 1);
++            st.tok.resize(keep);
++            st.pos.resize(keep);
++            st.h.resize(keep*n_embd);
++        }
+     }
+ 
+     bool get_state(llama_seq_id seq_id, std::vector<uint8_t> & data) const override {
+@@ -3481,6 +3770,13 @@ common_speculative_init_result::common_speculative_init_result(
+ 
+     // the draft context holds as many tokens per sequence as the target context
+     cparams.n_ctx = llama_n_ctx(ctx_tgt);
++    // LLAMA_MTP_UBATCH=N: the draft context's ubatch (default: the target's). Its compute buffer is sized for a full
++    // ubatch of prompt catch-up with logits over the draft vocabulary (181 MiB at 512 x 100K); decode drafts 1 token a step
++    if (const char * ub = getenv("LLAMA_MTP_UBATCH")) {
++        const uint32_t n = (uint32_t) std::max(1, atoi(ub));
++        cparams.n_ubatch = std::min(cparams.n_ubatch, n);
++        cparams.n_batch  = std::max(cparams.n_batch, cparams.n_ubatch);
++    }
+ 
+     // note: for small models maybe we can set this to the maximum possible draft from all speculative types
+     //       the extra memory for small models is likely negligible?
+diff --git a/tests/test-backend-ops/common.h b/tests/test-backend-ops/common.h
+index 7f42200b..e0389cfd 100644
+--- a/tests/test-backend-ops/common.h
++++ b/tests/test-backend-ops/common.h
+@@ -293,7 +293,7 @@ const char * test_group_name(test_group group);
+ 
+ // when adding a ggml op: list it here if its tests belong in a group other than TEST_GROUP_OTHER,
+ // then update the count
+-static_assert(GGML_OP_COUNT == 101, "GGML_OP_COUNT changed: check the group of the new op in test_op_group()");
++static_assert(GGML_OP_COUNT == 104, "GGML_OP_COUNT changed: check the group of the new op in test_op_group()");
+ 
+ test_group test_op_group(ggml_op op);
+ 
+diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
+index 631ef6c3..6aa3e67c 100644
+--- a/tools/server/CMakeLists.txt
++++ b/tools/server/CMakeLists.txt
+@@ -84,3 +84,13 @@ install(TARGETS ${TARGET} RUNTIME)
+ 
+ target_link_libraries(${TARGET} PRIVATE llama-server-impl)
+ target_compile_features(${TARGET} PRIVATE cxx_std_17)
++
++# tandem-server: llama-server with tandem.cpp's defaults (tandem-main.cpp); same server library and flags
++
++set(TARGET tandem-server)
++
++add_executable(${TARGET} tandem-main.cpp)
++install(TARGETS ${TARGET} RUNTIME)
++
++target_link_libraries(${TARGET} PRIVATE llama-server-impl)
++target_compile_features(${TARGET} PRIVATE cxx_std_17)
+diff --git a/tools/server/main.cpp b/tools/server/main.cpp
+index 7f17c56a..d04c7068 100644
+--- a/tools/server/main.cpp
++++ b/tools/server/main.cpp
+@@ -1,5 +1,20 @@
++#include <cstdio>
++#include <cstring>
++
+ int llama_server(int argc, char ** argv);
+ 
+ int main(int argc, char ** argv) {
++    // tandem.cpp: llama-server keeps llama.cpp's defaults; tandem-server (tandem-main.cpp) adds ours. Both take every flag.
++    bool quiet = false;
++    for (int i = 1; i < argc; ++i) {
++        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help") || !strcmp(argv[i], "--version") ||
++                !strcmp(argv[i], "--usage") || !strcmp(argv[i], "--completion-bash")) {
++            quiet = true;
++        }
++    }
++    if (!quiet) {
++        fprintf(stderr, "llama-server: llama.cpp's defaults. tandem-server takes the same flags and adds tandem.cpp's "
++                        "(expert cache when the model does not fit in VRAM, MTP head when one is next to the model).\n");
++    }
+     return llama_server(argc, argv);
+ }
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index f6cd0f54..4025c624 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2,6 +2,9 @@
+ #include <atomic>
+ #include <thread>
+ #include "base64.hpp"
++#include "../../src/llama-prof.h"
++#include "../../src/llama-moe-cache.h"
++#include "../../src/llama-moe-tandem.h"
+ #include "server-chat.h"
+ #include "server-common.h"
+ #include "server-decision.h"
+@@ -1106,10 +1109,205 @@ static int process_mtmd_chunk(const server_slot & slot, server_mbatch & mbatch,
+             llama_n_batch(slot.ctx_tgt), &new_n_past, slot.spec ? cb : nullptr, &data);
+ }
+ 
++// llama-moe: return a dropped checkpoint's buffers to the pool (common_prompt_checkpoint_recycle), only when no other holder
++// (the slot scheduler's cache shares checkpoints) still reads them
++static void ckpt_recycle(const std::shared_ptr<const common_prompt_checkpoint> & p) {
++    if (p && p.use_count() == 1) {
++        // the last holder: nobody reads it after the erase that follows
++        common_prompt_checkpoint_recycle(const_cast<common_prompt_checkpoint &>(*p));
++    }
++}
++
++
+ //
+ // server_context_impl (private implementation)
+ //
+ 
++// LLAMA_SPEC_AUTO=1 (opt-in): the draft count of each round is chosen online, up to the configured maximum. The best
++// count depends mostly on the setup (model, quant, cache size, machine); single round times swing with the text (how
++// many experts miss) and drift while a hybrid cache warms up, so counts are only compared on rounds timed close together:
++//   calibration: the counts take turns in blocks of N_BLOCK rounds (the first N_SKIP after a change are not timed: the
++//   new batch shapes rebuild and recapture graphs, ~10 ms resident); after two turns a count scoring 15% below the best
++//   leaves the rotation; when every remaining count has N_CAL timed rounds, the best one is chosen;
++//   then: every N_RECHECK rounds one block re-times a neighbour of the choice (alternately below and above), compared
++//   with the choice's own last 16 rounds; the choice moves to it for a 5% better score.
++// The score of a count n is the expected tokens per time E(n)/R(n): R(n) the trimmed mean (middle half) of the wall
++// times from one verify to the next (drafting included), E(n) = 1 + a_1 + a_1 a_2 + ... with a_k = P(k-th draft
++// accepted | the ones before were), from decayed counts. Where an extra verify token is expensive (the hybrid at a small
++// cache, slow CPU experts) fewer drafts win; resident, the maximum usually stays.
++struct server_spec_auto {
++    static constexpr int N_CAP  = 16;
++    static constexpr int N_WIN  = 64;  // timed rounds kept per count
++    static constexpr int N_CAL  = 24;  // timed rounds per count before the first choice
++    static constexpr int N_SKIP = 2;
++    static constexpr int N_BLOCK = 6;
++    static constexpr int N_RECHECK = 512;
++    bool    on = false;
++    int     cap = 0;
++    double  win[N_CAP + 1][N_WIN] = {};
++    int     nS[N_CAP + 1] = {};        // timed rounds per count
++    double  tried[N_CAP + 1] = {}, ok[N_CAP + 1] = {};
++    bool    active[N_CAP + 1] = {};    // still in the calibration rotation
++    int     turns = 0;                 // completed calibration turns
++    int64_t t_last = 0;
++    int64_t rounds = 0;
++    int64_t picked[N_CAP + 1] = {};
++    int     n_best = 0;                // the choice (0: calibrating)
++    int     blk_n = 0, blk_left = 0;   // the block in progress
++    int     blk_from = 0;              // nS[blk_n] when a re-check block started
++    double  ref_score = 0.0;           // the choice's score just before a re-check block
++    int64_t last_check = 0;
++    int     run_n = 0, run_len = 0;
++    int64_t n_switch = 0;
++
++    void init(int n_max) {
++        const char * e = getenv("LLAMA_SPEC_AUTO");
++        on  = e && atoi(e) != 0 && n_max > 1;
++        cap = std::min(n_max, N_CAP);
++        for (int k = 1; k <= cap; ++k) {
++            active[k] = true;
++        }
++    }
++    // trimmed mean of the last m timed rounds of count n (all kept ones for m = 0)
++    double R(int n, int m = 0) const {
++        const int have = std::min(nS[n], N_WIN);
++        m = m > 0 ? std::min(m, have) : have;
++        if (m == 0) {
++            return 0.0;
++        }
++        double v[N_WIN];
++        for (int i = 0; i < m; ++i) {
++            v[i] = win[n][(nS[n] - 1 - i) % N_WIN];
++        }
++        std::sort(v, v + m);
++        const int i0 = m/4, i1 = std::max(i0 + 1, m - m/4);
++        double sum = 0.0;
++        for (int i = i0; i < i1; ++i) {
++            sum += v[i];
++        }
++        return sum/(i1 - i0);
++    }
++    double expect(int n) const {
++        double e = 1.0, p = 1.0;
++        for (int k = 1; k <= n; ++k) {
++            p *= (ok[k] + 1.0)/(tried[k] + 2.0);
++            e += p;
++        }
++        return e;
++    }
++    double score(int n, int m = 0) const { const double r = R(n, m); return r > 0.0 ? expect(n)/r : 0.0; }
++    int best_active() const {
++        int kb = 0;
++        for (int k = 1; k <= cap; ++k) {
++            if (active[k] && (kb == 0 || score(k) > score(kb))) { kb = k; }
++        }
++        return kb;
++    }
++    // the draft count for the next round
++    int pick() {
++        if (!on) {
++            return cap;
++        }
++        if (blk_left == 0) {
++            if (n_best == 0) {
++                // the next count of the rotation, from the maximum down
++                int k = blk_n;
++                do {
++                    k = k <= 1 ? cap : k - 1;
++                    if (k == cap && blk_n != 0) {
++                        turns++;
++                        const int kb = best_active();
++                        bool done = true;
++                        for (int j = 1; j <= cap; ++j) {
++                            if (!active[j]) { continue; }
++                            if (turns >= 2 && j != kb && score(j) < 0.85*score(kb)) { active[j] = false; continue; }
++                            done = done && nS[j] >= N_CAL;
++                        }
++                        if (done) {
++                            n_best = best_active();
++                            break;
++                        }
++                    }
++                } while (!active[k]);
++                if (n_best == 0) {
++                    blk_n = k;
++                    blk_left = N_BLOCK;
++                }
++            } else {
++                // a finished re-check block: move to the neighbour if it scored 5% better than the choice did just before
++                if (blk_n != n_best && blk_n != 0) {
++                    const int m = nS[blk_n] - blk_from;
++                    if (m > 0 && score(blk_n, m) > 1.05*ref_score) {
++                        n_best = blk_n;
++                        n_switch++;
++                    }
++                    blk_n = 0;
++                }
++                if (rounds - last_check >= N_RECHECK) {
++                    last_check = rounds;
++                    const int d = (rounds/N_RECHECK) % 2 ? 1 : -1;
++                    int k = std::clamp(n_best + d, 1, cap);
++                    if (k == n_best) {
++                        k = std::clamp(n_best - d, 1, cap);
++                    }
++                    if (k != n_best) {
++                        ref_score = score(n_best, 16);
++                        blk_n = k;
++                        blk_from = nS[k];
++                        blk_left = N_BLOCK + 2;
++                    }
++                }
++            }
++        }
++        int n = n_best;
++        if (blk_left > 0) {
++            blk_left--;
++            n = blk_n;
++        }
++        picked[n]++;
++        return n;
++    }
++    // after the verify of a round with n_draft drafts, n_acc of them accepted
++    void observe(int n_draft, int n_acc) {
++        if (!on) {
++            return;
++        }
++        const int64_t now = ggml_time_us();
++        const int64_t dt  = t_last > 0 ? now - t_last : -1;
++        t_last = now;
++        rounds++;
++        for (int k = 1; k <= cap; ++k) {
++            tried[k] *= 0.999; ok[k] *= 0.999;
++        }
++        for (int k = 1; k <= std::min(n_draft, cap); ++k) {
++            if (n_acc >= k - 1) { tried[k] += 1.0; }
++            if (n_acc >= k)     { ok[k]    += 1.0; }
++        }
++        // a round of another request, or one with a prompt in between, is not a decode round
++        if (n_draft < 1 || n_draft > cap || dt <= 0 || dt > 500000) {
++            return;
++        }
++        run_len = n_draft == run_n ? run_len + 1 : 1;
++        run_n   = n_draft;
++        if (run_len > N_SKIP) {
++            win[n_draft][nS[n_draft]++ % N_WIN] = (double) dt;
++        }
++    }
++    // a new request starts: its first round has no previous one to time against
++    void reset_round() { t_last = 0; }
++    ~server_spec_auto() {
++        if (!on || rounds == 0) {
++            return;
++        }
++        fprintf(stderr, "lc-spec-auto: %lld rounds, choice n=%d after %d turns, %lld switches; per draft count n: picked, R(n) ms, E(n) tokens, E/R tok/ms\n",
++            (long long) rounds, n_best, turns, (long long) n_switch);
++        for (int k = 1; k <= cap; ++k) {
++            fprintf(stderr, "lc-spec-auto:   n=%d picked %6lld  R %6.2f  E %5.2f  E/R %.3f\n", k, (long long) picked[k], R(k)/1e3, expect(k),
++                score(k)*1e3);
++        }
++    }
++};
++
+ struct server_context_impl {
+     friend struct server_context;
+ 
+@@ -1204,6 +1402,7 @@ private:
+     bool share_prompt_exact = false;
+ 
+     common_speculative_ptr spec;
++    server_spec_auto       spec_auto;
+ 
+     bool add_bos_token = true;
+ 
+@@ -1638,6 +1837,12 @@ private:
+             try {
+                 params_base.speculative.store.vocab = llama_model_get_vocab(model_tgt);
+                 spec.reset(common_speculative_init(params_base.speculative, params_base.n_parallel));
++                if (spec) {
++                    spec_auto.init(common_speculative_n_max(spec.get()));
++                    if (spec_auto.on) {
++                        SRV_INF("LLAMA_SPEC_AUTO: the draft count is chosen per round, up to %d\n", spec_auto.cap);
++                    }
++                }
+             } catch (const std::exception & e) {
+                 SRV_ERR("failed to initialize speculative decoding context: %s\n", e.what());
+                 if (params_base.speculative.has_synth()) {
+@@ -1788,6 +1993,23 @@ private:
+             params_base.cache_idle_slots = false;
+         }
+ 
++        // the prompt cache's states push the model's pages out of the page cache when the model does not fit in the RAM beside
++        // it (pcbox, a 12 GB cgroup: 8.1 tok/s with the default 8 GiB, 56.9 without), so by default it gets only the RAM the
++        // model leaves, less 4 GiB; an explicit --cache-ram wins
++        if (!params_base.cache_ram_explicit && params_base.cache_ram_mib != 0) {
++            const double ram  = (double) llama_moe_ram_limit();
++            const double left = ram - (double) llama_model_size(model_tgt) - 4.0*1073741824.0;
++            const int32_t cap = (int32_t) std::max(0.0, left/1048576.0);
++            if (ram > 0 && (params_base.cache_ram_mib < 0 || cap < params_base.cache_ram_mib)) {
++                SRV_INF("prompt cache limited to %d MiB: %.1f GiB of RAM, %.1f GiB of model (--cache-ram N overrides)\n", cap,
++                    ram/1073741824.0, llama_model_size(model_tgt)/1073741824.0);
++                params_base.cache_ram_mib = cap;
++                if (cap == 0) {
++                    params_base.cache_idle_slots = false;
++                }
++            }
++        }
++
+         if (params_base.cache_ram_mib != 0) {
+             if (params_base.cache_ram_mib < 0) {
+                 SRV_TRC("prompt cache is enabled, size limit: %s\n", "no limit");
+@@ -2406,6 +2628,7 @@ private:
+         n_empty_consecutive = 0;
+ 
+         SLT_INF(slot, "processing task, is_child = %d\n", slot.task->is_child());
++        spec_auto.reset_round();
+         return true;
+     }
+ 
+@@ -3053,6 +3276,7 @@ private:
+                     SLT_TRC(slot, "erasing context checkpoint too close to a later one (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
+                             cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
+ 
++                    ckpt_recycle(*it);
+                     it = slot.prompt.checkpoints.erase(it);
+                     continue;
+                 }
+@@ -3068,15 +3292,34 @@ private:
+             SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
+                     cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
+ 
++            ckpt_recycle(slot.prompt.checkpoints.front());
+             slot.prompt.checkpoints.erase(slot.prompt.checkpoints.begin());
+         }
+ 
++        // LLAMA_SRV_CKPT_KEEP (default on, =0 off): a checkpoint at the same n_tokens and positions is kept, not copied again.
++        // Checkpoints past a divergence are erased before the prompt is processed, so one that remains holds this prefix's
++        // state; after a restore the server would otherwise copy the state it just restored (112 MiB, ~55 ms here)
++        static const bool keep_same = !getenv("LLAMA_SRV_CKPT_KEEP") || atoi(getenv("LLAMA_SRV_CKPT_KEEP")) != 0;
++        if (keep_same) {
++            const int64_t n_tokens_new = slot.prompt.n_tokens() - n_tokens_cur;
++            for (auto & p : slot.prompt.checkpoints) {
++                const auto & ck = *p;
++                // only when the slot holds the last reference: a checkpoint shared with the prompt cache is immutable
++                if (p.use_count() == 1 && ck.n_tokens == n_tokens_new && ck.pos_min == pos_min && ck.pos_max == pos_max && !ck.data_tgt.empty()) {
++                    const_cast<common_prompt_checkpoint &>(ck).id_task = id_task;
++                    SLT_TRC(slot, "keeping context checkpoint at n_tokens = %" PRId64 " (same state)\n", ck.n_tokens);
++                    return;
++                }
++            }
++        }
++
+         // replace an existing checkpoint at the same n_tokens instead of appending a duplicate
+         {
+             const int64_t n_tokens_new = slot.prompt.n_tokens() - n_tokens_cur;
+             for (auto it = slot.prompt.checkpoints.begin(); it != slot.prompt.checkpoints.end(); ) {
+                 if ((*it)->n_tokens == n_tokens_new) {
+                     SLT_TRC(slot, "superseding context checkpoint at n_tokens = %" PRId64 "\n", (*it)->n_tokens);
++                    ckpt_recycle(*it);
+                     it = slot.prompt.checkpoints.erase(it);
+                 } else {
+                     ++it;
+@@ -3886,6 +4129,8 @@ private:
+     }
+ 
+     void update_slots() {
++        llama_prof_lap("lap.loop_to_update_slots");
++        LC_PROF("srv.update_slots");
+ #ifdef DEBUG_TIMINGS
+         static int64_t t_prev = 0;
+         int64_t t_start = ggml_time_us();
+@@ -3929,6 +4174,7 @@ private:
+ 
+         try {
+             scoped_timer t(t_pre_decode, n_pre_decode);
++            LC_PROF("srv.pre_decode");
+             pre_decode();
+         } catch (const std::exception & e) {
+             SRV_ERR("pre_decode() failed: %s\n", e.what());
+@@ -3984,7 +4230,12 @@ private:
+                 // TODO @ngxson : maybe handle n_batch == 1 here instead of inside decode()
+ 
+                 batch.render(off, n_tokens);
+-                bool ok = decode(n_batch, off);
++                bool ok;
++                {
++                    LC_PROF("srv.decode_tgt");
++                    ok = decode(n_batch, off);
++                }
++                llama_prof_lap("lap.decode_tgt_rest");
+ #ifdef DEBUG_TIMINGS
+                 llama_synchronize(ctx_tgt);
+ #endif
+@@ -4007,7 +4258,9 @@ private:
+ 
+             try {
+                 scoped_timer t(t_post_decode, n_post_decode);
++                llama_prof_lap("lap.to_post_decode");
+                 post_decode(n_tokens, off);
++                llama_prof_lap("lap.post_decode");
+             } catch (const std::exception & e) {
+                 SRV_ERR("post_decode() failed: %s\n", e.what());
+                 abort_all_slots("post_decode() failed: " + std::string(e.what()));
+@@ -4202,6 +4455,21 @@ private:
+         std::vector<server_slot *> generating;
+         std::vector<server_slot *> drafting;
+ 
++        // lc-: with the MoE cache, a ubatch of more than 8 tokens leaves its decode path (cache lookups, CPU hybrid) for the
++        // large-batch one, which streams every expert: with several requests drafting, cap the drafts so that the step's
++        // tokens stay within 8 (2 requests: 3 drafts each, 4: 1). LLAMA_SRV_MOE_BATCH_CAP=<tokens>, 0 = off
++        static const int moe_batch_cap = getenv("LLAMA_SRV_MOE_BATCH_CAP") ? atoi(getenv("LLAMA_SRV_MOE_BATCH_CAP")) : 8;
++        int n_draft_cap = 1 << 30;
++        if (params_base.moe_cache_size > 0 && moe_batch_cap > 0) {
++            int n_gen = 0;
++            for (const auto & sl : slots) {
++                n_gen += sl.state == SLOT_STATE_GENERATING;
++            }
++            if (n_gen > 1) {
++                n_draft_cap = std::max(0, moe_batch_cap/n_gen - 1);
++            }
++        }
++
+         // determine which slots are generating and drafting
+         iterate(slots, [&](server_slot & slot) {
+             if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
+@@ -4227,7 +4495,16 @@ private:
+                 const bool use_ckpt_tgt = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
+                 const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
+ 
+-                const int n_draft_max = slot.get_n_draft_max();
++                int n_draft_max = std::min(slot.get_n_draft_max(), n_draft_cap);
++                if (spec_auto.on && n_draft_max > 0 && slot.spec_draft.empty()) {
++                    n_draft_max = std::min(n_draft_max, spec_auto.pick());
++                }
++                // lc-: the MoE cache's draft cut (set at load from the cache's share of the experts; llama-moe-cache.cpp)
++                static const int moe_draft_cut = getenv("LLAMA_MOE_DRAFT_CUT") ? std::max(0, atoi(getenv("LLAMA_MOE_DRAFT_CUT"))) : 0;
++                if (moe_draft_cut > 0 && n_draft_max > 1) {
++                    // (n_draft_max is the context's room here; the drafter's own maximum is the configured count)
++                    n_draft_max = std::min(n_draft_max, std::max(1, common_speculative_n_max(spec.get()) - moe_draft_cut));
++                }
+ 
+                 if (n_draft_max > 0) {
+                     GGML_ASSERT(slot.can_speculate());
+@@ -4276,12 +4553,15 @@ private:
+ 
+         // generate the actual drafts (if any)
+         if (!drafting.empty()) {
++            llama_prof_lap("lap.to_spec_draft");
++            LC_PROF("srv.spec_draft");
+             queue_tasks.yield_to_queue([&]() {
+                 common_speculative_draft(spec.get());
+             });
+         }
+ 
+         // make checkpoints if needed
++        llama_prof_scope lc_prof_ck("srv.ckpt");
+         iterate(drafting, [&](server_slot & slot) {
+             auto & draft = slot.spec_draft;
+             auto & ckpt  = slot.spec_ckpt;
+@@ -4329,10 +4609,12 @@ private:
+             }
+         });
+ 
++        lc_prof_ck.~llama_prof_scope(); new (&lc_prof_ck) llama_prof_scope("srv.batch_gen");
+         // update the batch with the sampled/drafted tokens
+         iterate(generating, [&](server_slot & slot) {
+             slot.handle_last_sampled_token(batch);
+         });
++        lc_prof_ck.~llama_prof_scope(); new (&lc_prof_ck) llama_prof_scope("srv.prompts");
+ 
+         // process in chunks of params.n_batch
+         int32_t n_batch  = llama_n_batch(ctx_tgt);
+@@ -4695,6 +4977,7 @@ private:
+                                     const auto & cur = **it;
+                                     if (cur.pos_max > pos_next || cur.n_tokens > n_prefix) {
+                                         SLT_TRC(slot, "erased invalidated context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_swa = %d, pos_next = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, n_swa, pos_next, (float) cur.size() / 1024 / 1024);
++                                        ckpt_recycle(*it);
+                                         it = slot.prompt.checkpoints.erase(it);
+                                     } else {
+                                         ++it;
+@@ -4909,7 +5192,10 @@ private:
+                         slot.prompt.tokens.push_back(cur_tok);
+ 
+                         // break at the last user message, or at user messages at least min step past the last checkpoint
+-                        if (do_checkpoint && spans.is_user_start(slot.prompt.n_tokens())) {
++                        // LLAMA_SRV_USER_BREAK=0: not at user messages (the checkpoints before the prompt's end remain). With host
++                        // experts each prompt batch above 32 tokens uploads most experts, so a turn's two batches cost two uploads
++                        static const bool user_break = !getenv("LLAMA_SRV_USER_BREAK") || atoi(getenv("LLAMA_SRV_USER_BREAK")) != 0;
++                        if (do_checkpoint && user_break && spans.is_user_start(slot.prompt.n_tokens())) {
+                             const auto pos = slot.prompt.n_tokens();
+                             const auto & checkpoints = slot.prompt.checkpoints;
+ 
+@@ -4924,7 +5210,12 @@ private:
+                         //  - 4
+                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
+                         if (do_checkpoint) {
+-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
++                            // LLAMA_SRV_CKPT_UB=0 (default with LLAMA_LAYER_MAJOR): no checkpoint 4 + n_ubatch tokens before the end.
++                            // That break makes the prompt's last ubatch a batch of its own, and with host experts every prompt batch
++                            // streams the experts once more (layer-major reads them once per batch: one batch for the prompt)
++                            static const bool ckpt_ub = getenv("LLAMA_SRV_CKPT_UB") ? atoi(getenv("LLAMA_SRV_CKPT_UB")) != 0 :
++                                !(getenv("LLAMA_LAYER_MAJOR") && atoi(getenv("LLAMA_LAYER_MAJOR")) > 0);
++                            const int checkpoint_offsets[] = {ckpt_ub ? 4 + n_ubatch : 4, 4};
+ 
+                             bool should_break = false;
+                             for (int offset : checkpoint_offsets) {
+@@ -5174,6 +5465,45 @@ private:
+             has_output |= batch.tokens[i].output;
+         }
+ 
++        // tandem.cpp LLAMA_MOE_SHADOW=1 (slipstream, for models read from the SSD): a small decode batch of one sequence runs
++        // first as a shadow pass that never waits for the SSD (llama_moe_shadow), which starts the reads of the experts it
++        // left out; then its recurrent state is restored from a copy on the device (the snapshots for drafts reach back only
++        // to after the first token of a batch), its KV cells removed, and the batch runs for real
++        static const bool moe_shadow_on = getenv("LLAMA_MOE_SHADOW") && atoi(getenv("LLAMA_MOE_SHADOW")) != 0;
++        static std::vector<uint8_t> moe_shadow_state;
++        // timing of shadow rounds (logged every 256): state save + shadow decode, restore + rollback, the real decode
++        static int64_t moe_shadow_t0 = 0, moe_shadow_t1 = 0, moe_shadow_t2 = 0;
++        static double  moe_shadow_us[3] = {0, 0, 0};
++        static int     moe_shadow_n = 0;
++        moe_shadow_t0 = 0;
++        if (moe_shadow_on && batch.view.size() <= 8 && !batch.has_embd()) {
++            const llama_seq_id seq = batch.tokens[off].id_slot; // a slot's sequence id is its id
++            llama_pos pos0 = batch.tokens[off].pos[0];
++            bool one_seq = true;
++            for (int i = off; i < off + batch.view.size(); ++i) {
++                one_seq &= batch.tokens[i].id_slot == seq;
++                pos0 = std::min(pos0, batch.tokens[i].pos[0]);
++            }
++            const llama_state_seq_flags sflags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | LLAMA_STATE_SEQ_FLAGS_ON_DEVICE;
++            if (one_seq && llama_moe_shadow(ctx_tgt, true)) {
++                moe_shadow_t0 = ggml_time_us();
++                moe_shadow_state.resize(llama_state_seq_get_size_ext(ctx_tgt, seq, sflags));
++                llama_state_seq_get_data_ext(ctx_tgt, moe_shadow_state.data(), moe_shadow_state.size(), seq, sflags);
++                int ret_s = 0;
++                queue_tasks.yield_to_queue([&]() {
++                    ret_s = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
++                    llama_synchronize(ctx_tgt);
++                });
++                moe_shadow_t1 = ggml_time_us();
++                llama_moe_shadow(ctx_tgt, false);
++                const bool restored = llama_state_seq_set_data_ext(ctx_tgt, moe_shadow_state.data(), moe_shadow_state.size(), seq, sflags) > 0;
++                if (ret_s != 0 || !restored || !llama_memory_seq_rm(llama_get_memory(ctx_tgt), seq, pos0, -1)) {
++                    GGML_ABORT("shadow pass: decode %d, state restore %d or rollback from %d failed", ret_s, (int) restored, pos0);
++                }
++                moe_shadow_t2 = ggml_time_us();
++            }
++        }
++
+         // yield to the queue, so we can still handle metrics tasks while decoding
+         // note: the sync is done here too, so that the wait is also covered by the yield
+         int ret = 0;
+@@ -5183,6 +5513,15 @@ private:
+                 llama_synchronize(ctx_tgt);
+             }
+         });
++        if (moe_shadow_t0 != 0) {
++            moe_shadow_us[0] += moe_shadow_t1 - moe_shadow_t0;
++            moe_shadow_us[1] += moe_shadow_t2 - moe_shadow_t1;
++            moe_shadow_us[2] += ggml_time_us() - moe_shadow_t2;
++            if (++moe_shadow_n % 256 == 0) {
++                SRV_INF("shadow rounds: %d, per round %.1f ms shadow, %.1f ms restore, %.1f ms real (%zu bytes of state)\n", moe_shadow_n,
++                    moe_shadow_us[0]/moe_shadow_n/1e3, moe_shadow_us[1]/moe_shadow_n/1e3, moe_shadow_us[2]/moe_shadow_n/1e3, moe_shadow_state.size());
++            }
++        }
+ 
+         if (ret != 0) {
+             // a failing batch is retried in halves, so with a single token the one at `off` is the one that cannot
+@@ -5254,9 +5593,12 @@ private:
+         //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
+         if (spec) {
+             bool ok = true;
++            llama_prof_lap("lap.to_spec_process");
++            LC_PROF("srv.spec_process");
+             queue_tasks.yield_to_queue([&]() {
+                 ok = common_speculative_process(spec.get(), batch.view);
+             });
++            llama_prof_lap("lap.spec_process");
+ 
+             if (!ok) {
+                 SRV_ERR("%s", "failed to process speculative batch\n");
+@@ -5295,6 +5637,7 @@ private:
+     }
+ 
+     void post_decode(int32_t n_batch_tokens, int32_t off) {
++        LC_PROF("srv.post_decode");
+         // for checking if a given batch index is inside the current sub-batch
+         auto is_inside_view = [&](int32_t idx) {
+             return idx >= off && idx < off + n_batch_tokens;
+@@ -5431,6 +5774,7 @@ private:
+ 
+             // verify and try to accept the draft
+             {
++                LC_PROF("srv.verify_accept");
+                 common_sampler_ptr smpl_save(common_sampler_clone(slot.smpl.get()));
+ 
+                 GGML_ASSERT(spec_i_batch.size() == n_draft + 1);
+@@ -5515,6 +5859,7 @@ private:
+             // update how many tokens out of those tested were accepted
+             slot.stats.n_draft_accepted += n_accepted;
+             slot.stats.n_draft_verif_steps += 1;
++            spec_auto.observe((int) n_draft, (int) n_accepted);
+ 
+             auto & n_accepted_per_pos = slot.n_accepted_per_pos;
+             if (n_accepted_per_pos.empty()) {
+@@ -5531,8 +5876,12 @@ private:
+             slot.sampled = ids.back(); // last accepted token
+             SLT_DBG(slot, "add accepted tokens: sampled=%d, ids.size=%zu, n_draft=%zu\n", slot.sampled, ids.size(), n_draft);
+ 
+-            slot.mem.seq_rm(slot.id, slot.prompt.tokens.pos_next(), -1);
++            {
++                LC_PROF("srv.seq_rm");
++                slot.mem.seq_rm(slot.id, slot.prompt.tokens.pos_next(), -1);
++            }
+ 
++            llama_prof_scope lc_prof_pt("srv.process_tokens");
+             for (size_t i = 0; i < ids.size(); ++i) {
+                 completion_token_output result;
+ 
+diff --git a/tools/server/tandem-main.cpp b/tools/server/tandem-main.cpp
+new file mode 100644
+index 00000000..d5c8938c
+--- /dev/null
++++ b/tools/server/tandem-main.cpp
+@@ -0,0 +1,640 @@
++// tandem-server: llama-server with tandem.cpp's defaults.
++//
++// Same server, same flags. Before starting, it reads the model's GGUF header, the GPUs' memory and the RAM, and adds the
++// flags tandem-run.py would choose (the expert cache for a MoE that does not fit in VRAM, the RAM rules, the MTP head when
++// one is found next to the model or the model's own MTP layer), but only those the user did not set. It prints one line per default with the reason.
++// llama-server keeps llama.cpp's own defaults; both accept every flag.
++//
++//   tandem-server -m model.gguf [any llama-server flags]
++//   tandem-server --tandem-plan -m model.gguf ...   print the plan and exit
++//   TANDEM_NO_DEFAULTS=1 tandem-server ...           add nothing (same as llama-server)
++//   TANDEM_ASSUME_VRAM_GIB / _RAM_GIB / _CORES        plan for another machine (with --tandem-plan)
++
++#include "ggml-backend.h"
++#include "gguf.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <regex>
++#include <set>
++#include <string>
++#include <thread>
++#include <vector>
++
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <sched.h>
++#include <unistd.h>
++#endif
++
++int llama_server(int argc, char ** argv);
++
++namespace fs = std::filesystem;
++
++static constexpr double GiB = 1024.0 * 1024.0 * 1024.0;
++
++struct tandem_args {
++    std::vector<std::string> v;
++
++    // a flag counts as set if any spelling is present, as "-x" or "-x=..."
++    bool has(std::initializer_list<const char *> names) const {
++        for (const auto & a : v) {
++            for (const char * n : names) {
++                const size_t l = strlen(n);
++                if (a == n || (a.size() > l && a.compare(0, l, n) == 0 && a[l] == '=')) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
++    std::string value(std::initializer_list<const char *> names) const {
++        for (size_t i = 0; i < v.size(); ++i) {
++            for (const char * n : names) {
++                const size_t l = strlen(n);
++                if (v[i] == n && i + 1 < v.size()) {
++                    return v[i + 1];
++                }
++                if (v[i].size() > l && v[i].compare(0, l, n) == 0 && v[i][l] == '=') {
++                    return v[i].substr(l + 1);
++                }
++            }
++        }
++        return "";
++    }
++};
++
++struct tandem_plan {
++    std::vector<std::string> add;                                  // flags appended to argv
++    std::vector<std::pair<std::string, std::string>> env;          // environment set before the server starts
++    std::vector<std::pair<std::string, std::string>> lines;        // what, why
++
++    void flag(std::vector<std::string> f, const std::string & why) {
++        std::string s;
++        for (const auto & x : f) {
++            s += (s.empty() ? "" : " ") + x;
++            add.push_back(x);
++        }
++        lines.emplace_back(s, why);
++    }
++    void setenv_if_unset(const char * k, const char * val, const std::string & why) {
++        if (getenv(k) != nullptr) {
++            return;
++        }
++        env.emplace_back(k, val);
++        lines.emplace_back(std::string(k) + "=" + val, why);
++    }
++    void note(const std::string & what, const std::string & why) { lines.emplace_back(what, why); }
++};
++
++static std::vector<std::string> shards(const std::string & path);
++
++static uint64_t model_bytes(const std::string & path) {
++    uint64_t sum = 0;
++    for (const auto & f : shards(path)) {
++        std::error_code ec;
++        const auto n = fs::file_size(f, ec);
++        sum += ec ? 0 : n;
++    }
++    return sum;
++}
++
++// the shards of a split model ("-00001-of-00003.gguf"), else the file itself
++static std::vector<std::string> shards(const std::string & path) {
++    static const std::regex re(R"((.*)-(\d{5})-of-(\d{5})\.gguf$)");
++    std::smatch m;
++    std::vector<std::string> v;
++    if (std::regex_match(path, m, re)) {
++        const int n = atoi(m[3].str().c_str());
++        for (int i = 1; i <= n; ++i) {
++            char name[32];
++            snprintf(name, sizeof(name), "-%05d-of-%05d.gguf", i, n);
++            v.push_back(m[1].str() + name);
++        }
++    } else {
++        v.push_back(path);
++    }
++    return v;
++}
++
++struct gguf_head {
++    bool        ok       = false;
++    std::string arch;
++    int64_t     experts  = 0;
++    int64_t     n_embd   = 0;
++    int64_t     nextn    = 0;      // <arch>.nextn_predict_layers: MTP layers
++    int64_t     eagle3_target = 0; // eagle3.target_hidden_size
++    bool        blk0     = false;  // has layer 0 (a full model, not a draft head)
++};
++
++static int64_t get_int(gguf_context * g, const std::string & key) {
++    const int64_t k = gguf_find_key(g, key.c_str());
++    if (k < 0) {
++        return 0;
++    }
++    switch (gguf_get_kv_type(g, k)) {
++        case GGUF_TYPE_UINT32: return gguf_get_val_u32(g, k);
++        case GGUF_TYPE_INT32:  return gguf_get_val_i32(g, k);
++        case GGUF_TYPE_UINT64: return (int64_t) gguf_get_val_u64(g, k);
++        case GGUF_TYPE_INT64:  return gguf_get_val_i64(g, k);
++        default:               return 0;
++    }
++}
++
++// the header of a GGUF; with all_shards, tensors are looked for in every shard of a split model
++static gguf_head read_head(const std::string & path, bool all_shards = false) {
++    gguf_head h;
++    const std::vector<std::string> files = all_shards ? shards(path) : std::vector<std::string>{ path };
++    for (size_t f = 0; f < files.size(); ++f) {
++        gguf_init_params p = { /*no_alloc =*/ true, /*ctx =*/ nullptr };
++        gguf_context * g = gguf_init_from_file(files[f].c_str(), p);
++        if (!g) {
++            if (f == 0) {
++                return h;
++            }
++            continue;
++        }
++        if (f == 0) {
++            h.ok = true;
++            const int64_t ka = gguf_find_key(g, "general.architecture");
++            if (ka >= 0) {
++                h.arch          = gguf_get_val_str(g, ka);
++                h.experts       = get_int(g, h.arch + ".expert_count");
++                h.n_embd        = get_int(g, h.arch + ".embedding_length");
++                h.nextn         = get_int(g, h.arch + ".nextn_predict_layers");
++                h.eagle3_target = get_int(g, "eagle3.target_hidden_size");
++            }
++        }
++        h.blk0  = h.blk0  || gguf_find_tensor(g, "blk.0.attn_norm.weight") >= 0 || gguf_find_tensor(g, "blk.0.ffn_norm.weight") >= 0;
++        gguf_free(g);
++    }
++    return h;
++}
++
++enum draft_kind { DRAFT_NONE, DRAFT_MTP, DRAFT_EAGLE3, DRAFT_OTHER };
++
++// what a draft file is, from its contents: an MTP head (the model's architecture, MTP layers, no layer 0) or an EAGLE3 draft
++// for a model of this width
++static draft_kind classify_draft(const std::string & path, const gguf_head & model) {
++    const gguf_head d = read_head(path);
++    if (!d.ok) {
++        return DRAFT_OTHER;
++    }
++    if (d.arch == "eagle3" && (d.eagle3_target == 0 || d.eagle3_target == model.n_embd)) {
++        return DRAFT_EAGLE3;
++    }
++    if (d.arch == model.arch && d.nextn > 0 && !d.blk0) {
++        return DRAFT_MTP;
++    }
++    return DRAFT_OTHER;
++}
++
++// physical CPU cores this process may run on (the launcher's rule uses physical cores)
++static int physical_cores() {
++#if defined(__linux__)
++    cpu_set_t set;
++    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
++        // unique sibling sets: multi-die AMD parts repeat core_id across dies within one package (Threadripper 2970WX: 6
++        // (package, core_id) pairs for 24 cores, issue #9); the pairs are the fallback
++        std::set<std::string> sibs;
++        for (int c = 0; c < CPU_SETSIZE; ++c) {
++            if (!CPU_ISSET(c, &set)) {
++                continue;
++            }
++            const std::string t = "/sys/devices/system/cpu/cpu" + std::to_string(c) + "/topology/";
++            std::ifstream f1(t + "core_cpus_list");
++            std::string l;
++            if (f1 >> l) {
++                sibs.insert(l);
++                continue;
++            }
++            std::ifstream f2(t + "thread_siblings_list");
++            if (f2 >> l) {
++                sibs.insert(l);
++            }
++        }
++        if (!sibs.empty()) {
++            return (int) sibs.size();
++        }
++        std::set<std::pair<std::string, std::string>> cores;
++        for (int c = 0; c < CPU_SETSIZE; ++c) {
++            if (!CPU_ISSET(c, &set)) {
++                continue;
++            }
++            const std::string t = "/sys/devices/system/cpu/cpu" + std::to_string(c) + "/topology/";
++            std::ifstream fp(t + "physical_package_id"), fc(t + "core_id");
++            std::string pk, co;
++            if (fp >> pk && fc >> co) {
++                cores.emplace(pk, co);
++            }
++        }
++        if (!cores.empty()) {
++            return (int) cores.size();
++        }
++    }
++#endif
++    const unsigned n = std::thread::hardware_concurrency();
++    return n > 1 ? (int) n / 2 : 1;   // assume 2 threads per core
++}
++
++// RAM this process may use: physical RAM, or the cgroup v2 limit if lower (containers, systemd-run -p MemoryMax=)
++static double ram_gib() {
++#if defined(_WIN32)
++    MEMORYSTATUSEX ms;
++    ms.dwLength = sizeof(ms);
++    return GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys / GiB : 0.0;
++#else
++    double ram = (double) sysconf(_SC_PHYS_PAGES) * (double) sysconf(_SC_PAGE_SIZE) / GiB;
++    std::ifstream cg("/proc/self/cgroup");
++    std::string line;
++    while (std::getline(cg, line)) {
++        if (line.rfind("0::", 0) == 0) {
++            std::ifstream mx("/sys/fs/cgroup" + line.substr(3) + "/memory.max");
++            std::string v;
++            if (mx >> v && v != "max") {
++                ram = std::min(ram, atof(v.c_str()) / GiB);
++            }
++        }
++    }
++    return ram;
++#endif
++}
++
++// Qwen4-35B-A3B GGUFs carry their own MTP layer. Uploads from 2026-12-09 on (unsloth UD-*, ISTA-DASLab GSQ-RCO) have Qwen's
++// updated (2026-12-07) MTP weights; earlier downloads have the old ones, whose drafts are ~16-18% slower. Told apart by the
++// fingerprint below (the same value as tandem-run.py's registry)
++static const char * QWEN4_MTP_STALE = "f102b983229b5157";
++
++// fingerprint of a model's own MTP layer: FNV-1a 64 (hex) of its nextn.enorm weight (F32, never quantized), looked for in
++// every shard; "" without one
++static std::string mtp_fingerprint(const std::string & model) {
++    static const std::string suffix = "nextn.enorm.weight";
++    for (const auto & f : shards(model)) {
++        gguf_init_params gp = { /*no_alloc =*/ true, /*ctx =*/ nullptr };
++        gguf_context * g = gguf_init_from_file(f.c_str(), gp);
++        if (!g) {
++            continue;
++        }
++        std::string out;
++        bool found = false;
++        for (int64_t i = 0; i < gguf_get_n_tensors(g) && !found; ++i) {
++            const std::string n = gguf_get_tensor_name(g, i);
++            if (n.size() < suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0) {
++                continue;
++            }
++            found = true;
++            const size_t sz = gguf_get_tensor_size(g, i);
++            if (gguf_get_tensor_type(g, i) != GGML_TYPE_F32 || sz > ((size_t) 4 << 20)) {
++                break;
++            }
++            std::ifstream in(f, std::ios::binary);
++            in.seekg((std::streamoff) (gguf_get_data_offset(g) + gguf_get_tensor_offset(g, i)));
++            std::vector<char> b(sz);
++            if (in.read(b.data(), (std::streamsize) sz)) {
++                uint64_t h = 0xcbf29ce484222325ull;
++                for (const char c : b) {
++                    h = (h ^ (uint8_t) c) * 0x100000001b3ull;
++                }
++                char hex[17];
++                snprintf(hex, sizeof(hex), "%016llx", (unsigned long long) h);
++                out = hex;
++            }
++        }
++        gguf_free(g);
++        if (found) {
++            return out;
++        }
++    }
++    return "";
++}
++
++// a draft next to the model: a GGUF that is an MTP head for it or an EAGLE3 draft for it (by contents, any file name), looked
++// for in the model's folder, then its MTP/ subfolder, then a sibling MTP/ folder (unsloth's layout: UD-Q4_K_XL/ next to
++// MTP/); the first folder with exactly one wins. A folder with several stops the search; n_found is how many it held.
++static std::string find_draft(const std::string & model, const gguf_head & mh, draft_kind & kind, int & n_found) {
++    n_found = 0;
++    kind = DRAFT_NONE;
++    const std::vector<std::string> own = shards(model);
++    const fs::path dir = fs::path(model).parent_path();
++    for (const fs::path & d : { dir, dir / "MTP", dir.parent_path() / "MTP" }) {
++        std::error_code ec;
++        if (!fs::is_directory(d, ec)) {
++            continue;
++        }
++        std::string found;
++        draft_kind fk = DRAFT_NONE;
++        int n = 0;
++        for (const auto & e : fs::directory_iterator(d, ec)) {
++            if (e.path().extension() != ".gguf" || !fs::is_regular_file(e.path(), ec)) {
++                continue;
++            }
++            bool is_own = false;
++            for (const auto & o : own) {
++                is_own = is_own || fs::equivalent(e.path(), o, ec);
++            }
++            if (is_own) {
++                continue;
++            }
++            const draft_kind k = classify_draft(e.path().string(), mh);
++            if (k == DRAFT_MTP || k == DRAFT_EAGLE3) {
++                n++;
++                found = e.path().string();
++                fk = k;
++            }
++        }
++        if (n > 0) {
++            n_found = n;
++            if (n == 1) {
++                kind = fk;
++                return found;
++            }
++            return "";
++        }
++    }
++    return "";
++}
++
++static tandem_plan make_plan(const tandem_args & a) {
++    tandem_plan p;
++    const std::string model = a.value({"-m", "--model"});
++    if (model.empty()) {
++        p.note("(no defaults)", "no local model file (-m); tandem-server only adds defaults for a model it can read");
++        return p;
++    }
++    const gguf_head h = read_head(model, /*all_shards =*/ true);
++    const double size = model_bytes(model) / GiB;
++    if (!h.ok || size <= 0) {
++        p.note("(no defaults)", "could not read " + model);
++        return p;
++    }
++    const bool is_moe = h.experts > 1;
++
++    ggml_backend_load_all();
++    double vram = 0.0;
++    std::string gpu_name;
++    int n_gpu = 0;
++    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
++        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
++        if (ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU) {
++            continue;
++        }
++        size_t free = 0, total = 0;
++        ggml_backend_dev_memory(dev, &free, &total);
++        vram += total / GiB;
++        if (n_gpu++ == 0) {
++            gpu_name = ggml_backend_dev_name(dev);
++        }
++    }
++    // tests: plan for another machine (TANDEM_ASSUME_VRAM_GIB, _RAM_GIB, _CORES), like tandem-run.py's --assume-*
++    if (getenv("TANDEM_ASSUME_VRAM_GIB")) {
++        vram = atof(getenv("TANDEM_ASSUME_VRAM_GIB"));
++        n_gpu = std::max(n_gpu, 1);
++        gpu_name = gpu_name.empty() ? "CUDA0" : gpu_name;
++    }
++    const double ram = getenv("TANDEM_ASSUME_RAM_GIB") ? atof(getenv("TANDEM_ASSUME_RAM_GIB")) : ram_gib();
++    const int cores = getenv("TANDEM_ASSUME_CORES") ? atoi(getenv("TANDEM_ASSUME_CORES")) : physical_cores();
++    // Qwen4-35B-A3B by its shape (Qwen3.8 has the same architecture and n-gram table, but 512 experts and width 2560): the
++    // launcher's Qwen4 rules were measured on it
++    const bool qwen4 = h.arch == "qwen4exp" && h.experts == 256 && h.n_embd == 2048;
++
++    char buf[512];
++    snprintf(buf, sizeof(buf), "%s, %s%.1f GiB, %d GPU(s) %.1f GiB, RAM %.1f GiB, %d cores", model.c_str(),
++        is_moe ? ("MoE " + std::to_string(h.experts) + " experts, ").c_str() : "", size, n_gpu, vram, ram, cores);
++    p.note("model / hardware", buf);
++    if (n_gpu == 0) {
++        p.note("(no defaults)", "no GPU found: tandem.cpp's defaults are for a GPU with experts in RAM");
++        return p;
++    }
++    if (!is_moe) {
++        p.note("(no defaults)", "not a MoE model: tandem.cpp only changes how experts are placed");
++        return p;
++    }
++
++    // speculative decoding: a draft the user gave (-md), or an MTP head / EAGLE3 draft found next to the model
++    std::string head = a.value({"-md", "--model-draft", "--spec-draft-model"});
++    const bool head_given = !head.empty();
++    const bool spec_given = a.has({"--spec-type"});
++    draft_kind kind = DRAFT_NONE;
++    int n_heads = 0;
++    if (head_given) {
++        kind = classify_draft(head, h);
++    } else if (!spec_given) {
++        head = find_draft(model, h, kind, n_heads);
++    }
++    // Qwen4's own MTP layer: only when no head was found next to the model. The separate head drafts faster in tandem.cpp
++    // (Qwen4-35B, pcbox: 221 vs 169 tok/s on 16 GB, 112 vs 69 on 8 GB, same weights both sides, NOTES 2026-12-18)
++    bool own_mtp = false;
++    if (qwen4 && vram >= 6 && h.nextn > 0 && !head_given && !spec_given && kind != DRAFT_MTP && n_heads == 0) {   // under 6 GB: no drafts (below); several heads: -md picks
++        const bool stale = mtp_fingerprint(model) == QWEN4_MTP_STALE;
++        p.note("(no MTP head found)", std::string("drafting with the model's own MTP layer") +
++               (stale ? ", which has the weights from before Qwen's 2026-12-07 update" : "") +
++               "; unsloth's MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf next to the model drafts faster (~1.3x on 16 GB, ~1.6x on 8 GB)");
++        head.clear();
++        kind = DRAFT_MTP;
++        own_mtp = true;
++    }
++    // Qwen4 on a card under 6 GB: a found head is left out (its VRAM is worth more as expert cache: 52.7 vs 48.2 tok/s
++    // on a 4 GB stand-in, NOTES 2026-12-07); a head given with -md is used, its experts in RAM and a 32k draft vocabulary
++    const bool small_card = qwen4 && vram < 6;
++    bool small_skip = false;
++    if (small_card && kind == DRAFT_MTP && !head_given) {
++        head.clear();
++        kind = DRAFT_NONE;
++        small_skip = true;
++    }
++    const double head_gib = head.empty() ? 0.0 : model_bytes(head) / GiB;
++
++    if (!a.has({"-ngl", "--gpu-layers", "--n-gpu-layers"})) {
++        p.flag({"-ngl", "99"}, "all layers on the GPU; the expert cache does the placement");
++    }
++    const bool small = small_card;
++    int ctx = atoi(a.value({"-c", "--ctx-size"}).c_str());
++    if (!a.has({"-c", "--ctx-size"})) {
++        if (small) {
++            ctx = 8192;
++            snprintf(buf, sizeof(buf), "context 8192 on a %.0f GiB card: at 20k the KV leaves no VRAM for the expert cache", vram);
++            p.flag({"-c", "8192"}, buf);
++        } else {
++            ctx = 16384;
++            p.flag({"-c", "16384"}, "context (llama-server's default is the model's full training context; set -c for more)");
++        }
++    }
++    if (small && !a.has({"-ub", "--ubatch-size"})) {
++        snprintf(buf, sizeof(buf), "%.0f GiB card: the 512-token prompt batch needs ~1 GiB of compute buffer, 256 ~0.1 GiB", vram);
++        p.flag({"-ub", "256"}, buf);
++    } else if (qwen4 && vram < 6.5 && !a.has({"-ub", "--ubatch-size"})) {
++        // 6 GB cards report 6.0 GiB, so they miss the small-card rule; with 512-token batches a 16k prompt ran out of memory at
++        // any context (GTX 1070 held to 6 GB: 16k, 24k, 32k; 64k already at start), 256 is fine (NOTES 2026-12-17)
++        snprintf(buf, sizeof(buf), "%.0f GiB card: with 512-token prompt batches a 16k prompt runs out of memory", vram);
++        p.flag({"-ub", "256"}, buf);
++    }
++    const double kv = 0.7 * (ctx > 0 ? ctx : 16384) / 16384.0;
++    const bool placed = a.has({"-cmoe", "--cpu-moe", "-ncmoe", "--n-cpu-moe", "-ot", "--override-tensor", "--moe-cache-mib"});
++    if (placed) {
++        p.note("(experts placed by your flags)", "-cmoe / -ncmoe / -ot / --moe-cache-mib given: no expert-cache default");
++    } else if (size + head_gib + kv + 2 < vram) {
++        snprintf(buf, sizeof(buf), "the %.0f GiB model fits in %.0f GiB of VRAM: no expert cache needed", size, vram);
++        p.note("(no -cmoe)", buf);
++    } else {
++        p.flag({"-cmoe", "--moe-cache-mib", "auto"}, "experts stay in RAM; leftover VRAM becomes the expert cache");
++    }
++    if (!a.has({"-np", "--parallel"})) {
++        p.flag({"-np", "1"}, "one conversation (the default opens 4 slots sharing the context)");
++    }
++    if (!a.has({"-lm", "--load-mode"})) {
++        if (ram >= size + 12) {
++            snprintf(buf, sizeof(buf), "RAM %.0f GiB >= model %.0f + 12 GiB: read the weights into RAM", ram, size);
++            p.flag({"-lm", "none"}, buf);
++        } else {
++            snprintf(buf, sizeof(buf), "RAM %.0f GiB < model %.0f + 12 GiB: the file stays mapped", ram, size);
++            p.note("(no -lm none)", buf);
++        }
++    }
++    if (!a.has({"-cram", "--cache-ram"}) && ram < size + 8) {
++        snprintf(buf, sizeof(buf), "RAM %.0f GiB < model %.0f + 8 GiB: the 8 GiB prompt cache would push experts out of RAM", ram, size);
++        p.flag({"--cache-ram", "0"}, buf);
++    }
++
++    // the draft's flags (unless --spec-type says how to use it), as tandem-run.py sets them
++    auto add_md = [&](const char * type, const std::string & why_found) {
++        if (head_given) {
++            p.flag({"--spec-type", type}, std::string("-md given: ") + why_found);
++        } else if (own_mtp) {
++            p.flag({"--spec-type", type}, why_found + ": the model's own MTP layer (no separate head)");
++        } else {
++            p.flag({"--spec-type", type, "-md", head}, why_found + " (found next to the model)");
++        }
++    };
++    if (kind == DRAFT_MTP && !spec_given) {
++        if (small) {
++            p.setenv_if_unset("LLAMA_MTP_DRAFT_VOCAB", "32000", "the MTP head drafts from the 32k most common tokens (less VRAM on a small card)");
++            snprintf(buf, sizeof(buf), "MTP head (a %.0f GiB card may not have room for it: on 4 GB the Q8_0 head ran out of memory, a Q4_0 head ran 48.2 vs 52.7 tok/s without; drop -md if it fails or is slower)", vram);
++            add_md("draft-mtp", buf);
++            if (!a.has({"-otd", "--override-tensor-draft", "--spec-draft-override-tensor"})) {
++                p.flag({"-otd", "_exps=CPU"}, "the head's experts in RAM: the card has no room for them");
++            }
++        } else {
++            p.setenv_if_unset("LLAMA_MTP_DRAFT_VOCAB", "100000", "the MTP head drafts from the 100k most common tokens (cheaper output matmul)");
++            add_md("draft-mtp", "MTP head");
++        }
++        if (!a.has({"--spec-draft-sampling"})) {
++            p.flag({"--spec-draft-sampling", "probabilistic"}, "drafts sampled like the model, so sampled output stays exact");
++        }
++        if (!a.has({"--spec-draft-n-max"})) {
++            if (qwen4) {
++                p.flag({"--spec-draft-n-max", "3"}, "3 drafts");
++            } else if (vram <= 24.5 || cores <= 10) {
++                p.flag({"--spec-draft-n-max", "3"}, "3 drafts: cards <= 24 GB or CPUs <= 10 cores");
++            } else {
++                p.flag({"--spec-draft-n-max", "4"}, "4 drafts: card > 24 GB and more than 10 cores");
++            }
++        }
++        if (qwen4) {
++            p.setenv_if_unset("LLAMA_MOE_DRAFT_CUT", "auto", "one draft less when the expert cache holds < 50% of the experts");
++            p.setenv_if_unset("LLAMA_MOE_VRAM_FREQ", "auto", "evict by use count when the experts outside VRAM exceed half the RAM");
++        }
++        if (!a.has({"-bs", "--backend-sampling"})) {
++            p.flag({"-bs"}, "backend sampling (needed with the MTP head)");
++        }
++        if (!a.has({"-ot", "--override-tensor"})) {
++            p.flag({"-ot", "^token_embd\\.weight=" + gpu_name}, "keep the token embedding on the GPU");
++        }
++    } else if (kind == DRAFT_EAGLE3 && !spec_given) {
++        if (cores >= 10 || head_given) {
++            if (cores >= 10) {
++                snprintf(buf, sizeof(buf), "EAGLE3 draft: %d cores >= 10, so it pays off", cores);
++            } else {
++                snprintf(buf, sizeof(buf), "EAGLE3 draft (only %d cores: usually slower below 10; drop -md to compare)", cores);
++            }
++            add_md("draft-eagle3", buf);
++            if (!a.has({"--spec-draft-n-max"})) {
++                if (vram <= 24.5) {
++                    p.flag({"--spec-draft-n-max", "3"}, "3 drafts on cards <= 24 GB");
++                } else {
++                    p.flag({"--spec-draft-n-max", "4"}, "4 drafts");
++                }
++            }
++        } else {
++            snprintf(buf, sizeof(buf), "EAGLE3 draft found, not used: only %d cores, it makes verification cost more CPU than it saves (-md to use it)", cores);
++            p.note("(no EAGLE3)", buf);
++        }
++    } else if (head_given && !spec_given) {
++        p.note("(draft not recognised)", head + " is not an MTP head or EAGLE3 draft for this model: give --spec-type yourself");
++    } else if (small_skip) {
++        snprintf(buf, sizeof(buf), "%.0f GiB card: the head's VRAM is worth more as expert cache (52.7 vs 48.2 tok/s on 4 GB); -md to try it", vram);
++        p.note("(no MTP head)", buf);
++    } else if (!spec_given) {
++        if (n_heads > 1) {
++            snprintf(buf, sizeof(buf), "%d draft GGUFs in one folder: give the one you want with -md", n_heads);
++            p.note("(no draft)", buf);
++        } else {
++            p.note("(no draft)", "an MTP head or EAGLE3 draft (-md file.gguf) usually adds 15-30% decode or more; tandem-run.py downloads them");
++        }
++    }
++    return p;
++}
++
++int main(int argc, char ** argv) {
++    // bun-engine: this program is the tandem mode (LLAMA_TANDEM=0 keeps llama.cpp's own cache and kernels)
++#if defined(_WIN32)
++    if (getenv("LLAMA_TANDEM") == nullptr) {
++        _putenv_s("LLAMA_TANDEM", "1");
++    }
++#else
++    setenv("LLAMA_TANDEM", "1", 0);
++#endif
++    tandem_args a;
++    bool plan_only = false;
++    for (int i = 1; i < argc; ++i) {
++        if (strcmp(argv[i], "--tandem-plan") == 0) {
++            plan_only = true;
++            continue;
++        }
++        a.v.emplace_back(argv[i]);
++    }
++    const bool off = getenv("TANDEM_NO_DEFAULTS") && atoi(getenv("TANDEM_NO_DEFAULTS")) != 0;
++    const bool help = a.has({"-h", "--help", "--version", "--usage", "--completion-bash"});
++
++    tandem_plan p;
++    if (!off && !help) {
++        p = make_plan(a);
++        fprintf(stderr, "tandem-server: defaults (only those you did not set; TANDEM_NO_DEFAULTS=1 for none, llama-server for llama.cpp's):\n");
++        for (const auto & [what, why] : p.lines) {
++            fprintf(stderr, "  %-44s %s\n", what.c_str(), why.c_str());
++        }
++    }
++    if (plan_only) {
++        std::string cmd = "tandem-server";
++        for (const auto & x : a.v) { cmd += " " + x; }
++        for (const auto & x : p.add) { cmd += " " + x; }
++        fprintf(stderr, "  same as: ");
++        for (const auto & [k, v] : p.env) { fprintf(stderr, "%s=%s ", k.c_str(), v.c_str()); }
++        fprintf(stderr, "llama-server%s\n", cmd.substr(strlen("tandem-server")).c_str());
++        return 0;
++    }
++    for (const auto & [k, v] : p.env) {
++#if defined(_WIN32)
++        _putenv_s(k.c_str(), v.c_str());
++#else
++        setenv(k.c_str(), v.c_str(), 0);
++#endif
++    }
++    std::vector<std::string> all;
++    all.emplace_back(argv[0]);
++    for (const auto & x : a.v) { all.push_back(x); }
++    for (const auto & x : p.add) { all.push_back(x); }
++    std::vector<char *> av;
++    for (auto & s : all) { av.push_back(s.data()); }
++    av.push_back(nullptr);
++    return llama_server((int) all.size(), av.data());
++}
+diff --git a/ui/apps/chat/CMakeLists.txt b/ui/apps/chat/CMakeLists.txt
+index 7fdb0a2a..9094bc40 100644
+--- a/ui/apps/chat/CMakeLists.txt
++++ b/ui/apps/chat/CMakeLists.txt
+@@ -18,12 +18,18 @@ if(DEFINED LLAMA_WEBUI_HF_BUCKET)
+     message(DEPRECATION "LLAMA_WEBUI_HF_BUCKET is deprecated, use LLAMA_UI_HF_BUCKET instead")
+ endif()
+ 
++# tandem.cpp: llama.cpp b13005 = 0a069810e, the base of this fork
++set(TANDEM_UI_VERSION "b13005" CACHE STRING "prebuilt UI version (the llama.cpp build this fork is based on)")
++
+ # Resolve HF asset version: explicit env var > derived from build number > unset
+ if(DEFINED ENV{HF_WEBUI_VERSION})
+     set(HF_UI_VERSION "$ENV{HF_WEBUI_VERSION}")
+     message(DEPRECATION "HF_WEBUI_VERSION env var is deprecated, use HF_UI_VERSION instead")
+ elseif(DEFINED ENV{HF_UI_VERSION})
+     set(HF_UI_VERSION "$ENV{HF_UI_VERSION}")
++elseif(DEFINED TANDEM_UI_VERSION)
++    # tandem.cpp: fork build numbers are not in ggml-org's UI bucket; use the prebuilt UI of the llama.cpp build we are based on
++    set(HF_UI_VERSION "${TANDEM_UI_VERSION}")
+ elseif(DEFINED LLAMA_BUILD_NUMBER)
+     set(HF_UI_VERSION "b${LLAMA_BUILD_NUMBER}")
+     # a shallow clone has no history, so the build number from git is wrong:
