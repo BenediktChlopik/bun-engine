@@ -42,6 +42,8 @@ bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the
 bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
+The engine versions this was written for, and how to go back after a bad update: [Recorded versions](#recorded-versions-27-december-2026).
+
 Then:
 
 ```bash
@@ -210,6 +212,26 @@ git log --oneline | head -3
 ```
 
 Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exist.
+
+### Recorded versions (27 December 2026)
+
+| Engine | Upstream version | Commit |
+|---|---|---|
+| llama.cpp | b13729 | `a7309679fed956cbe27856a5e013835b8c658db5` |
+| Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
+| Bantam | your fork | `5e0d78bb08b51de05227965706634ca16803224d` |
+
+A new release upstream changes nothing here: an engine moves only when this repository records another commit. `strata setup` takes the
+ready-made engine of exactly that release, or compiles the recorded source (then it needs the CUDA toolkit and CMake).
+`git ls-files -s third_party/llama.cpp third_party/strata` shows what your copy records.
+
+If an update broke something, go back:
+
+```bash
+git log --oneline -- third_party patches        # find the last commit that worked
+git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llama.cpp third_party/strata
+bin/bun-engine build && bin/bun-engine strata setup
+```
 
 ## 3. Build (host-only, always)
 
