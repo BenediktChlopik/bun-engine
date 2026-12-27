@@ -95,7 +95,7 @@ def main():
         p, starts = run("qwen", "--lookup", d, "--fill", "0")
         by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
         check("qwen: plain, with lookup, the window in 4 bits, two at once", p.returncode == 0
-              and list(by) == ["strata", "strata, lookup", "strata, window in 4 bits", "strata, 2 at once"]
+              and list(by) == ["strata", "strata, lookup", "strata, window in 4 bits", "strata, experts copied into RAM", "strata, 2 at once"]
               and starts[0]["args"][:2] == ["strata", "run"] and "--lookup" in starts[1]["args"] and "q4_0" in starts[2]["args"]
               and "in total" in by["strata, 2 at once"]["together"])
         report = read(d + "/out/qwen.md")

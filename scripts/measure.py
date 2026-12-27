@@ -8,7 +8,8 @@ muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 
        with the files of "download muse-fast" and "download muse-iq3" also those, at 16K. After "strata setup --muse" also Muse on Strata
        at 16K, with the same three questions, to compare
 qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata tune" if it is there), also behind a long prompt, and
-       the window in 4 bits (--kv q4_0) and 2 requests at once; after "strata build" also with our own build of the engine, to compare
+       the window in 4 bits (--kv q4_0), all experts copied into RAM (--ram all) and 2 requests at once; after "strata build" also with
+       our own build of the engine, to compare
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
 --lookup DIR   also with drafts from the files of this folder (qwen: first "strata build")
@@ -126,6 +127,7 @@ def qwen_settings(lookup):
     if lookup:
         out.append(("strata, lookup", ["--lookup", lookup], {}, 0, {}, 0))
     out.append((SMALL_WINDOW, ["--kv", "q4_0"], {}, 200000, {}, 0))
+    out.append(("strata, experts copied into RAM", ["--ram", "all"], {}, 0, {}, 0))
     out.append(("strata, 2 at once", ["--parallel", "2"], {}, 0, {}, 2))
     return out
 
