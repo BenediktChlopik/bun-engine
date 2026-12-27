@@ -1123,6 +1123,7 @@ All run as `bin/bun-engine <command>`. [Full options](INSTALLATION.md#which-setu
 <summary><b>Pool commands</b></summary>
 
 One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
+Each model has an engine: **`strata`** (Qwen4), `muse`, `cluster`, `ternary` or `board`; engines can be mixed in one pool.
 One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
 on a card.
 
@@ -1133,6 +1134,19 @@ bun-engine start pool                      # http://127.0.0.1:8000/v1, "model": 
 bun-engine model switch qwen               # unloads muse, loads qwen; the address stays
 bun-engine pool                            # what there is and what is loaded
 ```
+
+**Strata in the pool.** A name starting with `qwen` gets Strata by itself; any other name needs `--engine strata`. Set up the model first
+(`bun-engine strata setup`). Options after `--` go to `strata run`:
+
+```bash
+bun-engine model add qwen --gpus 0                     # Qwen4 on the ready-made Strata
+bun-engine model add qwen --gpus 0 -- --own            # instead: our own build with its patches (first: strata build)
+bun-engine model add coder --engine strata --gpus 0    # another name, same engine
+bun-engine model add muse --gpus 0 -- --strata         # Muse on Strata too (first: strata setup --muse)
+```
+
+These are alternatives for one card, not four models at once. On a GTX 1660, `--own` is what turns on patch 08 ([plan](#1-more-toks-on-the-gtx-1660)).
+The commands were checked as a plan without a card (`pool plan`), **not run with a real Strata**.
 
 **Several Qwen4 on one card:** a copy has its own name but shares the loaded model, as one more parallel user. No second copy of the model;
 the names share the speed.
