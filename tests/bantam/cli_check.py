@@ -457,7 +457,7 @@ def terminal_checks(d, env, cli, started):
 
 
 def six_checks(d, env, cli):
-    """the six commands (PLAN.md section 10)"""
+    """the six commands (README.md, plan section 2)"""
     r = cli()
     check("six: without a word it is status", r.returncode == 0 and "nothing is running" in r.stdout and "models  :" in r.stdout, r.stdout + r.stderr)
     r, full = cli("help"), cli("help", "--all")

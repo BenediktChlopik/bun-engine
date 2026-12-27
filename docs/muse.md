@@ -285,7 +285,7 @@ CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --c
 ```
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
-Each answer is slower than alone; the total is higher ([estimates](../PLAN.md#several-users-what-could-be-done)). Every user needs own KV cells on the
+Each answer is slower than alone; the total is higher ([estimates](../README.md#several-users-what-could-be-done)). Every user needs own KV cells on the
 GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `build`).
 
 ## How the boards compute it

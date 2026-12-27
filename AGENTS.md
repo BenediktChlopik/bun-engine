@@ -107,6 +107,6 @@
 ## Build, test, and commits
 
 - Zero compiler/linker warnings under `clang-cl /W4` (`scripts/verify_bun_engine.ps1 -Mode build`).
-- Linux, without model, GPU or board: the Python checks listed in [PLAN.md](PLAN.md#tests).
+- Linux, without model, GPU or board: the Python checks listed in [the plan](README.md#tests).
 - Report `bytes/token`, `tok/s` (3-rep median), peak RAM, FPGA DDR4 bytes, and die temp together.
 - One logical change per commit; prefixes: `docs:`, `host:`, `fpga:`, `bench:`, `fix:`, `chore:`.

@@ -300,7 +300,7 @@ Read, not checked. Each is one person's setup.
 | [JustMeROMs](https://github.com/JustMeROMs/Strata) | two GTX 1660 SUPER | 35-37 decode, about 86 prefill |
 | [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) | GTX 1660 SUPER, 16 GB RAM, IQ2_S | 50-73 decode |
 
-More of these, with their setups: [PLAN.md](PLAN.md) ("Measured by others") and [README.md](README.md). Issue #5 also lists community results
+More of these, with their setups: [the plan](README.md#-plan) ("Measured by others") and [README.md](README.md). Issue #5 also lists community results
 for Muse on two cards.
 
 ## Adding a result

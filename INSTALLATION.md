@@ -348,7 +348,7 @@ report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/mul
 
 ### Before the new FPGA core: three measurements
 
-The new core ([reference](PLAN.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
+The new core ([reference](README.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
 
 1. **The GPUs alone, with Strata** ([section 7a](#7a-nvidia-gpus-with-strata-recommended-for-gpus)). Start it, then in a second terminal:
    ```bash
@@ -468,7 +468,7 @@ bin/bun-engine start qwen --lookup /path/to/your/project     # check: the engine
 ```
 
 **Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
-later ([PLAN.md](PLAN.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
+later ([the plan](README.md#-plan)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
 RTX 3060's generation (40 minutes on 2 CPU cores, less with more); **never run on a GPU**.
 
 ```bash
@@ -1110,7 +1110,7 @@ Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#
   `strata tune` tries the speed switches; `--kv q4_0` halves the window's memory and changes answers a little.
 
 **llama.cpp** (needed for boards in the same chat) on both cards: about 37-47 tok/s without boards, 45-57 with them (never run on real boards).
-All llama.cpp and AitherZeal tables: [PLAN.md](PLAN.md#speed-details).
+All llama.cpp and AitherZeal tables: [the plan](README.md#speed-details).
 
 - Code is faster only with `--mtp` (1.93 instead of 1.74 accepted tokens per step). All other rows are the same for code.
 - **†** Needs our patch; never run. The FPGA paths are tested only in simulation. A 4th board does not help UD-IQ3.
@@ -1134,7 +1134,7 @@ and ~23). A new FPGA core (not finished) with 4 boards: 56-73 chat, 112-146 code
 ### What the FPGAs are good for
 
 **With today's bitstream they do not make a single chat much faster.** They compute only the experts (5-9 ms of a 30-37 ms token) and take turns
-with the GPU. A [new core](PLAN.md#new-fpga-core-the-whole-model-on-the-boards) is in work.
+with the GPU. A [new core](README.md#new-fpga-core-the-whole-model-on-the-boards) is in work.
 
 **A second user or background agent:** `dual --strata` runs one server on the GPUs and one on the boards.
 

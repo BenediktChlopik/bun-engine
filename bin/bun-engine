@@ -858,7 +858,7 @@ lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
-the GPUs before PLAN.md step 8 is built on it (bun-engine trunk4 -h)""",
+the GPUs before step 8 of the new FPGA core (README.md) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",
     "muse": """bun-engine muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]
 Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
@@ -867,7 +867,7 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
     "serve": """bun-engine serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 (--muse: Muse Glimmer instead of Qwen4, with muse options)""",
     "users": """bun-engine users add NAME | remove NAME | list   the keys for "serve" (scripts/users.py)""",
-    "measure": """bun-engine measure muse | qwen [--lookup DIR] [--list]   all measuring steps of PLAN.md in one go, report in
+    "measure": """bun-engine measure muse | qwen [--lookup DIR] [--list]   all measuring steps of the plan in README.md in one go, report in
 runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
@@ -1760,7 +1760,7 @@ for row in (
     terminal(*row)
 
 
-# ---- the six commands (PLAN.md section 10): status, get, start, stop, logs, bench. MODEL stands for the server or engine behind it;
+# ---- the six commands (README.md, plan section 2): status, get, start, stop, logs, bench. MODEL stands for the server or engine behind it;
 # the older words below still work.
 
 ALIASES = {"aitherzeal": "bantam"}

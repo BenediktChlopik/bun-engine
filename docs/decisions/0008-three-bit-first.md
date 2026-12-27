@@ -24,5 +24,5 @@ Secondary: AitherZeal (ternary) with the host engine `host/`, today's ternary bi
 
 ## Open work
 
-1. LuckySpec in Strata ([plan](../../PLAN.md)).
+1. LuckySpec in Strata ([plan](../../README.md#-plan)).
 2. Muse ternary on the boards, for example by repacking TQ1_0 to the core's PTQ1_0 at upload; not designed or verified.
