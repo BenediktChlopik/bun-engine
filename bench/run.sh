@@ -59,6 +59,11 @@ done
 [ -f "$MODELS/$PACK" ] || { echo "Pack $PACK weder in $MODELS noch in $BACKUP" >&2; exit 1; }
 
 # 2) Strata-Server starten (laeuft im Container; Preset bench-<profile>)
+# Vorab stoppen: ein bereits lauschender Server causes transienten Daemon-Fehler beim
+# docker exec -d Launch (beobachtet 27.12.); --stop ist idempotent.
+docker exec -e STRATA_DATA_DIR=/strata/data -e STRATA_BIN_DIR=/strata/bin "$CONTAINER" bash -c \
+  "export PATH=/strata/bin:\$PATH; strata launch --stop --preset $PRESET" >/dev/null 2>&1 || true
+sleep 3
 say "starte Strata-Server (Port $PORT, ctx $CTX, mtp $MTP, ple q4) ..."
 LAUNCH_CMD="export PATH=/strata/bin:\$PATH; strata launch --model-path /strata/models/$PACK --context $CTX --mtp $MTP --ple q4 --vision off --access lan --port $PORT --no-tui --yes --restart --save-preset $PRESET > /strata/logs/bench_launch_$PROFILE.log 2>&1"
 for attempt in 1 2 3; do
