@@ -1,0 +1,111 @@
+# Keeps the engines in third_party/ current. Every day: for each engine that is behind, move our patches onto the newest version and
+# test; then open a pull request. main changes only when you merge it. No CUDA here: try a new version on the card before merging.
+# Pull requests need Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests", else an issue is opened.
+name: engines
+
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      engines: ${{ steps.behind.outputs.engines }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: behind
+        run: echo "engines=$(python3 scripts/update_engine.py --matrix)" >> "$GITHUB_OUTPUT"
+
+  # runs code from upstream, so it has no right to write anything
+  update:
+    needs: list
+    if: needs.list.outputs.engines != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ${{ fromJSON(needs.list.outputs.engines) }}
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: move our patches to the newest version
+        run: |
+          git config user.name engines
+          git config user.email engines@users.noreply.github.com
+          python3 scripts/update_engine.py "$ENGINE" --no-build
+          mkdir "$RUNNER_TEMP/new"
+          git ls-files -s "third_party/$ENGINE" | cut -d' ' -f2 > "$RUNNER_TEMP/new/commit"
+          cp "patches/$ENGINE"/*.patch "$RUNNER_TEMP/new/" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4   # before anything from upstream runs
+        with:
+          name: new-${{ matrix.engine }}
+          path: ${{ runner.temp }}/new
+      - name: build and test
+        run: python3 scripts/update_engine.py "$ENGINE" --test && echo ok > "$RUNNER_TEMP/passed"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ matrix.engine }}
+          path: ${{ runner.temp }}/passed
+
+  # writes to the repository and runs nothing from upstream
+  publish:
+    needs: [list, update]
+    if: ${{ !cancelled() && needs.list.outputs.engines != '[]' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ${{ fromJSON(needs.list.outputs.engines) }}
+    env:
+      ENGINE: ${{ matrix.engine }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: new-${{ matrix.engine }}
+          path: ${{ runner.temp }}/new
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: passed-${{ matrix.engine }}
+          path: ${{ runner.temp }}/passed
+      - name: pull request, or an issue when it did not work
+        run: |
+          if [ ! -f "$RUNNER_TEMP/passed/passed" ]; then
+            title="engine update blocked: $ENGINE"
+            [ -n "$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[].number')" ] ||
+              gh issue create --title "$title" --body "Our patches or the tests did not pass on the newest version: $RUN_URL"
+            exit 0
+          fi
+          commit=$(cat "$RUNNER_TEMP/new/commit")
+          [[ $commit =~ ^[0-9a-f]{40}$ ]]
+          if [ -d "patches/$ENGINE" ]; then
+            rm -f "patches/$ENGINE"/*.patch
+            cp "$RUNNER_TEMP/new"/*.patch "patches/$ENGINE/"
+            git add -A "patches/$ENGINE"
+          fi
+          git update-index --cacheinfo "160000,$commit,third_party/$ENGINE"
+          git -c user.name=engines -c user.email=engines@users.noreply.github.com commit -m "chore: $ENGINE ${commit:0:10}"
+          git push --force origin "HEAD:refs/heads/engines/$ENGINE"
+          [ -n "$(gh pr list --head "engines/$ENGINE" --state open --json number -q '.[].number')" ] && exit 0
+          body="Tests passed without CUDA ($RUN_URL). Try it on the card before merging."
+          gh pr create --head "engines/$ENGINE" --base main --title "engine update: $ENGINE" --body "$body" ||
+            gh issue create --title "engine update ready: $ENGINE" --body "Branch engines/$ENGINE. $body"
