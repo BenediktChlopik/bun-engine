@@ -80,13 +80,11 @@ done
 
 # 4) Benchmark (stdout goes in den Output-Log des Aufrufers)
 say "messe $TOKENS Tokens, $REPS Wiederholungen ..."
-docker exec "$CONTAINER" python3 /strata/bench_strata.py \
-  --url "http://127.0.0.1:$PORT" --model "$MODEL_ID" --api-key-file "$KEYFILE" \
-  --tokens "$TOKENS" --warmup --reps "$REPS" --json "/strata/logs/bench_artifact_$PROFILE.json" 2>&1 | tee -a "$LOG"
+docker exec "$CONTAINER" bash -c "python3 /strata/bench_strata.py --url http://127.0.0.1:$PORT --model $MODEL_ID --api-key-file $KEYFILE --tokens $TOKENS --warmup --reps $REPS --json /strata/logs/bench_artifact_$PROFILE.json" 2>&1 | tee -a "$LOG"
 
 # 5) Zusammenfassung aus dem JSON ziehen
 say "Ergebnis:"
-docker exec "$CONTAINER" python3 - "$PROFILE" "$TOKENS" "/strata/logs/bench_artifact_$PROFILE.json" <<'PY' 2>&1 | tee -a "$LOG"
+docker exec -i "$CONTAINER" bash -c "python3 - $PROFILE $TOKENS /strata/logs/bench_artifact_$PROFILE.json" <<'PY' 2>&1 | tee -a "$LOG"
 import json, sys
 profile, tokens, path = sys.argv[1], sys.argv[2], sys.argv[3]
 data = json.load(open(path))
