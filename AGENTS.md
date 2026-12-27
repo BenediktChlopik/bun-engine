@@ -97,10 +97,11 @@
   and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble
   that says where it came from and what switches it on.
 - A change that upstream behaviour does not need is off unless a switch names it.
-- **RustingStrata stays at 1.9.0.** The user reported on 27 December 2026 that 1.9.0 was faster in tests, and wants it for **gredo11dev's tests** (GTX 1660,
-  31 GiB of RAM). `.gitmodules` therefore names the tag `v1.9.0` as its branch, so `update_engine.py` and the daily job do not move it. Do not update it
-  without a new measurement on that card and the user's word. Compare other engines and versions with 1.9.0 at the same settings: UD-IQ3_XXS, 256K,
-  `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens (28-32 tok/s, prompts 343-366; issues #23, #30, #31).
+- **RustingStrata is held at 1.9.1 with patch 02** (the user's wish of 27 December 2026: use 1.9.1 at the speed of 1.9.0). 1.9.0 was faster in tests, because 1.9.1 keeps
+  room on the card for a copy of the recurrent state; patch 02 puts that copy into the RAM (`STRATA_SAVED_HOST=1`, set by `rusting run` on 8 GB or less). **That it is as
+  fast as 1.9.0 is not measured yet.** `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
+  gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
+  (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
 - `third_party/bantam` is the user's own fork: change it there, not with a patch.
 

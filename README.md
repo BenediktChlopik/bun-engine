@@ -442,7 +442,7 @@ Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exi
 |---|---|---|
 | llama.cpp | b13729 | `a7309679fed956cbe27856a5e013835b8c658db5` |
 | Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
-| RustingStrata | v1.9.0, held on purpose ([why](#rustingstrata-the-third-engine)) | `5a9ed4acb884a80ab58a61ca6690895f8fae702a` |
+| RustingStrata | v1.9.1 with [patch 02](patches/rustingstrata/README.md), held on purpose ([why](#rustingstrata-the-third-engine)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
 | Bantam | your fork | `5e0d78bb08b51de05227965706634ca16803224d` |
 
 A new release upstream changes nothing here: an engine moves only when this repository records another commit. `strata setup` takes the
@@ -753,7 +753,7 @@ human first) to comparing the answers with and without it: [docs/lora.md](docs/l
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 
 #### RustingStrata: the third engine
-[RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.0 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
+[RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) it writes about as fast as Strata, and **reads long prompts at
 343-366 tok/s** with a third of the RAM ([#31](https://github.com/BenediktChlopik/bun-engine/issues/31)):
 
@@ -826,8 +826,19 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)). Your own values go behind `--` and win. The window is then kept in RAM (2,720 MB at 256K, as #24 reports).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge` and `--specfit` ([patches](patches/rustingstrata/README.md)).
-- **Version:** held at 1.9.0, which was reported faster in tests than newer releases. No figures for a newer one are recorded here yet. The daily
-  engine job leaves it alone.
+- **Version: 1.9.1, meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
+  of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
+  [Our patch 02](patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a
+  card of 8 GB or less (`STRATA_SAVED_HOST=0` turns it off). **Worked out from the source and checked without a card; the speed is not measured.** The daily
+  engine job leaves the version alone. All figures on this page are from 1.9.0.
+- **Compare with 1.9.0:** build it from its own folder, then run the same measurement with each:
+
+  ```bash
+  git clone --depth 1 -b v1.9.0 https://github.com/RustingStudio/RustingStrata ../rusting-1.9.0
+  RUSTING_SRC=$PWD/../rusting-1.9.0 RUSTING_DIR=$PWD/runs/rusting-1.9.0 bin/bun-engine rusting build
+  m() { RUSTING_DIR=$PWD/$1 MEASURE_DIR=$PWD/$1/measure bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500; }
+  m runs/rusting-1.9.0; m runs/rusting; m runs/rusting; m runs/rusting-1.9.0      # both twice, in this order: the PC gets faster while it warms up
+  ```
 - **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts, and `start qwen` then
   takes whichever was fastest ([how](#which-engine-start-takes)). `start qwen --engine rusting` picks it by hand.
 - **Remove it:** delete `runs/rusting`.
@@ -838,10 +849,10 @@ Searched on 27 December 2026: the engine's releases, issues and pull requests, i
 **Every figure is its author's; none was repeated by us.** They come from different files, windows and versions, so do not add the gains up. Nobody has
 published a comparison with our setup (UD-IQ3_XXS, 256K). All sources: [notes](research_notes/rustingstrata_turing/).
 
-**1.9.0 is the right version.** On a GTX 1660 SUPER it wrote 53.6 tok/s, and 1.9.1 wrote 51.2; both read about 715 ([#656](https://github.com/RustingStudio/RustingStrata/issues/656), IQ4_XS
-file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead of 483).
+**1.9.1 alone is slower than 1.9.0.** On a GTX 1660 SUPER it wrote 53.6 tok/s, and 1.9.1 wrote 51.2; both read about 715 ([#656](https://github.com/RustingStudio/RustingStrata/issues/656), IQ4_XS
+file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead of 483). Our patch 02 is meant to undo that ([version](#rustingstrata-the-third-engine)).
 
-**Settings that 1.9.0 has already:**
+**Settings that 1.9.0 and 1.9.1 have already:**
 
 | Setting | What was measured | Card and file | In `rusting tune`? |
 |---|---|---|---|
@@ -853,7 +864,7 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 | `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below; meant for a PC whose RAM is smaller than the model | GTX 1650 | **no** |
 | `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | **no** |
 
-**Changes in forks that 1.9.0 does not have.** None was built here, and each except the last conflicts with 1.9.0 and has to be fitted by hand:
+**Changes that 1.9.0 does not have.** None was built here, and each except the last conflicts with 1.9.0 and has to be fitted by hand:
 
 | Change | What its author measured | Same answers? |
 |---|---|---|
@@ -862,7 +873,7 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 | [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended |
 | [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model |
 | [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | not checked |
-| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged. Fits 1.9.0 as it is | yes |
+| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged. **In our version now** | yes |
 
 **What to leave alone:**
 
@@ -3884,6 +3895,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **RustingStrata 1.9.1, meant to be as fast as 1.9.0** ([how](#rustingstrata-the-third-engine)): new patch 02 moves a 66 MB copy from the card to the RAM, so as many experts fit as before. **Not run on a card, speed not measured.**
 - **[How others made RustingStrata faster](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)** on a GTX 1660 or RTX 2060: settings, forks and what to leave alone, with sources. 1.9.0 beat 1.9.1 on a GTX 1660 SUPER. **Reports of others, nothing repeated or built in.**
 - **[Guide for an RTX 2060](#with-the-rtx-2060)** with Strata or RustingStrata, and the [RustingStrata guide](#rustingstrata-the-third-engine) in three steps. **Never run on an RTX 2060.**
 - **Fix:** `strata tune` and `rusting tune` dropped `--main 0` and `--mtp 0`, so with two cards they could tune the wrong one, and `rusting check` compared with drafts on.

@@ -1,10 +1,10 @@
 bun-engine: DraftBridge (arXiv 2612.23924) and SpecFit's chain form, both off unless asked: STRATA_DRAFTBRIDGE=1 and STRATA_SPECFIT=1
-("rusting run --bridge" and "--specfit"). Ours, for RustingStrata 1.9.0 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata,
+("rusting run --bridge" and "--specfit"). Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata,
 next to this patch; the patch is under the same licence). Never run on a card.
 
 diff --git a/src/draftbridge.rs b/src/draftbridge.rs
 new file mode 100644
-index 0000000..af6b8f1
+index 00000000..af6b8f17
 --- /dev/null
 +++ b/src/draftbridge.rs
 @@ -0,0 +1,210 @@
@@ -219,10 +219,10 @@ index 0000000..af6b8f1
 +    }
 +}
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 7caee13..1486275 100644
+index 943a8e35..fb9fa8d0 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -726,6 +726,10 @@ struct MtpHead {
+@@ -764,6 +764,10 @@ struct MtpHead {
      /// Count of out-of-shortlist tokens seen in the current sequence; >4 auto-disables shortlist cleanly.
      short_oob: std::cell::Cell<u64>,
      use_short: std::cell::Cell<bool>,
@@ -233,7 +233,7 @@ index 7caee13..1486275 100644
  }
  
  fn parse_mtp_adapt_thresh(s: &str) -> Option<(u32, u32)> {
-@@ -1360,7 +1364,11 @@ impl<'a> GpuModel<'a> {
+@@ -1434,7 +1438,11 @@ impl<'a> GpuModel<'a> {
          // The draft head goes with the last layers (a split model's last part): it reads their hidden rows.
          let mtp = k > 0 && c.n_nextn > 0 && range.end == c.n_layer;
          let nsnap = if k > 0 {
@@ -246,7 +246,7 @@ index 7caee13..1486275 100644
          } else if snap {
              SNAP_MAX.min(gpu.verify_rows() - 1)
          } else {
-@@ -1661,6 +1669,8 @@ impl<'a> GpuModel<'a> {
+@@ -1737,6 +1745,8 @@ impl<'a> GpuModel<'a> {
                      short: None,
                      short_oob: std::cell::Cell::new(0),
                      use_short: std::cell::Cell::new(false),
@@ -255,7 +255,7 @@ index 7caee13..1486275 100644
                  })
              } else {
                  let short = build_shortlist(m, &*gpu, output.as_ref())?;
-@@ -1687,6 +1697,8 @@ impl<'a> GpuModel<'a> {
+@@ -1763,6 +1773,8 @@ impl<'a> GpuModel<'a> {
                      short,
                      short_oob: std::cell::Cell::new(0),
                      use_short: std::cell::Cell::new(has_short),
@@ -264,7 +264,7 @@ index 7caee13..1486275 100644
                  })
              }
          } else { None };
-@@ -5007,6 +5019,19 @@ impl<'a> GpuModel<'a> {
+@@ -5324,6 +5336,19 @@ impl<'a> GpuModel<'a> {
      /// main model rejects (`rollback`). Greedy picks the target's argmax of the verify forward, which can differ from plain
      /// `step` decoding at a near tie (other kernels, adaptive draft length); sampling keeps the exact target distribution.
      pub fn spec_step(&mut self, t: u32, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
@@ -284,7 +284,7 @@ index 7caee13..1486275 100644
          if self.tail().dflash.is_some() {
              return self.dflash_spec_step(t, smp);
          }
-@@ -5048,31 +5073,70 @@ impl<'a> GpuModel<'a> {
+@@ -5365,31 +5390,70 @@ impl<'a> GpuModel<'a> {
          } else {
              k
          };
@@ -333,7 +333,7 @@ index 7caee13..1486275 100644
 +        let m = toks.len() - 1;
          let start = self.pos;
 +        let t_verify = std::time::Instant::now();
-         let (n, next) = if smp.temp <= 0.0 {
+         let (n, next) = if smp.is_raw_greedy() {
 -            self.verify_greedy(&toks, |am| (0..k_eff).take_while(|&i| am[i] == toks[i + 1]).count())?
 +            self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
          } else {
@@ -367,7 +367,7 @@ index 7caee13..1486275 100644
          }
          toks.truncate(n + 1);
          Ok((toks, next, n))
-@@ -5082,6 +5146,13 @@ impl<'a> GpuModel<'a> {
+@@ -5399,6 +5463,13 @@ impl<'a> GpuModel<'a> {
      /// uses zero-cost high-confidence suffix bursts when matched, falls back to `dflash_spec_step` / `spec_step` on misses,
      /// keeps DFlash KV / `MtpHead` synchronized across N-gram steps, and feeds verified tokens back into `NgramDrafter`.
      pub fn hybrid_spec_step(&mut self, t: u32, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
@@ -381,7 +381,7 @@ index 7caee13..1486275 100644
          let max_draft = if self.has_delta() {
              self.nsnap
          } else {
-@@ -5296,6 +5367,11 @@ impl<'a> GpuModel<'a> {
+@@ -5613,6 +5684,11 @@ impl<'a> GpuModel<'a> {
          if self.finish(nt, gq, Some((hid, head, short_on)))? && head { d = self.gpu.get::<i32>(&self.amax, 0, 1)?[0] as u32; }
          let h = self.mtp.as_mut().unwrap();
          h.pos += nt;
@@ -394,10 +394,10 @@ index 7caee13..1486275 100644
              if head { d = eg.cfg.d2t.get(d as usize).copied().unwrap_or(d as i32) as u32; }
              return Ok(d);
 diff --git a/src/lib.rs b/src/lib.rs
-index fc78346..6e9fb3f 100644
+index 5a9ba8d3..25bd8a80 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -47,6 +47,8 @@ pub mod nemochonk;
+@@ -49,6 +49,8 @@ pub mod nemochonk;
  pub mod cascade;
  pub mod inkling2;
  pub mod ngram;
@@ -407,7 +407,7 @@ index fc78346..6e9fb3f 100644
  pub mod muse_glimmer;
  pub mod kv_turbo;
 diff --git a/src/ngram.rs b/src/ngram.rs
-index 8f36647..16d27c7 100644
+index 8f366479..16d27c72 100644
 --- a/src/ngram.rs
 +++ b/src/ngram.rs
 @@ -921,6 +921,8 @@ pub struct NgramDrafter {
@@ -449,7 +449,7 @@ index 8f36647..16d27c7 100644
          self.last_matched_n = 0;
 diff --git a/src/specfit.rs b/src/specfit.rs
 new file mode 100644
-index 0000000..c626b78
+index 00000000..c626b781
 --- /dev/null
 +++ b/src/specfit.rs
 @@ -0,0 +1,209 @@

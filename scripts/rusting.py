@@ -36,7 +36,9 @@ usage: bin/bun-engine rusting build                     compile it with patches/
 The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
-The version stays at 1.9.0 (AGENTS.md, "Engines"). gredo11dev measured it on a GTX 1660: 28-32 tok/s, prompts 343-366 (issue #23).
+The version is 1.9.1 with patches/rustingstrata. On a card of 8 GB or less STRATA_SAVED_HOST=1 is set (patch 02): a copy that 1.9.1 keeps room for
+on the card goes to the RAM, so as many experts fit as in 1.9.0. STRATA_SAVED_HOST=0 turns that off. gredo11dev measured 1.9.0 on a GTX 1660:
+28-32 tok/s, prompts 343-366 (issue #23).
 """
 import argparse
 import os
@@ -208,6 +210,8 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
+        if 0 < next((c[2] for c in found if c[0] == main), 0) <= SMALL and "STRATA_SAVED_HOST" not in env:
+            mine["STRATA_SAVED_HOST"] = "1"
         mine.update(settings(a))
         env.update(mine)
     if main is not None:
