@@ -110,6 +110,43 @@ Die vier Punkte oben sind die MVP-Reihenfolge. Nichts davon ist in diesem Reposi
 - **Latenz / Frequenz:** Bei 30–50 Hz Action Chunking nutzen; A2A-Kommunikation asynchron vom Control-Loop trennen.
 - **Vertragsprüfung bei A2A:** Shape, `dtype`, Zeitstempel/Horizon und Frame-of-Reference (z. B. Kamera vs. Roboterbasis) bei jedem Handoff validieren.
 
+#### Ergänzung: eigene VLA-Architektur auf JEPA-Basis
+
+**Was ist JEPA?** Eine selbstüberwachte Architektur (u. a. I-JEPA für Bilder, V-JEPA für Videos), die nicht einzelne Pixel rekonstruiert,
+sondern abstrakte latente Repräsentationen maskierter oder zukünftiger Bereiche vorhersagt.
+
+**Warum für Robotik?** Filtert unwichtiges Rauschen (Licht, Hintergrund, Texturen) heraus, legt den Fokus auf räumlich-zeitliche Dynamik statt
+auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-World-Models.
+
+**Einordnung im Robotik-Stack**
+
+- **Reines VLA:** Bild + Sprache -> direkte Motoraktion (Policy).
+- **World Model (z. B. JEPA mit Predictor):** Zustand + (optional) Aktion -> zukünftiger latenter Zustand.
+- **WAM / hybrider Eigenbau:** JEPA als visuelles Backbone/World Model, daran eine Policy und optional Sprache.
+
+**Bausteine** (JEPA selbst vorzutrainieren ist extrem rechenintensiv, also vortrainierte Gewichte koppeln)
+
+1. **Encoder:** eingefrorener (oder per LoRA angepasster) V-JEPA liefert `z_vis`; der Predictor ist optional.
+2. **Sprache:** JEPA versteht keine. Externen, eingefrorenen Text-Encoder anbinden (SigLIP, CLIP oder kleines Sprachmodell) -> `e_txt`.
+   Bei 1-2 festen Aufgaben kann Sprache zunächst wegbleiben.
+3. **Fusion:** kleine Projektions-MLPs + `LayerNorm` auf eine Dimension, dann Cross-Attention oder Sequenz-Konkatenation; im Predictor
+   `e_act` über AdaLN, FiLM oder Cross-Attention.
+4. **Action-Head:** MLP / ACT (schnell, stabil, gut für Einstiegs-Setups wie Desktop-Arme im LeRobot-Ökosystem) oder Diffusion Policy /
+   Flow Matching (besser für multimodale Bewegungsbahnen).
+
+**Stolpersteine** (zusätzlich zu den Checks oben)
+
+- Große ViT-Backbones können für 30-50 Hz zu langsam sein: Action Chunking (einmal inferieren, 10-50 Schritte abfahren) oder kleinerer Encoder.
+- `d_model`-Mismatch zwischen externen Embeddings und JEPA-Tokens.
+- Zu hohe Lernraten auf neuen Projektionen destabilisieren den Policy-Head.
+
+**MVP, genauer**
+
+1. Vortrainierten V-JEPA-Encoder einfrieren.
+2. Kleines 2-Layer-MLP + `LayerNorm` für Text- und Zustands-Embeddings bauen.
+3. Mit `z_vis` fusionieren und einen ACT- oder Diffusion-Head auf eigenen Teleoperation-Daten trainieren (z. B. 50-100 Demos pro Aufgabe).
+4. Erst wenn das stabil läuft: Predictor für latentes Action-Conditioning oder LoRA-Finetuning.
+
 #### Referenzen (YouTube, EN)
 
 - [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)
