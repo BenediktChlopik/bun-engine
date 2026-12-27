@@ -608,6 +608,9 @@ endif()
 add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/board_host.cpp src/bantam/dense_ffn.cpp)
 target_link_libraries(test_dense_ffn PRIVATE bun_engine_fpga1768)
 add_test(NAME dense_ffn COMMAND test_dense_ffn)
+add_executable(test_tq1_repack tests/test_tq1_repack.cpp)
+target_link_libraries(test_tq1_repack PRIVATE bun_engine_fpga1768)
+add_test(NAME tq1_repack COMMAND test_tq1_repack)
 
 # experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)
 add_executable(test_expert_server EXCLUDE_FROM_ALL

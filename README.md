@@ -3434,7 +3434,8 @@ weights under its own community licence.
 
 ### FPGA boards (optional)
 
-- [ ] **Muse ternary on the boards:** today they take only Q4_K layers. Open: repack TQ1_0 to PTQ1_0 at upload (not verified).
+- [ ] **Muse ternary on the boards:** today they take only Q4_K layers. The repacking from TQ1_0 to the boards' PTQ1_0 loses nothing
+      (`tq1_repack.hpp`, `test_tq1_repack`: every weight equal, 3.7 % more bytes). Open: `dense_ffn.cpp`, the CPU's share and `muse.py` for this format.
 - [ ] `bin/bun-engine cpu-speed`: how much the CPU can take over from the boards.
 - [ ] One real board (`board pack`, `board tune`, `bench`), then several.
 - [ ] How much the two `dual` servers slow each other (`bench --with`).

@@ -24,7 +24,7 @@ bin/bun-engine download muse
 bin/bun-engine muse --ctx 16384
 ```
 
-- **Boards:** not usable with the ternary files; `muse.py` gives them Q4_K layers only.
+- **Boards:** not usable with the ternary files yet; `muse.py` gives them Q4_K layers only. The weights could be repacked for them without loss (`host/include/bun_engine/tq1_repack.hpp`), the rest is not built.
 - **Speed** (`scripts/estimate_tps.py`), RTX 2060 + GTX 1660: hybrid 9-12 tok/s, pure about 23. Estimates; nobody has measured CUDA's ternary
   kernels on these cards.
 - **Tested:** `tests/bantam/muse_check.py --ternary --cards 0`: a small random TQ1_0 model on CPU, 16 of 16 tokens equal. Not tested: the real
