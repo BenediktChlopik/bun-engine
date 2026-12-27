@@ -47,6 +47,12 @@ def serve(argv):
     gen += 3 * (env.get("STRATA_Q8_V70") == "1") + 2 * (env.get("STRATA_HC_Q8_UP32") == "1")
     rows += 4 * (env.get("STRATA_SELECT_SIMT") == "1")
     reads = 1100 if env.get("STRATA_SM75_PERF") == "0" or env.get("STRATA_I8_MMA") == "1" else 900  # only the prompt is faster
+    if os.environ.get("SLOW_PROMPTS"):  # as the GTX 1660 of issue 23: 137 tok/s
+        reads = 137 + 60 * (env.get("STRATA_BF16_F32") == "1") + 20 * (env.get("STRATA_BF16_TC") == "1") + 80 * ("--own" in os.environ["SLOW_PROMPTS"] and cfg["exe"].endswith("own/build/strata"))
+        reads += 15 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1") + 25 * (value("--prefill") == "8192")
+        gen -= 9 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1")  # reads faster but writes slower: must not be kept
+    if env.get("STRATA_PREFILL_TIMING"):
+        print("strata prefill timing: 8000 tokens, GPU timeline 58000 ms, wall 59000 ms, host staging 12 ms: hc read: down+silu 32000 (55.2%) gdn 26000 (44.8%)", flush=True)
     changed = env.get("STRATA_EXP_MODE") == "8" and os.environ.get("BREAK") == "1"
 
     class H(BaseHTTPRequestHandler):
@@ -317,6 +323,25 @@ def main():
         r8 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1", TIGHT="1")
         check("tune: if the usual window on the card does not start, 8192 tokens are tried", r8.returncode == 0 and "again, 8192 tokens" in r8.stdout
               and "--kv-resident 32768" not in tuned() and "--kv-resident" in tuned(), tuned() + r8.stdout + r8.stderr)
+        os.remove(d + "/strata/start-tuned.sh")
+        r = strata("tune", "--prompt", "--tokens", "8", ALONE="1", SLOW_PROMPTS="--own")
+        check("tune --prompt, GTX 1660: keeps what reads faster, not what writes slower, says when the goal is missed",
+              r.returncode == 0 and all(x in tuned() for x in ("--own", "STRATA_BF16_F32=1", "--prefill 8192", "reads 302")) is True
+              and "PROMPT_ATTN_OLD" not in tuned() and "BF16_TC" not in tuned() and "PREFILL_TIMING" not in tuned()
+              and "writes slower" in r.stdout and "hc read: down+silu 4000, gdn 3250" in r.stdout and "goal    : reached" in r.stdout, tuned() + r.stdout + r.stderr)
+        r = strata("tune", "--prompt", "--tokens", "8", "--goal", "210", ALONE="1", SLOW_PROMPTS="--own", STRATA_X="1")
+        check("tune --prompt starts from start-tuned.sh and stops at the goal", r.returncode == 0 and "from    : the settings of start-tuned.sh" in r.stdout
+              and "BF16 matrices" not in r.stdout and "--prefill 8192" in tuned(), tuned() + r.stdout + r.stderr)
+        os.remove(d + "/strata/start-tuned.sh")
+        os.rename(d + "/strata/own", d + "/strata/own-away")
+        r = strata("tune", "--prompt", "--tokens", "8", ALONE="1", SLOW_PROMPTS="1")
+        check("tune --prompt without our engine: says so, no try that needs it, the goal is missed honestly", r.returncode == 0 and "tries that need it are left out" in r.stdout
+              and "through FP32" not in r.stdout and "STRATA_BF16_TC=1" in tuned() and "--own" not in tuned() and "NOT reached" in r.stdout, tuned() + r.stdout + r.stderr)
+        os.rename(d + "/strata/own-away", d + "/strata/own")
+        c, a = config("--prefill", "2048")
+        check("--prefill replaces what the setup chose", opt(a, "--prefill") == "2048" and a.count("--prefill") == 1, a)
+        c, _ = config("--prefill", "lots")
+        check("refused: --prefill lots", isinstance(c, str) and "strata:" in c, c)
         strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")  # back to what "check" below compares
         r = strata("check", ALONE="1")
         check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
