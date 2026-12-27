@@ -102,6 +102,7 @@ faster behind the long prompt. If 32,768 does not start at all, it goes on with 
 |---|---|
 | Qwen4-35B-A3B UD-IQ3_XXS on a GTX 1660 (main path) | [section 1](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) |
 | Qwen4 on other NVIDIA GPUs | sections 0, 1b, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
+| One RTX 3060 12 GB alone | [section 1a](#1a-one-rtx-3060-alone-12-gb) |
 | Both models with an RTX 3060 12 GB (not this PC's card any more) | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
 | Muse Glimmer 30B (ternary) | sections 0, 1b, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
@@ -142,6 +143,50 @@ and optionally an NVIDIA GPU. **For the ternary path, host-only is the baseline:
 
 Status of this port: built and unit-tested on Ubuntu 24.04 + clang 18 without the model and without any card. The VFIO
 transport, the CUDA backend and all tok/s numbers are NOT verified on real hardware. Say so in your report.
+
+## 1a. One RTX 3060 alone (12 GB)
+
+For a PC whose only card is an RTX 3060 12 GB (not this PC's usual card). Follow this section and the ground rules in
+[section 0](#0-ground-rules-for-the-agent). One model runs at a time: both listen on port 8080, and together they do not fit the card.
+**Nothing here has run on an RTX 3060 with this repository**, so there is no measured speed of ours.
+
+| Item | Qwen4 (Strata) | Muse Glimmer 30B (llama.cpp) |
+|---|---|---|
+| Driver | 580 or newer | current NVIDIA driver |
+| CUDA toolkit | not needed for the ready-made engine | needed to build (on NixOS: `nix-shell`, [NixOS](#nixos)) |
+| RAM | 16 GB works, what does not fit is read from the SSD | the 3-bit file fits the card whole |
+| Disk | about 50 GB free on an SSD | about 12 GB free |
+| Speed | 54-77 tok/s, 67-96 for code (estimate) | 21 tok/s without drafting ([measured by others](docs/muse.md#one-rtx-3060-alone)) |
+
+Get the source once: `git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine`. With more than one card in
+the PC, find the 3060's number with `nvidia-smi -L` (`N` below).
+
+**Qwen4.** Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more).
+
+```bash
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
+bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the RTX 3060 computes
+bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"
+```
+
+With more cards add `--main N` to `setup`, and `--main N --helpers none` to `start`.
+
+**Muse, 3 bit.** Ask the human before the download (11.1 GB). Keep other programs off the card.
+
+```bash
+bin/bun-engine build                                   # check: no error at the end
+bin/bun-engine download muse-iq3                       # check: "checksum ok"
+export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
+CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
+CARDS=0 bin/bun-engine start muse --ctx 16384             # check: "ready   : http://127.0.0.1:8080/v1"
+```
+
+With more cards put `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front. Change models with `bin/bun-engine stop`, then `start` the
+other one.
+
+**Optional, after it runs:** more Muse tok/s with a [small draft model](#rtx-3060-12-gb-qwen4-and-muse), and
+[faster Qwen4 kernels and a second Muse engine](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060).
 
 ## 0. Ground rules for the agent
 
