@@ -31,7 +31,7 @@ def command(c, port=None):
     """run options of one try"""
     out = []
     for k, v in c["args"].items():
-        out += [] if v in (None, False) else [k] if v is True else [k, str(v)]
+        out += [] if v is None or v is False else [k] if v is True else [k, str(v)]
     for k, v in c["set"].items():
         out += ["--set", "%s=%s" % (k, v)]
     return out + (["--port", str(port)] if port else []) + (["--"] + c["extra"] if c["extra"] else [])
@@ -173,7 +173,7 @@ class Tries:
         key "turn": reading and writing together, over one turn of an agent.   offer: why it is only told, never kept"""
         old = self.best["config"] if self.best else self.first
         c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
-        c = dict(c, args={k: v for k, v in c["args"].items() if v not in (None, False)}, set={k: v for k, v in c["set"].items() if v is not None})
+        c = dict(c, args={k: v for k, v in c["args"].items() if v is not None and v is not False}, set={k: v for k, v in c["set"].items() if v is not None})
         if any(r["config"] == c and (key in r or "error" in r) for r in self.results):
             return False
         r, best = self.measure(label, c, fill), self.best

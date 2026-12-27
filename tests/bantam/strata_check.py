@@ -317,6 +317,8 @@ def main():
         r6 = strata("tune", "--tokens", "8", "--fill", "30000", "--main", "1", "--helpers", "none", LITTLE="1")
         check("tune, 6 GB card alone: other parts of the window on it are tried, its 8192 stay where they are faster", r6.returncode == 0 and tried(r6, 16384) and tried(r6, 4096) and not tried(r6, 8192)
               and "--kv-resident" not in tuned() and "--main 1 --helpers none" in tuned(), tuned() + r6.stdout + r6.stderr)
+        strata("tune", "--quick", "--tokens", "8", "--fill", "0", "--main", "0", "--helpers", "none")
+        check("tune: card 0 is a card, not \"off\"", "--main 0 --helpers none" in tuned(), tuned())
         r7 = strata("tune", "--tokens", "8", "--fill", "30000", BIG="1")
         check("tune, 12 GB card: no window under 16384 tries", r7.returncode == 0 and tried(r7, 16384) and not tried(r7, 8192) and not tried(r7, 4096),
               r7.stdout + r7.stderr)

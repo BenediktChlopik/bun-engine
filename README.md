@@ -17,7 +17,8 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 <summary><b>Which guide for which hardware</b></summary>
 
 - **Fastest chat:** `strata run`, then `strata tune`
-- **Long prompts on a GTX 1660:** `rusting build`, then `rusting run`: [the third engine](#rustingstrata-the-third-engine)
+- **GTX 1660 or RTX 2060 with little RAM or long prompts:** `rusting build`, then `start rusting`: [the third engine](#rustingstrata-the-third-engine)
+- **RTX 2060 (6 GB):** [its own guide](#with-the-rtx-2060)
 - **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `muse` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
@@ -180,9 +181,49 @@ Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
 
 #### With the RTX 2060
 
-- **Only the RTX 2060 in the PC:** the same commands; it computes.
-- **Both cards:** by itself Strata computes on the RTX 2060 and the GTX 1660 holds experts. To stay on the GTX 1660 alone, take its number from
-  `nvidia-smi -L` and add `--main N` to `strata setup`, and `--main N --helpers none` to `start qwen`.
+Qwen4 UD-IQ3_XXS with the 256K window on an RTX 2060 with 6 GB. **Never run on this card:** 43-62 tok/s with Strata is an
+[estimate](#speed-summary-current-estimates), and nothing is known for RustingStrata. Requirements are those of the table above (driver 580 or newer,
+16 GB of RAM, about 50 GB free on the SSD). The model files are the same as for the GTX 1660.
+
+**1. The card's number.** With both cards in the PC, note the number of the RTX 2060; below it is `0`. Alone it is always `0`.
+
+```bash
+nvidia-smi -L                                          # check: "GPU 0: NVIDIA GeForce RTX 2060"
+```
+
+**2. With Strata** (start here; needs no CUDA toolkit):
+
+```bash
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
+bin/bun-engine download UD-IQ3_XXS                     # about 28 GB, ask first; skip it if the files are there
+bin/bun-engine strata setup --main 0 --dry-run         # check: "--gpu 0"
+bin/bun-engine strata setup --main 0                   # check: the last line starts with "ready"
+bin/bun-engine start qwen --main 0 --helpers none      # check: "ready   : http://127.0.0.1:8080/v1"
+bin/bun-engine stop qwen                               # the tuning needs the card for itself
+bin/bun-engine strata tune --quick --main 0 --helpers none    # check: "best    :" and "goal    :"
+bin/bun-engine strata check                            # check: "same answers"
+bin/bun-engine start qwen                              # now with the tuned settings
+```
+
+**3. Or with RustingStrata** (less RAM; needs Rust 1.95 and the CUDA toolkit, on NixOS `nix-shell shell-rusting.nix`):
+
+```bash
+bin/bun-engine stop qwen
+bin/bun-engine rusting build                           # check: a line starting with "built   :"
+bin/bun-engine start rusting --main 0                  # check: "card    : 0 (NVIDIA GeForce RTX 2060)" and "ready"
+bin/bun-engine stop rusting
+bin/bun-engine rusting tune --quick --main 0           # check: "best    :" and "goal    :"
+bin/bun-engine rusting check
+bin/bun-engine start rusting                           # the tuned settings remember the card
+```
+
+- **Both cards in the PC:** without `--helpers none` Strata computes on the RTX 2060 and the GTX 1660 holds experts; that is the faster way by the
+  estimate (55-79 tok/s). RustingStrata is started on one card here and takes the GTX 1660 by itself, so `--main` is needed for the RTX 2060.
+- **To stay on the GTX 1660 alone:** its number with `--main N` in `strata setup`, and `--main N --helpers none` in `start qwen`.
+- **Settings for 6 GB come by themselves:** Strata keeps 8,192 tokens of the window on the card, RustingStrata starts with `--kv q8 --kv-host all --chunk 512`.
+- **An RTX 2060 with 12 GB** counts as a larger card: Strata then keeps 32,768 tokens there, and RustingStrata decides by itself.
+- **It does not start?** Close programs that use the card (`nvidia-smi` lists them), then try `--kv q4_0` with Strata or `--kv q4` with RustingStrata; answers
+  change a little. Report the error word for word.
 
 #### Switches to try on the GTX 1660
 
@@ -723,25 +764,41 @@ written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB
 | Strata, ready-made, 32,768, prompt of `tune` | 32.1 | 133 |
 
 So with the right window setting Strata reads about as fast. `tune`'s prompt has only a few thousand tokens, so the comparison is not exact. A full 256K prompt and 16 GB of RAM are untested.
-To compare both on one card with the same prompt of 22.5K tokens (column "reading a long prompt" of the two reports):
+
+**What it needs:** an NVIDIA card with 6 GB ([GTX 1660](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) or [RTX 2060](#with-the-rtx-2060)), Rust 1.95 or
+newer to build, the CUDA toolkit (the engine compiles its GPU code with `libnvrtc` when it starts) and the model files of UD-IQ3_XXS. `strata setup` is
+not needed.
+
+**1. Install and start:**
 
 ```bash
-bin/bun-engine measure qwen --only =strata --fill 22500
-bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
+git submodule update --init third_party/rustingstrata
+nix-shell shell-rusting.nix                     # NixOS only; brings Rust and the CUDA libraries
+bin/bun-engine download UD-IQ3_XXS              # about 28 GB, ask first; not needed if the files are on the disk already
+bin/bun-engine rusting build                    # several minutes; check: a line starting with "built   :"
+bin/bun-engine start rusting --dry-run          # check: "card    :" names the right card, "command :" the model file
+bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 
+**2. Tune** (optional, needs the card for itself):
+
 ```bash
-nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer and the CUDA toolkit
-bin/bun-engine download UD-IQ3_XXS              # about 28 GB; not again if you have it for Strata
-bin/bun-engine rusting build                    # check: a line starting with "built   :"
-bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
-bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
-bin/bun-engine stop rusting                     # the tuning needs the card for itself
-bin/bun-engine rusting tune --quick             # about 8 settings; without --quick about 25, one to two hours. Check: "best    :" and "goal    :"
+bin/bun-engine stop rusting
+bin/bun-engine rusting tune --quick             # about 11 settings; without --quick about 28, plan hours. Check: "best    :" and "goal    :"
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
 bin/bun-engine start rusting                    # now with the tuned settings
-bin/bun-engine measure rusting --ctx 262144     # eight settings, report: runs/measure/rusting.md; takes long
 ```
+
+**3. Measure:** all settings in one report (`runs/measure/rusting.md`, takes long), or both engines on the same prompt of 22.5K tokens (column
+"reading a long prompt" of the two reports):
+
+```bash
+bin/bun-engine measure rusting --ctx 262144
+bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
+bin/bun-engine measure qwen --only =strata --fill 22500
+```
+
+**After an update:** `git pull && git submodule update --init`, then `rusting build` again.
 
 - **Tuning, as for Strata:** `rusting tune` starts the model with one setting after the other, keeps what is faster without making something else slower, and
   writes `runs/rusting/start-tuned.sh`. `start rusting`, `start qwen --engine rusting` and `bench qwen --report` use it. **Tested with a stand-in engine only,
@@ -762,7 +819,8 @@ bin/bun-engine measure rusting --ctx 262144     # eight settings, report: runs/m
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. Strata's step with the window (8,192 tokens on the card) has no counterpart to try
   here: `--kv-host all` already keeps the whole window in RAM. In the engine's own table for a GTX 1660 SUPER at 256K that is the fastest choice too, best
   with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.
-- **Model files elsewhere:** `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
+- **Which card:** the first GTX 16 in the PC, else the first card. `--main N` (as `nvidia-smi -L` counts) picks another one.
+- **Model files elsewhere:** the [usual folders](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
 - **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk 512`; without them it does not start on a GTX 1660
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)). Your own values go behind `--` and win. The window is then kept in RAM (2,720 MB at 256K, as #24 reports).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
@@ -3778,6 +3836,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **[Guide for an RTX 2060](#with-the-rtx-2060)** with Strata or RustingStrata, and the [RustingStrata guide](#rustingstrata-the-third-engine) in three steps. **Never run on an RTX 2060.**
+- **Fix:** `strata tune` and `rusting tune` dropped `--main 0` and `--mtp 0`, so with two cards they could tune the wrong one, and `rusting check` compared with drafts on.
 - **30 tok/s writing and 300 reading on a GTX 1660, reached in a user's run** ([table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december)): 33.4 and 368 with Strata and
   8,192 tokens of the window on the card. `strata run` now does that by itself on a card of 8 GB or less. **Not repeated by us.**
 - **Tuning can be stopped** ([how](#7a-nvidia-gpus-with-strata-recommended-for-gpus)): `strata tune` and `rusting tune` save every try and go on with the same command, show
