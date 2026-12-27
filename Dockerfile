@@ -1,7 +1,7 @@
 # bun-engine (Linux). Host-only build by default; GPU build: --build-arg CUDA=1 (uses an nvidia/cuda devel base).
 #   docker build -t bun-engine .
 #   docker build -t bun-engine-cuda --build-arg BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 --build-arg CUDA=1 .
-# The model is NOT in the image: mount it at /models (see INSTALLATION.md section 11).
+# The model is NOT in the image: mount it at /models (see README.md, "Installation", section 11).
 ARG BASE=ubuntu:22.04
 FROM ${BASE} AS build
 ARG CUDA=0

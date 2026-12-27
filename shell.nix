@@ -1,5 +1,5 @@
-# NixOS / Nix: the tools of INSTALLATION.md. "nix-shell" in the repository, then the commands as written there.
-# The NVIDIA driver and nix-ld come from the system configuration (INSTALLATION.md, "NixOS").
+# NixOS / Nix: the tools of the install guide in README.md. "nix-shell" in the repository, then the commands as written there.
+# The NVIDIA driver and nix-ld come from the system configuration (README.md, "NixOS").
 { pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
 let
   cuda = pkgs.cudaPackages_12; # CUDA 13 cannot build for the GTX 1660's settings of "build"

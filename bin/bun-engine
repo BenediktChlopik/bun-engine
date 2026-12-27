@@ -851,7 +851,7 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
     "tune": """bun-engine tune [cluster options]   start the model with one setting after another, measure, keep the fastest
 (expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)""",
     "strata": """bun-engine strata setup | run | tune | check | build | lookup   Qwen4-35B-A3B on Strata, a second engine made for this
-model: usually the fastest way with GPUs only; the slower cards hold experts (bun-engine strata -h, INSTALLATION.md).
+model: usually the fastest way with GPUs only; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",

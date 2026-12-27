@@ -281,7 +281,7 @@ For the Q4_K file. **Estimates, nothing measured** (`scripts/estimate_tps.py`): 
 
 ```bash
 CARDS=4 bin/bun-engine muse --users 4 --ctx 65536        # 4 answers at a time; --ctx is shared: 16,384 tokens each
-CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --ctx is per person (INSTALLATION.md, "Several people")
+CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --ctx is per person (README.md, "Several people")
 ```
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
