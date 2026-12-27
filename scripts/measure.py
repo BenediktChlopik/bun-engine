@@ -17,7 +17,7 @@ rusting  RustingStrata on one card, after "rusting build": plain, the 4-bit KV c
        are the same word for word; also what was read from the disks and swapped in. Window --ctx (16384; from 65536 on also behind a
        long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
 --lookup DIR   also with drafts from the files of this folder (qwen: first "strata build")
---only TEXT    only the settings whose name contains TEXT
+--only TEXT    only the settings whose name contains TEXT; =NAME: only the one with exactly this name
 --fill N       tokens of the long prompt (muse 30000, qwen 200000, rusting: see above); 0: without it
 --list         show the settings and what each needs, start nothing
 """
@@ -264,6 +264,11 @@ def free_memory():
         return []
 
 
+def long_read(r):
+    """tok/s at which the long prompt was read, with its length"""
+    return "%.0f (%.1fK)" % (r["long_read"][1], r["long_read"][0] / 1000) if r.get("long_read") else ""
+
+
 def same_answers(result, results):
     """how many answers are word for word those of the setting without drafting that has the same KV cache"""
     q4 = "--fast" in result["command"] or "--kv q4" in result["command"]
@@ -278,21 +283,21 @@ def same_answers(result, results):
 
 
 def rusting_table(results):
-    lines = ["| Setting | tok/s | reading tok/s | story | code | edit | behind a long prompt | drafts accepted | GiB read from disks | GiB swapped in | same answers |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+    lines = ["| Setting | tok/s | reading tok/s | story | code | edit | reading a long prompt | behind a long prompt | drafts accepted | GiB read from disks | GiB swapped in | same answers |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
     for r in results:
         if "error" in r:
-            lines.append("| %s | failed: %s | | | | | | | | | |" % (r["name"], r["error"].replace("|", "/")))
+            lines.append("| %s | failed: %s | | | | | | | | | | |" % (r["name"], r["error"].replace("|", "/")))
             continue
-        lines.append("| %s | %.1f | %.0f | %s | %s | %s | %s | %s | %s |" % (
-            r["name"], r["gen"], r["prompt"], " | ".join("%.1f" % r["tasks"][t] if t in r["tasks"] else "" for t in TASKS),
+        lines.append("| %s | %.1f | %.0f | %s | %s | %s | %s | %s | %s | %s |" % (
+            r["name"], r["gen"], r["prompt"], " | ".join("%.1f" % r["tasks"][t] if t in r["tasks"] else "" for t in TASKS), long_read(r),
             "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
             "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "",
             "%.1f" % r["read"] if "read" in r else "", "%.1f" % r["swapped"] if "swapped" in r else "", same_answers(r, results)))
     lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each. Drafts do not change the model, so with temperature 0",
               "the answers should match; where they do not, read them below (a near tie can be decided the other way, and the 4-bit KV",
               "cache is not the same arithmetic as the full one). Much read from disks or swapped in: the PC's memory is what holds it back.",
-              "The first setting also fills the file cache. Values of \"rusting tune\", if it has run, hold in every setting."]
+              "\"reading a long prompt\": tok/s and the tokens that were read. The first setting also fills the file cache. Values of \"rusting tune\", if it has run, hold in every setting."]
     return lines
 
 
@@ -301,20 +306,20 @@ def report(what, env, memory, results, skipped):
              "- time: %s, commit %s%s" % (env["time"], (env["commit"] or "?")[:9], ", with local changes" if env["modified"] else ""),
              "- cards before the start: %s" % ("; ".join(memory) or "nvidia-smi not found"), ""]
     if what != "rusting":
-        lines += ["| Setting | tok/s | reading tok/s | behind a long prompt | drafts accepted | layers on the CPU |",
-                  "|---|---:|---:|---:|---:|---|"]
+        lines += ["| Setting | tok/s | reading tok/s | reading a long prompt | behind a long prompt | drafts accepted | layers on the CPU |",
+                  "|---|---:|---:|---:|---:|---:|---|"]
     for r in results if what != "rusting" else []:
         cpu = next((x.split(":", 1)[1].strip().replace("feed-forward weights of ", "") for x in r["plan"] if x.startswith("CPU     :")), "")
         if "error" in r:
-            lines.append("| %s | failed: %s | | | | %s |" % (r["name"], r["error"].replace("|", "/"), cpu))
+            lines.append("| %s | failed: %s | | | | | %s |" % (r["name"], r["error"].replace("|", "/"), cpu))
         else:
-            lines.append("| %s | %.1f | %.0f | %s | %s | %s |" % (
-                r["name"], r["gen"], r["prompt"], "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
+            lines.append("| %s | %.1f | %.0f | %s | %s | %s | %s |" % (
+                r["name"], r["gen"], r["prompt"], long_read(r), "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
                 "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "", cpu))
     if what == "rusting":
         lines += rusting_table(results)
     else:
-        lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each."]
+        lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each. \"reading a long prompt\": tok/s and the tokens that were read."]
     if any("ram" in r for r in results):
         lines += ["", "Most in use on this PC during each setting, in GiB (RAM without the file cache; in brackets: before the start):", ""]
         lines += ["- %s: RAM %.1f (%.1f), swap %.1f (%.1f)" % (r["name"], r["ram"], r["before"][0], r["swap"], r["before"][1]) for r in results if "ram" in r]
@@ -356,7 +361,8 @@ def main(argv):
         settings = rusting_settings(a.ctx or 16384)
     else:
         settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
-    settings = [s for s in settings if a.only.lower() in s[0].lower()]
+    only = a.only.lower()
+    settings = [s for s in settings if (s[0].lower() == only[1:] if only.startswith("=") else only in s[0].lower())]
     if a.fill is not None:
         settings = [(n, args, env, a.fill if fill or a.what == "rusting" else 0, files, users) for n, args, env, fill, files, users in settings]
     ready, skipped = [], []

@@ -54,7 +54,7 @@ def command(c, port=None):
 
 
 def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=None):
-    """starts a server and measures it: {gen, prompt, graph, filled} or {error}; path: its output; fill: also behind a prompt of that many tokens
+    """starts a server and measures it: {gen, prompt, graph, filled, long_read} or {error}; path: its output; fill: also behind a prompt of that many tokens
     runs: keeps every request; then(url): more to ask the server before it stops, its dict joins the result; ready(): called once it answers"""
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
@@ -77,7 +77,11 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=N
         if ready:
             ready()
         gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
-        long = {"filled": filled(url, fill, show=False)} if fill else {}
+        behind = []
+        long = {"filled": filled(url, fill, runs=behind, show=False)} if fill else {}
+        read = next((x["timings"] for x in behind if x["text"] == "log"), None)  # the long prompt itself, read cold
+        if read:
+            long["long_read"] = [read["prompt_n"], read["prompt_per_second"]]
         long.update(then(url) if then else {})
         log_text = open(path, errors="replace").read()
         return dict(long, gen=gen, prompt=prompt, graph="fill the cache within the graph" in log_text, misses="cache misses of" in log_text)

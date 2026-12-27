@@ -102,8 +102,8 @@ def main():
         check("behind a long prompt only where asked", "filled" in by["hybrid 64K"] and "filled" not in by["hybrid 16K"])
         check("answers once, from the first setting", len(by["hybrid 16K"]["answers"]) == 3 and not by["hybrid 64K"].get("answers")
               and "stand-in answer" in report)
-        check("the report has speed, drafts, layers, the plan and what was left out", "| hybrid 16K | 20.0 | 100 |  | 60 % | 0 layers, 0.0 GB |" in report
-              and "| hybrid 256K, cache in RAM | 20.0 | 100 | 20.0 (2K) | 60 % | 3 layers, 0.0 GB |" in report
+        check("the report has speed, drafts, layers, the plan and what was left out", "| hybrid 16K | 20.0 | 100 |  |  | 60 % | 0 layers, 0.0 GB |" in report
+              and "| hybrid 256K, cache in RAM | 20.0 | 100 | 100 (2.0K) | 20.0 (2K) | 60 % | 3 layers, 0.0 GB |" in report
               and "plan    : --kv q4_0 --ub 512" in report and "download muse-iq3" in report)
         p, starts = run("qwen", "--lookup", d, "--fill", "0")
         by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
@@ -115,6 +115,10 @@ def main():
         check("qwen: the most RAM and swap in use, and answers of the 4-bit window beside the first ones",
               "- strata: RAM 10.0 (10.0), swap 2.0 (2.0)" in report and "## Answers (strata)" in report
               and "## Answers (strata, window in 4 bits)" in report and "## Answers (strata, lookup)" not in report, report)
+        p, starts = run("qwen", "--only", "=strata", "--fill", "2000")
+        report = read(d + "/out/qwen.md")
+        check("qwen: --only =NAME takes exactly that setting; the long prompt's own reading speed is in the report",
+              p.returncode == 0 and len(starts) == 1 and "| strata | 20.0 | 100 | 100 (2.0K) | 20.0 (2K) |" in report, p.stdout + p.stderr + report)
         os.makedirs(d + "/strata/own/build")
         open(d + "/strata/own/build/strata", "w").close()
         p, starts = run("qwen", "--only", "our build", "--fill", "0")
@@ -150,11 +154,12 @@ def main():
         check("rusting: answers in every setting, with the question about text that comes back",
               all(len(r["answers"]) == 4 for r in by.values()) and "grand_total" in report)
         check("rusting: tok/s of each text, what was read from disks and swapped in",
-              "| plain | 20.0 | 100 | 20.0 | 20.0 | 20.0 |  | 60 % | 3.0 | 1.0 | (to compare with) |" in report, report)
+              "| plain | 20.0 | 100 | 20.0 | 20.0 | 20.0 |  |  | 60 % | 3.0 | 1.0 | (to compare with) |" in report, report)
         check("rusting: answers are compared with the setting of the same KV cache",
               "4 of 4 as plain" in report and "4 of 4 as kv q4" in report and "| 3 of 4 as kv q4 |" in report, report)
         check("rusting: what the engine said about its memory", "(7 expert slots)" in report)
         p, starts = run("rusting", "--only", "plain", "--ctx", "65536", "--fill", "2000")
+        check("rusting: the long prompt's own reading speed", "| 100 (2.0K) | 20.0 (2K) |" in read(d + "/out/rusting.md"), read(d + "/out/rusting.md"))
         check("rusting: behind a long prompt where asked", p.returncode == 0 and "filled" in json.loads(read(d + "/out/rusting.json"))["results"][0]
               and starts[0]["args"][3] == "65536", p.stdout + p.stderr)
         p, _ = run("muse", "--only", "no such setting")

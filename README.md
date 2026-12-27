@@ -693,6 +693,12 @@ twice as fast** ([#31](https://github.com/BenediktChlopik/bun-engine/issues/31))
 | Strata, ready-made, prompt of `tune` | 32.1 | 133 |
 
 The prompts differ in length, so the gap is not exact. A full 256K prompt and 16 GB of RAM are untested.
+To compare both on one card with the same prompt of 22.5K tokens (column "reading a long prompt" of the two reports):
+
+```bash
+bin/bun-engine measure qwen --only =strata --fill 22500
+bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
+```
 
 ```bash
 nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer and the CUDA toolkit
@@ -3623,6 +3629,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **`measure` reports how fast the long prompt itself was read**, and `--only =NAME` takes exactly one setting: Strata and RustingStrata can be
+  compared on the same prompt. Tested with stand-ins.
 - **RustingStrata is back, as the third engine** ([guide](#rustingstrata-the-third-engine)): `rusting build | run | tune`, `start rusting`, `measure rusting`. Now a
   submodule with patches like the others, held at 1.9.0 for gredo11dev's tests. 256K by default, with the settings that start on a 6 GB card. **The launcher is
   tested with stand-ins; this build has not run on a card.**
