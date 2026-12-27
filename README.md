@@ -55,8 +55,9 @@ Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor c
 **Use:** coding and agents, general chat, long contexts up to 256K.
 **Measured there so far:** nothing. No model has answered on the target PC yet.
 
-**Order** (first: more tok/s on the 1660, then one binary and one command line):
+**Order** (first: the JEPA handoff, then more tok/s on the 1660, then one binary and one command line):
 
+0. [JEPA embeddings and A2A for robotics and VLA](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla)
 1. [More tok/s on the GTX 1660](#1-more-toks-on-the-gtx-1660)
 2. [One binary, few commands](#2-one-binary-few-commands)
 3. [Qwen4 with Strata, for coding](#3-qwen4-with-strata-for-coding)
@@ -74,6 +75,47 @@ Later, needs more than the 1660:
 
 The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and their state](#papers-and-their-state),
 [built, never run for real](#built-never-run-for-real) and [open issues](#open-issues-not-yet-in-the-order).
+
+### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
+
+- [ ] JEPA-Encoder einfrieren und `z_vis`-Shapes/Normen loggen.
+- [ ] Adapter-Embeddings (`e_txt`, `q_t`) via MLP + `LayerNorm` an den Policy-Head anbinden.
+- [ ] A2A-Schnittstelle (Payload: Task-Embedding, Horizon, Confidence, Fallback-Action) definieren und testen.
+- [ ] Erst danach Predictor-Rollouts oder LoRA-Feintuning aktivieren.
+
+Die vier Punkte oben sind die MVP-Reihenfolge. Nichts davon ist in diesem Repository gebaut oder geprüft.
+
+#### Kernfokus: Embeddings & A2A
+
+- **JEPA-Embeddings:** Vortrainierte JEPA-Backbones (z. B. V-JEPA / I-JEPA) liefern latente Raum-Zeit-Repräsentationen (`z_vis`) statt Pixel-Rekonstruktionen. Sie sind robuster gegen Rauschen, aber nicht direkt semantisch auf Sprache oder Motorräume ausgerichtet.
+- **Kein rohes Ankoppeln:** Externe Embeddings (Text `e_txt`, Propriozeption `q_t`, Aktionen `e_act`) dürfen nicht unkalibriert direkt an `z_vis` gehängt werden (Dimensionen, Normen, Zeitachsen und Repräsentationsräume weichen ab).
+- **A2A-Schnittstellen (Alignment / Adapter-to-Action & Agent-to-Agent):**
+  - **Alignment / Adapter-to-Action:** Projektions-MLPs + `LayerNorm` + Cross-Attention/Fusion übersetzen `z_vis` + `e_txt` + `q_t` in den Aktionsraum des Policy-Heads (ACT, Diffusion, Flow Matching).
+  - **Action- / Predictor-Conditioning:** `e_act` über AdaLN/FiLM/Cross-Attention in den Predictor einspeisen, um zukünftige latente Zustände zu schätzen.
+  - **Agent-to-Agent (A2A):** Falls ein Planner/VLM-Agent Subgoals oder Aktionspläne an einen JEPA-Ausführungsagenten übergibt, über standardisierte Embedding-/Token-Verträge (inkl. Versionierung, Masking-Info und Zeithorizont) entkoppeln.
+
+#### Zielarchitektur (Hybrid-VLA)
+
+1. **JEPA-Encoder (frozen / optional LoRA):** Erzeugt `z_vis` (Patch-Sequenz über Zeit/Raum).
+2. **Embedding-Bridge:** Separate Projektoren für Text (`e_txt`), Zustand (`q_t`) und Ziel-/Plan-Tokens auf `d_model` mit `LayerNorm` vor Fusion.
+3. **A2A-Layer:**
+   - *Intra-Stack (Adapter-to-Action):* Fusioniert `z_vis`, `e_txt`, `q_t` -> Policy-Head (`ACT` / `Diffusion` / `Flow Matching`).
+   - *Inter-Agent (Agent-to-Agent):* Übergibt Aufgaben-Embeddings / Rollout-Feedback zwischen Planer-Agent und Steuer-Agent.
+4. **Predictor (optional):** Action-conditioned latent rollouts für Planung/Simulation.
+
+#### Kritische Checks & Failure Modes
+
+- **Embedding-Drift / Norm-Dominanz:** Unnormierte Vektoren überschreiben Attention -> `LayerNorm` und getrennte Learning Rates erzwingen.
+- **Frozen Encoder + Token-Injection:** Fremde Embeddings nicht direkt in eingefrorene JEPA-Attention-Blöcke injizieren (OOD-Risiko); lieber am Output oder im Predictor ansetzen.
+- **Latenz / Frequenz:** Bei 30–50 Hz Action Chunking nutzen; A2A-Kommunikation asynchron vom Control-Loop trennen.
+- **Vertragsprüfung bei A2A:** Shape, `dtype`, Zeitstempel/Horizon und Frame-of-Reference (z. B. Kamera vs. Roboterbasis) bei jedem Handoff validieren.
+
+#### Referenzen (YouTube, EN)
+
+- [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)
+- [How This Robot Thinks While It Moves](https://www.youtube.com/watch?v=sgh0_q-xCoQ) (`@jbhuang0604`)
+- [WAMs and VLAs for Robot Learning | Cosmos Labs](https://www.youtube.com/watch?v=LagVL0KyGgo) (`@NVIDIADeveloper`)
+- [Inside the World's Smartest Robot Brain [VLA]](https://www.youtube.com/watch?v=2mrGMMmrVNE) (`@WelchLabs`)
 
 ### 1. More tok/s on the GTX 1660
 
