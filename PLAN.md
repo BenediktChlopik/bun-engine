@@ -3,47 +3,158 @@
 Open work only. What is finished is described in the [README](README.md), [INSTALLATION.md](INSTALLATION.md) and [docs](docs/). All tok/s are
 estimates unless marked as measured.
 
-**Target PC: NixOS, Ryzen 7 5800X, 16 GB RAM, one RTX 3060 12 GB** ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)). `dual` needs more RAM. Estimates for other cards or CPUs do not carry over.
+**Target PC: NixOS, GTX 1660 6 GB (sometimes an RTX 2060), 16 GB RAM.** 3-bit models only ([ADR 0008](docs/decisions/0008-three-bit-first.md)).
+Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor cores.
 **Use:** coding and agents, general chat, long contexts up to 256K.
-**Run on this PC so far** (26 December 2026): `build-fast`. No model has answered there and nothing is measured.
+**Measured there so far:** nothing. No model has answered on the target PC yet.
 
-**Order:**
+**Order** (first: more tok/s on the 1660, then one binary and one command line):
 
-1. [Muse ternary hybrid on the RTX 3060](#1-muse-ternary-hybrid-on-the-rtx-3060)
-2. [Qwen4 with Strata, for coding](#2-qwen4-with-strata-for-coding)
-3. [LuckySpec](#3-luckyspec-expert-pruning-in-strata)
-4. [Coding LoRA](#4-coding-lora-issue-2)
-5. [Embeddings](#5-embeddings)
-6. [StepJEPA](#6-stepjepa)
-7. [Muse through Strata](#7-muse-through-strata)
-8. [A 100B+ model on three cards](#8-a-100b-model-on-three-cards)
-9. [Speech](#9-speech)
-10. [One binary, few commands](#10-one-binary-few-commands)
+1. [More tok/s on the GTX 1660](#1-more-toks-on-the-gtx-1660)
+2. [One binary, few commands](#2-one-binary-few-commands)
+3. [Qwen4 with Strata, for coding](#3-qwen4-with-strata-for-coding)
+4. [LuckySpec](#4-luckyspec-expert-pruning-in-strata)
+5. [Coding LoRA](#5-coding-lora-issue-2)
+6. [Embeddings](#6-embeddings)
+7. [Speech](#7-speech)
+8. [StepJEPA](#8-stepjepa)
 
-The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
-Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
+Later, needs more than the 1660:
 
-Also open, without a place in this order: [built, never run for real](#built-never-run-for-real) and
-[open issues](#open-issues-not-yet-in-the-order). The papers under [Research ideas](README.md#-research-ideas-december-2026) are candidates, not
-planned work: AgSpec lookup and LibraSpec are built, LuckySpec is section 3.
+9. [Muse ternary hybrid on the RTX 3060](#9-muse-ternary-hybrid-on-the-rtx-3060)
+10. [Muse through Strata](#10-muse-through-strata)
+11. [A 100B+ model on three cards](#11-a-100b-model-on-three-cards)
 
-## 1. Muse ternary hybrid on the RTX 3060
+The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and their state](#papers-and-their-state),
+[built, never run for real](#built-never-run-for-real) and [open issues](#open-issues-not-yet-in-the-order).
 
-The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). By llama.cpp's
-estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context; at 256K 3 layers run from RAM, which is accepted (8 layers with
-11,300 MiB free, as with a desktop on the card). At 16K it needs 11,125 MiB free to sit on the card whole.
+## 1. More tok/s on the GTX 1660
 
-- [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
-      (expect 0 layers on the CPU), then `muse --ctx 16384` (or `bin/bun-engine start muse --ctx 16384`, in the background). Are the answers usable?
-- [ ] **Measure:** `bin/bun-engine measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
-      [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
-      attention; issue #5 still waits for this run), and keeps three sample answers.
-- [ ] **Compare with 3-bit and with drafting from files:** `download muse-fast` and `download muse-iq3` first, then `measure muse` also covers
-      [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the draft model, other `DFLASH_N`,
-      [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence) and IQ3_XXS with and without `--no-ngram`. Add `--lookup /your/project`
-      for [drafts from files](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests).
+**Goal:** the fastest engine and settings for Qwen4 UD-IQ3_XXS, then Muse in 3 bit, on the 1660 alone and with the 2060.
 
-## 2. Qwen4 with Strata, for coding
+- [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. On a GTX 16 card `tune` also tries the two attention switches of Strata patch 07.
+- [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
+- [ ] **DFlash2** against MTP drafts.
+- [ ] **llama.cpp with tandem.cpp's changes** (`tandem-server`, [patches](patches/llama.cpp)) against Strata: same model file and prompts. Never run on a GPU.
+
+### A third engine from the best parts of both
+
+Asked for on 27 December 2026. Chosen: **measure first, then move single parts.** A third program that links kernels from Strata and from
+llama.cpp is possible in principle, but the two keep weights, experts and the chat cache in their own layouts and promise no stable interface
+for single kernels, so an update of either could break it. Instead both stay whole and updatable:
+
+- [ ] Time each phase on the 1660 in both engines: loading, reading the prompt, fetching experts (RAM, SSD, upload), expert multiplication,
+      attention, drafting.
+- [ ] `start` picks the faster engine for each model and card; `status` says which.
+- [ ] Where one part of the slower engine is clearly faster, port only that part to the faster one as its own patch. Keep it if the total gets
+      faster and the answers stay the same.
+
+## 2. One binary, few commands
+
+Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
+PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 11,000 lines of Python, three build shells and
+seven engines.
+
+### Commands: 7 instead of 39
+
+```bash
+bun-engine status               # also plain "bun-engine": what runs, what is installed, what limits this PC
+bun-engine get [MODEL]          # download and prepare (asks first, checks the checksum); without MODEL: the list
+bun-engine start [MODEL...]     # API and web page on http://127.0.0.1:8080; without MODEL: only the web page
+bun-engine stop [MODEL...]      # without MODEL: everything
+bun-engine logs [MODEL] [-f]
+bun-engine bench [MODEL]        # tok/s; --report: all measuring steps; --tune: keep the fastest settings
+bun-engine pool ...             # hardware pools: which model gets which cards, memory, cores and boards
+```
+
+Six exist today on top of the Python tool; `pool` is still the old words.
+
+**`pool`** takes over all of the hardware pool management (today `pool` and `model`, `scripts/pools.py`, `runs/pools.json`):
+
+```bash
+bun-engine pool                       # what is loaded where: cards, VRAM, CPU cores, boards
+bun-engine pool plan [FILE]           # only show what would fit
+bun-engine pool add MODEL             # choose with --card, --vram, --cores, --board, else picked for you
+bun-engine pool load|unload MODEL
+bun-engine pool swap OLD NEW          # free the memory first, then load
+bun-engine pool remove MODEL
+bun-engine pool mode|reload           # as today
+```
+
+`MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or the path of a GGUF file. The engine follows from the model and the cards, and `status` says
+which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, `--foreground`, `--dry-run`, and the engine's own after `--`. Rarer:
+`--users`, `--keys`, `--lora`, `--lookup`, `--lend`.
+
+| Today | Then |
+|---|---|
+| `strata`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `host`, `serve`, `dual` | `start MODEL` |
+| `web` | part of `start` |
+| `pool`, `model` and their subcommands | `pool` |
+| `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
+| `download`, `split-model`, `pack`, the `setup` steps | `get` |
+| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps | gone: the binary is built once |
+| `update` | git, see [below](#engines-stay-updatable-with-git) |
+| `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `strata check` | `bench` |
+| `hardware`, `check`, `layers` | `status` |
+| `lora on`, `lora off` | `start --lora FILE` |
+| `lora` data and training, `trunk4`, `board` | development scripts, no command |
+
+### The binary
+
+One executable from one `nix build` that starts no second program.
+
+| Program today | In the binary |
+|---|---|
+| the Python command line `bin/bun-engine` | a small program of ours with the 7 commands and the web page |
+| `llama-server`, `tandem-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server` | our one llama.cpp, linked in |
+| Bantam's llama.cpp (FPGA boards) | linked in with its names hidden, or left out (decision C) |
+| the Strata engine and its Python server | the engine linked in; the server: decision A |
+| the FPGA plugin and the programs from `host/` | linked in, behind `start`, `get` and `bench` |
+| NeuTTS Mini 1, a Python package | through its C interface (not checked) |
+| tests and benchmarks | stay separate |
+
+Outside stay NVIDIA's driver and run-time compiler, and the models.
+
+**Same names twice.** Two engines in one program can collide. A way around it: compile with `-fno-gnu-unique`, join each with
+`ld -r --force-group-allocation`, hide all but its entry with `objcopy --keep-global-symbol`. Tried with a toy pair only, **not with CUDA code.**
+
+### Engines stay updatable with git
+
+Done on 27 December 2026. Each engine is a submodule in `third_party/`, pinned to one commit; our changes are patch files in `patches/<engine>/`
+and are applied to a copy by every build.
+
+| Engine | Git source | Our changes |
+|---|---|---|
+| llama.cpp | `ggml-org/llama.cpp` | `patches/llama.cpp` |
+| Strata | `Niko1221/Strata` | `patches/strata` |
+| Bantam | `BenediktChlopik/bantam` | none |
+
+`scripts/update_engine.py NAME` moves an engine to a newer version, builds and tests, and changes nothing if a patch no longer fits. A GitHub job
+does the same every day and opens a pull request; `main` changes only when you merge it. The tests run on tiny models **without a GPU**, so try a
+new version on the card before merging. The planned flake has to set `inputs.self.submodules = true`.
+
+### To decide
+
+- **A. Strata's server** is Python. Put a Python interpreter into the binary (small work, updates stay easy; recommended) or rewrite it (large, and
+  every update must be ported).
+- **B. Muse engine:** llama.cpp or Strata (`strata setup --muse`). Decide by measuring both.
+- **C. FPGA and AitherZeal code.** The target PC has no board and AitherZeal needs 32 GB: leaving it out makes the work much smaller.
+
+### Steps
+
+- [ ] **0. Measure** (section 1).
+- [x] **1. Engines as git submodules with patches**, one llama.cpp and one Strata; RustingStrata removed.
+- [x] **2. The 6 commands on today's Python.** The old words keep working and print the new form. Tested with stand-ins only, never on a card.
+      Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
+      `start` has no `--users`, `--keys` or `--lora`, `--fast` is Muse's only, and `get` has no `aitherzeal`.
+- [ ] **3. `pool` as the 7th command** (medium), everything of `pool` and `model`, tested against stand-ins, then on the two cards.
+- [ ] **4. Link test** (small): llama.cpp and Strata with CUDA in one binary.
+- [ ] **5. The binary** (large): the 7 commands, the web page inside; what is not ported yet still calls the scripts.
+- [ ] **6. Link the rest in** (large), delete the Python command line and the old build steps, update the docs.
+
+**Done when** `nix build` on the target PC gives one file and `bun-engine get qwen && bun-engine start qwen` answers with no second program.
+
+## 3. Qwen4 with Strata, for coding
 
 Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-strata-recommended-for-gpus)). It has not run on this PC.
 
@@ -56,7 +167,7 @@ Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-stra
       `bin/bun-engine model switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does Strata end with
       everything it started? Only tried with stand-ins and a tiny model.
 
-## 3. LuckySpec: expert pruning in Strata
+## 4. LuckySpec: expert pruning in Strata
 
 **Goal:** faster coding and agent work, by loading fewer experts while Strata checks drafted tokens. Small changes in the output are accepted, so it is
 **opt-in and off by default**. The [tools to measure](research_notes/luckyspec/README.md) are built and tested without a GPU. Nothing measured, no engine change.
@@ -82,7 +193,7 @@ an expert is already in VRAM (CoPrune-Cost).
 
 **The authors' code** is public: [larryllr/LuckySpec](https://github.com/larryllr/LuckySpec). Not tried on our pin or our cards.
 
-## 4. Coding LoRA (issue #2)
+## 5. Coding LoRA (issue #2)
 
 The [tools](docs/lora.md) are built and tested with a tiny model. No training on the FABLE-5 traces, which are Claude outputs.
 
@@ -90,7 +201,7 @@ The [tools](docs/lora.md) are built and tested with a tiny model. No training on
       [DeepSeek-distilled adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) on the GPU:
       does `lora check` accept it with the real files, does it answer better, and how much of it survives the rounding into UD-IQ3_XXS?
 
-## 5. Embeddings
+## 6. Embeddings
 
 Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1) is closed as not planned. The FPGA route needs an AMD card
 ([Brainsmith](research_notes/brainsmith/README.md)), so this is GPU or CPU work.
@@ -98,7 +209,15 @@ Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1)
 - [ ] `bin/bun-engine download embed`, then `bin/bun-engine embed` ([steps](INSTALLATION.md#embeddings-for-search-in-your-own-files)) serves
       Qwen3-Embedding-0.6B. Tried with a small stand-in model only: run it with the real one.
 
-## 6. StepJEPA
+## 7. Speech
+
+The [server](INSTALLATION.md#speech-text-to-speech) for NeuTTS Mini 1 is built and tested with stand-ins ([issue #19](https://github.com/BenediktChlopik/bun-engine/issues/19)).
+It has not run with the model.
+
+- [ ] Accept the model's terms, read its licence, `speak setup`, `download neutts`, `bun-engine start speak` on the PC (NixOS): does German sound right?
+- [ ] `speak measure`: time to the first audio, speed, memory. Then `bench` alone and during `speak measure --repeat 20`: what does it cost the chat model?
+
+## 8. StepJEPA
 
 **Question:** does StepJEPA (latent step-by-step reasoning with a JEPA transition loss, arXiv 2611.40377) beat chain-of-thought (CoT) on a dense 30B model?
 Feasibility and effect only, no engine integration.
@@ -123,7 +242,23 @@ did no better than answering directly, and chain-of-thought is far ahead. Withou
 **Risks:** the effect may vanish or reverse at 30B; without the authors' code, a fault of the prototype cannot be told apart from a fault of the idea;
 Muse Q4_K is not checked on this kind of task.
 
-## 7. Muse through Strata
+## 9. Muse ternary hybrid on the RTX 3060
+
+The file that leads (11.7 GB, `download muse`, `CARDS=0`, [steps](INSTALLATION.md#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). By llama.cpp's
+estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context; at 256K 3 layers run from RAM, which is accepted (8 layers with
+11,300 MiB free, as with a desktop on the card). At 16K it needs 11,125 MiB free to sit on the card whole.
+
+- [ ] **First run:** check the free memory (`nvidia-smi --query-gpu=memory.free --format=csv`), `download muse`, `muse --ctx 16384 --dry-run`
+      (expect 0 layers on the CPU), then `muse --ctx 16384` (or `bin/bun-engine start muse --ctx 16384`, in the background). Are the answers usable?
+- [ ] **Measure:** `bin/bun-engine measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
+      [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
+      attention; issue #5 still waits for this run), and keeps three sample answers.
+- [ ] **Compare with 3-bit and with drafting from files:** `download muse-fast` and `download muse-iq3` first, then `measure muse` also covers
+      [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the draft model, other `DFLASH_N`,
+      [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence) and IQ3_XXS with and without `--no-ngram`. Add `--lookup /your/project`
+      for [drafts from files](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests).
+
+## 10. Muse through Strata
 
 **Goal: in the future Muse runs through Strata**, as Qwen4 does; today it runs through llama.cpp. llama.cpp stays the Muse path until Strata is at
 least as good. `strata setup --muse` and `muse --strata` are there ([docs](docs/muse.md#muse-on-strata)); nothing of it has run on a card.
@@ -136,7 +271,7 @@ least as good. `strata setup --muse` and `muse --strata` are there ([docs](docs/
 - [ ] **Compare on the card:** `strata setup --muse`, then `measure muse`: "3-bit in Strata" beside llama.cpp's 3-bit rows, tok/s and the three
       answers. Then decide the path for the 3-bit file.
 
-## 8. A 100B+ model on three cards
+## 11. A 100B+ model on three cards
 
 **Goal: a model with 100 billion parameters or more (DeepSeek, Qwen, GLM or Kimi) on the RTX 3060, the RTX 2060 and the GTX 1660 together, with a
 window of at least 256K tokens and 2 connections at once** ([issue #13](https://github.com/BenediktChlopik/bun-engine/issues/13)). Nothing of it has been tried.
@@ -175,138 +310,19 @@ Steps:
 - [ ] **All three cards:** 64K, 128K, 256K, with 1 and 2 connections. Keep a card only if it makes it faster.
 - [ ] **Decide:** keep it in Abyss, port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
 
-## 9. Speech
+## Papers and their state
 
-The [server](INSTALLATION.md#speech-text-to-speech) for NeuTTS Mini 1 is built and tested with stand-ins ([issue #19](https://github.com/BenediktChlopik/bun-engine/issues/19)).
-It has not run with the model.
+The list with explanations is under [Research ideas](README.md#-research-ideas-december-2026). Nothing here was measured on a GPU.
 
-- [ ] Accept the model's terms, read its licence, `speak setup`, `download neutts`, `bun-engine start speak` on the PC (NixOS): does German sound right?
-- [ ] `speak measure`: time to the first audio, speed, memory. Then `bench` alone and during `speak measure --repeat 20`: what does it cost the chat model?
-
-## 10. One binary, few commands
-
-Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
-PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 11,000 lines of Python, three build shells and
-seven engines.
-
-### Commands: 6 instead of 39
-
-```bash
-bun-engine status               # also plain "bun-engine": what runs, what is installed, what limits this PC
-bun-engine get [MODEL]          # download and prepare (asks first, checks the checksum); without MODEL: the list
-bun-engine start [MODEL...]     # API and web page on http://127.0.0.1:8080; without MODEL: only the web page
-bun-engine stop [MODEL...]      # without MODEL: everything
-bun-engine logs [MODEL] [-f]
-bun-engine bench [MODEL]        # tok/s; --report: all measuring steps; --tune: keep the fastest settings
-```
-
-`MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or the path of a GGUF file. The engine follows from the model and the cards, and `status` says
-which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, `--foreground`, `--dry-run`, and the engine's own after `--`. Rarer:
-`--users`, `--keys`, `--lora`, `--lookup`, `--lend`.
-
-| Today | Then |
-|---|---|
-| `strata`, `rusting`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `host`, `serve`, `dual` | `start MODEL` |
-| `web` | part of `start` |
-| `pool`, `model` and their subcommands | `start A B`, `stop A`; a pool file: `start --config FILE` |
-| `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
-| `download`, `split-model`, `pack`, the `setup` steps | `get` |
-| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps | gone: the binary is built once |
-| `update` | git, see [below](#engines-stay-updatable-with-git) |
-| `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `rusting tune`, `strata check` | `bench` |
-| `hardware`, `check`, `layers` | `status` |
-| `lora on`, `lora off` | `start --lora FILE` |
-| `lora` data and training, `trunk4`, `board` | development scripts, no command |
-
-### The binary
-
-One executable from one `nix build`. It unpacks and starts no second program: what is a program today becomes a function inside it (a server in the
-background is the same binary started again).
-
-| Program today | In the binary |
-|---|---|
-| `rustingstrata` | the body: Rust, with a server, a web page and downloads. Much of its server setup is in `main.rs` (10,000 lines), so call that at first (one small patch) |
-| `llama-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server`, from three llama.cpp trees | all three trees linked in, each with its names hidden (below) |
-| the FPGA plugin `libggml-bun-engine.so` | compiled into the llama.cpp trees that use it |
-| from `host/`: `bun-engine` (same name as our command), `bun-engine-server`, `fpga_pack_weights`, `tf_cpu_speed` | linked in, behind `start`, `get` and `bench` |
-| the Strata engine and its Python server | decision A |
-| `glimmer_runner` and its Python server | left out: it needs CUDA 13, which cannot build the GTX 1660's settings |
-| NeuTTS Mini 1, a Python package | through its C interface (not checked) |
-| tests, benchmarks, test oracles | stay separate, they are not the product |
-
-Outside the binary stay NVIDIA's driver and run-time compiler (NVRTC), and the models.
-
-**Same names several times.** Three llama.cpp trees and Strata each bring their own ggml, and these copies collide in one program. For each
-copy: compile with `-fno-gnu-unique`, join it with `ld -r --force-group-allocation`, then hide all but its entry with `objcopy --keep-global-symbol`.
-Tried with a toy pair of engines with identical names: each used its own code, and without those two flags the link failed. **Not tried with CUDA code,
-llama.cpp or Rust.**
-
-### Engines stay updatable with git
-
-Asked for on 27 December 2026. So the three llama.cpp trees are **not** merged by hand into one: every update of one of them would then be a port. The
-price is a larger binary.
-
-| Engine | Its git source | Today |
+| Paper | Issue | State |
 |---|---|---|
-| llama.cpp (Muse, embeddings) | `ggml-org/llama.cpp` | fetched by the build, `patches/fast-engine` |
-| llama.cpp, ternary | `PrismML-Eng/llama.cpp`, branch `prism` | fetched by the build, `patches/prism` |
-| Bantam | our fork `BenediktChlopik/bantam` | a submodule already |
-| Strata | `Niko1221/Strata` | fetched by the setup, `patches/strata-forks` |
-| RustingStrata | `RustingStudio/RustingStrata` | **a copied folder with our changes inside: git cannot update it** |
-
-Rules:
-
-1. Each engine is a git submodule in `third_party/`, pinned to one commit and never edited there.
-2. Our changes are patch files in `patches/<engine>/`, one change per file; the build applies them to a copy. For RustingStrata they come out of our two
-   commits since the copy (`4866f0b`, `a8b4808`).
-3. The gluing stays outside their code: their own CMake or cargo builds the static libraries (we copy none of their file lists), `-Dmain=...` with a small
-   file of ours makes the entry, `ld -r` and `objcopy` hide the names.
-4. We use their program entry and command line options, not their internal functions.
-
-Moving an engine to a newer version is a script in the repository, not a `bun-engine` command:
-
-```bash
-scripts/update-engine.sh llama.cpp   # fetch, apply our patches with git am --3way, build, run the tests
-git commit                           # the new pin, and the patches if they changed
-```
-
-The pin moves only if patches, build and tests pass. Otherwise nothing changes and the script names the patch that no longer fits; it is fixed like any
-git conflict (`git am --continue`).
-
-On the PC: `git pull && git submodule update --init && nix build`. The flake has to set `inputs.self.submodules = true` (Nix 2.27 or newer), or Nix builds
-without the engines. Each engine is its own Nix build step, so an update compiles that engine only and links again.
-
-Limit: git makes an update easy, not certain. Upstream can rename options or answer differently, and the tests run with tiny models without CUDA.
-
-### To decide
-
-- **A. Qwen4 engine.** Recommended: RustingStrata only, if it keeps up with Strata on the GTX 1660. Strata's server is Python (38,700 lines without tests):
-  keeping it means rewriting that, or putting a Python interpreter into the binary.
-- **B. Muse engine.** Recommended: llama.cpp. RustingStrata would give one engine for both models, but it answers Muse greedily only, its author tested an
-  INT4-Q4_K file, and our ternary and IQ3_XXS files are untried there.
-- **C. FPGA and AitherZeal code.** In, because all programs are to be merged. The target PC has no board and AitherZeal needs 32 GB: leaving it out would
-  make the work much smaller.
-
-### Steps
-
-- [ ] **0. Measure and decide** (small, needs the PC): `measure qwen` and `measure rusting` on the GTX 1660; try the Muse files in RustingStrata.
-- [ ] **1. Engines as git submodules** (medium): RustingStrata's copy becomes a submodule with patches, the fetched engines become submodules, plus
-      `scripts/update-engine.sh`. Useful on its own, before anything is merged.
-- [ ] **2. Link test** (small): RustingStrata and two llama.cpp trees with CUDA in one binary. If it fails, the fallback is one file that carries the
-      other programs and unpacks them: one file, but not one program.
-- [x] **2. The 6 commands on today's Python.** The old words keep working and print the new form. Tested with stand-ins only, never on a card.
-      Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
-      `start` has no `--users`, `--keys`, `--lora` or `--config` (use `serve`, `lora on`, `runs/pools.json`), `--fast` is Muse's and
-      RustingStrata's only, and `get` has no `aitherzeal`.
-- [ ] **3. One llama.cpp** (large): Bantam's, `fast-engine` and PrismML's patches on one commit; the tests give the same answers as before.
-- [ ] **4. The Rust binary** (large): the 6 commands, the web page inside; what is not ported yet still calls the scripts.
-- [ ] **5. Link the rest in** (large), delete the Python command line, the ported scripts and the old build steps, update the docs.
-
-**Done when** `nix build` on the target PC gives one file, `bun-engine get qwen && bun-engine start qwen` answers with no Python and no second program,
-and a newer engine needs only the script and one commit, as long as our patches still fit.
-
-RustingStrata has [its own licence](third_party/rustingstrata/LICENSE.md): the binary must keep it, credit Vasyl Trefilov and list our changes, and may
-not be sold as an engine.
+| AgSpec-style lookup drafting | [#7](https://github.com/BenediktChlopik/bun-engine/issues/7) | built: `muse --lookup`, `strata lookup` |
+| LibraSpec | #7 | built for Muse (llama.cpp patch, `--draft-alpha`) |
+| DraftBridge | [#22](https://github.com/BenediktChlopik/bun-engine/issues/22) | in Strata (patch 06), off by default; not for Muse |
+| SpecFit | #22 | not built (was in RustingStrata only) |
+| LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | measuring tools built, engine change open (section 4) |
+| StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype tried, no advantage (section 8) |
+| HybridSpec, XGrammar-2, HiState, BigRabbit | none | not built |
 
 ## Built, never run for real
 
@@ -323,34 +339,28 @@ On `main`, without a step above. None of this has run with the real files on a G
 - [ ] **Docker images** ([steps](INSTALLATION.md#11-docker-linux-host-only)): written, never built. They hold `host/`, the AitherZeal path, which
       needs more RAM than this PC has.
 - [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): the docs say it was never compiled with nvcc. AitherZeal only, too.
+- [ ] **llama.cpp with tandem.cpp's changes** and **Strata patches 06 and 07:** compile checked only, never run on a GPU.
 
 ## Open issues, not yet in the order
 
 Speed figures in these issues are estimates or were reported by others; none was measured here. Ask before downloading models.
 [#5](https://github.com/BenediktChlopik/bun-engine/issues/5), about IQ3_XXS on this PC, is open too; no model has answered there yet.
 
-**Faster engines** ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), [#12](https://github.com/BenediktChlopik/bun-engine/issues/12)). Read source and install scripts first; switch only if it is faster and answers as well.
+**RustingStrata** ([#21](https://github.com/BenediktChlopik/bun-engine/issues/21), still open): the engine was removed from the repository. Its DraftBridge is now
+Strata patch 06. Close the issue or turn it into "more tok/s on the 1660" (section 1).
 
-- [ ] Qwen4: build [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) from a pinned tag on NixOS and compare it with upstream Strata, same
-      prompts and card.
-- [ ] Muse: compare Betelgeuse and the [alesha-pro Strata branch](https://github.com/alesha-pro/Strata/tree/muse-glimmer15-sm86) against
-      `measure muse` with our ternary file. Betelgeuse needs its own conversion of Meta's weights.
+**256K on a 6 GB card** ([#16](https://github.com/BenediktChlopik/bun-engine/issues/16)):
 
-**RTX 2060 or GTX 1660 alone at 256K** ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14) to [#17](https://github.com/BenediktChlopik/bun-engine/issues/17)). Not the target PC.
+- [ ] Qwen4: `strata setup --ctx 262144`, `strata tune`, `measure qwen` with RAM and swap.
+- [ ] Muse (#17, closed): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? With and without `--kv-host`.
 
-- [ ] Qwen4 ([#14](https://github.com/BenediktChlopik/bun-engine/issues/14), [#16](https://github.com/BenediktChlopik/bun-engine/issues/16)): `strata setup --ctx 262144`, `strata tune`, `measure qwen` with RAM and swap. Code and guide are there; nothing
-      has run on these cards.
-- [ ] Muse ([#15](https://github.com/BenediktChlopik/bun-engine/issues/15), [#17](https://github.com/BenediktChlopik/bun-engine/issues/17)): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? Measure with and without `--kv-host`.
+**Faster engines for an RTX 3060** ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), later). Read source and install scripts first:
 
-- [ ] **Which engine on these cards:** same prompts and card, [RustingStrata](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060)
-      (`rusting build`, `rusting run`) against `strata`, on the GTX 1660 and the RTX 2060: tok/s, RAM with 16 GB, and whether the answers are the same.
-      Built into the repository on 26 December 2026, never run on a card.
-- [ ] **Which drafting pays off there:** `bin/bun-engine measure rusting` on the GTX 1660: plain, `--fast`, `--fast --bridge`, `--mtp 4`
-      with and without `--specfit` ([#22](https://github.com/BenediktChlopik/bun-engine/issues/22)); tok/s, same answers, what was read from disk.
+- [ ] [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) from a pinned tag against upstream Strata, same prompts and card.
 
 **Music**
 
-- [ ] **ACE Music v1 Flash**, songs from text ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18)): read licence and install script, try `acemusic` with vLLM on NixOS, measure on the 3060, add it
+- [ ] **ACE Music v1 Flash**, songs from text ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18)): read licence and install script, try `acemusic` with vLLM on NixOS, measure on the PC, add it
       to `bin/bun-engine`. Nothing tried.
 
 ## FPGA boards (optional)
@@ -529,7 +539,8 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups rusting; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl

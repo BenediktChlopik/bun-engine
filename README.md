@@ -43,13 +43,22 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 Everything open in [PLAN.md](PLAN.md), which has the details and commands, and the open issues. The [research ideas](#-research-ideas-december-2026)
 further down are candidates, not planned work, apart from LuckySpec.
 
-**[Muse on the RTX 3060](PLAN.md#1-muse-ternary-hybrid-on-the-rtx-3060)**
+**[More tok/s on the GTX 1660](PLAN.md#1-more-toks-on-the-gtx-1660)** (first in order)
+
+- [ ] Measure Strata, and llama.cpp with tandem.cpp's changes, on the card
+- [ ] The faster engine per model; port single faster parts instead of building a third engine
+
+**[One binary, few commands](PLAN.md#2-one-binary-few-commands)**
+
+- [ ] `pool` as the 7th command (all of today's hardware pools), then one binary
+
+**[Muse on the RTX 3060](PLAN.md#9-muse-ternary-hybrid-on-the-rtx-3060)**
 
 - [ ] First run: are the answers usable?
 - [ ] `measure muse` and send back the report
 - [ ] Compare with 3 bit and with drafting from files
 
-**[Qwen4 with Strata](PLAN.md#2-qwen4-with-strata-for-coding)**
+**[Qwen4 with Strata](PLAN.md#3-qwen4-with-strata-for-coding)**
 
 - [ ] `strata setup`, `run`, `tune`, then `measure qwen`
 - [ ] `strata lookup build` and `replay` on your own sessions
@@ -61,7 +70,7 @@ further down are candidates, not planned work, apart from LuckySpec.
 - [ ] `strata tune --own`: are the fork kernels faster on the 3060, and the answers the same?
 - [ ] First run of `muse --glimmer15`: does 256K fit, how fast is it?
 
-**[LuckySpec](PLAN.md#3-luckyspec-expert-pruning-in-strata)**
+**[LuckySpec](PLAN.md#4-luckyspec-expert-pruning-in-strata)**
 
 - [ ] 1. Run our own Strata build on the PC
 - [ ] 2. Baseline: tune, bench, our own coding tasks
@@ -70,15 +79,15 @@ further down are candidates, not planned work, apart from LuckySpec.
 - [ ] 5. Compare on and off: speed and answers
 - [ ] 6. Optional: CoPrune-Cost and DriftGuard
 
-**[Coding LoRA](PLAN.md#4-coding-lora-issue-2)**
+**[Coding LoRA](PLAN.md#5-coding-lora-issue-2)**
 
 - [ ] Run the coding adapter on the GPU with the real files: does it answer better? ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
 
-**[Embeddings](PLAN.md#5-embeddings)**
+**[Embeddings](PLAN.md#6-embeddings)**
 
 - [ ] Run `embed` with the real model
 
-**[StepJEPA](PLAN.md#6-stepjepa)**
+**[StepJEPA](PLAN.md#8-stepjepa)**
 
 - [ ] Longer runs, 3 seeds, with and without the JEPA loss
 - [ ] MiniCPM5-1B against chain-of-thought, as [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) asked: never run
@@ -87,11 +96,11 @@ further down are candidates, not planned work, apart from LuckySpec.
 - [ ] Then: train a small adapter on a rented GPU
 - [ ] Then: evaluate on a test set never used for tuning
 
-**[Muse through Strata](PLAN.md#7-muse-through-strata)**
+**[Muse through Strata](PLAN.md#10-muse-through-strata)**
 
 - [ ] Compare with llama.cpp on the card (`measure muse`)
 
-**[A 100B+ model on three cards](PLAN.md#8-a-100b-model-on-three-cards)** ([#13](https://github.com/BenediktChlopik/bun-engine/issues/13))
+**[A 100B+ model on three cards](PLAN.md#11-a-100b-model-on-three-cards)** ([#13](https://github.com/BenediktChlopik/bun-engine/issues/13))
 
 - [ ] Read first: does Abyss fit our three cards, 256K and 2 requests?
 - [ ] Calculate video memory and RAM
@@ -101,7 +110,7 @@ further down are candidates, not planned work, apart from LuckySpec.
 - [ ] All three cards: 64K, 128K, 256K
 - [ ] Decide: Abyss, port to our Strata, or drop it
 
-**[Speech](PLAN.md#9-speech)** ([#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
+**[Speech](PLAN.md#7-speech)** ([#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
 
 - [ ] Run NeuTTS with the real model on the PC: does German sound right?
 - [ ] `speak measure`: first audio, speed, memory, and what it costs the chat model
@@ -217,7 +226,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Implemented and open** (`5f482e0`): a [checklist](#-implemented) of what is built and what is still to do.
 - **An RTX 2060 or GTX 1660 alone at 256K** (`c0885e0`, `cf8dc9c`): on a card of 8 GB or less `strata tune` keeps less of the window on the card. The [guide](INSTALLATION.md#each-card-alone-at-256k-tune-and-measure) has the tune and measure steps per card. **Not run on a GPU.**
 - **`measure qwen`** (`de2e064`): the report shows the most RAM and swap in use, and also tries the window in 4 bits. **Nothing measured on a card yet.**
-- **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#8-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
+- **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#11-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
 - **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`.
 - **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
 - **Fix** (`45e11a1`): with a 64K window `strata tune` skipped all its long-prompt tries.
@@ -1085,7 +1094,7 @@ No answer here has a speed measured on your cards yet.
 
 1. **What is built already**, on the GTX 1660: `strata tune --own` tries DraftBridge and the draft length by cost, and only offers fp16
    prompt attention (its sums differ). One run, no new code; it needs the engine of `strata build`.
-2. **LuckySpec on Qwen4 + Strata**, opt-in ([in the plan](PLAN.md#3-luckyspec-expert-pruning-in-strata)). *What if:* if the paper's gain carried over, the estimated 34-48 tok/s on the GTX 1660 would become about 36-54, at some risk to answer quality.
+2. **LuckySpec on Qwen4 + Strata**, opt-in ([in the plan](PLAN.md#4-luckyspec-expert-pruning-in-strata)). *What if:* if the paper's gain carried over, the estimated 34-48 tok/s on the GTX 1660 would become about 36-54, at some risk to answer quality.
 3. **HybridSpec or LibraSpec for Strata**, only if `STRATA_SPEC_COST` leaves something on the table.
 4. **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](docs/lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
    on code edits and new files; more only for text that is not in the chat.
