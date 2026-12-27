@@ -22,7 +22,7 @@ SWITCHES = [("experts: hint the next layer's to the card's cache", {"STRATA_MOE_
             ("experts: more of them at once", {"STRATA_ADAPT_SWAPS": "128"})]
 GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # the engine calls it experimental: "check" compares the answers
 CHECKED = {k for _, env in SWITCHES + [GATHER] for k in env}
-HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95}  # what a gain elsewhere may cost
+HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
 TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f behind the long prompt", "read": "reads the long prompt at %.0f"}
 
 
@@ -94,7 +94,7 @@ class Tries:
 
     def __init__(self, a, first, name, then=None):
         self.a, self.first, self.file, self.then = a, first, "%s/%s.json" % (R.STATE, name), then
-        self.results, self.best = [], None
+        self.results, self.best, self.high = [], None, {}
         os.makedirs(R.STATE, exist_ok=True)
 
     def measure(self, label, c, fill=0, tokens=None):
@@ -106,6 +106,11 @@ class Tries:
         with open(self.file, "w") as f:
             json.dump(self.results, f, indent=1)
         return r
+
+    def keep(self, r, anew=False):
+        """r is the best setting now; anew: forget what the ones before it reached"""
+        self.best = r
+        self.high = {k: max(r[k], 0 if anew else self.high.get(k, 0)) for k in HOLD if k in r} | ({} if anew else {k: v for k, v in self.high.items() if k not in r})
 
     def on(self, option):
         return self.best["config"]["args"].get(option)
@@ -124,11 +129,11 @@ class Tries:
             return False
         faster = not best or key not in best or r[key] > best[key] * margin
         faster = faster or reading and r["prompt"] > best["prompt"] * 1.1
-        worse = [k for k in HOLD if best and k != key and k in r and k in best and r[k] < best[k] * HOLD[k]]
+        worse = [k for k in HOLD if k in r and r[k] < self.high.get(k, 0) * HOLD[k]]
         said = "" if not faster else "   (not kept: slower elsewhere)" if worse else "   (faster, but %s: your choice)" % offer if offer else "   <- best"
         say("%-50s %s tok/s%s" % (label, ", ".join(TIMES[k] % r[k] for k in TIMES if k in r), said))
         if faster and not worse and not offer:
-            self.best = r
+            self.keep(r)
             return True
         return False
 
@@ -204,7 +209,7 @@ def tune(argv):
         if "error" in r:
             say("%-50s failed: %s\nwarning : nothing ran behind the long prompt; see %s/tune.log" % (r["label"], r["error"], R.STATE))
         else:
-            t.best = r
+            t.keep(r, anew=True)
             say("%-50s %s tok/s" % (r["label"], ", ".join(TIMES[k] % r[k] for k in TIMES if k in r)))
             t.go(GATHER[0], env=GATHER[1], key="read", margin=1.02, fill=fill)
             if not a.chunk:
