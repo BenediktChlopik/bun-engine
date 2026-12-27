@@ -211,7 +211,8 @@ which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, 
 | `pool`, `model` and their subcommands | `start A B`, `stop A`; a pool file: `start --config FILE` |
 | `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
 | `download`, `split-model`, `pack`, the `setup` steps | `get` |
-| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps, `update` | gone: the binary is built once |
+| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps | gone: the binary is built once |
+| `update` | git, see [below](#engines-stay-updatable-with-git) |
 | `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `rusting tune`, `strata check` | `bench` |
 | `hardware`, `check`, `layers` | `status` |
 | `lora on`, `lora off` | `start --lora FILE` |
@@ -224,9 +225,9 @@ background is the same binary started again).
 
 | Program today | In the binary |
 |---|---|
-| `rustingstrata` | the body: Rust, with a server, a web page and downloads. Much of its server setup is in `main.rs` (10,000 lines), so call that as it is at first |
-| `llama-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server`, from three llama.cpp trees | one llama.cpp tree with all patches |
-| the FPGA plugin `libggml-bun-engine.so` | compiled into that tree |
+| `rustingstrata` | the body: Rust, with a server, a web page and downloads. Much of its server setup is in `main.rs` (10,000 lines), so call that at first (one small patch) |
+| `llama-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server`, from three llama.cpp trees | all three trees linked in, each with its names hidden (below) |
+| the FPGA plugin `libggml-bun-engine.so` | compiled into the llama.cpp trees that use it |
 | from `host/`: `bun-engine` (same name as our command), `bun-engine-server`, `fpga_pack_weights`, `tf_cpu_speed` | linked in, behind `start`, `get` and `bench` |
 | the Strata engine and its Python server | decision A |
 | `glimmer_runner` and its Python server | left out: it needs CUDA 13, which cannot build the GTX 1660's settings |
@@ -235,10 +236,47 @@ background is the same binary started again).
 
 Outside the binary stay NVIDIA's driver and run-time compiler (NVRTC), and the models.
 
-**Same names twice.** Two copies of ggml collide in one program (Strata brings its own; PrismML's llama.cpp is another if its patches do not merge). For each
-extra copy: compile with `-fno-gnu-unique`, join it with `ld -r --force-group-allocation`, then hide all but its entry with `objcopy --keep-global-symbol`.
+**Same names several times.** Three llama.cpp trees and Strata each bring their own ggml, and these copies collide in one program. For each
+copy: compile with `-fno-gnu-unique`, join it with `ld -r --force-group-allocation`, then hide all but its entry with `objcopy --keep-global-symbol`.
 Tried with a toy pair of engines with identical names: each used its own code, and without those two flags the link failed. **Not tried with CUDA code,
 llama.cpp or Rust.**
+
+### Engines stay updatable with git
+
+Asked for on 27 December 2026. So the three llama.cpp trees are **not** merged by hand into one: every update of one of them would then be a port. The
+price is a larger binary.
+
+| Engine | Its git source | Today |
+|---|---|---|
+| llama.cpp (Muse, embeddings) | `ggml-org/llama.cpp` | fetched by the build, `patches/fast-engine` |
+| llama.cpp, ternary | `PrismML-Eng/llama.cpp`, branch `prism` | fetched by the build, `patches/prism` |
+| Bantam | our fork `BenediktChlopik/bantam` | a submodule already |
+| Strata | `Niko1221/Strata` | fetched by the setup, `patches/strata-forks` |
+| RustingStrata | `RustingStudio/RustingStrata` | **a copied folder with our changes inside: git cannot update it** |
+
+Rules:
+
+1. Each engine is a git submodule in `third_party/`, pinned to one commit and never edited there.
+2. Our changes are patch files in `patches/<engine>/`, one change per file; the build applies them to a copy. For RustingStrata they come out of our two
+   commits since the copy (`4866f0b`, `a8b4808`).
+3. The gluing stays outside their code: their own CMake or cargo builds the static libraries (we copy none of their file lists), `-Dmain=...` with a small
+   file of ours makes the entry, `ld -r` and `objcopy` hide the names.
+4. We use their program entry and command line options, not their internal functions.
+
+Moving an engine to a newer version is a script in the repository, not a `bun-engine` command:
+
+```bash
+scripts/update-engine.sh llama.cpp   # fetch, apply our patches with git am --3way, build, run the tests
+git commit                           # the new pin, and the patches if they changed
+```
+
+The pin moves only if patches, build and tests pass. Otherwise nothing changes and the script names the patch that no longer fits; it is fixed like any
+git conflict (`git am --continue`).
+
+On the PC: `git pull && git submodule update --init && nix build`. The flake has to set `inputs.self.submodules = true` (Nix 2.27 or newer), or Nix builds
+without the engines. Each engine is its own Nix build step, so an update compiles that engine only and links again.
+
+Limit: git makes an update easy, not certain. Upstream can rename options or answer differently, and the tests run with tiny models without CUDA.
 
 ### To decide
 
@@ -252,7 +290,9 @@ llama.cpp or Rust.**
 ### Steps
 
 - [ ] **0. Measure and decide** (small, needs the PC): `measure qwen` and `measure rusting` on the GTX 1660; try the Muse files in RustingStrata.
-- [ ] **1. Link test** (small): RustingStrata, a llama.cpp with CUDA and a second ggml in one binary. If it fails, the fallback is one file that carries the
+- [ ] **1. Engines as git submodules** (medium): RustingStrata's copy becomes a submodule with patches, the fetched engines become submodules, plus
+      `scripts/update-engine.sh`. Useful on its own, before anything is merged.
+- [ ] **2. Link test** (small): RustingStrata and two llama.cpp trees with CUDA in one binary. If it fails, the fallback is one file that carries the
       other programs and unpacks them: one file, but not one program.
 - [x] **2. The 6 commands on today's Python.** The old words keep working and print the new form. Tested with stand-ins only, never on a card.
       Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
@@ -262,7 +302,8 @@ llama.cpp or Rust.**
 - [ ] **4. The Rust binary** (large): the 6 commands, the web page inside; what is not ported yet still calls the scripts.
 - [ ] **5. Link the rest in** (large), delete the Python command line, the ported scripts and the old build steps, update the docs.
 
-**Done when** `nix build` on the target PC gives one file, and `bun-engine get qwen && bun-engine start qwen` answers with no Python and no second program.
+**Done when** `nix build` on the target PC gives one file, `bun-engine get qwen && bun-engine start qwen` answers with no Python and no second program,
+and a newer engine needs only the script and one commit, as long as our patches still fit.
 
 RustingStrata has [its own licence](third_party/rustingstrata/LICENSE.md): the binary must keep it, credit Vasyl Trefilov and list our changes, and may
 not be sold as an engine.
