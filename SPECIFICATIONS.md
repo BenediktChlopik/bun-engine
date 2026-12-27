@@ -31,4 +31,4 @@ Not stated for either: mainboard, power supply, RAM speed, PCIe link.
 [AGENTS.md](AGENTS.md#target-machine-nixos-gtx-1660-sometimes-rtx-2060-16-gb-of-ram) plans for NixOS 25.05, a Ryzen 7 5800X, **16 GB RAM**, a
 GTX 1660 and sometimes an **RTX 2060**. Neither machine above matches it in full, and gredo11dev's reports mention no RTX 2060.
 
-Speeds measured on these machines: [Installation](README.md#1-user-reports-gredo11dev).
+Speeds measured on these machines: [Benchmarks](README.md#1-user-reports-gredo11dev).
