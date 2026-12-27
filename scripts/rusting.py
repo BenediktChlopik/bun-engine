@@ -7,6 +7,8 @@ usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or
        --ctx N       window in tokens (16384)      --port N      (8080)
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  requests answered at once     --dry-run     only show the command
+       --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod); what you give
+                     yourself wins. Answers can differ slightly, and nobody has measured it here. "tune --fast" tunes with the same KV.
        scripts/bantam.sh rusting tune [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
                      like "strata tune": RustingStrata's "calibrate" tries prefill chunks, draft counts and CPU threads on this PC
                      and keeps the fastest in ~/.cache/rusting_strata/, which "rusting run" then reads by itself (--mtp still wins).
@@ -75,6 +77,7 @@ def start(argv, what):
     else:
         ap.add_argument("--minutes", type=int, default=30)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--fast", action="store_true")
     a = ap.parse_args(argv[:cut])
     found = cards()
     main = a.main
@@ -90,7 +93,15 @@ def start(argv, what):
                 cmd += [flag, str(value)]
     else:
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
-    cmd += argv[cut + 1:]
+    extra = argv[cut + 1:]
+    if a.fast:
+        fast = [("--kv", "q4")]
+        if what == "run":
+            fast += [("--spec-type", "ngram-mod")] + ([("--mtp", "1")] if a.mtp is None else [])
+        for flag, value in fast:
+            if not any(x == flag or x.startswith(flag + "=") for x in extra):
+                cmd += [flag, value]
+    cmd += extra
     env = dict(os.environ)
     if main is not None:
         env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(main))

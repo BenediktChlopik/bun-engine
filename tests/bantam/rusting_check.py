@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory() as d:
     check("tune: calibrate on the same card and window, no server flags",
           code == 0 and "cards=1 " in out and "args=calibrate --backend cuda --device 0" in out
           and "--ctx 16384 --minutes 5 --kv q4" in out and "--addr" not in out, out)
+    code, out = rusting("run", "--fast")
+    check("--fast: small KV, one draft, context drafts", "--kv q4 --spec-type ngram-mod --mtp 1" in out, out)
+    code, out = rusting("run", "--fast", "--mtp", "2", "--", "--kv=q8")
+    check("--fast: own values win", "--mtp 2" in out and "--mtp 1" not in out and "--kv q4" not in out and "--kv=q8" in out, out)
+    code, out = rusting("tune", "--fast")
+    check("tune --fast: only the KV", "--kv q4" in out and "--spec-type" not in out and "--mtp" not in out, out)
     code, out = rusting("build")
     check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "third_party/rustingstrata" in out, out)
     code, out = rusting("build", FAKE_RUST="1.86.0")
