@@ -18,6 +18,7 @@ estimates unless marked as measured.
 7. [Muse through Strata](#7-muse-through-strata)
 8. [A 100B+ model on three cards](#8-a-100b-model-on-three-cards)
 9. [Speech](#9-speech)
+10. [One binary, few commands](#10-one-binary-few-commands)
 
 The [FPGA boards](#fpga-boards-optional) are optional. **Main models first** ([ADR 0008](docs/decisions/0008-three-bit-first.md)):
 Qwen4 as UD-IQ3_XXS and Muse as the ternary hybrid come before AitherZeal.
@@ -181,6 +182,87 @@ It has not run with the model.
 
 - [ ] Accept the model's terms, read its licence, `speak setup`, `download neutts`, `bun-engine start speak` on the PC (NixOS): does German sound right?
 - [ ] `speak measure`: time to the first audio, speed, memory. Then `bench` alone and during `speak measure --repeat 20`: what does it cost the chat model?
+
+## 10. One binary, few commands
+
+Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. **A plan only, nothing is built.** It is written for the GTX 1660
+PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 11,000 lines of Python, three build shells and
+seven engines.
+
+### Commands: 6 instead of 39
+
+```bash
+bun-engine status               # also plain "bun-engine": what runs, what is installed, what limits this PC
+bun-engine get [MODEL]          # download and prepare (asks first, checks the checksum); without MODEL: the list
+bun-engine start [MODEL...]     # API and web page on http://127.0.0.1:8080; without MODEL: only the web page
+bun-engine stop [MODEL...]      # without MODEL: everything
+bun-engine logs [MODEL] [-f]
+bun-engine bench [MODEL]        # tok/s; --report: all measuring steps; --tune: keep the fastest settings
+```
+
+`MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or the path of a GGUF file. The engine follows from the model and the cards, and `status` says
+which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, `--foreground`, `--dry-run`, and the engine's own after `--`. Rarer:
+`--users`, `--keys`, `--lora`, `--lookup`, `--lend`.
+
+| Today | Then |
+|---|---|
+| `strata`, `rusting`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `host`, `serve`, `dual` | `start MODEL` |
+| `web` | part of `start` |
+| `pool`, `model` and their subcommands | `start A B`, `stop A`; a pool file: `start --config FILE` |
+| `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
+| `download`, `split-model`, `pack`, the `setup` steps | `get` |
+| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps, `update` | gone: the binary is built once |
+| `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `rusting tune`, `strata check` | `bench` |
+| `hardware`, `check`, `layers` | `status` |
+| `lora on`, `lora off` | `start --lora FILE` |
+| `lora` data and training, `trunk4`, `board` | development scripts, no command |
+
+### The binary
+
+One executable from one `nix build`. It unpacks and starts no second program: what is a program today becomes a function inside it (a server in the
+background is the same binary started again).
+
+| Program today | In the binary |
+|---|---|
+| `rustingstrata` | the body: Rust, with a server, a web page and downloads. Much of its server setup is in `main.rs` (10,000 lines), so call that as it is at first |
+| `llama-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server`, from three llama.cpp trees | one llama.cpp tree with all patches |
+| the FPGA plugin `libggml-bun-engine.so` | compiled into that tree |
+| from `host/`: `bun-engine` (same name as our command), `bun-engine-server`, `fpga_pack_weights`, `tf_cpu_speed` | linked in, behind `start`, `get` and `bench` |
+| the Strata engine and its Python server | decision A |
+| `glimmer_runner` and its Python server | left out: it needs CUDA 13, which cannot build the GTX 1660's settings |
+| NeuTTS Mini 1, a Python package | through its C interface (not checked) |
+| tests, benchmarks, test oracles | stay separate, they are not the product |
+
+Outside the binary stay NVIDIA's driver and run-time compiler (NVRTC), and the models.
+
+**Same names twice.** Two copies of ggml collide in one program (Strata brings its own; PrismML's llama.cpp is another if its patches do not merge). For each
+extra copy: compile with `-fno-gnu-unique`, join it with `ld -r --force-group-allocation`, then hide all but its entry with `objcopy --keep-global-symbol`.
+Tried with a toy pair of engines with identical names: each used its own code, and without those two flags the link failed. **Not tried with CUDA code,
+llama.cpp or Rust.**
+
+### To decide
+
+- **A. Qwen4 engine.** Recommended: RustingStrata only, if it keeps up with Strata on the GTX 1660. Strata's server is Python (38,700 lines without tests):
+  keeping it means rewriting that, or putting a Python interpreter into the binary.
+- **B. Muse engine.** Recommended: llama.cpp. RustingStrata would give one engine for both models, but it answers Muse greedily only, its author tested an
+  INT4-Q4_K file, and our ternary and IQ3_XXS files are untried there.
+- **C. FPGA and AitherZeal code.** In, because all programs are to be merged. The target PC has no board and AitherZeal needs 32 GB: leaving it out would
+  make the work much smaller.
+
+### Steps
+
+- [ ] **0. Measure and decide** (small, needs the PC): `measure qwen` and `measure rusting` on the GTX 1660; try the Muse files in RustingStrata.
+- [ ] **1. Link test** (small): RustingStrata, a llama.cpp with CUDA and a second ggml in one binary. If it fails, the fallback is one file that carries the
+      other programs and unpacks them: one file, but not one program.
+- [ ] **2. The 6 commands on today's Python** (medium). The old words keep working for a while and print the new form. Usable before anything is merged.
+- [ ] **3. One llama.cpp** (large): Bantam's, `fast-engine` and PrismML's patches on one commit; the tests give the same answers as before.
+- [ ] **4. The Rust binary** (large): the 6 commands, the web page inside; what is not ported yet still calls the scripts.
+- [ ] **5. Link the rest in** (large), delete the Python command line, the ported scripts and the old build steps, update the docs.
+
+**Done when** `nix build` on the target PC gives one file, and `bun-engine get qwen && bun-engine start qwen` answers with no Python and no second program.
+
+RustingStrata has [its own licence](third_party/rustingstrata/LICENSE.md): the binary must keep it, credit Vasyl Trefilov and list our changes, and may
+not be sold as an engine.
 
 ## Built, never run for real
 
