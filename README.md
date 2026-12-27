@@ -19,7 +19,7 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] Muse Glimmer 30B on llama.cpp for one 12 GB card, with `muse --fast` and `--kv-host`
 - [x] Muse (3-bit or Q4_K) also on Strata, to compare: `strata setup --muse`, `muse --strata` ([how](docs/muse.md#muse-on-strata))
 - [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
-- [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
+- [x] `bun-engine`: command line tool, [dashboard](#-dashboard-and-command-line) and [pool](#-several-models-the-pool), with several Qwen4 side by side
 - [x] One command line: `bin/bun-engine` took over everything `scripts/bantam.sh` did (same names, `model` is now `split-model`); tried with stand-ins, not on a card
 - [x] `embed` (embeddings on the CPU) and `measure muse|qwen|rusting` (one report of all measuring steps)
 - [x] `speak`: text to speech with NeuTTS Mini 1 on the CPU ([how](INSTALLATION.md#speech-text-to-speech), [#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
@@ -169,7 +169,31 @@ further down are candidates, not planned work, apart from LuckySpec.
 
 ## 🆕 Updates
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `8282c5b`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `f580730`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-27
+
+- **One command line** (`f580730`): `bin/bun-engine` took over everything `scripts/bantam.sh` did, and the script is gone. Same names, only `model` is now `split-model`; `start` also takes `bantam`, `cluster`, `ternary` and `host` ([guide](#-dashboard-and-command-line)). Compared with the old script using stand-ins, **not run on a card**.
+- **RustingStrata drafting** (`a8b4808`, `612b8b6`): `rusting run --bridge` (DraftBridge) and `--specfit` (SpecFit's draft length), both off unless asked. **Not measured**; a first version from the same morning had no effect with `--fast` and was replaced.
+- **`measure rusting`** (`a3e8288`): these settings on one card in one report.
+- **`rusting tune` and `rusting run --fast`** (`2afc017`, `77464e9`): tune tries settings on your PC; `--fast` uses a smaller KV cache and drafts from the context, so answers can differ slightly. **Not measured.**
+- **GTX 1660 is the target card** (`a1b592a`, `7f43cce`), sometimes an RTX 2060: the [install guide](INSTALLATION.md#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) leads with it.
+
+<details>
+<summary>All 10 commits of 2026-12-27</summary>
+
+- [`f580730`](https://github.com/BenediktChlopik/bun-engine/commit/f580730) **host: bin/bun-engine takes over scripts/bantam.sh, which is removed**
+- [`b406736`](https://github.com/BenediktChlopik/bun-engine/commit/b406736) docs: rusting --bridge, --specfit and measure rusting
+- [`a3e8288`](https://github.com/BenediktChlopik/bun-engine/commit/a3e8288) bench: measure rusting, the drafting settings of RustingStrata on one card in one report
+- [`612b8b6`](https://github.com/BenediktChlopik/bun-engine/commit/612b8b6) **host: rusting run --bridge and --specfit; --fast allows context drafts of 8 tokens**
+- [`a8b4808`](https://github.com/BenediktChlopik/bun-engine/commit/a8b4808) **host: rustingstrata: DraftBridge as one chain and SpecFit's draft length, both off unless asked**
+- [`4866f0b`](https://github.com/BenediktChlopik/bun-engine/commit/4866f0b) host: rustingstrata: linear DraftBridge (STRATA_DRAFTBRIDGE=1) and SpecFit's tree choice (not wired)
+- [`77464e9`](https://github.com/BenediktChlopik/bun-engine/commit/77464e9) **host: rusting --fast (q4 KV, one MTP draft, context drafts)**
+- [`2afc017`](https://github.com/BenediktChlopik/bun-engine/commit/2afc017) **host: rusting tune, RustingStrata's calibrate on the same card and window as run**
+- [`7f43cce`](https://github.com/BenediktChlopik/bun-engine/commit/7f43cce) docs: install guide leads with Qwen4 on the GTX 1660; README speed table lists the card
+- [`a1b592a`](https://github.com/BenediktChlopik/bun-engine/commit/a1b592a) docs: AGENTS names the GTX 1660 (sometimes the RTX 2060) as the target card
+
+</details>
 
 ### 2026-12-26
 
@@ -192,7 +216,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Strata on a GTX 1660** (`99a300b`): `strata tune` tries settings for a card without tensor cores, and keeps exact ones that only read prompts faster ([notes](INSTALLATION.md#a-gtx-1660-computes-the-model)). **Not run on a GPU.**
 - **Several Qwen4 in the pool** (`b189c8b`): [copies](#-several-models-the-pool) share one loaded model, or each card gets its own; `bun-engine model use` and **Run these** pick which run. Tried with stand-ins, **not on a card**.
 - **`bun-engine`** (`83e7e72`): `start`, `stop`, `status` and `logs` for muse, qwen, embed and the pool, in the background ([commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-ins and a tiny model on the CPU, **not on a card**.
-- **[Web page](#-web-page)** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
+- **[Web page](#-dashboard-and-command-line)** (`83e7e72`): `bun-engine web`, a dark page with the same commands, reachable from this PC only and protected by a key in its link.
 - **The web page follows the tool** (`69d8637`): it is built from the command table of `bun-engine`, so new commands, options and servers appear by themselves, also while it runs.
 - **Models in the running pool** (`92af83c`): `bun-engine model add|load|unload|switch`; the other models keep running. With one card, `switch` swaps Muse and Qwen4 (**not tried with the real models**).
 - **Muse setup fixes** (`4fb643c`, `ee7eed0`, `850b021`, `fa5925c`): the planner tries `--ub 32` before it leaves a layer off the card, a set `MUSE_MODEL` is announced, and two fixes for the model downloads (one for NixOS).
@@ -212,8 +236,24 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`muse --kv-host`** (`ab0258c`): keeps the full-attention KV cache in RAM (937 MiB at 256K) and runs its attention on the CPU; the cache types stay q4_0. Tokens match with and without the flag on a tiny random model. **tok/s: not measured.**
 
 <details>
-<summary>All 62 commits of 2026-12-26</summary>
+<summary>All 78 commits of 2026-12-26</summary>
 
+- [`9b25dc9`](https://github.com/BenediktChlopik/bun-engine/commit/9b25dc9) **host: rusting build | run, a second Qwen4 engine for the GTX 1660 and RTX 2060**
+- [`2695b04`](https://github.com/BenediktChlopik/bun-engine/commit/2695b04) chore: copy RustingStrata 1.9.0 into third_party/rustingstrata
+- [`eece81c`](https://github.com/BenediktChlopik/bun-engine/commit/eece81c) docs: measuring protocol; README and PLAN up to date
+- [`edf373d`](https://github.com/BenediktChlopik/bun-engine/commit/edf373d) **host: hardware, a command that names what limits this PC**
+- [`16b21bc`](https://github.com/BenediktChlopik/bun-engine/commit/16b21bc) bench: tune picks --miss-share by measuring
+- [`7218d1d`](https://github.com/BenediktChlopik/bun-engine/commit/7218d1d) host: experts that are chosen together can share a down matrix (scripts/expert_groups.py, BUN_ENGINE_EXPERT_GROUPS)
+- [`fbd7603`](https://github.com/BenediktChlopik/bun-engine/commit/fbd7603) **host: boards stop on a fault or above the temperature limit; time per layer as CSV (BUN_ENGINE_TRACE)**
+- [`3411cd4`](https://github.com/BenediktChlopik/bun-engine/commit/3411cd4) **host: Muse on Strata, to compare with llama.cpp (strata setup --muse, muse --strata)**
+- [`c200c42`](https://github.com/BenediktChlopik/bun-engine/commit/c200c42) docs: README changelog for the Strata fork parts and the pool modes
+- [`8f57634`](https://github.com/BenediktChlopik/bun-engine/commit/8f57634) docs: Strata fork kernels, the second Muse engine and the two pool modes
+- [`2735604`](https://github.com/BenediktChlopik/bun-engine/commit/2735604) **host: bun-engine pool mode per-card|bundled writes the pool for this PC's cards**
+- [`b474f4c`](https://github.com/BenediktChlopik/bun-engine/commit/b474f4c) **host: muse --glimmer15, the Muse engine of alesha-pro/strata on an RTX 30 card (build-glimmer15, shell-glimmer.nix for CUDA 13)**
+- [`d5df7e6`](https://github.com/BenediktChlopik/bun-engine/commit/d5df7e6) **host: three kernels out of Strata forks in "strata build", each off unless named; tune --own tries them on an RTX 30**
+- [`6584c05`](https://github.com/BenediktChlopik/bun-engine/commit/6584c05) docs: README changelog: the Strata speed model is an estimate, fa38a2d is not FPGA work
+- [`e6e8ae8`](https://github.com/BenediktChlopik/bun-engine/commit/e6e8ae8) docs: add what is only planned or prepared to PLAN and README
+- [`27ccc67`](https://github.com/BenediktChlopik/bun-engine/commit/27ccc67) docs: README changelog for text to speech
 - [`8282c5b`](https://github.com/BenediktChlopik/bun-engine/commit/8282c5b) docs: text to speech in the guide, plan, checklist and web page screenshot
 - [`c5c864b`](https://github.com/BenediktChlopik/bun-engine/commit/c5c864b) **host: speak, a text to speech server with NeuTTS Mini 1 on the CPU (#19)**
 - [`5f482e0`](https://github.com/BenediktChlopik/bun-engine/commit/5f482e0) docs: README section with checkboxes for what is implemented and what is open
@@ -548,7 +588,7 @@ MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ
 ```
 
 **In the background, with short commands:** `bin/bun-engine` starts the same servers, waits until they answer and keeps them running after the
-terminal closes ([all commands](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page)). Tried with stand-in servers and a tiny model on the
+terminal closes ([command line guide](#-dashboard-and-command-line)). Tried with stand-in servers and a tiny model on the
 CPU, not on a card.
 
 ```bash
@@ -557,7 +597,7 @@ bun-engine start muse --ctx 16384     # or: start qwen, start embed, start speak
 bun-engine status                     # what runs, and where
 bun-engine hardware                   # what on this PC slows it down
 bun-engine stop
-bun-engine web                        # the same as a web page, see "Web page" below
+bun-engine web                        # the same as a web page: the dashboard, below
 ```
 
 ## 🧩 Pick your setup
@@ -616,25 +656,96 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 
 [All settings and commands](INSTALLATION.md#hardware-pools-several-models)
 
-## 🌐 Web page
+## 📊 Dashboard and command line
 
-The commands of `bun-engine` as a dark page in the browser.
+Everything runs through one tool, `bin/bun-engine`. The dashboard is its web page: it shows what runs and starts and stops it. Building,
+downloading, tuning and measuring stay in the terminal.
 
-![The web page: servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
-
-*Example data: stand-in servers and a made-up RTX 3060, not a real run.*
+### Command line guide
 
 ```bash
-export PATH="$PWD/bin:$PATH"   # once per shell, in this folder
-bun-engine web                 # prints the link: http://127.0.0.1:8090/#...
+export PATH="$PWD/bin:$PATH"      # once per shell, in this folder (NixOS: inside nix-shell)
+bun-engine help                   # every command
+bun-engine help strata            # more about one
+```
+
+A server runs either **in this terminal** (`bun-engine muse ...`, Ctrl-C ends it) or **in the background**:
+
+```bash
+bun-engine start qwen             # returns when it answers
+bun-engine status                 # what runs, and where
+bun-engine logs qwen -f           # its output
+bun-engine stop                   # everything; or: stop qwen
+```
+
+**Qwen4 on the GTX 1660** (untested on a card):
+
+```bash
+bun-engine hardware               # what on this PC slows it down
+bun-engine download UD-IQ3_XXS    # ~28 GB
+bun-engine strata setup           # ~20 GB more
+bun-engine strata tune            # tries settings, keeps the fastest
+bun-engine start qwen             # http://127.0.0.1:8080/v1
+bun-engine bench                  # tok/s of the running server
+```
+
+**The second engine, RustingStrata** (same model file; on NixOS build it inside `nix-shell shell-rusting.nix`):
+
+```bash
+bun-engine stop                   # same port, same card
+bun-engine rusting build
+bun-engine rusting tune
+bun-engine measure rusting        # compares the drafting settings, report in runs/measure/
+bun-engine start rusting
+```
+
+| Server (`start NAME`) | Port | What it is | Needs first |
+|---|---:|---|---|
+| `qwen` | 8080 | Qwen4 on Strata | `download UD-IQ3_XXS`, `strata setup` |
+| `rusting` | 8080 | Qwen4 on RustingStrata | `download UD-IQ3_XXS`, `rusting build` |
+| `muse` | 8080 | Muse Glimmer | `build-fast`, `download muse` |
+| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
+| `cluster` | 8080 | one model on several GPUs and boards | `build-fast` or `build`, `download` |
+| `ternary MODEL` | 8080 | a ternary GGUF | `ternary build`, `ternary download ORG/REPO` |
+| `host` | 8080 | bun-engine's own CPU + FPGA engine | `build-host`, its model |
+| `embed` | 8081 | embeddings | `build-fast`, `download embed` |
+| `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
+| `pool` | 8000 | several models behind one address | `model add NAME` |
+
+Servers on port 8080 run one at a time, or give the next one `--port N`.
+
+| To do this | Commands |
+|---|---|
+| See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `rusting`, `bantam`, `cluster`, `host` |
+| Fetch models | `download NAME` (`help download` lists the names) |
+| Build | `build`, `build-fast`, `build-glimmer15`, `build-host`, `rusting build`, `strata build` |
+| Tune and measure | `strata tune`, `rusting tune`, `tune` (cluster), `bench [URL]`, `measure muse\|qwen\|rusting`, `cpu-speed` |
+| Several models | `model add\|load\|unload\|use\|switch\|remove`, `pool`, `pool mode\|add\|example\|plan\|up` |
+| Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
+| FPGA boards | `split-model`, `pack`, `check`, `layers`, `board pack\|tune\|plan`, `dual` |
+| Extras | `lora`, `trunk4`, `update` |
+
+Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`: `bun-engine help run` lists them.
+
+**Coming from `scripts/bantam.sh`?** It is gone. Put `bin/bun-engine` in its place; the commands kept their names, only `model` is now
+`split-model`. Old `start-tuned.sh` files are updated at the next run.
+
+### The dashboard (web page)
+
+```bash
+bun-engine web                    # prints the link: http://127.0.0.1:8090/#...
 bun-engine stop web
 ```
 
-- **Servers:** start, stop and logs of muse, qwen, embed and speak, with your own options. **Check** shows the plan of muse or qwen without starting it.
-- **Pool:** start and stop it, or reload its file. Add models (also a copy of one), load, unload, switch and remove them.
-- **Run these:** pick several models in the list; they are loaded and all others unloaded, after a question.
+![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
+
+*Example data: stand-in servers and a made-up GTX 1660, not a real run.*
+
+- **Top:** the video memory of each card.
+- **Servers:** every server of the table above, with a field for your own options, **Start**, **Stop** and **Log**. **Check** shows the plan without starting.
+- **Pool:** start, stop, reload its file. Add models (also a copy of one), load, unload, switch and remove them. **Run these** loads the picked ones and unloads the rest, after a question.
 - **Card pools:** name a group of cards and use it for models.
-- **On top:** the video memory of each card. Below: what the last command answered, and the logs.
+- **Below:** the hardware report, what the last command answered, and the logs.
 - **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
 - The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on.
@@ -1126,7 +1237,7 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 ## 📚 More
 
 - [Install step by step](INSTALLATION.md)
-- [`bun-engine`: start, stop, status](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) · [web page](#-web-page)
+- [`bun-engine`: start, stop, status](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) · [dashboard and command line guide](#-dashboard-and-command-line)
 - [What the FPGAs are good for](INSTALLATION.md#what-the-fpgas-are-good-for)
 - [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](INSTALLATION.md#several-users)
