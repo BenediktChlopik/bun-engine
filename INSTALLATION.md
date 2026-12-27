@@ -4,10 +4,13 @@ Audience: an AI agent (or a script) that must install bun-engine end to end on a
 Linux only. Every step has a **check** that must pass before you continue. Do not skip checks, do not improvise
 around a failed check: report it.
 
+**This PC's main path is [Qwen4 on a GTX 1660](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window)** (sometimes an RTX 2060). Start there.
+
 On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not from `apt-get`.
 
-## 1. Qwen4 on an RTX 2060 or GTX 1660 (16 GB RAM, 256K window)
+## 1. Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 
+The main path: a GTX 1660 (6 GB, no tensor cores). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).
 Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
 [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) runs the server in the background; downloading and setting up stay with `scripts/bantam.sh`.
 
@@ -16,7 +19,7 @@ and Strata's own PC check took the cards. No model was downloaded, installed or 
 
 | Item | Need | Check |
 |---|---|---|
-| GPU | RTX 2060 (6 GB). GTX 1660 as second card. A GTX 1660 alone passes Strata's card check but has never run it | `nvidia-smi` lists it |
+| GPU | GTX 1660 (6 GB). It passes Strata's card check, but Strata has never run on it here | `nvidia-smi` lists it |
 | Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | RAM | 16 GB is enough: what does not fit in it is read from the SSD (offloading), slower | `free -g` |
 | Disk | SSD with about 50 GB free | `df -h .` |
@@ -32,9 +35,9 @@ Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 scripts/bantam.sh download UD-IQ3_XXS
-scripts/bantam.sh strata setup --ctx 262144 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the RTX 2060
+scripts/bantam.sh strata setup --ctx 262144 --dry-run  # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the GTX 1660
 scripts/bantam.sh strata setup --ctx 262144            # check: the last line starts with "ready"
-bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the RTX 2060 computes (with two cards the GTX 1660 holds experts);
+bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the GTX 1660 computes;
                                                        # "window" says 262144 tokens, 32768 of them on the card. A RAM warning is expected
 bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
@@ -49,25 +52,36 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
 
 `bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `not enough RAM for the expert arena` or `experts via mmap` means it offloads to the SSD:
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
-With the GTX 1660 alone also read [its notes](#a-gtx-1660-computes-the-model).
+Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
+
+### With the RTX 2060
+
+- **Only the RTX 2060 in the PC:** the same commands; it computes.
+- **Both cards:** by itself Strata computes on the RTX 2060 and the GTX 1660 holds experts. To stay on the GTX 1660 alone, take its number from
+  `nvidia-smi -L` and add `--main N` to `strata setup`, and `--main N --helpers none` to `start qwen`.
+
+### A second engine to try on the GTX 1660
+
+[RustingStrata](#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060) takes the same model files. Its testers report 54.1 tok/s on a GTX 1660 SUPER
+(a smaller quantisation, 32 GB of RAM). Not measured here against Strata, so start with Strata.
 
 ### Each card alone at 256K: tune and measure
 
 For issues [#14](https://github.com/BenediktChlopik/bun-engine/issues/14) (RTX 2060) and [#16](https://github.com/BenediktChlopik/bun-engine/issues/16)
-(GTX 1660). `nvidia-smi -L` gives the card numbers; below the RTX 2060 is `0` and the GTX 1660 is `1`. With a third card in the PC, run
-`strata setup --ctx 262144 --main 0` so that setup takes the 2060. Stop a running server first (`bin/bun-engine stop qwen`). Finish one card
+(GTX 1660). `nvidia-smi -L` gives the card numbers; below, with both cards in the PC, the RTX 2060 is `0` and the GTX 1660 is `1` (a card that is
+alone is `0`). Stop a running server first (`bin/bun-engine stop qwen`). Finish one card
 before the next: `tune` overwrites `runs/strata/start-tuned.sh`, and `measure` starts with it.
 
 ```bash
-# RTX 2060 (issue #14)
-scripts/bantam.sh strata tune --main 0 --helpers none      # an hour or more; check: the last lines start with "best" and "start it"
+# GTX 1660 (issue #16), the card this PC mostly has
+scripts/bantam.sh strata tune --main 1 --helpers none      # an hour or more; check: the last lines start with "best" and "start it"
 scripts/bantam.sh strata check                             # check: "same answers" or "nothing to check"
-MEASURE_DIR=runs/measure/2060 scripts/bantam.sh measure qwen --fill 245000 -- --main 0 --helpers none
-
-# GTX 1660 (issue #16): the same with its number
-scripts/bantam.sh strata tune --main 1 --helpers none
-scripts/bantam.sh strata check
 MEASURE_DIR=runs/measure/1660 scripts/bantam.sh measure qwen --fill 245000 -- --main 1 --helpers none
+
+# RTX 2060 (issue #14): the same with its number
+scripts/bantam.sh strata tune --main 0 --helpers none
+scripts/bantam.sh strata check
+MEASURE_DIR=runs/measure/2060 scripts/bantam.sh measure qwen --fill 245000 -- --main 0 --helpers none
 ```
 
 Send back `runs/measure/2060/qwen.md` and `runs/measure/1660/qwen.md`. Each has the speed in a new chat and behind 245,000 tokens, the most RAM
@@ -83,8 +97,9 @@ faster behind the long prompt. If 32,768 does not start at all, it goes on with 
 
 | Want | Do |
 |---|---|
-| Qwen4-35B-A3B UD-IQ3_XXS on NVIDIA GPUs (main path) | sections 0, 1b, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
-| Both models with an RTX 3060 12 GB | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
+| Qwen4-35B-A3B UD-IQ3_XXS on a GTX 1660 (main path) | [section 1](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) |
+| Qwen4 on other NVIDIA GPUs | sections 0, 1b, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
+| Both models with an RTX 3060 12 GB (not this PC's card any more) | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
 | Muse Glimmer 30B (ternary) | sections 0, 1b, 2, then [Muse, ternary](#muse-ternary) |
 | Ternary AitherZeal (secondary) | sections 3-6 |
 | Any other ternary GGUF from Hugging Face | sections 0, 1b, 2, then `scripts/bantam.sh ternary` ([docs/ternary.md](docs/ternary.md)). Ask before downloading |
@@ -462,9 +477,9 @@ patched here. Its testers report, for a **GTX 1660 SUPER** with Qwen4 UD-IQ2_XXS
 measured it against Strata on one PC, and it has not run on a card of this project**, so Strata stays the default.
 
 ```bash
+nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer, the CUDA toolkit and aria2
 git submodule update --init                     # once, for the model download script
-scripts/bantam.sh download UD-IQ3_XXS           # about 28 GB; ask the human first
-nix-shell shell-rusting.nix                     # NixOS; elsewhere: Rust 1.95 or newer and the CUDA toolkit
+scripts/bantam.sh download UD-IQ3_XXS           # about 28 GB; ask the human first; not again if section 1 did it
 scripts/bantam.sh rusting build                 # check: a line starting with "built   :"
 bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
 bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"

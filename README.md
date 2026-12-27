@@ -185,7 +185,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`measure qwen`** (`de2e064`): the report shows the most RAM and swap in use, and also tries the window in 4 bits. **Nothing measured on a card yet.**
 - **Plan** (`040ddb1`, `eccdd2d`): Muse through Strata, and a [model above 100B on three cards](PLAN.md#8-a-100b-model-on-three-cards) with 256K and 2 connections. Nothing built yet.
 - **Install guide on the tool** (`0bf45b8`): the [guide](INSTALLATION.md#bun-engine-start-stop-status-and-a-web-page) starts, stops and checks the Muse, Qwen4, embedding and pool servers with `bin/bun-engine`. Download, setup, tune and bench stay with `scripts/bantam.sh`.
-- **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-an-rtx-2060-or-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
+- **256K window on 16 GB of RAM** (`069dcc5`): the [install guide](INSTALLATION.md#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) for Qwen4 offloads to the SSD instead of asking for a smaller window or more RAM. **Not run on real hardware.**
 - **Fix** (`45e11a1`): with a 64K window `strata tune` skipped all its long-prompt tries.
 - **Strata on a GTX 1660** (`99a300b`): `strata tune` tries settings for a card without tensor cores, and keeps exact ones that only read prompts faster ([notes](INSTALLATION.md#a-gtx-1660-computes-the-model)). **Not run on a GPU.**
 - **Several Qwen4 in the pool** (`b189c8b`): [copies](#-several-models-the-pool) share one loaded model, or each card gets its own; `bun-engine model use` and **Run these** pick which run. Tried with stand-ins, **not on a card**.
@@ -454,6 +454,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 | Setup | Chat tok/s | Code tok/s | Status |
 |---|---:|---:|---|
+| **Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, GTX 1660 alone** | **34-48** | **42-60** | estimate, 30-43 / 37-54 with a full window |
+| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 alone | 43-62 | 54-77 | estimate |
 | Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 + GTX 1660 | 55-79 | 69-98 | estimate |
 | Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 3060 alone | 54-77 | 67-96 | estimate |
 | Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
@@ -461,6 +463,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 | Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | reported by 0xVirlx, not our build |
 | Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
 | Muse `--kv-host` at 256K | — | — | not measured |
+
+**GTX 1660:** nothing is measured on our PC, and the estimates assume enough RAM; with 16 GB expect less. The only measured figures we know are
+[reported by RustingStrata's testers](third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with another engine, a smaller
+file (Qwen4 UD-IQ2_XXS) and 32 GB of RAM: **46.8 tok/s**, and **54.1 tok/s** with `--mtp 1`. Do not compare them with the rows above.
 
 Source for the Qwen4 and Muse rows: [All speed tables](INSTALLATION.md#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed).
 
