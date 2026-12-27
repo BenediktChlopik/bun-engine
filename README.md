@@ -185,10 +185,18 @@ further down are candidates, not planned work, apart from LuckySpec.
 <details>
 <summary><b>What changed, newest first</b></summary>
 
-Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `f580730`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `d5a1be8`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
 
 ### 2026-12-27
 
+- **tandem.cpp in llama.cpp** (`4920558`): patches 11-14, off unless you start `tandem-server`; `bin/bun-engine tandem MODEL.gguf` compares both.
+  On a tiny model on the CPU both gave the same answers. **Not run on a GPU.**
+- **Engine versions stay put** (`b349c5c`, `768a45c`): `strata setup` takes the engine of the recorded release only; the guide has the
+  [versions and the way back](INSTALLATION.md#recorded-versions-27-december-2026).
+- **Engines update with git** (`7d75745`, `c93a896`, `d5a1be8`): llama.cpp, Strata and Bantam are submodules, our changes are patch files,
+  `scripts/update_engine.py` moves an engine to a newer version and a daily GitHub job offers it as a pull request. The job has never run.
+- **Six commands** (`ada23ef`): `status`, `get`, `start`, `stop`, `logs` and `bench`. Tried with stand-ins only.
+- **Plan** (`63ab68a`, `a35ec07`): the GTX 1660 comes first, `pool` becomes the 7th command, and parts move between the engines only after measuring.
 - **RustingStrata removed**: the repository now has two engines, Strata and llama.cpp. What it had for this PC lives on as Strata patches 06 and 07; the `rusting` commands below are gone. **Not run on a card.**
 - **One command line** (`f580730`): `bin/bun-engine` took over everything `scripts/bantam.sh` did, and the script is gone. Same names, only `model` is now `split-model`; `start` also takes `bantam`, `cluster`, `ternary` and `host` ([guide](#-dashboard-and-command-line)). Compared with the old script using stand-ins, **not run on a card**.
 - **RustingStrata drafting** (`a8b4808`, `612b8b6`): `rusting run --bridge` (DraftBridge) and `--specfit` (SpecFit's draft length), both off unless asked. **Not measured**; a first version from the same morning had no effect with `--fast` and was replaced.
@@ -197,8 +205,20 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **GTX 1660 is the target card** (`a1b592a`, `7f43cce`), sometimes an RTX 2060: the [install guide](INSTALLATION.md#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) leads with it.
 
 <details>
-<summary>All 10 commits of 2026-12-27</summary>
+<summary>All 22 commits of 2026-12-27</summary>
 
+- [`d5a1be8`](https://github.com/BenediktChlopik/bun-engine/commit/d5a1be8) chore: daily GitHub job that offers engine updates as pull requests
+- [`4920558`](https://github.com/BenediktChlopik/bun-engine/commit/4920558) **host: tandem.cpp's changes as llama.cpp patches 11-14 (off unless tandem-server or LLAMA_TANDEM=1), and bun-engine tandem to compare**
+- [`63ab68a`](https://github.com/BenediktChlopik/bun-engine/commit/63ab68a) docs: PLAN brought up to date: GTX 1660 first, third-engine decision, pool as 7th command, paper states
+- [`768a45c`](https://github.com/BenediktChlopik/bun-engine/commit/768a45c) docs: INSTALLATION records the engine versions and how to go back
+- [`a35ec07`](https://github.com/BenediktChlopik/bun-engine/commit/a35ec07) docs: PLAN speed details: GTX 1660 writing code row, computed by estimate_tps.py
+- [`b349c5c`](https://github.com/BenediktChlopik/bun-engine/commit/b349c5c) **host: strata setup takes the engine of the recorded release only, else compiles the recorded commit**
+- [`66ba7ac`](https://github.com/BenediktChlopik/bun-engine/commit/66ba7ac) docs: README forks with a questionnaire, changelog; PLAN engines stay updatable with git
+- [`c93a896`](https://github.com/BenediktChlopik/bun-engine/commit/c93a896) chore: scripts/update_engine.py moves an engine to a newer version and keeps our patches
+- [`7d75745`](https://github.com/BenediktChlopik/bun-engine/commit/7d75745) chore: engines as git submodules with patches; RustingStrata removed
+- [`ada23ef`](https://github.com/BenediktChlopik/bun-engine/commit/ada23ef) **host: six commands on top of bin/bun-engine: status, get, start, stop, logs, bench (PLAN.md section 10, step 2)**
+- [`1518375`](https://github.com/BenediktChlopik/bun-engine/commit/1518375) docs: plan one binary with six commands (PLAN.md section 10)
+- [`c01a1cd`](https://github.com/BenediktChlopik/bun-engine/commit/c01a1cd) docs: command line guide, dashboard section and changelog in the README; new dashboard screenshot
 - [`f580730`](https://github.com/BenediktChlopik/bun-engine/commit/f580730) **host: bin/bun-engine takes over scripts/bantam.sh, which is removed**
 - [`b406736`](https://github.com/BenediktChlopik/bun-engine/commit/b406736) docs: rusting --bridge, --specfit and measure rusting
 - [`a3e8288`](https://github.com/BenediktChlopik/bun-engine/commit/a3e8288) bench: measure rusting, the drafting settings of RustingStrata on one card in one report
