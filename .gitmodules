@@ -18,7 +18,7 @@
 [submodule "third_party/rustingstrata"]
 	path = third_party/rustingstrata
 	url = https://github.com/RustingStudio/RustingStrata
-	# a tag, not main: stays at 1.9.0, the version gredo11dev tests with (reported faster than newer ones)
-	branch = v1.9.0
+	# a tag, not main: stays at 1.9.1, which patch 02 is written for (the speed of 1.9.0 on a 6 GB card)
+	branch = v1.9.1
 	shallow = true
 	ignore = dirty
