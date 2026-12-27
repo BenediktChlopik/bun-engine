@@ -9,7 +9,7 @@ fixed part of its memory ("vram"): then both models compute on it in turns. All 
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
-In the background, and with single models loaded and unloaded while it runs: bin/bun-engine (start pool, model load|unload|switch).
+In the background, and with single models loaded and unloaded while it runs: bin/bun-engine (start pool, pool load|unload|swap).
 
 FILE (default runs/pools.json):
   {"port": 8000,

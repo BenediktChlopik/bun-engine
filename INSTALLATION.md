@@ -670,9 +670,9 @@ server, so no second model is loaded. The names share its speed; with `cluster` 
 Adding or removing a copy restarts that server.
 
 ```bash
-bin/bun-engine model add qwen --engine strata
-bin/bun-engine model add qwen-agent --like qwen
-bin/bun-engine model add qwen-chat --like qwen
+bin/bun-engine pool add qwen --engine strata
+bin/bun-engine pool add qwen-agent --like qwen
+bin/bun-engine pool add qwen-chat --like qwen
 bin/bun-engine start pool
 ```
 
@@ -681,9 +681,9 @@ bin/bun-engine start pool
 far more than 16 GB. Not tried on real cards.
 
 ```bash
-bin/bun-engine model add qwen --gpus 0
-bin/bun-engine model add qwen-own --gpus 1 --label mine
-bin/bun-engine model use qwen qwen-own     # run exactly these, unload all others
+bin/bun-engine pool add qwen --gpus 0
+bin/bun-engine pool add qwen-own --gpus 1 --label mine
+bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 ```
 
 | Setting | Meaning |
@@ -705,25 +705,26 @@ With [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page), which edi
 On one RTX 3060 one of the two big models fits at a time:
 
 ```bash
-bin/bun-engine pool add main --gpus 0                       # optional: a name for a group of cards
-bin/bun-engine model add muse --pool main -- --ctx 16384    # check: "added   : model muse"
-bin/bun-engine model add qwen --pool main --off             # in the file, not loaded
+bin/bun-engine pool group main --gpus 0                     # optional: a name for a group of cards
+bin/bun-engine pool add muse --pool main -- --ctx 16384    # check: "added   : model muse"
+bin/bun-engine pool add qwen --pool main --off             # in the file, not loaded
 bin/bun-engine start pool                                   # check: "ready   : muse"
-bin/bun-engine model switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
+bin/bun-engine pool switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
 bin/bun-engine pool                                         # card pools, models and what is loaded
 ```
 
 | Command | What it does |
 |---|---|
-| `model add NAME [--engine E] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
-| `model load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
-| `model switch NAME` | loads NAME and unloads the models on its cards |
-| `pool add NAME --gpus 0 [--vram MiB]` / `pool remove NAME` | the named groups of cards (`gpu_pools`) |
+| `pool add NAME [--engine E] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
+| `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
+| `pool switch NAME` | loads NAME and unloads the models on its cards |
+| `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
 | `pool mode per-card\|bundled` | writes the pool for this PC: one card per model, or all cards for one model ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 
 - Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
-  says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`model unload`, then `model load`).
+  says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
 - A request for a model that is not loaded gets HTTP 503; it is not loaded by itself. Requests to a model that is being unloaded are cut off.
 - In the pool Qwen4 starts with plain `strata run`, not with `start-tuned.sh`: put the settings of `strata tune` into the model's `args` and `env`.
 
@@ -879,7 +880,7 @@ bin/bun-engine start muse --glimmer15               # check: "ready   : http://1
 | Command | What it sets up |
 |---|---|
 | `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060 (with the engine above if it is built, window 64K), Qwen4 on the next card |
-| `bin/bun-engine pool mode bundled` | every card for one model, 256K for Muse (llama.cpp); `bin/bun-engine model switch muse` or `qwen` changes over |
+| `bin/bun-engine pool mode bundled` | every card for one model, 256K for Muse (llama.cpp); `bin/bun-engine pool switch muse` or `qwen` changes over |
 
 ```bash
 bin/bun-engine pool mode bundled        # check: "mode    : bundled"

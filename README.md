@@ -208,6 +208,8 @@ new version on the card before merging. The planned flake has to set `inputs.sel
       Not as above yet: the web page is still on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port,
       `start` has no `--users`, `--keys` or `--lora`, `--fast` is Muse's only, and `get` has no `aitherzeal`.
 - [ ] **3. `pool` as the 7th command** (medium), everything of `pool` and `model`, tested against stand-ins, then on the two cards.
+      The commands are built and pass the stand-in tests; open is the run on the cards. `pool add` takes `embed`, `speak` and `aitherzeal` not yet
+      (they start alone with `start`). The old `pool add NAME --gpus` for a group of cards is now `pool group`.
 - [ ] **4. Link test** (small): llama.cpp and Strata with CUDA in one binary.
 - [ ] **5. The binary** (large): the 7 commands, the web page inside; what is not ported yet still calls the scripts.
 - [ ] **6. Link the rest in** (large), delete the Python command line and the old build steps, update the docs.
@@ -224,7 +226,7 @@ Strata is installed ready-made ([steps](INSTALLATION.md#7a-nvidia-gpus-with-stra
 - [ ] `strata lookup build`, then `strata lookup replay` on your own sessions and `measure qwen --lookup /your/project`.
 - [ ] DFlash2 acceptance and tok/s.
 - [ ] Swapping on the real card: both models in the pool ([commands](INSTALLATION.md#add-load-unload-and-swap-models-while-the-pool-runs)),
-      `bin/bun-engine model switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does Strata end with
+      `bin/bun-engine pool switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does Strata end with
       everything it started? Only tried with stand-ins and a tiny model.
 
 Strata forks, on an RTX 3060 ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)):
@@ -632,6 +634,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Engines update with git** (`7d75745`, `c93a896`, `d5a1be8`): llama.cpp, Strata and Bantam are submodules, our changes are patch files,
   `scripts/update_engine.py` moves an engine to a newer version and a daily GitHub job offers it as a pull request. The job has never run.
 - **Six commands** (`ada23ef`): `status`, `get`, `start`, `stop`, `logs` and `bench`. Tried with stand-ins only.
+- **`pool` is the 7th command:** it took over `model` (`pool add|load|unload|swap|remove`); card groups are now `pool group` and `pool ungroup`. The old words still work. Tried with stand-ins only.
 - **Plan** (`63ab68a`, `a35ec07`): the GTX 1660 comes first, `pool` becomes the 7th command, and parts move between the engines only after measuring.
 - **RustingStrata removed**: the repository now has two engines, Strata and llama.cpp. What it had for this PC lives on as Strata patches 06 and 07; the `rusting` commands below are gone. **Not run on a card.**
 - **One command line** (`f580730`): `bin/bun-engine` took over everything `scripts/bantam.sh` did, and the script is gone. Same names, only `model` is now `split-model`; `start` also takes `bantam`, `cluster`, `ternary` and `host` ([guide](#-dashboard-and-command-line)). Compared with the old script using stand-ins, **not run on a card**.
@@ -1097,7 +1100,7 @@ bun-engine web                        # the same as a web page: the dashboard, b
 <summary><b>Which guide for which hardware</b></summary>
 
 - **Fastest chat:** `strata run`, then `strata tune`
-- **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine model switch NAME`
+- **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](INSTALLATION.md#embeddings-for-search-in-your-own-files) on the CPU,
@@ -1128,21 +1131,24 @@ One RTX 3060 holds one of the two big models at a time, so add the second one wi
 on a card.
 
 ```bash
-bun-engine model add muse --gpus 0 -- --ctx 16384
-bun-engine model add qwen --gpus 0 --off   # in the list, not loaded
+bun-engine pool add muse --gpus 0 -- --ctx 16384
+bun-engine pool add qwen --gpus 0 --off   # in the list, not loaded
 bun-engine start pool                      # http://127.0.0.1:8000/v1, "model": "muse"
-bun-engine model switch qwen               # unloads muse, loads qwen; the address stays
+bun-engine pool switch qwen               # unloads muse, loads qwen; the address stays
+bun-engine pool swap qwen muse             # and back: frees the card first, then loads
 bun-engine pool                            # what there is and what is loaded
 ```
+
+`pool` manages all of it; the older `model ...` words still work and print the new form.
 
 **Strata in the pool.** A name starting with `qwen` gets Strata by itself; any other name needs `--engine strata`. Set up the model first
 (`bun-engine strata setup`). Options after `--` go to `strata run`:
 
 ```bash
-bun-engine model add qwen --gpus 0                     # Qwen4 on the ready-made Strata
-bun-engine model add qwen --gpus 0 -- --own            # instead: our own build with its patches (first: strata build)
-bun-engine model add coder --engine strata --gpus 0    # another name, same engine
-bun-engine model add muse --gpus 0 -- --strata         # Muse on Strata too (first: strata setup --muse)
+bun-engine pool add qwen --gpus 0                     # Qwen4 on the ready-made Strata
+bun-engine pool add qwen --gpus 0 -- --own            # instead: our own build with its patches (first: strata build)
+bun-engine pool add coder --engine strata --gpus 0    # another name, same engine
+bun-engine pool add muse --gpus 0 -- --strata         # Muse on Strata too (first: strata setup --muse)
 ```
 
 These are alternatives for one card, not four models at once. On a GTX 1660, `--own` is what turns on patch 08 ([plan](#1-more-toks-on-the-gtx-1660)).
@@ -1152,8 +1158,8 @@ The commands were checked as a plan without a card (`pool plan`), **not run with
 the names share the speed.
 
 ```bash
-bun-engine model add qwen-agent --like qwen   # a second Qwen4 name
-bun-engine model use qwen qwen-agent          # run exactly these, unload the rest
+bun-engine pool add qwen-agent --like qwen   # a second Qwen4 name
+bun-engine pool use qwen qwen-agent          # run exactly these, unload the rest
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](INSTALLATION.md#several-qwen4-models).
@@ -1176,7 +1182,7 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 <details>
 <summary><b>Command guide and web page</b></summary>
 
-Six commands cover everyday use; `MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or a GGUF file. The older commands still work
+Seven commands cover everyday use; `MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or a GGUF file. The older commands still work
 (`bin/bun-engine help --all`). Tested with stand-ins, **not on a card**.
 
 ```bash
@@ -1186,6 +1192,7 @@ bin/bun-engine start muse       # without a model: the web page
 bin/bun-engine stop             # everything, or: stop muse
 bin/bun-engine logs muse -f
 bin/bun-engine bench muse       # tok/s; --report: all measuring steps; --tune (qwen, cluster)
+bin/bun-engine pool             # several models: what is loaded; add, load, unload, swap, remove, plan, mode
 ```
 
 Everything runs through one tool, `bin/bun-engine`. The dashboard is its web page: it shows what runs and starts and stops it. Building,
@@ -1229,7 +1236,7 @@ bun-engine bench                  # tok/s of the running server
 | `host` | 8080 | bun-engine's own CPU + FPGA engine | `build-host`, its model |
 | `embed` | 8081 | embeddings | `build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
-| `pool` | 8000 | several models behind one address | `model add NAME` |
+| `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
 
@@ -1239,7 +1246,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Fetch models | `download NAME` (`help download` lists the names) |
 | Build | `build`, `build-glimmer15`, `build-host`, `strata build` |
 | Tune and measure | `strata tune`, `tune` (cluster), `bench [URL]`, `measure muse\|qwen`, `cpu-speed` |
-| Several models | `model add\|load\|unload\|use\|switch\|remove`, `pool`, `pool mode\|add\|example\|plan\|up` |
+| Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
 | FPGA boards | `split-model`, `pack`, `check`, `layers`, `board pack\|tune\|plan`, `dual` |
 | Extras | `lora`, `trunk4`, `update` |

@@ -70,7 +70,7 @@ def command(body, known):
     first = c["args"][0] if c["args"] else None
     if any(not a or a.startswith("-") for a in args):
         return no("a name cannot be empty or begin with \"-\"")
-    if (args and not first) or (len(args) > 1 and not first["many"]) or (not args and first and first["required"]):
+    if (args and not first) or (first and (len(args) < sum(a["required"] for a in c["args"]) or (len(args) > len(c["args"]) and not first["many"]))):
         return no("that is not the number of names this takes")
     server = None
     if first and first["from"] == "servers":

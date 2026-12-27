@@ -919,7 +919,7 @@ def command(words, help, args=(), options=(), extra=None, label=None, confirm=No
 
 
 NO_WAIT = opt("no-wait", label="return without waiting", web=False)
-SHORTHANDS = {("pool", "list"): ["pool"], ("pool", "status"): ["pool"], ("model", "list"): ["model"], ("pool", "start"): ["start", "pool"],
+SHORTHANDS = {("pool", "list"): ["pool"], ("pool", "status"): ["pool"], ("model", "list"): ["pool"], ("pool", "start"): ["start", "pool"],
               ("pool", "stop"): ["stop", "pool"], ("pool", "logs"): ["logs", "pool"]}
 
 
@@ -942,6 +942,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine stop [MODEL...]      without MODEL: everything
   bun-engine logs [MODEL] [-f]
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
+  bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
 
 MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast, --gpu N, --foreground, --dry-run, the engine's own behind "--".
@@ -1001,7 +1002,7 @@ def parse(c, args):
     elif not first and names:
         more = [x["words"][1] for x in COMMANDS if x["words"][:1] == c["words"][:1] and len(x["words"]) == 2]
         die("%s what? %s" % (c["words"][0], ", ".join(more)) if more else "usage: " + usage(c))
-    elif first and ((first["required"] and not names) or (len(names) > 1 and not first["many"])):
+    elif first and (len(names) < sum(a["required"] for a in c["args"]) or (len(names) > len(c["args"]) and not first["many"])):
         die("usage: " + usage(c))
     if any(o["required"] and o["name"] not in got for o in c["options"]):
         die("usage: " + usage(c))
@@ -1165,7 +1166,7 @@ def report(names):
     failed = [n for n in names if models[n]["state"] == "ended"]
     if failed:
         say("\n".join(tail("pool", 15)))
-        die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine model unload %s"
+        die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine pool unload %s"
             % (", ".join(failed), rel(path("pool", "log")), failed[0]))
 
 
@@ -1177,10 +1178,10 @@ def loaded_all(names, s):
 def start_pool(waits):
     cfg = config()
     if not cfg["pools"]:
-        die("no models yet: bun-engine model add NAME --engine muse --gpus 0")
+        die("no models yet: bun-engine pool add NAME --engine muse --gpus 0")
     jobs, _ = checked(cfg)
     if not jobs:
-        die("no model is loaded: bun-engine model load NAME")
+        die("no model is loaded: bun-engine pool load NAME")
     free_to_start("pool", cfg.get("port", 8000))
     p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up", POOLS], cfg.get("port", 8000), POOLS_STATE=path("pool", "state.json"))
     names = [j["name"] for j in jobs]
@@ -1297,7 +1298,7 @@ def overview():
         what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload"}.get(m["state"], m["state"])
         say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
     if not info["models"]:
-        say("no models yet: bun-engine model add NAME --engine muse --gpus 0")
+        say("no models yet: bun-engine pool add NAME --engine muse --gpus 0")
 
 
 def signal_group(group, sig):
@@ -1366,7 +1367,7 @@ def start(names, got, extra):
     name, waits = names[0], "no-wait" not in got
     if name == "pool":
         if extra or set(got) - {"no-wait"}:
-            die("start pool takes only --no-wait; models and port are in %s (bun-engine model add ...)" % rel(POOLS))
+            die("start pool takes only --no-wait; models and port are in %s (bun-engine pool add ...)" % rel(POOLS))
         return start_pool(waits)
     port = port_of(got, name)
     if name == "web":
@@ -1496,7 +1497,7 @@ def pool_list(names, got, extra):
 
 def mode_pools(mode, order, glimmer15):
     """the models of a mode; order: the cards of this PC, the fastest first; glimmer15: the fastest one can run that engine of Muse"""
-    if mode == "bundled":  # both in the file, one loaded: it gets every card. bun-engine model switch changes over
+    if mode == "bundled":  # both in the file, one loaded: it gets every card. bun-engine pool switch changes over
         return {"qwen": {"engine": "strata", "gpus": order},
                 "muse": {"engine": "muse", "gpus": order, "args": ["--ctx", "262144"], "off": True}}
     muse = ["--glimmer15", "--ctx", "65536"] if glimmer15 else ["--ctx", "16384"]  # two models: the window stays small for the RAM
@@ -1529,7 +1530,7 @@ def pool_mode(names, got, extra):
         say("kept    : the pool file from before as %s.bak" % rel(POOLS))
     say("mode    : %s" % mode)
     for name, m in cfg["pools"].items():
-        say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine model switch %s)" % name if m.get("off") else ""))
+        say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine pool switch %s)" % name if m.get("off") else ""))
     if mode == "per-card":
         say("muse    : %s" % ("the engine of build-glimmer15" if ready else
                               "llama.cpp (the faster engine for an RTX 30: build-glimmer15, download muse-glimmer15, then this again)" if fast else "llama.cpp"))
@@ -1538,10 +1539,10 @@ def pool_mode(names, got, extra):
     apply(cfg, waits="no-wait" not in got)
 
 
-@command("pool add", "name a group of cards, or change it", args=[arg("NAME", hint="big")],
+@command("pool group", "name a group of cards, or change it", args=[arg("NAME", hint="big")],
          options=[opt("gpus", "0[,1]", "Cards", required=True, hint="0 or 0,1"), opt("vram", "MiB", "VRAM per card, MiB", hint="all"), NO_WAIT],
          label="Add or change")
-def pool_add(names, got, extra):
+def pool_group(names, got, extra):
     cfg, name = config(), names[0]
     g = {"gpus": numbers(got["gpus"], "--gpus")}
     if "vram" in got:
@@ -1555,15 +1556,15 @@ def pool_add(names, got, extra):
     apply(cfg, waits="no-wait" not in got)
 
 
-@command("pool remove", "remove a card pool", args=[arg("NAME", "gpu_pools")], options=[NO_WAIT], confirm="Remove the card pool {0}?",
+@command("pool ungroup", "remove a group of cards", args=[arg("NAME", "gpu_pools")], options=[NO_WAIT], confirm="Remove the card pool {0}?",
          danger=True)
-def pool_remove(names, got, extra):
+def pool_ungroup(names, got, extra):
     cfg, name = config(), names[0]
     if name not in cfg["gpu_pools"]:
         die("no pool \"%s\"" % name)
     users = [n for n, m in cfg["pools"].items() if m.get("gpus") == name]
     if users:
-        die("pool %s is used by %s: remove that first (bun-engine model remove NAME)" % (name, ", ".join(users)))
+        die("pool %s is used by %s: remove that first (bun-engine pool remove NAME)" % (name, ", ".join(users)))
     del cfg["gpu_pools"][name]
     say("removed : pool %s" % name)
     apply(cfg, waits="no-wait" not in got)
@@ -1574,23 +1575,29 @@ def pool_reload(names, got, extra):
     apply(config(), waits="no-wait" not in got, write=False)
 
 
-@command("model", "the same list as \"pool\"", web=False)
-def model_list(names, got, extra):
-    overview()
-
-
-@command("model add", "add a model to the pool and load it", args=[arg("NAME", hint="muse")],
+@command("pool add", "add a model to the pool and load it: muse, qwen..., a .gguf file", args=[arg("MODEL", hint="muse")],
          options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"), opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
                   opt("gpus", "0[,1]", "Cards (without a pool)", hint="0 or 0,1"), opt("vram", "MiB", "VRAM per card, MiB", hint="all"),
                   opt("cores", "N", "CPU cores", hint="equal part"), opt("boards", "N", "FPGA boards", hint="none"),
                   opt("model", "FILE", "Model file (muse) or repo (ternary)", hint="default"),
                   opt("quant", "Q", "Qwen4 quant", hint="UD-IQ3_XXS"), opt("label", "NAME", "Own Qwen4 files (strata setup --label)", hint="none"),
-                  opt("off", label="add without loading it"), NO_WAIT],
+                  opt("off", label="add without loading it"), opt("card", "0[,1]", web=False), opt("board", "N", web=False), NO_WAIT],
          extra="engine", label="Add model")
 def model_add(names, got, extra):
     cfg, name = config(), names[0]
+    for new, old in (("card", "gpus"), ("board", "boards")):
+        if new in got:
+            if old in got:
+                die("--%s or --%s, not both" % (new, old))
+            got[old] = got.pop(new)
+    if name in ("embed", "speak", "aitherzeal"):
+        die("%s is not in the pool yet: bun-engine start %s" % (name, name))
+    if name.endswith(".gguf"):  # a ternary file, as "bun-engine start FILE.gguf" takes it
+        got.setdefault("engine", "ternary")
+        got.setdefault("model", name)
+        name = os.path.basename(name)[:-5].lower()
     if name in cfg["pools"]:
-        die("there is a model \"%s\" already: bun-engine model remove %s first" % (name, name))
+        die("there is a model \"%s\" already: bun-engine pool remove %s first" % (name, name))
     if "like" in got:
         if set(got) - {"like", "off", "no-wait"} or extra:
             die("--like takes no other settings: the copy runs on the server of that model")
@@ -1614,14 +1621,15 @@ def model_add(names, got, extra):
         die("--pool or --gpus, not both")
     if "pool" in got:
         if got["pool"] not in cfg["gpu_pools"]:
-            die("no pool \"%s\": bun-engine pool add %s --gpus 0" % (got["pool"], got["pool"]))
+            die("no pool \"%s\": bun-engine pool group %s --gpus 0" % (got["pool"], got["pool"]))
         m["gpus"] = got["pool"]
     elif "gpus" in got:
         m["gpus"] = numbers(got["gpus"], "--gpus")
     elif engine in ("muse", "strata", "cluster"):
-        here = pools_module().this_pc()[0]
-        if here and len(here) == 1:  # one card: there is nothing to choose
-            m["gpus"] = list(here)
+        here = list(pools_module().this_pc()[0] or [])
+        busy = set().union(*(cards_of(cfg, other) for other in cfg["pools"].values() if not other.get("off")))
+        if here:  # the first card no loaded model is on; all taken: the first one, and the plan says what to do
+            m["gpus"] = [next((c for c in here if c not in busy), here[0])]
     for key in ("vram", "cores", "boards"):
         if key in got:
             m[key] = numbers(got[key], "--" + key)[0]
@@ -1643,14 +1651,14 @@ def model_add(names, got, extra):
     cfg["pools"][name] = m
     say("added   : model %s (%s)%s" % (name, engine, ", not loaded" if got.get("off") else ""))
     apply(cfg, [name], "no-wait" not in got,
-          hint="To have it in the file without loading it: add --off. Then: bun-engine model switch %s" % name)
+          hint="To have it in the file without loading it: add --off. Then: bun-engine pool switch %s" % name)
 
 
 def models_named(names):
     cfg = config()
     for name in names:
         if name not in cfg["pools"]:
-            die("no model \"%s\" (there: %s)" % (name, ", ".join(cfg["pools"]) or "none; bun-engine model add ..."))
+            die("no model \"%s\" (there: %s)" % (name, ", ".join(cfg["pools"]) or "none; bun-engine pool add ..."))
     return cfg
 
 
@@ -1663,16 +1671,16 @@ def load_models(cfg, names, waits, switching=False):
         for name, m in cfg["pools"].items():
             if base_of(cfg, name) != bases[0] and not m.get("off") and mine & cards_of(cfg, m):
                 m["off"] = True
-    apply(cfg, list(dict.fromkeys(bases)), waits, hint="To load it in place of the other one: bun-engine model switch %s" % names[0])
+    apply(cfg, list(dict.fromkeys(bases)), waits, hint="To load it in place of the other one: bun-engine pool switch %s" % names[0])
 
 
-@command("model load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
+@command("pool load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
          when="unloaded")
 def model_load(names, got, extra):
     load_models(models_named(names), names, "no-wait" not in got)
 
 
-@command("model use", "run exactly these models: load them and unload all others", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
+@command("pool use", "run exactly these models: load them and unload all others", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
          label="Run these", confirm="Run only {0} and unload every other model?", pick=True)
 def model_use(names, got, extra):
     cfg = models_named(names)
@@ -1683,7 +1691,7 @@ def model_use(names, got, extra):
     load_models(cfg, names, "no-wait" not in got)
 
 
-@command("model unload", "unload models; they stay in the file", args=[arg("NAME", "models", many=True)], options=[NO_WAIT], when="loaded")
+@command("pool unload", "unload models; they stay in the file", args=[arg("NAME", "models", many=True)], options=[NO_WAIT], when="loaded")
 def model_unload(names, got, extra):
     cfg = models_named(names)
     for name, m in cfg["pools"].items():
@@ -1692,15 +1700,38 @@ def model_unload(names, got, extra):
     apply(cfg, waits="no-wait" not in got)
 
 
-@command("model switch", "load NAME in place of the models on its cards", args=[arg("NAME", "models")], options=[NO_WAIT],
+@command("pool switch", "load NAME in place of the models on its cards", args=[arg("NAME", "models")], options=[NO_WAIT],
          label="Switch to this", confirm="Load {0} and unload the models on its cards?")
 def model_switch(names, got, extra):
     load_models(models_named(names), names, "no-wait" not in got, switching=True)
 
 
-@command("model remove", "take a model out of the file", args=[arg("NAME", "models")], options=[NO_WAIT],
+@command("pool swap", "unload OLD, then load NEW in its place", args=[arg("OLD", hint="muse"), arg("NEW", hint="qwen")], options=[NO_WAIT],
+         label="Swap")
+def pool_swap(names, got, extra):
+    old, new = names
+    cfg = models_named([old])
+    if old == new:
+        die("swap a model for another one")
+    if new not in cfg["pools"]:  # not in the file yet: it takes over the cards of OLD
+        engine = "muse" if new == "muse" else "strata" if new.startswith("qwen") else None
+        if not engine:
+            die("no model \"%s\": bun-engine pool add %s --engine ... --off first" % (new, new))
+        cfg["pools"][new] = {"engine": engine, "gpus": cfg["pools"][base_of(cfg, old)].get("gpus")}
+    if base_of(cfg, old) == base_of(cfg, new):
+        die("%s and %s are one model" % (old, new))
+    for name, m in cfg["pools"].items():
+        if name == old or m.get("like") == old:
+            m["off"] = True
+    load_models(cfg, [new], "no-wait" not in got)
+
+
+@command("pool remove", "take a model out of the file", args=[arg("NAME", "models")], options=[NO_WAIT],
          confirm="Remove {0} from the pool file?", danger=True)
 def model_remove(names, got, extra):
+    cfg = config()
+    if names[0] not in cfg["pools"] and names[0] in cfg["gpu_pools"]:  # the old words for a group of cards
+        return pool_ungroup(names, got, extra)
     cfg = models_named(names)
     copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0]]
     if copies:
@@ -1760,7 +1791,7 @@ for row in (
     terminal(*row)
 
 
-# ---- the six commands (README.md, plan section 2): status, get, start, stop, logs, bench. MODEL stands for the server or engine behind it;
+# ---- the short commands (README.md, plan section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
 # the older words below still work.
 
 ALIASES = {"aitherzeal": "bantam"}
@@ -1898,7 +1929,7 @@ def six(argv):
     if verb == "stop" and args and all(a in SERVERS for a in args):
         for name in args:
             if name in CHATS and not load(name) and server_runs("pool") and name in config()["pools"]:
-                call([sys.executable, os.path.realpath(__file__), "model", "unload", name])
+                call([sys.executable, os.path.realpath(__file__), "pool", "unload", name])
             else:
                 COMMANDS[[c["words"] for c in COMMANDS].index(["stop"])]["run"]([name], {}, [])
         return None
@@ -1974,6 +2005,23 @@ def old_start_files():
             continue
 
 
+def pool_words(argv):
+    """the words from before "pool" took over "model": they keep working and say the new form"""
+    note = None
+    if argv[0] == "model":
+        argv = ["pool"] + argv[1:]
+        note = " ".join(argv[:2])
+    elif argv[:2] == ["pool", "add"] and len(argv) > 2:  # "pool add NAME --gpus 0" alone named a group of cards
+        name, flags = argv[2], {a.split("=")[0] for a in argv[3:] if a.startswith("-")}
+        model = name in ("muse", "embed", "speak", "aitherzeal") or name.startswith("qwen") or name.endswith(".gguf")
+        if not model and "--gpus" in flags and flags <= {"--gpus", "--vram", "--no-wait"}:
+            argv = ["pool", "group"] + argv[2:]
+            note = "pool group"
+    if note and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
+        print("note    : the short form is now: bun-engine %s" % note, file=sys.stderr)
+    return argv
+
+
 def main(argv):
     old_start_files()
     argv = list(argv) or ["status"]
@@ -1982,6 +2030,7 @@ def main(argv):
         argv[:2] = SHORTHANDS[tuple(argv[:2])]
     if argv[0] in NOW and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
         print("note    : the short form is now: bun-engine %s" % NOW[argv[0]], file=sys.stderr)
+    argv = pool_words(argv)
     os.environ["BUN_ENGINE_INTERNAL"] = "1"  # what this tool starts itself gets no such note
     if argv[0] in ("start", "stop", "logs"):
         argv = six(argv)

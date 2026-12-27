@@ -267,7 +267,7 @@ async function readLog() {
 }
 
 const plain = () => offered().filter(c => source(c) === null && !hasFields(c));  // needs nothing: just a button
-const inPool = c => c.words[0] === "pool" || c.words[0] === "model";
+const inPool = c => c.words[0] === "pool";
 const simple = c => button(c.label, () => run(c, []), style(c), false, c.help);
 
 // the buttons of one server: what changes it, the extra buttons of options (a dry run), then what only reads
@@ -298,9 +298,8 @@ function build() {
     serverRows[name] = { ...row, info, mark };
   }
   for (const c of offered().filter(isForm)) {
-    const group = c.words[0];
-    if (group === "pool") $("poolforms").append(form(c));
-    else $(group === "model" ? "modelforms" : "otherforms").append(el("details", { open: c.pick }, el("summary", { textContent: c.label, title: c.help }), form(c)));
+    if (inPool(c) && ["group", "mode"].includes(c.words[1])) $("poolforms").append(form(c));
+    else $(inPool(c) ? "modelforms" : "otherforms").append(el("details", { open: c.pick }, el("summary", { textContent: c.label, title: c.help }), form(c)));
   }
   reader = offered().find(c => c.reads && inRows(c, "servers")) || null;
   $("logsection").hidden = !reader;

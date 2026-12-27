@@ -126,12 +126,12 @@ def web_checks(d, env, cli):
         code, text = get("/api/spec", key)
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
-        check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["model", "switch"] in [c["words"] for c in spec["commands"]]
+        check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
               and set(spec["servers"]) == {"muse", "qwen", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
-                                       ("two servers at once", "start", ["muse", "qwen"], {}), ("an option as a name", "model remove", ["--off"], {}),
+                                       ("two servers at once", "start", ["muse", "qwen"], {}), ("an option as a name", "pool remove", ["--off"], {}),
                                        ("an unknown option", "start", ["muse"], {"nope": True}), ("an option it does not offer", "start", ["muse"], {"port": "1"}),
                                        ("options for the pool server", "start", ["pool"], {"extra": "--x"}), ("options where none go", "stop", ["muse"], {"extra": "x"})):
             code, got = run(key, words, *args, **more)
@@ -151,13 +151,13 @@ def web_checks(d, env, cli):
         code, dry = run(key, "start", "muse", dry_run=True, extra="-- --flash-attn")
         check("web: a dry run with engine options starts nothing", "--dry-run" in dry["command"] and not os.path.exists(d + "/state/muse.json"), dry)
         check("web: stop", got["code"] == 0 and "muse   stopped" in got["output"], got)
-        code, got = run(key, "pool add", "big", gpus="0")
-        code, added = run(key, "model add", "muse", pool="big", extra="--ctx 4096 --chat 'two words'")
+        code, got = run(key, "pool group", "big", gpus="0")
+        code, added = run(key, "pool add", "muse", pool="big", extra="--ctx 4096 --chat 'two words'")
         with open(d + "/web-pools.json") as f:
             saved = json.load(f)
         check("web: add a card pool and a model", got["code"] == 0 and added["code"] == 0
               and saved["pools"]["muse"] == {"engine": "muse", "gpus": "big", "args": ["--ctx", "4096", "--chat", "two words"]}, (got, added, saved))
-        code, got = run(key, "model add", "other", engine="muse", gpus="0")
+        code, got = run(key, "pool add", "other", engine="muse", gpus="0")
         check("web: a refusal of the tool arrives as it is", code == 200 and got["code"] != 0 and "GPU 0 is in" in got["output"], got)
         r = cli("status", "--json")
         state = json.loads(r.stdout)
@@ -271,7 +271,7 @@ def pool_checks(d, env, cli):
     url = "http://127.0.0.1:%d" % port
     cli("pool", "add", "big", "--gpus", "0")
     r = cli("pool", "add", "small", "--gpus=1", "--vram", "3000")
-    check("pool add: groups of cards", r.returncode == 0 and cfg()["gpu_pools"] == {"big": {"gpus": [0]}, "small": {"gpus": [1], "vram": 3000}}, out(r))
+    check("the old \"pool add NAME --gpus\" still names a group of cards", r.returncode == 0 and cfg()["gpu_pools"] == {"big": {"gpus": [0]}, "small": {"gpus": [1], "vram": 3000}}, out(r))
     r = cli("pool", "add", "gone", "--gpus", "5")
     check("pool add: a card this PC does not have is refused", r.returncode != 0 and "no GPU 5" in r.stderr and "gone" not in cfg()["gpu_pools"], out(r))
     r = cli("model", "add", "muse", "--pool", "big", "--", "--ctx", "4096")
@@ -295,7 +295,7 @@ def pool_checks(d, env, cli):
     check("pool: every model with where it is and what it does", "model muse" in r.stdout and "pool big" in r.stdout and "not loaded" in r.stdout
           and url + "/v1" in r.stdout, out(r))
     r = cli("model", "load", "qwen")
-    check("load on a taken card is refused, naming switch", r.returncode != 0 and "model switch qwen" in r.stderr and cfg()["pools"]["qwen"]["off"] is True, out(r))
+    check("load on a taken card is refused, naming switch", r.returncode != 0 and "pool switch qwen" in r.stderr and cfg()["pools"]["qwen"]["off"] is True, out(r))
 
     first = server()
     r = cli("model", "switch", "qwen")
@@ -339,7 +339,11 @@ def pool_checks(d, env, cli):
     check("... status shows it as failed", "bad        failed" in r.stdout, out(r))
     r = cli("model", "remove", "bad")
     check("model remove", r.returncode == 0 and "bad" not in cfg()["pools"] and ask("bad")[0] == 404, out(r))
-    r = cli("model", "add", "qwen2", "--like", "qwen")
+    r = cli("pool", "swap", "qwen", "muse")
+    check("pool swap: the old one is unloaded, the new one answers", r.returncode == 0 and ask("muse")[0] == 200 and ask("qwen")[0] == 503, out(r))
+    r = cli("pool", "swap", "muse", "qwen")
+    check("... and back", r.returncode == 0 and ask("qwen")[0] == 200 and ask("muse")[0] == 503, out(r))
+    r = cli("pool", "add", "qwen2", "--like", "qwen")
     code, copy = ask("qwen2")
     check("a copy answers under its own name, from the one server, as one more user", r.returncode == 0 and code == 200
           and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel 2" in " ".join(copy["args"]) and server() == first, out(r))
@@ -461,8 +465,11 @@ def six_checks(d, env, cli):
     r = cli()
     check("six: without a word it is status", r.returncode == 0 and "nothing is running" in r.stdout and "models  :" in r.stdout, r.stdout + r.stderr)
     r, full = cli("help"), cli("help", "--all")
-    check("six: help is short, --all has the older commands", "bun-engine get [MODEL]" in r.stdout and "model add" not in r.stdout
-          and "model add" in full.stdout, r.stdout)
+    check("six: help is short, --all has the older commands", "bun-engine get [MODEL]" in r.stdout and "pool add" not in r.stdout
+          and "pool add MODEL" in full.stdout, r.stdout)
+    r, old = cli("pool", "swap", "muse"), cli("model", "unload", "nothing")
+    check("pool: swap wants two names; the old word \"model\" still works", "usage: bun-engine pool swap OLD NEW" in r.stderr
+          and "no model \"nothing\"" in old.stderr, r.stderr + old.stderr)
     r = cli("get")
     check("six: get lists the models", r.returncode == 0 and all(n in r.stdout for n in ("qwen", "muse", "embed", "speak")), r.stdout + r.stderr)
     r = cli("get", "qwen")
