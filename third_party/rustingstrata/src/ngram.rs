@@ -171,23 +171,6 @@ pub fn ngram_simple_draft_eos(
     tokens[match_pos + n..match_pos + n + take].to_vec()
 }
 
-/// bun-engine, after DraftBridge (arXiv 2612.23924), linear only: the model's first drafted tokens help to find the place.
-/// Looks for the last `key` tokens of `history` + `drafted` earlier in that text (latest place first) and returns up to
-/// `max` tokens that followed them. `drafted` is the current token and at least one drafted token; EOS ends the answer.
-pub fn bridge_extend(history: &[u32], drafted: &[u32], key: usize, max: usize, eos: &[u32]) -> Vec<u32> {
-    let total = history.len() + drafted.len();
-    if key == 0 || max == 0 || drafted.len() < 2 || total <= key {
-        return Vec::new();
-    }
-    let at = |i: usize| if i < history.len() { history[i] } else { drafted[i - history.len()] };
-    for end in (key..total).rev() {
-        if (0..key).all(|j| at(end - key + j) == at(total - key + j)) {
-            return (end..total).take(max).map(at).take_while(|t| !eos.contains(t)).collect();
-        }
-    }
-    Vec::new()
-}
-
 /// Multi-order rolling suffix matcher (n = 16 -> 4, plus unanimous-repeat n = 3) returning `(draft, matched_n)`.
 pub fn suffix_draft_with_order(tokens: &[u32], sampled: u32, max_draft: usize, eos: &[u32]) -> (Vec<u32>, usize) {
     let cur_len = tokens.len();
@@ -938,6 +921,8 @@ pub struct NgramDrafter {
     pub cfg: NgramConfig,
     pub history: Vec<u32>,
     eos: Vec<u32>,
+    /// bun-engine: round times of this request, for DraftBridge's gate.
+    pub bridge: crate::draftbridge::Timings,
     map_k: Option<NgramMap>,
     map_k4v: Option<NgramMap>,
     mod_state: Option<NgramMod>,
@@ -998,6 +983,7 @@ impl NgramDrafter {
             last_draft_len: 0,
             last_matched_n: 0,
             short_cooldown: 0,
+            bridge: Default::default(),
         })
     }
 
@@ -1014,7 +1000,11 @@ impl NgramDrafter {
         }
     }
 
+    /// Token ids that end an answer.
+    pub fn eos(&self) -> &[u32] { &self.eos }
+
     pub fn reset(&mut self) {
+        self.bridge.clear();
         self.flush_dynamic_context();
         self.history.clear();
         self.nc_context.clear();
@@ -1040,6 +1030,7 @@ impl NgramDrafter {
         }
         self.history.clear();
         self.history.extend_from_slice(prompt);
+        self.bridge.clear();
         self.last_used = None;
         self.last_draft_len = 0;
         self.last_matched_n = 0;
@@ -1060,11 +1051,6 @@ impl NgramDrafter {
         let d = self.draft(sampled, max_draft);
         let n = if d.is_empty() { 0 } else { self.last_matched_n };
         (d, n)
-    }
-
-    /// `bridge_extend` over this drafter's text, with a key of 4 tokens.
-    pub fn bridge(&self, drafted: &[u32], max: usize) -> Vec<u32> {
-        bridge_extend(&self.history, drafted, 4, max, &self.eos)
     }
 
     /// Propose up to `max_draft` tokens following `sampled` (which is not yet in `self.history`).

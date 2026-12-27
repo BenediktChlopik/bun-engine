@@ -726,6 +726,10 @@ struct MtpHead {
     /// Count of out-of-shortlist tokens seen in the current sequence; >4 auto-disables shortlist cleanly.
     short_oob: std::cell::Cell<u64>,
     use_short: std::cell::Cell<bool>,
+    /// bun-engine: scores left in `logits` row 0 by the last run of the head (0: none), for `draft_share`.
+    scored: usize,
+    /// bun-engine: verify times by number of drafts, for `STRATA_SPECFIT`.
+    costs: crate::specfit::Costs,
 }
 
 fn parse_mtp_adapt_thresh(s: &str) -> Option<(u32, u32)> {
@@ -1360,7 +1364,11 @@ impl<'a> GpuModel<'a> {
         // The draft head goes with the last layers (a split model's last part): it reads their hidden rows.
         let mtp = k > 0 && c.n_nextn > 0 && range.end == c.n_layer;
         let nsnap = if k > 0 {
-            k.min(SNAP_MAX)
+            // bun-engine: with context drafts (`snap`), more states than the head drafts, so that those can be longer
+            let asked = std::env::var("STRATA_SNAP_DRAFTS").ok();
+            let bridge = std::env::var_os("STRATA_DRAFTBRIDGE").is_some_and(|v| v == "1");
+            let more = if snap { crate::draftbridge::snapshots(asked.as_deref(), bridge) } else { 0 };
+            k.max(more).min(SNAP_MAX).min(gpu.verify_rows() - 1)
         } else if snap {
             SNAP_MAX.min(gpu.verify_rows() - 1)
         } else {
@@ -1661,6 +1669,8 @@ impl<'a> GpuModel<'a> {
                     short: None,
                     short_oob: std::cell::Cell::new(0),
                     use_short: std::cell::Cell::new(false),
+                    scored: 0,
+                    costs: Default::default(),
                 })
             } else {
                 let short = build_shortlist(m, &*gpu, output.as_ref())?;
@@ -1687,6 +1697,8 @@ impl<'a> GpuModel<'a> {
                     short,
                     short_oob: std::cell::Cell::new(0),
                     use_short: std::cell::Cell::new(has_short),
+                    scored: 0,
+                    costs: Default::default(),
                 })
             }
         } else { None };
@@ -5007,6 +5019,19 @@ impl<'a> GpuModel<'a> {
     /// main model rejects (`rollback`). Greedy picks the target's argmax of the verify forward, which can differ from plain
     /// `step` decoding at a near tie (other kernels, adaptive draft length); sampling keeps the exact target distribution.
     pub fn spec_step(&mut self, t: u32, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
+        self.spec_step_with(t, row, smp, false)
+    }
+
+    /// bun-engine: the draft head's probability of the token its last run chose (0.5 where it has no scores of its own).
+    fn draft_share(&self) -> anyhow::Result<f64> {
+        let t = self.tail();
+        let n = t.mtp.as_ref().map_or(0, |h| h.scored);
+        if n == 0 { return Ok(0.5); }
+        Ok(crate::specfit::top_share(&t.gpu.get::<f32>(&t.logits, 0, n)?))
+    }
+
+    /// `spec_step`; `bridge`: also draft from the context (DraftBridge, needs the drafter of `--spec-type` for its text).
+    fn spec_step_with(&mut self, t: u32, row: usize, smp: &mut Sampler, bridge: bool) -> anyhow::Result<(Vec<u32>, u32, usize)> {
         if self.tail().dflash.is_some() {
             return self.dflash_spec_step(t, smp);
         }
@@ -5048,27 +5073,55 @@ impl<'a> GpuModel<'a> {
         } else {
             k
         };
+        // bun-engine: DraftBridge (`draftbridge.rs`) and SpecFit's chain form (`specfit.rs`), both off unless asked.
+        let bridge = bridge && self.ngram.is_some();
+        let specfit = std::env::var_os("STRATA_SPECFIT").is_some_and(|v| v == "1");
+        // the longest chain that can be rolled back and still fits the window
+        let most = (if self.has_delta() { self.nsnap } else { self.tmax() - 1 }).min(self.tmax() - 1).min(self.ctx.saturating_sub(self.pos + 1));
         let mut toks = vec![t];
+        let mut p = Vec::new();
         let mut hid = self.row_ptr(row + 1 - nf);
-        for i in 0..k_eff {
-            let d = if i == 0 { self.mtp_run(&first, hid, true)? } else { self.mtp_run(&toks[i..=i], hid, true)? };
-            hid = self.tail().mtp.as_ref().unwrap().x.addr() + 4 * ((if i == 0 { nf } else { 1 } - 1) * self.row_width()) as u64;
-            toks.push(d);
+        let known = self.ngram.as_ref().filter(|ng| bridge && ng.bridge.gate())
+            .and_then(|ng| crate::draftbridge::alone(&ng.history, t, most, ng.eos()));
+        let drafted = known.is_none();
+        let t_draft = std::time::Instant::now();
+        if let Some(chain) = known {
+            // The gate: drafting is dear and the text has a candidate. The head only takes the tokens.
+            self.mtp_run(&first, hid, false)?;
+            toks.extend(chain);
+        } else {
+            for i in 0..k_eff {
+                let d = if i == 0 { self.mtp_run(&first, hid, true)? } else { self.mtp_run(&toks[i..=i], hid, true)? };
+                hid = self.tail().mtp.as_ref().unwrap().x.addr() + 4 * ((if i == 0 { nf } else { 1 } - 1) * self.row_width()) as u64;
+                if bridge || specfit { p.push(self.draft_share()?); }
+                toks.push(d);
+            }
         }
-        // bun-engine: STRATA_DRAFTBRIDGE=1 lengthens the head's draft with text from the context (needs --spec-type).
-        if std::env::var_os("STRATA_DRAFTBRIDGE").is_some_and(|v| v == "1") {
-            let most = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
-            let most = most.min(self.tmax() - 1).min(self.ctx.saturating_sub(self.pos + 1));
-            let more = self.ngram.as_ref().map_or_else(Vec::new, |ng| ng.bridge(&toks, most.saturating_sub(toks.len() - 1)));
-            toks.extend(more);
+        let draft_secs = drafted.then(|| t_draft.elapsed().as_secs_f64());
+        let mut heads_chain = drafted;
+        if drafted && bridge {
+            let chain = self.ngram.as_ref().map(|ng| crate::draftbridge::chain(&ng.history, t, &toks[1..], &p, most, ng.eos()));
+            if let Some(chain) = chain.filter(|c| c[..] != toks[1..]) {
+                toks.truncate(1);
+                toks.extend(chain);
+                heads_chain = false;
+            }
+        }
+        if specfit && heads_chain {
+            let keep = self.tail_mut().mtp.as_mut().unwrap().costs.choose(&p);
+            toks.truncate(keep + 1);
         }
         let m = toks.len() - 1;
         let start = self.pos;
+        let t_verify = std::time::Instant::now();
         let (n, next) = if smp.temp <= 0.0 {
             self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
         } else {
             self.verify_spec_sampled(&toks, smp)?
         };
+        let verify_secs = t_verify.elapsed().as_secs_f64();
+        if bridge { if let Some(ng) = self.ngram.as_mut() { ng.bridge.add(draft_secs, verify_secs); } }
+        if specfit { self.tail_mut().mtp.as_mut().unwrap().costs.add(m, verify_secs); }
         self.drafts.0 += m;
         self.drafts.1 += n;
         if n < m { self.rollback(start, n + 1)?; }
@@ -5076,11 +5129,14 @@ impl<'a> GpuModel<'a> {
         let h = self.tail_mut().mtp.as_mut().unwrap();
         h.pos = hp + 1;
         h.pend = toks[1..=n].to_vec();
-        h.adapt_window = ((h.adapt_window << 1) | u16::from(n > 0)) & 0x0FFF;
-        if adaptive && n == 0
-            && adaptive_pause_after_miss(hits12, hits6, partially_resident, is_eagle)
-        {
-            h.adapt_skip = if is_eagle { 2 } else { 3 };
+        // A step that drafted nothing says nothing about the head.
+        if m > 0 {
+            h.adapt_window = ((h.adapt_window << 1) | u16::from(n > 0)) & 0x0FFF;
+            if adaptive && n == 0
+                && adaptive_pause_after_miss(hits12, hits6, partially_resident, is_eagle)
+            {
+                h.adapt_skip = if is_eagle { 2 } else { 3 };
+            }
         }
         toks.truncate(n + 1);
         Ok((toks, next, n))
@@ -5090,6 +5146,13 @@ impl<'a> GpuModel<'a> {
     /// uses zero-cost high-confidence suffix bursts when matched, falls back to `dflash_spec_step` / `spec_step` on misses,
     /// keeps DFlash KV / `MtpHead` synchronized across N-gram steps, and feeds verified tokens back into `NgramDrafter`.
     pub fn hybrid_spec_step(&mut self, t: u32, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
+        // bun-engine: with STRATA_DRAFTBRIDGE=1 the context drafts come through DraftBridge, beside the draft head.
+        if std::env::var_os("STRATA_DRAFTBRIDGE").is_some_and(|v| v == "1") && self.ngram.is_some()
+            && self.tail().mtp.is_some() && self.tail().dflash.is_none() && self.tail().ext_draft.is_none() {
+            let (toks, next, n) = self.spec_step_with(t, row, smp, true)?;
+            if let Some(ng) = self.ngram.as_mut() { ng.accept(&toks); }
+            return Ok((toks, next, n));
+        }
         let max_draft = if self.has_delta() {
             self.nsnap
         } else {
@@ -5304,6 +5367,11 @@ impl<'a> GpuModel<'a> {
         if self.finish(nt, gq, Some((hid, head, short_on)))? && head { d = self.gpu.get::<i32>(&self.amax, 0, 1)?[0] as u32; }
         let h = self.mtp.as_mut().unwrap();
         h.pos += nt;
+        h.scored = match (head && h.eagle.is_none(), short_on) {
+            (false, _) => 0,
+            (true, true) => h.short.as_ref().map_or(0, |s| s.ids.len()),
+            (true, false) => c.n_vocab,
+        };
         if let Some(eg) = &h.eagle {
             if head { d = eg.cfg.d2t.get(d as usize).copied().unwrap_or(d as i32) as u32; }
             return Ok(d);

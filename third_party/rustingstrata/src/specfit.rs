@@ -1,5 +1,7 @@
-//! bun-engine: the draft tree choice of SpecFit (arXiv 2610.15417, algorithm 1). **Not wired into the engine**: it has no
-//! tree verification and no prediction of a draft's experts yet. Pure CPU code.
+//! bun-engine: the draft choice of SpecFit (arXiv 2610.15417). Pure CPU code.
+//! `select` is the paper's algorithm 1 on a tree; the engine does **not** use it, it has no tree verification and no
+//! prediction of a draft's experts. With `STRATA_SPECFIT=1` the engine uses the chain form (`Costs`): of the drafter's
+//! chain, verify the length with the most expected tokens per measured second (experts count only through that time).
 
 /// A drafted token below `parent` (`None`: below the root, the token already decided).
 pub struct Node {
@@ -53,6 +55,68 @@ pub fn select(pool: &[Node], root: &[u64], lat: &Latency) -> Vec<usize> {
     best.map_or_else(Vec::new, |b| b.4)
 }
 
+/// The probability of the best of `scores` (logits): softmax at the maximum.
+pub fn top_share(scores: &[f32]) -> f64 {
+    let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let sum: f64 = scores.iter().map(|&s| f64::from(s - max).exp()).sum();
+    if sum > 0.0 { 1.0 / sum } else { 0.0 }
+}
+
+/// How many drafts of a chain to verify: `p` their probabilities one after the other, `time[n]` what a verify with `n`
+/// drafts takes (`None`: not measured). The whole chain while its own time is unknown. Ties: the shorter one.
+pub fn chain_cut(p: &[f64], time: &[Option<f64>]) -> usize {
+    if time.get(p.len()).copied().flatten().is_none() {
+        return p.len();
+    }
+    let (mut mass, mut tokens, mut best) = (1.0, 1.0, (0, f64::NEG_INFINITY));
+    for n in 0..=p.len() {
+        if n > 0 {
+            mass *= p[n - 1];
+            tokens += mass;
+        }
+        if let Some(t) = time[n].filter(|&t| t > 0.0) {
+            if tokens / t > best.1 {
+                best = (n, tokens / t);
+            }
+        }
+    }
+    best.0
+}
+
+/// Longest chain whose time is kept.
+const MOST: usize = 16;
+
+/// Times of verify steps by their number of drafts, for `chain_cut`.
+#[derive(Default)]
+pub struct Costs {
+    mean: [f64; MOST + 1],
+    seen: [u32; MOST + 1],
+    steps: u32,
+}
+
+impl Costs {
+    /// The first time of a length is not kept: the backend records its launches then.
+    pub fn add(&mut self, drafts: usize, seconds: f64) {
+        let Some(seen) = self.seen.get_mut(drafts) else { return };
+        match *seen {
+            0 => {}
+            1 => self.mean[drafts] = seconds,
+            _ => self.mean[drafts] += 0.2 * (seconds - self.mean[drafts]),
+        }
+        *seen = seen.saturating_add(1);
+    }
+
+    /// Drafts to verify out of `p.len()`. Every 8th step takes another length in turn, so that its time gets known.
+    pub fn choose(&mut self, p: &[f64]) -> usize {
+        self.steps = self.steps.wrapping_add(1);
+        if self.steps % 8 == 0 {
+            return (self.steps / 8) as usize % (p.len() + 1);
+        }
+        let time: Vec<Option<f64>> = (0..=p.len()).map(|n| (self.seen.get(n).copied().unwrap_or(0) > 1).then(|| self.mean[n])).collect();
+        chain_cut(p, &time)
+    }
+}
+
 /// Depth of `node`: 1 below the root.
 pub fn depth(pool: &[Node], node: usize) -> usize {
     std::iter::successors(Some(node), |&i| pool[i].parent).count()
@@ -94,6 +158,45 @@ mod tests {
         let pool = [node(None, 0.9, 0), node(None, 0.8, 0), node(None, 0.7, 0)];
         assert_eq!(select(&pool, &[1], &Latency { b: &[10.0, 10.0], beta: 0.0 }), vec![0]);
         assert!(select(&[], &[1], &Latency { b: &B, beta: 1.0 }).is_empty());
+    }
+
+    #[test]
+    fn probability_of_the_best() {
+        assert!((top_share(&[1.0, 1.0]) - 0.5).abs() < 1e-9);
+        assert!(top_share(&[50.0, 1.0, 1.0]) > 0.999);
+    }
+
+    #[test]
+    fn a_chain_is_cut_where_more_does_not_pay() {
+        let t = |x: &[f64]| x.iter().map(|&v| Some(v)).collect::<Vec<_>>();
+        assert_eq!(chain_cut(&[0.9, 0.9], &t(&[10.0, 11.0, 12.0])), 2);
+        assert_eq!(chain_cut(&[0.05, 0.9], &t(&[10.0, 14.0, 18.0])), 0, "an unlikely first draft");
+        assert_eq!(chain_cut(&[0.9, 0.05], &t(&[10.0, 11.0, 15.0])), 1);
+        assert_eq!(chain_cut(&[0.05], &[Some(10.0), None]), 1, "unknown: keep it and measure it");
+        assert_eq!(chain_cut(&[], &[Some(10.0)]), 0);
+    }
+
+    #[test]
+    fn a_chain_cut_is_the_tree_choice_on_a_chain() {
+        let b = [10.0, 12.0, 15.0, 19.0];
+        let time: Vec<_> = b.iter().map(|&v| Some(v)).collect();
+        for p in [[0.9, 0.9, 0.9], [0.3, 0.9, 0.9], [0.99, 0.2, 0.9], [0.05, 0.05, 0.05]] {
+            let pool = [node(None, p[0], 0), node(Some(0), p[0] * p[1], 0), node(Some(1), p[0] * p[1] * p[2], 0)];
+            assert_eq!(select(&pool, &[], &Latency { b: &b, beta: 0.0 }).len(), chain_cut(&p, &time), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn times_are_learned_and_other_lengths_tried() {
+        let mut c = Costs::default();
+        for _ in 0..3 {
+            c.add(0, 10.0);
+            c.add(1, 30.0);
+        }
+        c.add(99, 1.0); // out of range: ignored
+        let chosen: Vec<usize> = (0..16).map(|_| c.choose(&[0.5])).collect();
+        assert_eq!(chosen[0], 0, "a draft that triples the time does not pay");
+        assert!(chosen.contains(&1), "tried now and then: {chosen:?}");
     }
 
     #[test]
