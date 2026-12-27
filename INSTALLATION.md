@@ -1047,6 +1047,16 @@ Settings are the same env vars as `scripts/start_server.sh` (`-e CARDS=3 -e GPU=
 Notes: the server listens on 0.0.0.0 inside the container, so set `API_KEY` before publishing the port beyond localhost.
 Hugepages / the host's IOMMU setup stay on the host. **The image was written but not built or run in this session**; report the first build error verbatim.
 
+**A long-running container for Strata** (reported by gredo11dev from Unraid, [#26](https://github.com/BenediktChlopik/bun-engine/issues/26); not
+reproduced here):
+
+- Start it with `docker run --init ...`. Without an init that collects ended processes (`sleep infinity` as the first process), a killed server
+  stays as a zombie and Strata refuses to start ("lost host child is still present"). Stop it with `strata launch --stop`, not `kill`;
+  `docker restart NAME` clears the zombies.
+- `docker exec -d` after your SSH session has ended can fail with `runc-process...: no such file or directory` or a misleading
+  `"python3": executable file not found`, because the host removed `/run/user/0`. Keep the session open, or run `loginctl enable-linger root`
+  on the host (not tried on Unraid).
+
 ## 10. What to report back to the human
 
 1. Which sections you completed and the output of every check.
