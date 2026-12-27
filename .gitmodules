@@ -15,3 +15,10 @@
 	branch = main
 	shallow = true
 	ignore = dirty
+[submodule "third_party/rustingstrata"]
+	path = third_party/rustingstrata
+	url = https://github.com/RustingStudio/RustingStrata
+	# a tag, not main: stays at 1.9.0, the version gredo11dev tests with (reported faster than newer ones)
+	branch = v1.9.0
+	shallow = true
+	ignore = dirty

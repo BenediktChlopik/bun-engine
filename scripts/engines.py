@@ -22,8 +22,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-ENGINES = ("llama.cpp", "strata", "bantam")  # third_party/<name>
-PATCHED = ("llama.cpp", "strata")  # bantam is the user's own fork: change it there
+ENGINES = ("llama.cpp", "strata", "rustingstrata", "bantam")  # third_party/<name>
+PATCHED = ("llama.cpp", "strata", "rustingstrata")  # bantam is the user's own fork: change it there
 LOCAL = "zz-local.patch"  # the edits; the name sorts behind every numbered patch
 LOCAL_HEADER = b"bun-engine: edits made in third_party/%s, saved by scripts/engines.py.\n\n"
 HOOK = "# bun-engine: a commit holds the edits made in third_party/ (scripts/engines.py)"

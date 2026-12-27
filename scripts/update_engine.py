@@ -127,6 +127,8 @@ def tests(name):
             engines.say("no nvcc: Strata itself is not compiled here")
             return checks
         return checks + [[python, tool, "strata", "build"]]
+    if name == "rustingstrata":
+        return [[python, ROOT + "/tests/bantam/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
     return [[python, ROOT + "/tests/bantam/cli_check.py"]]
 
 

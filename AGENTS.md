@@ -3,7 +3,7 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). Third engine: RustingStrata (`rusting`, Qwen4), which reads prompts fastest on a GTX 1660. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
   our own switches for it; nothing has been measured there by us.
 - **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
@@ -90,12 +90,17 @@
 
 ## Engines: submodules plus patches (`scripts/engines.py`)
 
-- One llama.cpp and one Strata. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
-  patch in `patches/<engine>/`, applied in name order. Forks go in as patches on these two, not as further engines.
+- One llama.cpp, one Strata and one RustingStrata. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
+  patch in `patches/<engine>/`, applied in name order. Forks go in as patches on these, not as further engines.
 - Just edit the files in `third_party/<engine>`. A build or a commit saves the edits to `patches/<engine>/zz-local.patch` by itself (git hook),
   and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble
   that says where it came from and what switches it on.
 - A change that upstream behaviour does not need is off unless a switch names it.
+- **RustingStrata stays at 1.9.0.** The user reported on 27 December 2026 that 1.9.0 was faster in tests, and wants it for **gredo11dev's tests** (GTX 1660,
+  31 GiB of RAM). `.gitmodules` therefore names the tag `v1.9.0` as its branch, so `update_engine.py` and the daily job do not move it. Do not update it
+  without a new measurement on that card and the user's word. Compare other engines and versions with 1.9.0 at the same settings: UD-IQ3_XXS, 256K,
+  `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens (28-32 tok/s, prompts 343-366; issues #23, #30, #31).
+- RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
 - `third_party/bantam` is the user's own fork: change it there, not with a patch.
 
 ## Environment (ternary path, the original project's machine; not the target PC)
