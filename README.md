@@ -20,14 +20,15 @@ A ticked box means the code is on `main`. **It does not mean it was run for real
 - [x] Muse (3-bit or Q4_K) also on Strata, to compare: `strata setup --muse`, `muse --strata` ([how](docs/muse.md#muse-on-strata))
 - [x] Faster drafting for Muse: from files and earlier requests, and draft length by confidence ([#7](https://github.com/BenediktChlopik/bun-engine/issues/7))
 - [x] `bun-engine`: command line tool, [web page](#-web-page) and [pool](#-several-models-the-pool), with several Qwen4 side by side
-- [x] `embed` (embeddings on the CPU) and `measure muse|qwen` (one report of all measuring steps)
+- [x] `embed` (embeddings on the CPU) and `measure muse|qwen|rusting` (one report of all measuring steps)
 - [x] `speak`: text to speech with NeuTTS Mini 1 on the CPU ([how](INSTALLATION.md#speech-text-to-speech), [#19](https://github.com/BenediktChlopik/bun-engine/issues/19))
 - [x] `lora`: tools to check, convert and load a coding adapter, not yet run with the real one ([#2](https://github.com/BenediktChlopik/bun-engine/issues/2))
 - [x] `strata build` and the measuring tools for LuckySpec ([#3](https://github.com/BenediktChlopik/bun-engine/issues/3))
 - [x] StepJEPA prototype: tried, no better than answering directly ([#4](https://github.com/BenediktChlopik/bun-engine/issues/4))
 - [x] Parts of Strata forks for the RTX 3060: three kernels, a second Muse engine, `pool mode per-card|bundled` ([how](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
 - [x] A second Qwen4 engine for the GTX 1660 and RTX 2060, [RustingStrata](third_party/rustingstrata), source included: `rusting build | run`
-  ([how](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060); not run on a card here)
+  ([how](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060); not run on a card here). New and untested:
+  `rusting run --bridge` and `--specfit`, compared by `measure rusting` ([#22](https://github.com/BenediktChlopik/bun-engine/issues/22))
 - [x] `hardware`: names what slows this PC down (PCIe, RAM, cooling, disk), without root ([`bin/bun-engine hardware`](scripts/hardware.py))
 - [x] A [measuring protocol](docs/benchmarking.md): texts, window sizes, warm-up, repeats, one command per run
 - [x] Boards stop cleanly when one fails or gets too hot, instead of answering wrongly ([how](docs/bantam.md#emergency-stop); simulated boards only)

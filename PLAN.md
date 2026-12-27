@@ -219,6 +219,8 @@ Speed figures in these issues are estimates or were reported by others; none was
 - [ ] **Which engine on these cards:** same prompts and card, [RustingStrata](INSTALLATION.md#rustingstrata-a-second-engine-for-the-gtx-1660-and-rtx-2060)
       (`rusting build`, `rusting run`) against `strata`, on the GTX 1660 and the RTX 2060: tok/s, RAM with 16 GB, and whether the answers are the same.
       Built into the repository on 26 December 2026, never run on a card.
+- [ ] **Which drafting pays off there:** `scripts/bantam.sh measure rusting` on the GTX 1660: plain, `--fast`, `--fast --bridge`, `--mtp 4`
+      with and without `--specfit` ([#22](https://github.com/BenediktChlopik/bun-engine/issues/22)); tok/s, same answers, what was read from disk.
 
 **Music**
 
