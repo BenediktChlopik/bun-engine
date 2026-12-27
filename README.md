@@ -3837,6 +3837,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-27
 
 - **[Guide for an RTX 2060](#with-the-rtx-2060)** with Strata or RustingStrata, and the [RustingStrata guide](#rustingstrata-the-third-engine) in three steps. **Never run on an RTX 2060.**
+- **Fix:** `strata tune` and `rusting tune` dropped `--main 0` and `--mtp 0`, so with two cards they could tune the wrong one, and `rusting check` compared with drafts on.
 - **30 tok/s writing and 300 reading on a GTX 1660, reached in a user's run** ([table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december)): 33.4 and 368 with Strata and
   8,192 tokens of the window on the card. `strata run` now does that by itself on a card of 8 GB or less. **Not repeated by us.**
 - **Tuning can be stopped** ([how](#7a-nvidia-gpus-with-strata-recommended-for-gpus)): `strata tune` and `rusting tune` save every try and go on with the same command, show

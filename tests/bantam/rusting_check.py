@@ -165,6 +165,8 @@ with tempfile.TemporaryDirectory() as d:
     check("check before tune: says what to run", code != 0 and "rusting tune" in out, out)
     code, out = rusting("tune", "--dry-run", **fast)
     check("tune --dry-run starts nothing", code == 0 and "rusting run" in out and not tuned(), out)
+    code, out = rusting("tune", "--dry-run", "--main", "0", "--mtp", "0", **fast)
+    check("tune: card 0 and 0 drafts are values, not \"off\"", code == 0 and "--main 0" in out and "--mtp 0" in out, out)
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "--chunk 2048", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)

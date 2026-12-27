@@ -24,7 +24,7 @@ def command(c, port=None):
     """run options of one try"""
     cmd = []
     for k, v in c["args"].items():
-        cmd += [] if v in (None, False) else [k] if v is True else [k, str(v)]
+        cmd += [] if v is None or v is False else [k] if v is True else [k, str(v)]
     for k, v in c["set"].items():
         cmd += ["--set", "%s=%s" % (k, v)]
     return cmd + (["--port", str(port)] if port else []) + (["--"] + c["extra"] if c["extra"] else [])
@@ -251,7 +251,7 @@ def tries(argv, total=None):
         nonlocal best
         old = best["config"] if best else first
         c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
-        c["args"] = {k: v for k, v in c["args"].items() if v not in (None, False)}
+        c["args"] = {k: v for k, v in c["args"].items() if v is not None and v is not False}
         if any(r["config"] == c and (key in r or "error" in r) for r in results):
             return False
         fill = a.fill if key in ("filled", "both") else 0
