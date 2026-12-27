@@ -3311,7 +3311,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       2. Port `3f899655` (reading ahead) and `e7a31c79` (experts in the prompt buffer) as patches, off unless asked.
       3. Then the small window cache on the card (`4cfd12d8`), the only one aimed at a window kept in RAM.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
-      with 16 GB, and with a full 256K prompt, nothing is known. Keep it at 1.9.0 for these comparisons.
+      with 16 GB, and with a full 256K prompt, nothing is known. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
       from the disks, and in its last row Strata's own clocks per phase.
 - [ ] **Less RAM** ([`--ram file`](#less-ram), the new default): RAM in use and tok/s against `--ram all`; `measure qwen` has both. With 16 GB, is
@@ -3911,7 +3911,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **`measure` reports how fast the long prompt itself was read**, and `--only =NAME` takes exactly one setting: Strata and RustingStrata can be
   compared on the same prompt. Tested with stand-ins.
 - **RustingStrata is back, as the third engine** ([guide](#rustingstrata-the-third-engine)): `rusting build | run`, `start rusting`, `measure rusting`. Now a
-  submodule with patches like the others, held at 1.9.0 for gredo11dev's tests. 256K by default, with the settings that start on a 6 GB card. **The launcher is
+  submodule with patches like the others, first held at 1.9.0 for gredo11dev's tests. 256K by default, with the settings that start on a 6 GB card. **The launcher is
   tested with stand-ins; this build has not run on a card.**
 - **300 tok/s for prompts on a GTX 1660, the goal:** `strata tune --prompt` measures unseen prompts, shows which part takes the time and keeps what
   reads faster. New Strata patch 09 (`STRATA_BF16_F32=1`): the hyper-connections no longer go through BF16, which this card has no hardware for.
