@@ -716,10 +716,27 @@ bin/bun-engine download UD-IQ3_XXS              # about 28 GB; not again if you 
 bin/bun-engine rusting build                    # check: a line starting with "built   :"
 bin/bun-engine start rusting --dry-run          # check: "card    :" names the GTX 1660
 bin/bun-engine start rusting                    # check: "ready   : http://127.0.0.1:8080/v1"
-bin/bun-engine rusting tune                     # optional: keeps the fastest settings for this window; stop the server first
+bin/bun-engine stop rusting                     # the tuning needs the card for itself
+bin/bun-engine rusting tune                     # one to two hours; check: a line starting with "best    :"
+bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
+bin/bun-engine start rusting                    # now with the tuned settings
 bin/bun-engine measure rusting --ctx 262144     # eight settings, report: runs/measure/rusting.md; takes long
 ```
 
+- **Tuning, as for Strata:** `rusting tune` starts the model with one setting after the other, keeps what is faster without making something else slower, and
+  writes `runs/rusting/start-tuned.sh`. `start rusting`, `start qwen --engine rusting` and `bench qwen --report` use it. **Tested with a stand-in engine only,
+  never run on a card.**
+
+  | What it tries | kept or only told |
+  |---|---|
+  | 1 to 3 MTP drafts, drafts from the text, DraftBridge, SpecFit | kept if faster |
+  | prompts in pieces of 1024, 2048, 4096 or as big as needed (512 is where it starts on a 6 GB card) | kept if faster |
+  | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
+  | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
+  | `--fast-cpu`, `--prefill-cpu`, the window in 4 bits (answers change a little), `--arena` (17 GB of RAM) | only told |
+
+  `rusting tune --prompt` works on reading alone, on top of the above, with prompts of 8,000 tokens (`--goal N` stops at N tok/s). The engine's own search
+  is `rusting calibrate`; it only uses prompts of up to 2,048 tokens.
 - **Model files elsewhere:** `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
 - **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk 512`; without them it does not start on a GTX 1660
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)). Your own values go behind `--` and win. The window is then kept in RAM (2,720 MB at 256K, as #24 reports).
@@ -3099,7 +3116,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata on this PC:** `rusting build`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
+- [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. Keep it at 1.9.0 for these comparisons.
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
       from the disks, and in its last row Strata's own clocks per phase.
@@ -3675,9 +3692,11 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **`rusting tune`, `rusting tune --prompt` and `rusting check`**, after Strata's ([what they try](#rustingstrata-the-third-engine)): they write
+  `runs/rusting/start-tuned.sh`, which `start rusting` uses. The engine's own search is now `rusting calibrate`. Tested with a stand-in, **never run on a card.**
 - **`measure` reports how fast the long prompt itself was read**, and `--only =NAME` takes exactly one setting: Strata and RustingStrata can be
   compared on the same prompt. Tested with stand-ins.
-- **RustingStrata is back, as the third engine** ([guide](#rustingstrata-the-third-engine)): `rusting build | run | tune`, `start rusting`, `measure rusting`. Now a
+- **RustingStrata is back, as the third engine** ([guide](#rustingstrata-the-third-engine)): `rusting build | run`, `start rusting`, `measure rusting`. Now a
   submodule with patches like the others, held at 1.9.0 for gredo11dev's tests. 256K by default, with the settings that start on a 6 GB card. **The launcher is
   tested with stand-ins; this build has not run on a card.**
 - **300 tok/s for prompts on a GTX 1660, the goal:** `strata tune --prompt` measures unseen prompts, shows which part takes the time and keeps what

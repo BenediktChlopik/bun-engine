@@ -14,7 +14,7 @@ qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata 
        The fastest engine is noted for "bun-engine start qwen" (scripts/engine_choice.py)
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
-rusting  RustingStrata on one card, after "rusting build": plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
+rusting  RustingStrata on one card, after "rusting build": the settings of "rusting tune" if it has run, plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
        --bridge (DraftBridge), 4 MTP drafts without and with --specfit; the same questions in every setting, and whether the answers
        are the same word for word; also what was read from the disks and swapped in. Window --ctx (16384; from 65536 on also behind a
        long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
@@ -38,6 +38,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rusting  # noqa: E402
+import rusting_tune  # noqa: E402
 from bench_tps import TASKS, crowd, environment, summary  # noqa: E402
 from strata import MUSE_FILES  # noqa: E402
 import engine_choice  # noqa: E402
@@ -185,6 +186,12 @@ def qwen_settings(lookup):
     return out
 
 
+def rusting_tuned():
+    """the options of "rusting tune", as "start" takes them: not when some of them stand behind "--" """
+    tuned = rusting_tune.tuned_options()
+    return [] if "--" in tuned else tuned
+
+
 def rusting_settings(ctx):
     files = {rusting.model(): "UD-IQ3_XXS"}
     fill = min(200000, ctx - 6000) if ctx >= 65536 else 0
@@ -192,7 +199,9 @@ def rusting_settings(ctx):
     def s(name, *args, engine=()):
         return (name, ["--ctx", str(ctx), *args, *(("--", *engine) if engine else ())], {}, fill, files, 0)
 
-    return [s("plain", "--mtp", "0"),
+    tuned = rusting_tuned()
+    return ([("tuned", [*tuned, "--ctx", str(ctx)], {}, fill, files, 0)] if tuned else []) + [
+            s("plain", "--mtp", "0"),
             s("kv q4", "--mtp", "0", engine=("--kv", "q4")),
             s("mtp 1", "--mtp", "1"),
             s("context drafts", "--mtp", "0", engine=("--spec-type", "ngram-mod")),
@@ -209,7 +218,7 @@ def command(what, args, extra, port=()):
         engine = args[a + 1:] + extra[e + 1:]
         return LAUNCH + ["rusting", "run", *args[:a], *port, *extra[:e], *(["--", *engine] if engine else [])]
     if what == "qwen" and args[:1] == ["rusting"]:  # the third engine beside Strata, on the same card
-        return LAUNCH + args + list(port) + engine_choice.for_rusting(extra)
+        return LAUNCH + args + rusting_tuned() + list(port) + engine_choice.for_rusting(extra)
     args = args + list(port)
     if what == "qwen" and args[:1] == ["cluster"]:
         return LAUNCH + args + engine_choice.for_llama(extra)[0]

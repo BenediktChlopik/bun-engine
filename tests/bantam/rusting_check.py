@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """scripts/rusting.py with a stand-in engine, cargo and nvidia-smi: the card, the command and the refusals. No GPU, no model."""
+import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 failed = []
@@ -20,6 +23,56 @@ def script(path, text):
         f.write("#!/bin/sh\n" + text)
     os.chmod(path, 0o755)
 
+
+def serve(args):
+    """the stand-in for tune and check: speeds and answers follow the settings"""
+    value = lambda k: args[args.index(k) + 1] if k in args else None
+    env, chunk = os.environ, value("--chunk")
+    if chunk == "4096":
+        sys.exit("error: out of video memory")
+    gen = 28 + {None: 0, "0": 0, "1": 3, "2": 2, "4": 0}.get(value("--mtp"), 1) + 2 * ("STRATA_DRAFTBRIDGE" in env) + 1.5 * (value("--vram-margin") == "256")
+    gen += {"1024": -1, "dynamic": -9}.get(chunk, 0) + 10 * ("--fast-cpu" in args) + (env.get("STRATA_MOE_PREFETCH") == "1") - 3 * (env.get("STRATA_ADAPT_EVERY") == "4")
+    reads = {"512": 350, "1024": 360, "2048": 420, "dynamic": 900}[chunk]
+    if "STRATA_KPROF" in env:
+        def end(*_):
+            print("kprof: kernel      total ms    calls    avg us      %\nkprof: qsa_attn g4x2z1 b256   750.00  10  9.00  75.0%\n"
+                  "kprof: qsa_attn g8x2z1 b256   50.00  10  9.00  5.0%\nkprof: gemm_iq3 g1x1z1 b256   200.00  10  9.00  20.0%", flush=True)
+            os._exit(0)
+        signal.signal(signal.SIGTERM, end)
+    drafts = value("--mtp") not in (None, "0")
+    other = env.get("BREAK") == "1" and env.get("STRATA_MOE_PREFETCH") == "1" or env.get("LOOSE") == "1" and drafts
+    if env.get("STRATA_FIXED_EXPERTS") and env.get("UNSTEADY"):
+        other = os.getpid()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, body):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def do_GET(self):
+            self.reply({"status": "ok"})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text = body["messages"][0]["content"]
+            n = len(text) // 4
+            if n > 15000 and value("--vram-margin") == "256":  # the experts took the room that a long prompt needs
+                os._exit(1)
+            long = n > 5000
+            pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER") else 1)
+            self.reply({"choices": [{"message": {"content": "%s %s" % (other, text)}}],
+                        "timings": {"predicted_per_second": gen + 10 * (long and value("--kv") == "q4"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
+                                    "prompt_n": n, "prompt_ms": 1000 * n / pp}})
+
+    HTTPServer(("127.0.0.1", int(value("--addr").split(":")[1])), H).serve_forever()
+
+
+if sys.argv[1:2] == ["--serve"]:
+    serve(sys.argv[2:])
 
 with tempfile.TemporaryDirectory() as d:
     script(d + "/nvidia-smi", "echo '0, NVIDIA GeForce RTX 2060, 6144'\necho '1, NVIDIA GeForce GTX 1660 SUPER, 6144'\necho '2, NVIDIA GeForce RTX 3060, 12288'\n")
@@ -64,8 +117,8 @@ with tempfile.TemporaryDirectory() as d:
     check("--dry-run needs neither", code == 0 and "command :" in out, out)
     code, out = rusting("run", "--dry-run", RUSTING_MODEL="", Q4_MODELS="/m", QUANT_NAME="UD-IQ2_XXS")
     check("the downloaded file is found", "/m/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf" in out, out)
-    code, out = rusting("tune", "--minutes", "5", "--", "--kv", "q4")
-    check("tune: calibrate on the same card and window, no server flags",
+    code, out = rusting("calibrate", "--minutes", "5", "--", "--kv", "q4")
+    check("calibrate: the engine's own search on the same card and window, no server flags",
           code == 0 and "cards=1 " in out and "args=calibrate --backend cuda --device 0" in out
           and "--ctx 262144 --minutes 5" in out and out.count("--kv q4") == 2 and "--kv q8" not in out and "--kv-host all --chunk-values 512" in out and "--chunk 512" not in out and "--addr" not in out, out)
     code, out = rusting("run", "--fast")
@@ -89,8 +142,46 @@ with tempfile.TemporaryDirectory() as d:
     check("--specfit with more requests at once is refused", code != 0 and "need the draft head" in out, out)
     code, out = rusting("run", "--fast", "--mtp", "2", "--", "--kv=q8")
     check("--fast: own values win", "--mtp 2" in out and "--mtp 1" not in out and "--kv q4" not in out and "--kv=q8" in out, out)
-    code, out = rusting("tune", "--fast")
-    check("tune --fast: only the KV", "--kv q4" in out and "--spec-type" not in out and "--mtp" not in out, out)
+    code, out = rusting("calibrate", "--fast")
+    check("calibrate --fast: only the KV", "--kv q4" in out and "--spec-type" not in out and "--mtp" not in out, out)
+    code, out = rusting("run", "--kv", "q4", "--chunk", "2048", "--spec", "ngram-mod", "--vram-margin", "256", "--pin", "--set", "STRATA_DRAFTBRIDGE=1")
+    check("the engine's options without \"--\"", code == 0 and "--pin --kv q4 --kv-host all --chunk 2048 --spec-type ngram-mod --vram-margin 256" in out
+          and "--kv q8" not in out and "drafts=1,," in out, out)
+    code, out = rusting("run", "--kv-host", "none")
+    check("--kv-host none leaves the window on the card", "--kv q8 --chunk 512" in out and "--kv-host" not in out, out)
+
+    # tune and check
+    script(d + "/server", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
+    fast = {"RUSTING_BIN": d + "/server", "TUNE_PROMPT_LINES": "4", "PYTHONDONTWRITEBYTECODE": "1"}
+    tuned = lambda: open(d + "/state/start-tuned.sh").read() if os.path.exists(d + "/state/start-tuned.sh") else ""
+    code, out = rusting("check", **fast)
+    check("check before tune: says what to run", code != 0 and "rusting tune" in out, out)
+    code, out = rusting("tune", "--dry-run", **fast)
+    check("tune --dry-run starts nothing", code == 0 and "rusting run" in out and not tuned(), out)
+    code, out = rusting("tune", "--tokens", "8", **fast)
+    line = tuned().splitlines()[-1] if tuned() else ""
+    check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "--chunk 2048", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
+    check("tune leaves out what is slower or slows something else down", not any(x in line for x in ("dynamic", "ADAPT_EVERY", "--specfit", "--chunk 1024"))
+          and "not kept: slower elsewhere" in out, line + "\n" + out)
+    check("tune: what changes the answers is told, not taken", "changes the answers a little: your choice" in out and "--fast-cpu" not in line and "--kv q4" not in line, line + "\n" + out)
+    check("tune: a try that fails is only a result", "4096 tokens at once" in out and "failed: error: out of video memory" in out, out)
+    check("tune: less room kept free is taken back where a long prompt does not fit then", "again, with the usual 512 MB kept free" in out and "--vram-margin" not in line, line + "\n" + out)
+    r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
+    check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "--chunk 2048" in r.stdout, r.stdout + r.stderr)
+    code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
+    check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",
+          code == 0 and "from    : the settings of start-tuned.sh" in out and "qsa_attn 80 %, gemm_iq3 20 %" in out and "NOT reached" in out, out)
+    check("tune --prompt keeps the tuned settings that it did not beat", "--bridge" in tuned() and "--chunk 2048" in tuned(), tuned() + out)
+    code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "100", **fast)
+    check("tune --prompt stops at the goal", code == 0 and "goal    : reached" in out and "tokens at once" not in out, out)
+    code, out = rusting("check", **fast)
+    check("check: same answers", code == 0 and "same answers" in out and out.count("3 of 3 answers are the same") == 3, out)
+    code, out = rusting("check", BREAK="1", **fast)
+    check("check: settings that change the answers are an error", code != 0 and "DIFFERENT answers" in out, out)
+    code, out = rusting("check", LOOSE="1", **fast)
+    check("check: only the drafts change some, as the engine allows", code == 0 and "with drafts some differ" in out, out)
+    code, out = rusting("check", UNSTEADY="1", **fast)
+    check("check: a PC that does not repeat its answers", code == 0 and "cannot tell" in out, out)
     code, out = rusting("build")
     check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "/source" in out, out)
     code, out = rusting("build", FAKE_RUST="1.86.0")

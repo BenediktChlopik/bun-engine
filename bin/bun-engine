@@ -28,6 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # also thro
 STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
 LAUNCH = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or [sys.executable, os.path.realpath(__file__)]  # the tests replace it
 STRATA = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
+RUSTING = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json")
 READY_WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a start waits for the server
 STOP_WAIT = float(os.environ.get("BUN_ENGINE_STOP_WAIT", 20))  # seconds a server has to end by itself (the pool: 6 times that)
@@ -44,7 +45,7 @@ SERVERS = {
     "qwen": {"run": ["strata", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "options of strata run", "dry_run": True,
              "help": "Qwen4 on Strata; options as for \"bun-engine strata run\", with runs/strata/start-tuned.sh of \"strata tune\""},
     "rusting": {"run": ["rusting", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
-                "help": "Qwen4 on RustingStrata, the third engine: reads prompts fastest on a GTX 1660; options as for \"bun-engine rusting run\""},
+                "help": "Qwen4 on RustingStrata, the third engine: reads prompts fastest on a GTX 1660; options as for \"bun-engine rusting run\", with runs/rusting/start-tuned.sh of \"rusting tune\""},
     "bantam": {"run": ["run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
                "help": "llama.cpp, with the FPGA boards if there are any; options as for \"bun-engine run\""},
     "cluster": {"run": ["cluster"], "port": 8080, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
@@ -867,7 +868,7 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
     "strata": """bun-engine strata setup | run | tune | check | build | lookup   Qwen4-35B-A3B on Strata, a second engine made for this
 model: usually the fastest way with GPUs only; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
-    "rusting": """bun-engine rusting build | run | tune   Qwen4 on RustingStrata, the third engine, for the GTX 1660 / RTX 2060
+    "rusting": """bun-engine rusting build | run | tune | check | calibrate   Qwen4 on RustingStrata, the third engine, for the GTX 1660 / RTX 2060
 (run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
@@ -1051,13 +1052,13 @@ PICKED = {}  # {server: (words, engine)} where "start" does not take the usual e
 def launch_command(name, options, port):
     words = PICKED.get(name, (SERVERS[name]["run"],))[0]
     base = LAUNCH + words
-    tuned = STRATA + "/start-tuned.sh"
-    if name == "qwen" and words[:2] == ["strata", "run"] and os.path.isfile(tuned):
+    tuned = (STRATA if words[:1] == ["strata"] else RUSTING) + "/start-tuned.sh"
+    if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]) and os.path.isfile(tuned):
         with open(tuned) as f:
             line = next((x for x in f if " exec " in x or x.startswith("exec ")), "")
         if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
             base = ["bash", tuned] + words[2:]
-            say("qwen    : with the settings of %s" % rel(tuned))
+            say("%-8s: with the settings of %s" % (name, rel(tuned)))
         else:
             say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
     return base + ["--port", str(port)] + options
@@ -1784,7 +1785,7 @@ def check_only(args):
 
 for row in (
         ("strata", "Qwen4 on Strata: setup | run | tune | check | build | lookup", of_script("strata.py")),
-        ("rusting", "Qwen4 on RustingStrata: build | run | tune", of_script("rusting.py")),
+        ("rusting", "Qwen4 on RustingStrata: build | run | tune | check | calibrate", of_script("rusting.py")),
         ("muse", "Muse Glimmer (--fast, --strata, --glimmer15, ...)", muse),
         ("run", "llama.cpp, with the FPGA boards if there are any", llama_run),
         ("cluster", "one model on several GPUs and the boards", cluster),

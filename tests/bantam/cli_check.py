@@ -566,7 +566,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
         env.update(BUN_ENGINE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), BUN_ENGINE_STATE=d + "/state",
-                   STRATA_DIR=d + "/strata", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
+                   STRATA_DIR=d + "/strata", RUSTING_DIR=d + "/rusting", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
 
         def cli(*args, **more):
             return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *args], env=dict(env, **more), capture_output=True, text=True, timeout=120)

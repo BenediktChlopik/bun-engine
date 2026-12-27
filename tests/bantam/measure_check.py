@@ -73,7 +73,7 @@ def main():
         for f in ("INT4-FFN-1.58bit-hybrid-TQ1_0", "GSQ-RCO-IQ3_XXS"):
             open("%s/models/Muse-Glimmer-1.5-30B-%s.gguf" % (d, f), "w").close()
         env = dict(os.environ, MEASURE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), MEASURE_MODELS=d + "/models",
-                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
+                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", RUSTING_DIR=d + "/rusting", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
                    MEASURE_MEMINFO=d + "/meminfo", Q4_MODELS=d + "/ud", BUN_ENGINE_ENGINES=d + "/engines.json")
         env.pop("CUDA_VISIBLE_DEVICES", None)
         with open(d + "/meminfo", "w") as f:  # 16 GB, 6 free, 2 of 8 GB swap in use
