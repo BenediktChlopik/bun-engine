@@ -1933,9 +1933,10 @@ nvcc 12.4, commit `2e38473` with pull request 29, `--main 0 --helpers none`). "R
 - Not in the report: 190K tokens, llama.cpp with our patches on the same PC, a long run for stability.
 
 **One change at a time.** To find out what a setting does, with the 22.5K prompt of the RustingStrata figures. Each line takes one start and writes
-`runs/measure/NAME/qwen.md`:
+`runs/measure/NAME/qwen.md`. `measure` starts with the tuned settings if there are any, so put them away first:
 
 ```bash
+mv runs/strata/start-tuned.sh runs/strata/start-tuned.away     # rename it back afterwards
 m() { MEASURE_DIR=runs/measure/$1 bin/bun-engine measure qwen --only =strata --fill 22500 -- --main 0 --helpers none "${@:2}"; }
 m base                        # 8192 tokens on the card
 m base-again                  # the difference to the line above is the noise: smaller steps mean nothing
