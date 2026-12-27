@@ -147,6 +147,17 @@ auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-W
 3. Mit `z_vis` fusionieren und einen ACT- oder Diffusion-Head auf eigenen Teleoperation-Daten trainieren (z. B. 50-100 Demos pro Aufgabe).
 4. Erst wenn das stabil läuft: Predictor für latentes Action-Conditioning oder LoRA-Finetuning.
 
+#### Papers: gemeinsame Repräsentationen (Platonic Representation Hypothesis)
+
+- [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024): Repräsentationen verschiedener Modelle nähern sich einander an.
+- [Proving and Improving the Platonic Representation Hypothesis with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun): laut den
+  Autoren bewiesen, dass getrennt trainierte JEPAs bis auf eine Rotation zur selben Repräsentation kommen, wenn die positiven Paare gute
+  Ansichten derselben Szene sind.
+- [LeJEPA](https://arxiv.org/abs/2511.08544): JEPA-Training mit theoretischer Begründung statt Heuristiken.
+- [DINOv2](https://arxiv.org/abs/2304.07193): selbstüberwacht gelernte, robuste Bildmerkmale.
+- [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 25. November 2026): eine Rotation plus
+  eine Skalierung lässt ein LLM die Hidden States eines anderen für Faktenwissen nutzen; im Median 40,3 % Transfer-Genauigkeit über 132 Modellpaare.
+
 #### Referenzen (YouTube, EN)
 
 - [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)
