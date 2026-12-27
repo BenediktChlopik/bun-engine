@@ -1,0 +1,253 @@
+bun-engine: prompt reading without the tensor-core instructions for the GTX 16 series (TU116 / TU117), built in only with
+-DSTRATA_TU11X_MMA=ON (`strata build` sets it when every sm_75 card of the PC is a GTX 16). Without it nothing changes.
+
+A GTX 1660 has no tensor cores, yet Strata's prompt kernels on sm_75 use m16n8k8 (f16) and m8n8k16 (int8) MMA
+instructions, which such a card runs as a slow emulation. With the option they are done with warp shuffles and FMA /
+__dp4a on the CUDA cores: the expert kernels (moe_fused, moe_fused_iq), the dense kernels (dense_i8_tc), the GDN scan
+(gdn_tc) and the prompt attention (qsa_prompt_attn).
+
+Uses RustingStrata by Vasyl Trefilov. The idea and the f16 lane mapping are from its kernels.cu (mma16816, MMA_FMA);
+modified for Strata: a shared header, a call instead of inline code, and the int8 form. include/strata/core/tu11x_mma.cuh
+is under RustingStrata License 1.0 (LICENSE-RustingStrata, next to this patch), the rest is MIT as Strata is.
+
+tests/strata_tu11x_check.py runs the header on the CPU against plain matrix products (against the PTX fragment layout,
+not against a GPU). The changed files compile and assemble for sm_75 (clang 18, ptxas 12.9). Never built with nvcc or
+run on a GPU: the speed is unknown. A binary built with it is slower on a card that has tensor cores (RTX 20).
+
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index c1eaa85..23e7992 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -163,6 +163,10 @@ endif()
+ # Q6_K gate/up in the grouped expert kernels (Unsloth's UD-Q6_K_XL, and layer 2 of UD-Q5_K_XL; docs/QUANTS.md).  On by
+ # default since MODEL-UPDATE Phase 1: one more instance per grouped kernel in iq_kernels.cu, +19 KB of sm_60 code,
+ # measured to leave every expert-cache slot count as it was (P100, R9700).  -DSTRATA_Q6K_EXPERTS=OFF drops it.
++option(STRATA_TU11X_MMA "GTX 16 (TU11x, no tensor cores): prompt kernels do the m16n8k8 / m8n8k16 MMAs on the CUDA cores" OFF)
++if(STRATA_TU11X_MMA)
++  add_compile_definitions(STRATA_TU11X_MMA=1)
++endif()
+ option(STRATA_Q6K_EXPERTS "Build the Q6_K gate/up grouped expert kernels (UD-Q6_K_XL, UD-Q5_K_XL)" ON)
+ if(STRATA_Q6K_EXPERTS)
+   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
+diff --git a/engine/include/strata/core/tu11x_mma.cuh b/engine/include/strata/core/tu11x_mma.cuh
+new file mode 100644
+index 0000000..5546dea
+--- /dev/null
++++ b/engine/include/strata/core/tu11x_mma.cuh
+@@ -0,0 +1,58 @@
++// bun-engine: the two tensor-core instructions of Turing, done on the CUDA cores. TU116 / TU117 (GTX 16) have no tensor cores and
++// run them as a slow emulation. The idea and the f16 lane mapping are RustingStrata's (Vasyl Trefilov, "Uses RustingStrata",
++// kernels.cu mma16816 / MMA_FMA); the int8 form below is the same mapping with __dp4a. Used only when built with
++// STRATA_TU11X_MMA. Like the instruction, every one of the warp's 32 lanes must take part. Lane = 4 g + t.
++// Lane mapping after RustingStrata (Copyright (c) 2026 Vasyl Trefilov, RustingStrata License 1.0: patches/strata/LICENSE-RustingStrata).
++#pragma once
++#ifdef __CUDACC__
++#include <cuda_fp16.h>
++#endif
++#ifndef STRATA_TU11X_LANE
++__device__ __forceinline__ unsigned tu11x_lane() {
++    unsigned lane;
++    asm("mov.u32 %0, %%laneid;" : "=r"(lane));
++    return lane;
++}
++#define STRATA_TU11X_LANE() tu11x_lane()
++#endif
++#ifndef STRATA_TU11X_H2F
++#define STRATA_TU11X_H2F(bits) __half2float(__ushort_as_half((unsigned short) (bits)))
++#endif
++
++// mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 with c += a b. A: a0 = row g, a1 = row g + 8 (k = 2t, 2t+1);
++// B: b0 = column g (k = 2t, 2t+1); C: c[0], c[1] = row g, columns 2t, 2t+1; c[2], c[3] = row g + 8.
++// Not inlined: the prompt kernels hold thousands of these, and inlined the code grows so large that ptxas runs for minutes.
++__device__ __noinline__ float4 tu11x_m16n8k8_f16_call(float4 c, unsigned a0, unsigned a1, unsigned b0) {
++    const int lane = (int) STRATA_TU11X_LANE(), g = lane >> 2, t = lane & 3;
++    for (int tp = 0; tp < 4; tp++) {
++        const unsigned r = __shfl_sync(0xffffffffu, a0, 4 * g + tp), r8 = __shfl_sync(0xffffffffu, a1, 4 * g + tp);
++        const unsigned n0 = __shfl_sync(0xffffffffu, b0, 8 * t + tp), n1 = __shfl_sync(0xffffffffu, b0, 8 * t + 4 + tp);
++        for (int h = 0; h < 32; h += 16) {
++            const float x = STRATA_TU11X_H2F(r >> h), x8 = STRATA_TU11X_H2F(r8 >> h);
++            const float y = STRATA_TU11X_H2F(n0 >> h), y1 = STRATA_TU11X_H2F(n1 >> h);
++            c.x = fmaf(x, y, c.x);
++            c.y = fmaf(x, y1, c.y);
++            c.z = fmaf(x8, y, c.z);
++            c.w = fmaf(x8, y1, c.w);
++        }
++    }
++    return c;
++}
++__device__ __forceinline__ void tu11x_m16n8k8_f16(float *c, unsigned a0, unsigned a1, unsigned b0) {
++    const float4 r = tu11x_m16n8k8_f16_call(make_float4(c[0], c[1], c[2], c[3]), a0, a1, b0);
++    c[0] = r.x, c[1] = r.y, c[2] = r.z, c[3] = r.w;
++}
++
++// mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32: d = a b + c. A: a = row g (k = 4t .. 4t+3); B: b = column g (same k);
++// C, D: d0, d1 = row g, columns 2t, 2t+1.
++__device__ __forceinline__ void tu11x_m8n8k16_s8(int &d0, int &d1, unsigned a, unsigned b, int c0, int c1) {
++    const int lane = (int) STRATA_TU11X_LANE(), g = lane >> 2, t = lane & 3;
++    int s0 = c0, s1 = c1;
++    for (int tp = 0; tp < 4; tp++) {
++        const int r = (int) __shfl_sync(0xffffffffu, a, 4 * g + tp);
++        s0 = __dp4a(r, (int) __shfl_sync(0xffffffffu, b, 8 * t + tp), s0);
++        s1 = __dp4a(r, (int) __shfl_sync(0xffffffffu, b, 8 * t + 4 + tp), s1);
++    }
++    d0 = s0;
++    d1 = s1;
++}
+diff --git a/engine/src/kernels/cuda/dense_i8_tc.cu b/engine/src/kernels/cuda/dense_i8_tc.cu
+index 4189853..b363980 100644
+--- a/engine/src/kernels/cuda/dense_i8_tc.cu
++++ b/engine/src/kernels/cuda/dense_i8_tc.cu
+@@ -11,6 +11,9 @@
+ //   - Prompt prefill (`dense_i8_tc_prefill`): quantizes FP16 activations -> block_q8_1 into caller's scratch, then runs
+ //     64-row x 64-token INT8 Tensor Core tiles reading quantized GGUF weight blocks directly (no global FP16 weight
+ //     dequantization round-trip).
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include "strata/kernels/dense_i8_tc.hpp"
+ #include "strata/kernels/native_mmvq.hpp"
+ #include "strata/kernels/window_limits.hpp"
+@@ -160,7 +163,12 @@ __device__ __forceinline__ void decode_k4_scale_min(const uint8_t* scales, int s
+ #if STRATA_DENSE_I8_SM80
+ __device__ __forceinline__ void mma_s8_m16n8k32(int32_t (&d)[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                                 uint32_t b0, uint32_t b1) {
+-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800 && defined(STRATA_TU11X_MMA)
++    tu11x_m8n8k16_s8(d[0], d[1], a0, b0, d[0], d[1]);
++    tu11x_m8n8k16_s8(d[0], d[1], a2, b1, d[0], d[1]);
++    tu11x_m8n8k16_s8(d[2], d[3], a1, b0, d[2], d[3]);
++    tu11x_m8n8k16_s8(d[2], d[3], a3, b1, d[2], d[3]);
++#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+     asm volatile(
+         "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
+         "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%4}, {%5}, {%0, %1};\n"
+@@ -181,7 +189,10 @@ __device__ __forceinline__ void mma_s8_m16n8k32(int32_t (&d)[4], uint32_t a0, ui
+ }
+ 
+ __device__ __forceinline__ void mma_s8_m16n8k16(int32_t (&d)[4], uint32_t a0, uint32_t a1, uint32_t b0) {
+-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800 && defined(STRATA_TU11X_MMA)
++    tu11x_m8n8k16_s8(d[0], d[1], a0, b0, d[0], d[1]);
++    tu11x_m8n8k16_s8(d[2], d[3], a1, b0, d[2], d[3]);
++#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+     asm volatile(
+         "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
+         : "+r"(d[0]), "+r"(d[1])
+diff --git a/engine/src/kernels/cuda/qsa_prompt_attn.cu b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+index 15f3e07..9956240 100644
+--- a/engine/src/kernels/cuda/qsa_prompt_attn.cu
++++ b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+@@ -1,3 +1,6 @@
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include "../../backends/cuda/native_bf16.cuh"
+ #include "strata/core/dispatch_stats.hpp"
+ // src/kernels/cuda/qsa_prompt_attn.cu - see include/strata/kernels/qsa_prompt_attn.hpp.
+@@ -93,6 +96,9 @@ constexpr int QS = HD + 8;        // q row stride in halves (bank-conflict-free
+ __device__ __forceinline__ void mma16816(float* c, const uint32_t* a, const uint32_t* b) {
+ #if !STRATA_PA_SM80 && (defined(__HIPCC__) || !defined(__CUDA_ARCH__) || __CUDA_ARCH__ < 750)
+     __trap();   // AMD and pre-Turing builds: no mma.sync (the host keeps the old kernel there)
++#elif !STRATA_PA_SM80 && defined(STRATA_TU11X_MMA)
++    tu11x_m16n8k8_f16(c, a[0], a[1], b[0]);
++    tu11x_m16n8k8_f16(c, a[2], a[3], b[1]);
+ #elif !STRATA_PA_SM80
+     asm volatile("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\n"
+                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+diff --git a/engine/src/prefill/gdn_rec_parity.cu b/engine/src/prefill/gdn_rec_parity.cu
+index 29a0a77..0ad275c 100644
+--- a/engine/src/prefill/gdn_rec_parity.cu
++++ b/engine/src/prefill/gdn_rec_parity.cu
+@@ -22,6 +22,9 @@
+ //                             fraction of a second (see native_grouped_parity); then both at 1 to 6 blocks per
+ //                             SM, as on cards with more or fewer SMs (scale), and both with the engine's grids on
+ //                             32 to all of this card's SMs, the others held by a sleeping kernel (fewer_sms)
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+ 
+diff --git a/engine/src/prefill/gdn_tc.cuh b/engine/src/prefill/gdn_tc.cuh
+index b886a62..75dfaa0 100644
+--- a/engine/src/prefill/gdn_tc.cuh
++++ b/engine/src/prefill/gdn_tc.cuh
+@@ -181,6 +181,9 @@ __device__ __forceinline__ void gtc_mma_f16(float (&c)[4], const uint32_t (&a)[4
+     asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+         : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++#elif STRATA_GDN_TC_SM75 && defined(STRATA_TU11X_MMA)
++    tu11x_m16n8k8_f16(c, a[0], a[1], b0);
++    tu11x_m16n8k8_f16(c, a[2], a[3], b1);
+ #elif STRATA_GDN_TC_SM75
+     // Turing has no m16n8k16 f16 mma: the same product as two m16n8k8, low k half (a0, a1; b0) then high
+     // (a2, a3; b1), both accumulating into the same FP32 c.  A's k halves are ldmatrix's matrices 0 / 1 and
+diff --git a/engine/src/prefill/kernels.cu b/engine/src/prefill/kernels.cu
+index 2de6316..d3de5b7 100644
+--- a/engine/src/prefill/kernels.cu
++++ b/engine/src/prefill/kernels.cu
+@@ -1,3 +1,6 @@
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include "../backends/cuda/native_bf16.cuh"
+ #include "../backends/cuda/schedule_scope.hpp"
+ #include "strata/core/dispatch_stats.hpp"
+diff --git a/engine/src/prefill/moe_fused.cu b/engine/src/prefill/moe_fused.cu
+index 7b48320..628c387 100644
+--- a/engine/src/prefill/moe_fused.cu
++++ b/engine/src/prefill/moe_fused.cu
+@@ -17,6 +17,9 @@
+ // bytes - (word >> 2t) & 0x03030303 holds weights t, t+4, t+8, t+12 of a 16-weight word.  So the kernels use that order
+ // for the k of a half-block: mma k index 16h + 4t + j stands for weight (and activation) 16h + t + 4j.  The
+ // activations are stored in it (perm32), and a lane's two B registers (h = 0 and 1) are adjacent: one 8-byte load.
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include "strata/prefill/moe_fused.hpp"
+ #include "strata/prefill/pf_fused_override.hpp"
+ #include "strata/kernels/gfx_arch.hpp"
+@@ -234,6 +237,10 @@ __device__ __forceinline__ void cp4(void* dst, const void* src) { *(uint32_t*) d
+ __device__ __forceinline__ void cp_commit() {}
+ template <int N> __device__ __forceinline__ void cp_wait() {}
+ __device__ __forceinline__ void mma8_s8(int& c0, int& c1, uint32_t a, uint32_t b) {
++#ifdef STRATA_TU11X_MMA
++    tu11x_m8n8k16_s8(c0, c1, a, b, c0, c1);
++    return;
++#endif
+     asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};\n"
+         : "+r"(c0), "+r"(c1) : "r"(a), "r"(b));
+ }
+diff --git a/engine/src/prefill/moe_fused_iq.cu b/engine/src/prefill/moe_fused_iq.cu
+index 5553adf..7d30911 100644
+--- a/engine/src/prefill/moe_fused_iq.cu
++++ b/engine/src/prefill/moe_fused_iq.cu
+@@ -19,6 +19,9 @@
+ // to 8 KB, IQ2_S).  The activations arrive by cp.async, four stages deep, as in moe_fused.cu; the fragments come by
+ // ldmatrix.  The products are mma.sync m16n8k32 (m16n8k16 for the formats with a scale per 16 values); the epilogues
+ // (SwiGLU, H to int8 per 32 features; down into the per-slot rows) are moe_fused.cu's.
++#ifdef STRATA_TU11X_MMA
++#include "strata/core/tu11x_mma.cuh"
++#endif
+ #include "strata/prefill/moe_fused_iq.hpp"
+ #include "../backends/cuda/schedule_scope.hpp"
+ #include "strata/core/dispatch_stats.hpp"
+@@ -437,10 +440,18 @@ __device__ __forceinline__ void cp_commit() {}
+ __device__ __forceinline__ void pf_l2(const void* p) { asm volatile("prefetch.global.L2 [%0];\n" ::"l"(p)); }
+ template <int N> __device__ __forceinline__ void cp_wait() {}
+ __device__ __forceinline__ void mma8_s8(int& c0, int& c1, uint32_t a, uint32_t b) {
++#ifdef STRATA_TU11X_MMA
++    tu11x_m8n8k16_s8(c0, c1, a, b, c0, c1);
++    return;
++#endif
+     asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};\n"
+         : "+r"(c0), "+r"(c1) : "r"(a), "r"(b));
+ }
+ __device__ __forceinline__ void mma8_s8_c(int& d0, int& d1, uint32_t a, uint32_t b, int c) {
++#ifdef STRATA_TU11X_MMA
++    tu11x_m8n8k16_s8(d0, d1, a, b, c, c);
++    return;
++#endif
+     asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%4,%4};\n"
+         : "=r"(d0), "=r"(d1) : "r"(a), "r"(b), "r"(c));
+ }

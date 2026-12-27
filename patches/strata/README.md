@@ -11,6 +11,7 @@ A switch is off unless named; `strata tune --own` tries the ones that fit the ca
 | 05 | the Muse Glimmer 1.5 engine sources | RTX 30 (sm_86) | `alesha-pro/strata`, branch `muse-glimmer15-sm86` |
 | 06 | `STRATA_DRAFTBRIDGE=1`: MTP drafts merged with what followed the same words earlier (arXiv 2612.23924) | any | ours |
 | 07 | `STRATA_PA_F16=1`: prompt attention in fp16 on the CUDA cores, int8 window | GTX 16 (sm_75 without tensor cores) | ours; the idea is RustingStrata's (PR #152) |
+| 08 | build option `STRATA_TU11X_MMA` (`strata build` sets it on a GTX 16): the prompt kernels' MMA instructions on the CUDA cores | GTX 16 | ours, after RustingStrata's `mma16816` (`LICENSE-RustingStrata`) |
 
 01-03: their authors call them exact. Here they are only compiled (sm_86, and the changed files for sm_75 too); `strata check`
 compares the answers with and without them.
@@ -18,6 +19,12 @@ compares the answers with and without them.
 07 is not bit-identical. It was run on the CPU against FP64 (`tests/strata_f16_check.py`) and compiled for sm_75, never run on
 a GPU. Without a patch, `STRATA_PROMPT_ATTN_OLD=1` also keeps the prompt attention off the tensor-core instructions (FP32);
 `strata tune` tries both on a GTX 16.
+
+08 covers every tensor-core instruction of the prompt kernels (f16 and int8). The header was run on the CPU against plain
+matrix products (`tests/strata_tu11x_check.py`); the changed files compile and assemble for sm_75 with no MMA left. Never built
+with nvcc or run on a GPU. `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
+
+Uses RustingStrata by Vasyl Trefilov.
 
 Left out on purpose: `STRATA_HC_FAST` (the fork declares it, its GPU code is gone), `STRATA_MMVQ_IL_861` (cards with 80 or more
 compute units, an RTX 3060 has 28), the sign trick of Strata PR 8517 (the pinned engine does the same on sm_75 and sm_86),

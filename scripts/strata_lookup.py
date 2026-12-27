@@ -48,6 +48,22 @@ def card_archs():
     return [a for a in archs if a >= 75] or die("no card from the RTX 20 / GTX 16 generation on")
 
 
+TU11X = ("MX450", "MX550", "T400", "T500", "T550", "T600", "T1000", "T1200", "T2000", "30HX")  # RustingStrata's list
+
+
+def tu11x_mma():
+    """patch 08: ON where every Turing card lacks tensor cores (GTX 16); STRATA_TU11X_MMA=1 / 0 decides instead"""
+    said = os.environ.get("STRATA_TU11X_MMA")
+    if said in ("0", "1"):
+        return said == "1"
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap,name", "--format=csv,noheader"], capture_output=True, text=True)
+    except OSError:
+        return False
+    turing = [name for cap, _, name in (line.partition(",") for line in r.stdout.splitlines()) if cap.strip() == "7.5"]
+    return bool(turing) and all("GTX 16" in n or any(w in TU11X for w in n.split()) for n in turing)
+
+
 def build(argv):
     """"strata build": the engine of the patched source for the cards of this PC"""
     nvcc = shutil.which("nvcc") or die("strata build compiles the engine: install the CUDA toolkit (nvcc) first")
@@ -57,6 +73,9 @@ def build(argv):
     defines = ["-DSTRATA_ENABLE_CUDA=ON", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_Q6K_EXPERTS=ON", "-DSTRATA_GEOMETRY=" + GEOMETRY,
                "-DCMAKE_CUDA_ARCHITECTURES=" + ";".join(map(str, archs))]
     defines += ["-DSTRATA_EXPERIMENTAL_SM60=ON"] if old else []  # as Strata's own setup does for a CUDA 12 toolkit
+    tu11x = tu11x_mma()
+    say("GTX 16  : prompt reading %s" % ("without the tensor-core instructions (patch 08)" if tu11x else "as Strata has it (patch 08 off)"))
+    defines += ["-DSTRATA_TU11X_MMA=" + ("ON" if tu11x else "OFF")]  # always said: the CMake cache keeps the last value
     compile_engine(BUILD, "strata", defines + [x for x in argv if x != "--"])
     named = subprocess.run([ENGINE, "--geometry"], capture_output=True, text=True).stdout.strip()
     if named != GEOMETRY:

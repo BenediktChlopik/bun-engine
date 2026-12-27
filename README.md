@@ -45,6 +45,7 @@ further down are candidates, not planned work, apart from LuckySpec.
 
 **[More tok/s on the GTX 1660](PLAN.md#1-more-toks-on-the-gtx-1660)** (first in order)
 
+- [ ] Build Strata with patch 08 (`strata build`, `strata run --own`) and compare prompt reading with and without it
 - [ ] Measure Strata, and llama.cpp with tandem.cpp's changes, on the card
 - [ ] The faster engine per model; port single faster parts instead of building a third engine
 
@@ -189,6 +190,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **Prompt reading on a GTX 16** (Strata patch 08): a GTX 1660 has no tensor cores; with this option the prompt kernels do that math on the normal
+  cores, the trick that made RustingStrata read prompts faster (137 against 343-366 tok/s [measured by a user](https://github.com/BenediktChlopik/bun-engine/issues/23)).
+  `strata build` turns it on for a GTX 16; use `strata run --own`. Uses RustingStrata by Vasyl Trefilov. **Not run on a card, speed unknown.**
 - **tandem.cpp in llama.cpp** (`4920558`): patches 11-14, off unless you start `tandem-server`; `bin/bun-engine tandem MODEL.gguf` compares both.
   On a tiny model on the CPU both gave the same answers. **Not run on a GPU.**
 - **Engine versions stay put** (`b349c5c`, `768a45c`): `strata setup` takes the engine of the recorded release only; the guide has the

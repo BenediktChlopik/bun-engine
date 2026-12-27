@@ -32,7 +32,20 @@ The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and th
 
 **Goal:** the fastest engine and settings for Qwen4 UD-IQ3_XXS, then Muse in 3 bit, on the 1660 alone and with the 2060.
 
-- [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. On a GTX 16 card `tune` also tries the two attention switches of Strata patch 07.
+Measured by gredo11dev on a GTX 1660 with 31 GiB of RAM on 27 December ([#23](https://github.com/BenediktChlopik/bun-engine/issues/23),
+not repeated here; Qwen4 UD-IQ3_XXS, 256K window):
+
+| engine | writes, tok/s | reads the prompt, tok/s |
+|---|---|---|
+| `strata setup` (ready-made Strata 0.2.44) | about 32-34 | about 137 |
+| RustingStrata 1.9.0 (no longer in this repository) | 28-32 | 343-366 |
+
+So writing is level and **reading the prompt is the gap**.
+
+- [ ] **Prompt reading without tensor-core instructions** (Strata patch 08, after RustingStrata): `strata build`, then `strata run --own`;
+      compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU, never run on a GPU.
+- [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
+      06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
 - [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
 - [ ] **DFlash2** against MTP drafts.
 - [ ] **llama.cpp with tandem.cpp's changes** (`tandem-server`, [patches](patches/llama.cpp)) against Strata: same model file and prompts. Never run on a GPU.
