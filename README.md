@@ -742,6 +742,7 @@ its speed or sound on this PC is measured.
 
 **Before the download, the human does this:** accept the model's terms at the link above with their own Hugging Face account, read its licence
 (NeuTTS Open License 1.1) and make a token with read access. Ask before downloading (the package about 125 MB, the model about 80 MB).
+The package counts usage anonymously; our server turns that off (`NEUTTS_TELEMETRY=0`).
 
 ```bash
 bin/bun-engine speak setup                           # its own Python environment in runs/speak, with neutts 2.0.1
@@ -1180,6 +1181,8 @@ machines without a board).
 | `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine board pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
+| `strata build` on a GTX 16: `multiple definition of tu11x_m16n8k8_f16_call` | Patch 08 lacks `static` before that function ([details](#1-more-toks-on-the-gtx-1660)). Until it is fixed: `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. |
+| Strata: `lost host child is still present` in a container | A killed server is left as a zombie: `docker restart NAME`, and start containers with `--init` ([Docker](#11-docker-linux-host-only)). |
 
 ### 11. Docker (Linux host only)
 
@@ -1213,7 +1216,10 @@ reproduced here):
   `docker restart NAME` clears the zombies.
 - `docker exec -d` after your SSH session has ended can fail with `runc-process...: no such file or directory` or a misleading
   `"python3": executable file not found`, because the host removed `/run/user/0`. Keep the session open, or run `loginctl enable-linger root`
-  on the host (not tried on Unraid).
+  on the host (not tried on Unraid; whether it survives a reboot there is open).
+- What worked for the reporter: a loop on the host that keeps the folder, after which a detached start worked at the first try:
+  `nohup bash -c 'while true; do mkdir -p /run/user/0; chmod 700 /run/user/0; sleep 2; done' >/dev/null 2>&1 &`
+- Not looked at: the Docker daemon's log (`journalctl -u docker`) for the exact path of the error.
 
 ### 10. What to report back to the human
 
@@ -1761,6 +1767,17 @@ Read with care:
 - #25 says in words that Strata's prefill is faster and uses less RAM than RustingStrata's. Its own numbers say the opposite; the table follows the numbers.
 - The measuring script (`bench_strata.py`) is not in the repository.
 
+What the reporter concluded (#23):
+
+- Their goal was more than 15 tok/s at 256K; every setup in the table reached it. Their llama.cpp server before wrote about 17 tok/s.
+- MTP drafts gave Strata Balanced 1.5-2 tok/s more, Compact about 1, RustingStrata next to nothing.
+- Strata's warning that Balanced "may run slower" on a 6 GB card was too gloomy for them: 18.1 tok/s.
+- They chose RustingStrata 1.9.0 with UD-IQ3_XXS for daily use, because it read prompts fastest and needed the least RAM.
+- Only speed was measured. How good the answers of `Balanced.strata` and UD-IQ3_XXS are was not compared.
+- By their estimate, reading a full 256K prompt would take about 35 minutes with either engine.
+- The server started by the wrapper listened on 127.0.0.1 only; for another PC on the network they had to start the engine themselves with
+  `--addr`. `strata run` takes the address from `Q4_HOST`.
+
 #### 1.2 Muse Glimmer 30B on an RTX 3060, 25 December
 
 Ryzen 7 5800X, 24 GB RAM, RTX 3060 12 GB, NixOS 25.05; `Muse-Glimmer-1.5-30B-IQ3_XXS.gguf`, 256K window, 164-token prompt, 120 generated
@@ -2001,9 +2018,12 @@ Read, not checked. Each is one person's setup.
 | [RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) | Qwen4 UD-IQ2_XXS, GTX 1660 SUPER, 32 GB | 46.8 tok/s; 54.1 with `--mtp 1` |
 | [JustMeROMs](https://github.com/JustMeROMs/Strata) | two GTX 1660 SUPER | 35-37 decode, about 86 prefill |
 | [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) | GTX 1660 SUPER, 16 GB RAM, IQ2_S | 50-73 decode |
+| [udero.io](https://udero.io/blog/running-muse-glimmer-15-30b-dflash-2-at-67-toks-with-576k-context-on-dual-rtx-3060-12gb) | Muse, two RTX 3060 12 GB, UD-Q4_K_XL, 576K window, 8-bit KV cache | 20.51 without drafting; with DFlash-2 46.68 (sampling) to 67.15 (greedy) |
+| [udero.io, second post](https://udero.io/blog/muse-glimmer-30b-on-dual-rtx-3060-12gb-each) | the same cards and file, 256K window | 30 and more |
+| [llamaperf report](https://llamaperf.com/report/d5012a8b-b348-4f46-bf44-969b4f44fedc) | Muse, RTX 3060 + RTX 3070, IQ4_XS, 64K, DFlash draft on the second card | 42.0 decode, 684.9 prefill |
 
-More of these, with their setups: [the plan](#-plan) ("Measured by others") Issue #5 also lists community results
-for Muse on two cards.
+The last three rows are as listed in issue #5; we did not read the sources. More of these, with their setups: [the plan](#-plan)
+("Measured by others").
 
 ### Adding a result
 
@@ -2190,9 +2210,9 @@ Already in the Strata version used here: faster prompt layers for GTX 16 cards (
 | Fork | What it gives | Catch | State here |
 |---|---|---|---|
 | [persano/dangerous-strata](https://github.com/persano/dangerous-strata) | Qwen4 kernels for RTX 30 | the int8 one does nothing for 3-bit files | Strata patches 01-03, never run on a card |
-| [alesha-pro/strata](https://github.com/alesha-pro/strata), branch `muse-glimmer15-sm86` | a second Muse engine | needs CUDA 13 | Strata patch 05, `muse --glimmer15`, never run here |
+| [alesha-pro/strata](https://github.com/alesha-pro/strata), branch `muse-glimmer15-sm86` | a second Muse engine. Its [model card](https://huggingface.co/alesha-pro/Muse-Glimmer-1.5-30B-Uncensored-Strata): 54.9 tok/s at 256K without drafting, 206.7 at 128K with DFlash-2 | needs CUDA 13. Measured on an RTX 3090 held to 12 GB, not on a 12 GB card. Use Meta's or ISTA-DASLab's weights only, not the pack's refusal-removal vector (`--cvec`) | Strata patch 05, `muse --glimmer15` (no draft model yet), never run here |
 | [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) (llama.cpp setup) | 21 tok/s with a 3-bit Muse, their own measurement | older llama.cpp | its kernel is llama.cpp patch 03 |
-| [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (llama.cpp) | made for 12 GB and RTX 30 | not checked | not taken |
+| [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (llama.cpp) | its reference PC is an RTX 3060 12 GB with 16 GB RAM. Its README, Qwen4: 71.97 tok/s without drafting, about 190 (peak 195.3) on code with DFlash2. An article reports 154 tok/s for Muse on code, with drafting | other files: UD-IQ4_XS for Qwen4 (about 32 GB), its own conversion of Meta's INT4 weights for Muse. Users of plain Strata report [104 tok/s](https://github.com/Niko1221/Strata/issues/9603) (IQ3_XXS) on a 3060, so it is not shown that it is faster | not taken, not tried. Before a test: read source and install script, build from a pinned tag, do not pipe the installer into a shell |
 
 ### Forks for other PCs, or with other answers
 
@@ -2853,7 +2873,7 @@ Later, needs more than the 1660:
 11. [A 100B+ model on three cards](#11-a-100b-model-on-three-cards)
 
 The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and their state](#papers-and-their-state),
-[built, never run for real](#built-never-run-for-real) and [open issues](#open-issues-not-yet-in-the-order).
+[built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues-all-closed).
 
 ### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
 
@@ -2863,6 +2883,10 @@ The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and th
 - [ ] Erst danach Predictor-Rollouts oder LoRA-Feintuning aktivieren.
 
 Die vier Punkte oben sind die MVP-Reihenfolge. Nichts davon ist in diesem Repository gebaut oder geprüft.
+
+**Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
+Modell. Dazu passen [StepJEPA](#8-stepjepa) (latentes Schließen statt CoT; im ersten Versuch hier ohne Vorteil) und Plato's Key unten
+(Hidden States zwischen Modellen übertragen). Nichts gebaut.
 
 #### Kernfokus: Embeddings & A2A
 
@@ -2960,11 +2984,20 @@ So writing is level and **reading the prompt is the gap**.
 
 - [ ] **Prompt reading without tensor-core instructions** (Strata patch 08, after RustingStrata): `strata build`, then `strata run --own`;
       compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU, never run on a GPU.
+      **Known fault:** with nvcc (CUDA 12.4) `strata build` stops at the link step with `multiple definition of tu11x_m16n8k8_f16_call`,
+      because the patch's shared header defines that function without `static` (reported by gredo11dev, [#28](https://github.com/BenediktChlopik/bun-engine/issues/28)). With `static` added
+      ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29)) their build went through on a GTX 1660; speed not measured yet.
+      Also open: let `tests/strata_tu11x_check.py` link the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
+- [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap and SSD reads.
 - [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
+- [ ] **Patch 07** (prompt attention in fp16, `STRATA_PA_F16=1`) on and off, also against `STRATA_PROMPT_ATTN_OLD=1`. New code, not bit-identical.
+- [ ] **256K:** `--ctx 262144`: does it load, and how fast is a nearly full window? ([steps](#each-card-alone-at-256k-tune-and-measure))
 - [ ] **DFlash2** against MTP drafts.
 - [ ] **llama.cpp with tandem.cpp's changes** (`tandem-server`, [patches](patches/llama.cpp)) against Strata: same model file and prompts. Never run on a GPU.
+- [ ] **Later, only if drafting or expert reads are the limit:** SpecFit for Strata, [H-OPT](https://arxiv.org/abs/2612.35846).
+      Speed factors reported in the papers come from other models and hardware and do not multiply.
 
 #### A third engine from the best parts of both
 
@@ -3188,7 +3221,7 @@ estimate, with 11,900 MiB free it sits on the card whole up to a 196,608 context
       (expect 0 layers on the CPU), then `muse --ctx 16384` (or `bin/bun-engine start muse --ctx 16384`, in the background). Are the answers usable?
 - [ ] **Measure:** `bin/bun-engine measure muse`, then send back `runs/measure/muse.md`. It runs 16K to 256K, at 256K with and without
       [`--kv-host`](docs/muse.md#--kv-host-the-big-part-of-the-kv-cache-in-ram) (every layer then stays on the card, but the CPU computes the full
-      attention; issue #5 still waits for this run), and keeps three sample answers.
+      attention; the run that issue #5 asked for), and keeps three sample answers.
 - [ ] **Compare with 3-bit and with drafting from files:** `download muse-fast` and `download muse-iq3` first, then `measure muse` also covers
       [`--fast`](docs/muse.md#--fast-drafting-with-a-small-model), without the draft model, other `DFLASH_N`,
       [`--draft-alpha`](docs/muse.md#--draft-alpha-draft-length-by-confidence) and IQ3_XXS with and without `--no-ngram`. Add `--lookup /your/project`
@@ -3277,27 +3310,45 @@ On `main`, without a step above. None of this has run with the real files on a G
 - [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): the docs say it was never compiled with nvcc. AitherZeal only, too.
 - [ ] **llama.cpp with tandem.cpp's changes** and **Strata patches 06 and 07:** compile checked only, never run on a GPU.
 
-### Open issues, not yet in the order
+### From the issues (all closed)
 
-Speed figures in these issues are estimates or were reported by others; none was measured here. Ask before downloading models.
-[#5](https://github.com/BenediktChlopik/bun-engine/issues/5), about IQ3_XXS on this PC, is open too; no model has answered there yet.
+All issues were closed on 27 December 2026, after their content was moved into this README. **Closed does not mean done:** the open steps are
+listed here and in the sections named. Speed figures from the issues are estimates or were reported by others; none was measured by us.
+Ask before downloading models.
 
-**RustingStrata** ([#21](https://github.com/BenediktChlopik/bun-engine/issues/21), still open): the engine was removed from the repository. Its DraftBridge is now
-Strata patch 06. Close the issue or turn it into "more tok/s on the 1660" (section 1).
+| Issue | About | Now in this README | Still open |
+|---|---|---|---|
+| [#2](https://github.com/BenediktChlopik/bun-engine/issues/2) | ready-made coding LoRA for Qwen4 | [plan 5](#5-coding-lora-issue-2), [docs/lora.md](docs/lora.md) | every step with the real adapter and a GPU |
+| [#5](https://github.com/BenediktChlopik/bun-engine/issues/5) | Muse IQ3_XXS on NixOS and one RTX 3060 (gredo11dev) | [measurement](#12-muse-glimmer-30b-on-an-rtx-3060-25-december), [other reports](#5-other-reports), [plan 9](#9-muse-ternary-hybrid-on-the-rtx-3060), [docs/muse.md](docs/muse.md) | a run on a 3060 or on NixOS after the fixes |
+| [#11](https://github.com/BenediktChlopik/bun-engine/issues/11) | faster engines for an RTX 3060 | [forks for one RTX 3060](#worth-a-test-on-one-rtx-3060) | Betelgeuse not tried; `muse --glimmer15` never run |
+| [#13](https://github.com/BenediktChlopik/bun-engine/issues/13) | a 100B+ model on three cards | [plan 11](#11-a-100b-model-on-three-cards) | everything; which cards it is for must be confirmed |
+| [#16](https://github.com/BenediktChlopik/bun-engine/issues/16) | Qwen4 at 256K on a 6 GB card | [steps per card](#each-card-alone-at-256k-tune-and-measure), below | every run |
+| [#18](https://github.com/BenediktChlopik/bun-engine/issues/18) | ACE Music v1 Flash | below | everything; does not fit the target PC |
+| [#19](https://github.com/BenediktChlopik/bun-engine/issues/19) | NeuTTS Mini 1, text to speech | [guide](#speech-text-to-speech), [plan 7](#7-speech) | a run with the model, NixOS, `speak measure` |
+| [#21](https://github.com/BenediktChlopik/bun-engine/issues/21) | more tok/s on the GTX 1660 | [plan 1](#1-more-toks-on-the-gtx-1660) | every measurement |
+| [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | a full 256K prompt; a run with patch 08 |
+| [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
+| [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
+| [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | the one-word fix is in pull request 29, not merged yet |
 
-**256K on a 6 GB card** ([#16](https://github.com/BenediktChlopik/bun-engine/issues/16)):
+**256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
+(new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
+cards was found.
 
-- [ ] Qwen4: `strata setup --ctx 262144`, `strata tune`, `measure qwen` with RAM and swap.
-- [ ] Muse (#17, closed): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? With and without `--kv-host`.
+- [ ] Qwen4, per card: `strata setup --ctx 262144` (does it load and answer a long prompt?), `strata tune`, `measure qwen` with RAM and swap,
+      and the same with `--kv q4_0` (less memory, answers change a little).
+- [ ] Muse (#17): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? With and without `--kv-host`.
 
-**Faster engines for an RTX 3060** ([#11](https://github.com/BenediktChlopik/bun-engine/issues/11), later). Read source and install scripts first:
+**Music: ACE Music v1 Flash** (#18), songs from a text description and optional lyrics. Nothing tried. From its
+[model card](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash): up to 10 minutes of 48 kHz stereo; its own program `acemusic` (web page,
+command line, HTTP API), on NVIDIA through vLLM, not Strata or llama.cpp; from 8 GB of video memory, about 13 GB of disk; code Apache-2.0,
+weights under its own community licence.
 
-- [ ] [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) from a pinned tag against upstream Strata, same prompts and card.
-
-**Music**
-
-- [ ] **ACE Music v1 Flash**, songs from text ([#18](https://github.com/BenediktChlopik/bun-engine/issues/18)): read licence and install script, try `acemusic` with vLLM on NixOS, measure on the PC, add it
-      to `bin/bun-engine`. Nothing tried.
+- **It does not fit the target PC:** the GTX 1660 and RTX 2060 have 6 GB. On an RTX 3060 the INT8 variant would fit (download about 9.3 GB,
+  3.1 GB more for the optional draft model). The card gives no speed for a 3060 and no RAM need.
+- [ ] Only with a 12 GB card: read licence and install script, install a pinned release (do not pipe the installer into a shell), try
+      `acemusic` with vLLM on NixOS, measure, add it to `bin/bun-engine` on 127.0.0.1. Only one model fits the card, so switch between music
+      and chat.
 
 ### FPGA boards (optional)
 
@@ -3493,6 +3544,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
+- **Known fault in Strata patch 08:** `strata build` for a GTX 16 does not link with nvcc ([details](#1-more-toks-on-the-gtx-1660)).
 - **Prompt reading on a GTX 16** (Strata patch 08): a GTX 1660 has no tensor cores; with this option the prompt kernels do that math on the normal
   cores, the trick that made RustingStrata read prompts faster (137 against 343-366 tok/s [measured by a user](https://github.com/BenediktChlopik/bun-engine/issues/23)).
   `strata build` turns it on for a GTX 16; use `strata run --own`. Uses RustingStrata by Vasyl Trefilov. **Not run on a card, speed unknown.**
