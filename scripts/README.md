@@ -26,6 +26,8 @@ downloads, runs servers here or in the background and manages the pool. Behind i
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the third engine |
+| [`engine_choice.py`](engine_choice.py) | which engine `start` takes: the one that measured faster on these cards |
+| [`link_test.py`](link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program (plan section 2, step 4) |
 | [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py), [`measure.py`](measure.py) | find the fastest settings, measure tok/s, run the measuring steps of the plan in README.md in one go |
 | [`estimate_tps.py`](estimate_tps.py), [`estimate_bitstream.py`](estimate_bitstream.py), [`count_launches.py`](count_launches.py), [`cache_sim.py`](cache_sim.py) | models and simulators, no measurements of real hardware |
 | [`gpu_driver.sh`](gpu_driver.sh), [`setup_linux_fpga.sh`](setup_linux_fpga.sh), [`start_server.sh`](start_server.sh) | checks the NVIDIA driver, hands the boards to VFIO, starts the original engine |
