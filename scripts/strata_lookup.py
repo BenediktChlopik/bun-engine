@@ -72,7 +72,9 @@ def build(argv):
     old = " release 12." in subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout
     defines = ["-DSTRATA_ENABLE_CUDA=ON", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_Q6K_EXPERTS=ON", "-DSTRATA_GEOMETRY=" + GEOMETRY,
                "-DCMAKE_CUDA_ARCHITECTURES=" + ";".join(map(str, archs))]
-    defines += ["-DSTRATA_EXPERIMENTAL_SM60=ON"] if old else []  # as Strata's own setup does for a CUDA 12 toolkit
+    # Strata's own name, so it stays: a switch that its setup sets for every CUDA 12 toolkit. It allows older cards and extra kernels, but it does not
+    # choose the architecture. That is CMAKE_CUDA_ARCHITECTURES above: a GTX 16 or RTX 20 gets sm_75 code (issue #32)
+    defines += ["-DSTRATA_EXPERIMENTAL_SM60=ON"] if old else []
     tu11x = tu11x_mma()
     say("GTX 16  : prompt reading %s" % ("without the tensor-core instructions (patch 08)" if tu11x else "as Strata has it (patch 08 off)"))
     defines += ["-DSTRATA_TU11X_MMA=" + ("ON" if tu11x else "OFF")]  # always said: the CMake cache keeps the last value

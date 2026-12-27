@@ -9,10 +9,12 @@ import urllib.request
 import strata as S
 from bench_tps import ask, lines
 from strata import die, say
+from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn
 from tune import free_port, run_once
 
 LAUNCH = shlex.split(os.environ.get("STRATA_LAUNCH", "")) or [S.ROOT + "/bin/bun-engine", "strata", "run"]  # the tests replace it
-SMALL_CARD = 8192  # MiB: an RTX 2060 or GTX 1660 has 6144
+SMALL_CARD = S.SMALL_CARD
+QUICK = ("experts: decoded in one go", "cache: new experts one step later")  # the switches that gained on a GTX 1660 (issue #30)
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "STRATA_DIR", "THREADS")
 
 
@@ -32,7 +34,7 @@ def start_config(argv):
     """the run options of the command line as {args, set, extra}"""
     a = S.parse(argv)
     given, defaults = vars(a), vars(S.options().parse_args([]))
-    args = {"--" + k.replace("_", "-"): v for k, v in given.items() if k not in ("set", "extra", "tokens", "fill", "port", "dry_run", "dflash2", "prompt", "goal") and v != defaults[k]}
+    args = {"--" + k.replace("_", "-"): v for k, v in given.items() if k not in ("set", "extra", "tokens", "fill", "port", "dry_run", "dflash2", "prompt", "goal", "quick", "fresh") and v != defaults[k]}
     return a, {"args": args, "set": dict(x.split("=", 1) for x in a.set), "extra": a.extra}
 
 
@@ -107,9 +109,21 @@ def tune_prompt(argv):
             pass
         return [open(p, errors="replace").read() for p in paths if os.path.isfile(p)]
 
-    def measure(label, c):
-        port = free_port()
-        r = dict(run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, min(a.tokens, 128), then=read), label=label, config=c)
+    about = ["strata --prompt", stamp(S.base_config(a.label).get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill]
+    saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + own + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if gtx16 else 0))
+
+    def measure(label, c, again=0, timing=False):
+        if again < 1:
+            saved.begin(label, 40)
+
+        def start():
+            port = free_port()
+            r = run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, min(a.tokens, 128), then=read)
+            return dict(r, phases=phases(logs())) if timing and "error" not in r else r
+
+        r = dict(saved.run([c, a.fill, again, timing], start), label=label, config=c)
+        if again == COLD:
+            return r
         results.append(r)
         with open(S.STATE + "/tune-prompt.json", "w") as f:
             json.dump(results, f, indent=1)
@@ -127,27 +141,37 @@ def tune_prompt(argv):
             return
         r = measure(label, c)
         if "error" in r:
-            return say("%-40s failed: %s" % (label, r["error"]))
+            return say("failed: %s" % r["error"])
+        if best and r["read"] > best["read"] * 1.02:  # one lucky start is not a gain
+            again = measure(label, c, again=1)
+            r = mean(r, again) if "error" not in again else r
         faster = not best or r["read"] > best["read"] * 1.02
         slow = bool(best) and r["gen"] < best["gen"] * 0.97
-        say("%-40s reads %5.0f tok/s, writes %5.1f%s" % (label, r["read"], r["gen"], "   (not kept: writes slower)" if faster and slow else "   <- best" if faster else ""))
+        say("reads %5.0f tok/s, writes %5.1f%s" % (r["read"], r["gen"], "   (not kept: writes slower)" if faster and slow else "   <- best" if faster else ""))
         if faster and not slow:
             best = r
 
     def where(c):
         """the parts of the prompt's time, measured in a run of its own: the timer costs a little"""
-        r = measure("where the time goes", dict(c, set=dict(c["set"], STRATA_PREFILL_TIMING="1")))
-        parts = phases(logs()) if "error" not in r else []
+        r = measure("where the time goes", dict(c, set=dict(c["set"], STRATA_PREFILL_TIMING="1")), timing=True)
+        parts = r.get("phases") or []
+        say("" if parts else "nothing in the log")
         if parts:
             total = sum(ms for ms, _ in parts)
             say("  time on the card, ms per 1000 tokens (%.0f in all): %s" % (total, ", ".join("%s %.0f" % (name, ms) for ms, name in parts[:8])))
         return parts
 
-    say("goal    : %.0f tok/s for unseen prompts of about %d tokens. Every try loads the model again: up to %d minutes" % (a.goal, a.fill, 60 if gtx16 else 25))
+    say("goal    : %.0f tok/s for unseen prompts of about %d tokens. Every try loads the model again: up to %d minutes. Ctrl-C stops, the same command goes on" % (a.goal, a.fill, 60 if gtx16 else 25))
     if known:
         say("from    : the settings of start-tuned.sh")
     if gtx16 and not own:
         say("note    : no engine of \"bin/bun-engine strata build\" yet, so the tries that need it are left out")
+    if saved.found:
+        say("going on: %d results of the run that was stopped are used again" % saved.found)
+    for line in conditions(S.STATE):
+        say("note    : " + line)
+    cold = measure("as set up, to fill the file cache", first, again=COLD)
+    say("reads %.0f tok/s, not counted" % cold["read"] if "read" in cold else "failed: %s" % cold["error"])
     go("as set up")
     if not best:
         die("it does not start; see %s/tune.log" % S.STATE)
@@ -162,11 +186,12 @@ def tune_prompt(argv):
         if n < a.ctx:
             go("%d tokens at once" % n, {"--prefill": str(n)})
     go("small-card way of reading off", env={"STRATA_PF_SMALL": "0"})
-    if a.ctx >= S.LONG and a.kv_resident > 8192:
+    if a.ctx >= S.LONG and (best["config"]["args"].get("--kv-resident") or S.resident(a, gpus, main)) > 8192:
         go("8192 tokens of the window on the card", {"--kv-resident": 8192})
     if best is not start:
         where(best["config"])
     done = best["read"] >= a.goal
+    saved.write(done=True)
     path = write_start(best["config"], "reads %.0f tok/s, writes %.1f" % (best["read"], best["gen"]))
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%s\nstart it: %s\nall     : %s/tune-prompt.json"
         % (best["read"], start["read"], best["gen"], start["gen"], "goal    : reached" if done else
@@ -174,8 +199,13 @@ def tune_prompt(argv):
 
 
 def tune(argv):
-    if "--prompt" in argv:
-        return tune_prompt(argv)
+    return stoppable((lambda: tune_prompt(argv)) if "--prompt" in argv else lambda: tries(argv, tries(argv)), " ".join(["bin/bun-engine strata tune"] + argv))
+
+
+def tries(argv, total=None):
+    """total: how many tries there will be about. Without it nothing is started: they are only counted, as if none were faster"""
+    counting, count = total is None, 0
+    tell = (lambda *_: None) if counting else say
     a, first = start_config(argv)
     gpus = S.cards()
     if not gpus:
@@ -185,12 +215,32 @@ def tune(argv):
     long = a.ctx >= S.LONG and a.fill
     a.fill = min(a.fill, max(a.ctx - 8192, 0))  # the long prompt must fit the window beside the answers
     results, best = [], None
+    on = lambda k: best["config"]["args"].get(k)
     small = next((g[2] for g in gpus if g[0] == main), 0) <= SMALL_CARD
 
-    def measure(label, c, fill, tokens=None):
-        port = free_port()
-        r = dict(run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, tokens or a.tokens, fill), label=label, config=c)
-        results.append(r)
+    about = ["strata", stamp(base.get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill, a.quick]
+    saved = None if counting else Saved(S.STATE + "/tune-state.json", about, a.fresh, total)
+
+    def measure(label, c, fill, tokens=None, again=0):
+        """again: the same setting once more"""
+        nonlocal count
+        if counting:
+            count += again < 1
+            r = dict({"gen": 1.0, "prompt": 1.0}, **({"filled": 1.0, "both": 1.0} if fill else {}), label=label, config=c)
+            results.append(r)
+            return r
+        if again < 1:
+            saved.begin(label, 40)
+
+        def start():
+            port = free_port()
+            return run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, tokens or a.tokens, fill)
+
+        r = dict(saved.run([c, fill, tokens or a.tokens, again], start), label=label, config=c)
+        if "filled" in r:  # reading and writing behind the long prompt in one figure
+            r["both"] = turn({"gen": r["filled"], "prompt": r["long_read"][1]}) if r.get("long_read") else r["filled"]
+        if again != COLD:
+            results.append(r)
         with open(S.STATE + "/tune.json", "w") as f:
             json.dump(results, f, indent=1)
         return r
@@ -204,28 +254,55 @@ def tune(argv):
         c["args"] = {k: v for k, v in c["args"].items() if v not in (None, False)}
         if any(r["config"] == c and (key in r or "error" in r) for r in results):
             return False
-        r = measure(label, c, a.fill if key == "filled" else 0)
+        fill = a.fill if key in ("filled", "both") else 0
+        r = measure(label, c, fill)
         if "error" in r:
-            say("%-40s failed: %s" % (label, r["error"]))
+            tell("failed: %s" % r["error"])
             return False
-        better = not best or key not in best or r[key] > best[key] * margin
-        prompts = reading and not better and r["gen"] >= best["gen"] * 0.99 and r["prompt"] > best["prompt"] * 1.1
-        better = better or prompts
-        text = "%6.1f tok/s, prompt %5.0f tok/s" % (r["gen"], r["prompt"]) + (", behind %d tokens %6.1f tok/s" % (a.fill, r["filled"]) if "filled" in r else "")
-        say("%-40s %s%s" % (label, text, "" if not better else "   (faster, but %s: your choice)" % (offer if isinstance(offer, str) else "changes the answers a little") if offer else "   <- best" + " (reads prompts faster)" * prompts))
+
+        def judge(r):
+            """(better?, only in reading prompts?)"""
+            better = not best or key not in best or r[key] > best[key] * max(margin, noise)
+            prompts = bool(best) and reading and not better and r["gen"] >= best["gen"] * 0.99 and r["prompt"] > best["prompt"] * 1.1
+            return better or prompts, prompts
+
+        better, prompts = judge(r)
+        if better and best and not counting:  # one lucky start is not a gain
+            again = measure(label, c, fill, again=1)
+            if "error" not in again:
+                r = mean(r, again)
+                better, prompts = judge(r)
+        text = "%6.1f tok/s, prompt %5.0f tok/s" % (r["gen"], r["prompt"]) + (", behind %d tokens %6.1f tok/s" % (a.fill, r["filled"]) if "filled" in r else "") \
+            + (", which it read at %.0f" % r["long_read"][1] if r.get("long_read") else "")
+        tell("%s%s" % (text, "" if not better else "   (faster, but %s: your choice)" % (offer if isinstance(offer, str) else "changes the answers a little") if offer else "   <- best" + " (reads prompts faster)" * prompts))
         if better and not offer:
             best = r
         return better
 
-    say("every try loads the model again: about %d minutes in all" % ((70 if small else 60) if long else 40))
+    noise = 1.0
+    tell("tries   : about %d, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on" % (total or 0))
+    if saved and saved.found:
+        tell("going on: %d results of the run that was stopped are used again" % saved.found)
+    for line in [] if counting else conditions(S.STATE):
+        tell("note    : " + line)
+    windows = lambda sizes: [n for n in sizes if n < a.ctx and n != (on("--kv-resident") or S.resident(a, gpus, main))]
+    if not counting:
+        cold = measure("as set up, to fill the file cache", first, 0, again=COLD)  # it reads the model from the disk: not a speed to compare with
+        tell("%.1f tok/s, not counted" % cold["gen"] if "gen" in cold else "failed: %s" % cold["error"])
     go("as set up")
-    if not best and a.ctx >= S.LONG:  # on a 6 GB card the usual window on the card may be what does not fit
-        go("again, 8192 tokens of the window on the card", {"--kv-resident": 8192})
+    if best and not counting:
+        twice = measure("as set up", first, 0, again=1)
+        if "error" not in twice:
+            noise = 1 + min(abs(best["gen"] - twice["gen"]) / max(best["gen"], twice["gen"]), 0.1)
+            best = mean(best, twice)
+            tell("noise   : the same setting twice differs by %.1f %%: smaller gains do not count" % (100 * (noise - 1)))
+    if not best and a.ctx >= S.LONG:  # the usual window on the card may be what does not fit
+        n = 8192 if S.resident(a, gpus, main) > 8192 else 4096
+        go("again, %d tokens of the window on the card" % n, {"--kv-resident": n})
     if not best:
         die("it does not start; see %s/tune.log" % S.STATE)
-    on = lambda k: best["config"]["args"].get(k)
     split = lambda n, pipe=True: {"--split": n, "--pipeline": pipe, "--experts": None}
-    if rest and not a.split and not a.helpers.startswith("peer:"):
+    if rest and not a.split and not a.quick and not a.helpers.startswith("peer:"):
         go("without the other cards", {"--helpers": "none"})
         go("card %d also computes for prompts" % rest[0], {"--helpers": "peer:%d" % rest[0], "--experts": None})
         if on("--helpers") is None:
@@ -241,49 +318,55 @@ def tune(argv):
                     go("the draft layer on the main card", env={"STRATA_MTP_STAGE0": "0"})
     if not on("--draft"):
         go("drafts: up to 2 tokens at once", {"--draft": "mtp:2"})
-        go("drafts: up to 4 tokens at once", {"--draft": "mtp:4"})
-        if glob.glob(S.STATE + "/data/dflash2/*wen4*.pack") and not on("--pipeline"):
+        if not a.quick:
+            go("drafts: up to 4 tokens at once", {"--draft": "mtp:4"})
+        if not a.quick and glob.glob(S.STATE + "/data/dflash2/*wen4*.pack") and not on("--pipeline"):
             go("drafts: DFlash2", {"--draft": "dflash2"})
-    if not str(on("--draft") or "").startswith(("off", "dflash2")):
+    if not a.quick and not str(on("--draft") or "").startswith(("off", "dflash2")):
         if os.path.exists(S.small_draft_dir(base) + "/dense.bin"):
             go("drafts: the smaller draft layer", {"--small-draft": True})
         go("drafts: word table in 4 bits", {"--draft-q4": True})
-    if not on("--ram"):  # with 16 GB Strata itself then copies only the most used ones, as many as leave 4 GiB free
+    if not on("--ram") and not a.quick:  # with 16 GB Strata itself then copies only the most used ones, as many as leave 4 GiB free
         go("the experts copied into RAM (--ram all)", {"--ram": "all"}, margin=1.03, offer="takes up to %d GB of RAM for itself" % S.EXPERTS_GIB)
     name = next(g[1] for g in gpus if g[0] == main)
     gtx16 = S.gtx16(name)
     forks = S.FORK_SWITCHES if a.own and "RTX 30" in name.upper() else []
-    for label, env in S.SWITCHES + (S.GTX16_SWITCHES if gtx16 else []) + forks + (S.OWN_SWITCHES if a.own else []):
+    switches = [x for x in S.SWITCHES if x[0] in QUICK] if a.quick else S.SWITCHES
+    for label, env in switches + (S.GTX16_SWITCHES if gtx16 else []) + forks + (S.OWN_SWITCHES if a.own else []):
         go(label, env=env, margin=1.01, reading=True)
     offers = S.GTX16_OFFERS + (S.OWN_GTX16_OFFERS if a.own else []) if gtx16 else []
     for label, env in [] if long else offers:
         go(label, env=env, key="prompt", margin=1.1, offer=True)
     if long:
-        say("now behind a long prompt")
+        tell("now behind a long prompt")
         c = best["config"]
         r = measure("the best so far", c, a.fill)
         if "error" in r:  # perhaps the window on the card: the tries below change it
-            say("%-40s failed: %s" % (r["label"], r["error"]))
+            tell("failed: %s" % r["error"])
         else:
             best = r
-            say("%-40s %6.1f tok/s, behind %d tokens %6.1f tok/s" % (r["label"], r["gen"], a.fill, r["filled"]))
+            tell("%6.1f tok/s, behind %d tokens %6.1f tok/s" % (r["gen"], a.fill, r["filled"]) + (", which it read at %.0f" % r["long_read"][1] if r.get("long_read") else ""))
             for label, env in S.LONG_SWITCHES:
                 go(label, env=env, key="filled", margin=1.01)
             for label, env in offers:
                 go(label, env=env, key="filled", margin=1.01, offer=True)
             if rest and on("--helpers") is None and not on("--split") and str(on("--draft") or "mtp").startswith("mtp"):
                 go("card %d: the first 12 layers" % rest[0], split(12), key="filled")  # it then also keeps the window of these layers
-        # a small card gains room for experts with less of the window on it: Strata's own setup keeps 8192 there
-        for n in ((16384, 8192, 4096) if small else (16384,)) + (65536, 131072):
-            if n < a.ctx:
-                go("%d tokens of the window on the card" % n, {"--kv-resident": n}, key="filled")
+        # less of the window on the card is more room for experts. It changes reading as much as writing (issue #31), so both count
+        for n in windows((16384, 8192, 4096) if small else (16384, 65536, 131072)):
+            go("%d tokens of the window on the card" % n, {"--kv-resident": n}, key="both")
         if a.kv == "int8":
             go("the window in 4 bits (--kv q4_0)", {"--kv": "q4_0"}, key="filled", margin=1.03, offer=True)
         if "filled" not in best:
-            say("warning : nothing ran behind the long prompt; see %s/tune.log" % S.STATE)
+            tell("warning : nothing ran behind the long prompt; see %s/tune.log" % S.STATE)
+    if counting:
+        return count + 1  # and the first start
+    saved.write(done=True)
     path = write_start(best["config"], "%.1f tok/s" % best["gen"])
     start = next(r for r in results if "gen" in r)
-    say("best    : %.1f tok/s (as set up: %.1f)\nstart it: %s\nthen    : bin/bun-engine strata check" % (best["gen"], start["gen"], path))
+    if best.get("long_read"):
+        best["read"] = best["long_read"][1]
+    tell("best    : %.1f tok/s (as set up: %.1f)\n%s\nstart it: %s\nthen    : bin/bun-engine strata check" % (best["gen"], start["gen"], reached(best), path))
 
 
 # ---- check

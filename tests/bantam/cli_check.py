@@ -127,7 +127,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -419,7 +419,7 @@ def terminal_checks(d, env, cli, started):
     """the commands that were scripts/bantam.sh: all there, words in their order, and the servers "start" got with them"""
     listed = [" ".join(c["words"]) for c in json.loads(cli("help", "--json").stdout)["commands"]]
     old = ("build split-model pack check run build-fast cluster worker tune muse build-glimmer15 embed speak strata trunk4 lora ternary serve users "
-           "dual board cpu-speed hardware bench measure download layers update").split() + ["pool example", "pool plan", "pool up"]
+           "dual board cpu-speed hardware rusting bench measure download layers update").split() + ["pool example", "pool plan", "pool up"]
     check("every command of the old bantam.sh is a command", not [x for x in old if x not in listed], [x for x in old if x not in listed])
 
     os.makedirs(d + "/path")
@@ -428,6 +428,7 @@ def terminal_checks(d, env, cli, started):
     os.chmod(f.name, 0o755)
     path = d + "/path:" + env["PATH"]
     for words, want in ((["strata", "run", "--fill", "2000", "--", "-x"], "scripts/strata.py run --fill 2000 -- -x"),
+                        (["rusting", "run", "--fast", "-h"], "scripts/rusting.py run --fast -h"),
                         (["pools", "plan", "a.json"], "scripts/pools.py plan a.json"),
                         (["serve", "--users", "2"], "scripts/users.py serve --users 2"),
                         (["build-glimmer15"], "scripts/glimmer15.py build"),
@@ -512,6 +513,9 @@ def engine_checks(d, env, cli):
           and "engine tandem" in shown and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
     check("... with another window", begun("qwen", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
     check("... --engine strata is the usual one", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
+    check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
+          and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
+          and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1", begun("qwen", "--engine", "rusting", "--gpu", "1")[1])
     check("... an option only Strata knows means Strata", begun("qwen", "--kv", "q4_0")[1] == "strata run --port P --kv q4_0")
     note("tandem", "llama.cpp, tandem", ["0, another card"])
     r, words, shown = begun("qwen")
@@ -562,7 +566,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
         env.update(BUN_ENGINE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), BUN_ENGINE_STATE=d + "/state",
-                   STRATA_DIR=d + "/strata", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
+                   STRATA_DIR=d + "/strata", RUSTING_DIR=d + "/rusting", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
 
         def cli(*args, **more):
             return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *args], env=dict(env, **more), capture_output=True, text=True, timeout=120)

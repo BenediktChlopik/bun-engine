@@ -13,7 +13,7 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --draft X      mtp:N (mtp:3) | dflash2 | off        --vocab X      words that drafts may use: latin | en | cjk | full
         --label NAME   your own model files, set up with "setup --label NAME" (a fine-tune, or "lora merge": docs/lora.md)
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
-        --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
+        --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768; 8192 with 8 GB or less)
         --prefill N    tokens of a prompt read at once (default: what the setup chose; auto: the engine decides)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
         --ram X        where the experts wait that are not on the card: file (usual: in the model file, which Linux caches in the RAM that
@@ -30,7 +30,9 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
-        On a card of 8 GB or less also with only 16384, 8192 or 4096 tokens of the window on the card (more room for experts).
+        On a card of 8 GB or less also with 16384 or 4096 tokens of the window on the card instead of 8192 (less there: more room for experts).
+        --quick: only the tries that mattered on a GTX 1660 (issue #30). Every gain is measured a second time before it counts.
+        A stopped run (Ctrl-C) goes on with the same command; --fresh starts over.
         One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
 tune --prompt [run options] [--goal 300] [--fill 8000]   the same for reading prompts: measures long prompts it has not seen, shows where the time goes,
         tries what may read faster on this card until it reaches the goal (tok/s) and adds it to runs/strata/start-tuned.sh. Run "strata build" first on a
@@ -52,7 +54,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
-from launchlib import SPEED  # noqa: E402
+from launchlib import SPEED, find_qwen, model_places  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
@@ -66,9 +68,11 @@ MUSE_FILES = {"Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": ("GSQ-RCO-IQ3_XXS", "
               "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": ("INT4-Q4_K", "download muse-q4k")}
 MUSE_KV = ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0")
 QWEN_KV = ("int8", "q4_0", "fp16")  # k8v4: less than half the speed once old context is in RAM
-QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "dflash2",
+QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "quick", "fresh", "dflash2",
              "lookup", "lookup_text", "lookup_session", "own", "label", "ram", "prefill", "prompt")  # options that --muse does not take
 EXPERTS_GIB = 14  # UD-IQ3_XXS, all of them
+DOWNLOAD_GB = 28  # both files of UD-IQ3_XXS
+SMALL_CARD = 8192  # MiB: an RTX 2060 or GTX 1660 has 6144
 CHATS_MIB = 2048  # parked chats in RAM, about 150,000 tokens with --kv int8. Strata alone takes 40 % of the free RAM, up to 8 GiB
 KV_BYTES = {"int8": 1056, "q4_0": 576, "fp16": 2112}  # per token and layer (13 of them), terminal/strata_control/vram_fit.py
 # engine, settings and data stay in our folder, also next to another Strata on this PC
@@ -220,7 +224,7 @@ def options(muse=False):
     ap.add_argument("--small-draft", action="store_true")
     ap.add_argument("--draft-q4", action="store_true")
     ap.add_argument("--kv", default="" if muse else "int8")  # Muse: "" leaves what Strata's setup chose for the card
-    ap.add_argument("--kv-resident", type=int, default=32768)
+    ap.add_argument("--kv-resident", type=int)  # default: resident()
     ap.add_argument("--prefill", default="")
     ap.add_argument("--parallel", type=int, default=1)
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
@@ -229,6 +233,8 @@ def options(muse=False):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--tokens", type=int, default=256)
     ap.add_argument("--fill", type=int, default=70000)
+    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--prompt", action="store_true")
     ap.add_argument("--goal", type=float, default=300)
     ap.add_argument("--dflash2", action="store_true")
@@ -293,6 +299,15 @@ def helpers(a, gpus):
     return main, rest[:1] if peer else rest[:3], peer
 
 
+def resident(a, gpus, main):
+    """tokens of a long window that stay on the card. Strata's own setup keeps 8192 on a 6 GB card, and gredo11dev's GTX 1660 was fastest that way in
+    writing and in reading (issue #31: 33.4 and 368 tok/s, against 23.5 and 218 with 16384). A larger card has room: a report on an RTX 4070 had
+    77 % hits with 4096 and 99 % with 32768"""
+    if a.kv_resident is not None:
+        return a.kv_resident
+    return 8192 if next((g[2] for g in gpus if g[0] == main), 0) <= SMALL_CARD else 32768
+
+
 def ram_options(a):
     """(engine options, environment) that leave the RAM to other programs; nothing with --ram all. Options behind "--" win"""
     if a.ram == "all":  # Strata's own way: a page-locked copy of all experts, the whole window locked from the start
@@ -310,8 +325,8 @@ def configure(base, a, gpus):
     main, rest, peer = helpers(a, gpus)
     cfg.pop("gpu_roles", None)
     cfg.update(gpu=[main], gpus_asked=True, open_browser=False)
-    # Strata's setup keeps only 8,192 tokens on a 6 GB card; a report on an RTX 4070 had 77 % hits with 4,096 and 99 % with 32,768
-    change = {"--max-context": a.ctx, "--kv": a.kv, "--kv-resident": a.kv_resident if a.ctx >= LONG and 0 < a.kv_resident < a.ctx else None}
+    kept = resident(a, gpus, main)
+    change = {"--max-context": a.ctx, "--kv": a.kv, "--kv-resident": kept if a.ctx >= LONG and 0 < kept < a.ctx else None}
     if a.prefill:
         change["--prefill"] = a.prefill
     if a.split:  # the last card in the list also has the output, the draft layer and the check of its guesses
@@ -548,7 +563,17 @@ def pinned_engine():
 def model_files():
     """folder with both files of the model from "bin/bun-engine download", or None"""
     folder = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/" + quant()
-    return folder if all(glob.glob("%s/*-0000%d-of-00002.gguf" % (folder, i)) for i in (1, 2)) else None
+    return folder if all(glob.glob("%s/*-0000%d-of-00002.gguf" % (folder, i)) for i in (1, 2)) else find_qwen(quant())
+
+
+def before_download(dry_run):
+    """no model files were found: say what is about to happen, before 28 GB fill the disk"""
+    say("model   : no complete %s found, so Strata downloads it (about %d GB). Looked in: %s" % (quant(), DOWNLOAD_GB, ", ".join(model_places()) or "-"))
+    say("          Is it somewhere else? Then stop here and use:  Q4_MODELS=/folder bin/bun-engine strata setup      (the folder that holds %s/)" % quant())
+    os.makedirs(STATE, exist_ok=True)
+    free = shutil.disk_usage(STATE).free / 1e9
+    if free < DOWNLOAD_GB and quant() == "UD-IQ3_XXS" and not dry_run:
+        die("%.0f GB are free on the disk of %s, the download needs %d and the setup about 20 more" % (free, STATE, DOWNLOAD_GB))
 
 
 def cuda_choice():
@@ -592,11 +617,13 @@ def setup(argv):
            "--gpu", str(main), "--data-dir", STATE + "/data", "--yes", "--no-start"]
     cmd += cuda_choice()
     folder = model_files()
-    if a.label and not folder:
+    if a.label and not (folder and os.environ.get("Q4_MODELS")):  # files that were only found are not "your own model"
         die("--label is for your own model files: set Q4_MODELS to the folder that holds %s with both files" % quant())
     if folder:
         say("model   : %s (yours, not changed)" % folder)
         cmd += ["--gguf-dir", folder]
+    else:
+        before_download(a.dry_run)
     if a.label:  # its own settings file and prepared data: the official model is left alone
         cmd += ["--custom-label", a.label]
     env, more = pinned_engine()

@@ -19,6 +19,16 @@ def serve(args):
     if opt("--ctx") == "262144" and "--kv-host" not in args and args[0] == "muse":
         sys.exit("error: not even attention and KV cache fit the GPUs")
     print("plan    : --kv q4_0 --ub 512\nCPU     : feed-forward weights of %d layers, 0.0 GB" % (3 if "--kv-host" in args else 0), flush=True)
+    print("gpu: 4000 MiB in the weight budget (7 expert slots)", flush=True)
+
+    def counters(sectors, pages):  # what the disks have read and the swap brought back
+        if "MEASURE_DISKSTATS" in os.environ:
+            with open(os.environ["MEASURE_DISKSTATS"], "w") as f:
+                f.write("259 0 nvme0n1 9 0 %d 0 0\n259 1 nvme0n1p1 9 0 %d 0 0\n" % (sectors, sectors))
+            with open(os.environ["MEASURE_VMSTAT"], "w") as f:
+                f.write("pgpgin 5\npswpin %d\n" % pages)
+
+    counters(0, 0)
 
     print("strata decode timing: 7 windows, stand-in" if "STRATA_DECODE_TIMING" in os.environ else "", flush=True)
     speed = 25.0 if "LLAMA_TANDEM" in os.environ else 20.0
@@ -37,8 +47,11 @@ def serve(args):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            prompt = len(body["messages"][0]["content"]) // 4 + 1
-            self.reply({"choices": [{"message": {"content": "stand-in answer"}, "finish_reason": "length"}],
+            text = body["messages"][0]["content"]
+            prompt = len(text) // 4 + 1
+            counters(3 * 2**21, 2**30 // os.sysconf("SC_PAGE_SIZE"))  # 3 GiB read, 1 GiB swapped in
+            other = "--bridge" in args and text.startswith("Repeat this function, renaming total")
+            self.reply({"choices": [{"message": {"content": "another answer" if other else "stand-in answer"}, "finish_reason": "length"}],
                         "timings": {"prompt_n": prompt, "prompt_ms": 10.0 * prompt, "prompt_per_second": 100.0, "predicted_n": body["max_tokens"],
                                     "predicted_ms": 1000.0, "predicted_per_second": speed, "draft_n": 10, "draft_n_accepted": 6}})
 
@@ -60,7 +73,7 @@ def main():
         for f in ("INT4-FFN-1.58bit-hybrid-TQ1_0", "GSQ-RCO-IQ3_XXS"):
             open("%s/models/Muse-Glimmer-1.5-30B-%s.gguf" % (d, f), "w").close()
         env = dict(os.environ, MEASURE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), MEASURE_MODELS=d + "/models",
-                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
+                   MEASURE_DIR=d + "/out", STRATA_DIR=d + "/strata", RUSTING_DIR=d + "/rusting", STARTS=d + "/starts", MUSE_MODEL="/left/over/from/before.gguf",
                    MEASURE_MEMINFO=d + "/meminfo", Q4_MODELS=d + "/ud", BUN_ENGINE_ENGINES=d + "/engines.json")
         env.pop("CUDA_VISIBLE_DEVICES", None)
         with open(d + "/meminfo", "w") as f:  # 16 GB, 6 free, 2 of 8 GB swap in use
@@ -93,8 +106,8 @@ def main():
         check("behind a long prompt only where asked", "filled" in by["hybrid 64K"] and "filled" not in by["hybrid 16K"])
         check("answers once, from the first setting", len(by["hybrid 16K"]["answers"]) == 3 and not by["hybrid 64K"].get("answers")
               and "stand-in answer" in report)
-        check("the report has speed, drafts, layers, the plan and what was left out", "| hybrid 16K | 20.0 | 100 |  | 60 % | 0 layers, 0.0 GB |" in report
-              and "| hybrid 256K, cache in RAM | 20.0 | 100 | 20.0 (2K) | 60 % | 3 layers, 0.0 GB |" in report
+        check("the report has speed, drafts, layers, the plan and what was left out", "| hybrid 16K | 20.0 | 100 |  |  | 60 % | 0 layers, 0.0 GB |" in report
+              and "| hybrid 256K, cache in RAM | 20.0 | 100 | 100 (2.0K) | 20.0 (2K) | 60 % | 3 layers, 0.0 GB |" in report
               and "plan    : --kv q4_0 --ub 512" in report and "download muse-iq3" in report)
         p, starts = run("qwen", "--lookup", d, "--fill", "0")
         by = {r["name"]: r for r in json.loads(read(d + "/out/qwen.json"))["results"]}
@@ -107,6 +120,10 @@ def main():
         check("qwen: the most RAM and swap in use, and answers of the 4-bit window beside the first ones",
               "- strata: RAM 10.0 (10.0), swap 2.0 (2.0)" in report and "## Answers (strata)" in report
               and "## Answers (strata, window in 4 bits)" in report and "## Answers (strata, lookup)" not in report, report)
+        p, starts = run("qwen", "--only", "=strata", "--fill", "2000")
+        report = read(d + "/out/qwen.md")
+        check("qwen: --only =NAME takes exactly that setting; the long prompt's own reading speed is in the report",
+              p.returncode == 0 and len(starts) == 1 and "| strata | 20.0 | 100 | 100 (2.0K) | 20.0 (2K) |" in report, p.stdout + p.stderr + report)
         os.makedirs(d + "/strata/own/build")
         open(d + "/strata/own/build/strata", "w").close()
         p, starts = run("qwen", "--only", "our build", "--fill", "0")
@@ -128,12 +145,45 @@ def main():
         llama = [s for s in starts if s["args"][0] == "cluster"]
         check("qwen: llama.cpp on the same model, on the same one card", p.returncode == 0 and len(llama) == 2 and "--helpers" not in llama[0]["args"]
               and all(s["env"]["CUDA_VISIBLE_DEVICES"] == "1" and "262144" in s["args"] for s in llama), p.stdout + p.stderr)
+        rust = [s["args"] for s in starts if s["args"][:2] == ["rusting", "run"]]
+        check("qwen: RustingStrata beside them, on the same card with its own words", len(rust) == 1 and rust[0][-2:] == ["--main", "1"]
+              and "--helpers" not in rust[0] and "rustingstrata" in choice["measured"], (rust, choice))
         check("... where the time goes is in the report", "## Where the time goes" in report and "strata decode timing: 7 windows" in report
               and "Time until the server answers" in report, report)
         check("... the faster engine is noted, with the card it was measured on", choice["engine"] == "tandem" and choice["gpu"] == "1"
               and choice["measured"]["llama.cpp, tandem"]["gen"] == 25 and "strata, where the time goes" not in choice["measured"], choice)
         p, _ = run("qwen", "--only", "tandem", "--fill", "0")
         check("... one engine alone decides nothing", p.returncode == 0 and "fastest:" not in p.stdout, p.stdout)
+        open(d + "/qwen4.gguf", "w").close()
+        env.update(RUSTING_MODEL=d + "/none.gguf", MEASURE_DISKSTATS=d + "/diskstats", MEASURE_VMSTAT=d + "/vmstat")
+        p, starts = run("rusting")
+        check("rusting: a missing model is named", p.returncode == 1 and not starts and "download UD-IQ3_XXS" in p.stderr, p.stderr)
+        env.update(RUSTING_MODEL=d + "/qwen4.gguf", STRATA_DRAFTBRIDGE="1")
+        p, starts = run("rusting", "--", "--main", "1", "--", "--threads", "6")
+        result = json.loads(read(d + "/out/rusting.json"))
+        by = {r["name"]: r for r in result["results"]}
+        report = read(d + "/out/rusting.md")
+        check("rusting: eight settings", p.returncode == 0 and list(by) == [
+            "plain", "kv q4", "mtp 1", "context drafts", "fast", "fast, bridge", "mtp 4", "mtp 4, specfit"], p.stdout + p.stderr)
+        first, context = starts[0]["args"], starts[3]["args"]
+        check("rusting: the window, then the port, own run options before \"--\", engine options behind it",
+              first[:6] == ["rusting", "run", "--ctx", "16384", "--mtp", "0"] and first[6] == "--port"
+              and first[8:] == ["--main", "1", "--", "--threads", "6"]
+              and context[context.index("--"):] == ["--", "--spec-type", "ngram-mod", "--threads", "6"], starts)
+        check("rusting: the switches of the settings",
+              "--fast" in starts[4]["args"] and "--bridge" not in starts[4]["args"] and "--bridge" in starts[5]["args"]
+              and "--specfit" in starts[7]["args"] and "--specfit" not in starts[6]["args"])
+        check("rusting: answers in every setting, with the question about text that comes back",
+              all(len(r["answers"]) == 4 for r in by.values()) and "grand_total" in report)
+        check("rusting: tok/s of each text, what was read from disks and swapped in",
+              "| plain | 20.0 | 100 | 20.0 | 20.0 | 20.0 |  |  | 60 % | 3.0 | 1.0 | (to compare with) |" in report, report)
+        check("rusting: answers are compared with the setting of the same KV cache",
+              "4 of 4 as plain" in report and "4 of 4 as kv q4" in report and "| 3 of 4 as kv q4 |" in report, report)
+        check("rusting: what the engine said about its memory", "(7 expert slots)" in report)
+        p, starts = run("rusting", "--only", "plain", "--ctx", "65536", "--fill", "2000")
+        check("rusting: the long prompt's own reading speed", "| 100 (2.0K) | 20.0 (2K) |" in read(d + "/out/rusting.md"), read(d + "/out/rusting.md"))
+        check("rusting: behind a long prompt where asked", p.returncode == 0 and "filled" in json.loads(read(d + "/out/rusting.json"))["results"][0]
+              and starts[0]["args"][3] == "65536", p.stdout + p.stderr)
         p, _ = run("muse", "--only", "no such setting")
         check("nothing to do is an error", p.returncode == 1 and "nothing to do" in p.stderr)
     print("[%s] measure" % ("FAIL" if failed else "PASS"))

@@ -1,4 +1,6 @@
 """What cluster.py, muse.py, bantam_layers.py and draft_layer.py share: GGUF headers, the GPUs, llama.cpp's memory estimate, the CPU's speed."""
+import functools
+import glob
 import os
 import re
 import subprocess
@@ -6,6 +8,7 @@ import sys
 
 from make_trunk_gguf import Reader
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STR, ARR, FLOATS = 8, 9, (6, 12)
 BLOCK = {0: 1024, 1: 512, 2: 144, 3: 160, 6: 176, 8: 272, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 16: 66, 17: 74, 18: 98, 20: 144, 21: 110, 22: 82, 23: 136,
          30: 512, 34: 54}  # tensor type -> bytes per 256 weights
@@ -38,6 +41,36 @@ def read_gguf(path):
             tensors.append((name, shape, r.u32()))
             r.u64()
     return kv, tensors
+
+
+def model_places():
+    """folders where the files of a model may already be; only Q4_MODELS if that is set"""
+    home = os.path.expanduser("~")
+    if os.environ.get("Q4_MODELS"):
+        return [p for p in [os.environ["Q4_MODELS"]] if os.path.isdir(p)]
+    named = [ROOT + "/third_party/bantam/models/unsloth", ROOT + "/models"]
+    usual = [os.getcwd(), home + "/models", home + "/.cache/huggingface/hub", home + "/.lmstudio/models", home + "/.cache/lm-studio/models",
+             "/models", "/srv/models", "/opt/models", *sorted(glob.glob("/mnt/*/models"))]
+    if os.environ.get("MODEL_PLACES") is not None:  # the tests, or a person who wants no search
+        usual = [p for p in os.environ["MODEL_PLACES"].split(os.pathsep) if p]
+    out = []
+    for p in named + usual:
+        if p and os.path.isdir(p) and os.path.realpath(p) not in [os.path.realpath(x) for x in out]:
+            out.append(p)
+    return out
+
+
+@functools.lru_cache
+def find_qwen(quant):
+    """the folder with both files of this quant of Qwen4-35B-A3B, or None. Nothing is copied or changed"""
+    name = "Qwen4-35B-A3B-%s-0000%%d-of-00002.gguf" % quant
+    whole = lambda folder: all(os.path.isfile(os.path.join(folder, name % i)) and not os.path.exists(os.path.join(folder, name % i) + ".aria2") for i in (1, 2))
+    for place in model_places():
+        for depth in range(6):  # Hugging Face's cache: hub/models--unsloth--.../snapshots/COMMIT/UD-IQ3_XXS
+            for file in sorted(glob.glob(os.path.join(glob.escape(place), *["*"] * depth, name % 1))):
+                if whole(os.path.dirname(file)):
+                    return os.path.dirname(file)
+    return None
 
 
 def field(kv, name, default=0):

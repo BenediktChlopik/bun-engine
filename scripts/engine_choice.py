@@ -18,7 +18,8 @@ ENGINES = {
     "qwen": {"strata": ("strata", ["strata", "run"], {}),
              "strata, our build": ("strata-own", ["strata", "run", "--own"], {}),
              "llama.cpp": ("llama.cpp", ["cluster", "--mtp", *WINDOW], {}),
-             "llama.cpp, tandem": ("tandem", ["cluster", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"})},
+             "llama.cpp, tandem": ("tandem", ["cluster", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"}),
+             "rustingstrata": ("rusting", ["rusting", "run"], {})},  # its own default is the same window
     "muse --fast": {"3-bit fast": ("llama.cpp", ["muse", "--fast"], {}),
                     "3-bit in Strata": ("strata", ["muse", "--strata"], {"MUSE_MODEL": ROOT + "/models/muse-glimmer-1.5/" + FAST_MODEL})},
 }
@@ -74,6 +75,14 @@ def for_llama(extra):
         return extra, {}
     rest = [w for i in range(0, len(extra), 2) if extra[i] not in ("--main", "--helpers") for w in extra[i:i + 2]]
     return rest, {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": gpu}
+
+
+def for_rusting(extra):
+    """Strata's words for one card, as RustingStrata's launcher takes them"""
+    gpu = single(extra)
+    if gpu is None:
+        return extra
+    return [w for i in range(0, len(extra), 2) if extra[i] not in ("--main", "--helpers") for w in extra[i:i + 2]] + ["--main", gpu]
 
 
 def by_engine(what, engine):

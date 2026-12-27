@@ -24,6 +24,8 @@ downloads, runs servers here or in the background and manages the pool. Behind i
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |
 | [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
+| [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
+| [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the third engine |
 | [`engine_choice.py`](engine_choice.py) | which engine `start` takes: the one that measured faster on these cards |
 | [`link_test.py`](link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program (plan section 2, step 4) |
 | [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py), [`measure.py`](measure.py) | find the fastest settings, measure tok/s, run the measuring steps of the plan in README.md in one go |
