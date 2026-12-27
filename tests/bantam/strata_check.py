@@ -226,6 +226,11 @@ def main():
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
               and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout and "--custom-label" not in r.stdout, r.stdout + r.stderr)
+        check("setup: a commit without a release is compiled, never the newest download", " --build" in r.stdout and "no release" in r.stdout + r.stderr, r.stdout + r.stderr)
+        git("tag", "v9.9")
+        r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1"), capture_output=True, text=True)
+        check("setup: a commit with a release takes that release's engine", r.returncode == 0 and "Strata release v9.9" in r.stdout + r.stderr and " --build" not in r.stdout,
+              r.stdout + r.stderr)
         for extra, want in ((dict(MUSE_MODEL=iq3), "GSQ-RCO-IQ3_XXS"), (dict(MUSE_MODEL=q4k), "INT4-Q4_K")):
             r = subprocess.run([sys.executable, "-c", code.replace("S.setup(['--dry-run'])", "S.setup(['--dry-run', '--muse'])")],
                                env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="590.1", **extra), capture_output=True, text=True)

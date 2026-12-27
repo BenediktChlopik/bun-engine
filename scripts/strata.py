@@ -452,6 +452,41 @@ def fetch():
     engines.checkout("strata", SRC, commit=PIN, url=os.environ.get("STRATA_URL"), clean="engine", patched=PATCHED)
 
 
+def release_tag():
+    """the release of Strata that carries the recorded commit, "" when there is none or it cannot be asked"""
+    commit = PIN or engines.pin("strata")
+    kept = STATE + "/release-" + commit
+    if os.path.exists(kept):
+        return open(kept).read()
+    url = os.environ.get("STRATA_URL") or engines.setting("strata", "url")
+    r = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True)
+    tags = [ref[len("refs/tags/"):].removesuffix("^{}") for sha, _, ref in (line.partition("\t") for line in r.stdout.splitlines()) if sha == commit]
+    if not tags:
+        return ""
+    os.makedirs(STATE, exist_ok=True)
+    with open(kept, "w") as f:
+        f.write(tags[-1])
+    return tags[-1]
+
+
+def pinned_engine():
+    """(environment, extra options) for Strata's setup. Left alone, its setup takes the newest ready-made engine, so a new release
+    of Strata would change what runs here: it gets the addresses of the recorded release only, or compiles the recorded source.
+    STRATA_PREBUILT_URL and STRATA_UPDATE_FEED, when set, are yours and stay."""
+    tag = release_tag()
+    if not tag:
+        if os.environ.get("STRATA_PREBUILT_URL"):
+            return ENV, []
+        say("note    : the recorded Strata commit has no release (or GitHub cannot be asked), so the engine is compiled from it")
+        return ENV, ["--build"]
+    base = "https://github.com/Niko1221/Strata/releases/download/%s/" % tag
+    env = dict(ENV)
+    env.setdefault("STRATA_PREBUILT_URL", base)
+    env.setdefault("STRATA_UPDATE_FEED", base + "strata-feed.json")
+    say("engine  : Strata release %s (the recorded version)" % tag)
+    return env, []
+
+
 def model_files():
     """folder with both files of the model from "bin/bun-engine download", or None"""
     folder = (os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth") + "/" + quant()
@@ -474,12 +509,13 @@ def setup_muse(a, gpus):
     fetch()
     cmd = ["sh", SRC + "/setup.sh", "--family", "glimmer", "--model", build, "--context", str(a.ctx), "--vision", "no", "--gpu", str(muse_card(a, gpus)),
            "--data-dir", STATE + "/data", "--gguf-dir", os.path.dirname(os.path.abspath(path)), "--yes", "--no-start"]
-    cmd += (["--kv", a.kv] if a.kv else []) + cuda_choice()
+    env, more = pinned_engine()
+    cmd += (["--kv", a.kv] if a.kv else []) + cuda_choice() + more
     say("model   : %s (yours, not changed)" % path)
     say("command : " + shlex.join(cmd))
     if a.dry_run:
         return
-    if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
+    if subprocess.run(cmd, cwd=SRC, env=env).returncode:
         die("Strata's setup stopped, see above")
     muse_base(build)  # the run config must be there
     say("ready   : bin/bun-engine strata run --muse")
@@ -505,10 +541,12 @@ def setup(argv):
         cmd += ["--gguf-dir", folder]
     if a.label:  # its own settings file and prepared data: the official model is left alone
         cmd += ["--custom-label", a.label]
+    env, more = pinned_engine()
+    cmd += more
     say("command : " + shlex.join(cmd))
     if a.dry_run:
         return
-    if subprocess.run(cmd, cwd=SRC, env=ENV).returncode:
+    if subprocess.run(cmd, cwd=SRC, env=env).returncode:
         die("Strata's setup stopped, see above")
     base = base_config(a.label)
     shard = (glob.glob((folder or "") + "/*-00001-of-00002.gguf") if folder else glob.glob(STATE + "/data/models/*/*%s-00001-of-00002.gguf" % quant()))
@@ -521,7 +559,7 @@ def setup(argv):
     if a.dflash2:
         cfg = STATE + "/dflash2.json"
         json.dump(dict(base, drafting="dflash2"), open(cfg, "w"))
-        if subprocess.run([python(), SRC + "/terminal/strata.py", "drafting", "fetch", "--config", cfg, "--mode", "dflash2"], cwd=SRC + "/terminal", env=ENV).returncode:
+        if subprocess.run([python(), SRC + "/terminal/strata.py", "drafting", "fetch", "--config", cfg, "--mode", "dflash2"], cwd=SRC + "/terminal", env=env).returncode:
             say("note    : no DFlash2 draft model, see above; everything else works")
     label = " --label " + a.label if a.label else ""
     say("ready   : bin/bun-engine strata run%s        (then: bin/bun-engine strata tune%s)" % (label, label))
