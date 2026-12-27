@@ -182,7 +182,8 @@ Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
 #### With the RTX 2060
 
 Qwen4 UD-IQ3_XXS with the 256K window on an RTX 2060 with 6 GB. **Never run on this card:** 43-62 tok/s with Strata is an
-[estimate](#speed-summary-current-estimates), and nothing is known for RustingStrata. Requirements are those of the table above (driver 580 or newer,
+[estimate](#speed-summary-current-estimates). For RustingStrata one user reports 45-50 tok/s writing and 540-855 reading, with a larger file, a 128K
+window in 4 bits and 31 GB of RAM ([what others found](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)). Requirements are those of the table above (driver 580 or newer,
 16 GB of RAM, about 50 GB free on the SSD). The model files are the same as for the GTX 1660.
 
 **1. The card's number.** With both cards in the PC, note the number of the RTX 2060; below it is `0`. Alone it is always `0`.
@@ -830,6 +831,48 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 - **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts, and `start qwen` then
   takes whichever was fastest ([how](#which-engine-start-takes)). `start qwen --engine rusting` picks it by hand.
 - **Remove it:** delete `runs/rusting`.
+
+##### Faster on a GTX 1660 or RTX 2060: what others found
+
+Searched on 27 December 2026: the engine's releases, issues and pull requests, its 191 forks (seven of them read closely) and users' reports.
+**Every figure is its author's; none was repeated by us.** They come from different files, windows and versions, so do not add the gains up. Nobody has
+published a comparison with our setup (UD-IQ3_XXS, 256K). All sources: [notes](research_notes/rustingstrata_turing/).
+
+**1.9.0 is the right version.** On a GTX 1660 SUPER it wrote 53.6 tok/s, and 1.9.1 wrote 51.2; both read about 715 ([#656](https://github.com/RustingStudio/RustingStrata/issues/656), IQ4_XS
+file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead of 483).
+
+**Settings that 1.9.0 has already:**
+
+| Setting | What was measured | Card and file | In `rusting tune`? |
+|---|---|---|---|
+| `--kv-host all --chunk 2048`, window in 4 bits | writes 37.6 → 44.3, reads 315 → 311 (256K) | GTX 1660 SUPER, UD-IQ2_XXS ([docs](https://github.com/RustingStudio/RustingStrata/blob/v1.9.0/docs/USAGE.md)) | yes |
+| `--mtp 1` | writes 51.2 → 59.6; almost nothing for gredo11dev with our file | the same ([#592](https://github.com/RustingStudio/RustingStrata/pull/592)) | yes |
+| `--kv q4` instead of `q8` | writes 28.1 → 39.9 with pieces of 4096, reads the same (845, 858); answers can change | RTX 2060, UD-IQ4_XS, 128K ([sweep](https://github.com/x-Pepsy/RustingStrata/commit/8fa4b9b2)) | late, only told |
+| `--chunk 1024` against `4096` | writes 50.5 against 44.8, reads 542 against 855 | the same sweep, `--kv q4`, 8 threads | yes |
+| `--set STRATA_ADAPT_EVERY=4` | writes about 3 % faster | GTX 1660 SUPER, IQ2_S ([qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660)) | yes |
+| `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below; meant for a PC whose RAM is smaller than the model | GTX 1650 | **no** |
+| `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | **no** |
+
+**Changes in forks that 1.9.0 does not have.** None was built here, and each except the last conflicts with 1.9.0 and has to be fitted by hand:
+
+| Change | What its author measured | Same answers? |
+|---|---|---|
+| [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655): reading ahead outside the worker threads, with the two file cache settings above | GTX 1650: writes 17-21 % faster | yes |
+| [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79): the prompt buffer holds experts between prompts | RTX 3070, up to 120K: writes 6-10 % faster | yes |
+| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended |
+| [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model |
+| [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | not checked |
+| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged. Fits 1.9.0 as it is | yes |
+
+**What to leave alone:**
+
+- [motchii709's fork](https://github.com/motchii709/RustingStrata) for a GTX 1650 advertises 44.4 tok/s. That drops experts (`--tail-skip 4`, answers change); without it a benchmark gave
+  29.7 and real text 11.9.
+- `STRATA_KV_GROW_MOE=1`: a [fork](https://github.com/st0rer/RustingStrata/commit/a2edc0f1) reports a crash of the card on this generation, and 1.9.0 has the same code there.
+- Choosing experts because they are on the card already: faster, but Strata itself [solved fewer tasks](https://github.com/Niko1221/strata/blob/main/docs/DETAILS.md) with it (4.5 instead of 5.6 of 10).
+
+**A smaller file** is the other way: [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) has 14.0 instead of 17.2 GB of weights, so more of it fits.
+Its makers report no loss. On an RTX 2060 with another engine it [wrote 47.6 tok/s](https://llm-bench.io/benchmarks/cmxoahozp032l01oxdyrosdip) (64K window). With its n-gram table it takes about 56 GB of disk. Not tried here.
 
 Uses RustingStrata by Vasyl Trefilov.
 
@@ -3251,6 +3294,11 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): in this order
+      1. `rusting tune`: add the two file cache settings (`STRATA_COLD_KEEP`, `STRATA_NO_PAGEOUT`) and, on an RTX 20, `STRATA_GEMM_FMA`; try `--kv q4` earlier.
+         Drop two tries that do nothing in 1.9.0: `--fast-cpu` (ignored with a GPU) and `STRATA_ADAPT_EVERY=16` (already the default of the server).
+      2. Port `3f899655` (reading ahead) and `e7a31c79` (experts in the prompt buffer) as patches, off unless asked.
+      3. Then the small window cache on the card (`4cfd12d8`), the only one aimed at a window kept in RAM.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. Keep it at 1.9.0 for these comparisons.
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
@@ -3836,6 +3884,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-27
 
+- **[How others made RustingStrata faster](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)** on a GTX 1660 or RTX 2060: settings, forks and what to leave alone, with sources. 1.9.0 beat 1.9.1 on a GTX 1660 SUPER. **Reports of others, nothing repeated or built in.**
 - **[Guide for an RTX 2060](#with-the-rtx-2060)** with Strata or RustingStrata, and the [RustingStrata guide](#rustingstrata-the-third-engine) in three steps. **Never run on an RTX 2060.**
 - **Fix:** `strata tune` and `rusting tune` dropped `--main 0` and `--mtp 0`, so with two cards they could tune the wrong one, and `rusting check` compared with drafts on.
 - **30 tok/s writing and 300 reading on a GTX 1660, reached in a user's run** ([table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december)): 33.4 and 368 with Strata and
