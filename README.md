@@ -869,7 +869,7 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 - [motchii709's fork](https://github.com/motchii709/RustingStrata) for a GTX 1650 advertises 44.4 tok/s. That drops experts (`--tail-skip 4`, answers change); without it a benchmark gave
   29.7 and real text 11.9.
 - `STRATA_KV_GROW_MOE=1`: a [fork](https://github.com/st0rer/RustingStrata/commit/a2edc0f1) reports a crash of the card on this generation, and 1.9.0 has the same code there.
-- Choosing experts because they are on the card already: faster, but a Strata fork solved fewer tasks with it (4.5 instead of 5.6 of 10).
+- Choosing experts because they are on the card already: faster, but Strata itself [solved fewer tasks](https://github.com/Niko1221/strata/blob/main/docs/DETAILS.md) with it (4.5 instead of 5.6 of 10).
 
 **A smaller file** is the other way: [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) has 14.0 instead of 17.2 GB of weights, so more of it fits.
 Its makers report no loss. On an RTX 2060 with another engine it [wrote 47.6 tok/s](https://llm-bench.io/benchmarks/cmxoahozp032l01oxdyrosdip) (64K window). With its n-gram table it takes about 56 GB of disk. Not tried here.
