@@ -7,8 +7,13 @@ usage: scripts/bantam.sh rusting build                  compile it (Rust 1.95 or
        --ctx N       window in tokens (16384)      --port N      (8080)
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  requests answered at once     --dry-run     only show the command
-       --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod); what you give
-                     yourself wins. Answers can differ slightly, and nobody has measured it here. "tune --fast" tunes with the same KV.
+       --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod), up to 8
+                     tokens long (STRATA_SNAP_DRAFTS=8, costs some VRAM); what you give yourself wins. Answers can differ
+                     slightly, and nobody has measured it here. "tune --fast" tunes with the same KV.
+       --bridge      DraftBridge: longer drafts where the answer repeats text of the prompt or itself (edits, code). Sets
+                     STRATA_DRAFTBRIDGE=1, --spec-type ngram-mod and, without --mtp, 1 MTP draft. Not measured.
+       --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1
+                     and, without --mtp, 4 MTP drafts. Not measured.
        scripts/bantam.sh rusting tune [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
                      like "strata tune": RustingStrata's "calibrate" tries prefill chunks, draft counts and CPU threads on this PC
                      and keeps the fastest in ~/.cache/rusting_strata/, which "rusting run" then reads by itself (--mtp still wins).
@@ -74,11 +79,16 @@ def start(argv, what):
         ap.add_argument("--port", type=int, default=8080)
         ap.add_argument("--mtp", type=int)
         ap.add_argument("--parallel", type=int)
+        ap.add_argument("--bridge", action="store_true")
+        ap.add_argument("--specfit", action="store_true")
     else:
         ap.add_argument("--minutes", type=int, default=30)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--fast", action="store_true")
     a = ap.parse_args(argv[:cut])
+    bridge, specfit = (a.bridge, a.specfit) if what == "run" else (False, False)
+    if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
+        die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     found = cards()
     main = a.main
     if main is not None and found and main not in [n for n, _ in found]:
@@ -94,15 +104,26 @@ def start(argv, what):
     else:
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
-    if a.fast:
-        fast = [("--kv", "q4")]
-        if what == "run":
-            fast += [("--spec-type", "ngram-mod")] + ([("--mtp", "1")] if a.mtp is None else [])
-        for flag, value in fast:
-            if not any(x == flag or x.startswith(flag + "=") for x in extra):
-                cmd += [flag, value]
+    want = [("--kv", "q4")] if a.fast else []
+    if what == "run":
+        if a.fast or bridge:
+            want.append(("--spec-type", "ngram-mod"))
+        if a.mtp is None and (a.fast or bridge or specfit):
+            want.append(("--mtp", "4" if specfit else "1"))
+    for flag, value in want:
+        if not any(x == flag or x.startswith(flag + "=") for x in extra):
+            cmd += [flag, value]
     cmd += extra
     env = dict(os.environ)
+    mine = {}
+    if what == "run":
+        if bridge:
+            mine["STRATA_DRAFTBRIDGE"] = "1"
+        if specfit:
+            mine["STRATA_SPECFIT"] = "1"
+        if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
+            mine["STRATA_SNAP_DRAFTS"] = "8"
+        env.update(mine)
     if main is not None:
         env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(main))
         print("card    : %d%s" % (main, next((" (%s)" % name for n, name in found if n == main), "")))
@@ -110,6 +131,8 @@ def start(argv, what):
     if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
         env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
         env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
+    if mine:
+        print("env     : %s" % " ".join("%s=%s" % x for x in mine.items()))
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return

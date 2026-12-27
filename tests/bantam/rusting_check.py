@@ -23,12 +23,15 @@ def script(path, text):
 
 with tempfile.TemporaryDirectory() as d:
     script(d + "/nvidia-smi", "echo '0, NVIDIA GeForce RTX 2060'\necho '1, NVIDIA GeForce GTX 1660 SUPER'\n")
-    script(d + "/engine", 'echo "cards=$CUDA_VISIBLE_DEVICES order=$CUDA_DEVICE_ORDER"\necho "args=$*"\n')
+    script(d + "/engine", 'echo "cards=$CUDA_VISIBLE_DEVICES order=$CUDA_DEVICE_ORDER"\necho "args=$*"\n'
+           'echo "drafts=$STRATA_DRAFTBRIDGE,$STRATA_SPECFIT,$STRATA_SNAP_DRAFTS"\n')
     script(d + "/cargo", 'echo "cargo $* in $PWD"\n')
     script(d + "/rustc", "echo 'rustc ${FAKE_RUST:-1.95.0} (x)'\n".replace("'", '"'))
     open(d + "/model.gguf", "w").close()
     base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine",
                 RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="")
+    for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
+        base.pop(name, None)
 
     def rusting(*args, **env):
         r = subprocess.run([sys.executable, ROOT + "/scripts/rusting.py", *args], capture_output=True, text=True, env=dict(base, **env))
@@ -55,6 +58,23 @@ with tempfile.TemporaryDirectory() as d:
           and "--ctx 16384 --minutes 5 --kv q4" in out and "--addr" not in out, out)
     code, out = rusting("run", "--fast")
     check("--fast: small KV, one draft, context drafts", "--kv q4 --spec-type ngram-mod --mtp 1" in out, out)
+    check("--fast: context drafts may be longer than --mtp", "drafts=,,8" in out, out)
+    code, out = rusting("run", "--fast", STRATA_SNAP_DRAFTS="3")
+    check("--fast: an own draft length stays", "drafts=,,3" in out, out)
+    code, out = rusting("run", "--bridge")
+    check("--bridge: DraftBridge on, its drafter, one draft",
+          "--spec-type ngram-mod --mtp 1" in out and "--kv" not in out and "drafts=1,," in out, out)
+    code, out = rusting("run", "--specfit")
+    check("--specfit: on, four drafts", "--mtp 4" in out and "--spec-type" not in out and "drafts=,1," in out, out)
+    code, out = rusting("run", "--fast", "--bridge", "--specfit", "--mtp", "2")
+    check("all three, own --mtp wins",
+          "--mtp 2" in out and "--mtp 1" not in out and "--mtp 4" not in out and "drafts=1,1,8" in out, out)
+    code, out = rusting("run")
+    check("no switches unless asked", "drafts=,,\n" in out, out)
+    code, out = rusting("run", "--bridge", "--mtp", "0")
+    check("--bridge without the draft head is refused", code != 0 and "need the draft head" in out, out)
+    code, out = rusting("run", "--specfit", "--parallel", "2")
+    check("--specfit with more requests at once is refused", code != 0 and "need the draft head" in out, out)
     code, out = rusting("run", "--fast", "--mtp", "2", "--", "--kv=q8")
     check("--fast: own values win", "--mtp 2" in out and "--mtp 1" not in out and "--kv q4" not in out and "--kv=q8" in out, out)
     code, out = rusting("tune", "--fast")
