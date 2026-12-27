@@ -137,10 +137,11 @@ and Strata's own PC check took the cards. No model was downloaded, installed or 
 | Disk | SSD with about 50 GB free | `df -h .` |
 | Tools | git, aria2, Python 3.10 or newer with venv | `python3 -c 'import venv, ensurepip'` prints nothing |
 
-**The 256K window on 16 GB works by offloading.** The experts (about 14 GB) do not all stay in RAM; Strata reads what does not fit from the SSD by itself,
-with nothing to set. The older part of the window is in RAM as well (about 3 GB at 256K). That is slower than with everything in RAM; how much is **not
-measured**. Setup warns that the model may not load or may be very slow: go on, and report what happens. Close other programs first. To free about 1 GB of
-RAM and keep 256K, add `--kv q4_0` to `start qwen` (answers change a little).
+**The 256K window on 16 GB works by offloading.** The experts (about 14 GB) stay in the model file; Linux keeps as many of them in RAM as are free
+and reads the rest from the SSD, with nothing to set ([how the RAM is used](#less-ram)). The older part of the window is in RAM as well and grows
+with the chat, up to 3.4 GB at 256K. That is slower than with everything in RAM; how much is **not measured**. Setup warns that the model may not
+load or may be very slow: go on, and report what happens. Close other programs first. To save up to 1.5 GB more and keep 256K, add `--kv q4_0` to
+`start qwen` (answers change a little).
 
 Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On NixOS first do [the NixOS steps](#nixos).
 
@@ -164,7 +165,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
 ```
 
-`bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `not enough RAM for the expert arena` or `experts via mmap` means it offloads to the SSD:
+`bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `experts via mmap` means that they are read from the model file:
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
 
@@ -588,7 +589,7 @@ bin/bun-engine start qwen                 # from now on: uses runs/strata/start-
 - Memory is the tight part. `tune` tries the smaller draft layer (0.4 GB less on the card). A monitor on another card frees more.
 
 **All numbers in one report** (with the tuned settings, if there are any): `bin/bun-engine measure qwen` writes `runs/measure/qwen.md`, send this back.
-It also measures behind a long prompt, with the window in 4 bits and 2 requests at once, and notes the most RAM and swap in use. For an RTX 2060 or
+It also measures behind a long prompt, with the window in 4 bits, with all experts copied into RAM and 2 requests at once, and notes the most RAM and swap in use. For an RTX 2060 or
 GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 
 **Two cards** can work together in three ways. `tune` tries them all:
@@ -608,10 +609,37 @@ GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 | `--kv q4_0` | half the space, answers change a little |
 | `tune --fill 150000` | tunes behind a longer prompt than the default 70000 tokens; every such try takes several minutes |
 
+##### Less RAM
+
+Strata alone copies all experts into RAM and locks them there. A user [measured](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) 22 GiB in use that way,
+and 7.7 GiB with RustingStrata, which writes about as fast (28-32 against 32-34 tok/s): it leaves the experts in the model file, and Linux caches them
+in RAM that is free. Strata can do the same, so since 27 December `strata run` starts it that way. **Not run on a card yet.**
+
+| What takes RAM | Strata alone | here |
+|---|---|---|
+| Experts not on the card | about 14 GB, locked | 0 locked. Linux caches them and gives the RAM back when a program needs it |
+| Window of 256K (`--kv int8`) | 3.4 GB from the start | grows with the chat up to 3.4 GB, shrinks again with a shorter one |
+| Parked chats | 40 % of the free RAM, up to 8 GB | up to 2 GB (about 150,000 tokens), older ones go to the SSD (a quarter of its free space at most) |
+| n-gram table (11.5 GB) | locked in RAM if there is room | always read from the SSD |
+
+| Option of `strata run` | For |
+|---|---|
+| `--ram file` | the default, above |
+| `--ram N` | the most used N GiB of experts fixed in RAM, the rest in the file. The engine always leaves 4 GiB free |
+| `--ram all` | Strata's own way, for 32 GB of RAM or more. `tune` also tries it and says if it is faster, without taking it |
+| `-- --conversation-cache-mib N` | another limit for parked chats. A chat longer than the limit is read again when you come back to it |
+
+- **The price:** Strata's card computes part of the missing experts itself, but only from locked RAM. With `--ram file` the CPU computes all of them, and
+  answers can differ in a few words. Compare both with `bin/bun-engine measure qwen`: it measures `--ram all` too and notes the RAM of each.
+- **After a start** the first answers are slow until the experts are in Linux's cache.
+- **`free -h`:** the cached experts count as `buff/cache`, not as `used`; look at `available`.
+- **Muse, `bantam`, `cluster`, `ternary` (llama.cpp):** earlier chats take 1 GB at most instead of llama.cpp's 8 GB, and 8 snapshots of the running chat are kept
+  instead of 32. More: `-- --cache-ram 4096 --ctx-checkpoints 32`. [Measured](#3-this-fork-cpu-only) on a CPU.
+
 **More speed from the PC itself:**
 
 - **Monitor on another output:** `strata run` tells how much memory of the main card other programs use. A monitor on the second card or on the CPU's graphics frees it.
-- **2 MB memory pages:** `strata run` prints the command with the right number. Ask the human (sudo). It needs 32 GB of RAM or more and works best right after booting.
+- **2 MB memory pages:** `strata run --ram all` prints the command with the right number. Ask the human (sudo). It needs 32 GB of RAM or more and works best right after booting.
 - **Do not use** Strata's `STRATA_ROUTE_PRIOR`, `STRATA_ROUTE_TAIL_SKIP` or `STRATA_KVA` without the human's consent: they are faster because they change the answers.
 
 **One board as well:** `CARDS=1 bin/bun-engine dual --strata` ([details](#two-servers-gpus-and-boards-side-by-side-dual)).
@@ -730,8 +758,8 @@ bin/bun-engine start embed                                   # check: "ready   :
 curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
 ```
 
-It takes about 2 GB of memory (estimated: the weights and the cache for 8192 tokens). `--gpu N` puts it on card N instead, which then has that much
-less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
+It takes about 1.5 GB of memory of its own ([measured](#3-this-fork-cpu-only) with random weights of the same size); `-- -fa on -ctk q8_0 -ctv q8_0` saves 0.4 GB more
+and changes the numbers a little (then embed all files again). `--gpu N` puts it on card N instead, which then has that much less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
 
 #### Speech (text to speech)
@@ -835,8 +863,8 @@ bin/bun-engine start pool
 ```
 
 **Separate models (one card each, or `cluster` with `vram`).** Each is its own process with its own files, chosen with `--quant`
-(`strata`, `cluster`) or `--label` (`strata setup --label NAME`). Each may keep about 14 GB of expert weights in RAM, so two need
-far more than 16 GB. Not tried on real cards.
+(`strata`, `cluster`) or `--label` (`strata setup --label NAME`). Two `strata` models of the same file share its experts in
+Linux's cache; `cluster` and `strata` with `--ram all` keep about 14 GB each, far more than 16 GB. Not tried on real cards.
 
 ```bash
 bin/bun-engine pool add qwen --gpus 0
@@ -1956,6 +1984,16 @@ indicative only). Tokens per step:
 | 88 new files | 1.36 | 1.44 | 6 % |
 | 81 edits, file not in the chat (upper bound) | 1.76 | 2.70 | 35 % |
 
+**RAM of llama-server** (27 December, 2 cores, random weights; memory of its own, without the model file):
+
+| Server | llama.cpp's defaults / before | Now |
+|---|---:|---:|
+| Chat, after 10 different chats of 6,000 tokens | 1,097 MiB | 1,097 MiB |
+| after 40 | 3,965 MiB, still growing (limit 8 GiB) | 1,192 MiB |
+| Embeddings, model of the size of Qwen3-Embedding-0.6B, after a text of 8,000 tokens | 1,902 MiB | 1,460 MiB |
+
+The chat model was tiny, with about Muse's cache per token. The last chat went on without being read again in both cases; the embeddings are the same.
+
 **StepJEPA against Chain-of-Thought** ([research_notes/stepjepa](research_notes/stepjepa/README.md), 26 December): accuracy, not speed. Tiny
 model of 0.7 million parameters, one seed, 3,000 steps, 200 problems per column. `*`: deeper than in training. Percent:
 
@@ -2062,7 +2100,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - No fork needed. `bin/bun-engine strata build`, then `bin/bun-engine strata tune --own`: tries draft lengths, the GTX 16 switches and our patches, and keeps what is faster
-- Short of RAM, or old chats slow to reopen? `strata run --set STRATA_RAM_KEEP_GIB=4 -- --conversation-cache-min-free-mib 768` (from [a GTX 1660 SUPER setup](https://github.com/nicoloproietti/qwen4-gtx1660) on an older Strata)
+- Short of RAM? `strata run` already leaves the experts in the model file ([less RAM](#less-ram)). Old chats slow to reopen? `strata run -- --conversation-cache-mib 4096`
 
 </blockquote>
 </details>
@@ -2199,7 +2237,7 @@ No answer here has a speed measured on your cards yet.
 |---|---|---|---|
 | [tandem.cpp](https://github.com/ewhacc/tandem.cpp) (llama.cpp) | keeps the most used experts on the card. Qwen4-35B, 16 GB RAM: 85 tok/s against 20 with Strata 0.2.30 | an RTX 5070 Ti held to 7.8 GB free, 4-bit file (UD-Q4_K_XL). With 64 GB RAM Strata was ahead on small caches. No GTX 16 tested | llama.cpp patches 11-14, never run on a GPU |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) itself (`--moe-cache-mib`, `--moe-cache-fit`) | the expert cache that tandem.cpp builds on. One Reddit post: 11 → 34 tok/s on a GTX 1660 SUPER | Qwen3-30B, not Qwen4; not checked | already in our build |
-| [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) (settings and measurements, not a fork) | GTX 1660 SUPER, 16 GB RAM. Prompt: 89 tok/s with Strata 0.1.83, about 550 with RustingStrata 1.8.6. Answers: 50-73 tok/s with either | 2-bit file (IQ2_S). That Strata is older than the GTX 16 prompt work used here, so the prompt gap today is unknown | RAM settings in the questionnaire |
+| [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) (settings and measurements, not a fork) | GTX 1660 SUPER, 16 GB RAM. Prompt: 89 tok/s with Strata 0.1.83, about 550 with RustingStrata 1.8.6. Answers: 50-73 tok/s with either | 2-bit file (IQ2_S). That Strata is older than the GTX 16 prompt work used here, so the prompt gap today is unknown | its RAM figures led to [`--ram file`](#less-ram): Strata left 1.5-3.8 GB of 16 free, RustingStrata over 12 |
 | [JustMeROMs/Strata](https://github.com/JustMeROMs/Strata) | two GTX 1660 SUPER: 35-37 tok/s answers, about 86 tok/s prompt | needs two cards | not taken: Strata here splits over cards itself |
 | [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | a second engine with its own licence | removed from this repo; its ideas are our Strata patches 07 and 08 (never run on a card) |
 
@@ -2990,6 +3028,8 @@ So writing is level and **reading the prompt is the gap**.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap and SSD reads.
+- [ ] **Less RAM** ([`--ram file`](#less-ram), the new default): RAM in use and tok/s against `--ram all`; `measure qwen` has both. With 16 GB, is
+      `--ram 6` faster?
 - [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
 - [ ] **Patch 07** (prompt attention in fp16, `STRATA_PA_F16=1`) on and off, also against `STRATA_PROMPT_ATTN_OLD=1`. New code, not bit-identical.
 - [ ] **256K:** `--ctx 262144`: does it load, and how fast is a nearly full window? ([steps](#each-card-alone-at-256k-tune-and-measure))
@@ -3545,6 +3585,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
+- **Much less RAM** ([how](#less-ram)), after RustingStrata: `strata run` leaves the experts in the model file instead of locking about 14 GB of RAM, the
+  window's copy grows with the chat, and parked chats take 2 GB at most. `--ram all` is the old way. llama.cpp's servers keep 1 GB of earlier chats
+  instead of 8 GB, and `embed` needs 0.4 GB less. The llama.cpp part is measured on a CPU; Strata's **not run on a card**.
 - **Prompt reading on a GTX 16** (Strata patch 08): a GTX 1660 has no tensor cores; with this option the prompt kernels do that math on the normal
   cores, the trick that made RustingStrata read prompts faster (137 against 343-366 tok/s [measured by a user](https://github.com/BenediktChlopik/bun-engine/issues/23)).
   `strata build` turns it on for a GTX 16; use `strata run --own`. Uses RustingStrata by Vasyl Trefilov. **Not run on a card, speed unknown.**

@@ -24,6 +24,8 @@
 - RTX 30 kernels (`patches/strata` 01-03 and 05) do nothing on these cards.
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
   parts are read from the SSD (slower, not measured). Strata warns that it may not load the model.
+- **Keep RAM free** (asked for by the user on 27 December 2026): weights are mapped from the model file, not copied; caches have a limit. Defaults:
+  `strata run --ram file` (`ram_options` in `scripts/strata.py`) and `CACHE_ARGS` in `scripts/launchlib.py`. A new server gets such limits too.
 - Outside the scope (they need more): `dual`, 2 MB memory pages and the host-only AitherZeal path (32 GB or more), two models at once (24 GB or
   more and a second GPU).
 - Measurements and speed estimates made with 32 GB or more do not carry over.
