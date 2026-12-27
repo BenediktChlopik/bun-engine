@@ -1838,26 +1838,26 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 ## Speed summary (current estimates)
 
 <details open>
-<summary><b>Estimated tok/s per setup</b></summary>
+<summary><b>tok/s per setup: measured where there is a figure, else estimated</b></summary>
 
 | Setup | Chat tok/s | Code tok/s | Status |
 |---|---:|---:|---|
-| **Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, GTX 1660 alone** | **34-48** | **42-60** | estimate, 30-43 / 37-54 with a full window |
-| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 alone | 43-62 | 54-77 | estimate |
-| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 2060 + GTX 1660 | 55-79 | 69-98 | estimate |
-| Qwen4-35B-A3B, UD-IQ3_XXS, Strata, 256K, RTX 3060 alone | 54-77 | 67-96 | estimate |
+| **Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, GTX 1660 alone** | **28-32** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december), 31 GiB RAM |
+| Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, RTX 2060, both cards or RTX 3060 | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
 | Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
 | Muse Glimmer 30B, pure ternary | ~34 | ~34 | estimate |
 | Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | reported by 0xVirlx, not our build |
 | Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
 | Muse `--kv-host` at 256K | — | — | not measured |
 
-**GTX 1660:** nothing is measured on our PC, and the estimates assume enough RAM; with 16 GB expect less. A [user measured](https://github.com/BenediktChlopik/bun-engine/issues/23) 32-34 tok/s
-writing and about 137 tok/s reading with this file and Strata (31 GiB RAM), and later [33.4 and 368](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) with 8,192 tokens of the window on the card. Also known are figures
-[reported by RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with another engine, a smaller
+**GTX 1660:** nothing is measured on our PC. With RustingStrata 1.9.0 a [user measured](https://github.com/BenediktChlopik/bun-engine/issues/23) 28-32 tok/s writing, 343-366 tok/s reading
+(prompts up to 22.5K tokens) and 7.7 GiB of RAM in use, on a PC with 31 GiB; with 16 GB expect less. Our build of it, with our
+[patches](patches/rustingstrata/README.md), is not measured. For comparison: the same user's newest Strata run wrote
+[33.4 and read 368 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) with 8,192 tokens of the window on the card (one run).
+Also known are figures [reported by RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with a smaller
 file (Qwen4 UD-IQ2_XXS) and 32 GB of RAM: **46.8 tok/s**, and **54.1 tok/s** with `--mtp 1`. Do not compare them with the rows above.
 
-Source for the Qwen4 and Muse rows: [All speed tables](#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed).
+Estimates for Strata and the Muse rows: [All speed tables](#speed-estimates-with-a-256k-window-toks) · [Muse details](docs/muse.md#expected-speed).
 
 </details>
 
@@ -1922,13 +1922,13 @@ Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K wi
 
 | Engine and model file | MTP | Decode | Prefill, cold | First token, warm | RAM | VRAM |
 |---|---|---:|---:|---:|---:|---:|
+| RustingStrata 1.9.0, UD-IQ3_XXS GGUF | on | 30-32 | 343-366 | 0.10-0.16 s | 7.7 Gi | 5.4 Gi |
+| the same | off | 28-32 | 343-366 | 0.14-0.17 s | 7.7 Gi | 5.4 Gi |
 | Strata 0.2.44, `Balanced.strata` (22.64 GB) | on | 16.0-18.1 | 124.4 | 0.25 s | 25 Gi | 5.3 Gi |
 | the same | off | 16.0-18.1 | 124.0 | | 25 Gi | 5.3 Gi |
 | Strata 0.2.44, `Compact.strata` (11.49 GB) | on | 21.1-26.6 | 134.9 | 0.17 s | 19 Gi | 5.3 Gi |
 | the same | off | 23.6-25.7 | 134.9 | | 19 Gi | 5.3 Gi |
 | Strata through `strata.py`, UD-IQ3_XXS GGUF | on / off | about 32-34 | about 137 | 0.10 s | 22 Gi | 5174 MiB |
-| RustingStrata 1.9.0, UD-IQ3_XXS GGUF | on | 30-32 | 343-366 | 0.10-0.16 s | 7.7 Gi | 5.4 Gi |
-| the same | off | 28-32 | 343-366 | 0.14-0.17 s | 7.7 Gi | 5.4 Gi |
 
 Single runs through `bench/run.sh`, 256 generated tokens after a warm-up:
 
