@@ -40,8 +40,8 @@ cover these modules. Tested on the tiny model, not on real Qwen4.
 1. **Data** (your choice): a source that may be trained on. Group by trajectory, keep every trajectory in one of train or validation, keep roles and tool calls.
 2. **Training** on a rented GPU with Transformers, PEFT and TRL: the unquantized Qwen4-35B-A3B (its weights alone are about 70 GB in 16 bit), rank 16, alpha 32.
    Read the module names from the real model first; do not guess them.
-3. **Serving:** convert with `convert_lora_to_gguf.py`, then, after `scripts/bantam.sh build-fast` (the tested llama.cpp version),
-   `ENGINE=fast CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS -- --lora-scaled adapter.gguf:0` (one GPU, no boards), and switch it per request.
+3. **Serving:** convert with `convert_lora_to_gguf.py`, then, after `bin/bun-engine build` (the tested llama.cpp version),
+   `CARDS=0 scripts/bantam.sh run --quant UD-IQ3_XXS -- --lora-scaled adapter.gguf:0` (one GPU, no boards), and switch it per request.
    The launcher passes options after `--` on to llama.cpp, so no code change (read in its code; this command was not run).
 4. **Cost:** this is the llama.cpp path, which is slower than Strata (estimates in [PLAN.md](../../PLAN.md): 37-47 against 55-79 tok/s).
 5. **Strata:** built since as `lora merge`, which adds the adapter to the weights in a copy of the model files (no engine change; switching is a restart,

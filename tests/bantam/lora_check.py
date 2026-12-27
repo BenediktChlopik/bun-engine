@@ -138,7 +138,7 @@ def pair_checks(d, np, rnd, adapter):
         good = (len(found) == 4 and kv["general.architecture"] == "qwen4exp" and kv["adapter.type"] == "lora"
                 and all(np.abs(got[n] - want[n]).max() < 1e-6 for n in want))
     check("fit: the joined adapter changes the same numbers by the same amount", good, r.stdout + r.stderr)
-    lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.FAST + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
+    lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.LLAMA + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
     if lib:
         r = run("merge", d + "/halves.gguf", "--name", "halves", "--model", d + "/paired.gguf", "--out", d + "/mp", "--lib", lib)
         good = r.returncode == 0 and "2 joined" in r.stdout and all(
@@ -205,7 +205,7 @@ def merge_checks(d):
     check("check refuses another shape", r.returncode != 0 and "does not fit" in r.stderr, r.stderr)
     pair_checks(d, np, rnd, adapter)
 
-    lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.FAST + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
+    lib = next((p for p in (os.environ.get("GGML_BASE_LIB"), L.LLAMA + "/build/bin/libggml-base.so") if p and os.path.isfile(p)), None)
     if not lib:
         print("[SKIP] merge: no libggml-base.so (give --llama DIR)")
         return

@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as d:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     server = subprocess.Popen([sys.executable, ROOT + "/scripts/glimmer15.py", "serve", "serve", "--port", str(port)],
-                              env=dict(os.environ, GLIMMER15_DIR=d + "/state", PYTHONDONTWRITEBYTECODE="1"), stderr=subprocess.DEVNULL)
+                              env=dict(os.environ, STRATA_DIR=d + "/state", PYTHONDONTWRITEBYTECODE="1"), stderr=subprocess.DEVNULL)
     local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = "http://127.0.0.1:%d" % port
     ask = lambda body: json.load(local.open(urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode()), timeout=30))

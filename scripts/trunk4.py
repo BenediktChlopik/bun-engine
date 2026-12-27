@@ -5,7 +5,7 @@
 
 PLAN.md, step 8: the new FPGA core would read less per step, but the answers get weaker by an unknown amount. This makes the file to measure that
 with, on the GPUs, before anything is built on it. Experts, router, norms, embeddings, hyper-connections, n-gram layer and draft layer keep their
-bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of build-fast is built if it is missing.
+bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of "bin/bun-engine build" is built if it is missing.
 """
 import argparse
 import glob
@@ -21,7 +21,7 @@ import launchlib as lib  # noqa: E402
 from launchlib import say  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FAST = ROOT + "/runs/bantam/llama.cpp-fast/build"
+LLAMA = ROOT + "/runs/llama.cpp/build"
 QUANT = os.environ.get("QUANT_NAME", "UD-IQ3_XXS")
 # ggml's type numbers and the names llama-quantize knows them by
 NAMES = {0: "f32", 1: "f16", 2: "q4_0", 6: "q5_0", 8: "q8_0", 12: "q4_K", 14: "q6_K", 18: "iq3_xxs", 21: "iq3_s", 23: "iq4_xs", 30: "bf16"}
@@ -90,7 +90,7 @@ def main():
     say("model   : %s" % a.src)
     say("to Q4_K : %d matrices (%s), e.g. %s" % (len(changed), ", ".join(sorted({t for _, t in changed})) or "none", ", ".join(n for n, _ in changed[:3]) or "-"))
     say("kept    : %d tensors, byte for byte" % (len(lines) - len(changed)))
-    bin_dir = a.bin or FAST + "/bin"
+    bin_dir = a.bin or LLAMA + "/bin"
     quantize = bin_dir + "/llama-quantize"
     cmd = [quantize, "--allow-requantize", "--imatrix", out + ".imatrix", "--tensor-type-file", out + ".types", a.src, out, "Q4_K"]
     if a.dry_run:
@@ -99,10 +99,10 @@ def main():
     if not changed:
         raise SystemExit("nothing to convert in this model")
     if not os.access(quantize, os.X_OK):
-        if a.bin or not os.path.isdir(FAST):
-            raise SystemExit("no %s: run bin/bun-engine build-fast first" % quantize)
+        if a.bin or not os.path.isdir(LLAMA):
+            raise SystemExit("no %s: run bin/bun-engine build first" % quantize)
         say("building llama-quantize")
-        subprocess.run(["cmake", "--build", FAST, "-j", str(os.cpu_count()), "--target", "llama-quantize"], check=True)
+        subprocess.run(["cmake", "--build", LLAMA, "-j", str(os.cpu_count()), "--target", "llama-quantize"], check=True)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     need = sum(os.path.getsize(p) for p in model_files(a.src))
     free = shutil.disk_usage(os.path.dirname(os.path.abspath(out))).free

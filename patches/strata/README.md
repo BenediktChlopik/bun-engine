@@ -1,0 +1,24 @@
+Our changes to [Strata](https://github.com/Niko1221/Strata) (MIT, `LICENSE-Strata`; code from forks keeps that licence),
+applied in order to the commit that the submodule `third_party/strata` records. `strata build` compiles with all of them.
+A switch is off unless named; `strata tune --own` tries the ones that fit the card. None has been measured by us.
+
+| patch | switch | cards | from |
+|---|---|---|---|
+| 01 | `STRATA_I8_MMA=1`: prompt experts of the K-quant layers on the int8 tensor cores (nothing for 3-bit files) | sm_86 (RTX 30) | NentoR, out of `persano/dangerous-strata` (`64663e549`) |
+| 02 | `STRATA_HC_Q8_UP32=1`: hyper-connection read of the draft check with 32 columns a block | sm_86 | NentoR, same source |
+| 03 | `STRATA_Q8_HOIST=1`: several Q8_0 rows per load of the activations (on by default in the fork, not here) | sm_80 on | RubenTorney, same source |
+| 04 | draft store: drafts also from earlier requests and files (`strata run --lookup`) | any | ours |
+| 05 | the Muse Glimmer 1.5 engine sources | RTX 30 (sm_86) | `alesha-pro/strata`, branch `muse-glimmer15-sm86` |
+| 06 | `STRATA_DRAFTBRIDGE=1`: MTP drafts merged with what followed the same words earlier (arXiv 2612.23924) | any | ours |
+| 07 | `STRATA_PA_F16=1`: prompt attention in fp16 on the CUDA cores, int8 window | GTX 16 (sm_75 without tensor cores) | ours; the idea is RustingStrata's (PR #152) |
+
+01-03: their authors call them exact. Here they are only compiled (sm_86, and the changed files for sm_75 too); `strata check`
+compares the answers with and without them.
+
+07 is not bit-identical. It was run on the CPU against FP64 (`tests/strata_f16_check.py`) and compiled for sm_75, never run on
+a GPU. Without a patch, `STRATA_PROMPT_ATTN_OLD=1` also keeps the prompt attention off the tensor-core instructions (FP32);
+`strata tune` tries both on a GTX 16.
+
+Left out on purpose: `STRATA_HC_FAST` (the fork declares it, its GPU code is gone), `STRATA_MMVQ_IL_861` (cards with 80 or more
+compute units, an RTX 3060 has 28), the sign trick of Strata PR 8517 (the pinned engine does the same on sm_75 and sm_86),
+the AVX2 kernel of Strata PR 8693 (it speeds up 4-bit and 5-bit experts, not the 3-bit files used here), LoRA code.

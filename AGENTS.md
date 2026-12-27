@@ -3,8 +3,8 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers. On the GTX 1660, try
-  RustingStrata (`rusting`) against Strata; neither has been measured there by us.
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
+  our own switches for it; nothing has been measured there by us.
 - **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
@@ -21,7 +21,7 @@
     **RTX 2060 6 GB** (sm_75); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
 - Qwen4 uses the **256K window** and offloads what does not fit in RAM to the SSD, even though it is slower (set by the user on 26 December 2026).
-- RTX 30 kernels (`patches/strata-forks`) do nothing on these cards.
+- RTX 30 kernels (`patches/strata` 01-03 and 05) do nothing on these cards.
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
   parts are read from the SSD (slower, not measured). Strata warns that it may not load the model.
 - Outside the scope (they need more): `dual`, 2 MB memory pages and the host-only AitherZeal path (32 GB or more), two models at once (24 GB or
@@ -69,13 +69,14 @@
 - `reports/` — measured milestone reports (`m2b`–`m7`).
 - `configs/` — hardware and model manifests.
 - `host/` — standalone C++20 inference engine (`clang-cl` + ThinLTO + PGO + AVX2 + Xbyak), incl. the vision tower (`src/vision/`).
-- `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder); `rustingstrata/`, a whole second engine under its own
-  license ([third_party/README.md](third_party/README.md): say there what is changed in it).
+- `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder); the engines `llama.cpp`, `strata` and `bantam` as git
+  submodules (below).
 - `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
 - `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
 - `scripts/` — on Linux everything starts through `bin/bun-engine` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
   (`start_server.ps1`) and verification (`verify_bun_engine.ps1`) of the ternary path. List: [scripts/README.md](scripts/README.md).
-- `patches/` — changes to the pinned engines. Code ported from others keeps their licence next to it (`patches/fast-engine/LICENSE-0xVirlx`).
+- `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
+  (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
@@ -84,6 +85,16 @@
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
+
+## Engines: submodules plus patches (`scripts/engines.py`)
+
+- One llama.cpp and one Strata. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
+  patch in `patches/<engine>/`, applied in name order. Forks go in as patches on these two, not as further engines.
+- Just edit the files in `third_party/<engine>`. A build or a commit saves the edits to `patches/<engine>/zz-local.patch` by itself (git hook),
+  and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble
+  that says where it came from and what switches it on.
+- A change that upstream behaviour does not need is off unless a switch names it.
+- `third_party/bantam` is the user's own fork: change it there, not with a patch.
 
 ## Environment (ternary path, the original project's machine; not the target PC)
 

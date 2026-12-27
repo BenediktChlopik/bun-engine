@@ -1,0 +1,50 @@
+bun-engine: from Bantam (patches/01-ot-host-buffer-types.patch), on the llama.cpp commit of third_party/llama.cpp.
+
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 8285ea2b30a7aa9d2141b2f8b7f6b38f37775430..d6186dde09e370e25d68b3cefff41c593cae1916 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -236,6 +236,11 @@ static void parse_tensor_buffer_overrides(const std::string & value, std::vector
+         if (buft) {
+             buft_list[ggml_backend_buft_name(buft)] = buft;
+         }
++        // pinned host memory (e.g. CUDA_Host): weights read into it are not mmap'd, so they are never evicted and upload at full PCIe speed
++        auto * host_buft = ggml_backend_dev_host_buffer_type(dev);
++        if (host_buft) {
++            buft_list[ggml_backend_buft_name(host_buft)] = host_buft;
++        }
+     }
+ 
+     for (const auto & override : string_split<std::string>(value, ',')) {
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 43d001b4dd254dbb3758f0cd2668004581fc4cd5..ff1128e24e05bf4adf43025331bfa69396479063 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1391,6 +1391,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+         }
+ 
+         ggml_backend_buffer_type_t buft = nullptr;
++        bool buft_overridden = false;
+ 
+         // check overrides
+         if (tensor_buft_overrides) {
+@@ -1409,6 +1410,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+                         }
+                     } else {
+                         buft = overrides->buft;
++                        buft_overridden = true;
+                     }
+ 
+                     LLAMA_LOG_DEBUG("tensor %s (%zu MiB %s) buffer type overridden to %s\n",
+@@ -1427,9 +1429,9 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+             }
+         }
+ 
+-        // avoid using a host buffer when using mmap
++        // avoid using a host buffer when using mmap, unless the tensor was explicitly overridden to it (partial pinning)
+         auto * buft_dev = ggml_backend_buft_get_device(buft);
+-        if (use_mmap && buft_dev && buft == ggml_backend_dev_host_buffer_type(buft_dev)) {
++        if (use_mmap && !buft_overridden && buft_dev && buft == ggml_backend_dev_host_buffer_type(buft_dev)) {
+             auto * cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+             if (!cpu_dev) {
+                 throw std::runtime_error("no CPU backend found");

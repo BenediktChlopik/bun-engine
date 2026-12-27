@@ -1,0 +1,408 @@
+bun-engine: DraftBridge (arXiv 2612.23924), off unless STRATA_DRAFTBRIDGE=1. Ported from our former RustingStrata patch.
+
+MTP drafts are merged with what followed the same words earlier in the conversation; where drafting costs at least
+half a verify window and the text has a candidate (6 tokens or more), the draft head only takes the tokens.
+Serve only, MTP drafter, one card; not with probabilistic drafting, DFlash2 or tree windows. Whatever it proposes is
+verified like any draft. SpecFit is not ported: STRATA_SPEC_COST already cuts the draft chain by measured cost.
+Unit test: draft_bridge_test. The GPU path is type checked only, never run on a card.
+
+diff --git a/engine/cmake/backends/cpu.cmake b/engine/cmake/backends/cpu.cmake
+index 32b63cf..c593550 100644
+--- a/engine/cmake/backends/cpu.cmake
++++ b/engine/cmake/backends/cpu.cmake
+@@ -102,6 +102,9 @@ if(STRATA_BUILD_TESTS)
+   add_executable(draft_store_test src/spec/draft_store_test.cpp)
+   target_link_libraries(draft_store_test PRIVATE strata_spec)
+   add_test(NAME draft_store_test COMMAND draft_store_test)
++  add_executable(draft_bridge_test src/spec/draft_bridge_test.cpp)
++  target_include_directories(draft_bridge_test PRIVATE include)
++  add_test(NAME draft_bridge_test COMMAND draft_bridge_test)
+   add_executable(draft_copy_test src/spec/draft_copy_test.cpp)
+   target_link_libraries(draft_copy_test PRIVATE strata_spec)
+   add_test(NAME draft_copy_test COMMAND draft_copy_test)
+diff --git a/engine/include/strata/spec/draft_bridge.hpp b/engine/include/strata/spec/draft_bridge.hpp
+new file mode 100644
+index 0000000..8b2e8af
+--- /dev/null
++++ b/engine/include/strata/spec/draft_bridge.hpp
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++// bun-engine: DraftBridge (arXiv 2612.23924) for a verifier that checks one chain, not a tree (ported from our
++// RustingStrata patch). The retrieval, the scoring of paths and the gate follow the paper; where the paper verifies a
++// tree, the likeliest chain of it is taken. On with STRATA_DRAFTBRIDGE=1 (serve, MTP drafts, greedy or plain
++// sampling). Host code only, and whatever it proposes is verified like any other draft.
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace strata::spec {
++
++namespace bridge {
++inline constexpr int kWidths[3] = {8, 6, 4};   // looked-up end of the text; the longest one found counts
++inline constexpr int kCap = 39;                // most tokens copied after a place (the paper's value for code)
++inline constexpr int kPlaces = 8;              // most places per query, the latest ones
++inline constexpr double kSure = 0.5;           // a drafted token at least this likely stays in the chain
++inline constexpr double kFloor = 0.05;         // a path less likely than this is not followed
++inline constexpr int kGateMatch = 6;           // the gate: shortest match,
++inline constexpr double kGateRatio = 0.5;      //   draft time against verify time,
++inline constexpr int kGateRounds = 3;          //   drafted rounds before it may act
++}  // namespace bridge
++
++/// Where the last tokens of `text` + `tail` stand earlier in `text`: the index after each such place, latest first, for
++/// the longest of kWidths (at least `least`) that is found at all.
++std::vector<size_t> bridge_places(const std::vector<int32_t>& text, const std::vector<int32_t>& tail, int least);
++
++/// The tokens to verify after `root`: the drafter's `n_host` tokens `host` (with the probability `p` of each) merged
++/// with what followed the same words earlier in `text`. The host's tokens come back unchanged when nothing from the
++/// text is taken. A token the drafter holds for more likely than not (kSure) is never replaced.
++std::vector<int32_t> bridge_chain(const std::vector<int32_t>& text, int32_t root, const int32_t* host, const float* p,
++                                  int n_host, int budget, const std::vector<int64_t>& eos);
++
++/// The gate's candidate: after a match of at least kGateMatch tokens at the root alone, the continuation that most
++/// places share (ties: the latest), cut to `budget`. Empty: draft as usual.
++std::vector<int32_t> bridge_alone(const std::vector<int32_t>& text, int32_t root, int budget,
++                                  const std::vector<int64_t>& eos);
++
++/// Round times of one request, for the gate.
++class BridgeTimings {
++public:
++    /// `draft_ms` < 0: this round did not draft.
++    void add(double draft_ms, double verify_ms);
++    /// Is drafting dear enough to leave it out where the text already has a candidate?
++    bool gate() const;
++
++private:
++    std::vector<double> draft_, verify_;
++};
++
++// ---- the code (header-only: the Metal and SYCL builds list the spec sources on their own) ----
++namespace bridge {
++
++// What follows place `end`, up to kCap tokens and before an end-of-answer token.
++inline std::vector<int32_t> copy_after(const std::vector<int32_t>& text, size_t end, const std::vector<int64_t>& eos) {
++    std::vector<int32_t> out;
++    for (size_t i = end; i < text.size() && out.size() < (size_t) bridge::kCap; ++i) {
++        if (std::find(eos.begin(), eos.end(), (int64_t) text[i]) != eos.end()) break;
++        out.push_back(text[i]);
++    }
++    return out;
++}
++
++// The median of the last 64 times.
++inline double median(const std::vector<double>& v) {
++    if (v.empty()) return 0.0;
++    std::vector<double> last(v.end() - (std::ptrdiff_t) std::min<size_t>(v.size(), 64), v.end());
++    std::sort(last.begin(), last.end());
++    return last[last.size() / 2];
++}
++
++}  // namespace bridge
++
++inline std::vector<size_t> bridge_places(const std::vector<int32_t>& text, const std::vector<int32_t>& tail, int least) {
++    const size_t total = text.size() + tail.size();
++    const auto at = [&](size_t i) { return i < text.size() ? text[i] : tail[i - text.size()]; };
++    std::vector<size_t> found[3];
++    // `end < text.size()`: something follows the place
++    for (size_t end = text.size(); end-- > 1;) {
++        size_t n = 0;
++        while (n < (size_t) bridge::kWidths[0] && n < end && n < total && text[end - 1 - n] == at(total - 1 - n)) ++n;
++        for (int w = 0; w < 3; ++w) {
++            if (n >= (size_t) bridge::kWidths[w] && bridge::kWidths[w] >= least && found[w].size() < (size_t) bridge::kPlaces)
++                found[w].push_back(end);
++        }
++        if (found[0].size() == (size_t) bridge::kPlaces) break;
++    }
++    for (auto& list : found)
++        if (!list.empty()) return list;
++    return {};
++}
++
++inline std::vector<int32_t> bridge_chain(const std::vector<int32_t>& text, int32_t root, const int32_t* host, const float* p,
++                                  int n_host, int budget, const std::vector<int64_t>& eos) {
++    std::vector<int32_t> tail{root};
++    std::vector<std::vector<int32_t>> paths;   // without the root
++    for (int b = 0; b <= n_host; ++b) {
++        for (const size_t end : bridge_places(text, tail, bridge::kWidths[2])) {
++            std::vector<int32_t> path(host, host + b);
++            const std::vector<int32_t> more = bridge::copy_after(text, end, eos);
++            path.insert(path.end(), more.begin(), more.end());
++            paths.push_back(std::move(path));
++        }
++        if (b < n_host) tail.push_back(host[b]);
++    }
++    std::vector<int32_t> out;
++    double mass = 1.0;
++    bool taken = false, on_host = true;   // on_host: `out` is the host's own start so far
++    while ((int) out.size() < budget) {
++        const int at = (int) out.size();
++        const bool own = on_host && at < n_host;
++        std::vector<int32_t> next;   // the next token of every path that goes on from here, latest places first
++        for (const auto& q : paths)
++            if ((int) q.size() > at && std::equal(out.begin(), out.end(), q.begin())) next.push_back(q[(size_t) at]);
++        const int experts = (own ? 1 : 0) + (next.empty() ? 0 : 1);
++        if (experts == 0) break;
++        const auto score = [&](int32_t v) {
++            const double drafter = own && host[at] == v ? (double) p[at] : 0.0;
++            const double context = (double) std::count(next.begin(), next.end(), v) / (double) std::max<size_t>(1, next.size());
++            return (drafter + context) / experts;
++        };
++        // ties: the drafter's token, then the latest place
++        int32_t best = own ? host[at] : next.front();
++        double best_q = score(best);
++        for (const int32_t v : next) {
++            const double q = score(v);
++            if (q > best_q) { best = v; best_q = q; }
++        }
++        if (own && (double) p[at] >= bridge::kSure) {
++            best = host[at];
++            best_q = std::max(score(best), (double) p[at] / experts);
++        }
++        mass *= best_q;
++        if (mass < bridge::kFloor) break;
++        if (!own || host[at] != best) taken = true;
++        on_host = own && host[at] == best;
++        out.push_back(best);
++    }
++    if (!taken) return std::vector<int32_t>(host, host + n_host);
++    return out;
++}
++
++inline std::vector<int32_t> bridge_alone(const std::vector<int32_t>& text, int32_t root, int budget,
++                                  const std::vector<int64_t>& eos) {
++    std::vector<std::vector<int32_t>> all;
++    for (const size_t end : bridge_places(text, {root}, bridge::kGateMatch)) all.push_back(bridge::copy_after(text, end, eos));
++    const std::vector<int32_t>* best = nullptr;
++    std::ptrdiff_t best_n = 0;
++    for (const auto& x : all) {
++        const std::ptrdiff_t n = std::count(all.begin(), all.end(), x);
++        if (best == nullptr || n > best_n) { best = &x; best_n = n; }
++    }
++    if (best == nullptr || budget <= 0) return {};
++    return std::vector<int32_t>(best->begin(), best->begin() + (std::ptrdiff_t) std::min(best->size(), (size_t) budget));
++}
++
++inline void BridgeTimings::add(double draft_ms, double verify_ms) {
++    if (draft_ms >= 0.0) draft_.push_back(draft_ms);
++    verify_.push_back(verify_ms);
++}
++
++inline bool BridgeTimings::gate() const {
++    return draft_.size() >= (size_t) bridge::kGateRounds && !verify_.empty() &&
++           bridge::median(draft_) >= bridge::kGateRatio * bridge::median(verify_);
++}
++
++}  // namespace strata::spec
+diff --git a/engine/src/program/generate.cpp b/engine/src/program/generate.cpp
+index 27613bf..beabb44 100644
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -203,6 +203,7 @@ using DraftReady = DraftControl::Readiness;
+ #include "strata/spec/linear_draft_plan.hpp"
+ #include "strata/spec/draft_ledger.hpp"
+ #include "strata/spec/suffix_drafter.hpp"
++#include "strata/spec/draft_bridge.hpp"
+ #include "strata/spec/bw_deep_spec.hpp"
+ #include "strata/spec/draft_copy.hpp"
+ #include "strata/spec/pack_bpe_codec.hpp"
+@@ -32359,6 +32360,11 @@ int main(int argc, char** argv) {
+             std::vector<int32_t> drafts(DS, 0), window(WS), outv(WS);
+             std::vector<float> dprob(DS, 0.0f);
+             std::array<float, 8> dwin_s{};   // the probabilities the current window was chosen from (STRATA_SPEC_COST)
++            // bun-engine: DraftBridge (spec/draft_bridge.hpp), STRATA_DRAFTBRIDGE=1. The round times for its gate, and the text's
++            // candidate for the next window where the head was left out
++            strata::spec::BridgeTimings bridge_times;
++            std::vector<int32_t> bridge_known;
++            int64_t bridge_windows = 0, bridge_skips = 0;
+             // STRATA_SPEC_TRACE=<file> in serve (bench only, off by default): per round "R p T a sfx ms k match | probs | drafts | lookup draft | committed tokens"
+             static std::FILE* const df2_trace = [] { const char* tf = ::strata::program::RuntimeConfig::value("STRATA_SPEC_TRACE"); return tf != nullptr && tf[0] != '\0' ? std::fopen(tf, "a") : nullptr; }();
+             static const bool trace_nopick = ::strata::program::RuntimeConfig::value("STRATA_SPEC_TRACE_NOPICK") != nullptr;   // the lookup draft is logged but never taken
+@@ -34226,6 +34232,11 @@ int main(int argc, char** argv) {
+                     dm.set_chain_rule(mtp.chain_rule_);
+                 }
+             }
++            // DraftBridge acts on MTP drafts whose window any proposal may fill: not the probabilistic ones (their sampling law needs
++            // the drafter's own q), not DFlash2, not trees, not a layer split
++            static const bool bridge_env = [] { const char* v = ::strata::program::RuntimeConfig::value("STRATA_DRAFTBRIDGE"); return v != nullptr && v[0] == '1'; }();
++            const bool bridge_on = bridge_env && use_mtp && !req_df2 && !srv_mtp_tree && !gated_proposal && !linear_on && !multi_gpu &&
++                                   !batch_direct_slot && !active_mtp().prob();
+             while (!pl_ran && !cancelled && produced_n < cap_now()) {
+                 int T = 1;
+                 policy.set_context(p);
+@@ -34650,6 +34661,35 @@ int main(int argc, char** argv) {
+                     }
+                 }
+ #endif
++                // DraftBridge: the head's chain merged with what followed the same words earlier in the text; behind the gate, the
++                // text's candidate alone
++                bool bridged = false;
++                if (bridge_on && !solo_mtp_oom_skip && !first_window && !merged && !srv_round_tree && !win_forced && !span.width &&
++                    (!bridge_known.empty() || (!from_sfx && chain_n == 0))) {
++                    const int room = (int) std::max<int64_t>(0, std::min<int64_t>({(int64_t) S_look - 1, (int64_t) drafts.size(),
++                                                                          (int64_t) window.size() - 1, o.max_context - p - 1}));
++                    const bool known = !bridge_known.empty();
++                    std::vector<int32_t> text_chain = known ? bridge_known
++                        : strata::spec::bridge_chain(consumed, x, drafts.data(), dprob.data(), T - 1, room, o.eos_ids);
++                    if ((int) text_chain.size() > room) text_chain.resize((size_t) room);
++                    const bool same = !known && (int) text_chain.size() == T - 1 &&
++                                      std::equal(text_chain.begin(), text_chain.end(), drafts.begin());
++                    if (!same) {
++                        int t = (int) text_chain.size() + 1;
++                        if (t > T) {   // a wider window than the head's: its graph must be there
++                            t = graph_fits(t, p);
++                            if (t < 0) { std::printf("ERR %s\n", err.c_str()); return 1; }
++                        }
++                        std::copy_n(text_chain.begin(), t - 1, drafts.begin());
++                        T = t;
++                        from_sfx = false;
++                        sfx_pad = 0;
++                        chain_n = 0;
++                        bridged = true;
++                        ++bridge_windows;
++                    }
++                }
++                bridge_known.clear();
+                 int T_mtp = T;
+                 T += chain_n;
+                 if (batch_direct_slot && T > direct_decode_cap) {
+@@ -34934,7 +34974,7 @@ int main(int argc, char** argv) {
+                 exit_if_gpu_fatal("");   // (the test hook counts windows here)
+                 if (any_shared_kv() && shared_kv_min_free_pages() < (int64_t) T)
+                     (void) evict_idle_shared_kv((int64_t) T, -1, admit_slot, /*ignore_in_main=*/false, /*allow_evict_main=*/false);
+-                const bool track_draft=!merged && !srv_round_tree && !win_forced && fol==nullptr && !gated_proposal;
++                const bool track_draft=!merged && !srv_round_tree && !win_forced && fol==nullptr && !gated_proposal && !bridged;
+                 DraftControl::Ticket gen_ticket{};
+                 auto reserve_gen=[&]() {
+                     if(!track_draft)return true;
+@@ -35088,7 +35128,7 @@ int main(int argc, char** argv) {
+                     }) - 1;
+                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
+                 if (chain_n > 0) { ++chain_windows; chain_drafts += chain_n; chain_ok += std::max(0, a - (T_mtp - 1)); }
+-                if (!from_sfx && !first_window)
++                if (!from_sfx && !first_window && !bridged)
+                     for (int d = 0; d < T_mtp - 1 && d < 8 && d <= a; ++d) { ++dp_tested[d]; dp_ok[d] += d < a; }
+                 if (strata::core::MtpDrafter::top2_env() && !from_sfx && !first_window && a < T_mtp - 1 && a < 8) {
+                     ++t2_rej[a];
+@@ -35311,8 +35351,20 @@ int main(int argc, char** argv) {
+                     }
+                     return ok;
+                 };
++                // DraftBridge's gate: drafting is dear and the text has a candidate. The head only takes the committed rows.
++                auto draft_or_bridge = [&]() -> bool {
++                    if (bridge_on && !merged && bridge_times.gate()) {
++                        bridge_known = strata::spec::bridge_alone(consumed, outv[(size_t) a], S_look - 1, o.eos_ids);
++                        if (!bridge_known.empty()) {
++                            if (active_mtp().prefill(ver.final_R_all(), outv.data(), a + 1, p, err, true)) { ++bridge_skips; return true; }
++                            bridge_known.clear();
++                            return false;
++                        }
++                    }
++                    return draft_mtp_only();
++                };
+                 bool drafted = !draft_on || solo_mtp_oom_skip || eos || produced_n >= cap_now() ||
+-                               (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : draft_mtp_only());
++                               (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : draft_or_bridge());
+                 if (!drafted && !req_df2 && strata::core::shared_kv_is_pool_oom_error(err) &&
+                     cudaPeekAtLastError() == cudaSuccess) {
+                     err.clear();
+@@ -35333,6 +35385,8 @@ int main(int argc, char** argv) {
+                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
+                     dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
+                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
++                    if (bridge_on && !solo_mtp_oom_skip && !merged && !initial_round)
++                        bridge_times.add(bridge_known.empty() && !eos && produced_n < cap_now() ? msd(tw2, tw3) : -1.0, msd(tw0, tw1));
+                 }
+                 pcie_auto_step(req_pcie_frac);   // the default share, refined from the CPU pool's speed (PcieAuto); a request's own share is left alone
+                 if (adapt_thr.joinable()) {
+@@ -35391,9 +35445,10 @@ int main(int argc, char** argv) {
+                     std::fprintf(df2_trace, "\n");
+                     tr_k = 0;
+                 }
+-                if (spec_cost && use_mtp && timed_round && !from_sfx && !win_forced) policy.observe_probs(dwin_s.data(), T_mtp - 1, a);
++                if (spec_cost && use_mtp && timed_round && !from_sfx && !win_forced && !bridged) policy.observe_probs(dwin_s.data(), T_mtp - 1, a);
+                 if (dc_learning || dc_calib) policy.set_busy_age(std::chrono::duration<double>(Clock::now() - dc_busy_since).count());
+-                if (timed_round && !eos && chain_n == 0 && ((sfx_pad > 0 && from_sfx) || win_forced))   // a window run for its size's sake: its time only
++                if (bridged || !bridge_known.empty()) {   // DraftBridge's rounds are not the cost of an MTP or a lookup window
++                } else if (timed_round && !eos && chain_n == 0 && ((sfx_pad > 0 && from_sfx) || win_forced))   // a window run for its size's sake: its time only
+                     policy.observe_forced(T, std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
+                 else if (timed_round && !eos && chain_n == 0)
+                     policy.observe(from_sfx, T, a, sfx_match,
+@@ -35864,6 +35919,9 @@ int main(int argc, char** argv) {
+             if (fol != nullptr && fol_rows > 0)
+                 std::fprintf(stderr, "strata follow: %lld rows on the forced text, %lld of their picks were the forced token (%.2f%%)\n",
+                              (long long) fol_rows, (long long) fol_same, 100.0 * (double) fol_same / (double) fol_rows);
++            if (bridge_on && (bridge_windows > 0 || bridge_skips > 0))
++                std::fprintf(stderr, "strata bridge: %lld windows filled from the text, %lld drafts left out\n",
++                             (long long) bridge_windows, (long long) bridge_skips);
+             auto publish_done = [&]() {
+                 if (clone_admission && produced_n == 1) {
+                     if (batch_capture && pending_capture.valid) {
+diff --git a/engine/src/spec/draft_bridge_test.cpp b/engine/src/spec/draft_bridge_test.cpp
+new file mode 100644
+index 0000000..1be3b16
+--- /dev/null
++++ b/engine/src/spec/draft_bridge_test.cpp
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: MIT
++// bun-engine: the same cases as the Rust tests of our RustingStrata patch.
++#include "strata/spec/draft_bridge.hpp"
++
++#include <cstdio>
++#include <cstdlib>
++
++using namespace strata::spec;
++
++#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "draft_bridge_test: line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
++
++static std::vector<int32_t> chain(const std::vector<int32_t>& text, int32_t root, const std::vector<int32_t>& host,
++                                  const std::vector<float>& p, int budget, const std::vector<int64_t>& eos = {}) {
++    return bridge_chain(text, root, host.data(), p.data(), (int) host.size(), budget, eos);
++}
++
++int main() {
++    using V = std::vector<int32_t>;
++    using S = std::vector<size_t>;
++    // "1..7" stands twice, followed by 90.. and later by 80..
++    const V all = {1, 2, 3, 4, 5, 6, 7, 90, 91, 92, 0, 1, 2, 3, 4, 5, 6, 7, 80, 81, 82, 0, 1, 2, 3, 4};
++    const V text(all.begin(), all.end() - 1);   // ends with 1 2 3, root 4
++
++    // the longest match and latest first
++    CHECK(bridge_places(all, {4, 5, 6, 7}, 4) == (S{18, 7}));
++    CHECK(bridge_places(all, {5, 6, 7}, 4) == (S{18}));
++    CHECK(bridge_places(all, {4, 5, 6, 7}, 6).empty());
++    CHECK(bridge_places(all, {99}, 4).empty());
++    CHECK(bridge_places({}, {1, 2, 3, 4}, 4).empty());
++
++    // the draft picks between two places
++    CHECK(chain(text, 4, {5, 6, 7, 90}, {.9f, .9f, .9f, .9f}, 6) == (V{5, 6, 7, 90, 91, 92}));
++    CHECK(chain(text, 4, {5, 6, 7, 80}, {.9f, .9f, .9f, .9f}, 6) == (V{5, 6, 7, 80, 81, 82}));
++
++    // the drafter alone stays as it is
++    CHECK(chain(all, 50, {60, 61}, {.01f, .01f}, 8) == (V{60, 61}));
++    CHECK(chain({}, 4, {5}, {.9f}, 8) == (V{5}));
++
++    // budget, floor and end of answer
++    CHECK(chain(text, 4, {}, {}, 2) == (V{5, 6}));
++    CHECK(chain(text, 4, {}, {}, 0).empty());
++    CHECK(chain({1, 2, 3, 4, 5, 9, 1, 2, 3}, 4, {}, {}, 8, {9}) == (V{5}));
++    CHECK(chain(text, 4, {55}, {.2f}, 3) == (V{5, 6, 7}));
++    CHECK(chain(text, 4, {55}, {.99f}, 3) == (V{55}));
++
++    // the gate
++    const V g = {9, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5};
++    CHECK(bridge_alone(g, 6, 2, {}) == (V{7, 8}));
++    CHECK(bridge_alone(g, 6, 0, {}).empty());
++    CHECK(bridge_alone(g, 99, 4, {}).empty());
++    BridgeTimings t;
++    for (int i = 0; i < 3; ++i) { CHECK(!t.gate()); t.add(2.0, 1.0); }
++    CHECK(t.gate());
++    t.add(-1.0, 1.0);   // a round without a draft does not count as a cheap one
++    CHECK(t.gate());
++    BridgeTimings cheap;
++    for (int i = 0; i < 5; ++i) cheap.add(0.1, 1.0);
++    CHECK(!cheap.gate());
++
++    std::puts("draft_bridge_test: ok");
++    return 0;
++}

@@ -41,7 +41,7 @@ have nvidia-smi && nvidia-smi --query-gpu=index,name,driver_version,memory.total
 part "code"
 commit "bun-engine" .
 commit "Strata" runs/strata/src
-commit "llama.cpp (fast engine)" runs/bantam/llama.cpp-fast
+commit "llama.cpp" runs/llama.cpp
 have git && git submodule status
 
 part "switches that change routing or drafts"

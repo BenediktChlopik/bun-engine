@@ -18,13 +18,13 @@ downloads, runs servers here or in the background and manages the pool. Behind i
 | [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine`, built from its command table |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
-| [`rusting.py`](rusting.py) | build, run and tune Qwen4 on the second engine, [RustingStrata](../third_party/rustingstrata) (GTX 1660, RTX 2060) |
+| [`engines.py`](engines.py) | the engines of other repositories: fetched, patched and local edits saved as patches, without anyone running it |
 | [`speak.py`](speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../INSTALLATION.md#speech-text-to-speech)) |
 | [`glimmer15.py`](glimmer15.py) | Muse on the engine of a Strata fork, on one RTX 30 card ([guide](../INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |
 | [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
-| [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py), [`measure.py`](measure.py) | find the fastest settings, measure tok/s, run the measuring steps of PLAN.md in one go, compare RustingStrata's settings |
+| [`tune.py`](tune.py), [`bench_tps.py`](bench_tps.py), [`measure.py`](measure.py) | find the fastest settings, measure tok/s, run the measuring steps of PLAN.md in one go |
 | [`estimate_tps.py`](estimate_tps.py), [`estimate_bitstream.py`](estimate_bitstream.py), [`count_launches.py`](count_launches.py), [`cache_sim.py`](cache_sim.py) | models and simulators, no measurements of real hardware |
 | [`gpu_driver.sh`](gpu_driver.sh), [`setup_linux_fpga.sh`](setup_linux_fpga.sh), [`start_server.sh`](start_server.sh) | checks the NVIDIA driver, hands the boards to VFIO, starts the original engine |
 

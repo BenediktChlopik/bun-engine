@@ -19,7 +19,7 @@ FABLE-5 traces of issue #2 are not used here ([why](../research_notes/fable5_lor
 Hugging Face shows a format of its own (tensor names without `.weight`, rank and alpha inside the file) and weights of the linear attention that
 llama.cpp holds in pairs. Both are handled below and tested with a look-alike on the tiny model.
 
-On the PC (NixOS: inside `nix-shell`), after `build-fast` and `download UD-IQ3_XXS`. Ask before the download.
+On the PC (NixOS: inside `nix-shell`), after `build` and `download UD-IQ3_XXS`. Ask before the download.
 
 ```bash
 python3 -m venv runs/lora/venv && . runs/lora/venv/bin/activate          # Python for converting and merging
@@ -82,7 +82,7 @@ go to `runs/lora/adapter`. A loss that did not drop means: do not use it.
 bin/bun-engine lora convert runs/lora/adapter --base Qwen/Qwen4-35B-A3B       # -> runs/lora/adapter.gguf
 ```
 
-Run it where you trained: it needs llama.cpp's converter (`--llama DIR`, a checkout; default: the one of `build-fast`), torch and transformers.
+Run it where you trained: it needs llama.cpp's converter (`--llama DIR`, a checkout; default: the one of `build`), torch and transformers.
 Copy `adapter.gguf` to your PC. In place of a PEFT folder it also takes a single `.safetensors` file whose tensors end in `.lora_A` and `.lora_B`
 and whose metadata holds `rank` and `alpha` (the ready-made adapter).
 
@@ -96,7 +96,7 @@ writes `adapter-fit.gguf`. The joined adapter changes the same numbers by the sa
 ## 4a. llama.cpp: load it and switch it while it runs
 
 ```bash
-ENGINE=fast CARDS=0 bin/bun-engine run --quant UD-IQ3_XXS -- --lora-scaled "$PWD/adapter.gguf:0"       # loaded, but off
+CARDS=0 bin/bun-engine run --quant UD-IQ3_XXS -- --lora-scaled "$PWD/adapter.gguf:0"       # loaded, but off
 bin/bun-engine lora on           # off | status | on --scale 0.5
 ```
 
@@ -123,7 +123,7 @@ bin/bun-engine strata run                                        # the model as 
 - After every `merge` run the `strata setup --label` line again, also for an adapter you merged under the same name.
 - Disk: a second copy of each model file that holds changed weights (at worst the whole model, about 28 GB). The other files are links.
   Memory: only one of the two runs at a time, so it needs no more than before.
-- It needs `numpy` and llama.cpp's `libggml-base` (`build-fast` builds it), and runs on the CPU.
+- It needs `numpy` and llama.cpp's `libggml-base` (`build` builds it), and runs on the CPU.
 - **The model's weights are coarse, and part of a small change can get lost in rounding.** `merge` prints how much arrived. That has not
   been measured on Qwen4: compare the answers before you rely on it.
 - `strata tune --label coder` tunes this model. A speed that `tune` found for the official model is not taken over.

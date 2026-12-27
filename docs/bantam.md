@@ -137,7 +137,7 @@ python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bi
 A board that reports an error, does not answer, or is hotter than **90 °C** is not used again: llama.cpp answers "Compute error." and no
 result of that batch is used. The server then has to be started again, after checking the cooling. `BUN_ENGINE_TEMP_LIMIT` sets the limit
 (0: none). The die temperature is read at most every 10 ms, before new work and before results are taken.
-In the newer engine's miss path (`--experts misses` with `ENGINE=fast`) a failure stops the server itself, because llama.cpp has no way to
+In the miss path (`--experts misses`) a failure stops the server itself, because llama.cpp has no way to
 answer with an error there. That path needs CUDA and has not run.
 Checked with simulated boards (`test_board_guard`); the mock's faults: `--fpga-mock-temp`, `--fpga-mock-hot-after`, `--fpga-mock-fail-after`.
 
@@ -164,12 +164,11 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
   share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
   `--experts place` gives every layer a fixed home instead.
-- **Newer engine (`bin/bun-engine build-fast`):** an unpatched llama.cpp at the commit pinned in `bin/bun-engine`, used by `cluster` when
-  `CARDS=0`. With pinned experts and CUDA it looks up the cache within the GPU graph for up to 8 tokens
-  ([its docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
-  comparison, `ENGINE=bantam` uses Bantam's build. Bantam's long-context patches are not in it, but it has an equivalent (row lists, llama.cpp #33007). With `--rpc`,
-  run `build-fast` on both machines and start `ENGINE=fast bin/bun-engine worker ...`; the lookup within the graph then does not apply
-  to the remote GPU. The in-graph path needs CUDA and is untested here.
+- **One llama.cpp** (`bin/bun-engine build`): `third_party/llama.cpp` with `patches/llama.cpp`, built into `runs/llama.cpp`; `run`,
+  `cluster` and `worker` all use it (since 27 December 2026; before, Bantam's build and a second, newer one). With pinned experts and CUDA it
+  looks up the cache within the GPU graph for up to 8 tokens
+  ([upstream's docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
+  comparison. With `--rpc`, the lookup within the graph does not apply to the remote GPU. The in-graph path needs CUDA and is untested here.
 - **`bin/bun-engine bench`** measures the running server (prose, code, editing). `--runs 3` counts three rounds and prints median and
   range, `--german` adds a German text (never part of the mean), `--json FILE` keeps commit, model, GPUs and every single run. If the server
   drafts, it prints per text how many drafted tokens were accepted and the tokens per step. A step is one pass of the model:
@@ -193,7 +192,7 @@ The default with boards when all experts fit pinned in RAM. The other GPUs hold 
 it by measuring) marks the misses that are not uploaded. The
 plugin (`BUN_ENGINE_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
 miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
-with a CPU backend of its own; `patches/fast-engine` hands that part to the boards. That patch is compiled but has never run (CUDA only).
+with a CPU backend of its own; `patches/llama.cpp` hands that part to the boards. That patch is compiled but has never run (CUDA only).
 Without it, or without pinned RAM, check the log for the number of `MoE layer calls on the FPGAs`.
 
 ### Cache on the main GPU only (`--experts main`)
@@ -272,7 +271,7 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 
 **2. From a text file**, with every token of the prompt, all layers and optionally the router weights (format RTR1, 24 bytes per token and layer):
 
-    LC=$PWD/runs/bantam/llama.cpp-fast          # after bin/bun-engine build-fast
+    LC=$PWD/runs/llama.cpp                      # after bin/bun-engine build
     g++ -std=c++17 -O2 scripts/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
         -L$LC/build/bin -lllama-common -lllama -lggml -lggml-base -Wl,-rpath,$LC/build/bin
     runs/router_trace runs/traces/code.rtr -m MODEL.gguf -f code.txt -n 2000 -c 16384 -ngl 99 -cmoe -lm none --moe-cache-mib 1000 --fit off
@@ -305,7 +304,7 @@ real traces has not been measured. Outputs stay the same up to rounding (`test_k
 `scripts/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
 - **Engine:** `-np N -kvu --kv-unified-per-slot CTX/N`. llama.cpp puts all answers into one batch, so every slot gets a step in turn. With a
   draft (`--mtp`) a step brings more tokens where the draft is right, so users can differ a little.
-- **Time split** (`patches/fast-engine/02-equal-shares-for-users.patch`, `LLAMA_FAIR_PROMPT` = prompt tokens per step, 256 with
+- **Time split** (`patches/llama.cpp/02-equal-shares-for-users.patch`, `LLAMA_FAIR_PROMPT` = prompt tokens per step, 256 with
   `--users`, off otherwise): after a step with prompt tokens, the answering slots get steps of their own until the time is split like the
   number of people on each side. Several prompts share the room in a step. Bantam's engine lacks it: there only `-b` is made smaller.
 - **Gate:** keys in `runs/bantam/users.txt`; only the OpenAI and Anthropic generation paths, `/v1/models` and `/health` are open, because

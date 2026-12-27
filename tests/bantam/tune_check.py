@@ -15,7 +15,7 @@ def serve(args):
     boards = os.environ["CARDS"] != "0"
     if opt("--experts") == "misses" and not boards:
         sys.exit("--experts misses needs a board")
-    gen = 20 if os.environ["ENGINE"] == "bantam" else 24
+    gen = 24
     gen += {"misses": 9, "main": 6, "cache": 3, "place": -4, None: 0}[opt("--experts")] + 4 * ("--mtp" in args) + 8 * ("--dflash" in args) + 2 * (opt("--cache-cpu-share") == "0.92")
     gen += 3 * ("--spec-ngram-mod-n-max" in args)
     if opt("--experts") == "misses":
@@ -55,7 +55,7 @@ if __name__ == "__main__":
         serve(sys.argv[2:])
     here = os.path.dirname(os.path.abspath(__file__))
     ok = True
-    for cards, want, refuse in (("0", ("ENGINE=fast", "--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "LLAMA_MOE_CACHE_IN_GRAPH=0"), "SPIN"),
+    for cards, want, refuse in (("0", ("--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "LLAMA_MOE_CACHE_IN_GRAPH=0"), "SPIN"),
                                 ("2", ("--experts misses", "BUN_ENGINE_SPIN_US=200", "--miss-share 0.65"), "CPU_BW")):
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS=cards, TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")

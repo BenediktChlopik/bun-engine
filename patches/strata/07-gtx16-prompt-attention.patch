@@ -1,0 +1,331 @@
+bun-engine: prompt attention on the CUDA cores in fp16 for Turing cards without tensor cores (GTX 16), off unless
+STRATA_PA_F16=1 (int8 K/V, the default). Without the switch nothing changes.
+
+Strata's prompt kernel on sm_75 uses m16n8k8 MMAs, for which a TU116 has no tensor cores. The idea of fp16x2 products
+with FP32 sums on the CUDA cores is RustingStrata's (PR #152); the kernel is written for Strata, none of their code.
+Strata has a second way without MMAs, which needs no patch: STRATA_PROMPT_ATTN_OLD=1 (the decode kernels, FP32).
+
+Not bit-identical. tests/strata_f16_check.py runs the kernel on the CPU against FP64: relative error of a head's output
+at most 1.5e-2, rms 1.5e-3. Compiled and assembled for sm_75 (clang 18, ptxas 12.9). Never run on a GPU: speed unknown.
+
+diff --git a/engine/src/kernels/cuda/qsa_prompt_attn.cu b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+index fc8ecb696..15f3e0763 100644
+--- a/engine/src/kernels/cuda/qsa_prompt_attn.cu
++++ b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+@@ -28,6 +28,9 @@
+ 
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
++#if !defined(__HIPCC__)
++#include "qsa_prompt_attn_f16.cuh"   // STRATA_PA_F16=1: fp16 on the CUDA cores (Turing without tensor cores)
++#endif
+ #include <algorithm>
+ #include <cmath>
+ 
+@@ -7312,6 +7315,40 @@ bool qsa_prompt_attn_batch_gated(const float* q, const QsaAttnPools& pools, cons
+     return false;
+ }
+ 
++#if !defined(__HIPCC__)
++// STRATA_PA_F16=1 (qsa_prompt_attn_f16.cuh): int8 K/V on a Turing card.  False: not set, or a shape it has no kernel for.
++template <int GG>
++bool launch_f16(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
++                const QsaShapes& s, float* attn, int64_t n_q, cudaStream_t st) {
++    if constexpr (GG % 4 != 0) {
++        return false;
++    } else {
++        static const bool on = [] {
++            const char* e = std::getenv("STRATA_PA_F16");
++            const bool v = e != nullptr && e[0] == '1';
++            if (v) std::fprintf(stderr, "strata prefill: STRATA_PA_F16=1: prompt attention on the CUDA cores in fp16 (int8 K/V)\n");
++            return v;
++        }();
++        if (!on) return false;
++        const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
++        const int bytes = (int) sizeof(f16pa::Smem<GG>);   // under the 48 KB a kernel may take unasked
++        for (int64_t q0 = 0; q0 < n_q; q0 += 65535) {
++            const int64_t nb = n_q - q0 < 65535 ? n_q - q0 : 65535;
++            f16pa::prompt_attn_f16_kernel<GG><<<dim3((unsigned) nb, (unsigned) s.n_head_kv), f16pa::THREADS, bytes, st>>>(
++                q + q0 * s.n_head * HD, pools.k_q, pools.k_scale, pools.v_q, pools.v_scale, pools.page_table,
++                ids + q0 * cap, steps + q0 * kStepCount, kStepCount, kStepWidth, (int) s.n_head_kv, (int) s.page_size,
++                scale_log2, attn + q0 * s.n_head * HD, (int) cap);
++        }
++        const cudaError_t err = cudaGetLastError();
++        if (err != cudaSuccess) {
++            std::fprintf(stderr, "qsa_prompt_attn_batch (f16): %s\n", cudaGetErrorString(err));
++            std::exit(1);
++        }
++        return true;
++    }
++}
++#endif
++
+ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                            int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream) {
+     if (n_q <= 0) return true;
+@@ -7415,6 +7452,9 @@ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int3
+         // exist before sm_80.
+         static const bool v1 = std::getenv("STRATA_PROMPT_ATTN_V1") != nullptr;
+         if (volta) return launch70<1>(q, pools, ids, steps, cap, s, attn, n_q, st);
++#if !defined(__HIPCC__)
++        if (turing && launch_f16<G>(q, pools, ids, steps, cap, s, attn, n_q, st)) return true;
++#endif
+         // Turing: v2 with register staging instead of cp.async, opt-in (STRATA_PA_V2T=1) until measured
+         static const bool v2t = [] { const char* e = std::getenv("STRATA_PA_V2T"); return e != nullptr && e[0] == '1'; }();
+         if (v1 || (turing && !v2t)) {
+diff --git a/engine/src/kernels/cuda/qsa_prompt_attn_f16.cuh b/engine/src/kernels/cuda/qsa_prompt_attn_f16.cuh
+new file mode 100644
+index 000000000..28bb93b2d
+--- /dev/null
++++ b/engine/src/kernels/cuda/qsa_prompt_attn_f16.cuh
+@@ -0,0 +1,250 @@
++#pragma once
++// qsa_prompt_attn_f16.cuh - the prompt attention of qsa_prompt_attn.cu on the CUDA cores in fp16, for Turing cards
++// without FP16 tensor cores (GTX 16: TU116 / TU117), where the m16n8k8 MMAs have no hardware of their own.
++// Off unless STRATA_PA_F16=1 (int8 K/V only).  The idea is RustingStrata's (github.com/RustingStudio/RustingStrata,
++// PR #152); this kernel is written for Strata.
++//
++// Not bit-identical with the MMA kernels: q enters as one fp16 (theirs: a hi + lo pair), and short sums are fp16
++// (the scores go to FP32 every 8 products a lane, p.v every 8 cells).
++//
++// One block per (query, KV head), 128 threads, 32 cells a chunk.  Needs from the includer: the CUDA language and
++// cuda_fp16.h.  It takes plain pointers, so a host program can run it with a few stand-ins for the CUDA words.
++
++#include <cstdint>
++
++namespace strata::kernels::f16pa {
++
++constexpr int HD = 256;        // head_dim
++constexpr int CH = 32;         // cells a chunk: one a lane
++constexpr int THREADS = 128;   // 4 warps
++constexpr int KROW = HD + 8;   // fp16 values a row of q and K: rows start in different shared-memory banks
++
++template <int G>
++struct Smem {
++    uint32_t q[G][KROW / 2];                                        // half2 each, |q| < 16
++    union { uint32_t k[CH][KROW / 2]; int8_t v[CH][HD]; } kv;       // V goes over K once the scores are done
++    float ks[CH][4];                                                // int8 scale of each 64 values
++    float vs[CH][4];
++    float s[G][CH];                                                 // scores, then softmax weights
++    uint16_t pw[4][G][CH];                                          // weight x V scale (fp16 bits), a copy per scale group
++    float qmax[4];
++    float alpha[G];
++    float lsum[G];
++    float mrow[G];
++    long long row[CH];
++};
++
++__device__ __forceinline__ __half2 as_h2(uint32_t x) { return *reinterpret_cast<const __half2*>(&x); }
++
++// two int8 codes (low byte first) as an exact half2: 1152 + c built in the mantissa, minus 1152
++__device__ __forceinline__ __half2 codes2(uint32_t x) {
++    const uint32_t y = (((x & 0xffu) | ((x & 0xff00u) << 8)) ^ 0x00800080u) | 0x64006400u;
++    return __hsub2(as_h2(y), __float2half2_rn(1152.f));
++}
++
++// Cells ids[0 .. n) of query blockIdx.x, KV head blockIdx.y; n = steps[qi * step_stride + step_width].  q and attn:
++// [queries][n_kv_heads * G][HD].  K/V rows: [page][kv_head][page_size][HD] codes, a scale per 64 of them.
++template <int G>
++__global__ void __launch_bounds__(THREADS) prompt_attn_f16_kernel(
++    const float* __restrict__ q, const int8_t* __restrict__ k_q, const uint16_t* __restrict__ k_scale,
++    const int8_t* __restrict__ v_q, const uint16_t* __restrict__ v_scale, const int32_t* __restrict__ page_table,
++    const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int step_stride, int step_width, int n_kv_heads,
++    int page_size, float scale_log2, float* __restrict__ attn, int cap) {
++    static_assert(G % 4 == 0 && G >= 4 && G <= 16, "4 query heads a tile");
++    extern __shared__ __align__(16) unsigned char smem_raw[];
++    Smem<G>& S = *reinterpret_cast<Smem<G>*>(smem_raw);
++    const int qi = blockIdx.x, kvh = blockIdx.y;
++    const int n_head = n_kv_heads * G;
++    q += (size_t) qi * n_head * HD + (size_t) kvh * G * HD;
++    attn += (size_t) qi * n_head * HD + (size_t) kvh * G * HD;
++    ids += (size_t) qi * cap;
++    const int n = __ldg(steps + (size_t) qi * step_stride + step_width);
++    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
++
++    // q, scaled by a power of two to |q| < 16: 16 products with codes of at most 128 then stay inside fp16
++    float qm = 0.0f;
++    for (int i = t; i < G * HD; i += THREADS) qm = fmaxf(qm, fabsf(q[i]));
++#pragma unroll
++    for (int o = 16; o > 0; o >>= 1) qm = fmaxf(qm, __shfl_xor_sync(0xffffffffu, qm, o));
++    if (lane == 0) S.qmax[warp] = qm;
++    __syncthreads();
++    qm = fmaxf(fmaxf(S.qmax[0], S.qmax[1]), fmaxf(S.qmax[2], S.qmax[3]));
++    int qe = 0;
++    if (qm > 0.0f) frexpf(qm, &qe);   // qm < 2^qe
++    const float qup = ldexpf(1.0f, 4 - qe), qdown = ldexpf(scale_log2, qe - 4);
++    for (int i = t; i < G * HD / 2; i += THREADS) {
++        const int h = i / (HD / 2), d = 2 * (i % (HD / 2));
++        const __half2 x = __floats2half2_rn(q[(size_t) h * HD + d] * qup, q[(size_t) h * HD + d + 1] * qup);
++        S.q[h][d / 2] = *reinterpret_cast<const uint32_t*>(&x);
++    }
++    if (t < G) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
++
++    float acc[G][2];
++#pragma unroll
++    for (int h = 0; h < G; ++h) acc[h][0] = acc[h][1] = 0.0f;
++
++    for (int c0 = 0; c0 < n; c0 += CH) {
++        const int nh = n - c0 < CH ? n - c0 : CH;
++        if (t < CH) {
++            long long r = -1;
++            if (t < nh) {
++                const int cell = ids[c0 + t];
++                const long long page = (long long) page_table[cell / page_size];
++                if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
++            }
++            S.row[t] = r;
++        }
++        __syncthreads();   // rows ready; the previous chunk's p.v is done with kv and s
++
++        // K to shared memory as fp16, V into registers until the scores are done with K
++        constexpr int PPT = CH * (HD / 16) / THREADS;   // 16-code pieces a thread
++        uint4 vreg[PPT];
++#pragma unroll
++        for (int j = 0; j < PPT; ++j) {
++            const int i = t + j * THREADS, c = i / (HD / 16), pc = i % (HD / 16);
++            const long long r = S.row[c];
++            uint4 kx = make_uint4(0, 0, 0, 0);
++            vreg[j] = kx;
++            if (r >= 0) {
++                kx = __ldg(reinterpret_cast<const uint4*>(k_q + r * HD) + pc);
++                vreg[j] = __ldg(reinterpret_cast<const uint4*>(v_q + r * HD) + pc);
++            }
++            const uint32_t w[4] = {kx.x, kx.y, kx.z, kx.w};
++            __half2* dst = reinterpret_cast<__half2*>(&S.kv.k[c][pc * 8]);
++#pragma unroll
++            for (int m = 0; m < 4; ++m) {
++                dst[2 * m] = codes2(w[m] & 0xffffu);
++                dst[2 * m + 1] = codes2(w[m] >> 16);
++            }
++        }
++        for (int i = t; i < CH * 4; i += THREADS) {
++            const int c = i / 4, g = i % 4;
++            const long long r = S.row[c];
++            S.ks[c][g] = r >= 0 ? __half2float(__ushort_as_half(k_scale[r * 4 + g])) : 0.0f;
++            S.vs[c][g] = r >= 0 ? __half2float(__ushort_as_half(v_scale[r * 4 + g])) : 0.0f;
++        }
++        __syncthreads();
++
++        // scores: a thread takes 4 heads x 4 cells over 32 dims (16 dot products share 8 loads), 8 lanes add up a tile
++        constexpr int HT = 4, CT = 4, SL = HD / 32;
++        constexpr int ITEMS = (G / HT) * (CH / CT) * SL;
++        for (int i = t; i < ITEMS; i += THREADS) {
++            const int tile = i / SL, sl = i % SL;   // sl == lane & 7
++            const int h0 = tile / (CH / CT) * HT, ct0 = tile % (CH / CT) * CT;
++            __half2 a[HT][CT];
++            float sum[HT][CT] = {};   // FP32 after every second piece
++#pragma unroll
++            for (int h = 0; h < HT; ++h)
++#pragma unroll
++                for (int c = 0; c < CT; ++c) a[h][c] = __float2half2_rn(0.f);
++#pragma unroll
++            for (int pc = 0; pc < 4; ++pc) {
++                const int at = sl * 16 + pc * 4;   // half2 index in the row
++                uint4 qx[HT], kx[CT];
++#pragma unroll
++                for (int h = 0; h < HT; ++h) qx[h] = *reinterpret_cast<const uint4*>(&S.q[h0 + h][at]);
++#pragma unroll
++                for (int c = 0; c < CT; ++c) kx[c] = *reinterpret_cast<const uint4*>(&S.kv.k[ct0 + c][at]);
++#pragma unroll
++                for (int h = 0; h < HT; ++h)
++#pragma unroll
++                    for (int c = 0; c < CT; ++c) {
++                        a[h][c] = __hfma2(as_h2(qx[h].x), as_h2(kx[c].x), a[h][c]);
++                        a[h][c] = __hfma2(as_h2(qx[h].y), as_h2(kx[c].y), a[h][c]);
++                        a[h][c] = __hfma2(as_h2(qx[h].z), as_h2(kx[c].z), a[h][c]);
++                        a[h][c] = __hfma2(as_h2(qx[h].w), as_h2(kx[c].w), a[h][c]);
++                        if (pc & 1) {
++                            const float2 f = __half22float2(a[h][c]);
++                            sum[h][c] += f.x + f.y;
++                            a[h][c] = __float2half2_rn(0.f);
++                        }
++                    }
++            }
++#pragma unroll
++            for (int h = 0; h < HT; ++h)
++#pragma unroll
++                for (int c = 0; c < CT; ++c) {
++                    float v = sum[h][c] * S.ks[ct0 + c][sl >> 1];
++#pragma unroll
++                    for (int o = 1; o < SL; o <<= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
++                    if (sl == 0) S.s[h0 + h][ct0 + c] = ct0 + c < nh ? v * qdown : -INFINITY;
++                }
++        }
++        __syncthreads();
++#pragma unroll
++        for (int j = 0; j < PPT; ++j) {   // the scores are done with K: V goes over it (read after the next barrier)
++            const int i = t + j * THREADS, c = i / (HD / 16), pc = i % (HD / 16);
++            *reinterpret_cast<uint4*>(&S.kv.v[c][pc * 16]) = vreg[j];
++        }
++        // online softmax: a head per warp at a time, a lane per cell
++        for (int h = warp; h < G; h += 4) {
++            const float x = S.s[h][lane];
++            float mx = x;
++#pragma unroll
++            for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
++            const float m_old = S.mrow[h], m_new = fmaxf(m_old, mx);
++            const float e = x == -INFINITY ? 0.0f : exp2f(x - m_new);
++            S.s[h][lane] = e;
++            float sum = e;
++#pragma unroll
++            for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
++            __syncwarp();
++            if (lane == 0) {
++                const float a = m_old == -INFINITY ? 0.0f : exp2f(m_old - m_new);
++                S.alpha[h] = a;
++                S.lsum[h] = fmaf(S.lsum[h], a, sum);
++                S.mrow[h] = m_new;
++            }
++        }
++        __syncthreads();
++        // p.v: warp w takes dims [64w, 64w + 64), which is scale group w.  The V scale goes into the weight, scaled
++        // to |p'| <= 32: 8 products with codes of at most 128 then stay inside fp16
++        {
++            float vmax = fabsf(S.vs[lane][warp]);
++#pragma unroll
++            for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
++            const float up = vmax > 0.0f ? 32.0f / vmax : 0.0f, down = vmax * (1.0f / 32.0f);
++#pragma unroll
++            for (int h = 0; h < G; ++h)
++                S.pw[warp][h][lane] = __half_as_ushort(__float2half_rn(S.s[h][lane] * S.vs[lane][warp] * up));
++            __syncwarp();
++            const int d = warp * 64 + 2 * lane;
++            float tmp[G][2];
++#pragma unroll
++            for (int h = 0; h < G; ++h) tmp[h][0] = tmp[h][1] = 0.0f;
++            for (int c8 = 0; c8 < CH; c8 += 8) {
++                __half2 a[G];
++#pragma unroll
++                for (int h = 0; h < G; ++h) a[h] = __float2half2_rn(0.f);
++#pragma unroll
++                for (int c = c8; c < c8 + 8; ++c) {
++                    const __half2 v = codes2(*reinterpret_cast<const uint16_t*>(&S.kv.v[c][d]));
++#pragma unroll
++                    for (int h = 0; h < G; ++h)
++                        a[h] = __hfma2(v, __half2half2(__ushort_as_half(S.pw[warp][h][c])), a[h]);
++                }
++#pragma unroll
++                for (int h = 0; h < G; ++h) {
++                    const float2 f = __half22float2(a[h]);
++                    tmp[h][0] += f.x;
++                    tmp[h][1] += f.y;
++                }
++            }
++#pragma unroll
++            for (int h = 0; h < G; ++h) {
++                const float a = S.alpha[h];
++                acc[h][0] = fmaf(acc[h][0], a, tmp[h][0] * down);
++                acc[h][1] = fmaf(acc[h][1], a, tmp[h][1] * down);
++            }
++        }
++    }
++    __syncthreads();
++#pragma unroll
++    for (int h = 0; h < G; ++h) {
++        const float l = S.lsum[h], inv = l > 0.0f ? 1.0f / l : 0.0f;
++        *reinterpret_cast<float2*>(attn + (size_t) h * HD + warp * 64 + 2 * lane) =
++            make_float2(acc[h][0] * inv, acc[h][1] * inv);
++    }
++}
++
++}  // namespace strata::kernels::f16pa

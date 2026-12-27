@@ -147,7 +147,7 @@ def main():
         open(d + "/proj/notes.txt", "w").close()
         store = lambda c: {k: v for k, v in c.get("env", {}).items() if k.startswith("STRATA_STORE")}
         c, a = config("--lookup", os.path.relpath(d + "/proj"), "--lookup-text", d + "/proj/notes.txt", "--set", "STRATA_STORE_MIN=6")
-        check("lookup: our engine and the store's settings, with full paths", c["exe"] == d + "/strata/lookup/build/strata" and store(c) == {
+        check("lookup: our engine and the store's settings, with full paths", c["exe"] == d + "/strata/own/build/strata" and store(c) == {
             "STRATA_STORE": "1", "STRATA_STORE_WORKSPACE": os.path.realpath(d + "/proj"), "STRATA_STORE_REFERENCE": d + "/proj/notes.txt",
             "STRATA_STORE_TOKENIZER": "/pack/tokenizer", "STRATA_STORE_MIN": "6"} and c["env"]["CUDA_VISIBLE_DEVICES"] == "1,0", c)
         c, a = config("--lookup-session")
@@ -158,7 +158,7 @@ def main():
         check("own build: our engine, the installed config's options", c["exe"] == d + "/strata/own/build/strata" and opt(a, "--max-context") == "262144"
               and not store(c), c)
         c, _ = config("--own", "--lookup-session")
-        check("refused: --own together with --lookup", isinstance(c, str) and "two different engines" in c, c)
+        check("--own together with --lookup: one engine", not isinstance(c, str) and c["exe"] == d + "/strata/own/build/strata" and store(c) == {"STRATA_STORE": "1"}, c)
         r = strata("run", "--own")
         check("refused: --own before it is built", r.returncode != 0 and "strata build" in r.stderr, r.stdout + r.stderr)
         c, _ = config()
@@ -170,7 +170,7 @@ def main():
         c, _ = config("--label", "Not Ok")
         check("refused: a label Strata would write otherwise", isinstance(c, str) and "--label" in c, c)
         r = strata("run", "--lookup-session")
-        check("refused: lookup before its engine is built", r.returncode != 0 and "strata lookup build" in r.stderr, r.stdout + r.stderr)
+        check("refused: lookup before its engine is built", r.returncode != 0 and "strata build" in r.stderr, r.stdout + r.stderr)
         r = strata("run", "--dry-run")
         check("memory in use on the main card is pointed out", "412 MiB of card 1" in r.stdout, r.stdout)
 
@@ -222,7 +222,7 @@ def main():
         git = lambda *x: subprocess.run(["git", "-C", d + "/up", *x], check=True, capture_output=True, text=True).stdout.strip()
         subprocess.run(["git", "init", "-q", d + "/up"], check=True)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
-        code = "import sys; sys.path.insert(0, %r); import strata as S; S.PIN = %r; S.SRC = %r; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
+        code = "import sys; sys.path.insert(0, %r); import strata as S; S.PIN = %r; S.SRC = %r; S.PATCHED = False; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
               and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout and "--custom-label" not in r.stdout, r.stdout + r.stderr)
@@ -260,7 +260,8 @@ def main():
         check("check: a GTX 16 switch is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
         r4 = strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")
         check("tune, GTX 1660 without a long prompt: all its tries run", r4.returncode == 0 and all(x in r4.stdout for x in
-              ("without the newer Turing kernels", "draft checks unrolled", "window search (SELECT_SIMT=1)")), r4.stdout + r4.stderr)
+              ("without the newer Turing kernels", "draft checks unrolled", "window search (SELECT_SIMT=1)", "attention without MMA, FP32"))
+              and "attention without MMA, fp16" not in r4.stdout, r4.stdout + r4.stderr)
         r5 = strata("tune", "--ctx", "65536", "--tokens", "8", ALONE="1")
         check("tune, 64K window: the long prompt is cut to fit it", r5.returncode == 0 and "behind 57344 tokens" in r5.stdout
               and not any(x.startswith("the best so far") and "failed" in x for x in r5.stdout.splitlines()), r5.stdout + r5.stderr)
@@ -284,6 +285,8 @@ def main():
         check("check: a fork kernel is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
         without = strata("tune", "--tokens", "8", "--fill", "0", BIG="1")
         older = strata("tune", "--own", "--tokens", "8", "--fill", "0", ALONE="1")
+        check("tune --own, GTX 1660: tries the fp16 attention of patch 07, offers only",
+              older.returncode == 0 and "attention without MMA, fp16" in older.stdout and "PA_F16" not in tuned(), older.stdout + older.stderr)
         check("tune: no fork kernel without --own, none on a GTX 1660", without.returncode == 0 and older.returncode == 0 and
               "fork:" not in without.stdout + older.stdout, without.stdout + older.stdout + older.stderr)
         r8 = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1", TIGHT="1")

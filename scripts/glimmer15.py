@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""bin/bun-engine build-glimmer15 | muse --glimmer15      Muse Glimmer 1.5 30B on the engine of a Strata fork, on one RTX 30 card
+"""bin/bun-engine build-glimmer15 | muse --glimmer15      Muse Glimmer 1.5 30B on the second Muse engine in our Strata, on one RTX 30 card
 
-  build-glimmer15             fetch the pinned source and compile it (runs/glimmer15). CUDA 13: once inside nix-shell shell-glimmer.nix;
+  build-glimmer15             compile it out of the Strata source (runs/glimmer15). CUDA 13: once inside nix-shell shell-glimmer.nix;
                               the server afterwards also starts from the usual shell
   download muse-glimmer15     the GSQ-RCO IQ3_XXS file (12.6 GB, the one of muse-fast) and the official tokenizer
   muse --glimmer15            server on http://127.0.0.1:8080/v1
@@ -9,8 +9,8 @@
       --vram-budget 12G       what the server may take on the card              --max-tokens N   per answer (2048)
       --dry-run               only show the command
 
-The engine is engine/src/glimmer15 of github.com/alesha-pro/strata, branch muse-glimmer15-sm86: its own kernels for compute capability
-8.6, the generation of the RTX 3060. It is fetched, not copied into this repository; its licence comes with it. It does not take the other
+The engine is engine/src/glimmer15, from the branch muse-glimmer15-sm86 of github.com/alesha-pro/strata (patches/strata/05): its own
+kernels for compute capability 8.6, the generation of the RTX 3060. Edit it in third_party/strata. It does not take the other
 options of "muse" (FPGA boards, several users, drafting from text), it has no key of its own, and here it runs without its draft model.
 Its author measured it on an RTX 3090. On the cards of this project it has not run yet.
 """
@@ -22,11 +22,13 @@ import sys
 import threading
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engines  # noqa: E402
+import strata as S  # noqa: E402  its source folder: third_party/strata's commit with patches/strata
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = os.environ.get("GLIMMER15_URL") or "https://github.com/alesha-pro/strata"
-PIN = "bf172658fe448c9697a03ee63ec41270eeee2924"
 STATE = os.environ.get("GLIMMER15_DIR") or ROOT + "/runs/glimmer15"
-SRC, RUNNER = STATE + "/src", STATE + "/build/glimmer_runner"
+RUNNER = STATE + "/build/glimmer_runner"
 PYTHON = STATE + "/build/python"  # the Python of the build shell: it has the two packages the server needs
 DRIVER = "/run/opengl-driver/lib"  # NixOS
 CODE = "engine/src/glimmer15"
@@ -48,18 +50,12 @@ def build(argv):
     nvcc = shutil.which("nvcc")
     if not nvcc or " release 13." not in subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout:
         die("this engine needs the CUDA 13 toolkit: run it inside \"nix-shell shell-glimmer.nix\"")
-    git = lambda *x: subprocess.run(["git", "-C", SRC, *x], check=True)
-    if not os.path.isdir(SRC + "/.git"):
-        os.makedirs(SRC, exist_ok=True)
-        git("init", "-q")
-        git("remote", "add", "origin", URL)
-    git("sparse-checkout", "set", CODE, "engine/include")
-    if subprocess.run(["git", "-C", SRC, "cat-file", "-e", PIN], capture_output=True).returncode:
-        say("fetching the engine's source %s" % PIN[:10])
-        git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", PIN)
-    git("checkout", "-q", "--force", "--detach", PIN)
+    S.fetch()
+    cache = STATE + "/build/CMakeCache.txt"
+    if os.path.exists(cache) and "CMAKE_HOME_DIRECTORY:INTERNAL=%s/%s\n" % (os.path.realpath(S.SRC), CODE) not in open(cache).read():
+        shutil.rmtree(STATE + "/build")  # configured for the source folder of an older bun-engine
     ninja = ["-G", "Ninja"] if shutil.which("ninja") and not os.path.exists(STATE + "/build/CMakeCache.txt") else []
-    subprocess.run(["cmake", "-S", SRC + "/" + CODE, "-B", STATE + "/build", "-DCMAKE_BUILD_TYPE=Release", "-DNVCC=" + nvcc, "-DGLIMMER_GGUF=ON",
+    subprocess.run(["cmake", "-S", S.SRC + "/" + CODE, "-B", STATE + "/build", "-DCMAKE_BUILD_TYPE=Release", "-DNVCC=" + nvcc, "-DGLIMMER_GGUF=ON",
                     *ninja, *[x for x in argv if x != "--"]], check=True)
     subprocess.run(["cmake", "--build", STATE + "/build", "--target", "runner", "-j", str(max(2, (os.cpu_count() or 4) // 2))], check=True)
     if subprocess.run([sys.executable, "-c", "import jinja2, tokenizers"], capture_output=True).returncode == 0:
@@ -123,7 +119,7 @@ def run(argv):
         python = built if os.path.isfile(built) else python
     cmd = [python, os.path.abspath(__file__), "serve", "serve", "--model-dir", MODELS, "--runner", RUNNER, "--gguf", model, "--no-draft",
            "--capacity", a["ctx"], "--max-tokens", a["max-tokens"], "--vram-budget", a["vram-budget"], "--host", host, "--port", a["port"]]
-    say("engine  : glimmer15 %s on card %s, window %s tokens" % (PIN[:10], env["CUDA_VISIBLE_DEVICES"], a["ctx"]))
+    say("engine  : glimmer15 (Strata %s) on card %s, window %s tokens" % (engines.pin("strata")[:10], env["CUDA_VISIBLE_DEVICES"], a["ctx"]))
     # the engine copies finished parts of the prompt into RAM to reuse them; about 20 KiB a token with its 8-bit cache, beside 2.7 GB of embeddings
     say("RAM     : up to about %.0f GB for this window" % (int(a["ctx"]) * 20904 / 1e9 + 2.7))
     if host != "127.0.0.1":
@@ -139,7 +135,7 @@ def run(argv):
 def serve(argv):
     """the engine's own HTTP server, with two changes: any model name is answered (the pool asks as "muse"), and /health answers while it computes"""
     from http.server import ThreadingHTTPServer
-    sys.path.insert(0, SRC + "/" + CODE)
+    sys.path.insert(0, S.SRC + "/" + CODE)
     import glimmer_serve
     one, plain = threading.Lock(), glimmer_serve.Runner.complete
 
@@ -151,7 +147,7 @@ def serve(argv):
 
     glimmer_serve.Runner.complete = complete
     glimmer_serve.HTTPServer = ThreadingHTTPServer
-    sys.argv = [SRC + "/" + CODE + "/glimmer_serve.py", *argv]
+    sys.argv = [S.SRC + "/" + CODE + "/glimmer_serve.py", *argv]
     try:
         glimmer_serve.main()
     except KeyboardInterrupt:

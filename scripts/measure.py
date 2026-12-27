@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""bin/bun-engine measure muse|qwen|rusting [--lookup DIR] [--only TEXT] [--fill N] [--ctx N] [--list] [-- options for every start]
+"""bin/bun-engine measure muse|qwen [--lookup DIR] [--only TEXT] [--fill N] [--list] [-- options for every start]
 
 The measuring steps of PLAN.md in one go. Starts the model once per setting, measures it (bench_tps.py), stops it, and writes
-runs/measure/muse.md, qwen.md or rusting.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
+runs/measure/muse.md or qwen.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
 out, and the report names the download. Close other programs that use the card first; every setting loads the model again.
 muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 64K on also behind a long prompt), and three sample answers;
        with the files of "download muse-fast" and "download muse-iq3" also those, at 16K. After "strata setup --muse" also Muse on Strata
@@ -11,13 +11,9 @@ qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata 
        the window in 4 bits (--kv q4_0) and 2 requests at once; after "strata build" also with our own build of the engine, to compare
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
-rusting  RustingStrata on one card, after "rusting build": plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
-       --bridge (DraftBridge), 4 MTP drafts without and with --specfit; the same questions in every setting, and whether the answers
-       are the same word for word; also what was read from the disks and swapped in. Window --ctx (16384; from 65536 on also behind a
-       long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
---lookup DIR   also with drafts from the files of this folder (qwen: first "strata lookup build")
+--lookup DIR   also with drafts from the files of this folder (qwen: first "strata build")
 --only TEXT    only the settings whose name contains TEXT
---fill N       tokens of the long prompt (muse 30000, qwen 200000, rusting: see above); 0: without it
+--fill N       tokens of the long prompt (muse 30000, qwen 200000); 0: without it
 --list         show the settings and what each needs, start nothing
 """
 import argparse
@@ -33,8 +29,7 @@ import threading
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rusting  # noqa: E402
-from bench_tps import TASKS, crowd, environment, summary  # noqa: E402
+from bench_tps import crowd, environment, summary  # noqa: E402
 from strata import MUSE_FILES  # noqa: E402
 from tune import free_port, run_once  # noqa: E402
 
@@ -49,33 +44,14 @@ IQ3 = MODELS + "/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf"
 STRATA_ROWS = {"GSQ-RCO-IQ3_XXS": "3-bit in Strata", "INT4-Q4_K": "Q4_K in Strata"}  # Strata's name of a file: the setting
 TUNED = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
 # variables that would silently change what a setting means
-UNSET = ("MUSE_MODEL", "MUSE_DRAFT", "MUSE_DFLASH", "DFLASH_N", "DFLASH_MODEL",
-         "STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS")
+UNSET = ("MUSE_MODEL", "MUSE_DRAFT", "MUSE_DFLASH", "DFLASH_N", "DFLASH_MODEL")
 QUESTIONS = ("Write a Python function that merges overlapping intervals, with two tests.",
              "Erkläre in fünf Sätzen, warum der Himmel blau ist.",
              "A train leaves at 9:40 and needs 2 hours 35 minutes. When does it arrive? Answer with the time and one line of reasoning.")
-# drafting from the context only shows on text that comes back, so RustingStrata gets such a question as well
-EDIT = ("Repeat this function, renaming total to grand_total and adding type hints:\n\n"
-        "def total(items):\n    result = 0\n    for item in items:\n        result += item.price * item.count\n    return result\n")
 
 
 SMALL_WINDOW = "strata, window in 4 bits"
 MEMINFO = os.environ.get("MEASURE_MEMINFO") or "/proc/meminfo"  # the tests replace it
-DISKSTATS = os.environ.get("MEASURE_DISKSTATS") or "/proc/diskstats"  # the tests replace it
-VMSTAT = os.environ.get("MEASURE_VMSTAT") or "/proc/vmstat"  # the tests replace it
-
-
-def disk_use():
-    """(GiB read from the disks, GiB swapped in) since the PC started; None where the system does not tell"""
-    try:
-        with open(DISKSTATS) as f:  # whole disks only, or their partitions count twice
-            rows = [x.split() for x in f]
-        sectors = sum(int(r[5]) for r in rows if len(r) > 5 and re.fullmatch(r"(s|v|xv)d[a-z]+|nvme\d+n\d+|mmcblk\d+", r[2]))
-        with open(VMSTAT) as f:
-            pages = int(re.search(r"^pswpin (\d+)", f.read(), re.M)[1])
-        return sectors * 512 / 2**30, pages * os.sysconf("SC_PAGE_SIZE") / 2**30
-    except (OSError, ValueError, TypeError):
-        return None
 
 
 def in_use():
@@ -154,30 +130,7 @@ def qwen_settings(lookup):
     return out
 
 
-def rusting_settings(ctx):
-    files = {rusting.model(): "UD-IQ3_XXS"}
-    fill = min(200000, ctx - 6000) if ctx >= 65536 else 0
-
-    def s(name, *args, engine=()):
-        return (name, ["--ctx", str(ctx), *args, *(("--", *engine) if engine else ())], {}, fill, files, 0)
-
-    return [s("plain", "--mtp", "0"),
-            s("kv q4", "--mtp", "0", engine=("--kv", "q4")),
-            s("mtp 1", "--mtp", "1"),
-            s("context drafts", "--mtp", "0", engine=("--spec-type", "ngram-mod")),
-            s("fast", "--fast"),
-            s("fast, bridge", "--fast", "--bridge"),
-            s("mtp 4", "--mtp", "4"),
-            s("mtp 4, specfit", "--mtp", "4", "--specfit")]
-
-
-def command(what, args, extra, port=()):
-    if what == "rusting":  # run options, then behind "--" the engine's
-        a = args.index("--") if "--" in args else len(args)
-        e = extra.index("--") if "--" in extra else len(extra)
-        engine = args[a + 1:] + extra[e + 1:]
-        return LAUNCH + ["rusting", "run", *args[:a], *port, *extra[:e], *(["--", *engine] if engine else [])]
-    args = args + list(port)
+def command(what, args, extra):
     if what == "qwen":
         tuned = TUNED + "/start-tuned.sh"
         start = ["bash", tuned] if os.path.isfile(tuned) and not os.environ.get("MEASURE_LAUNCH") else [*LAUNCH, "strata", "run"]
@@ -194,28 +147,17 @@ def plan_lines(log):
         return []
 
 
-def rusting_lines(log):
-    """what the engine said about its settings and its memory"""
-    words = ("settings:", "expert slots", "vram:", "--mtp:", "draftbridge", "specfit")
-    try:
-        with open(log, errors="replace") as f:
-            return [x.rstrip() for x in f if any(w in x.lower() for w in words) or x.startswith(("card    :", "env     :"))]
-    except OSError:
-        return []
-
-
-def answers(url, questions=QUESTIONS):
+def answers(url):
     out = []
-    for q in questions:
+    for q in QUESTIONS:
         body = {"messages": [{"role": "user", "content": q}], "max_tokens": 1200, "temperature": 0, "chat_template_kwargs": {"reasoning_effort": "low"}}
         req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             m = json.load(urllib.request.urlopen(req, timeout=1800))["choices"][0]["message"]
             text = m.get("content") or "(no answer within 1200 tokens)"
-            whole = (m.get("reasoning_content") or "") + "\x00" + (m.get("content") or "")
         except (OSError, ValueError, LookupError) as e:
-            text, whole = "(failed: %s)" % e, None
-        out.append({"question": q, "answer": text, "whole": whole})
+            text = "(failed: %s)" % e
+        out.append({"question": q, "answer": text})
     return out
 
 
@@ -227,30 +169,22 @@ def measure(what, setting, extra, ask_questions):
     if "CUDA_VISIBLE_DEVICES" in full:
         full.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")  # so that the number is the one of nvidia-smi
 
-    disk = []
-
     def more(url):
         got = {}
-        now = disk_use()
-        if disk and disk[0] and now:
-            got["read"], got["swapped"] = now[0] - disk[0][0], now[1] - disk[0][1]
         if users:
             text = io.StringIO()
             with contextlib.redirect_stdout(text):
                 crowd(url, users)
             got["together"] = text.getvalue().strip().splitlines()[-1]
         if ask_questions:
-            got["answers"] = answers(url, QUESTIONS + (EDIT,) if what == "rusting" else QUESTIONS)
+            got["answers"] = answers(url)
         return got
 
     memory = {}
     with memory_peak(memory):
-        r = run_once(command(what, args, extra, ["--port", str(port)]), full, log, port, 512, fill, runs=runs, then=more,
-                     ready=lambda: disk.append(disk_use()))
+        r = run_once(command(what, args + ["--port", str(port)], extra), full, log, port, 512, fill, runs=runs, then=more)
     rates = [x["draft_acceptance"] for x in summary(runs) if x["draft_acceptance"] is not None]
-    tasks = {x["text"]: x["median"] for x in summary(runs) if x["phase"] == "alone" and x["text"] in TASKS}
-    return dict(r, **memory, name=name, fill=fill, plan=(rusting_lines if what == "rusting" else plan_lines)(log), tasks=tasks,
-                log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
+    return dict(r, **memory, name=name, fill=fill, plan=plan_lines(log), log=os.path.relpath(log, ROOT), accepted=sum(rates) / len(rates) if rates else None,
                 command=shlex.join([k + "=" + v for k, v in env.items()] + command(what, args, extra)))
 
 
@@ -262,46 +196,13 @@ def free_memory():
         return []
 
 
-def same_answers(result, results):
-    """how many answers are word for word those of the setting without drafting that has the same KV cache"""
-    q4 = "--fast" in result["command"] or "--kv q4" in result["command"]
-    base = next((r for r in results if r["name"] == ("kv q4" if q4 else "plain")), None)
-    if base is result:
-        return "(to compare with)"
-    if not base or not base.get("answers") or not result.get("answers"):
-        return ""
-    pairs = list(zip(result["answers"], base["answers"]))
-    same = sum(a["whole"] is not None and a["whole"] == b["whole"] for a, b in pairs)
-    return "%d of %d as %s" % (same, len(pairs), base["name"])
-
-
-def rusting_table(results):
-    lines = ["| Setting | tok/s | story | code | edit | behind a long prompt | drafts accepted | GiB read from disks | GiB swapped in | same answers |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
-    for r in results:
-        if "error" in r:
-            lines.append("| %s | failed: %s | | | | | | | | |" % (r["name"], r["error"].replace("|", "/")))
-            continue
-        lines.append("| %s | %.1f | %s | %s | %s | %s | %s | %s |" % (
-            r["name"], r["gen"], " | ".join("%.1f" % r["tasks"][t] if t in r["tasks"] else "" for t in TASKS),
-            "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
-            "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "",
-            "%.1f" % r["read"] if "read" in r else "", "%.1f" % r["swapped"] if "swapped" in r else "", same_answers(r, results)))
-    lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each. Drafts do not change the model, so with temperature 0",
-              "the answers should match; where they do not, read them below (a near tie can be decided the other way, and the 4-bit KV",
-              "cache is not the same arithmetic as the full one). Much read from disks or swapped in: the PC's memory is what holds it back.",
-              "The first setting also fills the file cache. Values of \"rusting tune\", if it has run, hold in every setting."]
-    return lines
-
-
 def report(what, env, memory, results, skipped):
     lines = ["# Measured: %s" % what, "",
              "- time: %s, commit %s%s" % (env["time"], (env["commit"] or "?")[:9], ", with local changes" if env["modified"] else ""),
-             "- cards before the start: %s" % ("; ".join(memory) or "nvidia-smi not found"), ""]
-    if what != "rusting":
-        lines += ["| Setting | tok/s | reading tok/s | behind a long prompt | drafts accepted | layers on the CPU |",
-                  "|---|---:|---:|---:|---:|---|"]
-    for r in results if what != "rusting" else []:
+             "- cards before the start: %s" % ("; ".join(memory) or "nvidia-smi not found"), "",
+             "| Setting | tok/s | reading tok/s | behind a long prompt | drafts accepted | layers on the CPU |",
+             "|---|---:|---:|---:|---:|---|"]
+    for r in results:
         cpu = next((x.split(":", 1)[1].strip().replace("feed-forward weights of ", "") for x in r["plan"] if x.startswith("CPU     :")), "")
         if "error" in r:
             lines.append("| %s | failed: %s | | | | %s |" % (r["name"], r["error"].replace("|", "/"), cpu))
@@ -309,10 +210,7 @@ def report(what, env, memory, results, skipped):
             lines.append("| %s | %.1f | %.0f | %s | %s | %s |" % (
                 r["name"], r["gen"], r["prompt"], "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
                 "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "", cpu))
-    if what == "rusting":
-        lines += rusting_table(results)
-    else:
-        lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each."]
+    lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each."]
     if any("ram" in r for r in results):
         lines += ["", "Most in use on this PC during each setting, in GiB (RAM without the file cache; in brackets: before the start):", ""]
         lines += ["- %s: RAM %.1f (%.1f), swap %.1f (%.1f)" % (r["name"], r["ram"], r["before"][0], r["swap"], r["before"][1]) for r in results if "ram" in r]
@@ -337,26 +235,20 @@ def main(argv):
     if "--" in argv:
         argv, extra = argv[:argv.index("--")], argv[argv.index("--") + 1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("muse", "qwen", "rusting"))
+    ap.add_argument("what", choices=("muse", "qwen"))
     ap.add_argument("--lookup", metavar="DIR")
     ap.add_argument("--only", metavar="TEXT", default="")
     ap.add_argument("--fill", type=int, metavar="N")
-    ap.add_argument("--ctx", type=int, metavar="N", help="rusting: the window in tokens (16384)")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args(argv)
     if a.lookup:
         a.lookup = os.path.abspath(a.lookup)
         if not os.path.isdir(a.lookup):
             ap.error("no such folder: " + a.lookup)
-    if a.ctx is not None and a.what != "rusting":
-        ap.error("--ctx is for rusting")
-    if a.what == "rusting":
-        settings = rusting_settings(a.ctx or 16384)
-    else:
-        settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
+    settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
     settings = [s for s in settings if a.only.lower() in s[0].lower()]
     if a.fill is not None:
-        settings = [(n, args, env, a.fill if fill or a.what == "rusting" else 0, files, users) for n, args, env, fill, files, users in settings]
+        settings = [(n, args, env, a.fill if fill else 0, files, users) for n, args, env, fill, files, users in settings]
     ready, skipped = [], []
     for s in settings:
         missing = [d for f, d in s[4].items() if not os.path.isfile(f)]
@@ -376,8 +268,7 @@ def main(argv):
             os.remove(old)
     for i, s in enumerate(ready):
         say("%d/%d %s ..." % (i + 1, len(ready), s[0]))
-        # answers beside the first ones; RustingStrata: in every setting, to compare
-        r = measure(a.what, s, extra, a.what == "rusting" or i == 0 or s[0] == SMALL_WINDOW or s[0] in STRATA_ROWS.values())
+        r = measure(a.what, s, extra, i == 0 or s[0] == SMALL_WINDOW or s[0] in STRATA_ROWS.values())  # answers beside the first ones
         results.append(r)
         say("      " + ("failed: %s (%s)" % (r["error"], r["log"]) if "error" in r else "%.1f tok/s" % r["gen"]))
         with open(path + ".json", "w") as f:  # after every setting, so that a stop loses nothing

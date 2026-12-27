@@ -1,6 +1,6 @@
 """bin/bun-engine strata lookup      drafts from text outside the request, after AgSpec (arXiv 2610.01108), inside Strata (docs/lookup.md)
 
-lookup build [-- cmake options]   compile the engine with the draft store (patches/strata) beside the installed one; needs the CUDA toolkit
+The engine for "run --lookup" is that of "bin/bun-engine strata build" (patches/strata/04-draft-store); "lookup build" is the same.
 lookup replay SESSION...          recorded sessions: tokens per step with and without the store. CPU only, no model
         --lookup DIR[:DIR]        project folders to draft from      --lookup-text FILE[:FILE]   e.g. logs of earlier runs
         --tokenizer DIR           the model's (taken from "strata setup" if done)                 --drafts N   per step (7)
@@ -17,10 +17,9 @@ import subprocess
 import strata as S
 from strata import die, say
 
-PATCHES = S.ROOT + "/patches/strata"
-FORKS = S.ROOT + "/patches/strata-forks"  # kernels out of Strata forks, all off unless named
-HOME = S.STATE + "/lookup"  # our own patched copy of Strata's source: the installed engine stays as it is
-TREE, BUILD, REPLAY = HOME + "/src", HOME + "/build", HOME + "/build-replay"
+HOME = S.STATE + "/lookup"  # the replay: its build and its input
+REPLAY = HOME + "/build-replay"
+BUILD = S.STATE + "/own/build"  # one engine of the patched source, beside the installed one
 ENGINE = BUILD + "/strata"
 GEOMETRY = "q4_lite"  # the model shape of Qwen4-35B-A3B in Strata
 MARK = b"STRATA_STORE_TOKENIZER"  # only a binary with the store holds this text
@@ -28,28 +27,15 @@ MARK = b"STRATA_STORE_TOKENIZER"  # only a binary with the store holds this text
 
 # ---- the engine
 
-def tree(where=TREE, patches=PATCHES):
-    """the pinned Strata, with the patches of that folder (None: unchanged), in a copy of our own"""
-    S.fetch()
-    run = lambda *x: subprocess.run(["git", *x], check=True)
-    # without its own .git, git would act on the repository around it: this one
-    if not os.path.exists(where + "/.git") or subprocess.run(["git", "-C", where, "rev-parse"], capture_output=True).returncode:
-        shutil.rmtree(where, ignore_errors=True)
-        os.makedirs(os.path.dirname(where), exist_ok=True)
-        run("-C", S.SRC, "worktree", "prune")
-        run("-C", S.SRC, "worktree", "add", "-q", "--detach", where, S.PIN)
-    run("-C", where, "checkout", "-q", "--force", "--detach", S.PIN)  # drops the patches of the last build
-    run("-C", where, "clean", "-qfd", "engine")
-    for p in sorted(glob.glob(patches + "/*.patch")) if patches else []:
-        run("-C", where, "apply", p)
-
-
-def compile_engine(folder, target, defines, source=TREE):
+def compile_engine(folder, target, defines):
     if not shutil.which("cmake"):
         die("cmake is missing")
     first = not os.path.exists(folder + "/CMakeCache.txt")
+    if not first and ("CMAKE_HOME_DIRECTORY:INTERNAL=%s/engine\n" % os.path.realpath(S.SRC)) not in open(folder + "/CMakeCache.txt").read():
+        shutil.rmtree(folder)  # configured for another source folder (an older bun-engine built from a copy of its own)
+        first = True
     ninja = ["-G", "Ninja"] if first and shutil.which("ninja") else []
-    subprocess.run(["cmake", "-S", source + "/engine", "-B", folder, "-DCMAKE_BUILD_TYPE=Release", *ninja, *defines], check=True)
+    subprocess.run(["cmake", "-S", S.SRC + "/engine", "-B", folder, "-DCMAKE_BUILD_TYPE=Release", *ninja, *defines], check=True)
     subprocess.run(["cmake", "--build", folder, "--target", target, "-j", str(max(2, (os.cpu_count() or 4) // 2))], check=True)
 
 
@@ -62,34 +48,23 @@ def card_archs():
     return [a for a in archs if a >= 75] or die("no card from the RTX 20 / GTX 16 generation on")
 
 
-def cuda_build(argv, command, patches, source, folder):
-    """compile the engine for the cards of this PC; returns the program"""
-    nvcc = shutil.which("nvcc") or die("%s compiles the engine: install the CUDA toolkit (nvcc) first" % command)
+def build(argv):
+    """"strata build": the engine of the patched source for the cards of this PC"""
+    nvcc = shutil.which("nvcc") or die("strata build compiles the engine: install the CUDA toolkit (nvcc) first")
     archs = card_archs()
-    tree(source, patches)
+    S.fetch()
     old = " release 12." in subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout
     defines = ["-DSTRATA_ENABLE_CUDA=ON", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_Q6K_EXPERTS=ON", "-DSTRATA_GEOMETRY=" + GEOMETRY,
                "-DCMAKE_CUDA_ARCHITECTURES=" + ";".join(map(str, archs))]
     defines += ["-DSTRATA_EXPERIMENTAL_SM60=ON"] if old else []  # as Strata's own setup does for a CUDA 12 toolkit
-    compile_engine(folder, "strata", defines + [x for x in argv if x != "--"], source)
-    engine = folder + "/strata"
-    named = subprocess.run([engine, "--geometry"], capture_output=True, text=True).stdout.strip()
+    compile_engine(BUILD, "strata", defines + [x for x in argv if x != "--"])
+    named = subprocess.run([ENGINE, "--geometry"], capture_output=True, text=True).stdout.strip()
     if named != GEOMETRY:
-        die("%s says --geometry %r, not %s" % (engine, named, GEOMETRY))
-    return engine
-
-
-def build(argv):
-    engine = cuda_build(argv, "lookup build", PATCHES, TREE, BUILD)
-    if MARK not in open(engine, "rb").read():
-        die("%s is built without the draft store" % engine)
-    say("built   : %s\nnow     : bin/bun-engine strata run --lookup /your/project" % engine)
-
-
-def build_own(argv):
-    """"strata build": the pinned source with the fork kernels of patches/strata-forks, beside the installed engine"""
-    engine = cuda_build(argv, "strata build", FORKS, S.STATE + "/own/src", S.STATE + "/own/build")
-    say("built   : %s\nnow     : bin/bun-engine strata run --own        (which fork kernels are faster here: bin/bun-engine strata tune --own)" % engine)
+        die("%s says --geometry %r, not %s" % (ENGINE, named, GEOMETRY))
+    if MARK not in open(ENGINE, "rb").read():
+        die("%s is built without the draft store" % ENGINE)
+    say("built   : %s\nnow     : bin/bun-engine strata run --own                    (which fork kernels are faster here: strata tune --own)\n"
+        "          bin/bun-engine strata run --lookup /your/project   (drafts from your files)" % ENGINE)
 
 
 # ---- settings of a run
@@ -115,14 +90,6 @@ def store_env(a, tokenizer):
     if texts:
         env["STRATA_STORE_REFERENCE"] = os.pathsep.join(texts)
     return env
-
-
-def configure(cfg, a):
-    """the run config of "run --lookup...": our engine instead of the installed one, and the store's settings"""
-    if not os.path.isfile(ENGINE) and not a.dry_run:
-        die("--lookup needs the engine with the draft store: bin/bun-engine strata lookup build")
-    cfg["exe"] = ENGINE
-    return store_env(a, cfg.get("tokenizer"))
 
 
 # ---- replay
@@ -224,7 +191,7 @@ def replay(argv):
     found = [r for s in a.sessions for r in requests(messages(s))]
     if not found:
         die("no reply of an assistant in " + ", ".join(a.sessions))
-    tree()
+    S.fetch()
     compile_engine(REPLAY, "draft_store_test", ["-DSTRATA_ENABLE_CUDA=OFF", "-DSTRATA_BUILD_TESTS=ON"])
     with open(HOME + "/replay.bin", "wb") as f:
         for new, prompt, reply in found:

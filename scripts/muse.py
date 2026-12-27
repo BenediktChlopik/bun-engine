@@ -11,10 +11,10 @@ same probabilities). It helps most where the model repeats text, as in code edit
 
 --dflash also drafts with a small model (DFlash2). --fast takes a smaller 3-bit file and a small draft model (bin/bun-engine download
 muse-fast) and leaves the draft model out if it would push layers off the GPU. --draft-alpha A (the paper takes 2.2) lets the draft model
-draft up to 15 tokens and hands the target only as many as it is sure of (LibraSpec, patches/fast-engine/05).
+draft up to 15 tokens and hands the target only as many as it is sure of (LibraSpec, patches/llama.cpp/05).
 
 --lookup also drafts from the files of project folders, --lookup-text from reference files, and both from earlier requests;
---lookup-session from earlier requests only (AgSpec, patches/fast-engine/06; docs/lookup.md). The server keeps them in memory, and all
+--lookup-session from earlier requests only (AgSpec, patches/llama.cpp/06; docs/lookup.md). The server keeps them in memory, and all
 its users share them.
 
 --kv-host keeps the K/V cache of the 13 full-attention layers in RAM (about 940 MiB at 256K); the 39 sliding-window layers stay on the
@@ -334,10 +334,10 @@ def main():
     layers = model[2]
     can_host = lib.has_option(a.bin, "--kv-full-host")
     if a.kv_host and not can_host:
-        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine build-fast again")
+        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine build again")
     for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
         if wanted and not lib.has_option(a.bin, flag):
-            raise SystemExit("this engine has no %s: run bin/bun-engine build-fast again" % flag)
+            raise SystemExit("this engine has no %s: run bin/bun-engine build again" % flag)
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))
@@ -423,7 +423,7 @@ def main():
         env.setdefault("GLIBC_TUNABLES", "glibc.malloc.hugetlb=1")
     if a.users > 1:
         if lib.shares_time(a.bin):
-            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
+            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/llama.cpp/02: long prompts of one user do not stop the others
         else:
             cmd += ["-b", str(a.ub)]
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow")

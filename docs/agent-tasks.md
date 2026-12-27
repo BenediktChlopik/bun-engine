@@ -78,7 +78,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 - **028** Dasselbe für MTP und `ngram-mod`, soweit ohne GPU möglich; sonst Messplan für 027 ergänzen. Nach: 003
 - **029** Zeitmodell für Schritte mit 1-8 Token in `estimate_tps.py` aufnehmen (026-028). Nach: 012, 026, 027
 - **030** Entscheidung: Lohnen sich Boards beim Vorausraten? Fertig, wenn eine Seite mit Ja/Nein je Aufbau vorliegt. Nach: 029
-- **031** `patches/fast-engine` am aktuellen Pin prüfen und den Boards-Weg im Simulator zum Laufen bringen. Nach: 024
+- **031** `patches/llama.cpp` am aktuellen Pin prüfen und den Boards-Weg im Simulator zum Laufen bringen. Nach: 024
 - **032** `cluster.py`, `bin/bun-engine`: `--dflash` zusammen mit `--experts misses` erlauben und planen. Nach: 030, 031
 - **033** Speicherplanung für DFlash2 plus Expertencache prüfen. Fertig, wenn der Plan bei 4 Kontextgrößen aufgeht. Nach: 032
 - **034** Plugin: fehlende Experten mehrerer Token zu einem Auftrag je Experte sammeln (bis 4 Token kosten auf dem Board gleich viel). Nach: 017

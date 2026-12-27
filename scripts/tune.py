@@ -25,7 +25,7 @@ LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/bin/bun-eng
 VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
         "short_spin": {"BUN_ENGINE_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
         "fixed_rows": {"CPU_BW": "0"}}                     # the CPU takes only the rows that the boards cannot hold
-LOCAL = ("engine", "numa", "short_ngram", *VARS)
+LOCAL = ("numa", "short_ngram", *VARS)
 KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "BUN_ENGINE_FPGA", "BUN_ENGINE_SPIN_US", "CPU_BW")
 
 
@@ -53,9 +53,9 @@ def command(c, port=None):
     return args + (["--"] + extra if extra else [])
 
 
-def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=None):
+def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None):
     """starts a server and measures it: {gen, prompt, graph, filled} or {error}; path: its output; fill: also behind a prompt of that many tokens
-    runs: keeps every request; then(url): more to ask the server before it stops, its dict joins the result; ready(): called once it answers"""
+    runs: keeps every request; then(url): more to ask the server before it stops, its dict joins the result"""
     with open(path, "w") as log:
         p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
     try:
@@ -74,8 +74,6 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=N
             if time.time() > end:
                 return {"error": "not ready after 30 minutes"}
             time.sleep(0.2)
-        if ready:
-            ready()
         gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
         long = {"filled": filled(url, fill, show=False)} if fill else {}
         long.update(then(url) if then else {})
@@ -94,7 +92,7 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=N
 
 def attempt(c, tokens):
     port = free_port()
-    return run_once(LAUNCH + command(c, port), dict(os.environ, ENGINE=c["engine"], **variables(c)), STATE + "/tune.log", port, tokens)
+    return run_once(LAUNCH + command(c, port), dict(os.environ, **variables(c)), STATE + "/tune.log", port, tokens)
 
 
 def main():
@@ -144,8 +142,7 @@ def main():
             print("GPU     : %s  (index, name, PCIe generation, lanes, memory in use)" % line)
     except OSError:
         pass
-    go("newer engine", engine="fast")
-    go("Bantam's engine", engine="bantam")
+    go("as given")
     if not best:
         raise SystemExit("nothing starts; see %s/tune.log" % STATE)
     for mode in ["cache", "main", "place"] + ["misses"] * (cards != "0"):
@@ -155,7 +152,7 @@ def main():
         go("--mtp instead of --dflash", mtp=True, dflash=False)  # only one of them at a time
     else:
         go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
-    if best["config"]["engine"] == "fast" and not base.get("--dflash") and os.path.exists(dflash_file()):
+    if not base.get("--dflash") and os.path.exists(dflash_file()):
         go("DFlash2 draft model", dflash=True, mtp=False)
     if best["config"].get("--experts") not in ("place", "misses"):
         for share in (0.5, 0.92, 0.99):
@@ -177,7 +174,6 @@ def main():
     if base.get("--rpc"):
         go("without the second machine", rpc=None, experts=None)
     env = {k: os.environ[k] for k in KEEP if k in os.environ}
-    env["ENGINE"] = best["config"]["engine"]
     env.update(variables(best["config"]))
     path = STATE + "/start-tuned.sh"
     with open(path, "w") as f:

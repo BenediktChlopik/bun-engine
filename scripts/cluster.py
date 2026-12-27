@@ -79,7 +79,7 @@ class Plan:
         v = lib.rpc(self.a) + ["--device", ",".join(d[0] for d in self.order), "-ngl", "99", "-fa", "on", "-c", str(self.a.ctx), "-ctk", self.a.kv, "-ctv",
                            self.a.kv, "-b", "2048", "-ub", str(self.a.ub), "-np", str(self.a.users)]
         if self.a.users > 1 and not dry:  # llama-fit-params does not know it
-            v += ["-kvu"]  # one pool of cells: the newer engine's long-context attention and pausing a request need it
+            v += ["-kvu"]  # one pool of cells: llama.cpp's long-context attention and pausing a request need it
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks + [self.n_all + 1 - start]))]
         for x in ot:
@@ -162,7 +162,7 @@ def options():
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally (bin/bun-engine serve)")
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16, above 64K context q4_0")
     ap.add_argument("--mtp", action="store_true")
-    ap.add_argument("--dflash", default="", metavar="GGUF", help="draft with this DFlash2 model instead of the MTP head (newer engine only)")
+    ap.add_argument("--dflash", default="", metavar="GGUF", help="draft with this DFlash2 model instead of the MTP head (of MTP)")
     ap.add_argument("--board-layers", type=int, default=40, help="at most this many trunk layers on the boards")
     ap.add_argument("--experts", default="auto", choices=("auto", "cache", "main", "misses", "place"),
                     help="cache: one cache over all GPUs; main: the others hold fixed layers, only the main GPU has a cache; misses: main + "
@@ -270,9 +270,9 @@ def report_draft(a, plan, fpga, cpu):
     if a.users > 1:
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
         if plan.cache and step <= 8 < step * a.users:
-            say("note    : %d users x %d tokens per step: above 8 the newer engine looks up the expert cache outside the GPU graph, which is slower" % (a.users, step))
+            say("note    : %d users x %d tokens per step: above 8 llama.cpp looks up the expert cache outside the GPU graph, which is slower" % (a.users, step))
     if plan.cache and step > 8:
-        say("note    : %d tokens per step: the newer engine looks up the cache within the GPU graph for at most 8, use %s=7 or less" % (step, "DFLASH_N" if a.dflash else "MTP_N"))
+        say("note    : %d tokens per step: llama.cpp looks up the cache within the GPU graph for at most 8, use %s=7 or less" % (step, "DFLASH_N" if a.dflash else "MTP_N"))
     if main_gpu.startswith("RPC") and (fpga or cpu) and not plan.cache:
         say("warning : no GPU in this machine: every layer outside the GPUs crosses the network twice per token")
 
@@ -296,11 +296,11 @@ def command(a, plan, pinned, fpga, cpu):
     if a.users > 1:
         cmd += ["--kv-unified-per-slot", str(a.ctx // a.users)]
         if lib.shares_time(a.bin):
-            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/fast-engine/02: long prompts of one user do not stop the others
+            env.setdefault("LLAMA_FAIR_PROMPT", "256")  # patches/llama.cpp/02: long prompts of one user do not stop the others
         else:
             cmd += ["-b", str(a.ub)]
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow. "
-                "Run bin/bun-engine build-fast again and use ENGINE=fast")
+                "Run bin/bun-engine build again")
     if layers:
         busy_cpu = bool(cpu) and not plan.misses  # layers whose experts llama.cpp computes on the CPU
         env.update(lib.board_env(a, threads, busy_cpu), BUN_ENGINE_LAYERS=",".join(map(str, sorted(layers))))

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Run ternary GGUF models from Hugging Face through PrismML's llama.cpp fork. Started by: bin/bun-engine ternary
+"""Run ternary GGUF models from Hugging Face with the llama.cpp of this repository. Started by: bin/bun-engine ternary
 
   ternary list                          models that were looked at, and what stands in their way
   ternary check MODEL                   read only the header and say whether it can run. MODEL: file.gguf or org/repo[:file.gguf]
-  ternary build [-- cmake options]      fetch the pinned fork, apply patches/prism, build llama-server (CUDA if nvcc is there)
+  ternary build [-- cmake options]      "bin/bun-engine build": the one llama.cpp (CUDA if nvcc is there)
   ternary download org/repo[:file]      download (resumable, sha256 checked) into models/ternary/
   ternary fix file.gguf                 write file.fixed.gguf without repeated metadata keys, which llama.cpp refuses
   ternary run MODEL [-- llama-server options]      check, fix if needed, then start llama-server on 127.0.0.1:8080
 
 The FPGA boards are not used here (only bin/bun-engine run uses them, for AitherZeal v2). Python 3 standard library only.
 """
-import glob
 import hashlib
 import io
 import json
@@ -30,25 +29,24 @@ sys.path.insert(0, HERE)
 from make_trunk_gguf import Reader  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
-FORK_URL = "https://github.com/PrismML-Eng/llama.cpp"
-FORK_COMMIT = "30256a29ac568755d53fc5ee2eea3facd0a780a9"  # branch prism, 2026-12-25; the patches apply to this commit
-FORK = os.path.join(ROOT, "runs", "ternary", "llama.cpp")
+LLAMA = os.path.join(ROOT, "runs", "llama.cpp")  # third_party/llama.cpp with patches/llama.cpp: "bin/bun-engine build"
 MODELS = os.environ.get("TERNARY_MODELS", os.path.join(ROOT, "models", "ternary"))
 HUB = "https://huggingface.co"
 
 STR, ARR = 8, 9
-TERNARY = {34: "TQ1_0", 35: "TQ2_0", 41: "Q1_0", 42: "Q2_0", 142: "PQ2_0", 143: "PTQ1_0", 144: "PQ1_0"}
-# every other type the fork knows: F32, F16, the K and IQ quants, integers, BF16
-ORDINARY = set(range(0, 4)) | set(range(6, 31)) | {39, 40}
-ARCHS_HADAMARD = {"llama", "qwen3", "qwen3moe", "qwen35", "qwen35moe", "qwen3next", "gemma4", "qwen4exp"}  # fork's list + patch 0001
+TERNARY = {34: "TQ1_0", 35: "TQ2_0", 41: "Q1_0", 42: "Q2_0", 143: "PTQ1_0"}  # as llama.cpp's ggml.h numbers them
+PRISM_ONLY = {142: "PQ2_0", 144: "PQ1_0", 145: "PQ2_0M"}  # only PrismML's llama.cpp fork reads these
+# every other type llama.cpp knows: F32, F16, the K and IQ quants, integers, BF16, MXFP4, NVFP4, E4M3
+ORDINARY = set(range(0, 4)) | set(range(6, 31)) | {39, 40, 43}
+ARCHS_HADAMARD = {"lfm3", "llama", "qwen3", "qwen3moe", "qwen35", "qwen35moe", "qwen3next", "qwen4exp"}  # src/llama-model.cpp's list
 
 # (repo, file, note). Looked at on 2026-12-25 from the model pages and file lists; NONE of these files has been run here.
 CATALOG = [
-    ("prism-ml/Ternary-Bonsai-2-9B-gguf", "Ternary-Bonsai-2-9B-PTQ1_0.gguf", "2.0 GB; fork's own models; fits one 6 GB card"),
-    ("prism-ml/Ternary-Bonsai-2.5-27B-GGUF", "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "6.0 GB; fork's own models"),
+    ("prism-ml/Ternary-Bonsai-2-9B-gguf", "Ternary-Bonsai-2-9B-PTQ1_0.gguf", "2.0 GB; PrismML's own model; fits one 6 GB card"),
+    ("prism-ml/Ternary-Bonsai-2.5-27B-GGUF", "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "6.0 GB; PrismML's own model"),
     ("Tractorman/bitnet-b1.58-2B-4T-TQ2_0-GGUF", "bitnet-b1.58-2B-4T-TQ2_0.gguf", "0.9 GB; BitNet; smallest first test"),
     ("MonkeyPuzzle/MonkeyPuzzle-Qwen4-35B-PTQ1.0-Ternary", "monkeypuzzle-35b-a3b-00001-of-00002.gguf",
-     "21 GB in 2 parts; needs patches 0001 and 0002; add: -- -ot per_layer_token_embd=CPU"),
+     "21 GB in 2 parts; add: -- -ot per_layer_token_embd=CPU"),
     ("g023/Ternary-Muse-Glimmer-1.5-30B-PTQ1_0", "muse-glimmer-1.5-30B-PTQ1_0.gguf", "12.8 GB; the page names no engine: run 'check' first"),
     ("Aitherium/AitherZeal-35B-v2.1-PTQ1_0-MoTE", "AitherZeal-35B-v2.1-PTQ1_0-MoTE.gguf",
      "23.6 GB; the author's engine is awzeal-core; here it is untested"),
@@ -113,23 +111,26 @@ def align(n, a):
 
 
 def judge(headers_kv, tensor_types, duplicates):
-    """(blockers, notes): why the fork plus patches/prism cannot load this, and what to know"""
+    """(blockers, notes): why llama.cpp cannot load this, and what to know"""
     blockers, notes = [], []
     kv = headers_kv
     arch = kv.get("general.architecture", "?")
-    unknown = sorted(t for t in tensor_types if t not in TERNARY and t not in ORDINARY)
+    prism = sorted(t for t in tensor_types if t in PRISM_ONLY)
+    if prism:
+        blockers.append("%s: only PrismML's own llama.cpp fork reads that" % ", ".join(PRISM_ONLY[t] for t in prism))
+    unknown = sorted(t for t in tensor_types if t not in TERNARY and t not in ORDINARY and t not in PRISM_ONLY)
     if unknown:
-        blockers.append("tensor type(s) %s unknown to the fork (a model author's own format, or bitnet.cpp's i2_s = 36)" % ", ".join(map(str, unknown)))
+        blockers.append("tensor type(s) %s unknown to llama.cpp (a model author's own format, or bitnet.cpp's i2_s = 36)" % ", ".join(map(str, unknown)))
     if not any(t in TERNARY for t in tensor_types):
         notes.append("no ternary or 1/2-bit tensor found: an ordinary quant")
     sign = kv.get("prism.hadamard.sign_mode")
     if sign is not None:
         if sign not in ("identity", "explicit"):
-            blockers.append("prism.hadamard.sign_mode '%s' is not in the fork; the model repo may ship a patch" % sign)
+            blockers.append("prism.hadamard.sign_mode '%s' is not in llama.cpp; the model repo may ship a patch" % sign)
         if arch not in ARCHS_HADAMARD:
-            blockers.append("the fork does not apply the Hadamard transform for architecture '%s'" % arch)
+            blockers.append("llama.cpp does not apply the Hadamard transform for architecture '%s'" % arch)
     if any(k.startswith("awzeal.") for k in kv):
-        notes.append("has awzeal.* keys for the author's engine (awzeal-core); this fork ignores them")
+        notes.append("has awzeal.* keys for the author's engine (awzeal-core); llama.cpp ignores them")
     if duplicates:
         notes.append("%d repeated metadata key(s): 'run' and 'fix' remove them" % len(duplicates))
     if "split.count" in kv and kv["split.count"] > 1:
@@ -143,7 +144,7 @@ def report(h, label):
         types[t] = types.get(t, 0) + 1
     print("model   : %s" % label)
     print("arch    : %s" % h.kv.get("general.architecture", "?"))
-    print("tensors : " + ", ".join("%d x %s" % (n, TERNARY.get(t, "type %d" % t)) for t, n in sorted(types.items())))
+    print("tensors : " + ", ".join("%d x %s" % (n, TERNARY.get(t) or PRISM_ONLY.get(t, "type %d" % t)) for t, n in sorted(types.items())))
     blockers, notes = judge(h.kv, set(types), h.duplicates)
     for n in notes:
         print("note    : " + n)
@@ -294,25 +295,14 @@ def fix(path, out=None):
 
 
 def build(cmake_args):
-    def git(*a, **k):
-        return subprocess.run(["git", "-C", FORK, *a], check=True, **k)
-    if not os.path.isdir(os.path.join(FORK, ".git")):
-        os.makedirs(FORK, exist_ok=True)
-        git("init", "-q")
-        git("remote", "add", "origin", FORK_URL)
-    if subprocess.run(["git", "-C", FORK, "cat-file", "-e", FORK_COMMIT + "^{commit}"], capture_output=True).returncode:
-        git("fetch", "-q", "--depth", "1", "origin", FORK_COMMIT)
-    git("checkout", "-q", "--force", "--detach", FORK_COMMIT)  # our own clone: drops the patches of the last build
-    for p in sorted(glob.glob(os.path.join(ROOT, "patches", "prism", "*.patch"))):
-        git("apply", p)
-    cuda = ["-DGGML_CUDA=ON"] if shutil.which("nvcc") else []
-    print("build   : " + ("with CUDA" if cuda else "no nvcc found, CPU only"), flush=True)
-    subprocess.run(["cmake", "-S", FORK, "-B", FORK + "/build", "-DCMAKE_BUILD_TYPE=Release", "-DLLAMA_BUILD_TESTS=OFF", *cuda, *cmake_args], check=True)
-    subprocess.run(["cmake", "--build", FORK + "/build", "-j", str(os.cpu_count() or 2), "--target", "llama-server", "llama-quantize"], check=True)
+    """the one llama.cpp of this repository: "bin/bun-engine build" """
+    cpu = [] if shutil.which("nvcc") or any(x.startswith("-DGGML_CUDA=") for x in cmake_args) else ["-DGGML_CUDA=OFF"]
+    print("build   : " + ("no nvcc found, CPU only" if cpu else "with CUDA"), flush=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "bin", "bun-engine"), "build", *cpu, *cmake_args], check=True)
 
 
 def run(model, extra):
-    server = os.environ.get("TERNARY_SERVER", FORK + "/build/bin/llama-server")
+    server = os.environ.get("TERNARY_SERVER", LLAMA + "/build/bin/llama-server")
     if not os.path.isfile(server):
         die("not built: bin/bun-engine ternary build")
     if not os.path.isfile(model):

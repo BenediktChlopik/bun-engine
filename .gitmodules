@@ -1,3 +1,17 @@
 [submodule "third_party/bantam"]
 	path = third_party/bantam
 	url = https://github.com/BenediktChlopik/bantam
+	branch = main
+	shallow = true
+[submodule "third_party/llama.cpp"]
+	path = third_party/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp
+	branch = master
+	shallow = true
+	ignore = dirty
+[submodule "third_party/strata"]
+	path = third_party/strata
+	url = https://github.com/Niko1221/Strata
+	branch = main
+	shallow = true
+	ignore = dirty

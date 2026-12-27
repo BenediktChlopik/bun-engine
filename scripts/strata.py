@@ -15,9 +15,9 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768)
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
-        --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata lookup build)
+        --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata build)
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
-        --own          the engine of "strata build" instead of the installed one (with the kernels of patches/strata-forks)
+        --own          the engine of "strata build" instead of the installed one (with the fork kernels of patches/strata)
         --dry-run      only write the config                options behind "--" go to the engine unchanged
         --muse         Muse Glimmer 30B instead of Qwen4, on one card (setup and run): the 3-bit file of "download muse-fast", or with
                        MUSE_MODEL the Q4_K file of "download muse-q4k". Takes --ctx (16384), --port, --main, --kv (auto | fp16 | q8_0 |
@@ -28,8 +28,9 @@ tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed swit
         On a card of 8 GB or less also with only 16384, 8192 or 4096 tokens of the window on the card (more room for experts).
         One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
 check   [run options]   do the speed switches of start-tuned.sh leave the answers unchanged? (three texts in the repeatable mode)
-build   [-- cmake options]  compile the pinned engine with patches/strata-forks, beside the installed one (runs/strata/own; CUDA toolkit needed)
-lookup  build | replay  the engine with drafts from outside the request, and what they would save on your sessions (docs/lookup.md)
+build   [-- cmake options]  compile third_party/strata with patches/strata (fork kernels, draft store), beside the installed engine
+        (runs/strata/own; CUDA toolkit needed)
+lookup  replay          what drafts from outside the request would save on your sessions (docs/lookup.md)
 """
 import argparse
 import glob
@@ -42,13 +43,14 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engines  # noqa: E402
 from launchlib import SPEED  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
 SRC = STATE + "/src"
-URL = "https://github.com/Niko1221/Strata"
-PIN = "64056e7d70b1a39ab2a69bb5bb33896e881a7bfd"  # 2026-12-24, engine 0.1.94; change it only together with tests/bantam/strata_check.py
+PIN = None  # the version is the commit of third_party/strata (scripts/engines.py); the tests name their own stand-in here
+PATCHED = True  # patches/strata on it; off for the tests' stand-in
 LONG = 65536  # from this window on the engine keeps old context in RAM
 MUSE_DIR = ROOT + "/models/muse-glimmer-1.5"
 # the Muse files of this repository that Strata's own setup knows, by file name: (its name for the file, the command that fetches it)
@@ -83,12 +85,19 @@ LONG_SWITCHES = [("long window: queries in registers", {"STRATA_QSA_ROWS": "1"})
 # cores, and it leaves some others off (engine/include/strata/core/sm75_series.hpp, docs/OLDER_GPUS.md). "tune" tries these when a GTX 16 computes.
 GTX16_SWITCHES = [("GTX 16: without the newer Turing kernels", {"STRATA_SM75_PERF": "0"}),
                   ("GTX 16: draft checks unrolled", {"STRATA_Q8_V70": "1"})]
-GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"})]  # sums in another order: offered, never taken
-# Kernels out of Strata forks (patches/strata-forks): only the engine of "strata build" has them, and only when named. Their authors call them exact
+GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"}),  # sums in another order: offered, never taken
+                # Strata's prompt attention uses tensor-core instructions, which a GTX 16 has not: the kernels of the answers, in FP32
+                ("GTX 16: attention without MMA, FP32", {"STRATA_PROMPT_ATTN_OLD": "1"})]
+# The same in fp16, our patch (patches/strata/07): only the engine of "strata build" has it, and nobody has run it on a card yet.
+OWN_GTX16_OFFERS = [("GTX 16: attention without MMA, fp16", {"STRATA_PA_F16": "1"})]
+# Kernels out of Strata forks (patches/strata): only the engine of "strata build" has them, and only when named. Their authors call them exact
 # and measured them on an RTX 3090; nobody has on the smaller RTX 30 cards, so "tune --own" tries them there.
 FORK_SWITCHES = [("fork: prompt experts on tensor cores", {"STRATA_I8_MMA": "1"}),
                  ("fork: draft check in 32 columns", {"STRATA_HC_Q8_UP32": "1"}),
                  ("fork: table rows read together", {"STRATA_Q8_HOIST": "1"})]
+# Our own patch (patches/strata/06): drafts also from the text of the chat, on any card. Only the engine of "strata build" has it,
+# and nobody has run it on a card yet, so "tune --own" tries it.
+OWN_SWITCHES = [("drafts: from the text too (DraftBridge)", {"STRATA_DRAFTBRIDGE": "1"})]
 
 
 def say(*a):
@@ -299,15 +308,14 @@ def configure(base, a, gpus):
             change["--mtp-draft-vocab"] = SRC + "/terminal/data/draft_vocab%s.bin" % ("" if a.vocab == "cjk" else "_" + a.vocab)
         else:
             cfg["qwen4_draft_vocab"] = a.vocab
-    if a.own:
-        if a.lookup or a.lookup_text or a.lookup_session:
-            die("--own and --lookup are two different engines: choose one")
+    lookup = a.lookup or a.lookup_text or a.lookup_session
+    if a.own or lookup:  # the fork kernels and the draft store are in one engine, built from the patched source
         cfg["exe"] = STATE + "/own/build/strata"
         if not os.path.isfile(cfg["exe"]) and not a.dry_run:
-            die("--own needs the engine of: bin/bun-engine strata build")
-    if a.lookup or a.lookup_text or a.lookup_session:
+            die("%s needs the engine of: bin/bun-engine strata build" % ("--own" if a.own else "--lookup"))
+    if lookup:
         import strata_lookup
-        env.update(strata_lookup.configure(cfg, a))
+        env.update(strata_lookup.store_env(a, cfg.get("tokenizer")))
     env.update(x.split("=", 1) for x in a.set)
     if env:
         cfg["env"] = env
@@ -438,18 +446,10 @@ def run(argv):
 
 
 def fetch():
-    """the pinned Strata, unchanged, in runs/strata/src"""
-    git = lambda *x, **k: subprocess.run(["git", "-C", SRC, *x], text=True, **k)
-    if not os.path.isdir(SRC + "/.git"):
-        os.makedirs(SRC, exist_ok=True)
-        subprocess.run(["git", "init", "-q", SRC], check=True)
-        git("remote", "add", "origin", os.environ.get("STRATA_URL", URL), check=True)
-    if git("rev-parse", "-q", "--verify", "HEAD", capture_output=True).stdout.strip() != PIN:
-        say("fetching Strata %s (about 100 MB)" % PIN[:10])
-        git("fetch", "-q", "--depth", "1", "origin", PIN, check=True)
-        git("checkout", "-q", "--force", "--detach", PIN, check=True)
-    if git("rev-parse", "HEAD", capture_output=True).stdout.strip() != PIN:
-        die("%s is not at the pinned commit" % SRC)
+    """runs/strata/src: the commit of third_party/strata with patches/strata (your edits in third_party/strata included)"""
+    if PIN is None:
+        engines.ready("strata")
+    engines.checkout("strata", SRC, commit=PIN, url=os.environ.get("STRATA_URL"), clean="engine", patched=PATCHED)
 
 
 def model_files():
@@ -537,8 +537,8 @@ if __name__ == "__main__":
     elif what in ("tune", "check"):
         import strata_tune
         getattr(strata_tune, what)(rest)
-    elif what in ("build", "lookup"):
+    elif what in ("build", "lookup"):  # "lookup build" is "build"
         import strata_lookup
-        (strata_lookup.build_own if what == "build" else strata_lookup.main)(rest)
+        (strata_lookup.build if what == "build" else strata_lookup.main)(rest)
     else:
         raise SystemExit(__doc__)

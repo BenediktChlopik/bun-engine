@@ -3,7 +3,8 @@
 drafter find text from outside the request?
 
   lookup_check.py                 reading of sessions
-  lookup_check.py --strata DIR    also: patches/strata on the pinned Strata of DIR (a git checkout), its CPU build (some minutes) and a replay
+  lookup_check.py --strata DIR    also: patches/strata on the commit of third_party/strata out of DIR (a git checkout that has it), its CPU
+                                  build (some minutes) and a replay
 """
 import json
 import os
@@ -66,7 +67,7 @@ def main():
             session = [{"role": "user", "content": "write the function"}, {"role": "assistant", "content": "Here it is:\n" + CODE},
                        {"role": "user", "content": "say the first answer again"}, {"role": "assistant", "content": "Here it is:\n" + CODE}]
             json.dump(session, open(d + "/session.json", "w"))
-            env = dict(os.environ, STRATA_DIR=d + "/strata", STRATA_URL="file://" + source, PYTHONDONTWRITEBYTECODE="1")
+            env = dict(os.environ, STRATA_DIR=d + "/strata", STRATA_URL="file://" + source, BUN_ENGINE_SYNC="0", PYTHONDONTWRITEBYTECODE="1")
             r = subprocess.run([sys.executable, ROOT + "/scripts/strata.py", "lookup", "replay", d + "/session.json", "--lookup", d + "/proj",
                                 "--tokenizer", d + "/tok"], env=env, capture_output=True, text=True)
             steps = [int(x[24:].split()[0]) for x in r.stdout.splitlines() if x.startswith(("Strata's own lookup", "with the draft store"))]

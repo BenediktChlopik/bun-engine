@@ -2,7 +2,7 @@
 # The NVIDIA driver and nix-ld come from the system configuration (INSTALLATION.md, "NixOS").
 { pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
 let
-  cuda = pkgs.cudaPackages_12; # CUDA 13 cannot build for the GTX 1660's settings of "build-fast"
+  cuda = pkgs.cudaPackages_12; # CUDA 13 cannot build for the GTX 1660's settings of "build"
   # only clang++, for the FPGA plugin: the whole clang package would also bring its own cc and c++
   clangxx = pkgs.writeShellScriptBin "clang++" ''exec ${pkgs.clang}/bin/clang++ "$@"'';
 in

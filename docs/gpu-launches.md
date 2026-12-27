@@ -20,7 +20,7 @@ python3 scripts/count_launches.py LLAMA_DIR --layers 0,3     # needs a CPU build
   (`--types ud`). That is deduced from the counts and the trunk size, not read from the file. AitherZeal has BF16 there (`--types bf16`).
 
 ## Count per token
-| Part (layers) | Bantam's engine, per layer | total | Newer engine (`build-fast`), per layer | total |
+| Part (layers) | Bantam's engine, per layer | total | Newer engine (`build`), per layer | total |
 |---|---:|---:|---:|---:|
 | Hyper-connections (40) | 22 | 880 | 18 | 720 |
 | Delta-net (30) | 17 | 510 | 10 | 300 |

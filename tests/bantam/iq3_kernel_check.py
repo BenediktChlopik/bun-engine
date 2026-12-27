@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The kernels of patches/fast-engine/03 against vecdotq.cuh, without a GPU: the functions are cut out of the patched llama.cpp and
+"""The kernels of patches/llama.cpp/03 against vecdotq.cuh, without a GPU: the functions are cut out of the patched llama.cpp and
 compiled for the CPU with stand-ins for the CUDA intrinsics. Random blocks must give the same bits.
 
-  iq3_kernel_check.py [--llama DIR]   DIR: llama.cpp with the patches of build-fast (default: runs/bantam/llama.cpp-fast)
+  iq3_kernel_check.py [--llama DIR]   DIR: llama.cpp with patches/llama.cpp (default: runs/llama.cpp)
 """
 import argparse
 import os
@@ -120,7 +120,7 @@ def cut(text, name, path):
     """the text of a static function"""
     m = re.search(r"^static [^\n;]*\b%s\(" % name, text, re.M)
     if not m:
-        raise SystemExit("%s has no %s: is llama.cpp patched? (bin/bun-engine build-fast)" % (path, name))
+        raise SystemExit("%s has no %s: is llama.cpp patched? (bin/bun-engine build)" % (path, name))
     depth = 0
     for i in range(text.index("{", m.end()), len(text)):
         depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -131,11 +131,11 @@ def cut(text, name, path):
 
 def main():
     ap = argparse.ArgumentParser(usage=__doc__)
-    ap.add_argument("--llama", default=ROOT + "/runs/bantam/llama.cpp-fast")
+    ap.add_argument("--llama", default=ROOT + "/runs/llama.cpp")
     a = ap.parse_args()
     src = a.llama + "/ggml/src"
     if not os.path.isfile(src + "/ggml-cuda/mmvq.cu"):
-        raise SystemExit("no llama.cpp in %s (bin/bun-engine build-fast, or --llama DIR)" % a.llama)
+        raise SystemExit("no llama.cpp in %s (bin/bun-engine build, or --llama DIR)" % a.llama)
     parts = []
     for file, name in CUT:
         path = src + "/ggml-cuda/" + file

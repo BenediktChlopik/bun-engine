@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_trunk_gguf import Reader  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FAST = os.environ.get("LORA_LLAMA") or ROOT + "/runs/bantam/llama.cpp-fast"  # "bin/bun-engine build-fast"
+LLAMA = os.environ.get("LORA_LLAMA") or ROOT + "/runs/llama.cpp"  # "bin/bun-engine build"
 NAME = r"[a-z0-9]+(-[a-z0-9]+)*"  # also the label of a custom build in Strata
 F32, F16, BF16 = 0, 1, 30
 # llama.cpp writes two weights of a Qwen4 model that read the same input as one, [a | b] with a's rows first (conversion/qwen.py,
@@ -403,8 +403,8 @@ class Ggml:
     """llama.cpp's own code for its weight types, from its libggml-base"""
 
     def __init__(self, path=None):
-        here = [path] if path else [os.environ.get("GGML_BASE_LIB"), FAST + "/build/bin/libggml-base.so", ROOT + "/third_party/bantam/llama.cpp/build/bin/libggml-base.so"]
-        found = next((p for p in here if p and os.path.isfile(p)), None) or die("libggml-base.so not found: bin/bun-engine build-fast, or --lib FILE")
+        here = [path] if path else [os.environ.get("GGML_BASE_LIB"), LLAMA + "/build/bin/libggml-base.so"]
+        found = next((p for p in here if p and os.path.isfile(p)), None) or die("libggml-base.so not found: bin/bun-engine build, or --lib FILE")
         self.lib = lib = ctypes.CDLL(found)
         lib.ggml_get_type_traits.restype = ctypes.POINTER(TypeTraits)
         lib.ggml_row_size.restype = lib.ggml_quantize_chunk.restype = ctypes.c_size_t
@@ -637,9 +637,9 @@ def peft_folder(path, config, base, tmp):
 
 
 def convert(a):
-    tool = (a.llama or FAST) + "/convert_lora_to_gguf.py"
+    tool = (a.llama or LLAMA) + "/convert_lora_to_gguf.py"
     if not os.path.isfile(tool):
-        die("%s not found: bin/bun-engine build-fast, or --llama DIR (a llama.cpp checkout)" % tool)
+        die("%s not found: bin/bun-engine build, or --llama DIR (a llama.cpp checkout)" % tool)
     src = a.adapter_dir.rstrip("/")
     single = os.path.isfile(src) and src.endswith(".safetensors")
     if not single and not os.path.isfile(src + "/adapter_config.json"):

@@ -126,7 +126,7 @@ def largest(lo, hi, fits):
 
 
 def shares_time(bin_dir):
-    """is patches/fast-engine/02 (equal time for all users) in this build?"""
+    """is patches/llama.cpp/02 (equal time for all users) in this build?"""
     for f in os.scandir(bin_dir):
         if "server" in f.name and f.is_file():
             with open(f.path, "rb") as x:
@@ -136,7 +136,7 @@ def shares_time(bin_dir):
 
 
 def has_option(bin_dir, flag):
-    """does this llama-server know the option? e.g. --kv-full-host of patches/fast-engine/04"""
+    """does this llama-server know the option? e.g. --kv-full-host of patches/llama.cpp/04"""
     try:
         r = subprocess.run([os.path.join(bin_dir, "llama-server"), "--help"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
