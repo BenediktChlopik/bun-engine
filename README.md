@@ -634,6 +634,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Engines update with git** (`7d75745`, `c93a896`, `d5a1be8`): llama.cpp, Strata and Bantam are submodules, our changes are patch files,
   `scripts/update_engine.py` moves an engine to a newer version and a daily GitHub job offers it as a pull request. The job has never run.
 - **Six commands** (`ada23ef`): `status`, `get`, `start`, `stop`, `logs` and `bench`. Tried with stand-ins only.
+- **One RTX 3060 alone** is now an answer in both questionnaires, with its own list of forks to test.
 - **`pool` is the 7th command:** it took over `model` (`pool add|load|unload|swap|remove`); card groups are now `pool group` and `pool ungroup`. The old words still work. Tried with stand-ins only.
 - **Plan** (`63ab68a`, `a35ec07`): the GTX 1660 comes first, `pool` becomes the 7th command, and parts move between the engines only after measuring.
 - **RustingStrata removed**: the repository now has two engines, Strata and llama.cpp. What it had for this PC lives on as Strata patches 06 and 07; the `rusting` commands below are gone. **Not run on a card.**
@@ -1100,6 +1101,7 @@ bun-engine web                        # the same as a web page: the dashboard, b
 <summary><b>Which guide for which hardware</b></summary>
 
 - **Fastest chat:** `strata run`, then `strata tune`
+- **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `muse` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
@@ -1328,6 +1330,35 @@ Tap your answer to open the next question.
 </details>
 
 <details>
+<summary>One RTX 3060 (12 GB) alone</summary>
+<blockquote>
+
+**May the answers change a little?**
+
+<details>
+<summary>No, exact output</summary>
+<blockquote>
+
+- **Qwen4:** no fork needed. `strata build`, then `strata tune --own` tries the three kernels taken from forks (patches 01-03); check the answers with `strata check`. Patch 01 does nothing for 3-bit files. Never run on a card ([steps](INSTALLATION.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
+- **Muse:** `build-glimmer15`, then `muse --glimmer15`, the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30. Needs CUDA 13. Never run here
+- Patches 07 and 08 are for cards without tensor cores, so not for this one
+
+</blockquote>
+</details>
+
+<details>
+<summary>Yes, for more speed</summary>
+<blockquote>
+
+- `strata run --set STRATA_ROUTE_TAIL_SKIP=7`, as on the GTX 1660: skips rarely used experts that are not on the card; off by default because users saw lower quality
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
+
+<details>
 <summary>Two cards in one PC</summary>
 <blockquote>
 
@@ -1377,6 +1408,17 @@ Tap your answer to open the next question.
 </details>
 
 <details>
+<summary>One RTX 3060 (12 GB) alone</summary>
+<blockquote>
+
+- **Muse, 3 bit:** no fork needed. `download muse-iq3`, then `muse`: the file fits the card whole. The faster kernel from [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) is in our build (they measured 12% more; [details](docs/muse.md#one-rtx-3060-alone))
+- **Muse, most tok/s:** `download muse-fast`, then `muse --fast` (small draft model)
+- [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) asks for 12 GB and an RTX 30: not taken, not tried
+
+</blockquote>
+</details>
+
+<details>
 <summary>A card with 16 GB or more</summary>
 <blockquote>
 
@@ -1412,6 +1454,15 @@ No answer here has a speed measured on your cards yet.
 | [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | a second engine with its own licence | removed from this repo; its ideas are our Strata patches 07 and 08 (never run on a card) |
 
 Already in the Strata version used here: faster prompt layers for GTX 16 cards (Strata PR 9974; its author reports 2.2x prompt speed on a GTX 1660 SUPER), on without a switch.
+
+### Worth a test on one RTX 3060
+
+| Fork | What it gives | Catch | State here |
+|---|---|---|---|
+| [persano/dangerous-strata](https://github.com/persano/dangerous-strata) | Qwen4 kernels for RTX 30 | the int8 one does nothing for 3-bit files | Strata patches 01-03, never run on a card |
+| [alesha-pro/strata](https://github.com/alesha-pro/strata), branch `muse-glimmer15-sm86` | a second Muse engine | needs CUDA 13 | Strata patch 05, `muse --glimmer15`, never run here |
+| [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) (llama.cpp setup) | 21 tok/s with a 3-bit Muse, their own measurement | older llama.cpp | its kernel is llama.cpp patch 03 |
+| [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (llama.cpp) | made for 12 GB and RTX 30 | not checked | not taken |
 
 ### Forks for other PCs, or with other answers
 
@@ -1520,6 +1571,36 @@ Tap your answer to open the next question.
 
 - [LuckySpec](https://arxiv.org/abs/2612.19204) for Qwen4 on Strata, not built yet ([measuring tools](research_notes/luckyspec/README.md))
 - GTX 16 only: fp16 prompt attention, `STRATA_PA_F16=1` (Strata patch 07, never run on a card)
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
+
+<details>
+<summary>🟩 I have one RTX 3060 (12 GB) alone</summary>
+<blockquote>
+
+**Which model?**
+
+<details>
+<summary>Qwen4 on Strata</summary>
+<blockquote>
+
+- **Ready now:** `strata tune` (draft length by cost), `strata run --lookup DIR`
+- **Prompt reading:** try `strata run -- --prefill 8192`; 12 GB leaves more room for big pieces than a 6 GB card. The [skip-the-expert-question idea](https://github.com/ggml-org/llama.cpp/issues/25859) was reported on an RTX 3060, in llama.cpp; not built in Strata
+- **Not measured** on a 3060 with this repository
+
+</blockquote>
+</details>
+
+<details>
+<summary>Muse</summary>
+<blockquote>
+
+- **Ready now:** `muse --fast` (3 bit plus draft model), `--draft-alpha 2.2` ([LibraSpec](https://arxiv.org/abs/2608.08721)), `--lookup DIR` ([how](docs/muse.md#--lookup-drafts-from-files-and-earlier-requests))
+- **Long window:** by estimate the 3-bit file fits at 256K if nothing else uses the card ([what fits](docs/muse.md#one-rtx-3060-and-iq3_xxs-what-fits))
 
 </blockquote>
 </details>
