@@ -2,14 +2,14 @@
 
 ![bun-engine: one API, one pool per model, optional FPGA boards](docs/media/repo-banner.png)
 
-**Qwen4-35B and Muse Glimmer 30B on one RTX 3060 12 GB.** Old Microsoft FPGA boards are an optional extra.
+**Qwen4-35B and Muse Glimmer 30B on one consumer graphics card.** Old Microsoft FPGA boards are an optional extra.
 
 **Main models:** [Qwen4-35B-A3B as UD-IQ3_XXS (3-bit) and Muse Glimmer 30B with ternary weights](docs/decisions/0008-three-bit-first.md).
 
-Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 16 GB RAM, RTX 3060 12 GB,
-no FPGA board**. RTX 2060 / GTX 1660 and up to four FPGA 1768 boards work as well ([their speeds](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)).
+Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 16 GB RAM, GTX 1660 6 GB
+(sometimes an RTX 2060), no FPGA board**. An RTX 3060 and up to four FPGA 1768 boards work as well ([their speeds](INSTALLATION.md#speed-estimates-with-a-256k-window-toks)).
 
-> ⚠️ Tested only in simulation. No real GPU, board or model file yet. All speeds are estimates.
+> ⚠️ We have tested only in simulation. One [user's GTX 1660 measurement](https://github.com/BenediktChlopik/bun-engine/issues/23) exists; other speeds are estimates.
 
 ## ✅ Implemented
 
@@ -552,7 +552,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 | Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
 | Muse `--kv-host` at 256K | — | — | not measured |
 
-**GTX 1660:** nothing is measured on our PC, and the estimates assume enough RAM; with 16 GB expect less. The only measured figures we know are
+**GTX 1660:** nothing is measured on our PC, and the estimates assume enough RAM; with 16 GB expect less. A [user measured](https://github.com/BenediktChlopik/bun-engine/issues/23) 32-34 tok/s
+writing and about 137 tok/s reading with this file and Strata (31 GiB RAM). Also known are figures
 [reported by RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with another engine, a smaller
 file (Qwen4 UD-IQ2_XXS) and 32 GB of RAM: **46.8 tok/s**, and **54.1 tok/s** with `--mtp 1`. Do not compare them with the rows above.
 
@@ -594,7 +595,7 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 <details open>
 <summary><b>Install and first commands</b></summary>
 
-x86-64 Linux, NVIDIA driver 580+, **16 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one RTX 3060 12 GB.
+x86-64 Linux, NVIDIA driver 580+, **16 GB RAM**, SSD. Target PC: NixOS, Ryzen 7 5800X, one GTX 1660 6 GB.
 
 On NixOS first read [the NixOS steps](INSTALLATION.md#nixos) and run everything inside `nix-shell`.
 
@@ -907,7 +908,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - Already built in: the expert cache (`--moe-cache-mib`, `--moe-cache-fit`). [One Reddit post](https://www.reddit.com/r/LocalLLM/comments/1yl8ybx/qwen330ba3b_on_a_6gb_gtx_1660_super_11_to_34_toks/): Qwen3-30B-A3B IQ3_XXS on a GTX 1660 SUPER, 11 → 34 tok/s
-- [tandem.cpp](https://github.com/ewhacc/tandem.cpp) builds on that cache. A merge into our llama.cpp is started; **it is not in this build**
+- [tandem.cpp](https://github.com/ewhacc/tandem.cpp) builds on that cache. Its changes are in our llama.cpp (patches 11-14, `tandem-server`); never run on a GPU
 - [extended-strata-moe](https://github.com/voidstackloop/extended-strata-moe): patches that bring Strata's hot-expert idea to llama.cpp. Claims up to 2x over `--cpu-moe` on cards with 8 GB and more; not compared with the built-in expert cache
 
 </blockquote>
@@ -951,11 +952,11 @@ No answer here has a speed measured on your cards yet.
 
 | Fork | What the authors say | Catch | State here |
 |---|---|---|---|
-| [tandem.cpp](https://github.com/ewhacc/tandem.cpp) (llama.cpp) | keeps the most used experts on the card. Qwen4-35B, 16 GB RAM: 85 tok/s against 20 with Strata 0.2.30 | an RTX 5070 Ti held to 7.8 GB free, 4-bit file (UD-Q4_K_XL). With 64 GB RAM Strata was ahead on small caches. No GTX 16 tested | merge into our llama.cpp started, not in this build |
+| [tandem.cpp](https://github.com/ewhacc/tandem.cpp) (llama.cpp) | keeps the most used experts on the card. Qwen4-35B, 16 GB RAM: 85 tok/s against 20 with Strata 0.2.30 | an RTX 5070 Ti held to 7.8 GB free, 4-bit file (UD-Q4_K_XL). With 64 GB RAM Strata was ahead on small caches. No GTX 16 tested | llama.cpp patches 11-14, never run on a GPU |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) itself (`--moe-cache-mib`, `--moe-cache-fit`) | the expert cache that tandem.cpp builds on. One Reddit post: 11 → 34 tok/s on a GTX 1660 SUPER | Qwen3-30B, not Qwen4; not checked | already in our build |
 | [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) (settings and measurements, not a fork) | GTX 1660 SUPER, 16 GB RAM. Prompt: 89 tok/s with Strata 0.1.83, about 550 with RustingStrata 1.8.6. Answers: 50-73 tok/s with either | 2-bit file (IQ2_S). That Strata is older than the GTX 16 prompt work used here, so the prompt gap today is unknown | RAM settings in the questionnaire |
 | [JustMeROMs/Strata](https://github.com/JustMeROMs/Strata) | two GTX 1660 SUPER: 35-37 tok/s answers, about 86 tok/s prompt | needs two cards | not taken: Strata here splits over cards itself |
-| [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | a second engine with its own licence | removed from this repo; its fp16 prompt idea is our Strata patch 07 (`STRATA_PA_F16=1`, never run on a card) |
+| [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | a second engine with its own licence | removed from this repo; its ideas are our Strata patches 07 and 08 (never run on a card) |
 
 Already in the Strata version used here: faster prompt layers for GTX 16 cards (Strata PR 9974; its author reports 2.2x prompt speed on a GTX 1660 SUPER), on without a switch.
 
@@ -1004,6 +1005,44 @@ bit-exact default in [AGENTS.md](AGENTS.md) and belongs behind a switch. Effort 
 Tap your answer to open the next question.
 
 **What do you want most?**
+
+<details>
+<summary>📥 Faster prompt reading (input tok/s) on a GTX 1660, Strata</summary>
+<blockquote>
+
+**What can you do?**
+
+<details>
+<summary>Only change settings</summary>
+<blockquote>
+
+- `strata run -- --prefill 8192` (or 4096, default `auto`): bigger pieces mean fewer passes over the experts ([Tideway](https://arxiv.org/abs/2611.14848)). Needs more video memory, which a 6 GB card may not have; answers can differ very slightly. Not tried here
+- `strata run --set STRATA_PROMPT_ATTN_OLD=1`: prompt attention without tensor-core instructions; `strata tune` tries it by itself
+
+</blockquote>
+</details>
+
+<details>
+<summary>Build Strata myself</summary>
+<blockquote>
+
+- **Patch 08** (`strata build`, `strata run --own`): no tensor-core instructions in any prompt kernel, after RustingStrata. Never run on a card
+- **Patch 07**, `STRATA_PA_F16=1`: fp16 prompt attention; answers can differ slightly
+
+</blockquote>
+</details>
+
+<details>
+<summary>Write new code</summary>
+<blockquote>
+
+- Category 11 below: stop asking which experts are needed when the piece needs nearly all of them, overlap loading with computing, keep the right experts on the card between pieces
+
+</blockquote>
+</details>
+
+</blockquote>
+</details>
 
 <details>
 <summary>⚡ Faster answers</summary>
@@ -1107,6 +1146,7 @@ No answer here has a speed measured on your cards yet.
 
 | If you want | Look at | It would let you | In Strata today |
 |---|---|---|---|
+| Faster prompt reading on a GTX 1660 | 11 | wait less before the first token | `--prefill`, patches 07 and 08 |
 | Faster answers | 1, 2 | waste less time checking wrong guesses | MTP drafts, `STRATA_SPEC_COST` |
 | Faster coding and agent work | 3, 9 | reuse text that is already in the chat or repository | `--lookup` (patch 04), DraftBridge (patch 06) |
 | Instant resume of long chats, more users | 4, 6 | keep many more sessions ready in the same RAM | snapshots of long chats (`.tfss`) |
@@ -1473,6 +1513,45 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 - **What you get:** Reported 1.05-3.83x over the same drafter on code editing, on 8B models. No training, but it needs tree verification.
 - **Here:** built for Strata, off by default: `STRATA_DRAFTBRIDGE=1` (patch 06). Never run on a GPU.
 - *Output exact · effort M*
+
+</details>
+
+<details>
+<summary><b>11. Reading prompts faster on a GTX 1660, Strata (added 2026-12-27)</b></summary>
+
+Measured by a user with our setup: [about 137 tok/s](https://github.com/BenediktChlopik/bun-engine/issues/23) reading against 32-34 writing. Which part of
+reading is slow on this card (kernels, loading experts, or the CPU) is **not measured**; do that first with `STRATA_PREFILL_TIMING`, so the right idea gets built.
+None of the reports below is for a GTX 16 running Strata.
+
+#### [Tideway](https://arxiv.org/abs/2611.14848) ★
+
+- **What it does:** Uses one memory layout while reading and another while answering. Loads the next layer's experts while this one computes, and keeps experts in RAM from one prompt piece to the next.
+- **What you get:** Reported 2.40x faster first token on average over the best other system, on a much larger model. Its lead grows with the piece size, from 1.18x at 1K to 1.57x at 8K tokens.
+- *Output exact (my assessment) · effort L*
+
+#### [Myla](https://arxiv.org/abs/2612.13878) ★
+
+- **What it does:** Made for GTX 10 and RTX 20 era cards. Per layer it decides which missing experts the CPU computes and which are sent to the card, so that both finish together.
+- **What you get:** Reported 1.24x (long prompts) and 1.55x (short ones) faster reading than sending every missing expert. Its int8 kernel uses the same `dp4a` instruction as patch 08.
+- *Int8 math, compare the answers · effort M-L*
+
+#### [Skip the expert question for large pieces](https://github.com/ggml-org/llama.cpp/issues/25859) (a GitHub issue, not a paper)
+
+- **What it does:** A piece of 2048 tokens needs nearly all experts anyway. So do not wait for the list; send whole layers one ahead of the computation. Strata would need its own version.
+- **What you get:** Its author reports 1143 to 1880 tok/s with identical tokens, in llama.cpp on an RTX 3060 with PCIe 4.0. Another user in the thread saw no gain from the overlap alone.
+- *Output exact · effort M, first check what Strata already does here*
+
+#### [MoE-CORE](https://arxiv.org/abs/2610.01950) ★
+
+- **What it does:** Two buffers each hold a whole layer's experts and take turns while the prompt is read.
+- **What you get:** No reading figure seen. Needs video memory for two layers of experts, probably too much for 6 GB.
+- *Output exact · effort L*
+
+#### [DuoServe-MoE](https://arxiv.org/abs/2509.07379) and [Ostinato](https://arxiv.org/abs/2611.11533)
+
+- **What they do:** DuoServe-MoE fetches experts differently for reading and answering. Ostinato targets the short prompts between an agent's tool calls.
+- **What you get:** Only the abstracts were read; no figure taken.
+- *Effort M-L*
 
 </details>
 
