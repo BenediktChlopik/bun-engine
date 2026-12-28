@@ -67,7 +67,7 @@ What slows a prompt changes with its length. In pieces of 512 tokens the time go
 - **`STRATA_CUDA_QSA_GATHER=65536`.** From token 65,536 on, the attention loads only the parts of the window it has picked. An RTX 3060 then read a prompt of 128K at 950 instead of 781 tok/s, and a second tester measured 15 % more at 194K ([source](https://github.com/RustingStudio/RustingStrata/pull/377)). Switched on from the first token, it costs 3-18 % on prompts up to 64K.
 - **On the 6 GB cards that switch is untested.** A GTX 1660 SUPER slowed down only from 317 to 271 tok/s between 79,000 and 137,000 tokens ([source](https://github.com/RustingStudio/RustingStrata/issues/565)). I therefore expect 5-11 % at 128K there, not more.
 - **Our tuner now tests the switch** behind a prompt of 120,000 tokens. Before, its longest prompt had 22,500 tokens and could not show the gain.
-- **RTX 2060: the search on tensor cores.** On an RTX 2080 SUPER, the same card generation, a fork read a prompt of 262,000 tokens at 2,071 instead of 940 tok/s ([source](https://github.com/marcomartini97/RustingStrata/commit/a258fd47)). That PC had 64 GB of RAM, and several changes came together. The search and the reading of the chosen parts are now our patch 30.
+- **RTX 2060: the search on tensor cores.** On an RTX 2080 SUPER, the same card generation, a fork read a prompt of 262,000 tokens at 2,071 instead of 940 tok/s ([source](https://github.com/marcomartini97/RustingStrata/commit/a258fd47)). That PC had 64 GB of RAM, and several changes came together. The search and the reading of the chosen parts are now our patch 31.
 
 ## Writing: one drafted token helps, and so does room for experts
 
@@ -111,10 +111,10 @@ All of it is in our repository. None of it has run on a real card; what was chec
 | --- | --- | --- | --- | --- |
 | 1 | The launcher starts every card with the table above, and the tuner also measures behind 120,000 tokens | all, most on the RTX 3060 | +39 % writing at 256K, measured by one owner for the 8 bits alone | by itself |
 | 2 | One address for both PCs; a chat goes back to the PC that has read it | laptop and server | two chats at once, about the sum of both cards | `pool add ... --url`, `pool add both --among` |
-| 3 | What was read stays: the reply with `--parallel`, the start of the last two turns, and one copy per parked chat instead of two | all | up to several minutes less for a chat that would be read again | by itself (patch 29) |
-| 4 | Two faster kernels that 1.9.1 uses on AMD cards only ([one](https://github.com/RustingStudio/RustingStrata/commit/29db9b44), [two](https://github.com/RustingStudio/RustingStrata/commit/c7c51938)) | all | +2 to +5 % writing, an estimate | the first by itself, the second if the tuner finds it faster (patch 28) |
-| 5 | Drafts on a `--parallel` server while only one chat writes (idea from [a fork](https://github.com/initialed85/RustingStrata/commit/11a7e05a)) | RTX 3060 | about what one draft brings a single chat | by itself with several users; on 6 GB `--mtp 1` (patch 31) |
-| 6 | Search in the window on tensor cores, from the fork named under Reading | RTX 2060 | a part of the 940 to 2,071 tok/s at 262,000 tokens | if the tuner finds it faster (patch 30) |
+| 3 | What was read stays: the reply with `--parallel`, the start of the last two turns, and one copy per parked chat instead of two | all | up to several minutes less for a chat that would be read again | by itself (patch 30) |
+| 4 | Two faster kernels that 1.9.1 uses on AMD cards only ([one](https://github.com/RustingStudio/RustingStrata/commit/29db9b44), [two](https://github.com/RustingStudio/RustingStrata/commit/c7c51938)) | all | +2 to +5 % writing, an estimate | the first by itself, the second if the tuner finds it faster (patch 29) |
+| 5 | Drafts on a `--parallel` server while only one chat writes (idea from [a fork](https://github.com/initialed85/RustingStrata/commit/11a7e05a)) | RTX 3060 | about what one draft brings a single chat | by itself with several users; on 6 GB `--mtp 1` (patch 32) |
+| 6 | Search in the window on tensor cores, from the fork named under Reading | RTX 2060 | a part of the 940 to 2,071 tok/s at 262,000 tokens | if the tuner finds it faster (patch 31) |
 | 7 | SpecFit chooses the number of drafts itself | all, most on the RTX 3060 | in another engine +73 % on code over no drafts; not measured here | `--specfit`, tried by the tuner |
 
 **Not built: a fixed set of the most used experts in RAM** ([idea](https://github.com/vecszn/polystrata/blob/87afe1f70f117a9c64854f31dcf02edc441970ec/docs/BACKENDS.md)). It only helps while the SSD is busy, needs a higher memory-lock limit from the administrator, and Linux already keeps what is used often.

@@ -81,7 +81,7 @@ def serve(args):
             speed = gen
             if chats > 1:  # 2 / 4 / 8 chats write 40 / 52 / 48 tok/s together
                 speed = ({2: 40, 4: 52}.get(chats, 48) + 5 * ("STRATA_RIGHT_SIZE" in env) - 9 * (env.get("STRATA_STEP_ROWS") == "2")) / chats
-                speed *= 1.3 if drafts and env.get("STRATA_PARALLEL_DRAFTS") == "1" and not text.startswith("Chat ") else 1  # a chat that writes alone (patch 31)
+                speed *= 1.3 if drafts and env.get("STRATA_PARALLEL_DRAFTS") == "1" and not text.startswith("Chat ") else 1  # a chat that writes alone (patch 32)
                 asks_again = text.endswith("the last one?")
                 time.sleep(0.4 if long and not asks_again else 0.2 * ("STRATA_CKPT" not in env) if asks_again else 0.15 * ("STRATA_QUEUE" not in env) if text == "Say OK." else 0)
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER", "0") != "0" else 1)
@@ -279,8 +279,8 @@ with tempfile.TemporaryDirectory() as d:
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
-          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31")]
-          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32")]
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
@@ -303,8 +303,8 @@ with tempfile.TemporaryDirectory() as d:
     known += " " + " ".join("STRATA_" + x for x in left_out)
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
     known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
-    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE STRATA_TEST_WORKER_DELAY"  # for tests
-    known += " STRATA_LORA_HOST STRATA_KV_WINDOW STRATA_NO_DP4A STRATA_SCALAR"  # the engine's own, in a line that a patch moves
+    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE STRATA_TEST_WORKER_DELAY STRATA_TEST_RPC_GPU"  # for tests
+    known += " STRATA_LORA_HOST STRATA_KV_WINDOW STRATA_NO_DP4A STRATA_SCALAR STRATA_DS_GPU"  # the engine's own, in a line that a patch moves
     left = sorted(n for n in names if not re.search(n + r"\b", known))
     check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))
     check("tune keeps ours where they are faster, not where they are slower",

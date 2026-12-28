@@ -1,12 +1,12 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 31 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 32 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 28 (its first switch) and 29; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 31.
-  Always on: 13, 18, 26 and the first half of 29.
-- **Off until you ask:** 01, 03 to 11, 19 to 24 and 30. `rusting tune` tries every one that fits the card and keeps what is faster.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 29 (its first switch) and 30; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 32.
+  Always on: 13, 18, 26 and the first half of 30.
+- **Off until you ask:** 01, 03 to 11, 19 to 24 and 31. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
@@ -15,7 +15,7 @@ without one is [below](#what-was-checked).
 ```bash
 bin/bun-engine rusting build                                      # compiles with all patches; needed again after every update of them
 bin/bun-engine rusting run --set STRATA_EXPERT_TIERING=1          # one more switch
-bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 28, 29 and 31
+bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 29, 30 and 32
 bin/bun-engine rusting tune                                       # tries them all, check: the line "patches :" at the end
 ```
 
@@ -40,7 +40,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 16 | `STRATA_PF_LEND=1` and `STRATA_PF_PARK_MB=0`, set | a prompt borrows the experts' room, so 2,048 instead of 512 tokens are read at once | same |
-| 30 | `STRATA_QSA_TC=1`, **RTX 2060 only** | from token 8,192 on, a prompt searches the window on the tensor cores and reads only the blocks it has chosen. In its author's fork, with other changes, an RTX 2080 SUPER read 262,000 tokens at 2,071 instead of 940 tok/s | round a little differently |
+| 31 | `STRATA_QSA_TC=1`, **RTX 2060 only** | from token 8,192 on, a prompt searches the window on the tensor cores and reads only the blocks it has chosen. In its author's fork, with other changes, an RTX 2080 SUPER read 262,000 tokens at 2,071 instead of 940 tok/s | round a little differently |
 | 06 | `STRATA_TURING_I8=1`, **RTX 2060 only** | prompts as 8-bit integers on the tensor cores. 1.9.1 does that from RTX 30 on, and a GTX 1660 computes the same integers without tensor cores | rounded as on those cards |
 
 **Experts that are not on the card: CPU, RAM, SSD**
@@ -59,15 +59,15 @@ bin/bun-engine rusting tune                                       # tries them a
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
-| 28 | `STRATA_HC_FUSE=1`, set | 3 instead of 5 kernel starts before every half layer. 1.9.1 does that on AMD cards only | same bits |
-| 28 | `STRATA_QSA_PAR=1` | the blocks of the window are picked by the whole card instead of one of its core clusters. Counts in long chats | same bits |
+| 29 | `STRATA_HC_FUSE=1`, set | 3 instead of 5 kernel starts before every half layer. 1.9.1 does that on AMD cards only | same bits |
+| 29 | `STRATA_QSA_PAR=1` | the blocks of the window are picked by the whole card instead of one of its core clusters. Counts in long chats | same bits |
 
 **Drafts**
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
-| 31 | `STRATA_PARALLEL_DRAFTS=1`, set with `--parallel` between 8 and 24 GB | a chat that writes alone drafts, which 1.9.1 never does with `--parallel`. As soon as a second one writes, they share plain steps. Elsewhere: `--parallel 4 --mtp 1`. The draft layer takes room: simulated 1,412 instead of 1,567 experts stay on a 6 GB card (two chats), 3,968 instead of 4,240 on 12 GB (four chats of 64K) | same |
-| 31 | none, always on | after a message of a few tokens the first draft starts from the last word and not from an earlier one | same |
+| 32 | `STRATA_PARALLEL_DRAFTS=1`, set with `--parallel` between 8 and 24 GB | a chat that writes alone drafts, which 1.9.1 never does with `--parallel`. As soon as a second one writes, they share plain steps. Elsewhere: `--parallel 4 --mtp 1`. The draft layer takes room: simulated 1,412 instead of 1,567 experts stay on a 6 GB card (two chats), 3,968 instead of 4,240 on 12 GB (four chats of 64K) | same |
+| 32 | none, always on | after a message of a few tokens the first draft starts from the last word and not from an earlier one | same |
 | 01 | `--bridge` | MTP drafts merged with what followed the same words earlier | same |
 | 01, 08 | `--specfit` | checks only as many drafts as pay off | same |
 | 08 | `STRATA_CACHE_DRAFT=2` | without the draft head: the model drafts with the experts on the card alone. One card only | same |
@@ -87,8 +87,8 @@ bin/bun-engine rusting tune                                       # tries them a
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
-| 29 | none, always on | a chat put aside with its reply held the window's rows twice in `--cache-ram`; now once, so twice as many tokens fit | same |
-| 29 | `STRATA_KEEP_TURNS=1`, set | with `--parallel` the next turn does not read the last reply again (up to now only without `--parallel`). A last message that you change or send again starts where its turn began: two such points a chat, 66 MB each | same bits |
+| 30 | none, always on | a chat put aside with its reply held the window's rows twice in `--cache-ram`; now once, so twice as many tokens fit | same |
+| 30 | `STRATA_KEEP_TURNS=1`, set | with `--parallel` the next turn does not read the last reply again (up to now only without `--parallel`). A last message that you change or send again starts where its turn began: two such points a chat, 66 MB each | same bits |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -130,13 +130,14 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 26 | none, always on | CUDA kernels for Q1_0, the 1-bit type that ISTA-DASLab's IQ1_S build uses for 52 of its 120 expert matrices ([how to run it](README.md#deepseek-v41-flash-with-rustingstrata)). Only DeepSeek reaches them; a Qwen model or draft file with Q1_0 is refused on the card as before | as the CPU computes, up to rounding |
+| 28 | `cluster --deepseek [USER@]OTHER_PC` | a second PC computes the first layers ([how to run it](README.md#deepseek-v41-flash-on-two-pcs)). Only one of them needs the Engram table, and the other can read the model over the network | the same, bit for bit in the tests |
 
 ## GTX 1660 and RTX 2060
 
 | | GTX 1660 | RTX 2060 |
 |---|---|---|
-| 02, 12, 14, 15, 16, 28, 29 set by `rusting run` | yes | yes |
-| 06, 30 | do nothing, the card has no tensor cores | tried by `rusting tune` and kept if faster |
+| 02, 12, 14, 15, 16, 29, 30 set by `rusting run` | yes | yes |
+| 06, 31 | do nothing, the card has no tensor cores | tried by `rusting tune` and kept if faster |
 | all others | yes | yes |
 | chosen by itself with both in the PC | yes | no: `--main N`, the number of `nvidia-smi -L` |
 
@@ -155,9 +156,9 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 16 and 20 | what a prompt borrows | 20 needs 16 (`--chunk dynamic`) and borrows about 0.6 GB more while a prompt is read |
 | 05 and 24 | experts that come from the SSD | 24 orders the reading by chat and layer itself; 05 then only counts for a single chat |
 | 21 and 20 | points in a long prompt | with 20 they lie every 8,192 tokens instead of 4,096 |
-| 21 and 29 | points from which a chat goes on | 21 sets them inside a long prompt, 29 behind each turn |
-| 24 and 31 | several chats that write | 31 only counts while one chat writes, 24 from two on |
-| 30 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 30 it is 8,192 unless you set it |
+| 21 and 30 | points from which a chat goes on | 21 sets them inside a long prompt, 30 behind each turn |
+| 24 and 32 | several chats that write | 32 only counts while one chat writes, 24 from two on |
+| 31 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 31 it is 8,192 unless you set it |
 | 27 and 20, 24 | the order in which layers run | with loops 20 and 24 do nothing |
 | 06 and `STRATA_GEMM_FMA=1` | integers for prompts on an RTX 2060 | either one; the second is the engine's own switch |
 
@@ -179,7 +180,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all 31 patches: 689 and 127, without 12 that need NVIDIA's compiler or a card.
+- **The engine's own tests** pass with 31 of the 32 patches (all but 28): 689 and 127, without 12 that need NVIDIA's compiler or a card.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15, and that of 27.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
@@ -198,16 +199,20 @@ A wrong token is one that the model, asked again without any shortcut, would not
   The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 995 instead of 1,384 experts stay on the card while a prompt is read.
 
-- **28 to 31** were checked on the simulated cards too:
-  - **28:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card.
-  - **29:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
-  - **30:** of 65,536 blocks it picks the same 512 as a plain sort, and its scores and its attention differ from plain ones by less than 0.000001. NVIDIA's compiler takes the kernels, with the window in 8 and in 4 bits.
+- **29 to 32** were checked on the simulated cards too:
+  - **29:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card.
+  - **30:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
+  - **31:** of 65,536 blocks it picks the same 512 as a plain sort, and its scores and its attention differ from plain ones by less than 0.000001. NVIDIA's compiler takes the kernels, with the window in 8 and in 4 bits.
     In the whole tiny model, behind 330 tokens, the score of the best word moved by 0.3 % (by 0.04 % between the engine's own two ways), and one word of four became another one: it computes in half precision, as an RTX 20 does with the rest of a prompt anyway.
-  - **31:** with a tiny model whose drafts are often right, 28 of 74 were taken and every word was the one of plain steps: alone, after steps shared with another chat, beside a prompt that is being read (also layer by layer, 20) and in the next turn.
+  - **32:** with a tiny model whose drafts are often right, 28 of 74 were taken and every word was the one of plain steps: alone, after steps shared with another chat, beside a prompt that is being read (also layer by layer, 20) and in the next turn.
     The server gave the same nine answers with and without drafts, 53 of 116 taken.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
-  kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; that its Engram table in a file of its own loads with `--ple` was read in the source, not tried. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
+  kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
+
+- **28:** a synthetic DeepSeek model of five layers on two processes, the first one without the Engram table, gives the logits of one process bit for bit: prompts in pieces, single tokens and a second
+  conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/bantam/rusting_cluster_check.py)).
+  593 of the engine's library tests pass with all 28 patches; those that compile kernels were not repeated, the patch changes none. Two real PCs, a real network and the real model were never tried.
 
 **Two faults were found and repaired:**
 
@@ -230,7 +235,7 @@ What the stand-in cannot show: speed, faults of a real driver, and two things th
 ## Where they come from
 
 Code or ideas of [helton-godoy](https://github.com/helton-godoy/RustingStrata) (04, 09), [eiselems](https://github.com/eiselems/RustingStrata) (03, 11) and
-[st0rer](https://github.com/st0rer/RustingStrata) (06), [Marco Martini](https://github.com/marcomartini97/RustingStrata) (30) and [initialed85](https://github.com/initialed85/RustingStrata) (31), kernels of 1.9.1 for AMD (28), ideas of [Strata](https://github.com/Niko1221/Strata) (MIT: 12, 14, 15, 16) and of papers (01, 05, 07, 08, 09, 19 to 24). The commits and papers are named in
+[st0rer](https://github.com/st0rer/RustingStrata) (06), [Marco Martini](https://github.com/marcomartini97/RustingStrata) (31) and [initialed85](https://github.com/initialed85/RustingStrata) (32), kernels of 1.9.1 for AMD (29), ideas of [Strata](https://github.com/Niko1221/Strata) (MIT: 12, 14, 15, 16) and of papers (01, 05, 07, 08, 09, 19 to 24). The commits and papers are named in
 each patch file and in [the table there](patches/rustingstrata/README.md); what their authors measured is in the [README](README.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found).
 All patches are under the RustingStrata License 1.0 (`patches/rustingstrata/LICENSE-RustingStrata`).
 

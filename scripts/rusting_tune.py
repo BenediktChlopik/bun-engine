@@ -39,7 +39,7 @@ OURS = [("SSD: a reader outside the pinned CPU threads (patch 04)", {"STRATA_CPU
 SET = [("the experts' rows fetched ahead (patch 12)", "STRATA_ROW_PF", "1568", "0", ""),
        ("the faster way to unpack IQ3 (patch 12)", "STRATA_IQ3_FAST", "1", "0", ""),
        ("the saved copy of the state in RAM (patch 02)", "STRATA_SAVED_HOST", "1", "0", ""),
-       ("the kernels with fewer launches a step (patch 28)", "STRATA_HC_FUSE", "1", "0", ""),
+       ("the kernels with fewer launches a step (patch 29)", "STRATA_HC_FUSE", "1", "0", ""),
        ("a window that takes its RAM bit by bit (patch 14)", "STRATA_KV_STEPS", "1", "0", "takes the RAM for the whole window at the start"),
        ("a draft head that keeps 32768 tokens (patch 15)", "STRATA_MTP_WINDOW", "32768", "0", "")]
 LEND = ("experts: use the prompt buffer between prompts (patch 03)", {"STRATA_LEND_PREFILL": "1"})
@@ -81,8 +81,8 @@ HOST_KV_FAST = ("window in RAM: a faster CPU part (AVX2)", {"STRATA_HA_Q8_FAST":
 SEARCH = [("window search: 8 rows at once", {"STRATA_QSA_SCORE_ROWS": "8"}), ("window search: 24 rows at once", {"STRATA_QSA_SCORE_ROWS": "24"})]
 GATHER_AT = ("window search: only the chosen cells, from 16384 tokens on", {"STRATA_CUDA_QSA_GATHER": "16384"})
 GATHER_FAR = ("window search: only the chosen cells, from 65536 tokens on", {"STRATA_CUDA_QSA_GATHER": "65536"})
-WHOLE_CARD = ("window search: with the whole card while writing (patch 28)", {"STRATA_QSA_PAR": "1"})
-TENSOR = ("window search on tensor cores, from 8192 tokens on (patch 30)", {"STRATA_QSA_TC": "1", "STRATA_CUDA_QSA_GATHER": None})  # an RTX 20 only
+WHOLE_CARD = ("window search: with the whole card while writing (patch 29)", {"STRATA_QSA_PAR": "1"})
+TENSOR = ("window search on tensor cores, from 8192 tokens on (patch 31)", {"STRATA_QSA_TC": "1", "STRATA_CUDA_QSA_GATHER": None})  # an RTX 20 only
 DRAFTS_ON = [("drafts: always, also after many wrong ones", {"STRATA_MTP_ADAPT": "0"}), ("drafts: chosen from all words", {"STRATA_MTP_FULL_VOCAB": "1"})]
 DRAFTS_GEMM = ("drafts: checked by the prompts' kernels", {"STRATA_VERIFY_GEMM": "2"})
 # patch 20; the second number: experts of a layer that stay on the card meanwhile
@@ -313,7 +313,7 @@ class Tries:
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
     order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 29: "always on"}
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 30: "always on"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
@@ -526,7 +526,7 @@ def together(fill):
     return then
 
 
-ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 31)
+ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 32)
 ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM")
 
 
@@ -562,9 +562,9 @@ def chats_at_once(t, card, fill):
         u.go(label, env=env, key=key if key in u.best else "all", margin=margin)
     if a.mtp is None and not a.plain and (drafts or t.counting):
         if usual:
-            u.go("without drafts for a chat that writes alone (patch 31)", {"--mtp": 0}, key="all", margin=1.03)
+            u.go("without drafts for a chat that writes alone (patch 32)", {"--mtp": 0}, key="all", margin=1.03)
         else:
-            u.go("drafts for a chat that writes alone (patch 31)", {"--mtp": max(drafts, 1)}, kept, key="gen", margin=1.05)
+            u.go("drafts for a chat that writes alone (patch 32)", {"--mtp": max(drafts, 1)}, kept, key="gen", margin=1.05)
     t.count += u.count
     t.ended += u.ended
     return u.best

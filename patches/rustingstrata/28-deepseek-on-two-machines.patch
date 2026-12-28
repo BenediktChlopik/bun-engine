@@ -1,0 +1,836 @@
+bun-engine: DeepSeek V4.1 over the network. 1.9.1 refuses `--rpc` for every model outside its main engine. With this patch `rpc-worker` serves the
+first layers of a deepseek41 model and `--rpc HOST:PORT` (chat, generate, serve, bench) computes the rest. The worker needs no Engram table: the
+main machine sends the rows. One round trip a token (about 80 KB) or prompt piece. The model is cut only where no layer reads the compressed keys
+of a layer on the other side: before layer 1, 2, 8, 14 or 20 of the 40 of V4.1 Flash. A worker whose file is on a network file system gets only
+the layers that its RAM and card hold. Frames, version check and STRATA_RPC_KEY are the engine's. Off unless `--rpc` is given; the network mode of
+the Qwen models is unchanged. Refused with it: images, control vectors, a second worker.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). A synthetic model on two processes gives the logits of one process bit for bit, on the CPU and on the CPU stand-in for a
+GTX 1660 (tests/standin_cuda). Never run on a card, with the real model or between two PCs.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index 06cabbc..dd414bc 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -52,9 +52,21 @@ The load prints the split, such as `layers 0-11 on 192.168.1.5:50052, 12-35 on t
+ Generate, chat and serve with one conversation, greedy and sampled, n-gram drafts, and a local multi-GPU split with it.
+ MoE models and MTP drafts should work but have not been tested over the network yet.
+ 
++### DeepSeek V4.1
++
++It runs over the network too, with one worker and on code of its own (`deepseek/rpc.rs`). What differs:
++
++- The worker needs no Engram table (`--ple`); the main machine reads it and sends the rows.
++- The model can be cut only before a layer whose compressed keys are its own: before layer 1, 2, 8, 14 or 20 of the 40
++  of V4.1 Flash. `--split 8,32` asks for layers 0-7 on the worker; the nearest possible cut is taken.
++- Without `--split`, the bytes of the layers follow the RAM of the two machines. A worker whose model file is on a
++  network file system takes only what its RAM and card hold, because every expert it misses crosses the network.
++- When the worker is lost, the main machine stops.
++- The arithmetic is that of one machine; on the CPU every logit is the same bit for bit.
++
+ These are refused with `--rpc`: `--parallel` above 1, images, `--prompt-cache` and slot save/restore,
+ `--chunk dynamic`, EAGLE3, DFlash and `--draft-model`, models with PLE layers, and the models that do not run on the
+-main engine (DeepSeek, GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
++main engine (GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
+ 
+ ## Why the worker does not hold experts for the main machine
+ 
+diff --git a/src/deepseek/forward.rs b/src/deepseek/forward.rs
+index dfe237a..12a0346 100644
+--- a/src/deepseek/forward.rs
++++ b/src/deepseek/forward.rs
+@@ -109,6 +109,13 @@ pub struct DsModel<'a> {
+     cpu_share: std::cell::Cell<f32>,
+     host: host::Workspace,
+     prefill_chain_enabled: bool,
++    /// The layers computed here: all, or with a worker (`deepseek::rpc`) the first ones there and the rest on the
++    /// main machine.
++    layers_here: std::ops::Range<usize>,
++    /// On the main machine: the worker with the layers before `layers_here`.
++    worker: Option<super::rpc::Worker>,
++    /// On a worker: the Engram rows the main machine sent for the coming forward (`engram_for_worker`).
++    sent_rows: Vec<f32>,
+     #[cfg(feature = "cvec")]
+     cvec: Option<crate::cvec::CvecHost>,
+     #[cfg(feature = "cvec")]
+@@ -122,8 +129,26 @@ fn act(gate: f32, up: f32, limit: f32) -> f32 {
+ }
+ 
+ impl<'a> DsModel<'a> {
++    /// The whole model, or with `--rpc` (`rpc::use_worker`) the layers its worker does not take.
+     pub fn new(g: &'a Gguf) -> Result<Self> {
+         let cfg = DsConfig::from_gguf(g)?;
++        let Some((addr, split)) = super::rpc::worker() else { return Self::part(g, 0..cfg.n_layer) };
++        let w = super::rpc::Worker::connect(&addr, split.as_deref(), g, &cfg)?;
++        let mut m = Self::part(g, w.layers..cfg.n_layer)?;
++        #[cfg(feature = "cvec")]
++        anyhow::ensure!(m.cvec.is_none(), "control vectors do not work with --rpc on DeepSeek");
++        m.worker = Some(w);
++        Ok(m)
++    }
++
++    /// The layers this machine computes.
++    pub fn layers(&self) -> std::ops::Range<usize> { self.layers_here.clone() }
++
++    /// The model with only the layers `here` on the GPUs. The others stay views of the file that nothing reads.
++    pub fn part(g: &'a Gguf, here: std::ops::Range<usize>) -> Result<Self> {
++        let cfg = DsConfig::from_gguf(g)?;
++        // The machine with the last layer has the output head and the Engram table.
++        let last = here.end == cfg.n_layer;
+         let rope_for = |k: AttnKind| match k {
+             AttnKind::Window => Rope::new(cfg.rope_base, 1.0, 0.0, cfg.n_rot, 0, cfg.yarn_beta_fast, cfg.yarn_beta_slow),
+             _ => Rope::new(cfg.compress_rope_base, 1.0 / cfg.yarn_factor, 1.0, cfg.n_rot, cfg.yarn_orig_ctx as u32, cfg.yarn_beta_fast, cfg.yarn_beta_slow),
+@@ -132,14 +157,15 @@ impl<'a> DsModel<'a> {
+         for (name, tensor) in &g.tensors {
+             if tensor.dims.len() != 2 || name.contains("_exps") || name.contains(".indexer.") { continue; }
+             if let Some(il) = name.strip_prefix("blk.").and_then(|s| s.split('.').next()?.parse::<usize>().ok()) {
+-                if let Some(size) = sizes.get_mut(il) { *size += g.bytes(tensor).len(); }
++                if let Some(size) = sizes.get_mut(il).filter(|_| here.contains(&il)) { *size += g.bytes(tensor).len(); }
+             }
+         }
+         super::mat::dev::init(Some(&sizes));
+         let mut layers = vec![];
+         for (il, size) in sizes.into_iter().enumerate() {
+-            super::mat::dev_pick(size);
+-            let m = |n: &str| Mat::load(g, &format!("blk.{il}.{n}"));
++            let ours = here.contains(&il);
++            if ours { super::mat::dev_pick(size); }
++            let m = |n: &str| { let n = format!("blk.{il}.{n}"); if ours { Mat::load(g, &n) } else { Mat::load_host(g, &n) } };
+             let v = |n: &str| vec_f32(g, &format!("blk.{il}.{n}"));
+             let hcw = |s: &str| -> Result<Hcw> { Ok(Hcw { f: m(&format!("hc_{s}_fn.weight"))?, base: v(&format!("hc_{s}_base.weight"))?, scale: v(&format!("hc_{s}_scale.weight"))? }) };
+             let comp = if cfg.kv_src[il] == il as i32 {
+@@ -152,7 +178,7 @@ impl<'a> DsModel<'a> {
+             let engram = if cfg.engram_index(il).is_some() { Some((m("engram_kv.weight")?, v("engram_gate.weight")?)) } else { None };
+             layers.push(Layer {
+                 attn_norm: v("attn_norm.weight")?, sinks: v("attn_sinks.weight")?, q_a_norm: v("attn_q_a_norm.weight")?, kv_a_norm: v("attn_kv_a_norm.weight")?,
+-                wq_a: m("attn_q_a.weight")?, wq_b: m("attn_q_b.weight")?, wkv: m("attn_kv.weight")?, wo_a: Mat::load_groups(g, &format!("blk.{il}.attn_output_a.weight"), cfg.o_groups)?, wo_b: m("attn_output_b.weight")?,
++                wq_a: m("attn_q_a.weight")?, wq_b: m("attn_q_b.weight")?, wkv: m("attn_kv.weight")?, wo_a: if ours { Mat::load_groups(g, &format!("blk.{il}.attn_output_a.weight"), cfg.o_groups)? } else { m("attn_output_a.weight")? }, wo_b: m("attn_output_b.weight")?,
+                 hc_attn: hcw("attn")?, hc_ffn: hcw("ffn")?, ffn_norm: v("ffn_norm.weight")?, gate_inp: m("ffn_gate_inp.weight")?, bias: v("exp_probs_b.bias")?,
+                 vision_bias: g.tensors.contains_key(&format!("blk.{il}.exp_probs_b_vl.bias"))
+                     .then(|| v("exp_probs_b_vl.bias")).transpose()?,
+@@ -161,7 +187,7 @@ impl<'a> DsModel<'a> {
+                 comp, engram, rope: rope_for(cfg.attn[il]),
+             });
+         }
+-        let engram_tab = if cfg.engram.is_some() { Some(Mat::load_host(g, "per_layer_token_embd.weight")?) } else { None };
++        let engram_tab = if cfg.engram.is_some() && last { Some(Mat::load_host(g, "per_layer_token_embd.weight")?) } else { None };
+         // A token reads a few scattered rows of this table: MADV_RANDOM, so a page fault reads its page and not a
+         // readahead window around it (as the n-gram table in `model.rs`). Nothing when the model fits in RAM.
+         if let Some(t) = &engram_tab { crate::weights::random_access(t.data); }
+@@ -172,11 +198,12 @@ impl<'a> DsModel<'a> {
+         let gkv = (0..if on { card.iter().max().map_or(1, |c| c + 1) } else { 0 })
+             .map(|_| Box::new(Gkv { rows: vec![], w: vd + cfg.n_head, vd, sent: 0, sink: vec![], raw: vec![vec![]; n], comp: vec![vec![]; n] })).collect();
+         let mut m = DsModel {
+-            tok_embd: Mat::load_host(g, "token_embd.weight")?, out_norm: vec_f32(g, "output_norm.weight")?, out_w: Mat::load(g, "output.weight")?,
++            tok_embd: Mat::load_host(g, "token_embd.weight")?, out_norm: vec_f32(g, "output_norm.weight")?, out_w: if last { Mat::load(g, "output.weight")? } else { Mat::load_host(g, "output.weight")? },
+             engram_tab, layers, cache: (0..n).map(|_| Cache::default()).collect(), toks: vec![], trace: std::env::var("STRATA_DS_TRACE").is_ok(),
+             cpu_share: std::cell::Cell::new(0.5), gkv, card, host: Default::default(),
+             prefill_chain_enabled: on && host::enabled("STRATA_DS_PREFILL_CHAIN")
+                 && super::mat::dev::get().is_some_and(|g| g.lock().unwrap().chain_enabled()),
++            layers_here: here.clone(), worker: None, sent_rows: vec![],
+             #[cfg(feature = "cvec")]
+             cvec: crate::cvec::load_for_own(n, cfg.n_embd, "deepseek41")?,
+             #[cfg(feature = "cvec")]
+@@ -185,7 +212,7 @@ impl<'a> DsModel<'a> {
+             cvec_kv_on: crate::cvec::active_enabled(),
+             cfg,
+         };
+-        let groups: Vec<_> = m.layers.iter().map(|l| {
++        let groups: Vec<_> = m.layers[here].iter().map(|l| {
+             let local = l.gsh.gpu.filter(|&id| id != super::mat::dev::STAGED).map(super::mat::dev::gpu_of);
+             (l.gexps.data.as_ptr() as usize, l.gexps.data.len() + l.uexps.data.len() + l.dexps.data.len(), local)
+         }).collect();
+@@ -253,6 +280,34 @@ impl<'a> DsModel<'a> {
+         self.cache.iter_mut().for_each(|c| *c = Cache::default());
+         self.gkv_build();
+         self.toks.clear();
++        if let Some(w) = &mut self.worker { w.reset(); }
++    }
++
++    /// The Engram rows of the worker's layers for `toks` at `p0` (already in `self.toks`): layer after layer, the rows
++    /// of every token that is no image.
++    fn engram_for_worker(&self, toks: &[u32], p0: usize) -> Vec<f32> {
++        use rayon::prelude::*;
++        let (Some(en), Some(tab)) = (&self.cfg.engram, self.engram_tab) else { return vec![] };
++        let w = (en.ngram - 1) * en.heads_per_ngram * en.head_dim;
++        let text: Vec<usize> = (0..toks.len()).filter(|&i| toks[i] != IMAGE).collect();
++        let slots = en.layers.iter().filter(|&&il| il < self.layers_here.start).count();
++        let (mut out, tokens) = (vec![0f32; slots * text.len() * w], &self.toks);
++        out.par_chunks_mut(w).enumerate().for_each(|(k, r)| Self::engram_rows(en, tab, tokens, k / text.len(), p0 + text[k % text.len()], r));
++        out
++    }
++
++    /// On a worker: `toks` at `pos` through the layers here. Returns every token's streams, then every token's
++    /// collapse weights, which the main machine's layers go on from.
++    pub(super) fn run_for_main(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: Vec<f32>) -> Result<Vec<f32>> {
++        anyhow::ensure!(pos == self.toks.len(), "position {pos}, but this worker is at {}: start the main machine again", self.toks.len());
++        anyhow::ensure!(chunk > 0 && !toks.is_empty(), "empty message");
++        anyhow::ensure!(toks.iter().all(|&t| (t as usize) < self.cfg.n_vocab), "images do not work with --rpc");
++        let rows: usize = self.layers_here.clone().filter(|&il| self.cfg.engram_index(il).is_some())
++            .map(|il| self.layers[il].engram.as_ref().unwrap().0.cols * toks.len()).sum();
++        anyhow::ensure!(engram.len() == rows, "{} Engram values, expected {rows}", engram.len());
++        self.sent_rows = engram;
++        if toks.len() == 1 { self.host.finish(); }
++        Ok(self.forward(toks, chunk, false, &mut std::iter::empty(), &mut []))
+     }
+ 
+     fn tr(&self, name: &str, il: i32, v: &[f32]) {
+@@ -813,6 +868,7 @@ impl<'a> DsModel<'a> {
+     /// Feed one projection row per IMAGE position, in prompt order, including delimiters and newlines.
+     pub fn prefill_images(&mut self, toks: &[u32], images: &[Vec<f32>]) -> Result<Vec<f32>> {
+         anyhow::ensure!(toks.iter().filter(|&&id| id == IMAGE).count() == images.len(), "image token count mismatch");
++        anyhow::ensure!(images.is_empty() || self.worker.is_none(), "images do not work with --rpc");
+         anyhow::ensure!(images.is_empty() || self.supports_images(), "missing DeepSeek vision routing bias");
+         anyhow::ensure!(images.iter().all(|row| row.len() == self.cfg.n_embd), "wrong DeepSeek image embedding width");
+         Ok(self.prefill_rows(toks, images))
+@@ -878,7 +934,19 @@ impl<'a> DsModel<'a> {
+         let live = self.cfg.n_layer * (1 + self.cfg.window) + self.cache.iter().map(|c| c.comp.len()).sum::<usize>();
+         if self.gkv.iter().any(|g| g.rows.len() / g.w > 2 * live + 4096) { self.gkv_build(); }
+         let mut xs = Vec::with_capacity(nt);
+-        for (i, block) in toks.chunks(chunk).enumerate() {
++        // Each token's collapse weights of the previous sublayer.
++        let mut pre = vec![[1.0f32, 0.0, 0.0, 0.0]; nt];
++        if self.worker.is_some() {
++            let rows = self.engram_for_worker(toks, p0);
++            // The sequence is lost with the worker, and the requests after this one would build on it: stop here.
++            let out = self.worker.as_mut().unwrap().run(p0, chunk, toks, &rows, nt * (4 * n + 4)).unwrap_or_else(|e| {
++                crate::say!("error: {e:#}. Start the worker and this machine again.");
++                std::process::exit(1)
++            });
++            let (x, p) = out.split_at(nt * 4 * n);
++            xs.extend(x.chunks_exact(4 * n).map(<[f32]>::to_vec));
++            for (a, b) in pre.iter_mut().zip(p.chunks_exact(4)) { a.copy_from_slice(b); }
++        } else { for (i, block) in toks.chunks(chunk).enumerate() {
+             shape(p0 + i * chunk, self.cfg.n_layer, "embed", block.len(), 4 * n);
+             xs.extend(block.iter().map(|&t| {
+                 let mut x = vec![0f32; 4 * n];
+@@ -888,17 +956,16 @@ impl<'a> DsModel<'a> {
+                 x.copy_within(..2*n, 2*n);
+                 x
+             }));
+-        }
++        } }
+         if nt == 1 { self.tr("hc_init", -1, &xs[0]); }
+-        // Each token's collapse weights of the previous sublayer.
+-        let mut pre = vec![[1.0f32, 0.0, 0.0, 0.0]; nt];
+         let norm = |x: &[f32], w: &[f32], eps: f32| { let mut o = vec![0f32; x.len()]; rms_norm_w(x, w, eps, &mut o); o };
+         let collapse = |x: &[f32], w: &[f32; 4]| { let mut o = vec![0f32; n]; hc_collapse(x, w, &mut o); o };
+         // Revisit a layer's weights while they are still hot. Each chunk keeps its own
+         // matrix shapes and sees only the keys up to each token's absolute position.
+         let text: Vec<usize> = (0..nt).filter(|&i| toks[i] != IMAGE).collect();
+         let starts = (0..nt).step_by(chunk);
+-        for (il, start) in (0..self.cfg.n_layer).flat_map(|il| starts.clone().map(move |i| (il, i))) {
++        let all = nt;
++        for (il, start) in self.layers_here.clone().flat_map(|il| starts.clone().map(move |i| (il, i))) {
+             let end = start.saturating_add(chunk).min(nt);
+             let (p0, nt) = (p0 + start, end - start);
+             let (toks, xs, pre) = (&toks[start..end], &mut xs[start..end], &mut pre[start..end]);
+@@ -910,9 +977,13 @@ impl<'a> DsModel<'a> {
+                 let t = std::time::Instant::now();
+                 use rayon::prelude::*;
+                 let kvw = self.layers[il].engram.as_ref().unwrap().0;
+-                let (en, tab, tokens) = (self.cfg.engram.as_ref().unwrap(), self.engram_tab.unwrap(), &self.toks);
++                let (en, tokens, table, sent) = (self.cfg.engram.as_ref().unwrap(), &self.toks, self.engram_tab, &self.sent_rows);
+                 let mut rs = vec![0.0; text.len() * kvw.cols];
+-                let fill = |(i, r)| Self::engram_rows(en, tab, tokens, e, p0 + (text[i] - start), r);
++                // A worker has no table: the main machine sent the rows (no images there, so a row a token).
++                let fill = |(i, r): (usize, &mut [f32])| match table {
++                    Some(tab) => Self::engram_rows(en, tab, tokens, e, p0 + (text[i] - start), r),
++                    None => r.copy_from_slice(&sent[(e * all + text[i]) * kvw.cols..][..kvw.cols]),
++                };
+                 if text.len() == 1 { fill((0, &mut rs[..])); }
+                 else { rs.par_chunks_mut(kvw.cols).enumerate().for_each(fill); }
+                 shape(p0, il, "engram", rs.len() / kvw.cols, kvw.cols);
+@@ -978,7 +1049,9 @@ impl<'a> DsModel<'a> {
+             if nt == 1 { self.tr("l_out", il as i32, &xs[0]); }
+         }
+         let th = std::time::Instant::now();
+-        let logits = if want {
++        let logits = if self.layers_here.end < self.cfg.n_layer {
++            xs.iter().flatten().chain(pre.iter().flatten()).copied().collect()
++        } else if want {
+             let cur = collapse(&xs[nt - 1], &pre[nt - 1]);
+             if nt == 1 { self.tr("hc_out", -1, &cur); }
+             let nrm = norm(&cur, &self.out_norm, self.cfg.eps);
+diff --git a/src/deepseek/mod.rs b/src/deepseek/mod.rs
+index ecd64f3..3e586e2 100644
+--- a/src/deepseek/mod.rs
++++ b/src/deepseek/mod.rs
+@@ -7,6 +7,7 @@ pub mod host_pins;
+ mod host_prefill;
+ pub mod mat;
+ pub mod ops;
++pub mod rpc;
+ 
+ use crate::gguf::Gguf;
+ use anyhow::{Context, bail, ensure};
+@@ -186,6 +187,15 @@ impl DsConfig {
+         Ok(c)
+     }
+ 
++    #[cfg(test)]
++    pub(crate) fn for_cut_test(n_layer: usize) -> DsConfig {
++        DsConfig { n_layer, n_embd: 0, n_head: 0, head_dim: 0, n_rot: 0, q_lora: 0, o_groups: 0, o_lora: 0, n_vocab: 0, eps: 0.0, window: 0,
++            hc_n: 4, hc_eps: 0.0, hc_iters: 0, n_expert: 0, n_used: 0, n_ff_exp: 0, n_shared: 0, gating_func: 0, weights_norm: false,
++            weights_scale: 0.0, clamp_exp: vec![], clamp_shexp: vec![], rope_base: 0.0, compress_rope_base: 0.0, yarn_factor: 0.0,
++            yarn_orig_ctx: 0, yarn_beta_fast: 0.0, yarn_beta_slow: 0.0, attn: vec![], kv_src: vec![-1; n_layer], topk_src: vec![],
++            idx_n_head: 0, idx_head_dim: 0, idx_top_k: 0, cand_src: -1, cand_block: 0, cand_top_blocks: 0, engram: None }
++    }
++
+     /// Index of this layer among the Engram layers, if it has an Engram block.
+     pub fn engram_index(&self, il: usize) -> Option<usize> {
+         self.engram.as_ref()?.layers.iter().position(|&l| l == il)
+diff --git a/src/deepseek/rpc.rs b/src/deepseek/rpc.rs
+new file mode 100644
+index 0000000..db3c20d
+--- /dev/null
++++ b/src/deepseek/rpc.rs
+@@ -0,0 +1,216 @@
++//! DeepSeek over the network (`--rpc` with one `rpc-worker`): the worker runs the first layers, the main machine the
++//! rest. The main machine keeps the n-gram (Engram) table and sends the worker the rows its layers need, so the
++//! worker needs no copy of it. One forward is one round trip: token ids and rows go out, the four hyper-connection
++//! streams and their weights of every token come back. The arithmetic is that of one machine.
++//!
++//! The frames and the HELLO (version and `STRATA_RPC_KEY`) are those of `gpu_model::rpc`.
++
++use super::forward::DsModel;
++use super::DsConfig;
++use crate::gguf::Gguf;
++use crate::gpu_model::rpc::{hello_ok, key, read_frame, read_frame_max, write_frame, Body, Rd, Remote, MAGIC, RESET, VERSION};
++use anyhow::{bail, ensure, Context};
++use std::io;
++use std::net::{TcpListener, TcpStream};
++use std::sync::Mutex;
++use std::time::Duration;
++
++const HELLO: u8 = crate::gpu_model::rpc::HELLO;
++const HELLO_OK: u8 = crate::gpu_model::rpc::HELLO_OK;
++const ERR: u8 = crate::gpu_model::rpc::ERR;
++const ARCH: &str = "deepseek41";
++const DS_LOAD: u8 = 16;
++const DS_LOADED: u8 = 17;
++const DS_RUN: u8 = 18;
++const DS_ROWS: u8 = 19;
++
++/// The worker the next `DsModel::new` uses, and `--split` (worker first).
++static WORKER: Mutex<Option<(String, Option<Vec<f64>>)>> = Mutex::new(None);
++
++/// Set from `--rpc`: models loaded from now on give their first layers to the worker at `addr`; None: no worker.
++pub fn use_worker(worker: Option<(String, Option<Vec<f64>>)>) {
++    *WORKER.lock().unwrap_or_else(|e| e.into_inner()) = worker;
++}
++
++pub(super) fn worker() -> Option<(String, Option<Vec<f64>>)> { WORKER.lock().unwrap_or_else(|e| e.into_inner()).clone() }
++
++/// The layer before which the model can be cut: a layer that reads another's compressed rows must be on the same side.
++fn cuts(cfg: &DsConfig) -> Vec<usize> {
++    (1..cfg.n_layer).filter(|&k| (k..cfg.n_layer).all(|il| cfg.kv_src[il] < 0 || cfg.kv_src[il] as usize >= k)).collect()
++}
++
++/// What the worker takes: so many layers, or so many bytes of them.
++enum Share { Layers(f64), Bytes(f64) }
++
++/// The bytes of each layer in the file.
++fn layer_bytes(g: &Gguf, cfg: &DsConfig) -> Vec<u64> {
++    let mut v = vec![0; cfg.n_layer];
++    for (name, t) in &g.tensors {
++        let il = name.strip_prefix("blk.").and_then(|s| s.split('.').next()?.parse::<usize>().ok());
++        if let Some(b) = il.and_then(|il| v.get_mut(il)) { *b += g.bytes(t).len() as u64; }
++    }
++    v
++}
++
++/// The cut whose first layers come nearest to `share`.
++fn cut_at(cfg: &DsConfig, bytes: &[u64], share: Share) -> anyhow::Result<usize> {
++    let off = |k: usize| match share {
++        Share::Layers(n) => (k as f64 - n).abs(),
++        Share::Bytes(b) => (bytes[..k].iter().sum::<u64>() as f64 - b).abs(),
++    };
++    cuts(cfg).into_iter().min_by(|&a, &b| off(a).total_cmp(&off(b))).context("this model's layers cannot be split between two machines")
++}
++
++fn ram_here() -> u64 { crate::weights::ram_budget().unwrap_or(0) }
++
++/// The main machine's connection to its worker.
++pub(super) struct Worker {
++    r: Remote,
++    pub(super) layers: usize,
++}
++
++impl Worker {
++    /// Connect, agree on the model and load the first layers on the worker.
++    pub(super) fn connect(addr: &str, split: Option<&[f64]>, g: &Gguf, cfg: &DsConfig) -> anyhow::Result<Worker> {
++        let mut r = Remote::connect(addr)?;
++        r.send(HELLO, &Body::new().bytes(MAGIC).u32(VERSION).bytes(&key()).0)?;
++        let b = r.startup_reply(HELLO_OK)?;
++        let mut h = Rd(&b);
++        let version = h.u32()?;
++        ensure!(version == VERSION, "worker {addr} speaks another protocol version ({version}, this machine {VERSION}): update RustingStrata on both");
++        let same = (h.u64()?, h.u64()?) == g.header_hash_without_table();
++        let (_layers, vram, arch) = (h.u32()?, h.u64()?, h.str()?);
++        ensure!(same && arch == ARCH, "worker {addr} has a different model file (size or header differs). Both machines need the same GGUF.");
++        let (ram, remote_files) = (h.u64()?, h.u32()? != 0);
++        let bytes = layer_bytes(g, cfg);
++        let half = bytes.iter().sum::<u64>() as f64 / 2.0;
++        let layers = cut_at(cfg, &bytes, match split {
++            Some([w, m]) => Share::Layers(cfg.n_layer as f64 * w / (w + m)),
++            Some(_) => bail!("--split takes two numbers with DeepSeek: the worker's share and this machine's"),
++            // A worker that reads its files over the network gets what its memory holds, else every miss crosses the link.
++            None if remote_files => Share::Bytes((ram + vram) as f64),
++            None if ram > 0 && ram_here() > 0 => Share::Bytes(2.0 * half * ram as f64 / (ram + ram_here()) as f64),
++            None => Share::Bytes(half),
++        })?;
++        r.send(DS_LOAD, &Body::new().u32(layers as u32).0)?;
++        r.startup_reply(DS_LOADED)?;
++        r.patient(3600)?;
++        crate::say!("worker {addr}: layers 0-{}, this machine: {layers}-{}", layers - 1, cfg.n_layer - 1);
++        Ok(Worker { r, layers })
++    }
++
++    /// Run `toks` at `pos` through the worker's layers; `engram` as `DsModel::engram_for_worker` gives it. Returns
++    /// `len` values: every token's streams, then every token's collapse weights.
++    pub(super) fn run(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: &[f32], len: usize) -> anyhow::Result<Vec<f32>> {
++        self.r.send(DS_RUN, &Body::new().u64(pos as u64).u64(chunk as u64).u32s(toks).f32s(engram).0)?;
++        let out = Rd(&self.r.recv(DS_ROWS)?).f32s()?;
++        ensure!(out.len() == len, "worker {}: {} values, expected {len}", self.r.addr, out.len());
++        Ok(out)
++    }
++
++    /// A lost connection shows at the next `run`, and the worker checks the position: nothing to report here.
++    pub(super) fn reset(&mut self) { let _ = self.r.send(RESET, &[]); }
++}
++
++/// What a worker says about its memory: the card's free bytes, and whether the model is on a network file system.
++#[derive(Clone, Copy)]
++pub struct Place { pub vram: u64, pub remote_files: bool }
++
++/// `rpc-worker` for DeepSeek: serve the first layers of the model to one client at a time, forever.
++pub fn serve_worker(g: &Gguf, place: Place, listener: TcpListener) -> anyhow::Result<()> {
++    let cfg = DsConfig::from_gguf(g)?;
++    // Kept between clients: loading takes long, and the card's expert cache stays warm.
++    let mut model: Option<DsModel> = None;
++    for s in listener.incoming() {
++        let s = match s { Ok(s) => s, Err(e) => { crate::say!("rpc-worker: {e}"); continue } };
++        let peer = s.peer_addr().map_or_else(|_| "?".into(), |a| a.to_string());
++        crate::say!("client {peer} connected");
++        if let Err(e) = serve_client(g, &cfg, place, &mut model, s) { crate::say!("client {peer}: {e:#}"); }
++        crate::say!("client left, waiting");
++    }
++    Ok(())
++}
++
++fn serve_client<'a>(g: &'a Gguf, cfg: &DsConfig, place: Place, model: &mut Option<DsModel<'a>>, mut s: TcpStream) -> anyhow::Result<()> {
++    s.set_nodelay(true)?;
++    socket2::SockRef::from(&s).set_tcp_keepalive(&socket2::TcpKeepalive::new()
++        .with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10)).with_retries(3))?;
++    s.set_read_timeout(Some(Duration::from_secs(10)))?;
++    let want = key();
++    // Anyone on the network can connect: only a HELLO gets further.
++    let (op, b) = read_frame_max(&mut s, 64 + want.len().max(256)).context("no greeting")?;
++    if op != HELLO || !hello_ok(&b, &want) {
++        let msg = if op == HELLO && !want.is_empty() { "wrong STRATA_RPC_KEY: give both machines the same key" } else { "not a RustingStrata client" };
++        let _ = write_frame(&mut s, ERR, &Body::new().str(msg).0);
++        bail!("{msg}");
++    }
++    let (size, hash) = g.header_hash_without_table();
++    write_frame(&mut s, HELLO_OK, &Body::new().u32(VERSION).u64(size).u64(hash).u32(cfg.n_layer as u32)
++        .u64(place.vram).str(ARCH).u64(ram_here()).u32(place.remote_files as u32).0)?;
++    // The main machine may stay idle for hours between requests.
++    s.set_read_timeout(None)?;
++    loop {
++        let (op, b) = match read_frame(&mut s) {
++            Ok(f) => f,
++            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
++            Err(e) => return Err(e.into()),
++        };
++        if op == RESET {
++            if let Some(m) = model.as_mut() { m.reset(); }
++            continue;
++        }
++        match handle(g, cfg, model, op, &b) {
++            Ok((op, body)) => write_frame(&mut s, op, &body)?,
++            Err(e) => {
++                crate::say!("error: {e:#}");
++                write_frame(&mut s, ERR, &Body::new().str(&format!("{e:#}")).0)?;
++            }
++        }
++    }
++}
++
++fn handle<'a>(g: &'a Gguf, cfg: &DsConfig, model: &mut Option<DsModel<'a>>, op: u8, b: &[u8]) -> anyhow::Result<(u8, Vec<u8>)> {
++    let mut r = Rd(b);
++    match op {
++        DS_LOAD => {
++            let k = r.u32()? as usize;
++            ensure!(cuts(cfg).contains(&k), "cannot cut this model before layer {k}");
++            if model.as_ref().is_some_and(|m| m.layers().end != k) {
++                *model = None;
++                super::mat::dev_free();
++            }
++            match model.as_mut() {
++                Some(m) => m.reset(),
++                None => *model = Some(DsModel::part(g, 0..k)?),
++            }
++            crate::say!("layers 0-{} loaded", k - 1);
++            Ok((DS_LOADED, vec![]))
++        }
++        DS_RUN => {
++            let m = model.as_mut().context("no layers loaded")?;
++            let (pos, chunk, toks, engram) = (r.u64()? as usize, r.u64()? as usize, r.u32s()?, r.f32s()?);
++            Ok((DS_ROWS, Body::new().f32s(&m.run_for_main(pos, chunk, &toks, engram)?).0))
++        }
++        _ => bail!("unknown message {op}"),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// DeepSeek-V4.1 Flash: windows in layers 0-1, compressed layers from 2 whose sources are 2, 8, 14 and 20.
++    #[test]
++    fn the_model_is_cut_where_no_layer_reads_across() {
++        let mut cfg = crate::deepseek::DsConfig::for_cut_test(40);
++        for il in 2..40 { cfg.kv_src[il] = if il >= 20 { 20 } else { (2 + (il - 2) / 6 * 6) as i32 }; }
++        assert_eq!(cuts(&cfg), [1, 2, 8, 14, 20]);
++        let gb = |n: f64| Share::Bytes(n * 1e9);
++        let bytes = [2_600_000_000; 40];
++        assert_eq!(cut_at(&cfg, &bytes, Share::Layers(20.0)).unwrap(), 20);
++        assert_eq!(cut_at(&cfg, &bytes, gb(31.0)).unwrap(), 14);
++        // A GTX 1660 (6 GB) and 16 GB of RAM, some of both taken; then a small machine.
++        assert_eq!(cut_at(&cfg, &bytes, gb(19.0)).unwrap(), 8);
++        assert_eq!(cut_at(&cfg, &bytes, gb(6.0)).unwrap(), 2);
++    }
++}
+diff --git a/src/gguf.rs b/src/gguf.rs
+index 3633c7c..c043c1f 100644
+--- a/src/gguf.rs
++++ b/src/gguf.rs
+@@ -9,6 +9,9 @@ use crate::quant::GgmlType;
+ 
+ /// The n-gram table tensor, shared by the split-shard fallback and `add_ple`.
+ const PLE_TENSOR: &str = "per_layer_token_embd.weight";
++/// Set by `rpc-worker`: a model without its n-gram table opens. A DeepSeek worker never reads the table (the main
++/// machine sends it the rows), so it needs no copy of that file.
++pub static TABLE_OPTIONAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ #[derive(Clone, Debug)]
+ pub enum Value {
+@@ -364,6 +367,7 @@ impl Gguf {
+                     .collect();
+                 found.sort();
+                 match found.len() {
++                    0 if TABLE_OPTIONAL.load(std::sync::atomic::Ordering::Relaxed) => return Ok(()),
+                     0 => bail!("{}: this file has no n-gram table ({PLE_TENSOR}); put its GGUF (a name with PLE in it) next to the model or pass it with --ple", path.display()),
+                     1 => found.pop().unwrap(),
+                     _ => bail!("{}: several n-gram table files next to the model ({}); choose one with --ple", path.display(),
+@@ -576,9 +580,19 @@ impl Gguf {
+ 
+     /// Total size of the model's files and a hash of their headers and sizes: two machines that compare these run
+     /// the same file without hashing gigabytes of weights.
+-    pub fn header_hash(&self) -> (u64, u64) {
++    pub fn header_hash(&self) -> (u64, u64) { self.hash_files(None) }
++
++    /// `header_hash` without a file that holds only the n-gram table: two machines compare their model with it when
++    /// only one of them has the table.
++    pub fn header_hash_without_table(&self) -> (u64, u64) {
++        let alone = self.tensors.get(PLE_TENSOR).map(|t| t.file)
++            .filter(|&f| self.tensors.iter().all(|(n, t)| t.file != f || n == PLE_TENSOR));
++        self.hash_files(alone)
++    }
++
++    fn hash_files(&self, skip: Option<usize>) -> (u64, u64) {
+         let (mut size, mut bytes) = (0u64, Vec::new());
+-        for (m, off) in &self.files {
++        for (_, (m, off)) in self.files.iter().enumerate().filter(|(i, _)| Some(*i) != skip) {
+             size += m.0.len() as u64;
+             bytes.extend_from_slice(&m.0[..*off]);
+             bytes.extend_from_slice(&(m.0.len() as u64).to_le_bytes());
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index a0c3eae..c477699 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -17,7 +17,7 @@ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+ pub const VERSION: u32 = 3;
+-const MAGIC: &[u8] = b"STRATA-RPC";
++pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+ pub fn key() -> Vec<u8> { std::env::var("STRATA_RPC_KEY").unwrap_or_default().into_bytes() }
+@@ -26,7 +26,7 @@ pub fn key() -> Vec<u8> { std::env::var("STRATA_RPC_KEY").unwrap_or_default().in
+ fn same_key(a: &[u8], b: &[u8]) -> bool { a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0 }
+ 
+ /// A first frame is a HELLO with the magic and, when the worker has a key, the same key.
+-fn hello_ok(b: &[u8], want: &[u8]) -> bool {
++pub(crate) fn hello_ok(b: &[u8], want: &[u8]) -> bool {
+     let mut r = Rd(b);
+     r.bytes().is_ok_and(|m| m == MAGIC) && r.u32().is_ok() && r.bytes().is_ok_and(|k| want.is_empty() || same_key(k, want))
+ }
+@@ -60,7 +60,7 @@ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+ pub fn read_frame(r: &mut impl Read) -> io::Result<(u8, Vec<u8>)> { read_frame_max(r, MAX_FRAME) }
+ 
+ /// `read_frame` of a body up to `max` bytes.
+-fn read_frame_max(r: &mut impl Read, max: usize) -> io::Result<(u8, Vec<u8>)> {
++pub(crate) fn read_frame_max(r: &mut impl Read, max: usize) -> io::Result<(u8, Vec<u8>)> {
+     let mut h = [0u8; 5];
+     r.read_exact(&mut h)?;
+     let n = u32::from_le_bytes(h[..4].try_into().unwrap()) as usize;
+@@ -86,7 +86,7 @@ impl Body {
+ }
+ 
+ /// A frame body being read: every field checks that the bytes are there.
+-struct Rd<'a>(&'a [u8]);
++pub(crate) struct Rd<'a>(pub(crate) &'a [u8]);
+ 
+ impl<'a> Rd<'a> {
+     fn take(&mut self, n: usize) -> anyhow::Result<&'a [u8]> {
+@@ -96,17 +96,17 @@ impl<'a> Rd<'a> {
+         Ok(a)
+     }
+     fn u8(&mut self) -> anyhow::Result<u8> { Ok(self.take(1)?[0]) }
+-    fn u32(&mut self) -> anyhow::Result<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
+-    fn u64(&mut self) -> anyhow::Result<u64> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap())) }
+-    fn bytes(&mut self) -> anyhow::Result<&'a [u8]> { let n = self.u32()? as usize; self.take(n) }
+-    fn str(&mut self) -> anyhow::Result<String> { Ok(String::from_utf8_lossy(self.bytes()?).into_owned()) }
++    pub(crate) fn u32(&mut self) -> anyhow::Result<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
++    pub(crate) fn u64(&mut self) -> anyhow::Result<u64> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap())) }
++    pub(crate) fn bytes(&mut self) -> anyhow::Result<&'a [u8]> { let n = self.u32()? as usize; self.take(n) }
++    pub(crate) fn str(&mut self) -> anyhow::Result<String> { Ok(String::from_utf8_lossy(self.bytes()?).into_owned()) }
+     fn words(&mut self) -> anyhow::Result<impl Iterator<Item = [u8; 4]> + 'a> {
+         let n = self.u32()? as usize;
+         let b = self.take(n.checked_mul(4).context("truncated message")?)?;
+         Ok(b.chunks_exact(4).map(|c| c.try_into().unwrap()))
+     }
+-    fn u32s(&mut self) -> anyhow::Result<Vec<u32>> { Ok(self.words()?.map(u32::from_le_bytes).collect()) }
+-    fn f32s(&mut self) -> anyhow::Result<Vec<f32>> { Ok(self.words()?.map(f32::from_le_bytes).collect()) }
++    pub(crate) fn u32s(&mut self) -> anyhow::Result<Vec<u32>> { Ok(self.words()?.map(u32::from_le_bytes).collect()) }
++    pub(crate) fn f32s(&mut self) -> anyhow::Result<Vec<f32>> { Ok(self.words()?.map(f32::from_le_bytes).collect()) }
+ }
+ 
+ /// What a worker says about itself.
+@@ -163,7 +163,7 @@ impl Remote {
+         write_frame(&mut self.s, op, body).map_err(|e| self.lost(e))
+     }
+ 
+-    fn recv(&mut self, want: u8) -> anyhow::Result<Vec<u8>> {
++    pub(crate) fn recv(&mut self, want: u8) -> anyhow::Result<Vec<u8>> {
+         let (op, b) = read_frame(&mut self.s).map_err(|e| self.lost(e))?;
+         if op == ERR { bail!("worker {}: {}", self.addr, Rd(&b).str().unwrap_or_else(|_| "error".into())); }
+         ensure!(op == want, "worker {}: unexpected answer {op}", self.addr);
+@@ -172,7 +172,7 @@ impl Remote {
+ 
+     // HELLO opens the device (possibly compiling kernels), LOAD uploads the weights.
+     // Restore the shorter inference timeout even when the worker refuses a load.
+-    fn startup_reply(&mut self, want: u8) -> anyhow::Result<Vec<u8>> {
++    pub(crate) fn startup_reply(&mut self, want: u8) -> anyhow::Result<Vec<u8>> {
+         let old = self.s.read_timeout()?;
+         self.s.set_read_timeout(Some(self.startup_timeout))?;
+         let result = self.recv(want);
+@@ -180,6 +180,16 @@ impl Remote {
+         result
+     }
+ 
++    /// Wait up to `secs` for an answer (`STRATA_RPC_TIMEOUT` overrides), and notice a worker that is gone by TCP
++    /// keepalive: a DeepSeek prompt chunk takes minutes.
++    pub(crate) fn patient(&mut self, secs: u64) -> anyhow::Result<()> {
++        let secs = std::env::var("STRATA_RPC_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(secs);
++        self.s.set_read_timeout(Some(Duration::from_secs(secs)))?;
++        socket2::SockRef::from(&self.s).set_tcp_keepalive(&socket2::TcpKeepalive::new()
++            .with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10)).with_retries(3))?;
++        Ok(())
++    }
++
+     pub fn hello(&mut self) -> anyhow::Result<Hello> {
+         self.send(HELLO, &Body::new().bytes(MAGIC).u32(VERSION).bytes(&key()).0)?;
+         let b = self.startup_reply(HELLO_OK)?;
+diff --git a/src/main.rs b/src/main.rs
+index 6dc69ee..f64d2c1 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -839,8 +839,13 @@ impl Engine {
+             return Ok(g);
+         }
+         if !self.rpc.is_empty() && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| rusting_strata::config::OWN_ARCHS.contains(&a)) {
+-            anyhow::bail!("--rpc needs a Qwen-family model");
++            anyhow::ensure!(Gguf::arch(path).as_deref() == Some("deepseek41"), "--rpc needs a Qwen-family model or DeepSeek V4.1");
++            anyhow::ensure!(self.rpc.len() == 1, "DeepSeek takes one --rpc worker");
+         }
++        rusting_strata::deepseek::rpc::use_worker(match self.rpc.as_slice() {
++            [a] => Some((a.clone(), split_arg(self.split.as_deref(), 2)?)),
++            _ => None,
++        });
+         // A model without an MTP head takes the head file next to it, unless a draft file is given or `--mtp 0`.
+         if self.gpu && self.aux_model_path().is_none() && self.mtp != Some(0) && !model_has_mtp(&g, false)
+             && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| !rusting_strata::config::OWN_ARCHS.contains(&a))
+@@ -3117,7 +3122,26 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+             anyhow::ensure!(engine.device.len() == 1, "rpc-worker uses one GPU");
+             anyhow::ensure!(engine.rpc.is_empty(), "rpc-worker does not take --rpc");
+             engine.gpu = true;
++            rusting_strata::gguf::TABLE_OPTIONAL.store(true, std::sync::atomic::Ordering::Relaxed);
+             let g = engine.open_model(&model)?;
++            let listen = || -> anyhow::Result<std::net::TcpListener> {
++                let l = std::net::TcpListener::bind(&addr).with_context(|| format!("cannot listen on {addr}"))?;
++                say!("listening on {}", l.local_addr()?);
++                if !l.local_addr()?.ip().is_loopback() && rusting_strata::gpu_model::rpc::key().is_empty() {
++                    say!("warning: no STRATA_RPC_KEY, so anyone who can reach this port can use the GPU. Set the same key on both machines.");
++                }
++                Ok(l)
++            };
++            if g.get("general.architecture").ok().and_then(|v| v.as_str()) == Some("deepseek41") {
++                rusting_strata::deepseek::chat::gpu_defaults();
++                engine.ds_env()?;
++                engine.own_reserve(&g);
++                engine.ds_threads();
++                let vram = if std::env::var("STRATA_DS_GPU").as_deref() == Ok("0") { 0 }
++                    else { backend::open(engine.backend.as_deref(), engine.device[0])?.mem_info()?.0 as u64 };
++                let place = rusting_strata::deepseek::rpc::Place { vram, remote_files: rusting_strata::weights::is_net_fs(&model) };
++                return rusting_strata::deepseek::rpc::serve_worker(&g, place, listen()?);
++            }
+             anyhow::ensure!(g.get("general.architecture").ok().and_then(|v| v.as_str()).is_none_or(|a| !rusting_strata::config::OWN_ARCHS.contains(&a)),
+                 "--rpc needs a Qwen-family model");
+             #[cfg(feature = "cvec")]
+@@ -3142,11 +3166,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+                 b.preflight(&types, false)?;
+                 Ok(b)
+             };
+-            let l = std::net::TcpListener::bind(&addr).with_context(|| format!("cannot listen on {addr}"))?;
+-            say!("listening on {}", l.local_addr()?);
+-            if !l.local_addr()?.ip().is_loopback() && rusting_strata::gpu_model::rpc::key().is_empty() {
+-                say!("warning: no STRATA_RPC_KEY, so anyone who can reach this port can use the GPU. Set the same key on both machines.");
+-            }
++            let l = listen()?;
+             let opts = rusting_strata::gpu_model::rpc::WorkerOpts { kv: format!("{k}/{v}"), llama_numerics: engine.llama_numerics,
+                 fixed_experts: engine.fixed_experts, vram_margin: margin };
+             rusting_strata::gpu_model::rpc::serve_worker(&m, &open, &opts, l)?;
+diff --git a/tests/deepseek_synthetic.rs b/tests/deepseek_synthetic.rs
+index bcd9c61..31470f4 100644
+--- a/tests/deepseek_synthetic.rs
++++ b/tests/deepseek_synthetic.rs
+@@ -47,17 +47,22 @@ const N_FF: usize = 256;
+ const N_VOCAB: usize = 64;
+ pub const N_EXPERT: usize = 8;
+ 
++/// Build five layers instead of two, as the real model has them: windows, two groups of compressed layers and Engram
++/// in two layers. Read under the tests' lock.
++static DEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ fn metadata(wide: bool) -> (Vec<u8>, u64) {
++    let deep = DEEP.load(std::sync::atomic::Ordering::Relaxed);
+     let mut kv = Vec::new();
+     let mut n = 0u64;
+     macro_rules! add { ($f:ident, $k:expr, $v:expr) => { $f(&mut kv, &format!("deepseek41.{}", $k), $v); n += 1; }; }
+     kv_str(&mut kv, "general.architecture", "deepseek41");
+     n += 1;
+-    add!(kv_u32, "block_count", 2);
++    add!(kv_u32, "block_count", if deep { 5 } else { 2 });
+     add!(kv_u32, "context_length", 8192);
+-    add!(kv_u32_arr, "attention.compress_ratios", &[0, 2]);
+-    add!(kv_u32_arr, "attention.kv_source_layers", &[1]);
+-    add!(kv_u32_arr, "attention.indexer.source_layers", &[1]);
++    add!(kv_u32_arr, "attention.compress_ratios", if deep { &[0, 2, 2, 1, 1] } else { &[0, 2] });
++    add!(kv_u32_arr, "attention.kv_source_layers", if deep { &[1, 3] } else { &[1] });
++    add!(kv_u32_arr, "attention.indexer.source_layers", if deep { &[1, 3] } else { &[1] });
+     add!(kv_u32, "embedding_length", N_EMBD as u32);
+     add!(kv_u32, "attention.head_count", if wide { 64 } else { 4 });
+     add!(kv_u32, "attention.key_length", if wide { 512 } else { 32 });
+@@ -77,8 +82,8 @@ fn metadata(wide: bool) -> (Vec<u8>, u64) {
+     add!(kv_u32, "expert_gating_func", 3);
+     add!(kv_u32, "expert_weights_norm", 1);
+     add!(kv_f32, "expert_weights_scale", 1.5);
+-    add!(kv_f32_arr, "swiglu_clamp_exp", &[10.0, 0.0]);
+-    add!(kv_f32_arr, "swiglu_clamp_shexp", &[10.0, 0.0]);
++    add!(kv_f32_arr, "swiglu_clamp_exp", if deep { &[10.0, 0.0, 10.0, 0.0, 10.0] } else { &[10.0, 0.0] });
++    add!(kv_f32_arr, "swiglu_clamp_shexp", if deep { &[10.0, 0.0, 10.0, 0.0, 10.0] } else { &[10.0, 0.0] });
+     add!(kv_f32, "rope.freq_base", 10000.0);
+     add!(kv_f32, "attention.compress_rope_freq_base", 160000.0);
+     add!(kv_f32, "rope.scaling.factor", 4.0);
+@@ -89,12 +94,12 @@ fn metadata(wide: bool) -> (Vec<u8>, u64) {
+     add!(kv_u32, "attention.indexer.key_length", 16);
+     add!(kv_u32, "attention.indexer.top_k", 8);
+     // Engram on layer 0: 3-grams, 2 heads per n-gram, 4 hashed columns of 8 floats.
+-    add!(kv_u32_arr, "ple.layers", &[0]);
++    add!(kv_u32_arr, "ple.layers", if deep { &[0, 2] } else { &[0] });
+     add!(kv_u32, "ple.ngram_size", 3);
+     add!(kv_u32, "ple.heads_per_ngram", 2);
+-    add!(kv_u32_arr, "ple.layer_multipliers", &[3, 5, 7]);
+-    add!(kv_u32_arr, "ple.head_offsets", &[0, 7, 18, 31]);
+-    add!(kv_u32_arr, "ple.head_vocab_sizes", &[7, 11, 13, 17]);
++    add!(kv_u32_arr, "ple.layer_multipliers", if deep { &[3, 5, 7, 11, 13, 17] } else { &[3, 5, 7] });
++    add!(kv_u32_arr, "ple.head_offsets", if deep { &[0, 7, 18, 31, 3, 9, 20, 25] } else { &[0, 7, 18, 31] });
++    add!(kv_u32_arr, "ple.head_vocab_sizes", if deep { &[7, 11, 13, 17, 11, 13, 17, 19] } else { &[7, 11, 13, 17] });
+     add!(kv_u32_arr, "engram.token_map", &(0..N_VOCAB as u32).map(|t| t % 40).collect::<Vec<_>>());
+     add!(kv_u32, "engram.pad_token_id", 0);
+     add!(kv_u32, "embedding_length_per_layer_input", 8);
+@@ -507,3 +512,70 @@ fn cuda_full_chunks() {
+     drop(g);
+     std::fs::remove_file(path).unwrap();
+ }
++
++/// `rpc-worker` in a process of its own computes the first layers, without the Engram table; this process the rest.
++/// Every logit is bit for bit that of one machine, for prompts in chunks, single tokens and a second conversation.
++#[test]
++fn a_worker_with_the_first_layers_gives_the_logits_of_one_machine() {
++    use common::EnvVar;
++    use rusting_strata::{deepseek::rpc::use_worker, gguf::MoeOptions};
++    use std::io::{BufRead, BufReader};
++    let lock = common::gpu_lock();
++    // STRATA_TEST_RPC_GPU=1: on the card (or a stand-in for one), where the sums may differ in the last bits.
++    let gpu = std::env::var("STRATA_TEST_RPC_GPU").as_deref() == Ok("1");
++    let _gpu = EnvVar::set(&lock, "STRATA_DS_GPU", if gpu { "1" } else { "0" });
++    let _chunk = EnvVar::set(&lock, "STRATA_DS_CHUNK", "3");
++    let dir = std::env::temp_dir().join(format!("strata_ds_rpc_{}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let (whole, model, table) = (dir.join("whole.gguf"), dir.join("model.gguf"), dir.join("engram.gguf"));
++    DEEP.store(true, std::sync::atomic::Ordering::Relaxed);
++    build_model(&whole, 8, false);
++    let cfg = DsConfig::from_gguf(&Gguf::open(&whole).unwrap()).unwrap();
++    let mut tensors = cfg.expected_tensors();
++    let at = tensors.iter().position(|(n, _)| n == "per_layer_token_embd.weight").unwrap();
++    write(&table, &[tensors.remove(at)], 0, false);
++    write(&model, &tensors, 8, false);
++    DEEP.store(false, std::sync::atomic::Ordering::Relaxed);
++    let g = Gguf::open_with_ple(&model, MoeOptions::default(), Some(table)).unwrap();
++    let talk = || {
++        mat::dev_free();
++        let mut m = DsModel::new(&g).unwrap();
++        let mut out = vec![m.prefill(&PROMPT[..8]), m.step(PROMPT[8]), m.prefill(&PROMPT[9..14]), m.step(PROMPT[14])];
++        m.reset();
++        out.extend([m.prefill(&PROMPT[4..]), m.step(3)]);
++        (m.layers(), out)
++    };
++    let (all, one) = talk();
++    assert_eq!(all, 0..5);
++    assert!(one.iter().flatten().all(|v| v.is_finite()));
++    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustingstrata"))
++        .args(["rpc-worker", "--addr", "127.0.0.1:0", "--model"]).arg(&model)
++        .stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
++    let mut log = BufReader::new(child.stderr.take().unwrap());
++    let mut addr = String::new();
++    let mut line = String::new();
++    while log.read_line(&mut line).unwrap() > 0 {
++        if let Some(a) = line.trim().rsplit_once("listening on ") { addr = a.1.to_string(); break; }
++        eprint!("{line}");
++        line.clear();
++    }
++    let rest = std::thread::spawn(move || log.lines().map_while(Result::ok).for_each(|l| eprintln!("worker: {l}")));
++    // The cuts of this model are before layers 1 and 3: one with each Engram layer on either side, one with both there.
++    let result = std::panic::catch_unwind(|| {
++        assert!(!addr.is_empty(), "the worker did not start");
++        for (split, first) in [([0.2, 0.8], 1), ([0.6, 0.4], 3), ([0.6, 0.4], 3)] {
++            use_worker(Some((addr.clone(), Some(split.to_vec()))));
++            let (here, two) = talk();
++            assert_eq!(here, first..5);
++            eprintln!("cut before layer {first}: max |two machines - one| = {:.2e}", worst(&two, &one));
++            if gpu { assert!(rel_l2(&two, &one) < 2e-2); } else { assert_eq!(two, one, "cut before layer {first}"); }
++        }
++    });
++    use_worker(None);
++    let _ = child.kill();
++    let _ = child.wait();
++    let _ = rest.join();
++    mat::dev_free();
++    std::fs::remove_dir_all(dir).unwrap();
++    if let Err(e) = result { std::panic::resume_unwind(e); }
++}
