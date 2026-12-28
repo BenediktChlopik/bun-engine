@@ -5,7 +5,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | patch | switch | from |
 |---|---|---|
 | 01 | `STRATA_DRAFTBRIDGE=1` (`rusting run --bridge`): MTP drafts merged with what followed the same words earlier; `STRATA_SPECFIT=1` (`--specfit`): checks only as many drafts as pay off | ours; [DraftBridge](https://arxiv.org/abs/2612.23924), [SpecFit](https://arxiv.org/abs/2610.15417) |
-| 02 | `STRATA_SAVED_HOST=1` (`rusting run` sets it on a card of 8 GB or less): the saved copy of the recurrent state, about 66 MB, is in RAM, so 1.9.1 places as many experts as 1.9.0 | ours; the cause: [upstream issue 656](https://github.com/RustingStudio/RustingStrata/issues/656) |
+| 02 \* | `STRATA_SAVED_HOST=1`: the saved copy of the recurrent state, about 66 MB, is in RAM, so 1.9.1 places as many experts as 1.9.0 | ours; the cause: [upstream issue 656](https://github.com/RustingStudio/RustingStrata/issues/656) |
 | 03 | `STRATA_LEND_PREFILL=1`: the buffer for reading prompts holds experts while a reply is written. One chat, a fixed `--chunk`. `STRATA_LEND_CHECK=1` compares the lent experts with the model file | [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79), adapted |
 | 04 | `STRATA_CPU_PREFETCH=1`: the thread that asks the SSD for experts starts before the CPU threads are pinned, so it does not share a core with one of them; `0`: no such thread | after [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655) |
 | 05 | `STRATA_EXPERT_TIERING=1`: experts that are in RAM are computed while the SSD reads the others; the sums keep their order | ours; idea: [Expert Tiering](https://arxiv.org/abs/2612.15161) |
@@ -15,12 +15,19 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 09 | `STRATA_KV_BLOCK_CACHE=MIB`: with the window in RAM, the blocks that the search picks stay on the card | after [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8), written anew; [PSA](https://arxiv.org/abs/2612.40067) |
 | 10 | `STRATA_CARD_KV_GROW=1`: with the window in RAM, two buffers on the card (about 270 MB each at 256K, `--kv q8`) start with room for 32K tokens and grow with the chat; until then experts use the room. One chat, a fixed `--chunk` | ours |
 | 11 | `STRATA_SWAP_DEFER=1`: experts change places beside the next token. `STRATA_PLE_WILLNEED=1`: a token's rows of the n-gram table are asked from the SSD at once | after [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c), two of its points |
+| 12 \* | `STRATA_ROW_PF=1568`, `STRATA_IQ3_FAST=1`: experts on a CPU without AVX-512 fetch their weights ahead and unpack IQ3 faster, same bits | ideas from Strata (MIT), code ours |
+| 13 | always on, a fix: 1.9.1 counted a window in RAM as video memory, so at 256K a 6 GB card got next to no experts | ours |
+| 14 \*\* | `STRATA_KV_STEPS=1`: a window in RAM takes its RAM as the chat grows, for every slot of `--parallel` | idea from Strata (MIT), code ours |
+| 15 | `STRATA_MTP_WINDOW=32768` \*\*: the draft head keeps the last 32,768 tokens. `STRATA_QSA_F16=1`: the search index in half the video memory, rounds a little differently | the first is an idea from Strata (MIT), code ours |
+| 16 \*\* | `STRATA_PF_LEND=1`, `STRATA_PF_PARK_MB=0` with `--chunk dynamic`: a prompt borrows the experts' video memory, so 2,048 instead of 512 tokens are read at once. With it 03 and 10 do nothing: they are the other way, for a fixed `--chunk` | idea from Strata (MIT), code ours |
 
-`rusting run --set NAME=VALUE` turns one on; `rusting tune` tries all of them and keeps what is faster. The two that change the answers it only reports.
+\* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
+turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
-**Checked without a card:** the engine's own tests (664 passed), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), and the kernels of 06 to 09 run on the
-CPU: `python3 tests/bantam/rusting_kernels_check.py`. That says nothing about speed.
+**Checked without a card:** the engine's own tests (675 passed), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
+CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
+same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16 as without, as long as the same experts are on the card. That says nothing about speed.
 
-Off unless asked, never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
+Never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

@@ -1,0 +1,567 @@
+bun-engine: the experts outside the video memory are computed faster on a CPU with AVX2 but without AVX-512 (Ryzen 1000 to 5000). Both off
+unless asked; "rusting run" sets them on a card of 8 GB or less. The results are the same bits (unit test same_bits_as_the_avx2_kernels).
+STRATA_ROW_PF=1568 (bytes): a weight row is requested from the RAM two rows before it is needed. STRATA_IQ3_FAST=1: signs and scales of an
+IQ3_XXS, IQ2_XXS or (AMD only) IQ3_S block are unpacked together, and 2 or 3 tokens of a draft check share one unpacking. Measured on 2
+cores of an Intel Xeon with the AVX2 code (examples/cpu_expert_bench.rs), weights read from RAM: IQ3_XXS 3.8 -> 7.3 GB/s, IQ3_S 5.2 -> 7.5.
+Not measured on a Ryzen. STRATA_FORCE_AVX2=1 (tests on a CPU with AVX-512) and STRATA_IQ3_FAST_ALL=1 (IQ3_S not only on AMD) are for tests.
+Ideas from Strata (row_prefetch.hpp, iq_avx2.cpp; MIT, github.com/Niko1221/Strata), code ours. Ours, for RustingStrata 1.9.1 by Vasyl
+Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Never run on a card.
+
+diff --git a/examples/cpu_expert_bench.rs b/examples/cpu_expert_bench.rs
+new file mode 100644
+index 00000000..eba5a114
+--- /dev/null
++++ b/examples/cpu_expert_bench.rs
+@@ -0,0 +1,77 @@
++//! Speed of the CPU experts on synthetic data (no model needed): one 2048x512 expert (gate, up) and its 512x2048 down,
++//! as Qwen4-35B-A3B has them. Prints GB/s of weights per thread for data in L2/L3 and for data in RAM.
++use rusting_strata::cpu_moe::{int_dot, int_dot4, quantize_q8k, Q8K};
++use rusting_strata::quant::GgmlType;
++use std::time::Instant;
++
++fn fill(buf: &mut [u8], ty: GgmlType, mut seed: u64) {
++    for c in buf.chunks_mut(8) {
++        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
++        let n = c.len();
++        c.copy_from_slice(&seed.to_le_bytes()[..n]);
++    }
++    let d = half::f16::from_f32(0.0123).to_le_bytes();
++    for b in buf.chunks_exact_mut(ty.block_bytes()) {
++        match ty {
++            GgmlType::Q6K => b[208..210].copy_from_slice(&d),
++            GgmlType::Q4K | GgmlType::Q5K => { b[0..2].copy_from_slice(&d); b[2..4].copy_from_slice(&d); }
++            _ => b[0..2].copy_from_slice(&d),
++        }
++    }
++}
++
++fn main() {
++    let threads: usize = std::env::args().nth(1).and_then(|v| v.parse().ok()).unwrap_or(1);
++    let only = std::env::args().nth(2).unwrap_or_default();
++    // Rows requested ahead, as the engine's own loops do it with STRATA_ROW_PF.
++    let ahead: usize = std::env::var("STRATA_ROW_PF").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
++    for (ty, name) in [(GgmlType::IQ3XXS, "IQ3_XXS"), (GgmlType::IQ3S, "IQ3_S"), (GgmlType::IQ4XS, "IQ4_XS"), (GgmlType::Q4K, "Q4_K"), (GgmlType::IQ2XXS, "IQ2_XXS"), (GgmlType::Q8_0, "Q8_0")] {
++        if !only.is_empty() && !only.split(',').any(|o| o == name) { continue; }
++        for (what, cols, rows) in [("gate/up", 2048usize, 1024usize), ("down", 512, 2048)] {
++            let rb = ty.row_bytes(cols as u64);
++            for (place, n_exp) in [("cache", 1usize), ("ram", 400)] {
++                let mut data = vec![0u8; rb * rows * n_exp];
++                fill(&mut data, ty, 0x9E3779B97F4A7C15);
++                let x: Vec<f32> = (0..cols).map(|i| ((i * 31 + 7) % 97) as f32 * 0.01 - 0.5).collect();
++                let xq: Vec<Q8K> = quantize_q8k(&x);
++                let x4: Vec<Vec<Q8K>> = (0..4).map(|k| quantize_q8k(&x.iter().map(|v| v + k as f32 * 0.01).collect::<Vec<_>>())).collect();
++                let d1 = int_dot(ty).unwrap();
++                let d4 = int_dot4(ty);
++                let run = |four: bool| -> f64 {
++                    let reps = if n_exp == 1 { 60 } else { 1 };
++                    let t0 = Instant::now();
++                    std::thread::scope(|s| {
++                        for t in 0..threads {
++                            let (data, xq, x4) = (&data, &xq, &x4);
++                            s.spawn(move || {
++                                let mut acc = 0f32;
++                                for _ in 0..reps {
++                                    for e in 0..n_exp {
++                                        let base = e * rows * rb;
++                                        let (a, b) = (rows * t / threads, rows * (t + 1) / threads);
++                                        for r in a..b {
++                                            let row = &data[base + r * rb..base + (r + 1) * rb];
++                                            #[cfg(target_arch = "x86_64")]
++                                            if ahead > 0 {
++                                                for l in (0..rb).step_by(64) {
++                                                    unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(row.as_ptr().wrapping_add(ahead + l) as *const i8) };
++                                                }
++                                            }
++                                            if four { acc += d4.unwrap()(row, [&x4[0], &x4[1], &x4[2], &x4[3]])[1]; } else { acc += d1(row, xq); }
++                                        }
++                                    }
++                                }
++                                std::hint::black_box(acc);
++                            });
++                        }
++                    });
++                    (reps * n_exp * rows * rb) as f64 / t0.elapsed().as_secs_f64() / 1e9
++                };
++                run(false);
++                let g1 = (0..3).map(|_| run(false)).fold(0.0, f64::max);
++                let g4 = if d4.is_some() { (0..3).map(|_| run(true)).fold(0.0, f64::max) } else { 0.0 };
++                println!("{name:8} {what:8} {place:6} 1 token {g1:6.2} GB/s   4 tokens at once {g4:6.2} GB/s of weights ({:.2} per token)", g4 * 4.0);
++            }
++        }
++    }
++}
+diff --git a/src/cpu_moe.rs b/src/cpu_moe.rs
+index f760b451..39d77897 100644
+--- a/src/cpu_moe.rs
++++ b/src/cpu_moe.rs
+@@ -39,6 +39,7 @@ mod kprefill;
+ mod avx_vnni;
+ pub(crate) mod partial_q8k;
+ pub(crate) mod q8o;
++pub(crate) mod iq3;
+ 
+ use crate::model::Model;
+ use crate::ops;
+@@ -2965,7 +2966,7 @@ mod avx2 {
+     pub fn dot_tq_v<const B: usize>(row: &[u8], xq: &[Q8K]) -> f32 { unsafe { dot_tq_v512::<B>(row, xq) } }
+ 
+     pub fn has_avx512_tq() -> bool {
+-        is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vl")
++        !super::force_avx2() && is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vl")
+             && is_x86_feature_detected!("avx512vnni") && is_x86_feature_detected!("avx512vbmi")
+     }
+ 
+@@ -3049,7 +3050,7 @@ mod avx2 {
+     }
+ 
+     pub fn has_avx512_vl() -> bool {
+-        is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vl")
++        !super::force_avx2() && is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vl")
+             && is_x86_feature_detected!("avx512vnni")
+     }
+ 
+@@ -4418,6 +4419,13 @@ fn prefer_shared_int() -> bool {
+         || (!cfg!(target_feature = "avx2") && std::env::var_os("STRATA_SCALAR").is_none()))
+ }
+ 
++/// `STRATA_FORCE_AVX2=1` (the name is Strata's): the kernels of a CPU with AVX2 but without AVX-512 and AVX-VNNI, such as
++/// a Ryzen 5000, on a newer CPU, to test and time them there.
++pub fn force_avx2() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("STRATA_FORCE_AVX2").as_deref() == Ok("1"))
++}
++
+ /// Selects the single-row integer kernel for `ty`.
+ ///
+ /// Dispatch order: shared integer path, optional AVX-512 (`STRATA_AVX512`),
+@@ -4515,6 +4523,7 @@ pub fn int_dot(ty: GgmlType) -> Option<fn(&[u8], &[Q8K]) -> f32> {
+                 return Some(dot);
+             }
+         }
++        if let Some(dot) = iq3::dot(ty) { return Some(dot); }
+         return match ty { GgmlType::IQ2XS => Some(avx2::dot_iq2xs), GgmlType::IQ3XXS => Some(avx2::dot_iq3xxs), GgmlType::IQ4XS => Some(avx2::dot_iq4xs), GgmlType::IQ4NL => Some(avx2::dot_iq4nl), GgmlType::IQ3S => Some(avx2::dot_iq3s), GgmlType::Q6K => Some(avx2::dot_q6k), GgmlType::Q5K => Some(avx2::dot_q5k), GgmlType::Q8_0 => Some(avx2::dot_q8_0), GgmlType::IQ2XXS => Some(avx2::dot_iq2xxs), GgmlType::IQ2S => Some(avx2::dot_iq2s), GgmlType::IQ1S => Some(avx2::dot_iq1s), GgmlType::IQ1M => Some(avx2::dot_iq1m), GgmlType::Q2K => Some(avx2::dot_q2k), GgmlType::Q3K => Some(avx2::dot_q3k), GgmlType::Q4K => Some(avx2::dot_q4k), GgmlType::Q2_0 => Some(avx2::dot_q2_0), GgmlType::TQ1_0 => Some(avx2::dot_tq1_0), GgmlType::PTQ1_0 => Some(avx2::dot_ptq1_0), GgmlType::PTQ1R => Some(avx2::dot_ptq1r), GgmlType::NVFP4 => Some(avx2::dot_nvfp4), GgmlType::Q4_0 => Some(avx2::dot_q4::<2>), GgmlType::Q4_1 => Some(avx2::dot_q4::<3>), GgmlType::Q5_0 => Some(avx2::dot_q4::<6>), GgmlType::Q5_1 => Some(avx2::dot_q4::<7>), _ => affine_dot1::<true>(ty) };
+     }
+     // A build without AVX2 gets here with STRATA_SCALAR: the SSSE3 kernels have the bits of the scalar ones below.
+@@ -4602,6 +4611,7 @@ pub fn int_dot4(ty: GgmlType) -> Option<fn(&[u8], [&[Q8K]; 4]) -> [f32; 4]> {
+                 return Some(dot4);
+             }
+         }
++        if let Some(dot4) = iq3::dot4(ty) { return Some(dot4); }
+         macro_rules! k { ($f:ident) => { Some(if vl { avx2::vl::$f } else { avx2::$f }) } }
+         return match ty { GgmlType::Q8_0 => k!(dot4_q8_0), GgmlType::IQ4NL => k!(dot4_iq4nl), GgmlType::Q5K => k!(dot4_q5k), GgmlType::Q6K => k!(dot4_q6k), GgmlType::Q4K => k!(dot4_q4k), GgmlType::Q2K => k!(dot4_q2k), GgmlType::Q3K => k!(dot4_q3k), GgmlType::IQ2XXS => k!(dot4_iq2xxs), GgmlType::IQ2XS => k!(dot4_iq2xs), GgmlType::IQ2S => k!(dot4_iq2s), GgmlType::IQ3XXS => k!(dot4_iq3xxs), GgmlType::IQ3S => k!(dot4_iq3s), GgmlType::IQ1S => k!(dot4_iq1s), GgmlType::IQ1M => k!(dot4_iq1m), GgmlType::Q2_0 => k!(dot4_q2_0), GgmlType::IQ4XS => k!(dot4_iq4xs), GgmlType::PTQ1_0 => Some(avx2::dot4_ptq1_0), GgmlType::PTQ1R => Some(avx2::dot4_ptq1r), _ => default_affine4::<true>(ty) };
+     }
+@@ -5197,6 +5207,7 @@ impl DecodeExpertScratch {
+         );
+         let next_a = [AtomicUsize::new(0), AtomicUsize::new(split * ga)];
+         let (rbg, rbd) = (gate.row_bytes(), down.row_bytes());
++        let pf = iq3::row_ahead();
+         #[cfg(target_feature = "avx2")]
+         let use_iq4xs = !gate_q8o && !gate_partial && gate.ty == GgmlType::IQ4XS && uses_avx2_dot(dg, avx2::dot_iq4xs);
+         #[cfg(target_feature = "avx2")]
+@@ -5244,9 +5255,11 @@ impl DecodeExpertScratch {
+                         while r < r_end {
+                             let (t, rr, lim) = if r < ff { (&ge, r, r_end.min(ff) - r) } else { (&ue, r - ff, r_end - r) };
+                             let mut k2 = 0;
++                            iq3::ahead_first(t.data, rr * rbg, lim * rbg, pf);
+                             while k2 + 2 <= lim {
+                                 let off0 = (rr + k2) * rbg;
+                                 let off1 = off0 + rbg;
++                                iq3::ahead(t.data, off0, 2 * rbg, pf);
+                                 let [v0, v1] = avx2::dot2_iq4xs_packed(&t.data[off0..off0 + rbg], &t.data[off1..off1 + rbg], xqp);
+                                 unsafe {
+                                     *ap.0.add(2 * j * ff + r + k2) = v0 * t.scale;
+@@ -5263,6 +5276,8 @@ impl DecodeExpertScratch {
+                     } else {
+                         for r in r_start..r_end {
+                             let (t, rr) = if r < ff { (&ge, r) } else { (&ue, r - ff) };
++                            if r == r_start || r == ff { iq3::ahead_first(t.data, rr * rbg, (r_end - r) * rbg, pf); }
++                            iq3::ahead(t.data, rr * rbg, rbg, pf);
+                             unsafe { *ap.0.add(2 * j * ff + r) = dg(&t.data[rr * rbg..(rr + 1) * rbg], xq) * t.scale; }
+                         }
+                     }
+@@ -5313,9 +5328,11 @@ impl DecodeExpertScratch {
+                         span(&de.data[r_start * rbd..r_end * rbd], rbd, x, de.scale, dst);
+                     } else if use_q4k_down {
+                         let mut r = r_start;
++                        iq3::ahead_first(de.data, r * rbd, (r_end - r) * rbd, pf);
+                         while r + 2 <= r_end {
+                             let off0 = r * rbd;
+                             let off1 = off0 + rbd;
++                            iq3::ahead(de.data, off0, 2 * rbd, pf);
+                             let [v0, v1] = avx2::dot2_rows_q4k(&de.data[off0..off0 + rbd], &de.data[off1..off1 + rbd], x);
+                             unsafe {
+                                 *op.0.add(j * ne + r) = v0 * de.scale;
+@@ -5327,7 +5344,11 @@ impl DecodeExpertScratch {
+                             unsafe { *op.0.add(j * ne + r) = dd(&de.data[r * rbd..(r + 1) * rbd], x) * de.scale; }
+                         }
+                     } else {
+-                        for r in r_start..r_end { unsafe { *op.0.add(j * ne + r) = dd(&de.data[r * rbd..(r + 1) * rbd], x) * de.scale; } }
++                        iq3::ahead_first(de.data, r_start * rbd, (r_end - r_start) * rbd, pf);
++                        for r in r_start..r_end {
++                            iq3::ahead(de.data, r * rbd, rbd, pf);
++                            unsafe { *op.0.add(j * ne + r) = dd(&de.data[r * rbd..(r + 1) * rbd], x) * de.scale; }
++                        }
+                     }
+                     #[cfg(not(target_feature = "avx2"))]
+                     for r in r_start..r_end { unsafe { *op.0.add(j * ne + r) = dd(&de.data[r * rbd..(r + 1) * rbd], x) * de.scale; } }
+@@ -5652,6 +5673,8 @@ impl MultiExpertScratch {
+         );
+         let next_a = [AtomicUsize::new(0), AtomicUsize::new(split * ga)];
+         let (rbg, rbd) = (gate.row_bytes(), down.row_bytes());
++        let pf = iq3::row_ahead();
++        let (dg23, dd23) = (iq3::dot23(gate.ty).filter(|_| !gate_partial && dgo.is_none()), iq3::dot23(down.ty).filter(|_| !down_partial));
+         let (g_exp, g_start, g_len, toks_flat) = (&self.g_exp, &self.g_start, &self.g_len, &self.toks_flat);
+         let xq = if gate_q8o { &[] } else { &self.xq[..hs.len()] };
+         let inputs_q8o = if gate_q8o { &self.inputs_q8o[..hs.len()] } else { &[] };
+@@ -5688,9 +5711,11 @@ impl MultiExpertScratch {
+                         while r < r_end {
+                             let (t, rr, lim) = if r < ff { (&ge, r, r_end.min(ff) - r) } else { (&ue, r - ff, r_end - r) };
+                             let mut k2 = 0;
++                            iq3::ahead_first(t.data, rr * rbg, lim * rbg, pf);
+                             while k2 + 2 <= lim {
+                                 let off0 = (rr + k2) * rbg;
+                                 let off1 = off0 + rbg;
++                                iq3::ahead(t.data, off0, 2 * rbg, pf);
+                                 let [v0, v1] = avx2::dot2_iq4xs_packed(&t.data[off0..off0 + rbg], &t.data[off1..off1 + rbg], x0);
+                                 unsafe {
+                                     *tp.0.add(2 * ff * at + r + k2) = v0 * t.scale;
+@@ -5752,6 +5777,9 @@ impl MultiExpertScratch {
+                     for r in r_start..r_end {
+                         let (t, rr) = if r < ff { (&ge, r) } else { (&ue, r - ff) };
+                         let o = unsafe { std::slice::from_raw_parts_mut(tp.0.add(2 * ff * at + r * gl), gl) };
++                        if r == r_start || r == ff { iq3::ahead_first(t.data, rr * rbg, (r_end - r) * rbg, pf); }
++                        iq3::ahead(t.data, rr * rbg, rbg, pf);
++                        if let Some(d23) = dg23 { iq3::row_group(&t.data[rr * rbg..(rr + 1) * rbg], |j| &xq[gtoks[j]][..], o, t.scale, dg, d23, dg4); continue; }
+                         row_group(&t.data[rr * rbg..(rr + 1) * rbg], gtoks, xq, o, t.scale, dg, dg4, dg8, dgo.map(|(a, b)| (a, b, xqf_slice)), None);
+                     }
+                 }
+@@ -5875,8 +5903,11 @@ impl MultiExpertScratch {
+                     let dst = unsafe { std::slice::from_raw_parts_mut(dp.0.add(ne * at + r_start), lim) };
+                     span(&de.data[r_start * rbd..r_end * rbd], rbd, x0, de.scale, dst);
+                 } else {
++                    iq3::ahead_first(de.data, r_start * rbd, (r_end - r_start) * rbd, pf);
+                     for r in r_start..r_end {
+                         let o = unsafe { std::slice::from_raw_parts_mut(dp.0.add(ne * at + r * gl), gl) };
++                        iq3::ahead(de.data, r * rbd, rbd, pf);
++                        if let Some(d23) = dd23 { iq3::row_group(&de.data[r * rbd..(r + 1) * rbd], |j| &act[j * act_blocks..(j + 1) * act_blocks], o, de.scale, dd, d23, dd4); continue; }
+                         row_group_with(&de.data[r * rbd..(r + 1) * rbd], gl, |j| &act[j * act_blocks..(j + 1) * act_blocks], o, de.scale, dd, dd4, dd8, None, dd16);
+                     }
+                 }
+diff --git a/src/cpu_moe/avx_vnni.rs b/src/cpu_moe/avx_vnni.rs
+index 53f4b565..a4749031 100644
+--- a/src/cpu_moe/avx_vnni.rs
++++ b/src/cpu_moe/avx_vnni.rs
+@@ -135,6 +135,7 @@ pub fn has_avx_vnni() -> bool {
+     *ON.get_or_init(|| {
+         std::env::var_os("STRATA_SCALAR").is_none()
+             && std::env::var("STRATA_NO_AVXVNNI").as_deref() != Ok("1")
++            && !super::force_avx2()
+             && is_x86_feature_detected!("avxvnni")
+     })
+ }
+diff --git a/src/cpu_moe/iq3.rs b/src/cpu_moe/iq3.rs
+new file mode 100644
+index 00000000..52b5e63f
+--- /dev/null
++++ b/src/cpu_moe/iq3.rs
+@@ -0,0 +1,278 @@
++//! CPU experts of IQ3_XXS, IQ3_S and IQ2_XXS files on an AVX2 CPU without AVX-512 (Ryzen 1000 to 5000, Core up to the 11th
++//! generation), and read-ahead of weight rows for every type. bun-engine patch; both are off unless asked for:
++//!
++//! - `STRATA_IQ3_FAST=1`: the signs and scales of a 256-weight block are unpacked together in vector registers instead of
++//!   one table lookup per eight weights, the codebook is read with plain loads instead of a gather (slow on AMD), and two
++//!   or three tokens of a draft check that share an expert unpack its rows once. The integer sums sit in the same lanes
++//!   and are added in the same order as in `avx2`, so the results are the same bits.
++//! - `STRATA_ROW_PF=BYTES`: ask for a weight row this many bytes before it is needed. The experts outside VRAM are cold
++//!   memory, and a row is then on its way while the rows before it are computed. Reads nothing by itself.
++//!
++//! The read-ahead and the byte-spread of IQ3_S's ninth index bit are ideas of Strata (`row_prefetch.hpp`, `iq_avx2.cpp`,
++//! MIT, github.com/Niko1221/Strata); the code is ours.
++
++use super::Q8K;
++use std::sync::OnceLock;
++
++/// `STRATA_ROW_PF`: how far ahead weight rows are requested, in bytes (0: off).
++pub(crate) fn row_ahead() -> usize {
++    static N: OnceLock<usize> = OnceLock::new();
++    *N.get_or_init(|| std::env::var("STRATA_ROW_PF").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0).min(1 << 20))
++}
++
++/// Request the `len` bytes at `data[at + ahead..]`. An address past the matrix is not an error: a prefetch cannot fault.
++#[inline(always)]
++pub(crate) fn ahead(data: &[u8], at: usize, len: usize, ahead: usize) {
++    if ahead == 0 { return; }
++    #[cfg(target_arch = "x86_64")]
++    {
++        let p = data.as_ptr().wrapping_add(at + ahead) as usize;
++        let mut line = p & !63;
++        while line < p + len {
++            unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(line as *const i8) };
++            line += 64;
++        }
++    }
++    #[cfg(not(target_arch = "x86_64"))]
++    let _ = (data, at, len);
++}
++
++/// The first rows of a chunk, which no row before them has requested.
++#[inline(always)]
++pub(crate) fn ahead_first(data: &[u8], at: usize, rest: usize, distance: usize) {
++    if distance > 0 { ahead(data, at, distance.min(rest), 1); }
++}
++
++pub(crate) type Dot<const N: usize> = fn(&[u8], [&[Q8K]; N]) -> [f32; N];
++
++/// One weight row with the tokens that share its expert: four at a time, then three, two or one, each with one unpacking.
++#[inline]
++pub(crate) fn row_group<'a>(w: &[u8], xq: impl Fn(usize) -> &'a [Q8K], o: &mut [f32], scale: f32, dot: fn(&[u8], &[Q8K]) -> f32,
++                            (dot2, dot3): (Dot<2>, Dot<3>), dot4: Option<Dot<4>>) {
++    let mut j = 0;
++    while let (Some(dot4), true) = (dot4, j + 4 <= o.len()) {
++        for (o, v) in o[j..j + 4].iter_mut().zip(dot4(w, [xq(j), xq(j + 1), xq(j + 2), xq(j + 3)])) { *o = v * scale; }
++        j += 4;
++    }
++    match o.len() - j {
++        0 => {}
++        1 => o[j] = dot(w, xq(j)) * scale,
++        2 => for (o, v) in o[j..].iter_mut().zip(dot2(w, [xq(j), xq(j + 1)])) { *o = v * scale; },
++        3 => for (o, v) in o[j..].iter_mut().zip(dot3(w, [xq(j), xq(j + 1), xq(j + 2)])) { *o = v * scale; },
++        _ => for (j, o) in o.iter_mut().enumerate().skip(j) { *o = dot(w, xq(j)) * scale; },
++    }
++}
++
++#[cfg(not(target_feature = "avx2"))]
++mod kernels {
++    use super::*;
++    use crate::quant::GgmlType;
++    pub(crate) fn dot(_ty: GgmlType) -> Option<fn(&[u8], &[Q8K]) -> f32> { None }
++    pub(crate) fn dot4(_ty: GgmlType) -> Option<Dot<4>> { None }
++    pub(crate) fn dot23(_ty: GgmlType) -> Option<(Dot<2>, Dot<3>)> { None }
++}
++pub(crate) use kernels::{dot, dot23, dot4};
++
++#[cfg(target_feature = "avx2")]
++mod kernels {
++    use super::*;
++    use crate::quant::{GgmlType, tables::*};
++    use std::arch::x86_64::*;
++
++    fn on() -> bool {
++        static ON: OnceLock<bool> = OnceLock::new();
++        *ON.get_or_init(|| std::env::var("STRATA_IQ3_FAST").as_deref() == Ok("1") && std::env::var_os("STRATA_SCALAR").is_none()
++            && !super::super::avx2::has_avx512_vl())
++    }
++
++    /// AMD runs a gather as a few dozen micro-operations; IQ3_S's own kernel is built on one.
++    fn amd() -> bool {
++        static AMD: OnceLock<bool> = OnceLock::new();
++        *AMD.get_or_init(|| {
++            let id = __cpuid(0);
++            [id.ebx, id.edx, id.ecx].map(u32::to_le_bytes) == [*b"Auth", *b"enti", *b"cAMD"] || std::env::var_os("STRATA_IQ3_FAST_ALL").is_some()
++        })
++    }
++
++    pub(crate) fn dot(ty: GgmlType) -> Option<fn(&[u8], &[Q8K]) -> f32> {
++        if !on() { return None; }
++        match ty {
++            GgmlType::IQ3XXS => Some(|w, x| iq3xxs(w, [x])[0]),
++            GgmlType::IQ2XXS => Some(|w, x| iq2xxs(w, [x])[0]),
++            GgmlType::IQ3S if amd() => Some(|w, x| iq3s(w, [x])[0]),
++            _ => None,
++        }
++    }
++    pub(crate) fn dot4(ty: GgmlType) -> Option<Dot<4>> {
++        if !on() { return None; }
++        match ty {
++            GgmlType::IQ3XXS => Some(iq3xxs::<4>), GgmlType::IQ2XXS => Some(iq2xxs::<4>), GgmlType::IQ3S if amd() => Some(iq3s::<4>),
++            _ => None,
++        }
++    }
++    /// Two and three tokens that read the same expert (a draft check): one unpacking instead of one a token.
++    pub(crate) fn dot23(ty: GgmlType) -> Option<(Dot<2>, Dot<3>)> {
++        if !on() { return None; }
++        match ty {
++            GgmlType::IQ3XXS => Some((iq3xxs::<2>, iq3xxs::<3>)), GgmlType::IQ2XXS => Some((iq2xxs::<2>, iq2xxs::<3>)),
++            GgmlType::IQ3S if amd() => Some((iq3s::<2>, iq3s::<3>)),
++            _ => None,
++        }
++    }
++
++    #[inline(always)]
++    unsafe fn scale(b: &[u8], d: f32) -> __m256 { unsafe { _mm256_set1_ps(half::f16::from_le_bytes([b[0], b[1]]).to_f32() * d) } }
++    #[inline(always)]
++    unsafe fn q8(y: &Q8K, i: usize) -> __m256i { unsafe { _mm256_loadu_si256(y.qs.as_ptr().add(i) as *const __m256i) } }
++    /// Byte k of a 32-byte vector picks sign byte k / 8 of a word, then `bits()` its bit k % 8.
++    #[inline(always)]
++    unsafe fn spread() -> __m256i { unsafe { _mm256_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3) } }
++    #[inline(always)]
++    unsafe fn bits() -> __m256i { unsafe { _mm256_set1_epi64x(0x8040201008040201u64 as i64) } }
++    /// All ones where the word's sign bit is set.
++    #[inline(always)]
++    unsafe fn negative(word: i32, spread: __m256i, bits: __m256i) -> __m256i { unsafe {
++        _mm256_cmpeq_epi8(_mm256_and_si256(_mm256_shuffle_epi8(_mm256_set1_epi32(word), spread), bits), bits)
++    } }
++    /// Keeps the compiler from replacing the reads of a small table just stored from a vector by slower lane extracts.
++    #[inline(always)]
++    fn settle<T>(t: &mut T) { unsafe { std::arch::asm!("/* {0} */", in(reg) t, options(nostack, preserves_flags)) } }
++
++    /// Eight words of four 7-bit sign fields and a 4-bit scale: the 32 sign bits of each word (the eighth bit of a field
++    /// is its parity) and its scale `2 s + 1` in both halves.
++    #[inline(always)]
++    unsafe fn signs_scales(a: __m256i) -> ([i32; 8], [i32; 8]) { unsafe {
++        let m = |v: i32| _mm256_set1_epi32(v);
++        let x = _mm256_or_si256(
++            _mm256_or_si256(_mm256_and_si256(a, m(0x7f)), _mm256_and_si256(_mm256_add_epi32(a, a), m(0x7f00))),
++            _mm256_or_si256(_mm256_and_si256(_mm256_slli_epi32::<2>(a), m(0x7f0000)), _mm256_and_si256(_mm256_slli_epi32::<3>(a), m(0x7f000000))));
++        let par = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, -128, -128, 0, -128, 0, 0, -128, -128, 0, 0, -128, 0, -128, -128, 0));
++        let low = _mm256_set1_epi8(15);
++        let p = _mm256_xor_si256(_mm256_shuffle_epi8(par, _mm256_and_si256(x, low)),
++                                 _mm256_shuffle_epi8(par, _mm256_and_si256(_mm256_srli_epi16::<4>(x), low)));
++        let (mut sg, mut sc) = ([0i32; 8], [0i32; 8]);
++        _mm256_storeu_si256(sg.as_mut_ptr() as *mut __m256i, _mm256_or_si256(x, p));
++        let s = _mm256_srli_epi32::<28>(a);
++        let s = _mm256_add_epi32(s, s);
++        _mm256_storeu_si256(sc.as_mut_ptr() as *mut __m256i, _mm256_or_si256(_mm256_or_si256(s, _mm256_slli_epi32::<16>(s)), m(0x00010001)));
++        (sg, sc)
++    } }
++
++    /// One sub-block of 32 weights for `N` tokens: |w| times the signed activation, times the scale.
++    #[inline(always)]
++    unsafe fn apply<const N: usize>(sum: &mut [__m256i; N], grid: __m256i, neg: __m256i, sc: __m256i, xq: &[&[Q8K]; N], i: usize, at: usize) { unsafe {
++        let one = _mm256_or_si256(neg, _mm256_set1_epi8(1));
++        for k in 0..N {
++            let x = q8(&xq[k][i], at);
++            // The same value either way: `sign` is one step a token where the mask was made ±1 once.
++            let x = if N == 1 { _mm256_sub_epi8(_mm256_xor_si256(x, neg), neg) } else { _mm256_sign_epi8(x, one) };
++            sum[k] = _mm256_add_epi32(sum[k], _mm256_madd_epi16(_mm256_maddubs_epi16(grid, x), sc));
++        }
++    } }
++
++    #[inline]
++    fn iq3xxs<const N: usize>(row: &[u8], xq: [&[Q8K]; N]) -> [f32; N] { unsafe {
++        let (sp, bi) = (spread(), bits());
++        let mut acc = [_mm256_setzero_ps(); N];
++        for (i, b) in row.chunks_exact(98).enumerate() {
++            let (mut sg, sc) = signs_scales(_mm256_loadu_si256(b.as_ptr().add(66) as *const __m256i));
++            settle(&mut sg);
++            let mut sum = [_mm256_setzero_si256(); N];
++            for ib in 0..8 {
++                let q = b.as_ptr().add(2 + 8 * ib);
++                let g = |k: usize| *IQ3XXS_GRID.get_unchecked(*q.add(k) as usize) as i32;
++                let grid = _mm256_set_epi32(g(7), g(6), g(5), g(4), g(3), g(2), g(1), g(0));
++                apply(&mut sum, grid, negative(sg[ib], sp, bi), _mm256_set1_epi32(sc[ib]), &xq, i, 32 * ib);
++            }
++            for k in 0..N { acc[k] = _mm256_fmadd_ps(scale(b, xq[k][i].d), _mm256_cvtepi32_ps(sum[k]), acc[k]); }
++        }
++        acc.map(|a| 0.25 * super::super::avx2::hsum(a))
++    } }
++
++    /// IQ2_XXS: eight pairs of words, four codebook bytes and the same sign-and-scale word as IQ3_XXS.
++    #[inline]
++    fn iq2xxs<const N: usize>(row: &[u8], xq: [&[Q8K]; N]) -> [f32; N] { unsafe {
++        let (sp, bi) = (spread(), bits());
++        let mut acc = [_mm256_setzero_ps(); N];
++        for (i, b) in row.chunks_exact(66).enumerate() {
++            let p = b.as_ptr().add(2);
++            let (v0, v1) = (_mm256_loadu_ps(p as *const f32), _mm256_loadu_ps(p.add(32) as *const f32));
++            let odd = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_castps_si256(_mm256_shuffle_ps::<0b11_01_11_01>(v0, v1)));
++            let (mut sg, sc) = signs_scales(odd);
++            settle(&mut sg);
++            let mut sum = [_mm256_setzero_si256(); N];
++            for ib in 0..8 {
++                let q = p.add(8 * ib);
++                let g = |k: usize| *IQ2XXS_GRID.get_unchecked(*q.add(k) as usize) as i64;
++                let grid = _mm256_set_epi64x(g(3), g(2), g(1), g(0));
++                apply(&mut sum, grid, negative(sg[ib], sp, bi), _mm256_set1_epi32(sc[ib]), &xq, i, 32 * ib);
++            }
++            for k in 0..N { acc[k] = _mm256_fmadd_ps(scale(b, xq[k][i].d), _mm256_cvtepi32_ps(sum[k]), acc[k]); }
++        }
++        acc.map(|a| 0.125 * super::super::avx2::hsum(a))
++    } }
++
++    #[inline]
++    fn iq3s<const N: usize>(row: &[u8], xq: [&[Q8K]; N]) -> [f32; N] { unsafe {
++        let (sp, bi) = (spread(), bits());
++        let word = |b: &[u8], i: usize| i32::from_le_bytes(b[i..i + 4].try_into().unwrap());
++        let mut acc = [_mm256_setzero_ps(); N];
++        for (i, b) in row.chunks_exact(110).enumerate() {
++            // The 64 codebook indices of the block: eight low bits each, and the ninth from one bit of `qh`.
++            let mut ix = [0u16; 64];
++            for h in 0..2 {
++                // Quarters swapped first, so that the two unpacks give the indices in order.
++                let lo = _mm256_permute4x64_epi64::<0xD8>(_mm256_loadu_si256(b.as_ptr().add(2 + 32 * h) as *const __m256i));
++                let hi = _mm256_permute4x64_epi64::<0xD8>(_mm256_shuffle_epi8(_mm256_set1_epi32(word(b, 66 + 4 * h)), sp));
++                let hi = _mm256_min_epu8(_mm256_and_si256(hi, bi), _mm256_set1_epi8(1));
++                let p = ix.as_mut_ptr().add(32 * h) as *mut __m256i;
++                _mm256_storeu_si256(p, _mm256_unpacklo_epi8(lo, hi));
++                _mm256_storeu_si256(p.add(1), _mm256_unpackhi_epi8(lo, hi));
++            }
++            settle(&mut ix);
++            let mut sum = [_mm256_setzero_si256(); N];
++            for ib in 0..8 {
++                let q = &ix[8 * ib..8 * ib + 8];
++                let g = |k: usize| *IQ3S_GRID.get_unchecked(*q.get_unchecked(k) as usize) as i32;
++                let grid = _mm256_set_epi32(g(7), g(6), g(5), g(4), g(3), g(2), g(1), g(0));
++                let ls = _mm256_set1_epi16(2 * (b[106 + ib / 2] >> (4 * (ib % 2)) & 0xF) as i16 + 1);
++                apply(&mut sum, grid, negative(word(b, 74 + 4 * ib), sp, bi), ls, &xq, i, 32 * ib);
++            }
++            for k in 0..N { acc[k] = _mm256_fmadd_ps(scale(b, xq[k][i].d), _mm256_cvtepi32_ps(sum[k]), acc[k]); }
++        }
++        acc.map(|a| super::super::avx2::hsum(a))
++    } }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        use crate::cpu_moe::{avx2, quantize_q8k};
++
++        /// Random rows of each type: every kernel above gives the bits of the engine's own AVX2 kernel, for one to four tokens.
++        #[test]
++        fn same_bits_as_the_avx2_kernels() {
++            let mut seed = 0x2545F4914F6CDD1Du64;
++            let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
++            for (ty, bb) in [(GgmlType::IQ3XXS, 98usize), (GgmlType::IQ2XXS, 66), (GgmlType::IQ3S, 110)] {
++                for blocks in [1usize, 2, 8] {
++                    for _ in 0..200 {
++                        let mut row: Vec<u8> = (0..blocks * bb).map(|_| next() as u8).collect();
++                        for b in row.chunks_exact_mut(bb) { b[..2].copy_from_slice(&half::f16::from_f32(0.001 + (next() % 100) as f32 * 1e-4).to_le_bytes()); }
++                        let xs: Vec<Vec<Q8K>> = (0..4).map(|_| quantize_q8k(&(0..blocks * 256).map(|_| (next() % 2001) as f32 * 1e-3 - 1.0).collect::<Vec<_>>())).collect();
++                        let x: [&[Q8K]; 4] = std::array::from_fn(|k| &xs[k][..]);
++                        let (want, one, two, three, four): (Vec<f32>, f32, [f32; 2], [f32; 3], [f32; 4]) = match ty {
++                            GgmlType::IQ3XXS => (x.iter().map(|x| avx2::dot_iq3xxs(&row, x)).collect(), iq3xxs(&row, [x[0]])[0], iq3xxs(&row, [x[0], x[1]]), iq3xxs(&row, [x[0], x[1], x[2]]), iq3xxs(&row, x)),
++                            GgmlType::IQ2XXS => (x.iter().map(|x| avx2::dot_iq2xxs(&row, x)).collect(), iq2xxs(&row, [x[0]])[0], iq2xxs(&row, [x[0], x[1]]), iq2xxs(&row, [x[0], x[1], x[2]]), iq2xxs(&row, x)),
++                            _ => (x.iter().map(|x| avx2::dot_iq3s(&row, x)).collect(), iq3s(&row, [x[0]])[0], iq3s(&row, [x[0], x[1]]), iq3s(&row, [x[0], x[1], x[2]]), iq3s(&row, x)),
++                        };
++                        let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
++                        assert_eq!(one.to_bits(), want[0].to_bits(), "{} one token", ty.name());
++                        assert_eq!(bits(&two), bits(&want[..2]), "{} two tokens", ty.name());
++                        assert_eq!(bits(&three), bits(&want[..3]), "{} three tokens", ty.name());
++                        assert_eq!(bits(&four), bits(&want), "{} four tokens", ty.name());
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/src/host_attn.rs b/src/host_attn.rs
+index 87dfa5f6..8610e927 100644
+--- a/src/host_attn.rs
++++ b/src/host_attn.rs
+@@ -99,7 +99,7 @@ fn chunk(a: &HostAttn, q: &[f32], lim: &[usize], p0: usize, p1: usize, q8_fast:
+     #[cfg(not(target_arch = "x86_64"))]
+     let _ = (q8_fast, heads);
+     #[cfg(target_arch = "x86_64")]
+-    if a.mode == 2 && a.hd % 32 == 0 && std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw") {
++    if a.mode == 2 && a.hd % 32 == 0 && !crate::cpu_moe::force_avx2() && std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw") {
+         let grp = a.nh / a.nkv;
+         macro_rules! go { ($($g:literal),*; $($t:literal),*) => { go!(@g [$($g),*] [$($t),*]) };
+             (@g [$($g:literal),*] $ts:tt) => { match grp { $( $g => go!(@t $g $ts), )* _ => None } };
+@@ -212,7 +212,7 @@ mod avx512 {
+         let mut sc = vec![f32::NEG_INFINITY; rows * n];
+         let qp = q.as_ptr();
+         unsafe {
+-            if nb == 8 && std::is_x86_feature_detected!("avx512vnni") {
++            if nb == 8 && !crate::cpu_moe::force_avx2() && std::is_x86_feature_detected!("avx512vnni") {
+                 kscores_vnni::<G, T>(a, q, lim, p0, p1, &mut sc);
+             } else {
+                 for p in p0..p1 {

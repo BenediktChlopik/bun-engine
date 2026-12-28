@@ -30,12 +30,15 @@ def serve(args):
     """the stand-in for tune and check: speeds and answers follow the settings"""
     value = lambda k: args[args.index(k) + 1] if k in args else None
     env, chunk = os.environ, value("--chunk")
+    lent = "STRATA_PF_LEND" in env
+    if lent and chunk == "dynamic":  # a prompt borrows the experts' room (patch 16): what counts is the most it takes at once
+        chunk = env["STRATA_CHUNK_MAX"]
     if chunk == "4096":
         sys.exit("error: out of video memory")
     gen = 28 + {None: 0, "0": 0, "1": 3, "2": 2, "4": 0}.get(value("--mtp"), 1) + 2 * ("STRATA_DRAFTBRIDGE" in env) + 1.5 * (value("--vram-margin") == "256")
-    gen += {"1024": -1, "dynamic": -9}.get(chunk, 0) + 10 * (env.get("STRATA_ROUTE_NEAR") == "1.5") + (env.get("STRATA_MOE_PREFETCH") == "1") - 3 * (env.get("STRATA_ADAPT_EVERY") == "4")
-    gen += 1.5 * (env.get("STRATA_LEND_PREFILL") == "1") + 9 * ("STRATA_COPRUNE" in env) - 2 * ("STRATA_SWAP_DEFER" in env)
-    reads = {"512": 350, "1024": 360, "2048": 420, "dynamic": 900}[chunk] * (1.4 if "STRATA_TURING_I8" in env else 1)
+    gen += ({"512": -9} if lent else {"1024": -1, "dynamic": -9}).get(chunk, 0) + 10 * (env.get("STRATA_ROUTE_NEAR") == "1.5") + (env.get("STRATA_MOE_PREFETCH") == "1")
+    gen += 1.5 * (env.get("STRATA_LEND_PREFILL") == "1") + 9 * ("STRATA_COPRUNE" in env) - 2 * ("STRATA_SWAP_DEFER" in env) - 3 * (env.get("STRATA_ADAPT_EVERY") == "4")
+    reads = ({"512": 900, "1024": 420, "2048": 350} if lent else {"512": 350, "1024": 360, "2048": 420, "dynamic": 900})[chunk] * (1.4 if "STRATA_TURING_I8" in env else 1)
     if "STRATA_KPROF" in env:
         def end(*_):
             print("kprof: kernel      total ms    calls    avg us      %\nkprof: qsa_attn g4x2z1 b256   750.00  10  9.00  75.0%\n"
@@ -98,8 +101,13 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run")
     check("the GTX 16 is taken by itself", code == 0 and "cards=1 order=PCI_BUS_ID" in out, out)
     check("local address, no web page, CUDA", "--addr 127.0.0.1:8080 --no-webui" in out and "--backend cuda --device 0" in out, out)
-    check("256K on a 6 GB card: the settings that start (issue #24)", "--ctx 262144" in out and "--kv q8 --kv-host all --chunk 512" in out, out)
-    check("6 GB card: the saved copy goes to the RAM (patch 02)", "STRATA_SAVED_HOST=1" in out, out)
+    check("256K on a 6 GB card: the window in RAM, prompts borrow the experts' room", "--ctx 262144" in out and "--kv q8 --kv-host all --chunk dynamic" in out, out)
+    check("6 GB card: the switches of our patches", all(x in out for x in ("STRATA_SAVED_HOST=1", "STRATA_IQ3_FAST=1", "STRATA_ROW_PF=1568", "STRATA_KV_STEPS=1",
+          "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and "QSA_F16" not in out and "TURING_I8" not in out, out)
+    code, out = rusting("run", STRATA_CHUNK_MAX="4096")
+    check("a switch of your own wins", "STRATA_CHUNK_MAX" not in out and "STRATA_PF_LEND=1" in out, out)
+    code, out = rusting("run", "--plain")
+    check("--plain: none of them, and the settings that start without (issue #24)", "STRATA_" not in out and "--kv q8 --kv-host all --chunk 512" in out, out)
     code, out = rusting("run", STRATA_SAVED_HOST="0")
     check("STRATA_SAVED_HOST=0 leaves it on the card", "STRATA_SAVED_HOST" not in out, out)
     code, out = rusting("run", "--main", "2")
@@ -107,8 +115,9 @@ with tempfile.TemporaryDirectory() as d:
     check("a larger card decides by itself", "--ctx 262144" in out and "--kv" not in out and "--chunk" not in out, out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
+    check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
     code, out = rusting("run", "--", "--chunk", "256")
-    check("256K: own values win", "--chunk 256" in out and "--chunk 512" not in out and "--kv q8" in out, out)
+    check("256K: own values win", "--chunk 256" in out and "--chunk dynamic" not in out and "--kv q8" in out, out)
     code, out = rusting("run", Q4_HOST="0.0.0.0")
     check("Q4_HOST opens it to the network", "--addr 0.0.0.0:8080" in out, out)
     code, out = rusting("run")
@@ -136,7 +145,7 @@ with tempfile.TemporaryDirectory() as d:
           code == 0 and "cards=1 " in out and "args=calibrate --backend cuda --device 0" in out
           and "--ctx 262144 --minutes 5" in out and out.count("--kv q4") == 2 and "--kv q8" not in out and "--kv-host all --chunk-values 512" in out and "--chunk 512" not in out and "--addr" not in out, out)
     code, out = rusting("run", "--fast")
-    check("--fast: small KV, one draft, context drafts", "--kv q4 --kv-host all --chunk 512 --spec-type ngram-mod --mtp 1" in out and "--kv q8" not in out, out)
+    check("--fast: small KV, one draft, context drafts", "--kv q4 --kv-host all --chunk dynamic --spec-type ngram-mod --mtp 1" in out and "--kv q8" not in out, out)
     check("--fast: context drafts may be longer than --mtp", "drafts=,,8" in out, out)
     code, out = rusting("run", "--fast", STRATA_SNAP_DRAFTS="3")
     check("--fast: an own draft length stays", "drafts=,,3" in out, out)
@@ -164,7 +173,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--tail-skip", "6")
     check("--tail-skip arrives", code == 0 and "--tail-skip 6" in out, out)
     code, out = rusting("run", "--kv-host", "none")
-    check("--kv-host none leaves the window on the card", "--kv q8 --chunk 512" in out and "--kv-host" not in out, out)
+    check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
     # tune and check
     script(d + "/server", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
@@ -176,27 +185,33 @@ with tempfile.TemporaryDirectory() as d:
     check("tune --dry-run starts nothing", code == 0 and "rusting run" in out and not tuned(), out)
     code, out = rusting("tune", "--dry-run", "--main", "0", "--mtp", "0", **fast)
     check("tune: card 0 and 0 drafts are values, not \"off\"", code == 0 and "--main 0" in out and "--mtp 0" in out, out)
+    code, out = rusting("tune", "--plain", "--tokens", "8", **fast)
+    line = tuned().splitlines()[-1] if tuned() else ""
+    check("tune --plain: from the engine's own way on; experts in the prompt buffer (patches 03 and 10)", code == 0 and all(x in line for x in ("--plain", "--chunk 2048", "STRATA_LEND_PREFILL=1"))
+          and all(x in out for x in ("pieces as big as each prompt needs", "prompt buffer between prompts", "buffers on the card grow with the chat")) and "PF_LEND" not in line, line + "\n" + out)
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
-    check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "--chunk 2048", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
-    check("tune tries every switch of the patches", all(x in out for x in ("prompt buffer between prompts", "outside the pinned CPU threads", "in RAM while others load",
-          "n-gram table at once", "beside the next token", "buffers on the card grow with the chat", "experts on the card alone", "64 MB of it on the card", "128 MB of it", "LuckySpec", "CECAR", "--tail-skip")), out)
-    with open(ROOT + "/scripts/rusting_tune.py") as f:
-        tuner = f.read()
+    check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
+    check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "rows not fetched ahead",
+          "n-gram table at once", "beside the next token", "experts on the card alone", "64 MB of it on the card", "128 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
+    known = "".join(open(ROOT + "/scripts/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
-    left = sorted(n for n in names - {"STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_LEND_CHECK", "STRATA_LORA_HOST"} if n not in tuner)  # --bridge, --specfit; a self-test; the engine's own, in a moved line
-    check("tune knows every switch that a patch reads", len(names) > 12 and not left, "%s missing of %s" % (left, sorted(names)))
+    known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
+    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE"  # for tests
+    known += " STRATA_LORA_HOST STRATA_KV_WINDOW STRATA_NO_DP4A STRATA_SCALAR"  # the engine's own, in a line that a patch moves
+    left = sorted(n for n in names if not re.search(n + r"\b", known))
+    check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))
     check("tune keeps ours where they are faster, not where they are slower",
-          all(x in line for x in ("STRATA_LEND_PREFILL=1", "STRATA_KV_BLOCK_CACHE=64")) and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
+          "STRATA_KV_BLOCK_CACHE=64" in line and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
     check("tune: leaving experts out is only told", "STRATA_COPRUNE" not in line and "changes the answers: your choice" in out, line + "\n" + out)
     check("tune: the int8 tensor cores are not tried on a GTX 16", "tensor cores" not in out, out)
-    check("tune leaves out what is slower or slows something else down", not any(x in line for x in ("dynamic", "ADAPT_EVERY", "--specfit", "--chunk 1024"))
+    check("tune leaves out what is slower or slows something else down", not any(x in line for x in ("--chunk", "ADAPT_EVERY", "--specfit", "STRATA_ROW_PF"))
           and "not kept: slower elsewhere" in out, line + "\n" + out)
     check("tune: what changes the answers is told, not taken", "changes the answers a little: your choice" in out and "ROUTE_NEAR" not in line and "--kv q4" not in line, line + "\n" + out)
     check("tune: a try that fails is only a result", "4096 tokens at once" in out and "failed: error: out of video memory" in out, out)
     check("tune: less room kept free is taken back where a long prompt does not fit then", "again, with the usual 512 MB kept free" in out and "--vram-margin" not in line, line + "\n" + out)
     r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
-    check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "--chunk 2048" in r.stdout, r.stdout + r.stderr)
+    check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "STRATA_CHUNK_MAX=1024" in r.stdout, r.stdout + r.stderr)
     check("tune counts its tries, warms up first and names the goal", "[1/" in out and "to fill the file cache" in out and "not counted" in out and "noise   : " in out
           and "goal    : 30 tok/s writing and 300 reading: reached" in out, out)
     state = d + "/state/tune-state.json"
@@ -211,9 +226,9 @@ with tempfile.TemporaryDirectory() as d:
     rest = p.communicate(timeout=60)[0]
     left = subprocess.run(["pgrep", "-f", d + "/model.gguf"], capture_output=True, text=True).stdout
     check("tune stopped with kill: ends its engine and says how to go on", p.returncode == 130 and "stopped : " in rest and "rusting tune --tokens 8" in rest and not left, "".join(seen) + rest + left)
-    before = len(json.load(open(state))["tries"])
+    before = sum("error" not in x for x in json.load(open(state))["tries"].values())  # what failed is tried again
     code, again = rusting("tune", "--tokens", "8", **fast)
-    check("tune: the same command goes on from there and ends the same way", code == 0 and before >= 4 and "going on: %d results" % before in again and "--chunk 2048" in tuned()
+    check("tune: the same command goes on from there and ends the same way", code == 0 and before >= 4 and "going on: %d results" % before in again and "STRATA_CHUNK_MAX=1024" in tuned()
           and "--bridge" in tuned(), again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
@@ -221,12 +236,12 @@ with tempfile.TemporaryDirectory() as d:
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", **fast)
     check("tune --quick: other options, so nothing old counts; only the few tries that matter", code == 0 and "going on" not in again and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "2048 tokens at once", "only the chosen cells")) and again.count("\n[") < 16, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells")) and again.count("\n[") < 16, again)
     rusting("tune", "--tokens", "8", **fast)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
     check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",
           code == 0 and "from    : the settings of start-tuned.sh" in out and "qsa_attn 80 %, gemm_iq3 20 %" in out and "NOT reached" in out, out)
-    check("tune --prompt keeps the tuned settings that it did not beat", "--bridge" in tuned() and "--chunk 2048" in tuned(), tuned() + out)
+    check("tune --prompt keeps the tuned settings that it did not beat", "--bridge" in tuned() and "STRATA_CHUNK_MAX=1024" in tuned(), tuned() + out)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "100", **fast)
     check("tune --prompt stops at the goal", code == 0 and "goal    : reached" in out and "tokens at once" not in out, out)
     before = tuned()

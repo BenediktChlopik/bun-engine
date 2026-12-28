@@ -35,6 +35,9 @@ BLOCKS = [("window in RAM: %s MB of it on the card" % n, {"STRATA_KV_BLOCK_CACHE
 # These change the answers: only told, never kept
 LOSSY = [("weak experts of a check left out (LuckySpec)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR)", {"STRATA_ROUTE_NEAR": "1.5"}, False)]
 RTX20 = [("prompts on int8 tensor cores", {"STRATA_TURING_I8": "1"}), ("prompts with integers, without tensor cores", {"STRATA_GEMM_FMA": "1"})]
+# patch 15, rounds differently, so it is only told
+INDEX = ("experts: more of them, the window search in half floats", {"STRATA_QSA_F16": "1"})
+ROUNDS = "changes the answers a little"
 GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # the engine calls it experimental: "check" compares the answers
 CHECKED = {k for _, env in SWITCHES + OURS + BLOCKS + [GATHER, LEND, GROW, ON_CARD] for k in env}
 HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
@@ -224,10 +227,22 @@ def opening(a, first):
 
 def chunks(t, card, **how):
     """other sizes of the pieces in which a prompt is read"""
-    usual = dict(R.small_card(t.a.ctx, card[2])).get("--chunk")
+    usual = dict(R.small_card(t.a.ctx, card[2], t.a.plain)).get("--chunk")
+    if usual == "dynamic":  # a prompt borrows the experts' room (patch 16), at most for so many tokens
+        for n in lent(t):
+            t.go("prompts: up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n}, **how)
+        return t.go(*FIXED, **how)
     for n in CHUNKS[:2] if t.a.quick else CHUNKS:
         if n != usual and (not n.isdigit() or int(n) < t.a.ctx) and not (n == "dynamic" and (t.a.parallel or 1) > 1):
             t.go("prompts: %s" % ("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n), {"--chunk": n}, **how)
+
+
+# the other way round (patches 03 and 10): the prompts' room is small and holds experts between prompts
+FIXED = ("prompts: 512 tokens at once, in a buffer of their own", {"--chunk": "512"}, dict({"STRATA_PF_LEND": "0", "STRATA_CHUNK_MAX": None}, **LEND[1], **GROW[1]))
+
+
+def lent(t):
+    return ("4096",) if t.a.quick else ("1024", "4096")
 
 
 def tune(argv):
@@ -267,8 +282,9 @@ def tries(t, card, fill):
         die("it does not start; see %s/tune.log" % R.STATE)
     if not a.chunk:  # first what reading depends on: it also decides how much room the experts have
         chunks(t, card)
-    in_ram = (t.on("--kv-host") or dict(R.small_card(a.ctx, card[2])).get("--kv-host") or "none") != "none"
-    if alone and t.on("--chunk") != "dynamic":  # that one lends the buffer by itself
+    usual = dict(R.small_card(a.ctx, card[2], a.plain))
+    in_ram = (t.on("--kv-host") or usual.get("--kv-host") or "none") != "none"
+    if alone and (t.on("--chunk") or usual.get("--chunk")) != "dynamic":  # that one lends the buffer by itself
         t.go(LEND[0], env=LEND[1])
         if in_ram and a.ctx > 32768:
             t.go(GROW[0], env=GROW[1])
@@ -290,6 +306,8 @@ def tries(t, card, fill):
             for n in sorted({max(physical - 1, 1), logical} - {physical}):
                 t.go("CPU: %d threads" % n, {"--threads": n})
         t.go("CPU: threads pinned to cores", {"--pin": True})
+        if small and not a.plain:
+            t.go("CPU: the experts' rows not fetched ahead", env={"STRATA_ROW_PF": "0"})
         if not a.ple_rows:
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
         for label, env in SWITCHES + OURS + ([ON_CARD] if small else []):
@@ -323,10 +341,12 @@ def tries(t, card, fill):
             if in_ram:
                 for label, env in BLOCKS[:1] if a.quick else BLOCKS:
                     t.go(label, env=env, key="filled", margin=1.02, fill=fill)
+            if not a.plain and in_ram:
+                t.go(INDEX[0], env=INDEX[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
             if not a.quick:
-                t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer="changes the answers a little")
+                t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer=ROUNDS)
                 if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
-                    t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer="changes the answers a little")
+                    t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
     return t
 
 
@@ -348,7 +368,7 @@ def tune_prompt(argv):
             speeds.append(got["prompt_per_second"])
         return {"read": sum(speeds[1:]) / 2, "read_n": got["prompt_n"]}
 
-    usual = dict(R.small_card(a.ctx, card[2])).get("--chunk")
+    usual = dict(R.small_card(a.ctx, card[2], a.plain)).get("--chunk")
     t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 11 + (card[2] <= R.SMALL) + 2 * ("RTX 20" in card[1])))
 
     def go(label, args=None, env=None, offer=""):
@@ -371,7 +391,11 @@ def tune_prompt(argv):
     start = t.best
     where(start["config"])
     go(GATHER[0], env=GATHER[1])
-    for n in ("512",) + CHUNKS:
+    if usual == "dynamic" and not t.on("--chunk"):
+        for n in lent(t):
+            go("up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n})
+        go(*FIXED)
+    for n in ("512",) + CHUNKS if usual != "dynamic" else ():
         if n != (t.on("--chunk") or usual) and (not n.isdigit() or int(n) < a.ctx):
             go("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n, {"--chunk": n})
     if card[2] <= R.SMALL and not t.on("--vram-margin"):
@@ -379,7 +403,7 @@ def tune_prompt(argv):
     if "RTX 20" in card[1]:
         for label, env in RTX20:
             go(label, env=env, offer="rounds prompts another way")
-    go("some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, offer="changes the answers a little")
+    go("some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, offer=ROUNDS)
     best = t.best
     if best is not start:
         where(best["config"])

@@ -5,10 +5,12 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
-                     From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk 512: without them the engine does not start
-                     on a GTX 1660 (issue #24). What you give yourself behind "--" wins.
+                     From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
+                     patches 12-16 (printed as "env"). What you give yourself wins.
+       --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --mtp N       draft N tokens a step (without it the engine decides)
-       --parallel N  requests answered at once     --dry-run     only show the command
+       --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
+       --dry-run     only show the command
        --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod), up to 8
                      tokens long (STRATA_SNAP_DRAFTS=8, costs some VRAM); what you give yourself wins. Answers can differ
                      slightly, and nobody has measured it here.
@@ -20,7 +22,7 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
        --tail-skip N   leaves out CPU experts that every token ranks at N or lower (answers change a little)
-       --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too, all off unless set:
+       --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
        bin/bun-engine rusting tune [run options] [--tokens N] [--fill N]
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
@@ -38,9 +40,8 @@ usage: bin/bun-engine rusting build                     compile it with patches/
 The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
-The version is 1.9.1 with patches/rustingstrata. On a card of 8 GB or less STRATA_SAVED_HOST=1 is set (patch 02): a copy that 1.9.1 keeps room for
-on the card goes to the RAM, so as many experts fit as in 1.9.0. STRATA_SAVED_HOST=0 turns that off. gredo11dev measured 1.9.0 on a GTX 1660:
-28-32 tok/s, prompts 343-366 (issue #23).
+The version is 1.9.1 with patches/rustingstrata, never run on a card with them. On a card of 8 GB or less their switches are set; one of them
+off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660: 28-32 tok/s, prompts 343-366 (issue #23).
 """
 import argparse
 import os
@@ -59,7 +60,13 @@ SRC = os.environ.get("RUSTING_SRC") or STATE + "/src"  # RUSTING_SRC: a source f
 BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM
-LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "512"))
+LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
+PLAIN_SMALL = LONG_SMALL[:2] + (("--chunk", "512"),)  # what starts without our patches (issue #24)
+# patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
+# the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12)
+SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568"}
+# with a window that lies in RAM: its RAM grows with the chat (14), the draft head keeps 32768 tokens (15), prompts borrow the experts' room (16)
+LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "2048"}
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
@@ -118,6 +125,7 @@ def run_parser(what):
     ap.add_argument("--ctx", type=int, default=262144)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--plain", action="store_true")
     if what == "calibrate":
         ap.add_argument("--minutes", type=int, default=30)
         return ap
@@ -144,9 +152,18 @@ def usual_card(found):
     return next((c[0] for c in found if "GTX 16" in c[1].upper()), found[0][0])
 
 
-def small_card(ctx, size):
+def small_card(ctx, size, plain=False):
     """what a long window needs on a small card to start at all"""
-    return LONG_SMALL if ctx >= LONG and 0 < size <= SMALL else ()
+    return (PLAIN_SMALL if plain else LONG_SMALL) if ctx >= LONG and 0 < size <= SMALL else ()
+
+
+def our_switches(cmd, size, plain, env):
+    """the switches of patches/rustingstrata that fit this card and command, without those that are set already"""
+    if plain or not 0 < size <= SMALL:
+        return {}
+    given = lambda flag: next((cmd[i + 1] if x == flag else x.split("=", 1)[1] for i, x in enumerate(cmd) if x == flag and i + 1 < len(cmd) or x.startswith(flag + "=")), None)
+    out = dict(SMALL_ENV, **(LONG_ENV if given("--kv-host") else {}))
+    return {k: v for k, v in out.items() if k not in env}
 
 
 def ready_to_run():
@@ -183,7 +200,8 @@ def start(argv, what):
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
     want = {"--kv": "q4"} if a.fast else {}
-    for flag, value in small_card(a.ctx, next((c[2] for c in found if c[0] == main), 0)):
+    size = next((c[2] for c in found if c[0] == main), 0)
+    for flag, value in small_card(a.ctx, size, a.plain or what == "calibrate"):
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
         want.setdefault(flag, value)
@@ -212,8 +230,9 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
-        if 0 < next((c[2] for c in found if c[0] == main), 0) <= SMALL and "STRATA_SAVED_HOST" not in env:
-            mine["STRATA_SAVED_HOST"] = "1"
+        mine.update(our_switches(cmd, size, a.plain, env))
+        if not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
+            cmd += ["--cache-ram", "2048"]
         mine.update(settings(a))
         env.update(mine)
     if main is not None:

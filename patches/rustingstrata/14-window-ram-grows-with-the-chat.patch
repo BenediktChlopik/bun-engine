@@ -1,0 +1,530 @@
+bun-engine: STRATA_KV_STEPS=1: a window that lies in RAM (--kv-host) takes RAM and page-locks it as the chat grows, 8192 tokens at a time,
+and gives it back when a new chat starts. At 256K and --kv q8 every slot of --parallel holds 170 MB at first instead of 2720 MB. Off unless
+asked; "rusting run" sets it for a long window on a card of 8 GB or less. If the driver maps such memory at another address, the engine says
+so and takes all of it at once, as before. examples/session_check.rs runs several chats and prints a hash of the results: the same with and
+without this patch on the stand-in card. Idea from Strata (kv_lazy.hpp, host_ranges.hpp; MIT, github.com/Niko1221/Strata), code ours. Ours,
+for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Never run on a card.
+
+diff --git a/examples/session_check.rs b/examples/session_check.rs
+new file mode 100644
+index 00000000..05791644
+--- /dev/null
++++ b/examples/session_check.rs
+@@ -0,0 +1,68 @@
++//! A scripted run over several chats on the GPU path, for comparing builds and settings: every phase prints the tokens
++//! reused, a hash over the logits' bits and the reply. Same lines, same results. Token ids are drawn from a fixed seed, so
++//! any small model does. session_check MODEL [CTX [CHUNK [DRAFTS [SLOTS]]]] with the STRATA_* switches of the engine.
++use rusting_strata::{backend, gguf::Gguf, gpu_model::GpuModel, model::Model, ops::Sampler};
++
++fn main() -> anyhow::Result<()> {
++    let a: Vec<String> = std::env::args().collect();
++    let num = |i: usize, d: usize| a.get(i).and_then(|v| v.parse().ok()).unwrap_or(d);
++    let (ctx, chunk, k, ns) = (num(2, 1024), num(3, 64), num(4, 0), num(5, 1));
++    let margin = std::env::var("MARGIN_MB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(256) << 20;
++    // DYNAMIC=CAP: the prompt buffer takes room from the experts, up to CAP tokens a pass (`--chunk dynamic`).
++    let auto = std::env::var("DYNAMIC").ok().and_then(|v| v.parse::<usize>().ok()).map(|cap| (chunk, cap));
++    let g = Gguf::open(a[1].as_ref())?;
++    let m = Model::load(&g)?;
++    let gpu = backend::open(Some("cuda"), 0)?;
++    let mut gm = GpuModel::load_split_auto(&m, vec![gpu], ctx, chunk, &[margin], None, k, ns, auto)?;
++    gm.cache_ram = 1 << 30;
++    let mut seed = 0x9E3779B97F4A7C15u64;
++    let mut text = |n: usize| -> Vec<u32> { (0..n).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; 33 + (seed % 3000) as u32 }).collect() };
++    let hash = |v: &[f32]| v.iter().fold(0xcbf29ce484222325u64, |h, x| (h ^ u64::from(x.to_bits())).wrapping_mul(0x100000001b3));
++    let mut smp = Sampler::greedy();
++    let mut turn = |gm: &mut GpuModel, name: &str, prompt: &[u32], sys: usize, n: usize| -> anyhow::Result<Vec<u32>> {
++        let (logits, reused) = gm.prefill_cached(prompt, sys, prompt.len() - 1)?;
++        let mut t = (0..logits.len()).fold(0, |b, i| if logits[i] > logits[b] { i } else { b }) as u32;
++        let (mut out, mut row, h) = (vec![t], 0, hash(&logits));
++        let drafts = gm.drafts;
++        while out.len() < n {
++            if k > 0 && ns == 1 {
++                let (toks, next, r) = gm.spec_step(t, row, &mut smp)?;
++                out.extend(&toks[1..]);
++                (t, row) = (next, r);
++            } else {
++                t = gm.step_greedy(t)?;
++            }
++            out.push(t);
++        }
++        out.truncate(n);
++        println!("{name}: {} tokens, {reused} reused, logits {h:016x} max {:.4}, reply {out:?}, drafts {}/{}", prompt.len(), logits[out[0] as usize],
++                 gm.drafts.1 - drafts.1, gm.drafts.0 - drafts.0);
++        Ok(out)
++    };
++    let n: usize = std::env::var("REPLY").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
++    let (len_a, len_b, len_c) = (num(6, 90), num(7, 70), num(8, 200));
++    let (mut a, b, c) = (text(len_a), text(len_b), text(len_c));
++    a.extend(turn(&mut gm, "chat A", &a, 20, n)?);
++    turn(&mut gm, "chat B", &b, 0, n)?;
++    a.extend(text(40));
++    turn(&mut gm, "chat A goes on", &a, 20, n)?;
++    turn(&mut gm, "chat C, longer", &c, 0, n)?;
++    turn(&mut gm, "chat B again", &b, 0, n)?;
++    if ns > 1 {
++        gm.use_slot(1);
++        let d = text(75);
++        let t1 = turn(&mut gm, "slot 1", &d, 0, 1)?[0];
++        gm.use_slot(0);
++        let t0 = turn(&mut gm, "slot 0", &c, 0, 1)?[0];
++        let (mut x, mut y) = (t0, t1);
++        let (mut r0, mut r1) = (vec![x], vec![y]);
++        for _ in 1..n {
++            let v = gm.step_rows(&[(0, x, false), (1, y, false)])?;
++            (x, y) = (v[0].0, v[1].0);
++            r0.push(x);
++            r1.push(y);
++        }
++        println!("two at once: {r0:?} {r1:?}");
++    }
++    Ok(())
++}
+diff --git a/src/backend.rs b/src/backend.rs
+index 633091fd..1974181e 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -323,6 +323,15 @@ pub trait Backend: Send {
+     /// the memory need not be coherent with the CPU. HIP allocates it non-coherent here, which is measurably cheaper
+     /// to read from the GPU; the default is `alloc_host`.
+     fn alloc_host_gpu_reads(&self, bytes: usize) -> anyhow::Result<Buf> { self.alloc_host(bytes) }
++    /// `alloc_host` of which only the first `start` bytes are backed by RAM now (`STRATA_KV_STEPS`); `host_need` brings
++    /// more, `host_trim` gives it back. A backend without steps takes all of it.
++    fn alloc_host_steps(&self, bytes: usize, _start: usize) -> anyhow::Result<Buf> { self.alloc_host(bytes) }
++    /// Back the first `bytes` of a cache of `alloc_host_steps`. Its address and its contents stay.
++    fn host_need(&self, _b: &Buf, _bytes: usize) -> anyhow::Result<()> { Ok(()) }
++    /// Give back the RAM past the first `bytes` of a cache of `alloc_host_steps`. The caller has waited for the device.
++    fn host_trim(&self, _b: &Buf, _bytes: usize) {}
++    /// RAM that a cache of `alloc_host_steps` holds now; `None` for any other buffer.
++    fn host_ready(&self, _b: &Buf) -> Option<usize> { None }
+     /// `bytes` of host RAM, with its host address, that the host reads at full speed and that a `htod` copies from in
+     /// place, without the staging buffer: a home for experts outside VRAM (`--arena`). Not zeroed. Its bytes must not
+     /// change while a copy from it may be queued. Ok(None): the backend has no such memory (the default) or no room.
+diff --git a/src/cuda/host_steps.rs b/src/cuda/host_steps.rs
+new file mode 100644
+index 00000000..066c05fc
+--- /dev/null
++++ b/src/cuda/host_steps.rs
+@@ -0,0 +1,133 @@
++//! A K/V cache in host memory (`STRATA_KV_HOST`), all at once or, with `STRATA_KV_STEPS=1` (bun-engine patch), in steps:
++//! address space for the whole window is reserved at the load, but RAM is taken and page-locked only as far as the chat
++//! has come, and given back when a new one starts. A 256K window of Qwen4-35B at `--kv q8` holds 2.7 GB otherwise, for
++//! a chat of any length and for every slot of `--parallel`. The idea is Strata's (`kv_lazy.hpp`, `host_ranges.hpp`, MIT,
++//! github.com/Niko1221/Strata); the code is ours.
++//!
++//! The kernels see one array: every step is registered with the driver on its own, and the device address of a registered
++//! page is its host address (checked for each step). A copy may not cross from one registration into the next, so
++//! `Gpu::pieces` cuts copies there.
++
++use super::sys;
++use std::sync::Mutex;
++
++/// Registrations start and end on 2 MB pages (the CPU attention walks this memory: 4 KB pages cost it ~30 %).
++const HP: usize = 2 << 20;
++
++pub(super) struct HostKv {
++    _map: memmap2::MmapMut,
++    pub(super) host: usize,
++    len: usize,
++    /// What steps are rounded to: `HP`, or 4 KB when the first one is smaller than that (tests).
++    unit: usize,
++    /// (offset, bytes) of each registration, in order and without gaps from 0.
++    pins: Mutex<Vec<(usize, usize)>>,
++}
++
++#[cfg(target_os = "linux")]
++mod pages {
++    unsafe extern "C" {
++        fn mprotect(addr: *mut std::ffi::c_void, len: usize, prot: i32) -> i32;
++        fn madvise(addr: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
++    }
++    /// Pages past the last step cannot be touched: a stray read stops here instead of quietly taking RAM.
++    pub fn open(at: usize, len: usize, on: bool) -> bool { unsafe { mprotect(at as *mut _, len, if on { 3 } else { 0 }) == 0 } }
++    /// Give the pages back (MADV_DONTNEED); the next touch finds zeros.
++    pub fn drop(at: usize, len: usize) { unsafe { madvise(at as *mut _, len, 4); } }
++}
++#[cfg(not(target_os = "linux"))]
++mod pages {
++    pub fn open(_: usize, _: usize, _: bool) -> bool { true }
++    pub fn drop(_: usize, _: usize) {}
++}
++
++fn register(at: usize, len: usize) -> anyhow::Result<u64> {
++    let flags = sys::CU_MEMHOSTREGISTER_DEVICEMAP | sys::CU_MEMHOSTREGISTER_PORTABLE;
++    let r = unsafe { sys::cuMemHostRegister_v2(at as *mut _, len, flags) };
++    anyhow::ensure!(r == sys::CUresult::CUDA_SUCCESS, "cuMemHostRegister of {} MB: {r:?}", len >> 20);
++    let mut dev = 0;
++    let r = unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dev, at as *mut _, 0) };
++    if r != sys::CUresult::CUDA_SUCCESS {
++        unsafe { let _ = sys::cuMemHostUnregister(at as *mut _); }
++        anyhow::bail!("cuMemHostGetDevicePointer: {r:?}");
++    }
++    Ok(dev)
++}
++
++impl HostKv {
++    /// `bytes` of host memory with its first `start` bytes ready, and its device address. All of it (`start` = `bytes`) is
++    /// also what a driver gets whose device addresses are not the host's: steps would not line up there.
++    pub(super) fn new(bytes: usize, start: usize) -> anyhow::Result<(HostKv, u64)> {
++        let len = bytes.max(1).next_multiple_of(HP);
++        let mut map = memmap2::MmapMut::map_anon(len + HP)?;
++        #[cfg(target_os = "linux")]
++        let _ = map.advise(memmap2::Advice::HugePage);
++        let host = (map.as_mut_ptr() as usize).next_multiple_of(HP);
++        let unit = if start < HP { 4096 } else { HP };
++        let first = start.max(1).next_multiple_of(unit).min(len);
++        unsafe { std::ptr::write_bytes(host as *mut u8, 0, first) };
++        let mut dev = register(host, first)?;
++        // From here a failure drops `kv`, which unregisters the ranges before the mapping goes.
++        let kv = HostKv { _map: map, host, len, unit, pins: Mutex::new(vec![(0, first)]) };
++        if first < len && dev != host as u64 {
++            crate::say!("K/V in host memory: this driver maps it at another address, so the whole window is taken at once (STRATA_KV_STEPS)");
++            let mut pins = kv.pins.lock().unwrap();
++            unsafe { let _ = sys::cuMemHostUnregister(host as *mut _); }
++            pins.clear();
++            unsafe { std::ptr::write_bytes((host + first) as *mut u8, 0, len - first) };
++            dev = register(host, len)?;
++            pins.push((0, len));
++            drop(pins);
++        } else if first < len {
++            pages::open(host + first, len - first, false);
++        }
++        Ok((kv, dev))
++    }
++
++    pub(super) fn ready(&self) -> usize { self.pins.lock().unwrap().last().map_or(0, |p| p.0 + p.1) }
++
++    /// More RAM, so that the first `bytes` are ready.
++    pub(super) fn need(&self, bytes: usize) -> anyhow::Result<()> {
++        let mut pins = self.pins.lock().unwrap();
++        let have = pins.last().map_or(0, |p| p.0 + p.1);
++        if bytes <= have { return Ok(()); }
++        // At least an eighth more than now: a long chat ends with a few dozen registrations, not hundreds.
++        let to = bytes.max(have + have / 8).next_multiple_of(self.unit).min(self.len);
++        let (at, n) = (self.host + have, to - have);
++        anyhow::ensure!(bytes <= self.len && pages::open(at, n, true), "K/V in host memory: no room for {} MB", bytes >> 20);
++        unsafe { std::ptr::write_bytes(at as *mut u8, 0, n) };
++        match register(at, n) {
++            Ok(dev) if dev == at as u64 => { pins.push((have, n)); Ok(()) }
++            Ok(_) => {
++                unsafe { let _ = sys::cuMemHostUnregister(at as *mut _); }
++                pages::drop(at, n);
++                anyhow::bail!("K/V in host memory: the driver put a step at another address; set STRATA_KV_STEPS=0")
++            }
++            Err(e) => { pages::drop(at, n); pages::open(at, n, false); Err(e.context("K/V in host memory: no RAM for a longer chat (lower --ctx)")) }
++        }
++    }
++
++    /// Give back the steps past the first `bytes`; the first step stays. Nothing queued may still use them.
++    pub(super) fn trim(&self, bytes: usize) {
++        let mut pins = self.pins.lock().unwrap();
++        while pins.len() > 1 && pins.last().is_some_and(|p| p.0 >= bytes) {
++            let (at, n) = pins.pop().unwrap();
++            unsafe { let _ = sys::cuMemHostUnregister((self.host + at) as *mut _); }
++            pages::drop(self.host + at, n);
++            pages::open(self.host + at, n, false);
++        }
++    }
++
++    /// Bytes from offset `at` to the end of the registration that holds it (0: not ready).
++    pub(super) fn run(&self, at: usize) -> usize {
++        self.pins.lock().unwrap().iter().find(|p| p.0 <= at && at < p.0 + p.1).map_or(0, |p| p.0 + p.1 - at)
++    }
++}
++
++impl Drop for HostKv {
++    fn drop(&mut self) {
++        for (at, _) in self.pins.lock().unwrap().drain(..) { unsafe { let _ = sys::cuMemHostUnregister((self.host + at) as *mut _); } }
++        // The guard goes before the mapping is unmapped as a whole.
++        pages::open(self.host, self.len, true);
++    }
++}
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 27366516..91dcf47f 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -927,10 +927,8 @@ const HA_T: usize = 64;
+ const HA_W: usize = 64 * 514;
+ // Registered pages can have a separate device address on Windows. The CPU callback
+ // needs the original mapping for both the KV cache and its staging buffers.
+-struct HostKv { _map: memmap2::MmapMut, host: usize }
+-impl Drop for HostKv {
+-    fn drop(&mut self) { unsafe { let _ = sys::cuMemHostUnregister(self.host as *mut _); } }
+-}
++mod host_steps;
++use host_steps::HostKv;
+ struct HostStage { buf: Buf, host: usize }
+ 
+ /// Queries, partials, positions, the mailbox (mapped) and the sequence counter (device).
+@@ -1620,9 +1618,28 @@ impl Gpu {
+ 
+ impl Gpu {
+     /// `htod` on stream `st`.
++    /// The copies (source offset, destination offset, bytes) that move `bytes` from `src` to `dst`: one, unless a cache in
++    /// host memory came in steps (`host_steps`); a copy may not cross from one registration into the next.
++    fn pieces(src: &Buf, so: usize, dst: &Buf, d_o: usize, bytes: usize) -> anyhow::Result<Vec<(usize, usize, usize)>> {
++        let run = |b: &Buf, at: usize| b.owner::<HostKv>().map_or(usize::MAX, |h| h.run(at));
++        let (mut v, mut i) = (Vec::with_capacity(1), 0);
++        while i < bytes {
++            let n = (bytes - i).min(run(src, so + i)).min(run(dst, d_o + i));
++            anyhow::ensure!(n > 0, "a copy past the K/V rows in host memory that are ready ({} of {bytes} bytes)", i);
++            v.push((so + i, d_o + i, n));
++            i += n;
++        }
++        Ok(v)
++    }
++
+     fn htod_to(&self, src: &[u8], dst: &Buf, off: usize, st: &CudaStream) -> anyhow::Result<()> {
+         anyhow::ensure!(off + src.len() <= dst.len(), "htod: {} bytes at {off} into {}", src.len(), dst.len());
+         self.ctx.bind_to_thread()?;
++        // Into a cache in host memory that came in steps (a parked chat): each copy stays inside one of them.
++        if dst.owner::<HostKv>().is_some_and(|h| h.run(off) < src.len()) {
++            for (at, _, n) in Self::pieces(dst, off, dst, off, src.len())? { self.htod_to(&src[at - off..at - off + n], dst, at, st)?; }
++            return Ok(());
++        }
+         // No stream sync: from pageable memory the driver has staged `src` when the call returns. Copies on the copy
+         // stream use the pinned ring even when small, to avoid pageable staging on that stream.
+         if src.len() < RING_MIN && !std::ptr::eq(st, &*self.copy) { return Ok(unsafe { result::memcpy_htod_async(dst.addr() + off as u64, src, st.cu_stream()) }?); }
+@@ -1927,7 +1944,9 @@ impl Backend for Gpu {
+         self.ctx.bind_to_thread()?;
+         // A copy into pageable memory waits for the stream inside the call, spinning; wait for the work first.
+         self.wait()?;
+-        unsafe { result::memcpy_dtoh_async(dst, src.addr() + off as u64, self.stream.cu_stream()) }?;
++        for (at, _, n) in Self::pieces(src, off, src, off, dst.len())? {
++            unsafe { result::memcpy_dtoh_async(&mut dst[at - off..at - off + n], src.addr() + at as u64, self.stream.cu_stream()) }?;
++        }
+         Ok(self.stream.synchronize()?)
+     }
+ 
+@@ -1965,12 +1984,20 @@ impl Backend for Gpu {
+     fn dtod(&self, src: &Buf, src_off: usize, dst: &Buf, dst_off: usize, bytes: usize) -> anyhow::Result<()> {
+         anyhow::ensure!(src_off + bytes <= src.len() && dst_off + bytes <= dst.len(), "dtod: {bytes} bytes out of range");
+         self.ctx.bind_to_thread()?;
+-        Ok(unsafe { result::memcpy_dtod_async(dst.addr() + dst_off as u64, src.addr() + src_off as u64, bytes, self.stream.cu_stream()) }?)
++        for (s, d, n) in Self::pieces(src, src_off, dst, dst_off, bytes)? {
++            unsafe { result::memcpy_dtod_async(dst.addr() + d as u64, src.addr() + s as u64, n, self.stream.cu_stream()) }?;
++        }
++        Ok(())
+     }
+ 
+     fn memset(&self, dst: &Buf) -> anyhow::Result<()> {
+         self.ctx.bind_to_thread()?;
+-        Ok(unsafe { result::memset_d8_async(dst.addr(), 0, dst.len(), self.stream.cu_stream()) }?)
++        // Of a cache in host memory, the part that is backed.
++        let len = self.host_ready(dst).map_or(dst.len(), |n| n.min(dst.len()));
++        for (at, _, n) in Self::pieces(dst, 0, dst, 0, len)? {
++            unsafe { result::memset_d8_async(dst.addr() + at as u64, 0, n, self.stream.cu_stream()) }?;
++        }
++        Ok(())
+     }
+ 
+     /// `cuMemGetInfo` counts memory that `cuMemFreeAsync` returned to the stream-ordered allocator as used, although
+@@ -2117,26 +2144,23 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
+-    fn alloc_host(&self, bytes: usize) -> anyhow::Result<Buf> {
++    fn alloc_host(&self, bytes: usize) -> anyhow::Result<Buf> { self.alloc_host_steps(bytes, bytes) }
++    fn host_need(&self, b: &Buf, bytes: usize) -> anyhow::Result<()> {
++        let Some(h) = b.owner::<HostKv>() else { return Ok(()) };
++        self.ctx.bind_to_thread()?;
++        h.need(bytes)
++    }
++    fn host_trim(&self, b: &Buf, bytes: usize) {
++        if let Some(h) = b.owner::<HostKv>() && self.ctx.bind_to_thread().is_ok() { h.trim(bytes); }
++    }
++    fn host_ready(&self, b: &Buf) -> Option<usize> { b.owner::<HostKv>().map(HostKv::ready) }
++
++    fn alloc_host_steps(&self, bytes: usize, start: usize) -> anyhow::Result<Buf> {
+         // Anonymous memory on 2 MB huge pages (the CPU attention walks it all each token: 4 KB pages cost ~30% in
+         // TLB misses), then pinned and mapped into the device with cuMemHostRegister.
+-        const HP: usize = 2 << 20;
+-        let len = bytes.max(1).next_multiple_of(HP);
+-        let mut m = memmap2::MmapMut::map_anon(len + HP)?;
+-        #[cfg(target_os = "linux")]
+-        let _ = m.advise(memmap2::Advice::HugePage);
+-        let base = m.as_mut_ptr() as usize;
+-        let h = base.next_multiple_of(HP);
+-        unsafe { std::ptr::write_bytes(h as *mut u8, 0, len) };
+         self.ctx.bind_to_thread()?;
+-        let r = unsafe { sys::cuMemHostRegister_v2(h as *mut _, len, sys::CU_MEMHOSTREGISTER_DEVICEMAP | sys::CU_MEMHOSTREGISTER_PORTABLE) };
+-        anyhow::ensure!(r == sys::CUresult::CUDA_SUCCESS, "cuMemHostRegister: {r:?}");
+-        // From here a failure drops `reg`, which unregisters the range before the mapping goes.
+-        let reg = HostKv { _map: m, host: h };
+-        let mut dev = 0;
+-        let r = unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dev, h as *mut _, 0) };
+-        anyhow::ensure!(r == sys::CUresult::CUDA_SUCCESS, "cuMemHostGetDevicePointer: {r:?}");
+-        let b = Buf::new(dev, bytes, reg);
++        let (kv, dev) = HostKv::new(bytes, start)?;
++        let b = Buf::new(dev, bytes, kv);
+         // The staging of `attn_host`, made here at load time: allocating inside a graph capture breaks it.
+         let mut st = HA_STAGE.lock().unwrap();
+         if st.is_none() {
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 19e46a93..37fe8acc 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -74,6 +74,13 @@ const KV_LADDER: usize = 4;
+ /// prefill attention reads per 32-key group (with 16-key tiles, HIP at head_dim 256, a tile at an odd 16 reads the
+ /// bits of the next 4 blocks; a drop of 32 moved where that lands and changed the output).
+ const KV_DROP_STEP: usize = 128;
++/// `STRATA_KV_STEPS=1`: a K/V cache in host memory (`STRATA_KV_HOST`) holds RAM for this many positions at the start and
++/// after a new chat, and takes more in steps of half as many as a chat grows (`Backend::alloc_host_steps`). Another
++/// number than 0 or 1 is the count itself (small ones for tests).
++const KV_HOST_FIRST: usize = 16384;
++fn kv_steps() -> Option<usize> {
++    match std::env::var("STRATA_KV_STEPS").ok()?.trim().parse().ok()? { 0 => None, 1 => Some(KV_HOST_FIRST), n => Some(n) }
++}
+ 
+ /// The old buffers stay live until every replacement has been allocated.
+ fn kv_replacement_bytes(bytes: usize, cap: usize, new: usize) -> usize {
+@@ -1169,6 +1176,10 @@ pub struct GpuModel<'a> {
+     kv0: usize,
+     /// bun-engine: positions the draft head's K/V and `kv_stage` hold when they grow (`STRATA_CARD_KV_GROW`), else 0.
+     card_cap: usize,
++    /// Positions of each slot's K/V in host memory that are backed by RAM; empty when all of them always are.
++    kv_ready: Vec<usize>,
++    /// The positions they hold RAM for at the start (`kv_steps`).
++    kv_first: usize,
+     /// Per slot (empty when the K/V does not grow): the sliding window its attention sees, 0 for none (`kv_reserve`
+     /// opens one when the slot's K/V cannot grow), and the positions the window dropped from the front of its rows.
+     /// Position p of a windowed slot is K/V row p - drop; positions stay absolute everywhere else.
+@@ -1503,13 +1514,15 @@ impl<'a> GpuModel<'a> {
+         let mut kv0 = if grow { KV_START } else { ctx };
+         // bun-engine: 0: what the card holds for a window in host memory is there for all of it from the start.
+         let card_cap = if card_kv_grow() && (0..c.n_layer).any(crate::host_attn::on_host) && ns == 1 && auto.is_none() && ctx > CARD_START { CARD_START } else { 0 };
++        let steps = kv_steps().filter(|&n| ctx > n && range.clone().any(|il| kv_off_card(c.n_layer, il) && c.layers[il] != LayerKind::Delta));
+         // The slots' live state stays in VRAM; more slots than fit would end the load out of memory. A dense model's
+         // state may take the VRAM its weights leave (less 512 MB of scratch); an MoE's at most half, so that the other
+         // half holds experts. A request past the slots waits for one (`serve_slots`).
+         // ponytail: Vulkan keeps each slot's saved state in VRAM too (no `host_buf`), not counted here.
+         let ns = if ns > 1 {
+             let lay = &c.layers[range.clone()];
+-            let per = |kv0: usize| lay.iter().map(|&k| if k == LayerKind::Delta { 4 * ((c.ssm_conv - 1) * channels + nv * c.ssm_dv() * dk) } else { 2 * (gpu.kv_words(kv0 * kv, c.head_dim) + gpu.kv_words_v(kv0 * kv, c.head_dim)) }).sum::<usize>();
++            // K/V in host memory (`STRATA_KV_HOST`) takes none of it.
++            let per = |kv0: usize| lay.iter().zip(range.clone()).map(|(&k, il)| if k != LayerKind::Delta && kv_off_card(c.n_layer, il) { 0 } else if k == LayerKind::Delta { 4 * ((c.ssm_conv - 1) * channels + nv * c.ssm_dv() * dk) } else { 2 * (gpu.kv_words(kv0 * kv, c.head_dim) + gpu.kv_words_v(kv0 * kv, c.head_dim)) }).sum::<usize>();
+             let w = part_weight_bytes(m, range.clone(), last);
+             let room = free0.saturating_sub(w + vram_margin + (1 << 29)) / if c.is_moe() { 2 } else { 1 };
+             // Short of VRAM for every slot (a BF16 4B on 12 GB): start at KV_MIN positions, which holds a short chat.
+@@ -1572,8 +1585,8 @@ impl<'a> GpuModel<'a> {
+                     gate: if c.arch == "minicpm5_moe" { Some(lt(il, "attn_gate.weight")?) } else { None },
+                     o: lt(il, "attn_output.weight")?,
+                     sink: if c.attn_sinks { Some(lt(il, "attn_sinks.weight")?) } else { None },
+-                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
+-                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
++                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
++                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words_v(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
+                     qsa: if qsa_layer {
+                         Some(Qsa {
+                             kp: lt(il, "indexer.k_proj.weight")?, qp: lt(il, "indexer.q_proj.weight")?,
+@@ -2383,6 +2396,11 @@ impl<'a> GpuModel<'a> {
+         if let Some((chunks, bytes)) = arena.summary() {
+             crate::say!("dense weights: {chunks} arena chunks, {} MB of them used", bytes >> 20);
+         }
++        let kv_all = 2 * ctx * layers.iter().enumerate().filter(|(i, l)| kv_off_card(c.n_layer, range.start + i) && matches!(l.mixer, Mixer::Attn { .. })).count();
++        if let Some(n) = steps.filter(|_| kv_all > 0) {
++            let of = |n: usize| (gpu.kv_words(n * kv, c.head_dim) + gpu.kv_words_v(n * kv, c.head_dim)) * (kv_all / ctx) >> 20;
++            crate::say!("K/V in host memory: {} MB of RAM for the first {n} tokens of {ns} slot(s), up to {} MB each as a chat grows", of(n) * ns, of(ctx));
++        }
+         crate::say!(
+             "GPU memory: {:.0} MB for weights and state (KV {:.0} MB for {kv0} tokens{}{}, prefill {:.0} MB){}",
+             mb(free0.saturating_sub(free1)), mb((gpu.kv_words(kv0 * kv, c.head_dim) + gpu.kv_words_v(kv0 * kv, c.head_dim)) * 2 * c.layers[range.clone()].iter().filter(|&&k| k == LayerKind::Attn).count()),
+@@ -2413,7 +2431,7 @@ impl<'a> GpuModel<'a> {
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+-                      cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap,
++                      cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+@@ -2457,6 +2475,7 @@ impl<'a> GpuModel<'a> {
+             self.gpu.graph_clear()?;
+         }
+         // A slot whose KV grew gives the VRAM back (its new caches are zeroed).
++        self.kv_host_trim(self.cur, 0)?;
+         let shrink = self.kv_cap.get(self.cur).is_some_and(|&n| n > self.kv0);
+         if shrink { self.kv_resize(self.cur, self.kv0, false)?; }
+         for l in self.layers.iter().chain(self.mtp.as_ref().map(|h| &h.layer)) {
+@@ -2876,6 +2895,7 @@ impl<'a> GpuModel<'a> {
+     fn kv_need(&mut self, s: usize, upto: usize) -> anyhow::Result<()> {
+         if let Some(n) = self.next.as_mut() { n.kv_need(s, upto)?; }
+         self.card_room(upto)?;
++        self.kv_host_need(s, upto)?;
+         let Some(&cap) = self.kv_cap.get(s) else { return Ok(()) };
+         if upto > self.ctx { return Ok(()) }
+         // A windowed slot asked for a shorter prompt (`prefill_slots` before `cache_begin` resets it) needs no rows.
+@@ -2935,6 +2955,40 @@ impl<'a> GpuModel<'a> {
+         self.gpu.graph_clear()
+     }
+ 
++    /// The attention layers of this part whose K/V lies in host memory, slot `s`'s two caches of each.
++    fn kv_host_bufs(&self, s: usize) -> impl Iterator<Item = (&Buf, &Buf)> {
++        let (first, n) = (self.first, self.m.cfg.n_layer);
++        self.layers.iter().enumerate().filter(move |(i, _)| kv_off_card(n, first + i))
++            .filter_map(move |(_, l)| match &l.mixer { Mixer::Attn { kc, vc, .. } => Some((&kc[s], &vc[s])), _ => None })
++    }
++
++    /// `STRATA_KV_STEPS`: RAM for slot `s`'s positions up to `upto`, a step at a time.
++    fn kv_host_need(&mut self, s: usize, upto: usize) -> anyhow::Result<()> {
++        if self.kv_ready.get(s).is_none_or(|&r| upto <= r) || upto > self.ctx { return Ok(()) }
++        let (rows, ctx) = (upto.next_multiple_of((self.kv_first / 2).max(1)).min(self.ctx), self.ctx);
++        for (k, v) in self.kv_host_bufs(s) { for b in [k, v] { self.gpu.host_need(b, b.len() / ctx * rows)?; } }
++        self.kv_ready[s] = rows;
++        crate::detail!("K/V in host memory: slot {s} has RAM for {rows} positions, {} MB", self.kv_host_bytes() >> 20);
++        Ok(())
++    }
++
++    /// Give back slot `s`'s RAM for the positions past `rows` (never the first `kv_first`) when that is at least
++    /// half of it: a chat that comes and goes around a step does not pay for it each time.
++    fn kv_host_trim(&mut self, s: usize, rows: usize) -> anyhow::Result<()> {
++        let (rows, ctx) = (rows.next_multiple_of((self.kv_first / 2).max(1)).max(self.kv_first), self.ctx);
++        if self.kv_ready.get(s).is_none_or(|&r| r < 2 * rows) { return Ok(()) }
++        self.gpu.sync_freed()?;
++        for (k, v) in self.kv_host_bufs(s) { for b in [k, v] { self.gpu.host_trim(b, b.len() / ctx * rows); } }
++        self.kv_ready[s] = rows;
++        crate::detail!("K/V in host memory: slot {s} back to {rows} positions, {} MB", self.kv_host_bytes() >> 20);
++        Ok(())
++    }
++
++    /// RAM the K/V of all slots holds now.
++    fn kv_host_bytes(&self) -> usize {
++        (0..self.kv_ready.len()).flat_map(|s| self.kv_host_bufs(s)).flat_map(|(k, v)| [k, v]).filter_map(|b| self.gpu.host_ready(b)).sum()
++    }
++
+     /// Whether slot `s` keeps a sliding K/V window (`kv_reserve`).
+     fn windowed(&self, s: usize) -> bool { self.kv_win.get(s).is_some_and(|&w| w > 0) }
+ 
+@@ -4462,6 +4516,7 @@ impl<'a> GpuModel<'a> {
+         let p = self.parked.remove(i);
+         self.park_conversation()?;
+         self.kv_need(self.cur, p.ids.len())?;
++        self.each_part(|q| q.kv_host_trim(q.cur, p.ids.len()))?;
+         // A slot that never saved has no buffers to take the state yet.
+         if self.saved.is_empty() { self.save_state()?; }
+         // A state read from a file must fit the buffers it goes to.
+@@ -4478,6 +4533,12 @@ impl<'a> GpuModel<'a> {
+         self.restore_state()
+     }
+ 
++    fn each_part(&mut self, mut f: impl FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
++        let mut p = Some(self);
++        while let Some(q) = p { f(q)?; p = q.next.as_deref_mut(); }
++        Ok(())
++    }
++
+     /// Return to the state of the last `stash`, which also becomes the saved state.
+     pub fn unstash(&mut self) -> anyhow::Result<()> {
+         let mut p = Some(&mut *self);
+@@ -7606,8 +7667,10 @@ fn kv_off_card(n_layer: usize, il: usize) -> bool { il < n_layer && crate::host_
+ /// `STRATA_KV_HOST=N`: the KV cache of the attention layers from block N on lives in host RAM (mapped pinned
+ /// memory the GPU reads over PCIe), freeing VRAM for a longer context. `all` = every layer. `cpu_reads`: the CPU
+ /// decodes this layer's attention, so the cache must stay coherent with it; otherwise only the GPU reads it.
+-fn kv_alloc(gpu: &dyn Backend, il: usize, bytes: usize, cpu_reads: bool) -> anyhow::Result<Buf> {
++/// `start`: only so many bytes of it backed by RAM now (`STRATA_KV_STEPS`).
++fn kv_alloc(gpu: &dyn Backend, il: usize, bytes: usize, cpu_reads: bool, start: Option<usize>) -> anyhow::Result<Buf> {
+     if !crate::host_attn::on_host(il) { gpu.alloc(bytes) }
++    else if let Some(start) = start { gpu.alloc_host_steps(bytes, start) }
+     else if cpu_reads { gpu.alloc_host(bytes) }
+     else { gpu.alloc_host_gpu_reads(bytes) }
+ }

@@ -1,0 +1,31 @@
+bun-engine: with "--kv-host all" 1.9.1 counts the window in RAM as video memory and then has no room for experts: at 256K on a 6 GB card it
+places none of 10,496 (32 without drafts), and about 2 GB stay empty (simulated: tests/standin_cuda). 1.9.0 has no such count. A fix, always
+on: 1746 MB of experts instead. "--parallel" counted the window too, so at 256K only one of its slots was made. Ours, for RustingStrata
+1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Never
+run on a card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 0a05a983..19e46a93 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -2209,7 +2209,9 @@ impl<'a> GpuModel<'a> {
+             init_strategy,
+         );
+         let mut kv_tracker = arena::OwnedAllocTracker::default();
+-        for l in layers.iter().chain(mtp_head.as_ref().map(|h| &h.layer)) {
++        // Not the caches in host memory (`STRATA_KV_HOST`): counted as VRAM, a 256K window took the whole expert pool.
++        for (_, l) in layers.iter().enumerate().map(|(i, l)| (range.start + i, l)).chain(mtp_head.as_ref().map(|h| (c.n_layer, &h.layer)))
++            .filter(|&(il, _)| !kv_off_card(c.n_layer, il)) {
+             if let Mixer::Attn { kc, vc, .. } = &l.mixer {
+                 for b in kc.iter().chain(vc.iter()) {
+                     kv_tracker.record(b, b.len());
+@@ -7598,6 +7600,9 @@ mod tests {
+     }
+ }
+ 
++/// Whether block `il` of a model of `n_layer` blocks keeps its KV cache in host RAM. The draft head after them does not.
++fn kv_off_card(n_layer: usize, il: usize) -> bool { il < n_layer && crate::host_attn::on_host(il) }
++
+ /// `STRATA_KV_HOST=N`: the KV cache of the attention layers from block N on lives in host RAM (mapped pinned
+ /// memory the GPU reads over PCIe), freeing VRAM for a longer context. `all` = every layer. `cpu_reads`: the CPU
+ /// decodes this layer's attention, so the cache must stay coherent with it; otherwise only the GPU reads it.
