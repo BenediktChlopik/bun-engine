@@ -11,6 +11,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
                      From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
                      patches 12-16 (printed as "env"). What you give yourself wins.
+       --deepseek    DeepSeek V4.1 Flash (1214) instead of Qwen4: first "bin/bun-engine download deepseek" (214 GB; DEEPSEEK_DIR=/folder
+                     for another disk, DEEPSEEK_MODEL=/path for the first file of another build). Every card is used (--main N: one). Greedy decoding only, and none of
+                     the switches below that are about Qwen4. Never run with the real model
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
                      "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
@@ -66,7 +69,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
-from launchlib import find_qwen  # noqa: E402
+from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
@@ -106,6 +109,12 @@ def model():
     name = "/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % quant
     usual = "%s/%s" % (folder, quant)
     return (usual if os.path.isfile(usual + name) else find_qwen(quant) or usual) + name
+
+
+def deepseek():
+    """(first file of DeepSeek, its Engram table)"""
+    first = os.environ.get("DEEPSEEK_MODEL") or DEEPSEEK_DIR + "/" + DEEPSEEK_FILES[0][0]  # RUSTING_MODEL is Qwen4's
+    return first, os.path.join(os.path.dirname(first), DEEPSEEK_ENGRAM)
 
 
 def cards():
@@ -179,6 +188,8 @@ def run_parser(what):
     if what == "calibrate":
         ap.add_argument("--minutes", type=int, default=30)
         return ap
+    if what == "run":
+        ap.add_argument("--deepseek", action="store_true")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--mtp", type=int)
@@ -234,10 +245,13 @@ def our_switches(cmd, size, plain, env):
     return {k: v for k, v in out.items() if k not in env}
 
 
-def ready_to_run():
+def ready_to_run(ds=False):
     if not os.path.isfile(BIN):
         die("not built yet: bin/bun-engine rusting build")
-    if not os.path.isfile(model()):
+    if ds:
+        for file in deepseek():
+            os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)
+    elif not os.path.isfile(model()):
         die("no model at %s: bin/bun-engine download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
 
 
@@ -252,12 +266,18 @@ def start(argv, what):
     bridge, specfit = (a.bridge, a.specfit) if what == "run" else (False, False)
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
-    use = picked(a, cards())
+    ds = getattr(a, "deepseek", False)
+    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.mtp or (a.parallel or 1) > 1):
+        die("--fast, --bridge, --specfit, --boards, --mtp and --parallel are for Qwen4, not for --deepseek")
+    found = cards()
+    if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
+        a.cards = "all"
+    use = picked(a, found)
     if what == "run" and a.split and len(use) < 2:
         die("--split is for a model on several cards: --cards 0,1")
-    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", model(), "--ctx", str(a.ctx)]
+    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else model(), "--ctx", str(a.ctx)]
     if what == "run":
-        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "qwen4"]
+        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "deepseek" if ds else "qwen4"]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
@@ -266,9 +286,11 @@ def start(argv, what):
     else:
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
+    if ds and not any(x == "--ple" or x.startswith("--ple=") for x in extra):
+        cmd += ["--ple", deepseek()[1]]  # its Engram table is a file of its own
     want = {"--kv": "q4"} if a.fast else {}
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
-    for flag, value in small_card(a.ctx, size, a.plain or what == "calibrate"):
+    for flag, value in () if ds else small_card(a.ctx, size, a.plain or what == "calibrate"):
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
         want.setdefault(flag, value)
@@ -297,8 +319,8 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
-        mine.update(our_switches(cmd, size, a.plain, env))
-        if not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
+        mine.update({} if ds else our_switches(cmd, size, a.plain, env))
+        if not ds and not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         if a.boards:
             mine.update(board_env(a.boards, env))
@@ -317,7 +339,7 @@ def start(argv, what):
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return
-    ready_to_run()
+    ready_to_run(ds)
     if what == "run" and a.boards and not os.path.isfile(BOARDS):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool

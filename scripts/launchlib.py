@@ -10,6 +10,18 @@ from make_trunk_gguf import Reader
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STR, ARR, FLOATS = 8, 9, (6, 12)
+# DeepSeek V4.1 Flash, the smallest GSQ-RCO build (IQ1_S, 104 GB) and the Engram table that every build uses (111 GB): (file, bytes, SHA-256),
+# the Hugging Face hub's of 28 December 2026. "bun-engine download deepseek" fetches them, "bun-engine rusting run --deepseek" runs them.
+DEEPSEEK_REPO = "ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF"
+DEEPSEEK_DIR = os.environ.get("DEEPSEEK_DIR") or ROOT + "/models/deepseek"  # another disk: it is 214 GB
+DEEPSEEK_ENGRAM = "DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf"
+DEEPSEEK_FILES = tuple(("DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-%05d-of-00005.gguf" % (i + 1), size, sha) for i, (size, sha) in enumerate((
+    (5779749, "ff517301221edbf118db71da53ac416d99e2b0de1222eab9d75d633e1b44e3f2"),
+    (20674880256, "57b587cdfea6fcb396cd8935a9accc7d696a062d7cf8c90e1861d28b364a806e"),
+    (19119145088, "5579211f9f7efe8cbdeac62a7ddf322b614a2600f0dffb8a740be216036e30fe"),
+    (39443632000, "888a290b3c3462187c3bd5ea44bc19c90c54f9e8decd8ebe8dad27ce1ec2e564"),
+    (24596993728, "d7b32ac2e780d6fe4ccd9785c41d380df6c7b003d7d737f4f72c301152a15db8")))) + (
+    (DEEPSEEK_ENGRAM, 110595290720, "ddac0174e07f396ddf1933e651b6e595681cadee1bb8719179ccae79fd3c214a"),)
 BLOCK = {0: 1024, 1: 512, 2: 144, 3: 160, 6: 176, 8: 272, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 16: 66, 17: 74, 18: 98, 20: 144, 21: 110, 22: 82, 23: 136,
          30: 512, 34: 54}  # tensor type -> bytes per 256 weights
 SPEED = (("3060 ti", 448), ("3060", 360), ("2060 super", 448), ("2060", 336), ("1660 super", 336), ("1660 ti", 288), ("1660", 192))  # GB/s

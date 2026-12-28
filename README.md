@@ -982,6 +982,30 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   takes whichever was fastest ([how](#which-engine-start-takes)). `start qwen --engine rusting` picks it by hand.
 - **Remove it:** delete `runs/rusting`.
 
+##### DeepSeek V4.1 Flash with RustingStrata
+
+RustingStrata runs [DeepSeek V4.1 Flash](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF) with a backend of its own: the card holds the experts that fit,
+the others are read from the SSD when they are needed. [Our patch 26](patches/rustingstrata/README.md) adds the CUDA kernel for the 1-bit type of ISTA-DASLab's smallest build (IQ1_S).
+**Never run on a card, and never with the real model.**
+
+```bash
+git submodule update --init third_party/rustingstrata
+nix-shell shell-rusting.nix                   # NixOS only; brings Rust, the CUDA libraries and aria2
+export DEEPSEEK_DIR=/big/ssd/deepseek         # only if models/ has no 214 GB free
+bin/bun-engine download deepseek              # model 104 GB, Engram table 111 GB, ask first; checksums checked
+bin/bun-engine rusting build                  # check: a line starting with "built   :"
+bin/bun-engine rusting run --deepseek         # every card of the PC; --main N: one. Check: "ready   : http://127.0.0.1:8080/v1"
+```
+
+- **Expect 2-3.6 tok/s written and 0.5-2 tok/s read.** These are [the engine's own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/BENCHMARKS.md#deepseek-v41-flash-iq2_xxs-249-gb) for an RTX 3060 12 GB,
+  a Ryzen 5 7600X and 32 GB of RAM, with a larger file (IQ2_XXS, 249 GB). Nothing was measured by us. With less RAM more is read from the SSD.
+- **The SSD** needs the 214 GB free, and it sets much of the speed.
+- **On a GTX 1660 or RTX 2060 (6 GB) with 16 GB of RAM it was not tried.** The figures above are from 12 GB and 32 GB: expect less.
+- **Use it from another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run --deepseek` on this one, then `http://<its address>:8080/v1` on the other. No key, no encryption: trusted LAN only.
+- **Decoding is greedy,** one chat at a time, without drafts, and only `/v1/chat/completions` (no `/v1/messages`). Tool calls are built in; its authors did not run them with the real model.
+- **One PC only:** the engine's network mode (`--rpc`) refuses DeepSeek, so the RAM and cards of two PCs do not add up.
+- None of the patches for Qwen4 does anything here, and the speedups of the [Strata patches](patches/strata/README.md) add nothing: the engine reads prompts in int8 already, the rest is about Qwen4.
+
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 
 Searched on 27 December 2026: the engine's releases, issues and pull requests, its 191 forks (seven of them read closely) and users' reports.

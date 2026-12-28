@@ -779,6 +779,18 @@ def download(args):
         muse_fast_file()
         get("ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM", os.path.basename(MUSE_DRAFT_SMALL))
         check_sha256(MUSE_DRAFT_SMALL, "e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f")
+    elif name == "deepseek":  # for "rusting run --deepseek"
+        sys.path.insert(0, ROOT + "/scripts")
+        from launchlib import DEEPSEEK_DIR, DEEPSEEK_FILES, DEEPSEEK_REPO
+        if not verify_only:
+            os.makedirs(DEEPSEEK_DIR, exist_ok=True)
+            have = lambda file: os.path.getsize(DEEPSEEK_DIR + "/" + file) if os.path.isfile(DEEPSEEK_DIR + "/" + file) else 0
+            need, free = sum(max(size - have(file), 0) for file, size, _ in DEEPSEEK_FILES), shutil.disk_usage(DEEPSEEK_DIR).free
+            if need > free:
+                die("DeepSeek needs %.0f GB more in %s, only %.0f GB are free" % (need / 1e9, DEEPSEEK_DIR, free / 1e9))
+        for file, _, wanted in DEEPSEEK_FILES:
+            get(DEEPSEEK_REPO, file, DEEPSEEK_DIR)
+            check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
     elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
         get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
         check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
@@ -869,6 +881,7 @@ bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned
     "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
 dflash2          a small draft model for "cluster --dflash" (instead of --mtp)
 embed            the embedding model of "embed"
+deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
 muse, muse-dflash    Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
 muse-ternary, muse-q4k    all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)

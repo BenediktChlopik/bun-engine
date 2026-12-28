@@ -190,6 +190,21 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
+    # DeepSeek
+    code, out = rusting("run", "--deepseek", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek: without its files it names the download, not Qwen4's model", code != 0 and "download deepseek" in out, out)
+    os.makedirs(d + "/ds", exist_ok=True)
+    for name in ("DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-00001-of-00005.gguf", "DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf"):
+        open(d + "/ds/" + name, "w").close()
+    code, out = rusting("run", "--deepseek", "--dry-run", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek: every card, its Engram table, none of Qwen4's switches", code == 0 and "--model " + d + "/ds/DeepSeek" in out and "--ple " + d + "/ds/" in out
+          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2 " in out and "STRATA_" not in out and "--kv" not in out, out)
+    code, out = rusting("run", "--deepseek", "--main", "0", "--dry-run", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek --main N: that card only", code == 0 and "card    : 0 " in out and "--device 0 " in out, out)
+    check("--deepseek refuses Qwen4's switches", "are for Qwen4" in rusting("run", "--deepseek", "--fast", "--dry-run")[1] and "are for Qwen4" in rusting("run", "--deepseek", "--parallel", "2", "--dry-run")[1])
+    code, out = rusting("run", "--deepseek", DEEPSEEK_MODEL=d + "/none.gguf")
+    check("--deepseek: a missing file is named", code != 0 and "download deepseek" in out, out)
+
     # several cards: one model on both, the layers divided
     code, out = rusting("run", "--cards", "0,1", "--dry-run")
     check("--cards 0,1: one model on both, in the order given, with our switches for 6 GB", code == 0 and "cards   : 0 (NVIDIA GeForce RTX 2060), 1 (NVIDIA GeForce GTX 1660 SUPER)" in out
