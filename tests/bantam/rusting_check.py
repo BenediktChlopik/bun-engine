@@ -250,6 +250,23 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--deepseek", DEEPSEEK_MODEL=d + "/none.gguf")
     check("--deepseek: a missing file is named", code != 0 and "download deepseek" in out, out)
 
+    # the first layers on another PC
+    code, out = rusting("run", "--rpc", "127.0.0.1:50052", "--dry-run")
+    check("--rpc: the worker's address, pieces of one size, the other PC a piece ahead, nothing borrowed for a growing piece",
+          code == 0 and "--rpc 127.0.0.1:50052" in out and "--kv q8 --kv-host all --chunk 512" in out and "STRATA_RPC_AHEAD=1" in out and "STRATA_RPC_EXIT=1" in out
+          and "STRATA_RPC_HISTORY=1" in out and "STRATA_KV_STEPS=1" in out and "--mtp 1" in out
+          and not any(x in out for x in ("STRATA_PF_LEND", "STRATA_CHUNK_MAX", "STRATA_KEEP_TURNS", "--cache-ram", "dynamic")), out)
+    code, out = rusting("run", "--rpc", "x:1", "--chunk", "1024", "--split", "36,64", "--parallel", "2", "--mtp", "1", "--dry-run", RUSTING_RAM_GIB="16")
+    check("--rpc: your own piece size, the layers for the other PC and this one, several chats (none drafts beside others), 4 bits with 16 GB of RAM",
+          code == 0 and "--chunk 1024" in out and "--split 36,64" in out and "--parallel 2" in out and "--chunk 512" not in out and "--kv q4" in out
+          and "STRATA_PARALLEL_DRAFTS" not in out, out)
+    code, out = rusting("run", "--rpc", "x:1", "--plain", "--dry-run")
+    check("--rpc --plain: none of our switches", code == 0 and "STRATA_" not in out and "--rpc x:1" in out and "--chunk 512" in out, out)
+    refused = [rusting("run", "--rpc", "x:1", *x, "--dry-run") for x in (("--chunk", "dynamic"), ("--fast",), ("--loops", "2"), ("--bridge",))]
+    check("--rpc refuses a growing piece and what was not tried with it", all(code != 0 and "--rpc" in out for code, out in refused), str(refused))
+    code, out = rusting("model")
+    check("model: the file that run would load, for \"cluster --rusting\" on another PC", code == 0 and out.strip() == d + "/model.gguf", out)
+
     # several cards: one model on both, the layers divided
     code, out = rusting("run", "--cards", "0,1", "--dry-run")
     check("--cards 0,1: one model on both, in the order given, with our switches for 6 GB", code == 0 and "cards   : 0 (NVIDIA GeForce RTX 2060), 1 (NVIDIA GeForce GTX 1660 SUPER)" in out

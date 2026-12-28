@@ -1,8 +1,8 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 34 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 35 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 34 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 35 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34.
@@ -133,6 +133,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 29 | the engine's `--rpc HOST:PORT`, and `rpc-worker` on the other PC | a second PC computes the first layers of Qwen4, so each PC holds only its part of the model in RAM and on its card. 1.9.1 refuses this for Qwen4 | the same bits as with the same layers on a second card of one PC |
+| 35 | `STRATA_RPC_AHEAD=1`, `STRATA_RPC_EXIT=1` and `STRATA_RPC_HISTORY=1`, set by `rusting run --rpc HOST:PORT` | while a prompt is read, the other PC computes the next piece while this one computes the one before: both cards work at the same time. In 1.9.1 each waits for the other. The first of them also gets the tokens in place of their vectors, so less crosses the network. The server ends when the other PC is lost, instead of failing every later request. And a next turn starts where the history ended and reads only the last reply again; 1.9.1 keeps the reply instead, and reads the whole chat again whenever the next prompt words it differently, as after thoughts | the same bits, with the switches and without |
 
 **DeepSeek V4.1 Flash**
 
@@ -233,6 +234,11 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **29:** the tiny Qwen4 on the simulated GTX 1660, its first layers on a worker ([`run.py test`](tests/standin_cuda/run.py) with the engine's `tests/rpc.rs`): every logit of prompts in several pieces, of chats that go on
   and of drafts that are checked and taken back has the same bits as with the same layers on a second card of one PC, with half of the layers on the worker and with two of eight. Two real PCs and the real model were never tried.
+- **35:** the same test with the worker one piece of the prompt ahead (`STRATA_RPC_AHEAD=1`) and without: the same bits as two cards in one PC, with drafts, with only the first two layers on the
+  worker (the layer of the n-gram table among them), with two cards on the main PC, with a reply that is kept for the next turn, and after a prompt that was given up halfway. It ran with the
+  settings of `rusting run --rpc` on a 6 GB card: the window in RAM in 4 bits and the switches of 02, 12, 14, 30 and 31. A lost worker is told from a refused step by its type (the engine's unit tests).
+  With `STRATA_RPC_HISTORY=1` a next turn starts where the history ended and has the bits of one PC that keeps no reply; without it the reply is kept on the worker too.
+  **That both PCs then compute at the same time is the order in which the code hands the pieces over; the time it saves was not measured.**
 
 **Two faults were found and repaired:**
 

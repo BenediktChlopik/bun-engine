@@ -43,6 +43,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      slightly, and nobody has measured it here.
        --bridge      DraftBridge: longer drafts where the answer repeats text of the prompt or itself (edits, code). Sets
                      STRATA_DRAFTBRIDGE=1, --spec-type ngram-mod and, without --mtp, 1 MTP draft. Not measured.
+       --rpc HOST:PORT   the first layers are computed by another PC, where the engine runs as "rpc-worker" with the same model and
+                     the same --kv. A prompt is read in pieces of one size then (--chunk, 512), and while this PC computes one, the
+                     other PC computes the next. A turn reads the last reply again, a chat that was put aside all of it, and with
+                     --parallel no chat drafts. --split 40,60: the other PC's share of the layers first. Not with pictures, --boards,
+                     --loops, --fast, --bridge or --specfit. Never run on two PCs
        --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1,
                      STRATA_MTP_ADAPT=0 (else the engine's own rule mostly allows one) and, without --mtp, 4 MTP drafts. Not measured.
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
@@ -125,6 +130,14 @@ LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEN
 GTX16_CHUNK = "2048"  # its own computing is the limit there: more tokens at once would only take more room
 # the window on the card: from this token on a prompt loads the picked cells only. On an RTX 3060 781 -> 950 tok/s at 128K (upstream PR 377), slower before 64K
 MIDDLE_ENV = {"STRATA_CUDA_QSA_GATHER": "65536"}
+# with --rpc the engine reads a prompt in pieces of one size: no growing piece, and nothing to borrow for it (16). 512 is the size that
+# starts on a GTX 1660 without our patches (issue #24). And a reply is not kept (31): see STRATA_RPC_HISTORY
+RPC_CHUNK = 512
+RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KEEP_TURNS")
+# the other PC computes the next piece while this one computes; when the other PC is lost, the server ends; and the next turn starts where
+# the history ended, because the other PC cannot hold a reply's state beside it: a reply whose thoughts the next prompt leaves out would
+# make both read the whole chat again (35)
+RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
 # our option: the engine's, where it takes a value; and those that are only on or off
@@ -258,6 +271,7 @@ def run_parser(what):
     if what == "run":
         ap.add_argument("--deepseek", action="store_true")
         ap.add_argument("--muse", action="store_true")
+        ap.add_argument("--rpc", metavar="HOST:PORT")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))
@@ -302,14 +316,28 @@ def picked(a, found):
     return [next((c for c in found if c[0] == n), (n, "", 0)) for n in numbers]
 
 
-def long_window(ctx, size, plain=False):
+def long_window(ctx, size, plain=False, ram=None):
     """the options for a long window (all chats together): a small card does not start without them, one below LARGE has more room for experts.
-    [] = what the engine does by itself"""
+    [] = what the engine does by itself. ram: GiB, if not this PC's"""
     if ctx < LONG or not 0 < size < LARGE:
         return ()
     if size > SMALL:
         return () if plain else LONG_MIDDLE
-    return tuple((f, "q4" if f == "--kv" and ram_gib() < FEW_RAM else v) for f, v in (PLAIN_SMALL if plain else LONG_SMALL))
+    return tuple((f, "q4" if f == "--kv" and (ram or ram_gib()) < FEW_RAM else v) for f, v in (PLAIN_SMALL if plain else LONG_SMALL))
+
+
+def rpc_pieces(usual, chunk):
+    """USUAL (long_window) for --rpc: pieces of one size"""
+    return tuple(x for x in usual if x[0] != "--chunk") + (("--chunk", str(chunk)),)
+
+
+def rpc_settings(ctx, size, ram, chunk, names=(), own=None):
+    """for two PCs that share a model (--rpc on one, rpc-worker on the other). ctx: tokens of all chats together, size: MiB of the smaller of
+    their cards, ram: GiB of the smaller of their memories. Returns (the engine's options, of which both need the same --kv; our switches for
+    the worker, whose card has OWN MiB and the names NAMES)"""
+    flags = rpc_pieces(long_window(ctx, size, ram=ram), chunk)
+    host, mine = any(f == "--kv-host" for f, _ in flags), own or size
+    return flags, {k: v for k, v in our_switches(mine, names, host or len(flags) > 1 and mine > SMALL, host).items() if k not in RPC_OFF}
 
 
 def our_switches(size, names, window, host):
@@ -404,13 +432,20 @@ def start(argv, what):
             die("not together with --muse: %s" % ", ".join((["--deepseek"] if ds else []) + wrong + (["--parallel"] if (a.parallel or 1) > 1 else [])))
         if not any(x.split("=")[0] == "--ctx" for x in argv[:cut]) and ram_gib() < FEW_RAM:
             a.ctx = MUSE_WINDOW
+    rpc = getattr(a, "rpc", None) and not ds  # DeepSeek takes --rpc as it is
+    if rpc and muses:
+        die("--rpc is for Qwen4 and --deepseek, not for --muse")
+    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.vision not in (None, "off")):
+        die("pictures, --boards, --loops, --fast, --bridge and --specfit do not work with --rpc")
+    if rpc and a.chunk == "dynamic":
+        die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     found = cards()
     if muses and a.main is None and a.cards in (None, "all") and found:  # its weights fill the cards in this order, and the fast card should hold the most
         a.cards = ",".join(str(c[0]) for c in sorted(found, key=lambda c: ("GTX 16" in c[1].upper(), -c[2])))
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
     use = picked(a, found)
-    if what == "run" and a.split and len(use) < 2:
+    if what == "run" and a.split and len(use) < 2 and not getattr(a, "rpc", None):
         die("--split is for a model on several cards: --cards 0,1")
     shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else muse() if muses else model(), "--ctx", str(a.ctx)]
     host = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -424,6 +459,8 @@ def start(argv, what):
     else:
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
+    if getattr(a, "rpc", None):
+        cmd += ["--rpc", a.rpc]
     if ds and not any(x == "--ple" or x.startswith("--ple=") for x in extra):
         cmd += ["--ple", deepseek()[1]]  # its Engram table is a file of its own
     want = {"--kv": "q4"} if a.fast else {}
@@ -433,7 +470,7 @@ def start(argv, what):
     if muses:
         want["--vram-margin"] = str(MUSE_MARGIN)
     usual = () if not qwen else long_window(a.ctx * many, size, a.plain or what == "calibrate" and size <= SMALL)
-    for flag, value in usual:
+    for flag, value in rpc_pieces(usual, RPC_CHUNK) if rpc and not a.plain else usual:
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
         want.setdefault(flag, value)
@@ -441,7 +478,7 @@ def start(argv, what):
         if a.fast or bridge:
             want["--spec-type"] = "ngram-mod"
         own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
-        slots = slot_drafts(size, many, usual, a.plain)
+        slots = slot_drafts(size, many, usual, a.plain) and not rpc  # with a worker no chat drafts beside others
         if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
             want["--mtp"] = "4" if specfit else "1"
         for flag, name in VALUES.items():
@@ -452,7 +489,7 @@ def start(argv, what):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
-        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), None)
+        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), "--rpc" if rpc else None)
         reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
             cmd += ["--mmproj", reader]
@@ -477,9 +514,12 @@ def start(argv, what):
             mine.update(muse_env(a, use, env))
         if not a.plain and qwen:
             mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
-        if many > 1 and not a.plain and qwen and (a.mtp or slots and a.mtp is None):
+        if rpc:
+            mine = {k: v for k, v in mine.items() if k not in RPC_OFF}
+            mine.update({} if a.plain else {k: v for k, v in RPC_ENV.items() if k not in env})
+        if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
-        if not a.plain and qwen and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
+        if not a.plain and qwen and not rpc and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         # Earlier replies keep the model's own tokens, so their thinking is not read again; 2: also where the program leaves it out. Not with a
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
@@ -532,6 +572,8 @@ if __name__ == "__main__":
     elif what == "cluster":
         import rusting_cluster
         rusting_cluster.cluster(rest)
+    elif what == "model" and not rest:  # for "cluster --rusting" on another PC
+        print(model())
     elif what in ("tune", "check"):
         import rusting_tune
         getattr(rusting_tune, what)(rest)
