@@ -50,6 +50,13 @@ def serve(args):
     if env.get("STRATA_FIXED_EXPERTS") and env.get("UNSTEADY"):
         other = os.getpid()
 
+    before = []  # the prompts of this server: the real one keeps a prompt in pieces of about 4096 tokens and starts from the longest that fits
+
+    def reused(text):
+        same = max((len(os.path.commonprefix([text, x])) // 4 for x in before), default=0)
+        before.append(text)
+        return same // 4096 * 4096
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -64,15 +71,15 @@ def serve(args):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            text = body["messages"][0]["content"]
-            n = len(text) // 4
+            text = "\n".join(m["content"] for m in body["messages"])
+            n, had = len(text) // 4, reused(text)
             if n > 15000 and value("--vram-margin") == "256":  # the experts took the room that a long prompt needs
                 os._exit(1)
             long = n > 5000
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER") else 1)
-            self.reply({"choices": [{"message": {"content": "%s %s" % (other, text)}}],
-                        "timings": {"predicted_per_second": gen + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "64"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
-                                    "prompt_n": n, "prompt_ms": 1000 * n / pp}})
+            self.reply({"choices": [{"message": {"content": "%s %s" % (other, text[:1000])}}],
+                        "timings": {"predicted_per_second": gen + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "85"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
+                                    "prompt_n": n - had, "cache_n": had, "prompt_ms": 1000 * (n - had) / pp}})
 
     HTTPServer(("127.0.0.1", int(value("--addr").split(":")[1])), H).serve_forever()
 
@@ -193,7 +200,7 @@ with tempfile.TemporaryDirectory() as d:
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
     check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "rows not fetched ahead",
-          "n-gram table at once", "beside the next token", "experts on the card alone", "64 MB of it on the card", "128 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
+          "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
     known = "".join(open(ROOT + "/scripts/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
     known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
@@ -202,7 +209,7 @@ with tempfile.TemporaryDirectory() as d:
     left = sorted(n for n in names if not re.search(n + r"\b", known))
     check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))
     check("tune keeps ours where they are faster, not where they are slower",
-          "STRATA_KV_BLOCK_CACHE=64" in line and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
+          "STRATA_KV_BLOCK_CACHE=85" in line and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
     check("tune: leaving experts out is only told", "STRATA_COPRUNE" not in line and "changes the answers: your choice" in out, line + "\n" + out)
     check("tune: the int8 tensor cores are not tried on a GTX 16", "tensor cores" not in out, out)
     check("tune leaves out what is slower or slows something else down", not any(x in line for x in ("--chunk", "ADAPT_EVERY", "--specfit", "STRATA_ROW_PF"))
@@ -210,6 +217,12 @@ with tempfile.TemporaryDirectory() as d:
     check("tune: what changes the answers is told, not taken", "changes the answers a little: your choice" in out and "ROUTE_NEAR" not in line and "--kv q4" not in line, line + "\n" + out)
     check("tune: a try that fails is only a result", "4096 tokens at once" in out and "failed: error: out of video memory" in out, out)
     check("tune: less room kept free is taken back where a long prompt does not fit then", "again, with the usual 512 MB kept free" in out and "--vram-margin" not in line, line + "\n" + out)
+    done = [r for r in json.load(open(d + "/state/tune.json")) if "error" not in r]
+    check("tune: the long prompt is unseen, none of it comes from the cache (issue #39)", all(r["long_read"][0] > 21000 for r in done if "long_read" in r)
+          and any("long_read" in r for r in done), str([r.get("long_read") for r in done]))
+    new, turn = done[-1].get("live", [[0] * 5] * 2)
+    check("tune ends with a running server: a new prompt and the next turn, told apart", new[0] > 15000 and new[1] == 0 and turn[1] > 12000 and turn[0] < 8000
+          and "new prompt : " in out and "came from the cache" in out and "to compare : Strata" in out and "16023 new tokens at 154 and 28.3" in out, str(done[-1].get("live")) + out)
     r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
     check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "STRATA_CHUNK_MAX=1024" in r.stdout, r.stdout + r.stderr)
     check("tune counts its tries, warms up first and names the goal", "[1/" in out and "to fill the file cache" in out and "not counted" in out and "noise   : " in out
@@ -236,7 +249,7 @@ with tempfile.TemporaryDirectory() as d:
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", **fast)
     check("tune --quick: other options, so nothing old counts; only the few tries that matter", code == 0 and "going on" not in again and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells")) and again.count("\n[") < 16, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
     rusting("tune", "--tokens", "8", **fast)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
     check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",

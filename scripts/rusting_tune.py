@@ -31,13 +31,18 @@ ON_CARD = ("the saved copy of the state on the card, not in RAM", {"STRATA_SAVED
 LEND = ("experts: use the prompt buffer between prompts", {"STRATA_LEND_PREFILL": "1"})
 GROW = ("window in RAM: its buffers on the card grow with the chat", {"STRATA_CARD_KV_GROW": "1"})
 OWN_DRAFTS = ("drafts: by the experts on the card alone", {"STRATA_CACHE_DRAFT": "2"})
-BLOCKS = [("window in RAM: %s MB of it on the card" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("64", "128")]
+# How much of the window belongs on a 6 GB card: with Strata on a GTX 1660 8192 tokens were fastest, 4096 wrote slower behind a long prompt, and from
+# 16384 on everything was slower (issue #39). Here that is a cache for the picked parts; 8192 tokens take 85 MB with --kv q8
+BLOCKS = [("window in RAM: %s MB of it on the card" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("85", "43", "170")]
 # These change the answers: only told, never kept
 LOSSY = [("weak experts of a check left out (LuckySpec)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR)", {"STRATA_ROUTE_NEAR": "1.5"}, False)]
 RTX20 = [("prompts on int8 tensor cores", {"STRATA_TURING_I8": "1"}), ("prompts with integers, without tensor cores", {"STRATA_GEMM_FMA": "1"})]
 # patch 15, rounds differently, so it is only told
 INDEX = ("experts: more of them, the window search in half floats", {"STRATA_QSA_F16": "1"})
 ROUNDS = "changes the answers a little"
+LATER = OURS[-1]  # Strata's counterpart (ADAPT_LAG) brought 28.4 -> 31.7 tok/s on a GTX 1660 (issue #39), so --quick tries it too
+# what Strata did there as a running server, tuned (issue #39): (tokens read, tok/s reading, tok/s writing), unseen and with most of it in the cache
+STRATA_1660 = ((16023, 154, 28.3), (2830, 310, 33.1))
 GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # the engine calls it experimental: "check" compares the answers
 CHECKED = {k for _, env in SWITCHES + OURS + BLOCKS + [GATHER, LEND, GROW, ON_CARD] for k in env}
 HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
@@ -123,8 +128,8 @@ class Tries:
         if not self.counting:
             say(*text)
 
-    def measure(self, label, c, fill=0, tokens=None, again=0, log=None):
-        """again: the same setting once more (or COLD).   log(text of the engine's output): more for the result"""
+    def measure(self, label, c, fill=0, tokens=None, again=0, log=None, then=None):
+        """again: the same setting once more (or COLD).   log(text of the engine's output), then(url): more for the result"""
         if self.counting:
             self.count += again < 1
             r = dict({k: 1.0 for k in ("gen", "prompt")}, **({k: 1.0 for k in ("filled", "read")} if fill or self.then else {}), label=label, config=c)
@@ -135,7 +140,7 @@ class Tries:
 
         def start():
             port = free_port()
-            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=self.then)
+            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=then or self.then)
             if r.get("long_read"):
                 r["read"] = r["long_read"][1]
             if log and "error" not in r:
@@ -143,7 +148,7 @@ class Tries:
                     r["log"] = log(f.read())
             return r
 
-        r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)], start) if self.saved else start()
+        r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)] + ([then.__name__] if then else []), start) if self.saved else start()
         r = dict(r, label=label, config=c)
         if "error" not in r:
             r["turn"] = turn(r)
@@ -249,6 +254,44 @@ def tune(argv):
     return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
 
 
+def talk(url, chat, n):
+    """one request of a chat: its timings, the answer as "text" """
+    body = {"model": "qwen4", "messages": chat, "max_tokens": n, "temperature": 0, "chat_template_kwargs": {"enable_thinking": False}}
+    req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=7200))
+    return dict(r["timings"], text=r["choices"][0]["message"].get("content") or "")
+
+
+def live(tokens, more=2800):
+    """what issue #39 did with a running server: an unseen prompt, then the next turn of the same chat, which only adds a few lines.
+    Fast reading with most of the chat in the cache says nothing about new prompts, so the two are kept apart"""
+    def ask_twice(url):
+        per_line = ask(url, "Count these lines.\n" + lines(200), 1)["prompt_n"] / 200
+        chat = [{"role": "user", "content": "Station reports.\n%sWrite a story about these stations." % lines(int(tokens / per_line))}]
+        first = talk(url, chat, 256)
+        chat += [{"role": "assistant", "content": first["text"]}, {"role": "user", "content": "New reports.\n%sGo on with the story." % lines(int(more / per_line))}]
+        return {"live": [[r["prompt_n"], r.get("cache_n", 0), r["prompt_per_second"], r["predicted_per_second"], r["prompt_ms"] / 1000] for r in (first, talk(url, chat, 256))]}
+
+    return ask_twice
+
+
+def running(t, card):
+    """the best setting as a server in use"""
+    size = min(16000, t.a.ctx - 8192)
+    if size < 2048:
+        return
+    r = t.measure("the best as a running server: a new prompt, then the next turn", t.best["config"], again=0, then=live(size))
+    if t.counting:
+        return
+    if "error" in r:
+        return say("failed: %s" % r["error"])
+    (n, _, read, wrote, wait), (n2, cached, read2, wrote2, wait2) = r["live"]
+    say("done\n  new prompt : %d tokens read at %.0f tok/s, first word after %.0f s, then %.1f tok/s" % (n, read, wait, wrote))
+    say("  next turn  : %d new tokens read at %.0f tok/s, %d came from the cache, first word after %.0f s, then %.1f tok/s" % (n2, read2, cached, wait2, wrote2))
+    if "GTX 16" in card[1].upper():
+        say("  to compare : Strata, tuned, on a user's GTX 1660 (issue #39): %d new tokens at %d and %.1f tok/s; next turn %d at %d and %.1f" % (STRATA_1660[0] + STRATA_1660[1]))
+
+
 def about(a, first, card, fill):
     """results of an earlier run count only if all of this is the same"""
     return ["rusting", stamp(R.BIN), stamp(R.model()), card, first, a.tokens, fill, a.quick]
@@ -272,7 +315,7 @@ def tune_all(argv):
 
 
 def tries(t, card, fill):
-    """one setting after the other. a.quick: only those that mattered in the reports from a GTX 1660 (issues #30 and #31)"""
+    """one setting after the other. a.quick: only those that mattered in the reports from a GTX 1660 (issues #30, #31 and #39)"""
     a, small, alone = t.a, card[2] <= R.SMALL, (t.a.parallel or 1) == 1
     if t.counting:
         t.go("as set up")
@@ -291,7 +334,7 @@ def tries(t, card, fill):
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
     if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
-        for n in (1,) if a.quick else (1, 2, 3):
+        for n in (1, 2) if a.quick else (1, 2, 3):
             if not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
                 break
         if not a.quick:
@@ -300,7 +343,9 @@ def tries(t, card, fill):
         if not a.quick:
             t.go("drafts: only as many as pay off (SpecFit)", {"--specfit": True, "--mtp": 4})
             t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, OWN_DRAFTS[1])
-    if not a.quick:
+    if a.quick:
+        t.go(LATER[0], env=LATER[1])
+    else:
         if a.threads is None:
             physical, logical = cores()
             for n in sorted({max(physical - 1, 1), logical} - {physical}):
@@ -339,7 +384,7 @@ def tries(t, card, fill):
             if not a.chunk:
                 chunks(t, card, key="read", margin=1.05, fill=fill)
             if in_ram:
-                for label, env in BLOCKS[:1] if a.quick else BLOCKS:
+                for label, env in BLOCKS[:1] if a.quick else BLOCKS:  # the first is the size that was best in issue #39
                     t.go(label, env=env, key="filled", margin=1.02, fill=fill)
             if not a.plain and in_ram:
                 t.go(INDEX[0], env=INDEX[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
@@ -347,6 +392,7 @@ def tries(t, card, fill):
                 t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer=ROUNDS)
                 if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
                     t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
+    running(t, card)
     return t
 
 
