@@ -960,6 +960,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine logs [MODEL] [-f]
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
+  bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
 
 MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
@@ -1653,7 +1654,7 @@ def model_add(names, got, extra):
         m["gpus"] = got["pool"]
     elif "gpus" in got:
         m["gpus"] = numbers(got["gpus"], "--gpus")
-    elif engine in ("muse", "strata", "cluster"):
+    elif engine in ("muse", "strata", "rusting", "cluster"):
         here = list(pools_module().this_pc()[0] or [])
         busy = set().union(*(cards_of(cfg, other) for other in cfg["pools"].values() if not other.get("off")))
         if here:  # the first card no loaded model is on; all taken: the first one, and the plan says what to do
@@ -1664,8 +1665,8 @@ def model_add(names, got, extra):
     if "model" in got:
         m["model"] = os.path.abspath(got["model"]) if os.path.exists(got["model"]) else got["model"]
     if "quant" in got:
-        if engine not in ("strata", "cluster"):
-            die("--quant is for the Qwen4 engines strata and cluster")
+        if engine not in ("strata", "rusting", "cluster"):
+            die("--quant is for the Qwen4 engines strata, rusting and cluster")
         m["env"] = {"QUANT_NAME": got["quant"]}
     if "label" in got:
         if engine != "strata":
@@ -1767,6 +1768,73 @@ def model_remove(names, got, extra):
     del cfg["pools"][names[0]]
     say("removed : model %s" % names[0])
     apply(cfg, waits="no-wait" not in got)
+
+
+def talk_sides(names):
+    """two models that answer: [(name, address, model)], the address of "embed" or None, and what "talk" has to say about it"""
+    cfg, small = config(), pools_module().SMALL
+    chats = lambda: [n for n, m in cfg["pools"].items() if not m.get("off") and cfg["pools"][base_of(cfg, n)].get("engine") not in small]
+    alone = next((n for n in ("rusting", "qwen", "cluster", "bantam", "muse") if server_runs(n)), None)
+    if not chats() and not names and alone and not server_runs("pool"):  # no pool, but a server: it speaks for both
+        url = load(alone)["url"] + "/v1"
+        sides = [(alone + "-a", url, alone), (alone + "-b", url, alone)]
+        ear = (load("embed")["url"] + "/v1", "embed") if server_runs("embed") else None
+        return sides, ear, "the running server \"%s\" speaks for both" % alone
+    if not cfg["pools"]:
+        if names:
+            die("the pool is empty; without --with it is set up by itself")
+        if not os.path.isfile(RUSTING + "/target/release/rustingstrata") and not env("RUSTING_BIN"):
+            die("the pool is empty, and RustingStrata is not built: bun-engine rusting build\nor add another Qwen4: bun-engine pool add qwen")
+        cards_here = list(pools_module().this_pc()[0] or []) or die("nvidia-smi finds no card")
+        cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": cards_here[:1]}, "qwen2": {"like": "qwen"}}
+        if models()["embed"][1] and len(pools_module().dual.cores()) > 1:
+            cfg["pools"]["embed"] = {"engine": "embed", "cores": 1}
+        checked(cfg)
+        save(cfg)
+        say("added   : %s to %s: one loaded Qwen4 on RustingStrata with two names" % (", ".join(cfg["pools"]), rel(POOLS)))
+    elif not chats() and not names:
+        die("no model of the pool is loaded: bun-engine pool load NAME")
+    for name in names:
+        if name not in chats():
+            die("no loaded model \"%s\" to talk with (there: %s)" % (name, ", ".join(chats()) or "none"))
+    if not server_runs("pool"):
+        start_pool(True)
+    two = names or sorted(chats(), key=lambda n: cfg["pools"][base_of(cfg, n)]["engine"] not in ("rusting", "strata", "cluster"))[:2]  # Qwen4 first
+    url = url_of(cfg) + "/v1"
+    sides = [(n, url, n) for n in two] if len(two) > 1 else [("%s-a" % two[0], url, two[0]), ("%s-b" % two[0], url, two[0])]
+    ear = next((n for n, m in cfg["pools"].items() if m.get("engine") == "embed" and not m.get("off")), None)
+    ear = (url, ear) if ear else (load("embed")["url"] + "/v1", "embed") if server_runs("embed") else None
+    return sides, ear, "one model speaks for both" if len(two) < 2 else ""
+
+
+@command("pool talk", "two models of the pool talk with each other, JEPA listens in between; an empty pool gets two Qwen4 names on RustingStrata",
+         args=[arg("TOPIC", many=True, hint="Should this PC get a second card?")],
+         options=[opt("turns", "N", "Messages", hint="8"), opt("words", "N", "Words per message", hint="120"), opt("with", "A,B", "Which two models", hint="qwen,qwen2"),
+                  opt("role-a", "TEXT", "What the first one does", hint="brings ideas"), opt("role-b", "TEXT", "What the second one does", hint="examines them"),
+                  opt("no-jepa", label="without JEPA")], label="Let them talk")
+def pool_talk(names, got, extra):
+    two = got["with"].split(",") if "with" in got else []
+    if two and len(two) != 2:
+        die("--with wants two names: --with qwen,qwen2")
+    for key in ("turns", "words"):
+        if key in got:
+            numbers(got[key], "--" + key)
+    sides, ear, note = talk_sides(two)
+    say("talk    : %s and %s%s" % (sides[0][0], sides[1][0], " (%s)" % note if note else ""))
+    cmd = [sys.executable, ROOT + "/scripts/talk.py"]
+    for side in sides:
+        cmd += ["--side", *side]
+    if "role-b" in got and "role-a" not in got:
+        got["role-a"] = ""
+    cmd += ["--role=" + got[k] for k in ("role-a", "role-b") if k in got]
+    cmd += ["--%s=%s" % (k, got[k]) for k in ("turns", "words") if k in got]
+    if "no-jepa" in got:
+        say("jepa    : off")
+    elif ear:
+        cmd += ["--encoder", *ear]
+    else:
+        say("jepa    : off, it needs the small model \"embed\": bun-engine get embed, then bun-engine pool add embed --cores 1")
+    sys.exit(subprocess.call(cmd + ["--", " ".join(names)]))
 
 
 # ---- the commands that run in this terminal, some of them for hours, so the web page has no buttons for them

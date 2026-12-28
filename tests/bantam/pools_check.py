@@ -72,6 +72,16 @@ check("two Strata models share one setup, each with its own instance", [j["env"]
 one, _ = pools.plan({"pools": {"qwen": {"engine": "strata", "gpus": [0]}, "b": {"like": "qwen"}, "c": {"like": "qwen"}}}, {0: 6144}, 0, PHYS)
 check("copies make one server with that many users", len(one) == 1 and "--parallel 3" in " ".join(one[0]["cmd"]) and one[0]["spec"]["copies"] == 2)
 check("a copy of a model that is not loaded is refused", refused({"a": {"engine": "muse", "gpus": [0], "off": True}, "b": {"like": "a"}}, "is a copy of"))
+pools.rusting_tuned = lambda: ["--mtp", "1", "--", "--x"]
+one, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}, "b": {"like": "qwen"}}}, {0: 6144, 1: 6144}, 0, PHYS)
+alone, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)
+check("RustingStrata: its card, its cores, the tuned options, and copies that take turns on the same server",
+      " ".join(one[0]["cmd"]).endswith("rusting run --main 1 --threads 8 --mtp 1 --port {port} -- --x") and one[0]["env"]["RUSTING_INSTANCE"] == "qwen"
+      and "CUDA_VISIBLE_DEVICES" not in one[0]["env"] and len(one) == 1 and pools.stays(alone[0], one[0]))
+two, _ = pools.plan({"pools": {"a": {"engine": "rusting", "gpus": [0], "args": ["--threads", "3"]}, "b": {"engine": "rusting", "gpus": [1], "args": ["--ctx", "65536"]}}}, {0: 6144, 1: 6144}, 0, PHYS)
+check("... own options win over the tuned ones; two cards, two servers", [" ".join(j["cmd"]).split("rusting run ")[1] for j in two]
+      == ["--main 0 --threads 3 --port {port}", "--main 1 --threads 4 --ctx 65536 --port {port}"])
+check("... on one card each", refused({"a": {"engine": "rusting", "gpus": [0, 1]}}, "one GPU") and refused({"a": {"engine": "rusting"}}, "needs a GPU"))
 jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("strata gets its cards by number", "--main 1 --helpers 0" in " ".join(jobs[0]["cmd"]) and "CUDA_VISIBLE_DEVICES" not in jobs[0]["env"])
 jobs, _ = pools.plan({"pools": {"m": {"engine": "muse", "gpus": [1], "args": ["--strata"], "model": "/m.gguf"}, "c": {"like": "m"}}}, {0: 6144, 1: 6144}, 0, PHYS)

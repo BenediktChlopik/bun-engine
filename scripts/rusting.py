@@ -248,8 +248,9 @@ def start(argv, what):
     if a.dry_run:
         return
     ready_to_run()
-    os.makedirs(STATE, exist_ok=True)
-    os.chdir(STATE)  # whatever the server writes lands here
+    folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
+    os.makedirs(folder, exist_ok=True)
+    os.chdir(folder)  # whatever the server writes lands here
     os.execve(BIN, cmd, env)
 
 

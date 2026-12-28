@@ -1193,6 +1193,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
 | `pool mode per-card\|bundled` | writes the pool for this PC: one card per model, or all cards for one model ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
@@ -1916,7 +1917,7 @@ bun-engine stop web
 <summary><b>Pool commands</b></summary>
 
 One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
-Each model has an engine: **`strata`** (Qwen4), `muse`, `cluster`, `ternary` or `board`; engines can be mixed in one pool.
+Each model has an engine: **`strata`** or **`rusting`** (Qwen4), `muse`, `cluster`, `ternary` or `board`; engines can be mixed in one pool.
 One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
 on a card.
 
@@ -1953,6 +1954,29 @@ bun-engine pool use qwen qwen-agent          # run exactly these, unload the res
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+### Two Qwen4 talk with each other
+
+```bash
+bun-engine rusting build                      # once; and the model: bun-engine download UD-IQ3_XXS
+bun-engine get embed                          # once, for JEPA (640 MB)
+bun-engine pool talk "Tea or coffee for the office?"
+```
+
+An empty pool is set up by itself: one loaded Qwen4 on [RustingStrata](#rustingstrata-the-third-engine) with two names, `qwen` and `qwen2`, and `embed` on one CPU core.
+The first one brings ideas, the second one examines them (`--role-a`, `--role-b`), and the first one writes the outcome. `--turns 8`, `--words 120`, `--with A,B`.
+
+**JEPA listens in between.** Each message also becomes a latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
+
+- **Before a message:** if the expected answer was given already, the model is told to say something else, before it spends tokens on it.
+- **After a message:** `[jepa: new, 55 % like an earlier one, 70 % as expected]`. Two messages without news get a push, one more ends the talk.
+- **It learns from your talks** (`runs/talk/`, on this PC only) at every start, without a GPU. It speaks up after five talks, and only if it beats simple guesses on talks
+  it did not learn from. Until then only repetition counts.
+
+**The words stay text.** In a [benchmark of December 2026](https://arxiv.org/abs/2612.03355) no way of passing latents instead of text between models came up to text.
+
+Two cards, a Qwen4 on each: `pool add qwen --engine rusting --card 0`, then `pool add qwen2 --engine rusting --card 1`. They take turns, so this is not faster.
+**Tried with stand-ins only,** not with a real Qwen4 or `embed`; when a message counts as a repetition (0.9) is a guess.
 
 The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
 
@@ -3298,6 +3322,8 @@ Offen:
 - [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
       **kein Vorteil**: ein untrainierter Encoder war genauso gut.
 - [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
+- [ ] Zwei Qwen4 unterhalten sich, JEPA hört zu ([`pool talk`](#two-qwen4-talk-with-each-other)): gebaut, nur mit Ersatz-Servern getestet. Auf dem PC prüfen: ob JEPA nach
+      fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
 - [ ] Qwen4 auf RustingStrata als Planer (`start rusting`, dann `agents --order "..."`): gebaut, nur mit einem Ersatz-Server getestet.
 
 **Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
@@ -4000,7 +4026,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
@@ -4019,6 +4045,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Two Qwen4 talk with each other](#two-qwen4-talk-with-each-other):** `bun-engine pool talk "TOPIC"`, one command, also from an empty pool. JEPA predicts in latents what comes next and
+  keeps them from going round in circles. RustingStrata is now an engine of the pool. **Tried with stand-ins only.**
 - **Correction: 300 tok/s reading is not reached.** gredo11dev's [new measurements](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) show 154 tok/s for a new prompt of 16,000 tokens on a GTX 1660. The 368 that this page
   reported on 27 December do not hold for long prompts. **Writing holds: 33-34 tok/s**, also in chats of 168,000 tokens. 8,192 tokens of the window on the card stay the default, because that writes fastest.
 - **This README checked from top to bottom:** what a user's GTX 1660 has shown by now is no longer called "never run", with the whole table of `tune`, plan and issue list up to date.
