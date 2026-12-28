@@ -1,16 +1,17 @@
 bun-engine: STRATA_PARALLEL_DRAFTS=1, with --parallel N, --mtp K and STRATA_MTP_WINDOW: a chat that writes while no other one does drafts,
 as it would without --parallel. As soon as a second chat writes, they share plain steps as before. The draft head has rows, a place and a
-last state for every slot; after steps without it, it starts anew at the last token. The same tokens as without. A chat with pictures writes
-without drafts. The idea of drafts for each slot: initialed85's fork (11a7e05a, 0216c73b); there every chat drafts, one after the other.
-Off unless asked.
+last state for every slot; it leaves out the tokens of the shared steps. The same tokens as without. A chat with pictures writes without
+drafts. The idea of drafts for each slot: initialed85's fork (11a7e05a, 0216c73b); there every chat drafts, one after the other.
+Off unless asked. Always on, also with one chat: after a prompt of a few tokens (--short) the draft head starts from the last state and not
+from an earlier one of the same pass.
 Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 842a14d..a1bf8da 100644
+index 842a14d..984ce71 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
-@@ -43,6 +43,59 @@ fn main() -> anyhow::Result<()> {
+@@ -43,6 +43,70 @@ fn main() -> anyhow::Result<()> {
      };
      let n: usize = std::env::var("REPLY").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
      let (len_a, len_b, len_c) = (num(6, 90), num(7, 70), num(8, 200));
@@ -58,8 +59,19 @@ index 842a14d..a1bf8da 100644
 +            let (l, reused) = gm.prefill_cached_with(&next, 0, next.len() - 1, &mut |g| step(g, 1, &mut b, 9))?;
 +            let mut c = vec![first(&l)];
 +            alone(&mut gm, 0, &mut c, 2 * n)?;
-+            println!("two slots, {}: {a:?} {c:?} ({reused} of {} reused), {b:?}, drafts {}/{}", if drafts { "drafts" } else { "plain steps" }, next.len(), gm.drafts.1 - before.1, gm.drafts.0 - before.0);
-+            both.push([a, b, c]);
++            // The next turn of slot 1, whose history leaves out the last token of the reply.
++            let rest = 60usize.saturating_sub(b.len());
++            alone(&mut gm, 1, &mut b, rest)?;
++            let fed = b[..b.len() - 1].to_vec();
++            gm.keep_slot_reply(1, 0, &fed, 1)?;
++            gm.use_slot(1);
++            let turn = [&q[..], &fed[..fed.len() - 1], &more[..40]].concat();
++            let (l, again) = gm.prefill_cached(&turn, 0, turn.len() - 1)?;
++            let mut d = vec![first(&l)];
++            alone(&mut gm, 1, &mut d, 2 * n)?;
++            println!("two slots, {}: {a:?} {c:?} ({reused} of {} reused), {b:?} {d:?} ({again} of {}), drafts {}/{}", if drafts { "drafts" } else { "plain steps" }, next.len(), turn.len(),
++                     gm.drafts.1 - before.1, gm.drafts.0 - before.0);
++            both.push([a, b, c, d]);
 +            for s in 0..2 { gm.erase_slot(s)?; }
 +        }
 +        let same = both[0].iter().zip(&both[1]).all(|(x, y)| x.iter().zip(y).all(|(x, y)| x == y));
@@ -71,7 +83,7 @@ index 842a14d..a1bf8da 100644
      a.extend(turn(&mut gm, "chat A", &a, 20, n)?);
      turn(&mut gm, "chat B", &b, 0, n)?;
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 4b05a62..7d067c2 100644
+index 4b05a62..79ed9c2 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -460,6 +460,11 @@ struct PartCopy {
@@ -80,7 +92,7 @@ index 4b05a62..7d067c2 100644
  pub fn keep_turns() -> bool { *KEEP_TURNS }
 +/// bun-engine: `STRATA_PARALLEL_DRAFTS=1` with `--parallel` and `--mtp N`: while a single chat writes, its steps draft as they do without
 +/// `--parallel` (`draft_step`); as soon as a second one writes, they share plain steps as before. The draft head has K/V and a
-+/// position for every slot. Needs its window (`STRATA_MTP_WINDOW`), because plain steps go by without the head and it then starts anew.
++/// position for every slot. Needs its window (`STRATA_MTP_WINDOW`), whose rows are not positions: plain steps go by without the head.
 +static PARALLEL_DRAFTS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_PARALLEL_DRAFTS").is_some_and(|v| v == "1") && mtp_window() > 0);
 +pub fn parallel_drafts() -> bool { *PARALLEL_DRAFTS }
  /// Checkpoints of that kind a slot holds (about 66 MB each with Qwen4).
@@ -94,7 +106,7 @@ index 4b05a62..7d067c2 100644
 -    saved_x: Buf,
 +    /// Row 0 of the main model's `x` (or `eagle.cur_g`) at `save_state`, one for each slot.
 +    saved_x: Vec<Buf>,
-+    /// bun-engine: the head of the current slot has missed tokens (`draft_step`): it starts anew before it is used again.
++    /// bun-engine: the head of the current slot has missed tokens (`draft_step`): before it is used again it leaves them out (`head_skip`).
 +    behind: bool,
 +    /// bun-engine: row 0 of `x` while other slots run between two pieces of a prompt (`between_kept`); only with several slots.
 +    turn_x: Option<Buf>,
@@ -208,20 +220,23 @@ index 4b05a62..7d067c2 100644
          self.seqs[self.cur] = q;
          self.cur = s;
          #[cfg(feature = "cvec")]
-@@ -2945,7 +2984,11 @@ impl<'a> GpuModel<'a> {
+@@ -2945,7 +2984,14 @@ impl<'a> GpuModel<'a> {
          let (cur, own) = (self.cur, self.owner);
          self.use_slot(s);
          self.owner = owner;
 -        let r = self.keep_reply(fed, 0, drop);
-+        // The row of the last token if no other slot's pass went over it (`draft_step`); else the draft head starts anew behind the reply.
++        // The row of the last token if no other slot's pass went over it (`draft_step`); else the draft head leaves these tokens out, and
++        // finds no state before the next one.
 +        let row = self.head_row();
 +        if row.is_none() { if let Some(h) = self.tail_mut().mtp.as_mut() { h.behind = true; } }
-+        self.head_anew();
-+        let r = self.keep_reply(fed, row.unwrap_or(0), drop);
++        self.head_skip();
++        let mut r = self.keep_reply(fed, row.unwrap_or(0), drop);
++        let t = self.tail();
++        if let Some(b) = t.mtp.as_ref().filter(|_| row.is_none()).map(|h| &h.saved_x[t.cur]) { r = r.and_then(|_| t.gpu.put(&vec![0f32; b.len() / 4], b, 0)); }
          self.use_slot(cur);
          self.owner = own;
          r
-@@ -3378,12 +3421,13 @@ impl<'a> GpuModel<'a> {
+@@ -3378,12 +3424,13 @@ impl<'a> GpuModel<'a> {
      /// and attention regimes, so keep the rows in slot order.
      pub fn step_rows(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
          let (nt, nvoc) = (rows.len(), self.m.cfg.n_vocab);
@@ -236,7 +251,7 @@ index 4b05a62..7d067c2 100644
          self.gpu.put(&rows.iter().flat_map(|r| self.m.embed(r.1).repeat(hc)).collect::<Vec<f32>>(), &self.x, 0)?;
          if self.ple_ring.is_some() {
              // Each row's PLE n-gram context is its own slot's (`put_embed` used the current slot's).
-@@ -3412,7 +3456,10 @@ impl<'a> GpuModel<'a> {
+@@ -3412,7 +3459,10 @@ impl<'a> GpuModel<'a> {
          while let Some(q) = p {
              q.rows.clear();
              if res.is_ok() {
@@ -248,7 +263,7 @@ index 4b05a62..7d067c2 100644
                  q.row_tokens += nt;
                  q.adapt_every = every;
                  q.adapt_swaps = swaps;
-@@ -3919,6 +3966,7 @@ impl<'a> GpuModel<'a> {
+@@ -3919,6 +3969,7 @@ impl<'a> GpuModel<'a> {
  
      /// Put the embeddings of `tokens` into `x` (repeated per hyper-connection stream) and their PLE input into "emb".
      fn put_embed(&mut self, tokens: &[u32]) -> anyhow::Result<()> {
@@ -256,7 +271,7 @@ index 4b05a62..7d067c2 100644
          let hc = self.m.cfg.hc_n.max(1);
          let mut emb: Vec<f32> = tokens.iter().flat_map(|&t| self.m.embed(t).repeat(hc)).collect();
          for r in &mut self.rpc { r.step(self.pos, tokens.len(), &mut emb)?; }
-@@ -4137,7 +4185,7 @@ impl<'a> GpuModel<'a> {
+@@ -4137,7 +4188,7 @@ impl<'a> GpuModel<'a> {
          }
          if let Some(h) = &self.mtp {
              let src = h.eagle.as_ref().map_or(&self.x, |e| &e.cur_g);
@@ -265,7 +280,7 @@ index 4b05a62..7d067c2 100644
          }
          if let Some(pr) = &self.ple_ring { let (r, sr) = &pr[self.cur]; g.dtod(r, 0, sr, 0, r.len())?; }
          if let Some(q) = &self.qsa { let (r, sr) = (&q.ring[self.cur], &q.saved[self.cur]); g.dtod(r, 0, sr, 0, r.len())?; }
-@@ -4234,7 +4282,7 @@ impl<'a> GpuModel<'a> {
+@@ -4234,7 +4285,7 @@ impl<'a> GpuModel<'a> {
          let t = self.tail();
          if let Some(h) = t.mtp.as_ref().filter(|_| row > 0) {
              let src = h.eagle.as_ref().map_or(&t.x, |e| &e.cur_g);
@@ -274,7 +289,7 @@ index 4b05a62..7d067c2 100644
          }
          Ok(())
      }
-@@ -4242,7 +4290,7 @@ impl<'a> GpuModel<'a> {
+@@ -4242,7 +4293,7 @@ impl<'a> GpuModel<'a> {
      /// The buffers `save_state` fills.
      fn slot(&self) -> Vec<&Buf> {
          let mut v: Vec<&Buf> = self.saved.iter().flat_map(|(c, s)| [c, s]).collect();
@@ -283,7 +298,7 @@ index 4b05a62..7d067c2 100644
          v.extend(self.ple_ring.as_ref().map(|pr| &pr[self.cur].1));
          v.extend(self.qsa.as_ref().map(|q| &q.saved[self.cur]));
          v
-@@ -4469,7 +4517,7 @@ impl<'a> GpuModel<'a> {
+@@ -4469,7 +4520,7 @@ impl<'a> GpuModel<'a> {
      /// which is longer than `floor`: (slot, its checkpoint or None for its saved state, tokens). The K/V rows before a
      /// saved state or a checkpoint do not change while the slot goes on, also while its prompt is being read.
      fn other_slot(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, Option<usize>, usize)> {
@@ -292,7 +307,7 @@ index 4b05a62..7d067c2 100644
          let mut best = (0, None, floor);
          for (s, q) in self.seqs.iter().enumerate().filter(|&(s, _)| s != self.cur && !self.windowed(s)) {
              if q.saved_owner != own || q.saved_cvec != cv || q.saved_pos != q.saved_ids.len() { continue; }
-@@ -5039,7 +5087,8 @@ impl<'a> GpuModel<'a> {
+@@ -5039,7 +5090,8 @@ impl<'a> GpuModel<'a> {
          // The draft head's entries before the saved position are still the ones its prompt fill wrote (see `mtp_synced`).
          if let Some(h) = self.mtp.as_mut() {
              let dst = h.eagle.as_ref().map_or(&self.x, |e| &e.cur_g);
@@ -302,19 +317,21 @@ index 4b05a62..7d067c2 100644
              h.pos = self.pos.saturating_sub(1);
              h.pend.clear();
              h.adapt_window = 0x0FFF;
-@@ -5056,7 +5105,68 @@ impl<'a> GpuModel<'a> {
+@@ -5056,7 +5108,70 @@ impl<'a> GpuModel<'a> {
  
      /// Whether the draft head holds an entry for each token after the first (it is one entry behind the main model):
      /// prefill then extends it with the prompt, so its drafts see the whole context.
 -    fn mtp_synced(&self) -> bool { let t = self.tail(); t.mtp.as_ref().is_some_and(|h| h.pend.is_empty() && h.pos + 1 == t.pos.max(1)) }
 +    fn mtp_synced(&self) -> bool { let t = self.tail(); t.mtp.as_ref().is_some_and(|h| !h.behind && h.pend.is_empty() && h.pos + 1 == t.pos.max(1)) }
 +
-+    /// bun-engine: a head that has missed tokens starts anew, empty, at the last one.
-+    pub(super) fn head_anew(&mut self) {
++    /// bun-engine: a head that has missed tokens goes on at the last one. The rows it has stay: each is turned by its own position, so
++    /// a gap between two of them does no harm.
++    pub(super) fn head_skip(&mut self) {
 +        let t = self.tail_mut();
 +        let at = t.pos.saturating_sub(1);
 +        if let Some(h) = t.mtp.as_mut().filter(|h| h.behind && h.win > 0) {
-+            (h.pos, h.drop, h.behind) = (at, at, false);
++            h.drop = if h.pos <= at { h.drop + at - h.pos } else { at };
++            (h.pos, h.behind) = (at, false);
 +            h.pend.clear();
 +            (h.adapt_window, h.adapt_skip) = (0x0FFF, 0);
 +        }
@@ -350,13 +367,13 @@ index 4b05a62..7d067c2 100644
 +
 +    /// bun-engine, `STRATA_PARALLEL_DRAFTS`: a step of slot `s` while no other chat writes: feeds `t` and up to `most` drafts, and returns the
 +    /// drafts that were right and the token after them. The rows of `x` belong to whichever slot ran last, so the first step after another
-+    /// slot's, or after plain steps, drafts nothing: it leaves this slot's row there, and the head starts anew behind it.
++    /// slot's, or after plain steps, drafts nothing: it leaves this slot's row there, and the head goes on behind it (`head_skip`).
 +    pub fn draft_step(&mut self, s: usize, t: u32, most: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32)> {
 +        self.use_slot(s);
 +        let Some(row) = self.head_row() else {
 +            let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { self.step_sampled(t, smp)? };
 +            if let Some(h) = self.tail_mut().mtp.as_mut() { h.behind = true; }
-+            self.head_anew();
++            self.head_skip();
 +            self.x_of = Some((s, self.pos, 0));
 +            return Ok((vec![], next));
 +        };
@@ -386,26 +403,33 @@ index a50ac98..3554e5f 100644
              && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index bec0cd6..289f48a 100644
+index bec0cd6..b0f323a 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -413,7 +413,14 @@ impl GpuModel<'_> {
+@@ -413,7 +413,21 @@ impl GpuModel<'_> {
      /// make another slot current, and the prompt's slot is made current again after it).
      pub fn prefill_with(&mut self, tokens: &[u32], between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<Vec<f32>> {
          self.pf_all_cpu = (if self.pf_new > 0 { self.pf_new } else { tokens.len() }) < *SHORT_CPU;
 -        let short = |s: &mut Self| { let r = s.step_all(tokens); crate::term::prefilled(tokens.len()); r };
-+        self.head_anew();
++        self.head_skip();
 +        let short = |s: &mut Self| {
 +            let r = s.step_all(tokens);
 +            crate::term::prefilled(tokens.len());
++            // bun-engine: the last hidden state to row 0, where the draft head and `save_state` look for it: `step_all` leaves it behind
++            // the others of its last pass.
 +            let row = if s.m.cfg.hc_n > 0 || s.m.cfg.mhc_streams > 0 { (tokens.len().max(1) - 1) % s.tmax() } else { 0 };
-+            if r.is_ok() { s.x_of = Some((s.cur, s.pos, row)); }
++            let t = s.tail();
++            if r.is_ok() && row > 0 && t.mtp.as_ref().is_some_and(|h| h.eagle.is_none()) {
++                let w = 4 * t.row_width();
++                t.gpu.dtod(&t.x, row * w, &t.x, 0, w)?;
++            }
++            if r.is_ok() { s.x_of = Some((s.cur, s.pos, 0)); }
 +            r
 +        };
          if self.pf_missing() {
              if let Some((min, _)) = self.pf_chunk_bounds() {
                  if let Err(e) = self.pf_set(min) { crate::say!("prefill buffer: {e:#}; the prompt goes through the decode step"); }
-@@ -458,7 +465,7 @@ impl GpuModel<'_> {
+@@ -458,7 +472,7 @@ impl GpuModel<'_> {
          } else {
              let wave = if every == 0 && self.wave_ok().is_some() { self.pf.as_ref().map_or(1, |p| p.wave) } else { 1 };
              for (i, ch) in tokens.chunks(chunk * wave).enumerate() {
@@ -414,7 +438,7 @@ index bec0cd6..289f48a 100644
                  self.kv_room(ch.len())?;
                  if ch.len() > chunk {
                      self.prefill_wave(ch, chunk, between)?;
-@@ -490,6 +497,7 @@ impl GpuModel<'_> {
+@@ -490,6 +504,7 @@ impl GpuModel<'_> {
          let logits = g.get::<f32>(&s.logits, 0, s.m.cfg.n_vocab)?;
          // Chunked prefill rotates the dense head in place, unlike decode.
          self.last_head = Some(("h", 0));
@@ -422,7 +446,7 @@ index bec0cd6..289f48a 100644
          Ok(logits)
      }
  
-@@ -506,7 +514,7 @@ impl GpuModel<'_> {
+@@ -506,7 +521,7 @@ impl GpuModel<'_> {
      /// see the chunks in order, as when the chunks run one after the other. Between two layers the position is still the
      /// one before `toks`, and nothing of this slot may be saved.
      fn prefill_wave(&mut self, toks: &[u32], chunk: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
@@ -431,7 +455,7 @@ index bec0cd6..289f48a 100644
          self.card_room(p0 + toks.len())?;
          let pre = (self.cache.is_some() && !(crate::weights::fits_ram() && crate::weights::preloaded())).then(Prefetch::start);
          let mut st = WaveState { held: vec![-1; self.m.cfg.n_expert], used: 0, pe: vec![], kv: 0 };
-@@ -521,9 +529,8 @@ impl GpuModel<'_> {
+@@ -521,9 +536,8 @@ impl GpuModel<'_> {
              if il < nl {
                  self.pos = p0;
                  self.mid_wave = true;
@@ -442,7 +466,7 @@ index bec0cd6..289f48a 100644
                  r?;
              }
          }
-@@ -1011,6 +1018,7 @@ impl GpuModel<'_> {
+@@ -1011,6 +1025,7 @@ impl GpuModel<'_> {
          // back first. The extra slots fill again after the next `prefill_with`.
          self.lend_experts(true)?;
          self.blocks_stale();

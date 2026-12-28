@@ -12,6 +12,7 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engi
            long prompt again with another end. Prints the answers, then who was answered when. Same answers = same results
 STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
 FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
+FK_ECHO=1: sessions and users with a model whose drafts are often right (model.py --echo); the random one never takes one.
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
@@ -52,9 +53,10 @@ def prepare(hole):
                 os.remove(made)
     if not os.path.islink(OUT + "/libcuda.so"):  # the engine asks for this name first, and a PC with CUDA has one of its own
         os.symlink("libcuda.so.1", OUT + "/libcuda.so")
-    model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
+    echo = not hole and os.environ.get("FK_ECHO") == "1"
+    model = OUT + ("/shapes.gguf" if hole else "/echo.gguf" if echo else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
-        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
+        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole + ["--echo"] * echo, check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=OUT, STRATA_NVRTC=OUT + "/libnvrtc.so", XDG_CACHE_HOME=OUT + "/cache", FK_SRC=HERE, FK_CACHE=OUT + "/cache")
     return model, env
 

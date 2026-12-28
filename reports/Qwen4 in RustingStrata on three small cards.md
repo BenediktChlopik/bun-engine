@@ -37,7 +37,7 @@ The RTX 2060 sits in a laptop and the GTX 1660 in a server, and each may use 16 
 - **Each PC has just enough RAM.** Behind a full window in 4 bits I count about 14.1 of the 15.5 GiB that 16 GB leave: 11.0 for experts, 1.4 for the window, 1.0 for the engine and 0.7 for the system. In 8 bits it is 15.4. A desktop on the laptop needs 1 to 2 GiB more, and then the SSD has to help.
 - **One model over both PCs would save RAM, not time.** RustingStrata can put the first layers on a second PC, but it refuses models with a word table like Qwen4 ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)). The cards would also work one after the other. As long as the experts fit into the laptop’s RAM, the RTX 2060 alone should stay faster; that is an estimate.
 
-## The RTX 3060 starts with the wrong window format
+## The RTX 3060 needs its window in 8 bits
 
 Experts on an RTX 3060 with a 256K window, of 10,496 (own simulation of the memory plan: UD-IQ3_XXS, one drafted token per step, 300 MB of the card used by other programs):
 
@@ -51,7 +51,7 @@ Experts on an RTX 3060 with a 256K window, of 10,496 (own simulation of the memo
 | 8 bits, in RAM | 5,150 (49 %) |
 | 8 bits, in RAM, with our memory switches | 6,246 (60 %) |
 
-Experts are the parts of the model that move between card and RAM. The more of them lie on the card, the less it waits. Without drafts, as our launcher starts today, the first row is 18 %.
+Experts are the parts of the model that move between card and RAM. The more of them lie on the card, the less it waits. Without drafts the first row would be 18 %.
 
 **Measured is the step from 16 to 8 bits.** With a larger file and 32 GB of RAM, 1,381 experts fitted in 16 bits and 2,635 in 8 bits, and writing rose from 52 to 72-73 tok/s ([source](https://github.com/nzxl101/RustingStrata/tree/rtx3060-12gb-qwen4-35b)).
 
