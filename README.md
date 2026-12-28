@@ -1004,8 +1004,11 @@ bin/bun-engine rusting run --parallel 4 --set STRATA_QUEUE=1 --set STRATA_PF_WAV
 | 6 | [Bevy](https://arxiv.org/abs/2611.04794) ★ | chats whose experts are there run ahead while the others wait for theirs | up to 3.46x llama.cpp in total, on machines with shared memory | yes | only if the SSD is the limit (16 GB of RAM); a large change |
 
 **Why number 1 first, an estimate:** a prompt of 22,500 tokens in pieces of 512 passes all layers 44 times. If about 12 GB of experts are not on the card, that is some 500 GB over PCIe 3.0, more than 40 of the 61.5 s
-that gredo11dev measured with 1.9.0. Pieces of 2,048 tokens (our patch 16) need about 11 s for it, layer by layer about 1 s. The price is a buffer for the tokens between two layers; ours lies on the card (32 KB per token), so 8,192 tokens at once.
+that gredo11dev measured with 1.9.0. Pieces of 2,048 tokens (our patch 16) need about 11 s for it, layer by layer about 1 s, or about 3 s in three rounds as patch 18 does. The price is a buffer for the tokens between two layers; ours lies on the card (32 KB per token), so 8,192 tokens at once.
 The computing itself does not get faster, so measure first with `--set STRATA_PF_PROF=1` whether loading really is the brake.
+
+**Checked without a card,** on a stand-in for the driver with a tiny model: with 17, 18, 19, 20 and 22 every chat gets the same bits as without them (four chats at once, half of the experts not on the card, a slow SSD imitated, also with MTP drafts for 18).
+With 21 the last digits differ, as intended. Memory at 256K on 6 GB: reading layer by layer borrows 1,110 instead of 530 MB from the experts while a prompt is read (997 instead of 1,482 of them stay on the card). **It says nothing about speed.**
 
 **Next:** measure on a card, first `--parallel 1, 2, 4` without the switches, then with them. `rusting tune` does both in one night.
 

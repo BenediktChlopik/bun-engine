@@ -32,7 +32,7 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 
 **Checked without a card:** the engine's own tests (675 passed), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
-same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16 as without, as long as the same experts are on the card. That says nothing about speed.
+same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`), 16, 17, 18, 19 and 22 as without, as long as the same experts are on the card. That says nothing about speed.
 
 Never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
