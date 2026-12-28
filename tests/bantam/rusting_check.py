@@ -166,6 +166,18 @@ with tempfile.TemporaryDirectory() as d:
     check("256K: own values win", "--chunk 256" in out and "--chunk dynamic" not in out and "--kv q8" in out, out)
     code, out = rusting("run", Q4_HOST="0.0.0.0")
     check("Q4_HOST opens it to the network", "--addr 0.0.0.0:8080" in out, out)
+    fib = d + "/fib"
+    with open(fib, "w") as f:
+        f.write("        |-- 127.0.0.1\n           /32 host LOCAL\n        |-- 192.168.1.20\n           /32 host LOCAL\n        |-- 192.168.1.255\n           /32 link BROADCAST\n")
+    code, out = rusting("run", Q4_HOST="0.0.0.0", RUSTING_FIB=fib, STRATA_ALLOWED_HOSTS="tower,10.0.0.9")
+    allowed = re.search(r"STRATA_ALLOWED_HOSTS=(\S+)", out)
+    allowed = allowed[1].strip("'").split(",") if allowed else []
+    check("... and the engine knows this PC's address and the names given (#46)", {"192.168.1.20", "tower", "10.0.0.9"} <= set(allowed)
+          and not {"127.0.0.1", "192.168.1.255"} & set(allowed) and "http://192.168.1.20:8080/v1" in out, out)
+    code, out = rusting("run", "--", "--allowed-hosts", "tower", Q4_HOST="0.0.0.0")
+    check("... own --allowed-hosts win", "STRATA_ALLOWED_HOSTS" not in out and "--allowed-hosts tower" in out, out)
+    code, out = rusting("run")
+    check("... a server for this PC alone needs none", "STRATA_ALLOWED_HOSTS" not in out and "network" not in out, out)
     code, out = rusting("run", "--mtp", "0")
     check("--mtp 0 turns the draft off", "--mtp 0" in out and "--mtp 1" not in out, out)
     code, out = rusting("run", "--set", "STRATA_CACHE_DRAFT=2")

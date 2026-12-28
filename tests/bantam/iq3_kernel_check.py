@@ -97,9 +97,9 @@ int main() {
         fill(&b, sizeof(b));
         fill(q, sizeof(q));
         for (int iqs = 0; iqs < 16; iqs += 2) {  // every iqs that the kernel passes (vdr 2)
-            const float x0 = vec_dot_iq3_xxs_q8_1(&a, q, 0, iqs);
+            const float x0 = vec_dot_iq3_xxs_q8_1<2>(&a, q, 0, iqs);
             const float x1 = vec_dot_iq3_xxs_q8_1_lut(&a, q, 0, iqs, iq3xxs_grid, ksigns_iq2xs);
-            const float s0 = vec_dot_iq3_s_q8_1(&b, q, 0, iqs);
+            const float s0 = vec_dot_iq3_s_q8_1<2>(&b, q, 0, iqs);
             const float s1 = vec_dot_iq3_s_q8_1_lut(&b, q, 0, iqs, iq3s_grid);
             bad_xxs += memcmp(&x0, &x1, 4) != 0;
             bad_s += memcmp(&s0, &s1, 4) != 0;
@@ -118,7 +118,7 @@ int main() {
 
 def cut(text, name, path):
     """the text of a static function"""
-    m = re.search(r"^static [^\n;]*\b%s\(" % name, text, re.M)
+    m = re.search(r"^(?:template <[^\n]*>\n)?static [^\n;]*\b%s\(" % name, text, re.M)
     if not m:
         raise SystemExit("%s has no %s: is llama.cpp patched? (bin/bun-engine build)" % (path, name))
     depth = 0

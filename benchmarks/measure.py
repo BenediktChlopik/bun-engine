@@ -16,8 +16,8 @@ qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata 
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
 rusting  RustingStrata on one card, after "rusting build": the settings of "rusting tune" if it has run, plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
        --bridge (DraftBridge), 4 MTP drafts without and with --specfit; the same questions in every setting, and whether the answers
-       are the same word for word; also what was read from the disks and swapped in. Window --ctx (16384; from 65536 on also behind a
-       long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
+       are the same word for word; also what was read from the disks and swapped in. Window --ctx (the one that was tuned, else 16384; from 65536 on also
+       behind a long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
 --lookup DIR   also with drafts from the files of this folder (qwen: first "strata build")
 --only TEXT    only the settings whose name contains TEXT; =NAME: only the one with exactly this name
 --fill N       tokens of the long prompt (muse 30000, qwen 200000, rusting: see above); 0: without it
@@ -192,9 +192,16 @@ def rusting_tuned():
     return [] if "--" in tuned else tuned
 
 
-def rusting_settings(ctx):
+def rusting_window():
+    """without --ctx: the window that "rusting tune" tuned for. Its settings put a long window into the RAM; in a window of 16384 tokens, which stays on
+    the card, they look slower than they are (issue #45: 35.4 against 40.2 tok/s). 16384 if nothing is tuned"""
+    tuned = rusting_tuned()
+    return 0 if not tuned else int(tuned[tuned.index("--ctx") + 1]) if "--ctx" in tuned else 262144
+
+
+def rusting_settings(ctx, fill=None):
     files = {rusting.model(): "UD-IQ3_XXS"}
-    fill = min(200000, ctx - 6000) if ctx >= 65536 else 0
+    fill = fill if fill is not None else min(200000, ctx - 6000) if ctx >= 65536 else 0
 
     def s(name, *args, engine=()):
         return (name, ["--ctx", str(ctx), *args, *(("--", *engine) if engine else ())], {}, fill, files, 0)
@@ -352,6 +359,14 @@ def rusting_table(results):
             "%.1f (%dK)" % (r["filled"], r["fill"] // 1000) if "filled" in r else "",
             "%.0f %%" % (100 * r["accepted"]) if r["accepted"] is not None else "",
             "%.1f" % r["read"] if "read" in r else "", "%.1f" % r["swapped"] if "swapped" in r else "", same_answers(r, results)))
+    done = [r for r in results if "gen" in r]
+    tuned = next((r for r in done if r["name"] == "tuned"), None)
+    windows = sorted({r["command"].split("--ctx ")[1].split()[0] for r in done if "--ctx " in r["command"]}, key=int)
+    lines += [""] + (["Window: %s tokens. Another window has other fastest settings." % ", ".join(windows)] if windows else [])
+    ahead = max((r for r in done if tuned and not any(x in r["command"] for x in ("--fast", "--kv q4"))), key=lambda r: r["gen"], default=None)
+    if ahead and ahead["gen"] > 1.08 * tuned["gen"]:  # the same setting twice differs by 6 to 8 % (issue #45)
+        lines += ["**%s wrote %.0f %% more than the tuned settings in this window.** Their command is below. If a second run says the same, use it instead of start-tuned.sh." % (
+            ahead["name"], 100 * (ahead["gen"] / tuned["gen"] - 1))]
     lines += ["", "tok/s is the mean of a story, a program and an edit, 512 tokens each. Drafts do not change the model, so with temperature 0",
               "the answers should match; where they do not, read them below (a near tie can be decided the other way, and the 4-bit KV",
               "cache is not the same arithmetic as the full one). Much read from disks or swapped in: the PC's memory is what holds it back.",
@@ -424,7 +439,8 @@ def main(argv):
     if a.ctx is not None and a.what != "rusting":
         ap.error("--ctx is for rusting")
     if a.what == "rusting":
-        settings = rusting_settings(a.ctx or 16384)
+        window = a.ctx or rusting_window()
+        settings = rusting_settings(window or 16384, None if a.ctx or window < 65536 else 8000)
     else:
         settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
     only = a.only.lower()

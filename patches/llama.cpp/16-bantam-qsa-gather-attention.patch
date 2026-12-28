@@ -25,7 +25,7 @@ index adb4f4678711f2262289c5a45855e3f0cc56571b..106e31d407f1bc56f1ecfeb3d3de3f29
          ggml_tensor * build_attn_qsa(
          llm_graph_input_attn_kv * inp,
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f31932730f06 100644
+index 124e4b448f1add85797fe48853122ac6c45c59bf..f8b7846051de5053def3d96b5ca024ce25bf7cc7 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
 @@ -18,6 +18,7 @@
@@ -35,9 +35,9 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
 +#include <cstdlib>
  #include <cstring>
  
- // bad metadata must be catchable: GGML_ASSERT aborts the whole process
-@@ -907,6 +908,29 @@ ggml_tensor * llama_model_qwen4exp::graph::build_norm_gated(
-     return ggml_mul(ctx0, normalized, gated);
+ // BF16 activations: the hc residual, the hc mixers and the blocks run in the activation type
+@@ -935,6 +936,29 @@ ggml_tensor * llama_model_qwen4exp::graph::build_norm_gated(
+     return build_mul_act(normalized, gated);
  }
  
 +// QSA gather: copy the selected K/V rows and attend over the copies, O(top_k) per token with any KV type on any backend
@@ -66,7 +66,7 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
  // QSA k-pool inputs, shared by the QSA layers: blocks of compress_ratio cells in sequence order, see llama_memory_hybrid_idx
  class llama_model_qwen4exp::llm_graph_input_kpool : public llm_graph_input_i {
  public:
-@@ -1015,7 +1039,7 @@ public:
+@@ -1043,7 +1067,7 @@ public:
      // every graph takes the lists, at any cache size: a graph of another shape replaces the reserved allocation, and
      // the growing graphs of a prompt then re-plan it at every ubatch
      static uint32_t sel_group(const llama_cparams & cparams, const llama_ubatch & ubatch) {
@@ -75,7 +75,7 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
              return 0;
          }
          return ubatch.n_tokens <= 8*ubatch.n_seqs_unq && ubatch.n_tokens <= 64 ? 1 : 8;
-@@ -1083,6 +1107,15 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
+@@ -1111,6 +1135,15 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
      return (llm_graph_input_kpool *) res->add_input(std::move(inp));
  }
  
@@ -91,7 +91,7 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
  // same inputs without memory: one block per kpool tokens, new_pool_pos holds the position of each block
  llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build_inp_kpool_no_mem() {
      const uint32_t kpool  = hparams.indexer_kpool;
-@@ -1274,6 +1307,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_mask(
+@@ -1305,6 +1338,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_mask(
      ggml_tensor * top_k = ggml_top_k(ctx0, score, n_top_pool); // [n_top_pool, n_tokens], unordered
      cb(top_k, "indexer_top_k", il);
  
@@ -100,7 +100,7 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
      // flash attention requires an f16 mask
      const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
  
-@@ -1301,6 +1336,40 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_mask(
+@@ -1332,6 +1367,40 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_mask(
          return sel;
      }
  
@@ -141,7 +141,7 @@ index e060ef75e280da490155dc675c0db2b33e6fb35e..b5130f3b92f5eb4bfd7c75b624d4f319
      if (cparams.fused_top_k_mask) {
          GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
  
-@@ -1432,6 +1501,41 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
+@@ -1468,6 +1537,41 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
  
          cur = build_attn_mha(q, k, v, sel, sel_rows, nullptr, nullptr, nullptr, nullptr, 0, kq_scale, il);
          cur = ggml_view_2d(ctx0, cur, cur->ne[0], n_tokens, cur->nb[1], 0);

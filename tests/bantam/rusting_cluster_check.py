@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out, did = run("--dry-run", "--layers", "8", Q4_HOST="0.0.0.0")
     check("--dry-run: shows the three commands and starts none", code == 0 and not did and all(x in out for x in ("mount   : sshfs", "here    : ", "there   : ssh")), out)
     check("--layers and Q4_HOST reach the commands", "--split 8,32" in out and "-L 0.0.0.0:%s:127.0.0.1:%s" % (port, port) in out, out)
+    check("... and the engine there answers under this PC's names (#46)", "env STRATA_ALLOWED_HOSTS=" in out, out)
     code, out, did = run("--layers", "9", "--dry-run")
     check("a layer where the model cannot be cut is refused", code != 0 and "invalid choice" in out, out)
     code, out, did = run("--copy", home + "/models with space", "--dry-run")

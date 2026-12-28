@@ -1,0 +1,78 @@
+bun-engine: the server's line "reading the prompt: 16,896 of 47,912 tokens" also moves on while a piece is being read (issue #43).
+
+The engine reports a piece of a prompt only when all its layers are done: up to 8,192 tokens, on some cards 32,768. A GTX 1660 takes half a minute
+and more for one, and until then the count stood still, which looked like a hang. After 5 s without a report the line now says how long the piece
+has run and about how far it is, from the speed that the engine named last. It is an estimate; once it would pass the end, only the time is shown.
+Only the server's text changes, not the speed and not the engine, so it also works with the ready-made engine of "strata setup".
+Tested with the server's own tests and no GPU.
+
+diff --git a/terminal/serve/server.py b/terminal/serve/server.py
+index 4275f6c..400d7af 100644
+--- a/terminal/serve/server.py
++++ b/terminal/serve/server.py
+@@ -7645,6 +7645,26 @@ class Service:
+                     s["phase"] = "tool call complete"
+                 s["tail"] = ((s.get("tail") or "") + (ev.text or ""))[-600:]
+ 
++    def _piece(self, s, pr, now) -> str:
++        """The engine reports a prompt piece only once all its layers are done; on a small card one takes 30 s and more,
++        and the count above stands still. How long the piece has run, and about how far it is at the last known speed."""
++        eng = self.engine
++        done = pr[0] if pr else getattr(eng, "reused", 0) or 0
++        rate = getattr(eng, "prefill_tok_s_mean", None)
++        if rate:
++            self._read_rate = rate   # also for the first piece of the next request
++        key = (s.get("started"), done)
++        if getattr(self, "_read_piece", (None, 0))[0] != key:
++            self._read_piece = (key, now)
++        since = now - self._read_piece[1]
++        if since < 5:
++            return ""
++        total = pr[1] if pr and pr[1] else s.get("prompt_tokens") or 0
++        rate = getattr(self, "_read_rate", None)
++        about = int(done + rate * since) if rate else 0
++        near = f", by now about {about:,}" if done < about < total else ""
++        return f" (this piece for {since:.0f} s{near}; the engine counts whole pieces)"
++
+     def _progress(self, last_print, every=1.0, st=None):
+         """A progress line in the server window every `every` seconds while a request runs."""
+         now = time.time()
+@@ -7656,7 +7676,7 @@ class Service:
+         if s.get("first_token") is None:
+             pr = getattr(self.engine, "progress", None)   # (position reached, prompt tokens): a reused prefix counts
+             done = f"{pr[0]:,} of {pr[1]:,}" if pr and pr[1] else f"{s.get('prompt_tokens', 0):,}"   # as read (#29)
+-            print(f"[strata] reading the prompt: {done} tokens, {el:.0f} s so far", flush=True)
++            print(f"[strata] reading the prompt: {done} tokens, {el:.0f} s so far{self._piece(s, pr, now)}", flush=True)
+         else:
+             rate = s["generated"] / max(RATE_MIN_SPAN_S, now - s["first_token"])
+             # #984: while a thinking budget applies, the thinking line shows it, not the request's max_tokens
+diff --git a/terminal/serve/test_server.py b/terminal/serve/test_server.py
+index 9f0fd2a..dca0a4a 100644
+--- a/terminal/serve/test_server.py
++++ b/terminal/serve/test_server.py
+@@ -6176,6 +6176,25 @@ class ThinkingBudget(unittest.TestCase):
+         self.assertIn("answering: 10 of max 6400 tokens", lines[1])
+         self.assertIn("thinking: 10 of max 6400 tokens", lines[2])
+ 
++    def test_the_reading_line_moves_on_inside_a_piece(self):
++        """bun-engine #43: the count stood at 16,896 of 47,912 for 30 s, which looked like a hang."""
++        st = {"started": time.time(), "prompt_tokens": 47912}
++        self.engine.progress, self.engine.prefill_tok_s_mean = (16896, 47912), 150.0
++        out = io.StringIO()
++        with contextlib.redirect_stdout(out):
++            self.svc._progress(0, st=st)
++            self.svc._read_piece = (self.svc._read_piece[0], time.time() - 20)
++            self.svc._progress(0, st=st)
++            self.engine.progress = (25088, 47912)
++            self.svc._progress(0, st=st)
++            self.svc._read_piece = (self.svc._read_piece[0], time.time() - 900)   # slower than thought: no made-up count
++            self.svc._progress(0, st=st)
++        lines = out.getvalue().splitlines()
++        self.assertTrue(lines[0].endswith("16,896 of 47,912 tokens, 0 s so far"), lines[0])
++        self.assertRegex(lines[1], r"16,896 of 47,912 tokens.*this piece for 20 s, by now about 19,\d\d\d;")
++        self.assertTrue(lines[2].endswith("so far"), lines[2])
++        self.assertRegex(lines[3], r"this piece for 900 s; the engine")
++
+     def test_a_budget_above_max_tokens_is_capped_to_leave_room_for_the_answer(self):
+         """#984: max_tokens 300 and a budget of 5000 never fired: the reply ended while still thinking.  The thinking
+         is closed at max_tokens less the answer's reserve (max 512 or a quarter, at most half), with one log line."""

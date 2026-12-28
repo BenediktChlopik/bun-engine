@@ -55,7 +55,9 @@ def commands(a):
     run = ["bin/bun-engine", "rusting", "run", "--deepseek", "--port", str(a.port), "--ctx", str(a.ctx), "--", "--rpc", "127.0.0.1:%d" % PORT]
     if a.layers:
         run += ["--split", "%d,%d" % (a.layers, 40 - a.layers)]
-    line = " ".join(map(shlex.quote, run))
+    # the requests come through SSH with the name of this PC, which the engine there must know
+    names = ["env"] + ["%s=%s" % x for x in rusting.network(os.environ.get("Q4_HOST") or "127.0.0.1").items()]
+    line = " ".join(map(shlex.quote, (names if names[1:] else []) + run))
     # the folder may be given from the home folder on; bin/bun-engine wants all of it
     script = "%s cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell shell-rusting.nix --run %s; else exec %s; fi" % (
         "DEEPSEEK_DIR=$(cd %s && pwd) && export DEEPSEEK_DIR &&" % shlex.quote(there), shlex.quote(a.repo), shlex.quote("exec " + line), line)
