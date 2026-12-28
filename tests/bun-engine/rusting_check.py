@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as d:
     known += " " + " ".join("STRATA_" + x for x in left_out)
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
     known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
-    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE"  # for tests
+    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE STRATA_TEST_WORKER_DELAY"  # for tests
     known += " STRATA_LORA_HOST STRATA_KV_WINDOW STRATA_NO_DP4A STRATA_SCALAR"  # the engine's own, in a line that a patch moves
     left = sorted(n for n in names if not re.search(n + r"\b", known))
     check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))

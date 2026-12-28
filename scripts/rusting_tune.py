@@ -92,7 +92,7 @@ USERS = [("short messages before long prompts (AgentServe, patch 19)", {"STRATA_
          ("chats run ahead layer by layer (Bevy, patch 24)", {"STRATA_RUN_AHEAD": "1"}, "all", 1.02),
          ("the same with up to 8 chats a step (patch 24)", {"STRATA_RUN_AHEAD": "1", "STRATA_STEP_ROWS": "8"}, "all", 1.02)]
 LEFT_OUT = {
-    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE SPEC_SNAP PF_PARK_MB KV KV_K KV_V KV_HOST KV_Q8 "
+    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE SPEC_SNAP KV KV_K KV_V KV_HOST KV_Q8 "
         "PLE DIRECT_ROWS PRELOAD_PLE WEIGHT_ARENA CPU_FRAC EXPERT_MB FIXED_EXPERTS NVRTC MODEL BENCH_THREADS",
     "slower or no use here, says the engine's documentation or source": "QSA_SCORE QSA_TILE_SKIP NO_GRAPH NO_GPU_TOPK MTP_FILL_STEP MTP_FILL_FULL MTP_ADAPT_THRESH PRELOAD_THREADS PRELOAD_DEFER "
         "REGISTER_EXPERTS CUDA_QSA_GATHER_FACTOR RPW GEMV_BLOCK_MOE GEMV_BLOCK_DENSE RESET_COUNTS KV_GROW_MOE KV_WINDOW PAIR_ROWS CPU_WAIT_TIMEOUT_MS ZERO_COPY_EXPERTS CKPT_DIR CKPT_EVERY",
