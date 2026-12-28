@@ -1,4 +1,4 @@
-// ExpertServer (docs/bantam.md): experts on N mock boards are bit-identical to the host's, for decode, prefill batches,
+// ExpertServer (docs/bun-engine.md): experts on N mock boards are bit-identical to the host's, for decode, prefill batches,
 // strided router ids and llama.cpp's warm-up shape (all 256 experts per token).
 // usage: test_expert_server MODEL.gguf HOTNESS.json CARDS [IMAGES_DIR]   (needs ~3.3 GiB of RAM per half of the experts)
 #include <cstdio>

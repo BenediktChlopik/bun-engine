@@ -9,10 +9,10 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 0579164..0211285 100644
+index 641451a..1915dc4 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
-@@ -64,5 +64,46 @@ fn main() -> anyhow::Result<()> {
+@@ -66,5 +66,46 @@ fn main() -> anyhow::Result<()> {
          }
          println!("two at once: {r0:?} {r1:?}");
      }
@@ -130,7 +130,7 @@ index 9cf30a9..4006a80 100644
          let before = self.lazy_bufs();
          let Ok(spare) = self.stream.alloc_zeros(1) else { return f() };  // no memory for a graph either
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index df77dd1..010de79 100644
+index 1e82701..0a32791 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -153,6 +153,7 @@ fn win_min(a: usize, b: usize) -> usize { if a == 0 || b == 0 { a.max(b) } else
@@ -153,7 +153,7 @@ index df77dd1..010de79 100644
      /// bun-engine: `STRATA_SHORT_CPU`: the tokens that this prompt adds to what was reused (0: not known), and whether its
      /// missed experts all run on the CPU.
      pf_new: usize,
-@@ -2536,7 +2542,7 @@ impl<'a> GpuModel<'a> {
+@@ -2539,7 +2545,7 @@ impl<'a> GpuModel<'a> {
          Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
                        cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
@@ -162,7 +162,7 @@ index df77dd1..010de79 100644
                        kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
      }
  
-@@ -3324,7 +3330,7 @@ impl<'a> GpuModel<'a> {
+@@ -3327,7 +3333,7 @@ impl<'a> GpuModel<'a> {
              }).collect();
              self.gpu.put(&pe, &self.bufs["emb"], 0)?;
          }
@@ -171,7 +171,7 @@ index df77dd1..010de79 100644
              let t = self.tail();
              let g = &t.gpu;
              g.argmax_rows(t.logits.addr(), nvoc, nt, t.amax.addr())?;
-@@ -6481,10 +6487,13 @@ impl<'a> GpuModel<'a> {
+@@ -6486,10 +6492,13 @@ impl<'a> GpuModel<'a> {
      fn layer(&self, il: usize, l: &Layer, x: u64, step: u64, worker: Option<&CpuWorker>, nt: usize, res: u64, gq: i32, resume: bool, kv_only: bool) -> anyhow::Result<u64> {
          let c = &self.m.cfg;
          let (g, eps, ne) = (&self.gpu, c.eps, c.n_embd);
@@ -187,7 +187,7 @@ index df77dd1..010de79 100644
          // A dense rotated file (`config::Hadamard::dense`): the matrices that read "h" read its rotation "hr" (and "hq"
          // quantizes "hr"); ssm_beta and ssm_alpha read the plain "h". `rot` rotates n wide rows of `src` into "hr".
          // The MTP draft block (il = n_layer) is stored plain (`config::Hadamard::from_gguf`).
-@@ -6523,6 +6532,7 @@ impl<'a> GpuModel<'a> {
+@@ -6528,6 +6537,7 @@ impl<'a> GpuModel<'a> {
          let mixer_gemm = vg && ne % 64 == 0 && !matches!(&l.mixer, Mixer::Attn { qsa: Some(_), .. });
          if !resume {
              let ha = self.hc_at();
@@ -195,7 +195,7 @@ index df77dd1..010de79 100644
              // The previous layer's deferred stream write: fused into this layer's first hc_read, or run here when
              // something else reads the stacks first.
              let pend = self.hc_pend.take();
-@@ -6845,7 +6855,7 @@ impl<'a> GpuModel<'a> {
+@@ -6850,7 +6860,7 @@ impl<'a> GpuModel<'a> {
                      let lx = cache.layer(il).unwrap();
                      let [mg, mu, md] = lx.mats;
                      let [(wg, sg), (wu, su), (wd, sd)] = cache.mat_addrs(lx);
@@ -204,7 +204,7 @@ index df77dd1..010de79 100644
                      let (mut sq, mut dq) = (0, 0);
                      let w = worker.unwrap();
                      // Fully resident (and the backend takes a null mailbox): no CPU part, so `mb = 0` makes the
-@@ -6855,7 +6865,7 @@ impl<'a> GpuModel<'a> {
+@@ -6860,7 +6870,7 @@ impl<'a> GpuModel<'a> {
                      let explicit_handoff = !fast && g.moe_explicit_handoff();
                      debug_assert!(!fast || own || (0..c.n_expert).all(|e| cache.slot(il, e) >= 0),
                          "the fast path needs every expert of layer {il} in VRAM");
@@ -213,7 +213,7 @@ index df77dd1..010de79 100644
                      if !fast { self.mailbox_writes.set(self.mailbox_writes.get() + 1); }
                      // The previous token's routing of this layer, for the next token's prefetch (R3a).
                      let pid = self.pids.as_ref().map_or(0, |b| b.addr() + (4 * k * il) as u64);
-@@ -6966,7 +6976,12 @@ impl<'a> GpuModel<'a> {
+@@ -6971,7 +6981,12 @@ impl<'a> GpuModel<'a> {
                          g.moe_gemv_blocks(md.ty, md.rows, md.cols, hl.down, hl.stride_d, hid, kt, p("ge"), md.cols, 1, p("ye"), None, dq, HOST_BLOCKS)?;
                      }
                      let combine_mb = if explicit_handoff { 0 } else { mb };
@@ -227,7 +227,7 @@ index df77dd1..010de79 100644
                          // `moe_down_combine`'s two halves (the trait default, which HIP uses), with the prefetch between
                          // them: the resident experts' down GEMV stays ahead of it and overlaps the CPU worker.
                          g.moe_gemv(md.ty, md.rows, md.cols, wd, sd, slots, kt, p("ge"), md.cols, 1, p("ye"), None, dq)?;
-@@ -7170,7 +7185,7 @@ impl<'a> GpuModel<'a> {
+@@ -7175,7 +7190,7 @@ impl<'a> GpuModel<'a> {
                  // Fast path: every routed expert of the layer is resident by construction, so each token reads k
                  // hits and the mailbox is not touched. Reading it back to learn that would cost what R2 removes.
                  if fast { self.hits += k * nt; continue; }
@@ -236,7 +236,7 @@ index df77dd1..010de79 100644
                  self.mailbox_reads.set(self.mailbox_reads.get() + 1);
                  let (hits, misses) = tally(&r);
                  self.hits += hits;
-@@ -7178,6 +7193,7 @@ impl<'a> GpuModel<'a> {
+@@ -7183,6 +7198,7 @@ impl<'a> GpuModel<'a> {
                  debug_assert!(misses == 0 || !cache.fully_resident(), "a missed expert in a fully resident cache");
                  cache.record(il, &r.iter().map(|x| x.0).collect::<Vec<_>>());
              }
@@ -534,7 +534,7 @@ index 0000000..45c0b40
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 0e1bd62..57ea9c5 100644
+index 2ec6cf6..5e71fd8 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -33,6 +33,7 @@ pub mod expert_cache;

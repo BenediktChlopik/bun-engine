@@ -5,10 +5,10 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/main.rs b/src/main.rs
-index 3a7fe45..76c6eed 100644
+index 3d481de..1868c06 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -6461,6 +6461,9 @@ struct Sched {
+@@ -6473,6 +6473,9 @@ struct Sched {
      slot_jobs: Vec<Job>,
      /// bun-engine: `STRATA_QUEUE`.
      queue: Option<rusting_strata::serve_rules::Queue>,
@@ -18,7 +18,7 @@ index 3a7fe45..76c6eed 100644
  }
  
  impl Sched {
-@@ -6487,7 +6490,7 @@ impl Sched {
+@@ -6499,7 +6502,7 @@ impl Sched {
      /// How long to wait for jobs: until the steps of all decoding slots are in, at most `GATHER` after the first.
      fn wait(&self) -> Duration {
          match self.since {
@@ -27,7 +27,7 @@ index 3a7fe45..76c6eed 100644
              Some(_) => Duration::ZERO,
              None => Duration::from_millis(5),
          }
-@@ -6547,7 +6550,10 @@ impl Sched {
+@@ -6559,7 +6562,10 @@ impl Sched {
          else { *snapshot = idle_slot(g, sl); }
      }
  
@@ -39,7 +39,7 @@ index 3a7fe45..76c6eed 100644
  
      /// One forward over the oldest steps (with more than `STEP_ROWS` slots decoding, each waits its turn), in slot order
      /// (fewer graphs to capture).
-@@ -6558,14 +6564,20 @@ impl Sched {
+@@ -6570,14 +6576,20 @@ impl Sched {
          // Dense 4: at 4 rows step_batch took 15.9 ms against step_rows' 17.0 (Qwen3-4B Q4_K_M) and 29.4 against 36.9
          // (BF16), and from 5 rows step_rows needs two forwards.
          let min = std::env::var("STRATA_BATCH_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(if g.is_moe() { 16 } else { 4 });
@@ -63,7 +63,7 @@ index 3a7fe45..76c6eed 100644
          for (sl, token, want, back) in lone {
              g.use_slot(sl);
              let _ = back.send(g.step(token).map(|l| (rusting_strata::ops::argmax(&l) as u32, if want { l } else { vec![] })));
-@@ -6582,11 +6594,18 @@ impl Sched {
+@@ -6594,11 +6606,18 @@ impl Sched {
              self.since = Some(Instant::now() - Self::GATHER);
          }
          let rows: Vec<_> = batch.iter().map(|b| (b.0, b.1, b.2)).collect();
@@ -82,7 +82,7 @@ index 3a7fe45..76c6eed 100644
      }
  }
  
-@@ -6608,7 +6627,11 @@ impl Serving {
+@@ -6620,7 +6639,11 @@ impl Serving {
              // Owned here, so that a panic drops the queued jobs' reply channels and the request threads end (the
              // scope then joins them and the panic goes on).
              let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n],

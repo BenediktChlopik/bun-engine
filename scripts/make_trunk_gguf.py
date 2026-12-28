@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Split the AitherZeal GGUF for Bantam: write a GGUF that stock llama.cpp can load, with placeholder experts.
+"""Split the AitherZeal GGUF for the GPU: write a GGUF that stock llama.cpp can load, with placeholder experts.
 
 usage: make_trunk_gguf.py AitherZeal-35B-v2-PTQ1_0-MoTE.gguf OUT.gguf
 

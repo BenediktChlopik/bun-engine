@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bin/bun-engine against stand-in servers: start, status, logs, stop, the pool with several models, and what it must not do.
-No model, GPU or board needed. python3 tests/bantam/cli_check.py"""
+No model, GPU or board needed. python3 tests/bun-engine/cli_check.py"""
 import http.client
 import json
 import os
@@ -127,7 +127,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bun-engine", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -410,6 +410,14 @@ def pool_checks(d, env, cli):
     r = cli("model", "switch", "muse")
     got = cfg()["pools"]
     check("... and model switch changes over", r.returncode == 0 and got["qwen"]["off"] is True and "off" not in got["muse"], out(r))
+    with open(d + "/nvidia-smi", "w") as f:  # a PC with the two target cards
+        f.write('#!/bin/sh\ncase "$*" in *index,name,memory.total,memory.used*) printf "0, NVIDIA GeForce RTX 2060, 6144, 5\\n1, NVIDIA GeForce GTX 1660, 6144, 5\\n";; '
+                '*index,memory.total*) printf "0, 6144\\n1, 6144\\n";; *) exit 1;; esac\n')
+    r = cli("pool", "mode", "per-card", "--engine", "rusting")
+    check("pool mode per-card --engine rusting: Qwen4 on every card, each its own server", r.returncode == 0
+          and [(n, m["engine"], m["gpus"]) for n, m in cfg()["pools"].items()] == [("qwen", "rusting", [0]), ("qwen2", "rusting", [1])], out(r))
+    r = cli("pool", "mode", "bundled", "--engine", "rusting")
+    check("pool mode bundled --engine rusting: one Qwen4 on all cards, the GTX 16 first", r.returncode == 0 and cfg()["pools"] == {"qwen": {"engine": "rusting", "gpus": [1, 0]}}, out(r))
     before = cfg()
     r = cli("pool", "mode", "both")
     check("pool mode: only per-card and bundled", r.returncode != 0 and "per-card" in r.stderr and cfg() == before, out(r))
@@ -445,7 +453,7 @@ def terminal_checks(d, env, cli, started):
     r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
     check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bun-engine", ["run"]), ("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -459,6 +467,21 @@ def terminal_checks(d, env, cli, started):
     with open(d + "/old/start-tuned.sh") as f:
         text = f.read()
     check("a start-tuned.sh that calls the old script now calls this tool", "exec /some/where/bin/bun-engine strata run" in text and "note" in r.stderr, text + r.stderr)
+
+    root = d + "/before"  # a copy of the repository in which everything still has its name from before
+    os.makedirs(root + "/bin")
+    os.makedirs(root + "/runs/bantam")
+    os.makedirs(root + "/runs/cli")
+    shutil.copy(ROOT + "/bin/bun-engine", root + "/bin/bun-engine")
+    os.symlink(ROOT + "/scripts", root + "/scripts")
+    for name in ("/runs/bantam/users.txt", "/runs/cli/bantam.log"):
+        with open(root + name, "w") as f:
+            f.write("kept")
+    old = {k: v for k, v in env.items() if k not in ("BUN_ENGINE_STATE", "USERS_FILE")}
+    runs = [subprocess.run([sys.executable, root + "/bin/bun-engine", "status"], env=old, capture_output=True, text=True) for _ in range(2)]
+    check("runs/bantam becomes runs/bun-engine, once; the old name still leads there", os.path.isfile(root + "/runs/bun-engine/users.txt") and os.path.islink(root + "/runs/bantam")
+          and os.path.isfile(root + "/runs/bantam/users.txt") and ["runs/bun-engine now" in r.stderr for r in runs] == [True, False], [r.stderr for r in runs])
+    check("... and the state of its server", os.path.isfile(root + "/runs/cli/bun-engine.log") and not os.path.exists(root + "/runs/cli/bantam.log"), os.listdir(root + "/runs/cli"))
 
 
 def six_checks(d, env, cli):
@@ -481,9 +504,9 @@ def six_checks(d, env, cli):
     cli("stop")
     port = free_port()
     r = cli("start", "aitherzeal", "--port", port)
-    check("six: aitherzeal is the server bantam", r.returncode == 0 and os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    check("six: aitherzeal is the server bun-engine", r.returncode == 0 and os.path.exists(d + "/state/bun-engine.json"), r.stdout + r.stderr)
     r = cli("stop", "aitherzeal")
-    check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bun-engine.json"), r.stdout + r.stderr)
     engine_checks(d, env, cli)
 
 
@@ -515,7 +538,8 @@ def engine_checks(d, env, cli):
     check("... --engine strata is the usual one", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
-          and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1", begun("qwen", "--engine", "rusting", "--gpu", "1")[1])
+          and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1"
+          and begun("rusting", "--gpu", "0,1")[1] == "rusting run --port P --cards 0,1", begun("qwen", "--engine", "rusting", "--gpu", "1")[1])
     check("... an option only Strata knows means Strata", begun("qwen", "--kv", "q4_0")[1] == "strata run --port P --kv q4_0")
     note("tandem", "llama.cpp, tandem", ["0, another card"])
     r, words, shown = begun("qwen")

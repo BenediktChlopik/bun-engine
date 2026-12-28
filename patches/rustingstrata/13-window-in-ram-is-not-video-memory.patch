@@ -1,11 +1,11 @@
 bun-engine: with "--kv-host all" 1.9.1 counts the window in RAM as video memory and then has no room for experts: at 256K on a 6 GB card it
 places none of 10,496 (32 without drafts), and about 2 GB stay empty (simulated: tests/standin_cuda). 1.9.0 has no such count. A fix, always
-on: 1746 MB of experts instead. "--parallel" counted the window too, so at 256K only one of its slots was made. Ours, for RustingStrata
-1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Never
-run on a card.
+on: 1746 MB of experts instead. "--parallel" counted the window too, so at 256K only one of its slots was made, and the saved states of its
+slots, about 66 MB each, which are in RAM as well. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-
+RustingStrata, next to this patch; the patch is under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 0a05a983..19e46a93 100644
+index 0a05a983..acd5021d 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -2209,7 +2209,9 @@ impl<'a> GpuModel<'a> {
@@ -19,6 +19,15 @@ index 0a05a983..19e46a93 100644
              if let Mixer::Attn { kc, vc, .. } = &l.mixer {
                  for b in kc.iter().chain(vc.iter()) {
                      kv_tracker.record(b, b.len());
+@@ -2246,7 +2248,7 @@ impl<'a> GpuModel<'a> {
+         let dense_live_bytes = arena.allocated_bytes();
+         ledger.set_category(crate::gpu_arena::BudgetCategory::ResidentDense, dense_live_bytes);
+         ledger.set_category(crate::gpu_arena::BudgetCategory::KvCache, kv_live_bytes);
+-        ledger.set_category(crate::gpu_arena::BudgetCategory::SavedState, saved_vram(saved_live_bytes, pending_saved, saved_host));
++        ledger.set_category(crate::gpu_arena::BudgetCategory::SavedState, saved_vram(saved_live_bytes, pending_saved, saved_host || ns > 1 && gpu.host_buf(4)?.is_some()));
+         ledger.set_category(crate::gpu_arena::BudgetCategory::PrefillScratch, pf_live_bytes.saturating_add(lazy));
+         ledger.set_category(crate::gpu_arena::BudgetCategory::AfterPools, after);
+         ledger.reconcile(free1);
 @@ -7598,6 +7600,9 @@ mod tests {
      }
  }

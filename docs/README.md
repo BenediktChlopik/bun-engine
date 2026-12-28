@@ -1,6 +1,6 @@
 # Documentation index
 
-**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
+**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [GPU, boards and 3-bit experts](bun-engine.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
 
 | Document | Purpose |
 |---|---|

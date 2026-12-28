@@ -4,6 +4,9 @@
 usage: bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
+       --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
+                     the output and the drafts). More experts are in video memory; the cards work one after the other
+       --split 40,60   with --cards: the share of the layers in percent (default: by the free memory)
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
                      From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
                      patches 12-16 (printed as "env"). What you give yourself wins.
@@ -30,7 +33,7 @@ usage: bin/bun-engine rusting build                     compile it with patches/
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
                      prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken
                      Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
-                     Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, some hours.
+                     Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, plan a night.
                      At the end with 2, 4 and 8 chats at once (or --parallel N): total speed, how long a short message waits while a long prompt
                      is read, a second question about the same text; writes runs/rusting/start-tuned-users.sh ("start rusting --users N")
                      --quick: only what mattered on a GTX 1660. A stopped run (Ctrl-C) goes on with the same command; --fresh starts over
@@ -74,7 +77,7 @@ LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEN
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
-          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short"}
+          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
 
 
@@ -122,10 +125,19 @@ def build():
     print("built   : %s/release/rustingstrata" % target)
 
 
+class Where(argparse.Action):
+    """--main N or --cards 0,1: the one given last counts, so that they can follow the options of start-tuned.sh"""
+    def __call__(self, parser, a, value, option=None):
+        a.main, a.cards = (value, None) if self.dest == "main" else (None, value)
+        if a.cards is None and getattr(a, "split", None):
+            a.split = None
+
+
 def run_parser(what):
     """the options of "rusting run"; "tune" and "check" take them too"""
     ap = argparse.ArgumentParser(prog="bin/bun-engine rusting " + what, allow_abbrev=False)
-    ap.add_argument("--main", type=int)
+    ap.add_argument("--main", type=int, action=Where)
+    ap.add_argument("--cards", action=Where)
     ap.add_argument("--ctx", type=int, default=262144)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--fast", action="store_true")
@@ -154,6 +166,23 @@ def settings(a):
 
 def usual_card(found):
     return next((c[0] for c in found if "GTX 16" in c[1].upper()), found[0][0])
+
+
+def picked(a, found):
+    """the cards to use, as cards() lists them, in the engine's order: [(number, name, MiB)]; [] without nvidia-smi"""
+    if a.cards is None:
+        main = a.main if a.main is not None else usual_card(found) if found else None
+        numbers = [] if main is None else [main]
+    elif a.cards == "all":  # the last card also computes the output and the drafts: the faster one, so a GTX 16 goes first
+        numbers = [c[0] for c in sorted(found, key=lambda c: "GTX 16" not in c[1].upper())]
+    elif re.fullmatch(r"\d+(,\d+)*", a.cards) and len(set(a.cards.split(","))) == len(a.cards.split(",")):
+        numbers = [int(x) for x in a.cards.split(",")]
+    else:
+        die("--cards wants numbers of nvidia-smi such as 0,1, or all")
+    for n in numbers:
+        if found and n not in [c[0] for c in found]:
+            die("no card %d; nvidia-smi lists %s" % (n, ", ".join("%d %s" % c[:2] for c in found)))
+    return [next((c for c in found if c[0] == n), (n, "", 0)) for n in numbers]
 
 
 def small_card(ctx, size, plain=False):
@@ -188,15 +217,14 @@ def start(argv, what):
     bridge, specfit = (a.bridge, a.specfit) if what == "run" else (False, False)
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
-    found = cards()
-    main = a.main
-    if main is not None and found and main not in [c[0] for c in found]:
-        die("no card %d; nvidia-smi lists %s" % (main, ", ".join("%d %s" % c[:2] for c in found)))
-    if main is None and found:
-        main = usual_card(found)
-    shared = ["--backend", "cuda", "--device", "0", "--model", model(), "--ctx", str(a.ctx)]
+    use = picked(a, cards())
+    if what == "run" and a.split and len(use) < 2:
+        die("--split is for a model on several cards: --cards 0,1")
+    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", model(), "--ctx", str(a.ctx)]
     if what == "run":
         cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "qwen4"]
+        if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
+            cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
             if value is not None:
                 cmd += [flag, str(value)]
@@ -204,7 +232,7 @@ def start(argv, what):
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
     want = {"--kv": "q4"} if a.fast else {}
-    size = next((c[2] for c in found if c[0] == main), 0)
+    size = min((c[2] for c in use), default=0)  # what fits the smallest card
     for flag, value in small_card(a.ctx, size, a.plain or what == "calibrate"):
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
@@ -236,12 +264,13 @@ def start(argv, what):
             mine["STRATA_SNAP_DRAFTS"] = "8"
         mine.update(our_switches(cmd, size, a.plain, env))
         if not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
-            cmd += ["--cache-ram", "2048"]
+            cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         mine.update(settings(a))
         env.update(mine)
-    if main is not None:
-        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(main))
-        print("card    : %d%s" % (main, next((" (%s)" % name for n, name, _ in found if n == main), "")))
+    if use:
+        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=",".join(str(c[0]) for c in use))
+        print("%s : %s%s" % ("cards  " if len(use) > 1 else "card   ", ", ".join("%d%s" % (n, " (%s)" % name if name else "") for n, name, _ in use),
+                             "   one model, its layers divided" if len(use) > 1 else ""))
     cuda = os.environ.get("CUDA_PATH", "")
     if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
         env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"

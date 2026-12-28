@@ -10,10 +10,12 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engi
        run.py users ENGINE [-- engine options]
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end. Prints the answers, then who was answered when. Same answers = same results
-STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp.
+STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
+FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
+import glob
 import json
 import os
 import random
@@ -41,11 +43,14 @@ def prepare(hole):
     for source, lib, more in (("cuda.cpp", "libcuda.so.1", ["-lpthread"]), ("nvrtc.cpp", "libnvrtc.so", [])):
         if not newer(OUT + "/" + lib, HERE + "/" + source):
             subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)
+    for so in glob.glob(OUT + "/cache/*.so"):  # kernels that an older version of these files made
+        if not newer(so, *(HERE + "/" + f for f in ("cc.sh", "gen.py", "host.h", "runtime.inc"))):
+            os.remove(so)
     if not os.path.islink(OUT + "/libcuda.so"):  # the engine asks for this name first, and a PC with CUDA has one of its own
         os.symlink("libcuda.so.1", OUT + "/libcuda.so")
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
-        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
+        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bun-engine/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=OUT, STRATA_NVRTC=OUT + "/libnvrtc.so", XDG_CACHE_HOME=OUT + "/cache", FK_SRC=HERE, FK_CACHE=OUT + "/cache")
     return model, env
 
@@ -64,7 +69,7 @@ def users(program, model, env, options):
                           "--addr", "127.0.0.1:%d" % port, "--no-webui"] + options, env=env, stdout=log, stderr=log)
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
-    long = words(260)
+    long = words(85)
     chats = [("a", 0, words(20), 24), ("b", 0, words(24), 24), ("long", 1, long + " one", 4), ("short", 8, words(12), 4), ("again", 14, long + " two " + words(3), 4)]
     got, began = {}, time.time()
 

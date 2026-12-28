@@ -25,7 +25,7 @@ Q8_0, Q4_K, Q6_K = 8, 12, 14
 
 
 def write_model(path, types):
-    sys.path.insert(0, os.path.join(HERE, "..", "tests", "bantam"))
+    sys.path.insert(0, os.path.join(HERE, "..", "tests", "bun-engine"))
     argv, sys.argv = sys.argv, ["x", path, "1", "iq3"]
     try:
         import make_synthetic_model as m

@@ -14,7 +14,7 @@ No candidate outside the matrix work promises a large single-chat speedup. The o
 ### Cited Findings
 - [E-repo] Strata step with 3 tokens, RTX 2060 + GTX 1660, 256K, new chat, 22.5 ms: layer tables 9.1, experts 5.6, kernel launches 2.5, drafts 2.2, output 1.9, extra tokens 1.2 ms. With the window full, the index search adds 3.5 ms (26.0 ms) — [estimate_strata.py](../../scripts/estimate_strata.py), run 2026-12-25.
 - [M-ext] GTX 1660 SUPER, llama.cpp/Bantam, UD-IQ2_XXS: 28.5 ms/token wall, 19.0 ms in 2,552 kernel launches, expert uploads 6.55 ms, output head 1.33 ms — [Bantam lab notebook 5.20](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md) (as quoted in [repo_bottleneck.md](../Mehr%20Nutzen%20für%20die%20FPGAs/repo_bottleneck.md)).
-- [E-repo] Strata (no FPGA interface) is the fastest engine here: 55-79 tok/s against 37-47 for llama.cpp paths — [README](../../README.md). The boards plug only into llama.cpp (plugin) and TritFabric's own engine ([bantam.md](../../docs/bantam.md)).
+- [E-repo] Strata (no FPGA interface) is the fastest engine here: 55-79 tok/s against 37-47 for llama.cpp paths — [README](../../README.md). The boards plug only into llama.cpp (plugin) and TritFabric's own engine ([bun-engine.md](../../docs/bun-engine.md)).
 - Board DDR4 is 4.5 GiB and 36.47 GB/s per board; the fit uses 66 % ALMs — [fpga/README](../../fpga/README.md), [RTL fit](../../reports/m4-wp22-rtl-fit.md).
 
 ### Inferences
@@ -45,12 +45,12 @@ Summary (details and arithmetic in the sections below). "Effort": S = days, M = 
 Computing misses on the boards is real expert matmul work and already built. Predicting experts is not an FPGA job: the router of the next layer already predicts well, and it is a small matmul the GPU or CPU can run; the boards are not on the RAM-to-GPU path.
 
 ### Cited Findings
-- [E-repo] "Boards compute misses": Bantam engine 33-37 tok/s (38-47 with MTP), patched newer engine 38-45 (44-57), against 34-36 with a shared cache and no board — [estimate_tps.py](../../scripts/estimate_tps.py). The newer-engine patch has never run ([bantam.md](../../docs/bantam.md)).
-- In that path, steps of 32 tokens or more leave the boards idle — [bantam.md](../../docs/bantam.md).
+- [E-repo] "Boards compute misses": Bantam engine 33-37 tok/s (38-47 with MTP), patched newer engine 38-45 (44-57), against 34-36 with a shared cache and no board — [estimate_tps.py](../../scripts/estimate_tps.py). The newer-engine patch has never run ([bun-engine.md](../../docs/bun-engine.md)).
+- In that path, steps of 32 tokens or more leave the boards idle — [bun-engine.md](../../docs/bun-engine.md).
 - [M-ext] Bantam: expert prefetch gave about +5 % — [Bantam README](https://github.com/mohamed-rabee3/bantam).
 - [M-ext] Applying layer l+1's router to the hidden state entering layer l picks about 83 % of layer l+1's experts (77-89 % on six further models), untrained — [How Predictable Is Expert Routing, arXiv 2612.13265](https://arxiv.org/html/2612.13265v3).
 - [E-ext, modelled not run] Same paper: prediction-driven eviction saves 12-14 % of modelled decode time for one user over a 25 GB/s link; 9 % at 50 and 2 % at 200 GB/s; 5 % or less at batch 8. Models tested do not include Qwen4 — [arXiv 2612.13265](https://arxiv.org/html/2612.13265v3).
-- The repo has a simulator that tests next-layer prediction from expert ids (`cache_sim.py predict`); no real trace is recorded yet — [cache_sim.py](../../scripts/cache_sim.py), [bantam.md](../../docs/bantam.md).
+- The repo has a simulator that tests next-layer prediction from expert ids (`cache_sim.py predict`); no real trace is recorded yet — [cache_sim.py](../../scripts/cache_sim.py), [bun-engine.md](../../docs/bun-engine.md).
 - [M-repo, AitherZeal only] A static 55 % hot set on one board covers 92-98 % in-distribution, but leave-one-domain-out drops to 58-85 % — [hotness report](../../reports/m2b-expert-hotness.md).
 
 ### Inferences
@@ -115,7 +115,7 @@ N-gram lookup costs nothing worth moving; what speculation needs is cheap verifi
 ### Cited Findings
 - [M-repo] 4-token n-gram speculation on a live board: 30.35 tok/s on copy-heavy text (100 % accepted), 26.95 code, no gain on ordinary text — [m5 report](../../reports/m5-live-heterogeneous.md).
 - [M-ext] MTP on 6 GB cards: -20 to -30 % with draft experts on CPU, +4 to +15 % with them on the GPU — Bantam notebook 5.10, quoted in [repo_bottleneck.md](../Mehr%20Nutzen%20für%20die%20FPGAs/repo_bottleneck.md).
-- The fork can already place the MTP layer's experts on the boards; untested. DFlash2 sits on the main GPU and takes VRAM from the expert cache — [bantam.md](../../docs/bantam.md).
+- The fork can already place the MTP layer's experts on the boards; untested. DFlash2 sits on the main GPU and takes VRAM from the expert cache — [bun-engine.md](../../docs/bun-engine.md).
 - DFlash2 for this model has about 395M parameters (secondary source) — [MindStudio](https://www.mindstudio.ai/blog/qwen4-35b-dflash2-speculative-decoding/).
 - TritFabric's BF16/F32 engines process one token at a time and were at least 9x slower than the CPU host — [m5 prefill report](../../reports/m5-prefill-adr0007-g5.md).
 
@@ -133,7 +133,7 @@ Boards are not shown to speed up prefill. As a session store, host RAM and NVMe 
 
 ### Cited Findings
 - [M-ext] 213K tokens took about 14 minutes on a 6 GB card (Bantam) — [README](../../README.md).
-- [M-repo] Board-only engine prefill 98.5 tok/s at 32K (5.49 min, host alone 9.05) — [WP33 report](../../reports/m5-wp33-prefill-opt.md). The fork expects boards in prefill to be slower than GPU-only — [bantam.md](../../docs/bantam.md).
+- [M-repo] Board-only engine prefill 98.5 tok/s at 32K (5.49 min, host alone 9.05) — [WP33 report](../../reports/m5-wp33-prefill-opt.md). The fork expects boards in prefill to be slower than GPU-only — [bun-engine.md](../../docs/bun-engine.md).
 - TritFabric snapshot: about 63 MiB + 13 KiB per token; restore about 0.1 s per 10K tokens from the OS file cache — [server.md](../../docs/server.md).
 - Strata session files: about 1.2 GB per 63K-token conversation; save/restore on one slot only; parked conversations live in host RAM (auto budget up to 8 GiB or more) with an optional SSD tier — [Strata DETAILS](https://github.com/niko1221/strata/blob/64056e7d70b1a39ab2a69bb5bb33896e881a7bfd/docs/DETAILS.md).
 - A llama.cpp issue reports slot restore doing nothing with a multimodal Qwen3.5 setup; check before relying on it — [llama.cpp #26676](https://github.com/ggml-org/llama.cpp/issues/26676).

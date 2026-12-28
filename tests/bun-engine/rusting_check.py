@@ -52,6 +52,13 @@ def serve(args):
     if env.get("STRATA_FIXED_EXPERTS") and env.get("UNSTEADY"):
         other = os.getpid()
 
+    before = []  # the prompts of this server: the real one keeps a prompt in pieces of about 4096 tokens and starts from the longest that fits
+
+    def reused(text):
+        same = max((len(os.path.commonprefix([text, x])) // 4 for x in before), default=0)
+        before.append(text)
+        return same // 4096 * 4096
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -66,8 +73,8 @@ def serve(args):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            text = body["messages"][0]["content"]
-            n = len(text) // 4
+            text = "\n".join(m["content"] for m in body["messages"])
+            n, had = len(text) // 4, reused(text)
             if n > 15000 and value("--vram-margin") == "256":  # the experts took the room that a long prompt needs
                 os._exit(1)
             long = n > 5000
@@ -77,9 +84,9 @@ def serve(args):
                 asks_again = text.endswith("the last one?")
                 time.sleep(0.4 if long and not asks_again else 0.2 * ("STRATA_CKPT" not in env) if asks_again else 0.15 * ("STRATA_QUEUE" not in env) if text == "Say OK." else 0)
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER") else 1)
-            self.reply({"choices": [{"message": {"content": "%s %s" % (other, text)}}],
-                        "timings": {"predicted_per_second": speed + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "64"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
-                                    "prompt_n": n, "prompt_ms": 1000 * n / pp}})
+            self.reply({"choices": [{"message": {"content": "%s %s" % (other, text[:1000])}}],
+                        "timings": {"predicted_per_second": speed + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "85"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
+                                    "prompt_n": n - had, "cache_n": had, "prompt_ms": 1000 * (n - had) / pp}})
 
     ThreadingHTTPServer(("127.0.0.1", int(value("--addr").split(":")[1])), H).serve_forever()
 
@@ -183,6 +190,19 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
+    # several cards: one model on both, the layers divided
+    code, out = rusting("run", "--cards", "0,1", "--dry-run")
+    check("--cards 0,1: one model on both, in the order given, with our switches for 6 GB", code == 0 and "cards   : 0 (NVIDIA GeForce RTX 2060), 1 (NVIDIA GeForce GTX 1660 SUPER)" in out
+          and "--device 0,1 " in out and "STRATA_PF_LEND=1" in out and "--kv-host all" in out, out)
+    code, out = rusting("run", "--cards", "all", "--dry-run")
+    check("--cards all: the GTX 16 first, the last card computes the output", code == 0 and "cards   : 1 " in out and "--device 0,1,2 " in out, out)
+    code, out = rusting("run", "--cards", "1,0", "--split", "40,60", "--dry-run")
+    check("--split goes to the engine", code == 0 and "--split 40,60" in out and "cards   : 1 " in out, out)
+    check("--split wants several cards, --cards real ones", rusting("run", "--split", "40,60", "--dry-run")[0] != 0 and "no card 7" in rusting("run", "--cards", "0,7", "--dry-run")[1]
+          and rusting("run", "--cards", "0,0", "--dry-run")[0] != 0)
+    code, out = rusting("run", "--cards", "0,1", "--split", "40,60", "--main", "1", "--dry-run")
+    check("--main behind --cards wins, as behind start-tuned.sh", code == 0 and "card    : 1 " in out and "--device 0 " in out and "--split" not in out, out)
+
     # tune and check
     script(d + "/server", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
     fast = {"RUSTING_BIN": d + "/server", "TUNE_PROMPT_LINES": "4", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -200,8 +220,13 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
-    check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "rows not fetched ahead",
-          "n-gram table at once", "beside the next token", "experts on the card alone", "64 MB of it on the card", "128 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
+    check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",
+          "without the saved copy of the state in RAM", "without a window that takes its RAM bit by bit", "without a draft head that keeps 32768",
+          "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
+    summed = re.search(r"^patches : (.*)   \(", out, re.M)
+    ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
+    check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16")] == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, without drafts, into a file of its own", all(x in users for x in ("--parallel 4", "STRATA_QUEUE=1", "STRATA_CKPT=1", "STRATA_RIGHT_SIZE=1"))
           and not any(x in users for x in ("--mtp", "--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
@@ -229,7 +254,7 @@ with tempfile.TemporaryDirectory() as d:
     left = sorted(n for n in names if not re.search(n + r"\b", known))
     check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))
     check("tune keeps ours where they are faster, not where they are slower",
-          "STRATA_KV_BLOCK_CACHE=64" in line and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
+          "STRATA_KV_BLOCK_CACHE=85" in line and not any(x in line for x in ("SWAP_DEFER", "CACHE_DRAFT")), line + "\n" + out)
     check("tune: leaving experts out is only told", "STRATA_COPRUNE" not in line and "changes the answers: your choice" in out, line + "\n" + out)
     check("tune: the int8 tensor cores are not tried on a GTX 16", "tensor cores" not in out, out)
     check("tune leaves out what is slower or slows something else down", not any(x in line for x in ("--chunk", "ADAPT_EVERY", "--specfit", "STRATA_ROW_PF"))
@@ -237,6 +262,12 @@ with tempfile.TemporaryDirectory() as d:
     check("tune: what changes the answers is told, not taken", "changes the answers a little: your choice" in out and "ROUTE_NEAR" not in line and "--kv q4" not in line, line + "\n" + out)
     check("tune: a try that fails is only a result", "4096 tokens at once" in out and "failed: error: out of video memory" in out, out)
     check("tune: less room kept free is taken back where a long prompt does not fit then", "again, with the usual 512 MB kept free" in out and "--vram-margin" not in line, line + "\n" + out)
+    done = [r for r in json.load(open(d + "/state/tune.json")) if "error" not in r]
+    check("tune: the long prompt is unseen, none of it comes from the cache (issue #39)", all(r["long_read"][0] > 21000 for r in done if "long_read" in r)
+          and any("long_read" in r for r in done), str([r.get("long_read") for r in done]))
+    new, turn = done[-1].get("live", [[0] * 5] * 2)
+    check("tune ends with a running server: a new prompt and the next turn, told apart", new[0] > 15000 and new[1] == 0 and turn[1] > 12000 and turn[0] < 8000
+          and "new prompt : " in out and "came from the cache" in out and "to compare : Strata" in out and "16023 new tokens at 154 and 28.3" in out, str(done[-1].get("live")) + out)
     r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
     check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "STRATA_CHUNK_MAX=1024" in r.stdout, r.stdout + r.stderr)
     check("tune counts its tries, warms up first and names the goal", "[1/" in out and "to fill the file cache" in out and "not counted" in out and "noise   : " in out
@@ -261,10 +292,12 @@ with tempfile.TemporaryDirectory() as d:
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
     check("tune --fresh starts over", code == 0 and "going on" not in again, again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
-    code, again = rusting("tune", "--quick", "--tokens", "8", **fast)
-    check("tune --quick: other options, so nothing old counts; only the few tries that matter", code == 0 and "going on" not in again and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells")) and again.count("\n[") < 16, again)
-    rusting("tune", "--tokens", "8", **fast)
+    code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
+    check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
+    measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
+    code, again = rusting("tune", "--tokens", "8", **fast)
+    check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
     check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",
           code == 0 and "from    : the settings of start-tuned.sh" in out and "qsa_attn 80 %, gemm_iq3 20 %" in out and "NOT reached" in out, out)
@@ -273,8 +306,11 @@ with tempfile.TemporaryDirectory() as d:
     check("tune --prompt stops at the goal", code == 0 and "goal    : reached" in out and "tokens at once" not in out, out)
     before = tuned()
     code, out = rusting("tune", "--prompt", "--main", "0", "--tokens", "8", **fast)
-    check("tune --prompt on an RTX 2060: int8 tensor cores are told, not taken", code == 0 and "prompts on int8 tensor cores" in out and "rounds prompts another way: your choice" in out
-          and "STRATA_TURING_I8" not in tuned(), out)
+    check("tune --prompt on an RTX 2060: keeps the int8 tensor cores where they are faster", code == 0 and "prompts on int8 tensor cores" in out and "without tensor cores" in out
+          and "STRATA_TURING_I8=1" in tuned() and "GEMM_FMA" not in tuned(), tuned() + out)
+    code, out = rusting("tune", "--quick", "--cards", "0,1", "--tokens", "8", "--fill", "0", **fast)
+    check("tune --cards: both cards, also the share of the layers, and start-tuned.sh keeps them", code == 0 and "card    : 0,1 (NVIDIA GeForce RTX 2060 + NVIDIA GeForce GTX 1660 SUPER)" in out
+          and "60 and 40 %" in out and "--cards 0,1" in tuned(), tuned() + out)
     with open(d + "/state/start-tuned.sh", "w") as f:
         f.write(before)
     code, out = rusting("check", **fast)

@@ -67,15 +67,16 @@ def number(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def rusting_tuned():
-    """the options that "rusting tune" found fastest, for a model without options of its own"""
+def rusting_tuned(cards):
+    """the options that "rusting tune" found fastest, for a model without options of its own on these cards"""
     import rusting_tune
     out, words = [], rusting_tune.tuned_options()
+    same = len(cards) > 1 and [w for flag, w in zip(words, words[1:]) if flag == "--cards"][-1:] == [",".join(map(str, cards))]
     while words and words[0] != "--":
         word = words.pop(0)
-        if word in ("--port", "--main"):  # the pool says where
-            words[:1] = []
-        elif word.split("=")[0] not in ("--port", "--main"):
+        if word.split("=")[0] in ("--port", "--main", "--cards") + (() if same else ("--split",)):  # the pool says where
+            words[:1] = [] if "=" not in word else words[:1]
+        else:
             out.append(word)
     return out + words
 
@@ -181,8 +182,6 @@ def plan(cfg, gpus, boards, phys):
             die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
         if engine == "embed" and len(p.get("gpus", [])) > 1:
             die("%s: the embed engine takes one GPU or none" % name)
-        if engine == "rusting" and len(p["gpus"]) > 1:
-            die("%s: the rusting engine takes one GPU" % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
             die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
@@ -230,7 +229,7 @@ def plan(cfg, gpus, boards, phys):
                "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
         if cards:
             env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % next_board
-        args = list(p.get("args", [])) or (rusting_tuned() if engine == "rusting" else [])
+        args = list(p.get("args", [])) or (rusting_tuned(mine) if engine == "rusting" else [])
         if name in copies and engine != "rusting":
             many = "--parallel" if engine == "strata" else "--users"
             if many in args:
@@ -248,7 +247,7 @@ def plan(cfg, gpus, boards, phys):
             env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
             del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
             few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
-            cmd = LAUNCH + ["rusting", "run", "--main", str(mine[0])] + few + head + ["--port", "{port}"] + tail
+            cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + few + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
             if engine == "muse" and p.get("model"):

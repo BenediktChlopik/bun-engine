@@ -46,7 +46,7 @@ SERVERS = {
              "help": "Qwen4 on Strata; options as for \"bun-engine strata run\", with runs/strata/start-tuned.sh of \"strata tune\""},
     "rusting": {"run": ["rusting", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
                 "help": "Qwen4 on RustingStrata, the third engine: reads prompts fastest on a GTX 1660; options as for \"bun-engine rusting run\", with runs/rusting/start-tuned.sh of \"rusting tune\""},
-    "bantam": {"run": ["run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
+    "bun-engine": {"run": ["run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
                "help": "llama.cpp, with the FPGA boards if there are any; options as for \"bun-engine run\""},
     "cluster": {"run": ["cluster"], "port": 8080, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
                 "help": "one model on several GPUs and the boards; options as for \"bun-engine cluster\""},
@@ -200,15 +200,15 @@ def tail(name, n):
 
 
 
-# ---- what the commands below do in this terminal: building, fetching and starting. State is in runs/bantam.
+# ---- what the commands below do in this terminal: building, fetching and starting. State is in runs/bun-engine.
 # Each of these ends the tool: it replaces itself with the program it starts, or exits with that program's code.
 
-BANTAM = ROOT + "/third_party/bantam"  # the git submodule with Bantam's planner (run.sh) and model download
+PLANNER = ROOT + "/third_party/bantam"  # a git submodule by other authors (Bantam): run.sh plans one GPU, and it downloads models
 LLAMA = ROOT + "/runs/llama.cpp"  # the one llama.cpp: third_party/llama.cpp's commit with patches/llama.cpp (scripts/engines.py)
-BUILD = ROOT + "/build-bantam"
-RUNS = ROOT + "/runs/bantam"
+BUILD = next((ROOT + "/" + b for b in ("build-bun-engine", "build-bantam") if os.path.isdir(ROOT + "/" + b)), ROOT + "/build-bun-engine")  # the second: its name before
+RUNS = ROOT + "/runs/bun-engine"
 PLUGIN = BUILD + "/libggml-bun-engine.so"  # the boards' plugin, built against that llama.cpp
-QUANT = "AitherZeal"  # the name under which Bantam's run.sh finds the trunk file
+QUANT = "AitherZeal"  # the name under which run.sh finds the trunk file
 TRUNK = "%s/models/%s/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % (RUNS, QUANT, QUANT)
 MUSE_DIR = ROOT + "/models/muse-glimmer-1.5"
 # muse --fast, for the most tok/s on one 12 GB card: ISTA-DASLab's GSQ-RCO IQ3_XXS and a small DFlash2 draft model (ARRANCORE's L3)
@@ -311,7 +311,7 @@ def llama_bin():
 
 
 def ud_models():
-    return env("Q4_MODELS") or BANTAM + "/models/unsloth"
+    return env("Q4_MODELS") or PLANNER + "/models/unsloth"
 
 
 def ud_file(quant):
@@ -341,14 +341,14 @@ def hotness():
 
 
 def need_submodule():
-    if not os.path.isfile(BANTAM + "/run.sh"):
+    if not os.path.isfile(PLANNER + "/run.sh"):
         call(["git", "-C", ROOT, "submodule", "update", "--init", "third_party/bantam"])
 
 
 def build_host(folder, llama, *targets):
     """our side, built against that llama.cpp"""
     call(["cmake", "-S", ROOT + "/host", "-B", folder, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++",
-          "-DBUN_ENGINE_BANTAM_LLAMA=" + llama], stdout=subprocess.DEVNULL)
+          "-DBUN_ENGINE_LLAMA=" + llama], stdout=subprocess.DEVNULL)
     call(["ninja", "-C", folder, "ggml-bun-engine", "tf_cpu_speed", *targets])
 
 
@@ -388,7 +388,7 @@ def build(args):
     cpu_only = "-DGGML_CUDA=OFF" in args
     if not cpu_only and not shutil.which("nvcc"):
         die("no nvcc (the CUDA toolkit): on NixOS run this inside nix-shell; without a GPU add -DGGML_CUDA=OFF")
-    need_submodule()  # "run" is planned by Bantam's run.sh
+    need_submodule()  # "run" is planned by its run.sh
     engines.ready("llama.cpp")
     engines.checkout("llama.cpp", LLAMA)
     cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual"]  # for Turing
@@ -404,7 +404,7 @@ def build(args):
     except SystemExit:  # seen on NixOS: cmake finds no Threads. The engine itself is built.
         if os.path.exists(PLUGIN):
             os.remove(PLUGIN)
-        say("note: the FPGA plugin did not build (message above; details: build-bantam/CMakeFiles/CMakeConfigureLog.yaml).")
+        say("note: the FPGA plugin did not build (message above; details: build-bun-engine/CMakeFiles/CMakeConfigureLog.yaml).")
         say("note: without boards (CARDS=0) it is not needed.")
         return
     sys.exit(0 if check_plugin() else 1)
@@ -434,7 +434,7 @@ def run_ud(quant, args):
     n_cards = cards()
     if not os.path.isfile(ud_file(quant)):
         die("%s is not downloaded: bun-engine download %s" % (quant, quant))
-    if "--dflash" in ours:  # Bantam's run.sh knows no DFlash2 model: cluster.py plans one GPU as well
+    if "--dflash" in ours:  # run.sh knows no DFlash2 model: cluster.py plans one GPU as well
         os.environ["CUDA_VISIBLE_DEVICES"] = env("CUDA_VISIBLE_DEVICES", "0")
         os.environ["QUANT_NAME"] = quant
         cluster(ours + (["--mtp"] if mtp else []) + ["--"] + extra)
@@ -445,7 +445,7 @@ def run_ud(quant, args):
         if not check_plugin(quiet=True):
             sys.exit(1)
         sys.stdout.flush()
-        found = subprocess.run(["python3", script_path("bantam_layers.py"), *(["--mtp"] if mtp else []), ud_file(quant), str(n_cards),
+        found = subprocess.run(["python3", script_path("bun_engine_layers.py"), *(["--mtp"] if mtp else []), ud_file(quant), str(n_cards),
                                 env("CPU_SHARE", "0.5")], stdout=subprocess.PIPE, text=True)
         if found.returncode not in (0, 3):
             sys.exit(1)
@@ -456,14 +456,14 @@ def run_ud(quant, args):
                           BUN_ENGINE_FPGA="%s --fpga-cards %d" % (env("BUN_ENGINE_FPGA", "--fpga"), n_cards), BUN_ENGINE_THREADS=threads())
         if re.fullmatch(r"0*(\.0*)?", env("CPU_SHARE", "0.5")):
             os.environ["BUN_ENGINE_CPU_ROWS"] = "0"
-        # an environment rule comes before Bantam's -cmoe on the command line, and the first match wins
+        # an environment rule comes before the -cmoe of run.sh on the command line, and the first match wins
         os.environ["LLAMA_ARG_OVERRIDE_TENSOR"] = r"^blk\.(%s)\.ffn_(gate|up|down)_exps\.weight$=BUN_ENGINE" % layers.replace(",", "|")
         n = len(layers.split(","))
-        say("experts : %d layers on %d FPGA board(s), the others in Bantam's GPU cache / CPU" % (n, n_cards))
+        say("experts : %d layers on %d FPGA board(s), the others in the GPU cache / CPU" % (n, n_cards))
     else:
-        say("experts : no FPGA board in use, plain Bantam")
+        say("experts : no FPGA board in use, all of them in the GPU cache / CPU")
     every = 40 + mtp
-    if n >= every:  # every layer is on the boards: Bantam's expert cache has nothing to hold
+    if n >= every:  # every layer is on the boards: the expert cache has nothing to hold
         extra = ["--moe-cache-mib", "0"] + extra
         # llama.cpp computes no experts on the CPU: our threads may wait for the next layer awake, and take more rows if RAM is free
         os.environ.update(BUN_ENGINE_SPIN_US=env("BUN_ENGINE_SPIN_US", "2000"), BUN_ENGINE_CPU_BW=env("CPU_BW", "auto"))
@@ -477,19 +477,19 @@ def run_ud(quant, args):
                 die("--mtp: %s has no draft head" % quant)
             draft, mib = found
             os.environ["LLAMA_ARG_OVERRIDE_TENSOR"] = r"^blk\.%s\.ffn_(gate|up|down)_exps\.weight$=CUDA0" % draft
-            os.environ["Q4_DISPLAY_MIB"] = str(int(env("Q4_DISPLAY_MIB", "500")) + int(mib))  # Bantam's planner does not count them
+            os.environ["Q4_DISPLAY_MIB"] = str(int(env("Q4_DISPLAY_MIB", "500")) + int(mib))  # run.sh does not count them
             say("draft   : its experts on the GPU (%s MiB less for the cache; compare with a run without --mtp)" % mib)
         extra = ["--spec-type", "draft-mtp", "--spec-draft-n-max", env("MTP_N", "1")] + extra
-        # the draft context needs VRAM that Bantam does not plan for: keep that much more free, unless its cache is off anyway
+        # the draft context needs VRAM that run.sh does not plan for: keep that much more free, unless its cache is off anyway
         if n < every:
             os.environ["Q4_DISPLAY_MIB"] = str(int(env("Q4_DISPLAY_MIB", "500")) + 600)
         say("draft   : MTP head, %s token(s) per step" % env("MTP_N", "1"))
     small_caches()
-    become([BANTAM + "/run.sh", "--quant", quant, *ours, "--", *extra])
+    become([PLANNER + "/run.sh", "--quant", quant, *ours, "--", *extra])
 
 
 def llama_run(args):
-    """llama.cpp with Bantam's planner on the GPU; --quant UD-...: an ordinary quant, else AitherZeal with its experts on the boards"""
+    """llama.cpp on the GPU, planned by run.sh; --quant UD-...: an ordinary quant, else AitherZeal with its experts on the boards"""
     cards()
     for i in range(len(args) - 1):
         if args[i] == "--":
@@ -540,14 +540,14 @@ def llama_run(args):
     # no expert ever goes to VRAM; the -ot rule matches nothing, it makes llama.cpp read GGML_BACKEND_PATH
     extra = ["-ot", "^bun-engine-load-hook$=CPU", "--moe-cache-mib", "0"] + extra
 
-    # Bantam plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
+    # run.sh plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
     # it still leaves the borrowed amount free, otherwise plan without borrowing.
     display, credit = int(env("Q4_DISPLAY_MIB", "500")), 1000
 
     def plan(mib):
         sys.stdout.flush()
         try:
-            return subprocess.run([BANTAM + "/run.sh", "--quant", QUANT, "--dry-run", *ours, "--", *extra], stdout=subprocess.PIPE,
+            return subprocess.run([PLANNER + "/run.sh", "--quant", QUANT, "--dry-run", *ours, "--", *extra], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, env=dict(os.environ, Q4_DISPLAY_MIB=str(mib))).stdout
         except OSError:
             return ""
@@ -557,12 +557,12 @@ def llama_run(args):
     else:
         os.environ["Q4_DISPLAY_MIB"] = str(display)
         if "plan    :" not in plan(display):
-            die("Bantam found no memory plan for this GPU: try a smaller context, e.g. --ctx 131072")
+            die("no memory plan found for this GPU: try a smaller context, e.g. --ctx 131072")
     where = "%d FPGA board(s), %s" % (n_cards, images()) if fpga else "CPU, %s threads" % threads()
-    say("experts : %s; everything else: Bantam on the GPU" % where)
+    say("experts : %s; everything else: on the GPU" % where)
     if dry:
         ours.append("--dry-run")
-    # Bantam does not know the size of our experts: drop its (harmless) complaints about them
+    # llama.cpp does not know the size of our experts: drop its (harmless) complaints about them
     quiet = (r"/^warning : AitherZeal experts do not fit/d; /^  File " + '"<string>"' + r", line 1$/d; /import sys; sys.exit(0 if  <= /d; "
              r"/^ *\^*$/d; /^SyntaxError: invalid syntax$/d")
     pipes = []
@@ -575,7 +575,7 @@ def llama_run(args):
         os.dup2(write, target)
         os.close(write)
     small_caches()
-    become([BANTAM + "/run.sh", "--quant", QUANT, *ours, "--", *extra])
+    become([PLANNER + "/run.sh", "--quant", QUANT, *ours, "--", *extra])
 
 
 def cluster(args):
@@ -698,7 +698,7 @@ def fetch(repo, file, folder):
     if not shutil.which("aria2c"):
         die("install aria2c")
     os.makedirs(folder, exist_ok=True)
-    call(["bash", BANTAM + "/scripts/dl.sh", repo, file, folder])  # not executed directly: its #!/bin/bash does not exist on NixOS
+    call(["bash", PLANNER + "/scripts/dl.sh", repo, file, folder])  # not executed directly: its #!/bin/bash does not exist on NixOS
 
 
 def check_sha256(file, wanted):
@@ -766,14 +766,14 @@ def download(args):
     elif name == "dflash2":  # small draft model for --dflash
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
     else:
-        call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=BANTAM)
+        call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=PLANNER)
 
 
 def layers(args):
     n = cards()
     if not n:
         die("no board bound to vfio-pci; set CARDS=N")
-    python("bantam_layers.py", [ud_file(args[0] if args and args[0] else "UD-IQ3_XXS"), str(n), env("CPU_SHARE", "0.5")])
+    python("bun_engine_layers.py", [ud_file(args[0] if args and args[0] else "UD-IQ3_XXS"), str(n), env("CPU_SHARE", "0.5")])
 
 
 def update(args):
@@ -834,16 +834,16 @@ MORE = {
 Needs the CUDA toolkit; -DGGML_CUDA=OFF for a PC without one. Further words are cmake options. Both machines of --rpc need it.
 Your own edits in third_party/llama.cpp are built and saved as a patch by themselves.""",
     "build-fast": """The same as "build" (until 27 December 2026 a second llama.cpp).""",
-    "split-model": """Splits the AitherZeal GGUF (MODEL) into the trunk file for Bantam: ~16 GB more disk space.""",
+    "split-model": """Splits the AitherZeal GGUF (MODEL) into the trunk file for the GPU: ~16 GB more disk space.""",
     "pack": """Experts-only DDR4 images for CARDS boards, into IMAGES.""",
-    "check": """Is the plugin accepted by this Bantam build? Lists the devices it then has.""",
-    "run": """bun-engine run [bantam options]   same options as Bantam's run.sh: --ctx N --port P --dry-run -- llama args
-bun-engine run --quant UD-IQ3_XXS [bantam options]   that model: experts on the boards as far as they fit, the other layers'
-    experts in Bantam's GPU cache; no split-model / pack step
+    "check": """Is the boards' plugin accepted by this llama.cpp build? Lists the devices it then has.""",
+    "run": """bun-engine run [options]   llama.cpp on the GPU, the experts on the boards if there are any: --ctx N --port P --dry-run -- llama args
+bun-engine run --quant UD-IQ3_XXS [options]   that model: experts on the boards as far as they fit, the other layers'
+    experts in the GPU cache; no split-model / pack step
 bun-engine run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (speculative decoding), its experts on the boards
     too; MTP_N = drafted tokens per step (default 1)
 bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned by "cluster" (--ctx default 16384)""",
-    "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
+    "download": """bun-engine download [QUANT]   ordinary Unsloth quant of Qwen4 (default UD-IQ3_XXS, ~28 GB with the n-gram table)
 dflash2          a small draft model for "cluster --dflash" (instead of --mtp)
 embed            the embedding model of "embed"
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
@@ -869,7 +869,8 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
 model: usually the fastest way with GPUs only; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """bun-engine rusting build | run | tune | check | calibrate   Qwen4 on RustingStrata, the third engine, for the GTX 1660 / RTX 2060
-(run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them)""",
+(run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
+run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting")""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
@@ -1536,11 +1537,13 @@ def mode_pools(mode, order, glimmer15):
 
 
 @command("pool mode", "write the pool for this PC: per-card = one card for each model, bundled = all cards for one model at a time",
-         args=[arg("MODE", hint="per-card or bundled")], options=[NO_WAIT], label="Set mode", confirm="Replace the pool file with the mode {0}?")
+         args=[arg("MODE", hint="per-card or bundled")], options=[opt("engine", "rusting", "Only Qwen4, on this engine", hint="rusting"), NO_WAIT], label="Set mode", confirm="Replace the pool file with the mode {0}?")
 def pool_mode(names, got, extra):
     mode = names[0]
     if mode not in ("per-card", "bundled"):
         die("pool mode per-card, or pool mode bundled")
+    if got.get("engine", "rusting") != "rusting":
+        die("pool mode --engine: only rusting (Qwen4 on every card); without it Muse and Qwen4 share the cards")
     pools_module()
     import glimmer15
     import strata
@@ -1553,7 +1556,12 @@ def pool_mode(names, got, extra):
     ready = fast and all(os.path.isfile(x) for x in [glimmer15.RUNNER, glimmer15.MODEL] + [glimmer15.MODELS + "/packed-int4/" + f for f in glimmer15.TOKENIZER])
     cfg = config()
     old = bool(cfg["pools"])
-    cfg["gpu_pools"], cfg["pools"] = {}, mode_pools(mode, [c[0] for c in cards], ready)
+    if "engine" in got:  # Qwen4 alone. On all cards a GTX 16 goes first: the last card also computes the output and the drafts
+        order = [c[0] for c in (sorted(cards, key=lambda c: "GTX 16" not in c[1].upper()) if mode == "bundled" else cards)]
+        cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": order}} if mode == "bundled" else {"qwen%s" % (i + 1 if i else ""): {"engine": "rusting", "gpus": [n]} for i, n in enumerate(order)}
+    else:
+        cfg["pools"] = mode_pools(mode, [c[0] for c in cards], ready)
+    cfg["gpu_pools"] = {}
     _, warnings = checked(cfg)
     if old:
         shutil.copyfile(POOLS, POOLS + ".bak")
@@ -1561,7 +1569,7 @@ def pool_mode(names, got, extra):
     say("mode    : %s" % mode)
     for name, m in cfg["pools"].items():
         say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine pool switch %s)" % name if m.get("off") else ""))
-    if mode == "per-card":
+    if mode == "per-card" and "engine" not in got:
         say("muse    : %s" % ("the engine of build-glimmer15" if ready else
                               "llama.cpp (the faster engine for an RTX 30: build-glimmer15, download muse-glimmer15, then this again)" if fast else "llama.cpp"))
     for w in warnings:
@@ -1778,7 +1786,7 @@ def talk_sides(names):
     """two models that answer: [(name, address, model)], the address of "embed" or None, and what "talk" has to say about it"""
     cfg, small = config(), pools_module().SMALL
     chats = lambda: [n for n, m in cfg["pools"].items() if not m.get("off") and cfg["pools"][base_of(cfg, n)].get("engine") not in small]
-    alone = next((n for n in ("rusting", "qwen", "cluster", "bantam", "muse") if server_runs(n)), None)
+    alone = next((n for n in ("rusting", "qwen", "cluster", "bun-engine", "muse") if server_runs(n)), None)
     if not chats() and not names and alone and not server_runs("pool"):  # no pool, but a server: it speaks for both
         url = load(alone)["url"] + "/v1"
         sides = [(alone + "-a", url, alone), (alone + "-b", url, alone)]
@@ -1811,18 +1819,24 @@ def talk_sides(names):
     return sides, ear, "one model speaks for both" if len(two) < 2 else ""
 
 
-@command("pool talk", "two models of the pool talk with each other, JEPA listens in between; an empty pool gets two Qwen4 names on RustingStrata",
-         args=[arg("TOPIC", many=True, hint="Should this PC get a second card?")],
-         options=[opt("turns", "N", "Messages", hint="8"), opt("words", "N", "Words per message", hint="120"), opt("with", "A,B", "Which two models", hint="qwen,qwen2"),
+@command("pool talk", "two models of the pool talk with each other in vectors (RustingStrata), JEPA listens in between; an empty pool gets two Qwen4 names",
+         args=[arg("TOPIC", many=True, required=False, hint="Should this PC get a second card?")],
+         options=[opt("task", label="a task: one works, the other reviews, a result in the end"), opt("continue", label="the last talk goes on"),
+                  opt("join", label="say something after each message", web=False), opt("turns", "N", "Messages", hint="8"), opt("words", "N", "Words per message", hint="120"), opt("with", "A,B", "Which two models", hint="qwen,qwen2"),
                   opt("role-a", "TEXT", "What the first one does", hint="brings ideas"), opt("role-b", "TEXT", "What the second one does", hint="examines them"),
-                  opt("no-jepa", label="without JEPA")], label="Let them talk")
+                  opt("text", label="pass messages on as text"), opt("mix", "PERCENT", "Prediction in the vectors, %", hint="what the check found"),
+                  opt("check", label="only check again whether the vectors are understood"), opt("no-jepa", label="without the listener")], label="Let them talk")
 def pool_talk(names, got, extra):
     two = got["with"].split(",") if "with" in got else []
     if two and len(two) != 2:
         die("--with wants two names: --with qwen,qwen2")
-    for key in ("turns", "words"):
+    if "check" in got and names or not names and not {"check", "continue"} & set(got):
+        die("a topic is needed: bun-engine pool talk \"Tea or coffee?\"; or --check without one")
+    for key in ("turns", "words", "mix"):
         if key in got:
             numbers(got[key], "--" + key)
+    if int(got.get("mix", 0)) > 100:
+        die("--mix is a percentage")
     sides, ear, note = talk_sides(two)
     say("talk    : %s and %s%s" % (sides[0][0], sides[1][0], " (%s)" % note if note else ""))
     cmd = [sys.executable, ROOT + "/scripts/talk.py"]
@@ -1832,13 +1846,18 @@ def pool_talk(names, got, extra):
         got["role-a"] = ""
     cmd += ["--role=" + got[k] for k in ("role-a", "role-b") if k in got]
     cmd += ["--%s=%s" % (k, got[k]) for k in ("turns", "words") if k in got]
+    if "mix" in got:
+        cmd.append("--mix=%g" % (int(got["mix"]) / 100))
+    cmd += ["--" + k for k in ("text", "check", "task", "continue", "join") if k in got]
+    if "check" in got:
+        become(cmd)
     if "no-jepa" in got:
         say("jepa    : off")
     elif ear:
         cmd += ["--encoder", *ear]
     else:
         say("jepa    : off, it needs the small model \"embed\": bun-engine get embed, then bun-engine pool add embed --cores 1")
-    sys.exit(subprocess.call(cmd + ["--", " ".join(names)]))
+    become(cmd + ["--", " ".join(names)])  # so that Ctrl-C reaches it alone
 
 
 # ---- the commands that run in this terminal, some of them for hours, so the web page has no buttons for them
@@ -1873,7 +1892,7 @@ for row in (
         ("build-fast", "the same as build", build),
         ("build-glimmer15", "the Muse engine of a Strata fork", of_script("glimmer15.py", "build")),
         ("build-host", "bun-engine's own engine", build_engine),
-        ("split-model", "the trunk file of the AitherZeal model, for Bantam", split_model),
+        ("split-model", "the trunk file of the AitherZeal model, for the GPU", split_model),
         ("pack", "expert images for the boards", pack),
         ("check", "does llama.cpp accept the plugin?", check_only),
         ("layers", "which expert layers go to the boards", layers),
@@ -1895,7 +1914,7 @@ for row in (
 # ---- the short commands (README.md, plan section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
 # the older words below still work.
 
-ALIASES = {"aitherzeal": "bantam"}
+ALIASES = {"aitherzeal": "bun-engine", "bantam": "bun-engine"}  # the second: the server's name before
 CHATS = {"muse": "muse", "qwen": "strata"}  # the two that can run side by side in the pool, with their engine
 NOW = {"strata": "get qwen, start qwen", "rusting": "start rusting", "muse": "start muse", "run": "start aitherzeal",
        "cluster": "start cluster", "ternary": "start FILE.gguf", "embed": "start embed", "speak": "get speak, start speak",
@@ -1978,7 +1997,7 @@ def bench(args):
             die("bench --tune is for qwen, rusting and cluster")
         python("tune.py", more)
     if not any(a.startswith("http") for a in more):
-        chat = [n for n in ([name] if name else ["muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "pool"]) if alive(n)]
+        chat = [n for n in ([name] if name else ["muse", "qwen", "rusting", "bun-engine", "cluster", "ternary", "host", "pool"]) if alive(n)]
         if name and not chat:
             die("%s is not running: bun-engine start %s" % (name, name))
         if chat:
@@ -2151,15 +2170,18 @@ def six(argv):
     if keys is not None:
         return start_with_keys(name, keys, args)
     gpu = option(args, "--gpu") if name != "embed" else None
-    if gpu is not None and not gpu.isdigit():
+    several = gpu is not None and (gpu == "all" or "," in gpu and all(x.isdigit() for x in gpu.split(",")))
+    if gpu is not None and not gpu.isdigit() and not several:
         die("--gpu wants the card's number")
     args = choose_engine(name, args, gpu)
     if gpu is not None:
         engine = PICKED.get(name, (SERVERS[name].get("run") or [""],))[0][0]
+        if several and engine != "rusting":
+            die("--gpu 0,1 is for RustingStrata (start rusting, or --engine rusting). Strata: start qwen -- without --gpu it uses every card")
         if name == "qwen" and engine == "strata":
             args = ["--main", gpu, "--helpers", "none"] + args
         elif engine == "rusting":  # its launcher picks the card itself
-            args = ["--main", gpu] + args
+            args = ["--cards" if several else "--main", gpu] + args
         else:
             os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
     if "--foreground" in args:
@@ -2223,7 +2245,25 @@ def pool_words(argv):
     return argv
 
 
+def old_names():
+    """what was called "bantam" is called "bun-engine" now: its folder (measured settings, keys of users, the 16 GB trunk file) and the state of
+    a server that runs. The old folder's name stays as a link, for scripts and servers that still use it"""
+    old = ROOT + "/runs/bantam"
+    try:
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(RUNS):
+            os.rename(old, RUNS)
+            os.symlink(os.path.basename(RUNS), old)
+            print("note    : runs/bantam is runs/bun-engine now", file=sys.stderr)
+        for name in os.listdir(STATE) if os.path.isdir(STATE) else []:
+            new = "bun-engine" + name[len("bantam"):]
+            if name.startswith("bantam.") and not os.path.lexists(STATE + "/" + new):
+                os.rename(STATE + "/" + name, STATE + "/" + new)
+    except OSError as e:
+        print("note    : the old names stay: %s" % e, file=sys.stderr)
+
+
 def main(argv):
+    old_names()
     old_start_files()
     argv = list(argv) or ["status"]
     argv[0] = {"pools": "pool", "models": "model", "-h": "help", "--help": "help"}.get(argv[0], argv[0])

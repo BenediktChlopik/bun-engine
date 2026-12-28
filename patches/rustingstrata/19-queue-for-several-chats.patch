@@ -7,7 +7,7 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 59f646b..93f9485 100644
+index 0d109a4..9d5bd7f 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -1026,6 +1026,8 @@ pub struct GpuModel<'a> {
@@ -19,7 +19,7 @@ index 59f646b..93f9485 100644
      pub gpu: Box<dyn Backend>,
      layers: Vec<Layer>,
      output_norm: Option<GpuTensor>,
-@@ -2477,7 +2479,7 @@ impl<'a> GpuModel<'a> {
+@@ -2480,7 +2482,7 @@ impl<'a> GpuModel<'a> {
          Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
                        cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
@@ -29,7 +29,7 @@ index 59f646b..93f9485 100644
      }
  
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 9365cd8..e76a1cd 100644
+index ac7a6e9..97010ad 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -344,7 +344,9 @@ impl GpuModel<'_> {
@@ -56,7 +56,7 @@ index 9365cd8..e76a1cd 100644
          let s = self.tail();
          let (g, ne) = (&s.gpu, s.m.cfg.n_embd);
          let h = s.bufs["h"].addr();
-@@ -627,6 +631,39 @@ impl GpuModel<'_> {
+@@ -629,6 +633,39 @@ impl GpuModel<'_> {
          r
      }
  
@@ -96,7 +96,7 @@ index 9365cd8..e76a1cd 100644
      fn prefill_cached_body(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
          -> anyhow::Result<(Vec<f32>, usize)> {
          anyhow::ensure!(sys <= keep && keep < tokens.len(), "prefill_cached: sys {sys}, keep {keep} of {} tokens", tokens.len());
-@@ -635,7 +672,7 @@ impl GpuModel<'_> {
+@@ -637,7 +674,7 @@ impl GpuModel<'_> {
          self.note_short_tokens(tokens);
          let reused = self.cache_begin(tokens, keep)?;
          crate::term::reused(reused);
@@ -105,7 +105,7 @@ index 9365cd8..e76a1cd 100644
          if sys > reused {
              self.prefill_with(&tokens[reused..sys], between)?;
              self.stash(&tokens[..sys])?;
-@@ -658,7 +695,7 @@ impl GpuModel<'_> {
+@@ -660,7 +697,7 @@ impl GpuModel<'_> {
              }
          }
          let logits = self.prefill_with(&tokens[keep..], between)?;
@@ -115,7 +115,7 @@ index 9365cd8..e76a1cd 100644
          self.ext_draft_sync_prompt(tokens)?;
          if let Some(ng) = self.ngram.as_mut() { ng.begin(tokens); }
 diff --git a/src/lib.rs b/src/lib.rs
-index 25bd8a8..0e1bd62 100644
+index 0a104a4..2ec6cf6 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -32,6 +32,7 @@ pub mod cpu_moe;
@@ -127,10 +127,10 @@ index 25bd8a8..0e1bd62 100644
  pub mod vision;
  pub mod hf;
 diff --git a/src/main.rs b/src/main.rs
-index 5b7f83d..3a7fe45 100644
+index 0354586..3d481de 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -6362,9 +6362,9 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
+@@ -6374,9 +6374,9 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
  enum Job {
      /// `prefill_cached` in a free slot; answers the logits, the tokens reused, the slot and when the prefill began.
      /// `gone` is set when the client leaves while the chat waits for a slot; the chat is then dropped.
@@ -142,7 +142,7 @@ index 5b7f83d..3a7fe45 100644
      /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
      Step { slot: usize, token: u32, logits: bool, back: std::sync::mpsc::Sender<anyhow::Result<(u32, Vec<f32>)>> },
      /// The request is done with its slot.
-@@ -6403,12 +6403,12 @@ impl Client {
+@@ -6415,12 +6415,12 @@ impl Client {
      fn chat(&mut self, ids: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
          let ids = ids.to_vec();
          #[cfg(feature = "cvec")] let cvec = self.cvec;
@@ -157,7 +157,7 @@ index 5b7f83d..3a7fe45 100644
      }
      /// Send a prompt job and wait for its slot.
      fn submit(&mut self, job: impl FnOnce(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>) -> Job)
-@@ -6459,6 +6459,8 @@ struct Sched {
+@@ -6471,6 +6471,8 @@ struct Sched {
      since: Option<Instant>,
      /// `Job::Slot`s, run before the next prefill.
      slot_jobs: Vec<Job>,
@@ -166,7 +166,7 @@ index 5b7f83d..3a7fe45 100644
  }
  
  impl Sched {
-@@ -6469,8 +6471,16 @@ impl Sched {
+@@ -6481,8 +6483,16 @@ impl Sched {
  
      /// The queued chat to start next: the one whose key holds the fewest slots, the oldest among those, so that one
      /// customer's burst of requests does not hold back the others'. With one key (or none) it is the oldest.
@@ -184,7 +184,7 @@ index 5b7f83d..3a7fe45 100644
          (0..self.chats.len()).min_by_key(|&j| (if let Job::Chat { owner, .. } | Job::Image { owner, .. } = &self.chats[j] { holds(*owner) } else { usize::MAX }, j))
      }
  
-@@ -6498,6 +6508,45 @@ impl Sched {
+@@ -6510,6 +6520,45 @@ impl Sched {
          }
      }
  
@@ -230,7 +230,7 @@ index 5b7f83d..3a7fe45 100644
      fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.decoding() || t.elapsed() >= Self::GATHER) }
  
      /// One forward over the oldest steps (with more than `STEP_ROWS` slots decoding, each waits its turn), in slot order
-@@ -6512,6 +6561,7 @@ impl Sched {
+@@ -6524,6 +6573,7 @@ impl Sched {
          let big = g.batch_cap() > 0 && self.steps.len() >= min;
          let cap = if big { g.batch_cap() } else { rusting_strata::gpu_model::step_rows_max() };
          let batch: Vec<_> = self.steps.drain(..self.steps.len().min(cap)).collect();
@@ -238,7 +238,7 @@ index 5b7f83d..3a7fe45 100644
          self.since = if self.steps.is_empty() { None } else { Some(Instant::now() - Self::GATHER) };
          // Shifted image slots and architectures without batched decode use the single-slot forward. The scheduler
          // may still serve multiple requests, interleaving their independent slot states.
-@@ -6536,6 +6586,7 @@ impl Sched {
+@@ -6548,6 +6598,7 @@ impl Sched {
              Ok(rows) => for (b, l) in batch.into_iter().zip(rows) { let _ = b.3.send(Ok(l)); },
              Err(err) => for b in batch { let _ = b.3.send(Err(serve::copy_err(&err))); },
          }
@@ -246,7 +246,7 @@ index 5b7f83d..3a7fe45 100644
      }
  }
  
-@@ -6556,7 +6607,8 @@ impl Serving {
+@@ -6568,7 +6619,8 @@ impl Serving {
          std::thread::scope(|sc| {
              // Owned here, so that a panic drops the queued jobs' reply channels and the request threads end (the
              // scope then joins them and the panic goes on).
@@ -256,7 +256,7 @@ index 5b7f83d..3a7fe45 100644
              let mut open = true;
              loop {
                  while open && wake.is_none() && next.lock().unwrap().is_none() {
-@@ -6616,7 +6668,7 @@ impl Serving {
+@@ -6628,7 +6680,7 @@ impl Serving {
                  // (the keys `prefill_image_with` matches), else the least recently used one. Taking the least
                  // recently used slot outright sent every turn of a conversation that holds an image to another slot
                  // than the one with its state: with several slots each turn prefilled from a stale or foreign state.
@@ -265,7 +265,7 @@ index 5b7f83d..3a7fe45 100644
                      let Job::Image { p, hashes, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &s.chats[j] else { unreachable!() };
                      let keep = if hashes.len() == p.images.len() { (*keep).min(p.ids.len() - 1) } else { 0 };
                      let keys = p.cache_keys(hashes);
-@@ -6631,7 +6683,7 @@ impl Serving {
+@@ -6643,7 +6695,7 @@ impl Serving {
                      if let Some(sl) = pick { adm.push((sl, s.chats.remove(j).unwrap())); }
                  }
                  while adm.len() < lim && !matches!(adm.first(), Some((_, Job::Image { .. }))) {
@@ -274,7 +274,7 @@ index 5b7f83d..3a7fe45 100644
                      if !adm.is_empty() && !(fits(&s.chats[j]) && fits(&adm[0].1)) { break; }
                      let Job::Chat { ids, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &s.chats[j] else { break };
                      let Some(sl) = (0..n).filter(|&i| !s.held[i]).max_by_key(|&i| {
-@@ -6669,7 +6721,13 @@ impl Serving {
+@@ -6681,7 +6733,13 @@ impl Serving {
                                  let mut st = self.stats.lock().unwrap();
                                  for (sl, _) in &adm { st.slot_list[*sl].advance(g.slot_position(*sl)); }
                              }
@@ -289,7 +289,7 @@ index 5b7f83d..3a7fe45 100644
                              while s.decoding() > 0 && Instant::now() < end {
                                  s.take(&jobs, s.wait().min(end.saturating_duration_since(Instant::now())), g, &self.stats);
                                  if s.ready() { s.run(g); }
-@@ -6718,16 +6776,8 @@ impl Serving {
+@@ -6730,16 +6788,8 @@ impl Serving {
                      };
                      for ((sl, c), r) in adm.into_iter().zip(res) {
                          let (Job::Chat { owner, back, .. } | Job::Image { owner, back, .. }) = c else { unreachable!() };

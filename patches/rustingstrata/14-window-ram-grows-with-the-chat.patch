@@ -8,10 +8,10 @@ licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
 new file mode 100644
-index 00000000..05791644
+index 00000000..641451a3
 --- /dev/null
 +++ b/examples/session_check.rs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,70 @@
 +//! A scripted run over several chats on the GPU path, for comparing builds and settings: every phase prints the tokens
 +//! reused, a hash over the logits' bits and the reply. Same lines, same results. Token ids are drawn from a fixed seed, so
 +//! any small model does. session_check MODEL [CTX [CHUNK [DRAFTS [SLOTS]]]] with the STRATA_* switches of the engine.
@@ -26,8 +26,10 @@ index 00000000..05791644
 +    let auto = std::env::var("DYNAMIC").ok().and_then(|v| v.parse::<usize>().ok()).map(|cap| (chunk, cap));
 +    let g = Gguf::open(a[1].as_ref())?;
 +    let m = Model::load(&g)?;
-+    let gpu = backend::open(Some("cuda"), 0)?;
-+    let mut gm = GpuModel::load_split_auto(&m, vec![gpu], ctx, chunk, &[margin], None, k, ns, auto)?;
++    // DEVICES=N: one model on the first N cards, its layers divided (`--device 0,1`).
++    let cards = std::env::var("DEVICES").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
++    let gpus = (0..cards).map(|i| backend::open(Some("cuda"), i)).collect::<anyhow::Result<Vec<_>>>()?;
++    let mut gm = GpuModel::load_split_auto(&m, gpus, ctx, chunk, &vec![margin; cards], None, k, ns, auto)?;
 +    gm.cache_ram = 1 << 30;
 +    let mut seed = 0x9E3779B97F4A7C15u64;
 +    let mut text = |n: usize| -> Vec<u32> { (0..n).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; 33 + (seed % 3000) as u32 }).collect() };
@@ -361,7 +363,7 @@ index 27366516..91dcf47f 100644
          let mut st = HA_STAGE.lock().unwrap();
          if st.is_none() {
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 19e46a93..37fe8acc 100644
+index acd5021d..3c375a9c 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -74,6 +74,13 @@ const KV_LADDER: usize = 4;

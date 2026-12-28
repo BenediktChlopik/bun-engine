@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check: Bantam's llama-server + libggml-bun-engine.so against a TFTRACE1 trace of bun-engine's own engine.
+"""End-to-end check: llama-server + libggml-bun-engine.so against a TFTRACE1 trace of bun-engine's own engine.
 
 usage: e2e_check.py --server LLAMA_SERVER --plugin SO --trunk TRUNK.gguf --experts ORIG.gguf --tokens PROMPT.json --trace REF.trace
                     [--fpga "OPTIONS"] [--hotness JSON] [--threads N] [--max-dlogp 0.15] [-- extra llama-server args]
@@ -75,5 +75,5 @@ finally:
 for line in open("/tmp/e2e_server.log"):
     if "bun-engine]" in line or "BUN_ENGINE" in line:
         print("  " + line.rstrip())
-print("[FAIL] bantam e2e" if bad else "[PASS] bantam e2e")
+print("[FAIL] bun-engine e2e" if bad else "[PASS] bun-engine e2e")
 sys.exit(bad)

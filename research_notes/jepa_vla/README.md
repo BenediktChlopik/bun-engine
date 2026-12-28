@@ -10,7 +10,7 @@ weights, SigLIP or CLIP with real weights, a real robot or its demonstrations, a
 ```bash
 # needs numpy, torch and transformers. Everything on the made-up arm: about 75 minutes on two CPU cores; goes on where it stopped
 python3 research_notes/jepa_vla/jepa_vla.py all
-python3 tests/bantam/jepa_vla_check.py                        # about a minute; without torch only the contract and the planner
+python3 tests/bun-engine/jepa_vla_check.py                        # about a minute; without torch only the contract and the planner
 ```
 
 ## The steps, one at a time
@@ -76,6 +76,8 @@ with a stand-in server that waits 3 s: the loop made 91 ticks meanwhile, then th
 | encoder never trained, 100 demonstrations | 14 % | 11 % | 0.038 |
 
 - **The JEPA training brought nothing here.** An untrained encoder of the same size does as well: the pictures are so simple that random features are enough.
+  A second possible reason: it learned from masks of one recording, which [Balestriero and LeCun](https://arxiv.org/abs/2610.39302) call bad views. Two recordings of the same
+  scene with different light and background would be good ones. Not tried.
   Whether V-JEPA 2 helps needs its real weights and real pictures.
 - **100 demonstrations per task were far too few here:** the policy learned them by heart. The plan's 50-100 assume good features of a pretrained encoder.
 - **Agents:** in 12 of 12 episodes the arm followed a change of the task halfway. 768 ticks, none too late for 30 Hz (median 1.3 ms, longest 14 ms).
@@ -90,7 +92,8 @@ with a stand-in server that waits 3 s: the loop made 91 ticks meanwhile, then th
    makes the inputs equally loud, but the content stays tiny. Now each channel is set to mean 0 and spread 1 before the adapter.
 2. **Patches need a position.** V-JEPA 2 has relative positions only, so the head cannot tell where a patch is. The adapters add one.
 3. **The queries need the task.** With queries that carry text and joint state the policy learned in 5000 steps; without, it was still at the start by then.
-4. **SIGReg (from LeJEPA) did harm here.** As an addition to the tiny encoder's training it removed the shared vector, but the policy fell to 14 %. It is out again.
+4. **SIGReg as we added it did harm.** It removed the shared vector, but the policy fell to 14 %. It is out again. That was not [LeJEPA](https://arxiv.org/abs/2511.08544)'s
+   recipe: we applied it to every patch, with 32 examples a step and a teacher; the paper applies it to each view's embedding, from 128 examples, without a teacher.
 
 These four are from single tries on the made-up arm. Check 1 and 2 with `inspect` before believing them for the real encoder.
 

@@ -2,7 +2,7 @@
 """New FPGA core (fpga/rtl/nc/README.md): the whole model on 1 .. 4 boards, tok/s. Arithmetic on top of simulated parts, not a measurement.
 
 Where the numbers come from
-  real tensor list     Unsloth's UD-IQ3_XXS file: formats read from its header on Hugging Face (2026-12-24), sizes from tests/bantam/make_synthetic_model.py
+  real tensor list     Unsloth's UD-IQ3_XXS file: formats read from its header on Hugging Face (2026-12-24), sizes from tests/bun-engine/make_synthetic_model.py
   simulated            36.3 GB/s of DDR4 per board including every change between matrices, and the waiting times that are left (fpga/sim/nc/run.sh moe chain).
                        The memory model is built to match the 36.47 GB/s that was measured on a real board (reports/m4-gate-g4-onboard.md)
   measured by others   tokens accepted per step with DFlash2 and 8 tokens per step: 1.8 prose (llama.cpp issue 34109), 3.91 code, 5.8 math (RadixArk)
@@ -11,7 +11,7 @@ Where the numbers come from
 import os
 import sys
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "bantam"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "bun-engine"))
 import types
 try: import numpy                                                            # the tensor list needs none of it
 except ImportError: sys.modules["numpy"] = types.ModuleType("numpy")

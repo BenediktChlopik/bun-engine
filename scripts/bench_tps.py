@@ -147,7 +147,8 @@ def lines(n):
 
 def filled(url, tokens, runs=None, show=True):
     """tok/s behind a long prompt; the size of a line in tokens is measured first"""
-    per_line = ask(url, lines(400), 1)["prompt_n"] / 400
+    # another first line than the log's: a server keeps prompts in pieces, and would read the start of the log from there (issue #39)
+    per_line = ask(url, "Count these lines.\n" + lines(400), 1)["prompt_n"] / 400
     log = lines(int(tokens / per_line))
     t = ask(url, log + "Say OK.", 4, True)
     record(runs, url, "filled", "log", t)

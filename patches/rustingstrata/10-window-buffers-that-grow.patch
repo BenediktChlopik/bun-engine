@@ -5,10 +5,10 @@ chat at a time, a fixed --chunk. Ours. Never run on a card. RustingStrata 1.9.1 
 RustingStrata, next to this patch; the patch is under the same licence).
 
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index e5ec878c..78a0a1a3 100644
+index bc7548d3..5929670f 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
-@@ -793,6 +793,15 @@ impl ExpertCache {
+@@ -798,6 +798,15 @@ impl ExpertCache {
      /// stride still address every slot of a layer (decode graphs keep their addresses). The slots are filled here
      /// and by every `take_back`; `lend_out` empties them before a chunked prefill. Returns the extra slots.
      pub fn attach_lend(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, slab: Buf) -> anyhow::Result<usize> {
@@ -24,7 +24,7 @@ index e5ec878c..78a0a1a3 100644
          let sum: usize = self.pools.iter().map(|p| p.buf.len()).sum();
          if sum == 0 || slab.len() == 0 { return Ok(0); }
          let (mut at, end) = (slab.addr(), slab.addr() + slab.len() as u64);
-@@ -820,7 +829,6 @@ impl ExpertCache {
+@@ -825,7 +834,6 @@ impl ExpertCache {
          }
          for il in 0..self.layers.len() { self.sync_table(gpu, il)?; }
          self.lend = Some(Lend { buf: slab, out: true });

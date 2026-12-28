@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gpu_driver.sh - NVIDIA driver check / installation for the GPU that runs Bantam (RTX 2060, GTX 1660 family, other Turing+ cards).
+# gpu_driver.sh - NVIDIA driver check / installation for the GPU that runs llama.cpp (RTX 2060, GTX 1660 family, other Turing+ cards).
 #   scripts/gpu_driver.sh           check only: card, driver, CUDA toolkit; changes nothing (exit code 0 = ready)
 #   scripts/gpu_driver.sh install   Ubuntu: install the driver Ubuntu recommends for this card (asks first, needs sudo, then a reboot)
 # The driver itself is NVIDIA's. RTX 20 and GTX 16 cards are "Turing" (CUDA architecture sm_75).
@@ -32,7 +32,7 @@ check() {
     say "card" "$(card_name "$(cat "$d/device")"), PCI $(basename "$d"), kernel driver: ${drv:-none}"
     case "$drv" in
       nvidia) ;;
-      nouveau) say "problem" "the open-source nouveau driver is active; Bantam needs NVIDIA's driver"; ok=0 ;;
+      nouveau) say "problem" "the open-source nouveau driver is active; bun-engine needs NVIDIA's driver"; ok=0 ;;
       vfio-pci) say "problem" "the card is reserved for virtual machines (vfio-pci)"; ok=0 ;;
       *) say "problem" "no driver is loaded"; ok=0 ;;
     esac
@@ -51,9 +51,9 @@ check() {
   if command -v nvcc >/dev/null; then
     local v; v="$(nvcc --version | sed -n 's/.*release \([0-9]*\)\.\([0-9]*\).*/\1.\2/p')"
     say "toolkit" "CUDA $v"
-    if [[ "${v%%.*}" != 12 ]]; then say "problem" "Bantam's build is tested with CUDA 12.x; 13.x cannot build one of its targets (sm_61)"; ok=0; fi
+    if [[ "${v%%.*}" != 12 ]]; then say "problem" "the build is tested with CUDA 12.x; 13.x cannot build one of its targets (sm_61)"; ok=0; fi
   else
-    say "toolkit" "no nvcc: needed for bin/bun-engine build (CUDA toolkit 12.x), not for Bantam's Docker image"
+    say "toolkit" "no nvcc: needed for bin/bun-engine build (CUDA toolkit 12.x), not for a ready-made image"
   fi
   ((ok)) && say "result" "ready" || say "result" "not ready; on Ubuntu: scripts/gpu_driver.sh install"
   ((ok))

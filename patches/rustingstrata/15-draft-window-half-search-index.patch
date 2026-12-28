@@ -100,7 +100,7 @@ index 91dcf47f..9cf30a90 100644
          launch!(self, "qsa_pool", cfg(((t / 4 + 1) as u32, 1), 128, 0), ik, ring, pool, w, step, t as i32, n_rot as i32, base, eps, off as i32);
          Ok(())
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 37fe8acc..ddb890d9 100644
+index 3c375a9c..961f234c 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -74,10 +74,18 @@ const KV_LADDER: usize = 4;

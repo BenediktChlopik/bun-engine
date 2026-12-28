@@ -85,7 +85,7 @@
   Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way.
-- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
+- `tests/` — Python checks of the launchers and tools (`bun-engine/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
@@ -101,12 +101,13 @@
 - **RustingStrata is held at 1.9.1 with our patches** (the user's wish of 27 December 2026: use 1.9.1 at the speed of 1.9.0). 1.9.0 was faster in tests, because 1.9.1 keeps
   room on the card for a copy of the recurrent state; patch 02 puts that copy into the RAM (`STRATA_SAVED_HOST=1`, set by `rusting run` on 8 GB or less). **That it is as
   fast as 1.9.0 is not measured yet.** Patch 13 fixes 1.9.1 itself: it counted a window in RAM as video memory and left no room for experts. `rusting run` sets the switches of
-  12 and 14-16 on 8 GB or less (`--plain`: none); 03-11 and 17-22 are off, for `rusting tune` to try. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
+  12 and 14-16 on 8 GB or less (`--plain`: none); 01, 03-11 and 19-24 are off, for `rusting tune` to try. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
-- `third_party/bantam` is the user's own fork: change it there, not with a patch.
+- `third_party/bantam` is the user's own fork of another project: change it there, not with a patch. Our own parts are called bun-engine; "Bantam" stays only
+  where it names that project: its folder and address, its licence, and what it measured.
 
 ## Environment (ternary path, the original project's machine; not the target PC)
 

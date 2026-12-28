@@ -20,7 +20,7 @@ ExpertServer::ExpertServer(const ExpertServerOptions& o) : o_(o) {
     moe_ = std::make_unique<moe::RoutedMoe>(o_.max_tokens, o_.threads);
 
     if (o_.fpga.active()) {
-        if (o_.fpga.gpu) throw std::runtime_error("--gpu does not apply here: Bantam owns the GPU");
+        if (o_.fpga.gpu) throw std::runtime_error("--gpu does not apply here: llama.cpp owns the GPU");
         fpga::FpgaCliOptions f = o_.fpga;
         for (double& s : f.split.frac) s = 0.0;  // experts only: no trunk / lm_head row on a board
         f.split.out_frac = -1.0;

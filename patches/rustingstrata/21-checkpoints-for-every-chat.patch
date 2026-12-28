@@ -7,7 +7,7 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 7909de8..7ad89d3 100644
+index 144987b..95938c2 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -376,6 +376,57 @@ fn saved_lens(layers: &[Layer]) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -86,7 +86,7 @@ index 7909de8..7ad89d3 100644
      /// Whose request `prefill_cached` serves (an API key's number): it reuses only states of the same owner, so one
      /// key cannot learn from the cached-token count or the response time what another key sent.
      pub owner: u64,
-@@ -2800,6 +2851,7 @@ impl<'a> GpuModel<'a> {
+@@ -2803,6 +2854,7 @@ impl<'a> GpuModel<'a> {
          std::mem::swap(&mut self.ple_prev, &mut q.ple_prev);
          std::mem::swap(&mut self.saved_ple_prev, &mut q.saved_ple_prev);
          std::mem::swap(&mut self.ple_undo, &mut q.ple_undo);
@@ -94,7 +94,7 @@ index 7909de8..7ad89d3 100644
          self.seqs[self.cur] = q;
          self.cur = s;
          #[cfg(feature = "cvec")]
-@@ -4260,9 +4312,11 @@ impl<'a> GpuModel<'a> {
+@@ -4263,9 +4315,11 @@ impl<'a> GpuModel<'a> {
      }
  
      fn trim_branches(&mut self) {
@@ -108,7 +108,7 @@ index 7909de8..7ad89d3 100644
              // Preserve coverage of early and late edits even on very long prompts.
              let i = (0..self.branches.len().saturating_sub(1)).min_by_key(|&i| {
                  let left = if i == 0 { 0 } else { self.branches[i - 1].ids.len() };
-@@ -4274,8 +4328,8 @@ impl<'a> GpuModel<'a> {
+@@ -4277,8 +4331,8 @@ impl<'a> GpuModel<'a> {
      }
  
      fn save_branch(&mut self, ids: &[u32]) -> anyhow::Result<()> {
@@ -119,7 +119,7 @@ index 7909de8..7ad89d3 100644
          if bytes + self.parked.iter().map(Parked::bytes).sum::<usize>() > self.cache_ram { return Ok(()); }
          self.save_state()?;
          (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids.to_vec(), self.owner, self.cvec_enabled());
-@@ -4284,7 +4338,14 @@ impl<'a> GpuModel<'a> {
+@@ -4287,7 +4341,14 @@ impl<'a> GpuModel<'a> {
              let slot = q.slot().iter().map(|b| q.gpu.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
              parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv: vec![], head: None });
          }
@@ -135,7 +135,7 @@ index 7909de8..7ad89d3 100644
          self.trim_branches();
          Ok(())
      }
-@@ -4293,11 +4354,12 @@ impl<'a> GpuModel<'a> {
+@@ -4296,11 +4357,12 @@ impl<'a> GpuModel<'a> {
          self.branches.truncate(i + 1);
          let b = self.branches.pop().unwrap();
          let n = b.ids.len();
@@ -150,7 +150,7 @@ index 7909de8..7ad89d3 100644
              (q.saved_pos, q.saved_ple_prev, q.saved_owner, q.saved_cvec) = (n, copy.ple_prev, b.owner, b.cvec);
              part = q.next.as_deref_mut();
          }
-@@ -4307,6 +4369,48 @@ impl<'a> GpuModel<'a> {
+@@ -4310,6 +4372,48 @@ impl<'a> GpuModel<'a> {
          Ok(n)
      }
  
@@ -199,7 +199,7 @@ index 7909de8..7ad89d3 100644
      fn insert_parked(&mut self, mut pk: Parked) {
          // A system-prompt state stays when a longer conversation that starts with it is parked. Only a state of the
          // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
-@@ -7082,6 +7186,19 @@ impl<'a> GpuModel<'a> {
+@@ -7087,6 +7191,19 @@ impl<'a> GpuModel<'a> {
  
  #[cfg(test)]
  mod tests {
@@ -220,10 +220,10 @@ index 7909de8..7ad89d3 100644
      #[test]
      fn a_saved_state_in_host_ram_leaves_its_vram_to_the_experts() {
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 1e5269a..5c4ebbe 100644
+index 21f2e27..c6ab828 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -774,6 +774,7 @@ impl GpuModel<'_> {
+@@ -776,6 +776,7 @@ impl GpuModel<'_> {
          if let Some(s) = &self.sys { see(self.sys_owner, &s.3); }
          for q in &self.seqs { if let Some(s) = &q.sys { see(q.sys_owner, &s.3); } }
          for p in &self.parked { see(p.owner, &p.ids); }
@@ -231,7 +231,7 @@ index 1e5269a..5c4ebbe 100644
          best
      }
  
-@@ -795,7 +796,7 @@ impl GpuModel<'_> {
+@@ -797,7 +798,7 @@ impl GpuModel<'_> {
              // Save at existing chunk boundaries, without copying the growing KV cache.
              let mut last = from;
              self.prefill_with(&tokens[from..keep], &mut |g| {
@@ -240,7 +240,7 @@ index 1e5269a..5c4ebbe 100644
                      g.save_branch(&tokens[..g.pos])?;
                      last = g.pos;
                  }
-@@ -843,7 +844,17 @@ impl GpuModel<'_> {
+@@ -845,7 +846,17 @@ impl GpuModel<'_> {
          let branch = self.branches.iter().rposition(|b| b.ids.len() > floor && b.owner == own && b.cvec == cv
              && self.saved_owner == own && self.saved_cvec == cv && self.saved_ids.starts_with(&b.ids)
              && tokens[..keep].starts_with(&b.ids));

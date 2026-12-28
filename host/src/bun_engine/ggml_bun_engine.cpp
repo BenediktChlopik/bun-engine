@@ -1,13 +1,13 @@
-// libggml-bun-engine.so - bun-engine as an out-of-tree ggml backend (docs/bantam.md).
+// libggml-bun-engine.so - bun-engine as an out-of-tree ggml backend (docs/bun-engine.md).
 //
-// Bantam's llama.cpp loads it through GGML_BACKEND_PATH, llama.cpp's own hook for external backends: neither Bantam nor
+// llama.cpp loads it through GGML_BACKEND_PATH, llama.cpp's own hook for external backends: neither its launcher nor
 // llama.cpp is patched. It registers one ACCEL device that claims exactly four ops per MoE layer,
 //     up = MUL_MAT_ID(ffn_up_exps, x, ids)   gate = MUL_MAT_ID(ffn_gate_exps, x, ids)
 //     h  = SWIGLU(gate, up)                  down = MUL_MAT_ID(ffn_down_exps, h, ids)
 // and computes them as ONE fused expert FFN (what an FPGA descriptor does) when it reaches `down`. The router, the
 // router-weighted sum, the shared expert and the whole trunk stay with the other backends, i.e. on the GPU.
 //
-// llama.cpp builds with linked-in backends (Bantam's) read GGML_BACKEND_PATH only when a device option is parsed: the
+// llama.cpp builds with linked-in backends read GGML_BACKEND_PATH only when a device option is parsed: the
 // launcher passes a no-op `-ot` rule for that.
 //
 // The expert tensors llama.cpp sees are placeholders (scripts/make_trunk_gguf.py: type q1_0, poisoned with NaN); the real
