@@ -261,8 +261,11 @@ def chunks(t, card, **how):
     """other sizes of the pieces in which a prompt is read"""
     usual = dict(R.small_card(t.a.ctx, card[2], t.a.plain)).get("--chunk")
     if usual == "dynamic":  # a prompt borrows the experts' room (patch 16), at most for so many tokens
+        size = {} if t.on("--chunk") in (None, "dynamic") else {"--chunk": "dynamic"}  # from another start: go to dynamic too
+        if size:
+            t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, **how)
         for n in lent(t):
-            t.go("prompts: up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n}, **how)
+            t.go("prompts: up to %s tokens at once" % n, size, {"STRATA_CHUNK_MAX": n}, **how)
         return t.go(*FIXED, **how)
     for n in CHUNKS[:2] if t.a.quick else CHUNKS:
         if n != usual and (not n.isdigit() or int(n) < t.a.ctx) and not (n == "dynamic" and (t.a.parallel or 1) > 1):
@@ -326,9 +329,17 @@ def about(a, first, card, fill):
     return ["rusting", stamp(R.BIN), stamp(R.model()), card, first, a.tokens, fill]
 
 
+# where "tune" starts on a small card with a long window: the best values gredo11dev measured on a GTX 1660 (issue #23: 1.9.0, q8 window
+# in RAM, 512 tokens at once). --kv and --kv-host are what "rusting run" sets there anyway. Only the start: everything is still tried
+GREDO = {"--chunk": "512"}
+
+
 def tune_all(argv):
     a, first = start_config(argv)
     card = opening(a, first)
+    if dict(R.small_card(a.ctx, card[2], a.plain)) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
+        if os.environ.get("TUNE_START") != "engine":  # the tests: their stand-in's speeds are made for the engine's usual start
+            first["args"].update(GREDO)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
     planned = tries(Tries(a, first, "tune", counting=True), card, fill).count + 1
     t = Tries(a, first, "tune", saved=Saved(R.STATE + "/tune-state.json", about(a, first, card, fill), a.fresh, planned, "quick" if a.quick else "full"))

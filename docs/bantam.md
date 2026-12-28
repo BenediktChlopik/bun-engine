@@ -157,6 +157,10 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
 - **Every other GPU:** a block of whole layers with their experts, as many as fit. So data crosses to it once per token, not per layer.
 - **Boards:** the layers whose experts fit no GPU. Whatever is still left runs on the CPU.
+- **`tune`** also tries the llama.cpp settings of
+  [one user's report](https://forum.level1techs.com/t/rustingstrata-ate-my-llama-4-6x-prefill-2-3x-decode-speed-on-an-rx-6800-xt/262432)
+  (16 GB card, Vulkan): 2 MTP drafts, `--kv q8_0`, `--threads 8`, `--lazy-mode on`, per-layer embeddings on the CPU, and
+  `mmap+mlock` (30 GiB of RAM or more). Each is kept only if it is faster; not measured on a card here.
 - **Without boards (`--experts cache`, the default for `CARDS=0`):** no expert has a fixed place. They wait in pinned RAM, and all GPUs
   share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
