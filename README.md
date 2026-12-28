@@ -785,7 +785,7 @@ bin/bun-engine start rusting                    # check: "ready   : http://127.0
 
 ```bash
 bin/bun-engine stop rusting
-bin/bun-engine rusting tune --quick             # about 11 settings; without --quick about 28, plan hours. Check: "best    :" and "goal    :"
+bin/bun-engine rusting tune --quick             # about 14 settings; without --quick about 42, plan several hours. Check: "best    :" and "goal    :"
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
 bin/bun-engine start rusting                    # now with the tuned settings
 ```
@@ -814,7 +814,9 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | prompts in pieces of 1024, 2048, 4096 or as big as needed (512 is where it starts on a 6 GB card) | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
   | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
-  | `--fast-cpu`, `--prefill-cpu`, the window in 4 bits (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | our [patches](patches/rustingstrata/README.md): experts in the prompt buffer, buffers that grow with the chat, a cache for the window in RAM, an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
+  | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
+  | `--prefill-cpu`, the window in 4 bits, on an RTX 20 prompts on int8 tensor cores (answers change a little), `--arena` (17 GB of RAM) | only told |
 
   `rusting tune --prompt` works on reading alone, on top of the above, with prompts of 8,000 tokens (`--goal N` stops at N tok/s). The engine's own search
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. Strata's step with the window (8,192 tokens on the card) has no counterpart to try
@@ -825,7 +827,8 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 - **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk 512`; without them it does not start on a GTX 1660
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)). Your own values go behind `--` and win. The window is then kept in RAM (2,720 MB at 256K, as #24 reports).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
-- **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge` and `--specfit` ([patches](patches/rustingstrata/README.md)).
+- **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](patches/rustingstrata/README.md),
+  all off by default. One alone: `rusting run --set STRATA_LEND_PREFILL=1`. `rusting tune` tries every one.
 - **Version: 1.9.1, meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
   of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
   [Our patch 02](patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a
@@ -861,26 +864,26 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 | `--kv q4` instead of `q8` | writes 28.1 → 39.9 with pieces of 4096, reads the same (845, 858); answers can change | RTX 2060, UD-IQ4_XS, 128K ([sweep](https://github.com/x-Pepsy/RustingStrata/commit/8fa4b9b2)) | late, only told |
 | `--chunk 1024` against `4096` | writes 50.5 against 44.8, reads 542 against 855 | the same sweep, `--kv q4`, 8 threads | yes |
 | `--set STRATA_ADAPT_EVERY=4` | writes about 3 % faster | GTX 1660 SUPER, IQ2_S ([qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660)) | yes |
-| `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below; meant for a PC whose RAM is smaller than the model | GTX 1650 | **no** |
-| `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | **no** |
+| `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below; meant for a PC whose RAM is smaller than the model | GTX 1650 | yes |
+| `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | on an RTX 20, only told |
 
-**Changes that 1.9.0 does not have.** None was built here, and each except the last conflicts with 1.9.0 and has to be fitted by hand:
+**Changes that 1.9.0 does not have.** Fitted to our 1.9.1 as [patches](patches/rustingstrata/README.md), each its own switch and off by default. **The figures are the authors'; ours never ran on a card:**
 
-| Change | What its author measured | Same answers? |
-|---|---|---|
-| [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655): reading ahead outside the worker threads, with the two file cache settings above | GTX 1650: writes 17-21 % faster | yes |
-| [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79): the prompt buffer holds experts between prompts | RTX 3070, up to 120K: writes 6-10 % faster | yes |
-| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended |
-| [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model |
-| [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | not checked |
-| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged. **In our version now** | yes |
+| Change | What its author measured | Same answers? | Here |
+|---|---|---|---|
+| [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655): reading ahead outside the worker threads, with the two file cache settings above | GTX 1650: writes 17-21 % faster | yes | `STRATA_CPU_PREFETCH=1` |
+| [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79): the prompt buffer holds experts between prompts | RTX 3070, up to 120K: writes 6-10 % faster | yes | `STRATA_LEND_PREFILL=1` |
+| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended | the late swaps: `STRATA_SWAP_DEFER=1`, `STRATA_PLE_WILLNEED=1`. The rest changes kernels that 1.9.1 has in another form |
+| [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model | `STRATA_KV_BLOCK_CACHE=64`, written anew: there it works with `--kv f16` only, and a full cache can give wrong cells |
+| [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | prompts are rounded as on a GTX 1660 | `STRATA_TURING_I8=1` |
+| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged | yes | in 1.9.1 |
 
 **What to leave alone:**
 
 - [motchii709's fork](https://github.com/motchii709/RustingStrata) for a GTX 1650 advertises 44.4 tok/s. That drops experts (`--tail-skip 4`, answers change); without it a benchmark gave
-  29.7 and real text 11.9.
+  29.7 and real text 11.9. `rusting tune` tries `--tail-skip 6` and only tells what it gives.
 - `STRATA_KV_GROW_MOE=1`: a [fork](https://github.com/st0rer/RustingStrata/commit/a2edc0f1) reports a crash of the card on this generation, and 1.9.0 has the same code there.
-- Choosing experts because they are on the card already: faster, but Strata itself [solved fewer tasks](https://github.com/Niko1221/strata/blob/main/docs/DETAILS.md) with it (4.5 instead of 5.6 of 10).
+- Choosing experts because they are on the card already (`STRATA_ROUTE_NEAR`, tried by `rusting tune` and never kept): faster, but Strata itself [solved fewer tasks](https://github.com/Niko1221/strata/blob/main/docs/DETAILS.md) with it (4.5 instead of 5.6 of 10).
 
 **A smaller file** is the other way: [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) has 14.0 instead of 17.2 GB of weights, so more of it fits.
 Its makers report no loss. On an RTX 2060 with another engine it [wrote 47.6 tok/s](https://llm-bench.io/benchmarks/cmxoahozp032l01oxdyrosdip) (64K window). With its n-gram table it takes about 56 GB of disk. Not tried here.
@@ -895,28 +898,32 @@ Searched on 27 December 2026 with four questions: drafting, expert offload, kern
 
 **Writing**
 
-| Paper | Idea | What its authors measured | Same answers? | Effort |
+| Paper | Idea | What its authors measured | Same answers? | Here |
 |---|---|---|---|---|
-| [CCAMoE](https://arxiv.org/abs/2611.28550) ★ | drafts only with experts that are on the card already, and loads what the check will need meanwhile | RTX 3080 10 GB, PCIe 3.0: 1.34x over KTransformers (whole engines compared); at a 12 GB budget one draft was the best length. No code seen | yes | L |
-| [SpecFit](https://arxiv.org/abs/2610.15417) ★, [EVICT](https://arxiv.org/abs/2605.00342) | as many drafts as pay off, counting the extra experts | SpecFit: 21.6 % over the same drafter with 48 experts per layer in the cache, 29.2 % with 12; [its repository](https://github.com/Chlience/SpecFit) says real end-to-end speed is not shown | yes | a part is built: `--specfit`, never run on a card |
-| [LuckySpec](https://arxiv.org/abs/2612.19204) ★, [AcceptMoE](https://arxiv.org/abs/2608.02989) ★ | while checking drafts, leave out weak experts, **only those not on the card** | Qwen4 in Strata on an L4, half of the experts cached: 58.3 tok/s plain, 84.2 with drafts, 89.7 with this; GSM8K stays at 96 %. Leaving out experts on the card too: 86 % | **no** | M |
-| [S2-MoE](https://github.com/angerybob/S2-MoE) (a llama.cpp fork, MIT) | drafting made for offloaded experts | 1.2-2.9x on an RTX 4090 with offload | not checked | M |
+| [CCAMoE](https://arxiv.org/abs/2611.28550) ★ | drafts only with experts that are on the card already, and loads what the check will need meanwhile | RTX 3080 10 GB, PCIe 3.0: 1.34x over KTransformers (whole engines compared); at a 12 GB budget one draft was the best length. No code seen | yes | `STRATA_CACHE_DRAFT=2`, without the early loading. By our estimate hardly better than `--mtp 1` |
+| [SpecFit](https://arxiv.org/abs/2610.15417) ★, [EVICT](https://arxiv.org/abs/2605.00342) | as many drafts as pay off, counting the extra experts | SpecFit: 21.6 % over the same drafter with 48 experts per layer in the cache, 29.2 % with 12; [its repository](https://github.com/Chlience/SpecFit) says real end-to-end speed is not shown | yes | `--specfit`: chains, not trees; drafts from the context too |
+| [LuckySpec](https://arxiv.org/abs/2612.19204) ★, [AcceptMoE](https://arxiv.org/abs/2608.02989) ★ | while checking drafts, leave out weak experts, **only those not on the card** | Qwen4 in Strata on an L4, half of the experts cached: 58.3 tok/s plain, 84.2 with drafts, 89.7 with this; GSM8K stays at 96 %. Leaving out experts on the card too: 86 % | **no** | `STRATA_COPRUNE=1` |
+| [S2-MoE](https://github.com/angerybob/S2-MoE) (a llama.cpp fork, MIT) | drafting made for offloaded experts | 1.2-2.9x on an RTX 4090 with offload | not checked | not built |
 
 *Why drafts gain so little here:* a check needs the experts of all its tokens, for Qwen4 on average 16.9 different ones per layer with 2 drafts and 24.2 with 4, instead of 8 (LuckySpec).
 RustingStrata picks the draft length by accepted tokens only; the extra experts are not counted. So 1 or 2 drafts, not more.
 
 **Experts that do not fit, above all with 16 GB of RAM**
 
-| Paper | Idea | What its authors measured | Same answers? | Effort |
+| Paper | Idea | What its authors measured | Same answers? | Here |
 |---|---|---|---|---|
-| [Expert Tiering](https://arxiv.org/abs/2612.15161) (Strata's own, on a DGX Spark), [SSD-LLaMA](https://arxiv.org/abs/2609.18110) | read missing experts from the SSD together, and compute the ones in RAM meanwhile | 24.1 → 27.9 tok/s for computing meanwhile; SSD-LLaMA 2.6x and 4.1x over the mapped file, 16 GB of RAM, RTX 5090, much larger models. RustingStrata 1.9.0 **already asks for a layer's missing experts together** ([source](https://github.com/RustingStudio/RustingStrata/blob/5a9ed4acb884a80ab58a61ca6690895f8fae702a/src/cpu_worker.rs#L156-L160)); missing are the computing meanwhile and a reader outside the worker threads (fork `3f899655`, table above). So expect much less | yes | M |
-| [CECAR](https://arxiv.org/abs/2611.20119) ★, [PSR](https://arxiv.org/abs/2610.34721) ★ | prefer experts that are loaded already | 2.8 → 12.5 tok/s with every miss from the SSD, 0.5 points lower; PSR on a Qwen with the same 256 experts: 1.25x | **no** | M |
-| [Fewer Expert Transfers](https://arxiv.org/abs/2611.15842) ★ | give up the expert that was used least lately, older uses counting less | 14 % fewer copies than LRU. RustingStrata already does something like it | yes | - |
+| [Expert Tiering](https://arxiv.org/abs/2612.15161) (Strata's own, on a DGX Spark), [SSD-LLaMA](https://arxiv.org/abs/2609.18110) | read missing experts from the SSD together, and compute the ones in RAM meanwhile | 24.1 → 27.9 tok/s for computing meanwhile; SSD-LLaMA 2.6x and 4.1x over the mapped file, 16 GB of RAM, RTX 5090, much larger models. RustingStrata 1.9.0 **already asks for a layer's missing experts together** ([source](https://github.com/RustingStudio/RustingStrata/blob/5a9ed4acb884a80ab58a61ca6690895f8fae702a/src/cpu_worker.rs#L156-L160)); missing were the computing meanwhile and a reader outside the worker threads (fork `3f899655`, table above). So expect much less | yes | `STRATA_EXPERT_TIERING=1` |
+| [CECAR](https://arxiv.org/abs/2611.20119) ★, [PSR](https://arxiv.org/abs/2610.34721) ★ | prefer experts that are loaded already | 2.8 → 12.5 tok/s with every miss from the SSD, 0.5 points lower; PSR on a Qwen with the same 256 experts: 1.25x | **no** | `STRATA_ROUTE_NEAR=1.5` |
+| [Fewer Expert Transfers](https://arxiv.org/abs/2611.15842) ★ | give up the expert that was used least lately, older uses counting less | 14 % fewer copies than LRU. RustingStrata already does something like it | yes | not needed |
+| [PSA](https://arxiv.org/abs/2612.40067) | keep the parts of the window on the card that the search picks again and again | see the fork `4cfd12d8` above | yes | `STRATA_KV_BLOCK_CACHE=64` |
+
+Everything under "Here" is a [patch of ours](patches/rustingstrata/README.md): off by default, tried by `rusting tune`, **never run on a card.** Not built: LiteTopK (a faster window search). The search
+takes about 1 % of the time of a 22K prompt and perhaps 10 % at a full 256K (our estimate), and Qwen4 picks blocks of the window, which the paper's method is not made for.
 
 **Reading prompts:** the better leads are in the engines, not in papers.
 
 - **RTX 2060:** RustingStrata has integer kernels for prompts on a GTX 1660 (`dp4a`) and on RTX 30 and newer. An RTX 2060 gets fp16, although it has integer tensor cores
-  (`m8n8k16`, used by Strata and llama.cpp). `--set STRATA_GEMM_FMA=1` gives it the GTX 1660's way; a fork has a real kernel (table above). Neither was compared.
+  (`m8n8k16`, used by Strata and llama.cpp). `--set STRATA_GEMM_FMA=1` gives it the GTX 1660's way, `--set STRATA_TURING_I8=1` our kernel for its tensor cores, after a fork (table above). Not compared on a card.
 - **Both, at 256K:** each piece of a prompt copies the missing experts again, so `--chunk 512` may be the brake: 512 / 1024 / 2048 gave 618 / 894 / 1,120 tok/s on an RTX 3060 Laptop 6 GB
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222), IQ4_XS, 2K prompt). Bigger pieces take room from the experts: on a GTX 1660 SUPER 4096 read hardly faster than 2048 and wrote slower. `rusting tune` tries it.
 - **RTX 2060 with Strata:** two switches for RTX 20 cards are not among its defaults: `--set STRATA_PREFILL_CPU_SHARE_MAX=6144 --set STRATA_PREFILL_CPU_SHARE_NT=32`. On an RTX 2060 SUPER they took
@@ -2586,7 +2593,7 @@ Already in the Strata version used here: faster prompt layers for GTX 16 cards (
 <details>
 <summary><b>Papers, with a questionnaire</b></summary>
 
-Papers the engine could pick up. **Built, all opt-in: AgSpec-style lookup ([docs/lookup.md](docs/lookup.md), Strata and Muse), DraftBridge (Strata, `STRATA_DRAFTBRIDGE=1`) and LibraSpec (Muse only, [docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)). Nothing else here is built into the engine, and nothing is measured on the cards.** For LuckySpec there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
+Papers the engine could pick up. **Built, all opt-in: AgSpec-style lookup ([docs/lookup.md](docs/lookup.md), Strata and Muse), DraftBridge (Strata, `STRATA_DRAFTBRIDGE=1`) and LibraSpec (Muse only, [docs/muse.md](docs/muse.md#--draft-alpha-draft-length-by-confidence)). In RustingStrata also SpecFit, LuckySpec and CCAMoE ([patches](patches/rustingstrata/README.md)). Nothing else here is built into an engine, and nothing is measured on the cards.** For LuckySpec in Strata there are [measuring tools](research_notes/luckyspec/README.md). Numbers under "reported" are the authors' own, mostly on large GPUs.
 "What if" lines apply their ratio to this project's estimates: that shows the size of the prize, not a forecast. Gains do not add up.
 
 ★ = I read passages of the paper, the others only from the abstract. **Output exact** = same text as without the change. Anything else conflicts with the
@@ -3362,13 +3369,9 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): in this order
-      1. `rusting tune`: add the two file cache settings (`STRATA_COLD_KEEP`, `STRATA_NO_PAGEOUT`) and, on an RTX 20, `STRATA_GEMM_FMA`; try `--kv q4` earlier.
-         Drop two tries that do nothing in 1.9.0: `--fast-cpu` (ignored with a GPU) and `STRATA_ADAPT_EVERY=16` (already the default of the server).
-      2. Port `3f899655` (reading ahead) and `e7a31c79` (experts in the prompt buffer) as patches, off unless asked.
-      3. Then the small window cache on the card (`4cfd12d8`), the only one aimed at a window kept in RAM.
-      4. From [papers](#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add), only after measuring where the time goes: if experts come from the SSD (16 GB of RAM), computing while it reads;
-         else a draft length that counts the extra experts. For an RTX 2060 an integer kernel for prompts.
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are nine [patches](patches/rustingstrata/README.md) from three forks and nine papers, each its own
+      switch, and `rusting tune` tries every one. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
+      Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, the kernel changes of `9c9cfa1c`.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
@@ -3691,8 +3694,10 @@ The list with explanations is under [Research ideas](#-research-ideas-december-2
 | AgSpec-style lookup drafting | [#7](https://github.com/BenediktChlopik/bun-engine/issues/7) | built: `muse --lookup`, `strata lookup` |
 | LibraSpec | #7 | built for Muse (llama.cpp patch, `--draft-alpha`) |
 | DraftBridge | [#22](https://github.com/BenediktChlopik/bun-engine/issues/22) | in Strata (patch 06) and RustingStrata (patch 01, `rusting run --bridge`), off by default; not for Muse |
-| SpecFit | #22 | in RustingStrata (patch 01, `rusting run --specfit`), off by default; never run on a card |
-| LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | measuring tools built, engine change open (section 4) |
+| SpecFit, EVICT | #22 | in RustingStrata (patches 01 and 08, `rusting run --specfit`), off by default; never run on a card |
+| Expert Tiering, CCAMoE, PSA | none | in RustingStrata ([patches 05, 08, 09](patches/rustingstrata/README.md)), off by default; never run on a card |
+| CECAR, PSR, AcceptMoE | none | the same (patches 07 and 08); they change the answers, so `rusting tune` only tells what they give |
+| LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, never run on a card; for Strata measuring tools only, the engine change is open (section 4) |
 | StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype tried, no advantage (section 8) |
 | HybridSpec, XGrammar-2, HiState, BigRabbit | none | not built |
 
@@ -3936,7 +3941,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
@@ -3954,6 +3959,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Nine more patches for RustingStrata](patches/rustingstrata/README.md)** on a GTX 1660 or RTX 2060, from [forks](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [papers](#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add): experts in the prompt buffer, buffers that grow
+  with the chat, a cache for the window in RAM, computing while the SSD reads, int8 tensor cores for the RTX 2060, drafts by the experts on the card, LuckySpec and more.
+  Each is a switch of its own and off by default; **`rusting tune` tries every one**, and what changes the answers it only reports. The engine's tests pass, its kernels compile for
+  both cards, and the new kernels gave the right results on a CPU stand-in. **Never run on a card, speed unknown.**
 - **[JEPA for robots, a prototype](research_notes/jepa_vla/README.md)** (item 0 of the [plan](#-plan)): a frozen V-JEPA 2 encoder with text, joint state and a policy head, a
   checked message format between planner and robot, and Qwen4 on RustingStrata as a possible planner. In a simulated arm it touches the named block in 300 of 300 new
   scenes. **Not run with the real V-JEPA 2 weights, a real robot or a real language model.** It changes no engine and no tok/s.
