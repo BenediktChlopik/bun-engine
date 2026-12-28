@@ -55,7 +55,7 @@ assumes enough RAM.
 bin/bun-engine build
 bin/bun-engine download muse
 bin/bun-engine pool plan configs/pools-rtx3060.json       # check, starts nothing
-bin/bun-engine pool up configs/pools-rtx3060.json         # needs Qwen4 set up too (strata setup)
+bin/bun-engine pool up configs/pools-rtx3060.json         # needs Qwen4's engine too (rusting build)
 ```
 
 Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 bin/bun-engine muse --ctx 16384`.

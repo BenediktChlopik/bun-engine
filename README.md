@@ -72,13 +72,13 @@ On NixOS first read [the NixOS steps](#nixos) and run everything inside `nix-she
 16 GB is tight for Qwen4: it reads part of its weights from the SSD again and again, is slower (not measured) and may
 not load at all. 24 GB or more avoids most of that.
 
-**Disk:** Qwen4 (~28 GB download, ~20 GB setup) and one Muse file (~11 GB) are ~59 GB. With ~60 GB free that leaves no room for CUDA and the
-builds: set up one of the two first.
+**Disk:** Qwen4 (~28 GB) and one Muse file (~11 GB) are ~39 GB. Qwen4 on Strata as well needs ~20 GB more: with ~60 GB free that leaves no room for
+CUDA and the builds.
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS      # ~28 GB
-bin/bun-engine strata setup             # ~20 GB more
+bin/bun-engine rusting build            # Qwen4's engine in the pool; needs Rust 1.95 and the CUDA toolkit (NixOS: in nix-shell shell-rusting.nix)
 bin/bun-engine build                    # for Muse; needs the CUDA toolkit
 bin/bun-engine download muse            # 11.7 GB
 bin/bun-engine pool mode bundled        # Qwen4 and Muse in one pool, one of them loaded
@@ -86,7 +86,7 @@ bin/bun-engine start pool               # http://127.0.0.1:8000/v1, "model": "qw
 bin/bun-engine pool switch muse         # changes over; back: pool switch qwen
 ```
 
-[Step by step, with checks](#pool-qwen-muse). Only Qwen4: leave out the last five lines and run `bin/bun-engine strata run` (http://127.0.0.1:8080/v1). Muse is untested with the real file.
+[Step by step, with checks](#pool-qwen-muse). Only Qwen4: leave out the last five lines and run `bin/bun-engine start rusting` (http://127.0.0.1:8080/v1), or Strata: `strata setup` (~20 GB more), then `strata run`. Qwen4 on llama.cpp instead: `start pool --llama`. Muse is untested with the real file.
 
 One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
 untested with our build):
@@ -206,6 +206,7 @@ One address for both models. With 16 GB of RAM **one of them is loaded at a time
 ```bash
 bin/bun-engine stop qwen                               # the pool needs the card
 git submodule update --init                            # if the clone was made without the submodules
+bin/bun-engine rusting build                           # Qwen4's engine in the pool; several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 bin/bun-engine build                                   # Muse's engine; takes long. Check: no error at the end
 bin/bun-engine download muse                           # 11.7 GB. Check: "checksum ok"
 CARDS=0 bin/bun-engine start muse --ctx 262144 --dry-run    # check: a plan, no error
@@ -222,7 +223,8 @@ bin/bun-engine pool                                    # what there is and what 
 - **Muse is slow on a 6 GB card:** 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it. These are estimates for a 16K window; Muse has never run here with the real file.
 - **Muse's 256K window does not fit?** Take a smaller one: `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
 - **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
-- **Settings found by `strata tune`** are not used in the pool by themselves: [how to put them in](#-several-models-the-pool).
+- **In the pool Qwen4 runs on RustingStrata,** with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
+  Strata: [how](#pool-engines). A pool file from before 29 December keeps its engine until you run `pool mode` again.
 - `bin/bun-engine stop pool` ends it. `pool mode` replaces `runs/pools.json` and keeps the old one as `.bak`.
 
 #### With the RTX 2060
@@ -993,7 +995,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | | One model on each card | One model on both cards |
   |---|---|---|
-  | for the pool | `bin/bun-engine pool mode per-card --engine rusting` | `bin/bun-engine pool mode bundled --engine rusting` |
+  | for the pool, without Muse | `bin/bun-engine pool mode per-card --engine rusting` | `bin/bun-engine pool mode bundled --engine rusting` |
   | without the pool | `start rusting --main 0` (one card, one server) | `bin/bun-engine start rusting --gpu all`, or `--gpu 1,0` |
   | what you get | two servers (`qwen`, `qwen2`), each as fast as its card | one server, its layers divided |
   | experts in the video memory at 256K, simulated | 1,706 of 10,496 for each | **5,618 of 10,496** (3,276 and 2,342) |
@@ -1210,7 +1212,7 @@ Of the 15 claims that the report rests on, one agent went back to every source: 
 Q4_HOST=0.0.0.0 bin/bun-engine start rusting
 
 # server: its own Qwen4, the laptop's, and one name for both
-bin/bun-engine pool add qwen --engine rusting --no-wait
+bin/bun-engine pool add qwen --no-wait
 bin/bun-engine pool add laptop --url http://192.168.1.20:8080      # the laptop's address
 bin/bun-engine pool add both --among laptop,qwen                   # the laptop first, it is the faster one
 bin/bun-engine start pool                                          # check: "ready   : laptop" in "bin/bun-engine logs pool"
@@ -1574,7 +1576,7 @@ bun-engine stop                       # check: "muse   stopped"
 | Command | What it does |
 |---|---|
 | `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
-| `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
+| `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
@@ -1605,22 +1607,38 @@ bin/bun-engine pool plan                            # check: every pool with its
 bin/bun-engine start pool                           # check: "ready   : NAME" for every model
 ```
 
+<a id="pool-engines"></a>**Which engine:** a Qwen4 runs on RustingStrata if you name no other one. llama.cpp is a switch, Strata an engine you name. Nothing of this changes a file you already have.
+
+| | RustingStrata (standard) | llama.cpp | Strata |
+|---|---|---|---|
+| first | `rusting build` | `build` | `strata setup` |
+| one model | `pool add qwen` | `pool add qwen --llama` | `pool add qwen --engine strata` |
+| the whole file | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
+| only this time | | `start pool --llama` | |
+| settings | those of `rusting tune`, by themselves | `--mtp --ctx 262144`, as `start qwen --engine llama.cpp` | plain `strata run`: put those of `strata tune` into `args` and `env` |
+| can share a card (`--vram`) | no | yes | no |
+
+- `start pool --llama` leaves out options that only the other engine knows, and says which. The window (`--ctx`) and the quant stay.
+- **Muse runs on llama.cpp either way.** RustingStrata 1.9.1 can compute it, but by its source with the attention on the CPU and an uncompressed window in RAM, always with the same
+  answer (no temperature), and it shows the answer only when it is complete.
+- Tried with stand-in servers, not on a card.
+
 ##### Several Qwen4 models
 There are two ways. Both work with `bin/bun-engine` and with its web page.
 
-**Copies (fits one 12 GB card).** One model is loaded and answers under several names. Each copy counts as one more parallel user of that
-server, so no second model is loaded. The names share its speed; with `cluster` and `muse` they also share the window equally.
-Adding or removing a copy restarts that server.
+**Copies (fits one card).** One model is loaded and answers under several names; no second model is loaded, and the names share its speed. On RustingStrata they take
+turns, which keeps its drafts, and nothing restarts. With `strata`, `cluster` and `muse` each copy counts as one more parallel user: adding or removing one restarts that server,
+and with `cluster` and `muse` they also share the window equally.
 
 ```bash
-bin/bun-engine pool add qwen --engine strata
+bin/bun-engine pool add qwen
 bin/bun-engine pool add qwen-agent --like qwen
 bin/bun-engine pool add qwen-chat --like qwen
 bin/bun-engine start pool
 ```
 
-**Separate models (one card each, or `cluster` with `vram`).** Each is its own process with its own files, chosen with `--quant`
-(`strata`, `cluster`) or `--label` (`strata setup --label NAME`). Two `strata` models of the same file share its experts in
+**Separate models (one card each, or `--llama` with `--vram`).** Each is its own process with its own files, chosen with `--quant`
+or `--label` (Strata only, after `strata setup --label NAME`). Two `strata` models of the same file share its experts in
 Linux's cache; `cluster` and `strata` with `--ram all` keep about 14 GB each, far more than 16 GB. Not tried on real cards.
 
 ```bash
@@ -1631,7 +1649,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 
 | Setting | Meaning |
 |---|---|
-| `engine` | `strata`, `rusting`, `cluster`, `muse`, `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
+| `engine` | `rusting`, `strata`, `cluster` (Qwen4 on llama.cpp), `muse`, `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
 | `gpus` | card numbers of `nvidia-smi`, or the name of an entry in `gpu_pools` |
 | `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
@@ -1659,7 +1677,7 @@ bin/bun-engine pool                                         # card pools, models
 
 | Command | What it does |
 |---|---|
-| `pool add NAME [--engine E] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
+| `pool add NAME [--engine E \| --llama] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
@@ -1667,12 +1685,12 @@ bin/bun-engine pool                                         # card pools, models
 | `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
-| `pool mode per-card\|bundled [--engine rusting]` | writes the pool for this PC: one card per model, or all cards for one model; with `--engine rusting` only Qwen4 on [RustingStrata](#rusting-two-cards) ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
+| `pool mode per-card\|bundled [--engine rusting] [--llama]` | writes the pool for this PC: one card per model, or all cards for one model; with `--engine rusting` [only Qwen4, on every card](#rusting-two-cards); with `--llama` Qwen4 on llama.cpp ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 
 - Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
 - A request for a model that is not loaded gets HTTP 503; it is not loaded by itself. Requests to a model that is being unloaded are cut off.
-- In the pool Qwen4 starts with plain `strata run`, not with `start-tuned.sh`: put the settings of `strata tune` into the model's `args` and `env`.
+- A model on RustingStrata without options of its own starts with what `rusting tune` found; one on Strata does not use `strata tune` by itself ([table](#pool-engines)).
 
 ##### Muse ternary on one RTX 3060 12 GB (the main path for Muse)
 
@@ -1761,14 +1779,14 @@ The 3060 is **added** to the RTX 2060 and the GTX 1660: Qwen4 runs on the 2060, 
 Needs the CUDA toolkit (for Muse) and three PCIe slots. Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
 
 1. Find the card numbers. [`configs/pools-rtx3060.json`](configs/pools-rtx3060.json) assumes `0` = 2060, `1` = 1660, `2` = 3060. If your list differs,
-   change `gpus` in the file and `--main` in step 2.
+   change `gpus` in the file.
 ```bash
 nvidia-smi -L                                     # check: three cards, one of them "RTX 3060"
 ```
 2. Prepare both models:
 ```bash
 bin/bun-engine download UD-IQ3_XXS
-bin/bun-engine strata setup --main 0              # check: the last line starts with "ready"
+bin/bun-engine rusting build                 # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 bin/bun-engine build                         # check: no error at the end
 bin/bun-engine download muse
 ```
@@ -1841,10 +1859,10 @@ No board needed. Not tested on real cards. Needs the CUDA toolkit (for Muse). As
 ```bash
 nvidia-smi -L                                     # check: one line per card, with number and name
 ```
-2. Prepare Qwen4 (Strata, on the 2060):
+2. Prepare Qwen4 (RustingStrata, on the 2060):
 ```bash
 bin/bun-engine download UD-IQ3_XXS
-bin/bun-engine strata setup --main 0              # check: the last line starts with "ready"
+bin/bun-engine rusting build                      # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 ```
 3. Prepare Muse (llama.cpp, on the 1660):
 ```bash
@@ -1859,7 +1877,7 @@ cat > runs/pools.json <<'JSON'
 {"port": 8000,
  "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
  "pools": {
-  "qwen": {"engine": "strata", "gpus": "big", "cores": 4},
+  "qwen": {"engine": "rusting", "gpus": "big", "cores": 4},
   "muse": {"engine": "muse", "gpus": "small", "cores": 2, "args": ["--ctx", "8192"]}}}
 JSON
 ```
@@ -2389,7 +2407,7 @@ bun-engine stop web
 <summary><b>Pool commands</b></summary>
 
 One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
-Each model has an engine: **`strata`** or **`rusting`** (Qwen4), `muse`, `cluster`, `ternary` or `board`; engines can be mixed in one pool.
+Each model has an engine: **`rusting`** (Qwen4, the standard), `strata`, `cluster` (Qwen4 on llama.cpp: `--llama`), `muse`, `ternary`, `fpga` or `board`; engines can be mixed in one pool.
 One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
 on a card.
 
@@ -2404,21 +2422,23 @@ bun-engine pool                            # what there is and what is loaded
 
 `pool` manages all of it; the older `model ...` words still work and print the new form.
 
-**Strata in the pool.** A name starting with `qwen` gets Strata by itself; any other name needs `--engine strata`. Set up the model first
-(`bun-engine strata setup`). Options after `--` go to `strata run`:
+**The engine of Qwen4 in the pool.** A name starting with `qwen` gets RustingStrata by itself (first: `bun-engine rusting build`); any other name needs `--engine rusting`. Options after `--` go
+to the engine:
 
 ```bash
-bun-engine pool add qwen --gpus 0                     # Qwen4 on the ready-made Strata
-bun-engine pool add qwen --gpus 0 -- --own            # instead: our own build with its patches (first: strata build)
-bun-engine pool add coder --engine strata --gpus 0    # another name, same engine
-bun-engine pool add muse --gpus 0 -- --strata         # Muse on Strata too (first: strata setup --muse)
+bun-engine pool add qwen --gpus 0                               # RustingStrata, with what "rusting tune" found
+bun-engine pool add qwen --gpus 0 --llama                       # llama.cpp (first: build)
+bun-engine pool add qwen --gpus 0 --engine strata               # the ready-made Strata (first: strata setup)
+bun-engine pool add qwen --gpus 0 --engine strata -- --own      # our own build with its patches (first: strata build)
+bun-engine pool add coder --engine rusting --gpus 0             # another name, same engine
+bun-engine pool add muse --gpus 0 -- --strata                   # Muse on Strata too (first: strata setup --muse)
+bun-engine start pool --llama                                   # only this time: every model that writes text on llama.cpp, the file stays
 ```
 
-These are alternatives for one card, not four models at once. On a GTX 1660, `--own` is what turns on patch 08 ([plan](#1-more-toks-on-the-gtx-1660)).
-The commands were checked as a plan without a card (`pool plan`), **not run with a real Strata**.
+The `add` lines are alternatives for one card, not several models at once. [All differences](#pool-engines). On a GTX 1660, `--own` is what turns on patch 08 of Strata ([plan](#1-more-toks-on-the-gtx-1660)).
+The commands were checked with stand-in servers, **not run with a real engine**.
 
-**Several Qwen4 on one card:** a copy has its own name but shares the loaded model, as one more parallel user. No second copy of the model;
-the names share the speed.
+**Several Qwen4 on one card:** a copy has its own name but shares the loaded model. No second copy of the model; on RustingStrata the names take turns.
 
 ```bash
 bun-engine pool add qwen-agent --like qwen   # a second Qwen4 name
@@ -2505,7 +2525,7 @@ other sent, and answers questions that only the message answers, also with a wro
 - **It learns from your talks** (`runs/talk/`, on this PC only) at every start, without a GPU. It speaks up after five talks, and only if it beats simple guesses on talks
   it did not learn from. Until then only repetition counts.
 
-Two cards, a Qwen4 on each: `pool add qwen --engine rusting --card 0`, then `pool add qwen2 --engine rusting --card 1`. They take turns, so this is not faster.
+Two cards, a Qwen4 on each: `pool add qwen --card 0`, then `pool add qwen2 --card 1`. They take turns, so this is not faster.
 **Tried with stand-ins only,** not with a real Qwen4 or `embed`. The patch is compiled, and its own code passes its tests, but **the engine never ran with it**; when a message counts as a repetition (0.9) is a guess.
 
 The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
@@ -2513,7 +2533,7 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 ```json
 {"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
  "pools": {
-  "qwen": {"engine": "strata", "gpus": "big"},
+  "qwen": {"engine": "rusting", "gpus": "big"},
   "muse": {"engine": "muse", "gpus": "small"}}}
 ```
 
@@ -4028,7 +4048,7 @@ llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting
 - What counts is one turn of an agent, 4,000 tokens read and 500 written, because an engine that writes fast but reads slowly keeps you waiting too.
 - Not measured, or other cards than then: Strata for Qwen4, llama.cpp for Muse, as before.
 - `start qwen --engine strata|strata-own|llama.cpp|tandem|rusting` decides by hand. An option that only Strata knows means Strata.
-- The pool always uses the engine its file names.
+- The pool always uses the engine its file names, RustingStrata for a new Qwen4; `start pool --llama` is the exception for one start.
 
 ### 2. One binary, few commands
 
@@ -4152,7 +4172,7 @@ Strata is installed ready-made ([steps](#7a-nvidia-gpus-with-strata-recommended-
 - [ ] `strata lookup build`, then `strata lookup replay` on your own sessions and `measure qwen --lookup /your/project`.
 - [ ] DFlash2 acceptance and tok/s.
 - [ ] Swapping on the real card: both models in the pool ([commands](#add-load-unload-and-swap-models-while-the-pool-runs)),
-      `bin/bun-engine pool switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does Strata end with
+      `bin/bun-engine pool switch` in both directions and the same from `bin/bun-engine web`. Is the video memory free in time, and does the engine end with
       everything it started? Only tried with stand-ins and a tiny model.
 
 Strata forks, on an RTX 3060 ([how](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)):
@@ -4580,6 +4600,12 @@ python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA ch
 <summary><b>What changed, newest first</b></summary>
 
 Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `d5a1be8`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-29
+
+- **[RustingStrata is the standard engine of the pool](#pool-engines)** for Qwen4 (before: Strata): `pool add qwen`, `pool swap`, `pool mode` and the example files. It needs `rusting build` once, no `strata setup`, and uses
+  what `rusting tune` found by itself. **`--llama`** is the switch for llama.cpp: `start pool --llama` for one start, `pool add ... --llama` and `pool mode ... --llama` for good. Pool files you already have keep
+  their engine. Muse stays on llama.cpp. Tried with stand-in servers only.
 
 ### 2026-12-28
 
