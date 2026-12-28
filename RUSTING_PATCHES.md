@@ -173,6 +173,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
   - **26:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card.
   - **27:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
   - **28:** of 65,536 blocks it picks the same 512 as a plain sort, and its scores and its attention differ from plain ones by less than 0.000001. NVIDIA's compiler takes the kernels, with the window in 8 and in 4 bits.
+    In the whole tiny model, behind 330 tokens, the score of the best word moved by 0.3 % (by 0.04 % between the engine's own two ways), and one word of four became another one: it computes in half precision, as an RTX 20 does with the rest of a prompt anyway.
   - **29:** with a tiny model whose drafts are often right, 28 of 74 were taken and every word was the one of plain steps: alone, after steps shared with another chat, beside a prompt that is being read (also layer by layer, 20) and in the next turn.
     The server gave the same nine answers with and without drafts, 53 of 116 taken.
 
