@@ -197,12 +197,20 @@ with tempfile.TemporaryDirectory() as d:
 
     # tune and check
     script(d + "/server", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
-    fast = {"RUSTING_BIN": d + "/server", "TUNE_PROMPT_LINES": "4", "PYTHONDONTWRITEBYTECODE": "1"}
+    fast = {"RUSTING_BIN": d + "/server", "TUNE_PROMPT_LINES": "4", "PYTHONDONTWRITEBYTECODE": "1", "TUNE_START": "engine"}
     tuned = lambda: open(d + "/state/start-tuned.sh").read() if os.path.exists(d + "/state/start-tuned.sh") else ""
     code, out = rusting("check", **fast)
     check("check before tune: says what to run", code != 0 and "rusting tune" in out, out)
     code, out = rusting("tune", "--dry-run", **fast)
     check("tune --dry-run starts nothing", code == 0 and "rusting run" in out and not tuned(), out)
+    gredo = dict(fast, TUNE_START="")
+    code, out = rusting("tune", "--tokens", "8", "--fill", "0", **gredo)
+    first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
+    check("tune on a small card starts from gredo11dev's --chunk 512 (issue #23)", '"--chunk": "512"' in json.dumps(first), str(first) + out)
+    check("tune from that start still tries the pieces as big as needed and their limits", all(x in out for x in ("pieces as big as each prompt needs", "up to 1024 tokens", "up to 4096 tokens", "in a buffer of their own")), out)
+    for f in glob.glob(d + "/state/*"):
+        if os.path.isfile(f):
+            os.remove(f)
     code, out = rusting("tune", "--dry-run", "--main", "0", "--mtp", "0", **fast)
     check("tune: card 0 and 0 drafts are values, not \"off\"", code == 0 and "--main 0" in out and "--mtp 0" in out, out)
     code, out = rusting("tune", "--plain", "--tokens", "8", **fast)
