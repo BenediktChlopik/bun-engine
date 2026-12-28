@@ -122,6 +122,11 @@ with tempfile.TemporaryDirectory() as d:
     check("6 GB card: the switches of our patches", all(x in out for x in ("STRATA_SAVED_HOST=1", "STRATA_IQ3_FAST=1", "STRATA_ROW_PF=1568", "STRATA_HC_FUSE=1", "STRATA_KEEP_TURNS=1", "STRATA_KV_STEPS=1",
           "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and not any(x in out for x in ("QSA_F16", "TURING_I8", "QSA_TC", "QSA_PAR", "PARALLEL_DRAFTS")), out)
     check("6 GB card: one draft; with much RAM the engine's own limit for chats put aside", "--mtp 1" in out and "--cache-ram" not in out, out)
+    check("earlier replies keep the model's own tokens", "STRATA_KEEP_THINKING=1" in out, out)
+    code, out = rusting("run", "--keep-thinking")
+    check("--keep-thinking: also the thinking that a program leaves out", "STRATA_KEEP_THINKING=2" in out, out)
+    code, out = rusting("run", "--", "--prompt-cache", "/tmp/x")
+    check("not with a cache on the disk, which outlives the tokens", "KEEP_THINKING" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="15.5")
     check("16 GB of RAM: the window in 4 bits, 2 GB for chats put aside", "--kv q4 --kv-host all" in out and "--cache-ram 2048" in out, out)
     code, out = rusting("run", "--kv", "q8", RUSTING_RAM_GIB="15.5")
@@ -279,8 +284,8 @@ with tempfile.TemporaryDirectory() as d:
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
-          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33")]
-          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33", "34")]
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)

@@ -1027,7 +1027,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1111,6 +1111,23 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 - **Reading an old chat again costs far more.** Four agents in turn on a GTX 1660 SUPER spent 2 h 13 min of 2 h 47 min on it. A chat of 137,000 tokens took 460 s after it had been dropped, and 21-24 s from RAM ([#565](https://github.com/RustingStudio/RustingStrata/issues/565)). 1.9.1 repairs one cause: chats with the same system prompt pushed each other out.
 - **`--cache-ram`:** 2 GB hold about 197,000 tokens in 8 bits or 373,000 in 4 bits, for all chats put aside together. 1.9.1 stores a chat and its last reply twice and so holds half of that; our patch 31 stores them once.
 - **One key for all who trust each other:** the engine then reads a common system prompt only once. With keys of their own everybody's is read anew ([roadmap](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/ROADMAP.md)).
+
+###### Preserved thinking
+
+Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in its template. The thinking then belongs to every later prompt of the chat, and a good server does not read it anew each time. What the next turn reads of the last reply:
+
+| Your program | RustingStrata 1.9.1 | with our [patch 34](RUSTING_PATCHES.md) |
+|---|---|---|
+| sends the thinking back (`reasoning_content`) | nothing, if every token comes out as the model wrote it, else the whole reply | nothing |
+| speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name | **nothing** |
+| leaves the thinking out | the answer. The model no longer sees its thinking | the same; with `--keep-thinking` nothing, and the model sees its thinking |
+
+- **What that saves:** 10,000 tokens take about 29 seconds to read on a GTX 1660, 12 on an RTX 2060 and 10 on an RTX 3060, calculated from the speeds in this README. Now the next turn only reads your new message.
+- **`start rusting` does it by itself.** `bin/bun-engine start rusting --keep-thinking` also gives back thinking that your program leaves out. It fills the window faster, and stops when less than an eighth of it is free.
+- **Check:** `bin/bun-engine logs rusting` says for every request `prompt=... tok (... cached)`. Only your new message should be missing in the second number.
+- **After a restart** of the server a chat is read once anew, as before.
+- **The thinking itself does not get faster by this.** To keep it short: `"reasoning_effort": "low"` in a request, or for all of them `start rusting -- --reasoning-effort low` or `-- --thinking-budget 4096`. Answers to hard questions can get worse.
+- Counted with a tiny model on a simulated card, never run on a real one.
 
 ###### What we built from it
 
@@ -3936,7 +3953,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are thirty-three [patches](patches/rustingstrata/README.md) from five forks, a pull request, sixteen papers, Strata and the engine's own AMD part, each its own
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are thirty-four [patches](patches/rustingstrata/README.md) from five forks, a pull request, sixteen papers, Strata and the engine's own AMD part, each its own
       switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, and a fixed set of the most used experts in RAM (needs a higher `ulimit -l`, and Linux keeps what is used often anyway).
 - [ ] **RustingStrata for several users, and faster prompts** ([what is built](#several-users-at-once-and-faster-prompts-which-papers-fit)): six papers as patches 19 to 24, off unless asked. **Open: all of it on a card.** `rusting tune` measures them with 2, 4 and 8 chats.
@@ -4530,6 +4547,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Preserved thinking is no longer read again](#preserved-thinking)** (RustingStrata [patch 34](RUSTING_PATCHES.md)): an earlier reply goes into the next prompt with the tokens the model wrote. Before, a coding agent over the Messages API had the
+  whole last reply read again after nearly every edit, with all its thinking. `start rusting` sets it; `--keep-thinking` also gives back thinking that your program leaves out. **Never run on a card.** After the update: `rusting build`.
 - **[Four more patches for RustingStrata](RUSTING_PATCHES.md)** (30 to 33), what was worth building from the [research](#all-three-cards-best-settings-several-users-window): faster kernels that 1.9.1 has for AMD cards only; replies and turns that stay read, also with
   several chats, and chats put aside that are stored once instead of twice; the search of a long window on an RTX 2060's tensor cores; drafts with `--parallel` while a single chat writes. `rusting run` sets the ones that change no answer, `rusting tune` tries them all. **Never run on a card.** After the update: `rusting build`.
 - **[Two PCs behind one address](#rusting-two-pcs):** `pool add laptop --url http://...` takes in the server of another PC, `pool add both --among laptop,qwen` makes one name for several. A chat goes back to the PC that has read it, a new one to a free PC, and if one PC is off the other answers.

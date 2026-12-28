@@ -7,8 +7,23 @@ import numpy as np
 maker, out, hole, echo = sys.argv[1], sys.argv[2], "--hole" in sys.argv, "--echo" in sys.argv
 sys.argv = ["m", out, "7", "iq3mtp"]
 src = open(maker).read()
+
+
+def words(n):
+    """n words of up to three letters with the space before them, and the merges that build each from the shorter one: a text of them is cut again
+    as it was written. Not so with the single bytes among the 4,096 tokens, as a real model now and then cuts a word its own way"""
+    abc, out = "abcdefghijklmnopqrstuvwxyz", [""]
+    for x in out:
+        if len(out) > n:
+            break
+        out += [x + c for c in abc]
+    out = out[1:n + 1]
+    return ["\u0120" + w for w in out], ["\u0120%s %s" % (w[:-1], w[-1]) for w in out]
+
+
 if not hole:
     E, V, L, N = 512, 4096, 8, 32
+    special = ["<|im_start|>", "<think>", "</think>", "<|vision_start|>", "<|endoftext|>", "<|image_pad|>", "<|im_end|>", "<|vision_end|>"]
     heads = [1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051, 1061, 1063, 1069, 1087, 1091, 1093, 1097]
     rows = (sum(heads) + 31) // 32 * 32
     S = 4 * E
@@ -18,8 +33,10 @@ if not hole:
                  ("F32, [E, 256])", f"F32, [E, {N}])"), ("[E, 512, 256]", f"[E, 512, {N}]"), ("[512, E, 256]", f"[512, E, {N}]"),
                  ('("attention.indexer.top_k", 2048)', '("attention.indexer.top_k", 64)'),
                  ('("ple.eos_token_id", 248044), ("ple.image_token_id", 248056)', f'("ple.eos_token_id", {V-4}), ("ple.image_token_id", {V-3})'),
-                 ("[1] * 248044 + [3] * (VOCAB - 248044)", f"[1] * {V-4} + [3] * 4"), ("248046", str(V - 2)), ("U32, 248044", f"U32, {V-4}"),
+                 ("[1] * 248044 + [3] * (VOCAB - 248044)", f"[1] * {V-8} + [4] * 4 + [3] * 4"), ("248046", str(V - 2)), ("U32, 248044", f"U32, {V-4}"),
                  ('("context_length", 1048576)', '("context_length", 262144)'),
+                 ('toks += ["<f%d>" % i for i in range(256, VOCAB)]', "toks += WORDS[0] + SPECIAL"), ('(STR, ["\\u0120 \\u0120"])', "(STR, WORDS[1])"),
+                 ('kv("tokenizer.ggml.add_bos_token", BOOL, False)]', 'kv("tokenizer.ggml.add_bos_token", BOOL, False), kv("tokenizer.chat_template", STR, "Reasoning effort is set to <think> content")]'),
                  ("if name == \"per_layer_token_embd.weight\":\n                continue", "if False: continue"),
                  ]:
         assert a in src, a
@@ -41,7 +58,10 @@ if echo:
     a = '("output.weight", Q6_K, [E, VOCAB])'
     assert a in src, a
     src = src.replace(a, '("output.weight", Q4_K, [E, VOCAB])')
-m = types.ModuleType("maker"); exec(compile(src, maker, "exec"), m.__dict__)
+m = types.ModuleType("maker")
+if not hole:
+    m.SPECIAL, m.WORDS = special, words(V - 256 - len(special))
+exec(compile(src, maker, "exec"), m.__dict__)
 if echo:
     plain, kept = m.fill, []
 
