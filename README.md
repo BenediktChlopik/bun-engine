@@ -9,7 +9,10 @@
 Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 16 GB RAM, GTX 1660 6 GB
 (sometimes an RTX 2060), no FPGA board**. An RTX 3060 and up to four FPGA 1768 boards work as well ([their speeds](#speed-estimates-with-a-256k-window-toks)).
 
-> ⚠️ We have tested only in simulation. One [user's GTX 1660 measurement](https://github.com/BenediktChlopik/bun-engine/issues/23) exists; other speeds are estimates.
+> **What to expect on a GTX 1660** (Qwen4, 256K window, [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM): **about 33 tok/s writing**. A new long prompt is read at
+> about 150 tok/s with Strata; when a chat goes on, only the new part is read.
+>
+> ⚠️ We ourselves have tested only without a graphics card. With 16 GB of RAM nothing is measured yet.
 
 ## 🧩 Pick your setup
 
@@ -79,7 +82,7 @@ bin/bun-engine download muse-fast       # 13.5 GB
 CARDS=0 bin/bun-engine muse --fast --ctx 16384
 ```
 
-**Measure your PC** (nothing is measured yet): after the download, this starts one setting after another and writes one report to send back
+**Measure your PC** (nothing is measured on the target PC yet): after the download, this starts one setting after another and writes one report to send back
 ([what it runs](#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)). Stop a running server first.
 
 ```bash
@@ -128,12 +131,12 @@ The main path: a GTX 1660 (6 GB, no tensor cores). With an RTX 2060 in the PC to
 Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
 [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) is the one command line: it downloads, sets up and runs the servers.
 
-**What was tested (2026-12-26): only without hardware.** Stand-ins played an RTX 2060, a GTX 1660 and both. The dry runs of `strata setup` and `strata run`
-and Strata's own PC check took the cards. No model was downloaded, installed or run, so there is **no measured speed**.
+**What was tested:** a user, gredo11dev, runs this path on a GTX 1660 with 31 GiB of RAM: `strata setup`, `tune`, `build` and chats of up to 168,000 tokens
+([33 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)). **Not tested:** 16 GB of RAM, NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
 | Item | Need | Check |
 |---|---|---|
-| GPU | GTX 1660 (6 GB). It passes Strata's card check, but Strata has never run on it here | `nvidia-smi` lists it |
+| GPU | GTX 1660 (6 GB). Strata runs on it ([user report](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)) | `nvidia-smi` lists it |
 | Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | RAM | 16 GB is enough: what does not fit in it is read from the SSD (offloading), slower | `free -g` |
 | Disk | SSD with about 50 GB free | `df -h .` |
@@ -229,12 +232,12 @@ bin/bun-engine start rusting                           # the tuned settings reme
 
 #### Switches to try on the GTX 1660
 
-Two changes of ours to Strata help cards like this one, at least on paper; **neither has run on a card**:
-prompt attention in fp16 (`STRATA_PA_F16=1`, a GTX 16 only) and longer drafts from the text of the chat
-(`STRATA_DRAFTBRIDGE=1`). `bin/bun-engine strata build`, then `bin/bun-engine strata tune --own`, tries both.
+Two changes of ours to Strata were meant for cards like this one. A user has tried both with `bin/bun-engine strata build` and `bin/bun-engine strata tune --own`
+([every row](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)): DraftBridge (`STRATA_DRAFTBRIDGE=1`, longer drafts from the text of the chat) was as fast as without it (31.8 against 31.7 tok/s), and
+prompt attention in fp16 (`STRATA_PA_F16=1`) read no faster (152 against 153).
 
-**Reading prompts faster.** The largest step so far is a smaller part of the window on the card: 153 to 368 tok/s with 8,192 tokens instead of 32,768,
-[measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december). On a card of 8 GB or less that is now the default. More tries:
+**Reading prompts faster is the open problem.** A new prompt of 16,000 tokens was read at 154 tok/s on a user's GTX 1660; the goal is 300. With 8,192 tokens of
+the window on the card (the default on 8 GB or less) the short prompt of `tune` was read at 368 tok/s, but [not a long one](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december). To search on:
 
 ```bash
 bin/bun-engine strata build            # once, takes long; check: the line starting with "built   :"
@@ -242,9 +245,10 @@ bin/bun-engine strata tune --prompt    # up to an hour; check: the line starting
 bin/bun-engine strata check            # are the answers still the same? Some of these settings round differently
 ```
 
-Then `bin/bun-engine start qwen` uses what it found. Run a plain `strata tune` before it, not after: that one starts over. **Never run on a card.**
+Then `bin/bun-engine start qwen` uses what it found. Run a plain `strata tune` before it, not after: that one starts over. Nobody has run `tune --prompt` on a card yet.
 
-For long prompts try [RustingStrata, the third engine](#rustingstrata-the-third-engine): on a tester's GTX 1660 it read a prompt of 22.5K tokens at 366 tok/s with 7.7 GiB of RAM.
+For long prompts try [RustingStrata, the third engine](#rustingstrata-the-third-engine): on the same GTX 1660 it read a prompt of 22.5K tokens at 366 tok/s with 7.7 GiB of RAM. The user
+is no longer sure that this prompt was new to the engine, so it should be measured again.
 
 #### Each card alone at 256K: tune and measure
 
@@ -269,8 +273,8 @@ Send back `runs/measure/2060/qwen.md` and `runs/measure/1660/qwen.md`. Each has 
 and swap in use, and the same with `--kv q4_0` beside the answers of both, to judge what the smaller window format changes.
 
 **The window on a 6 GB card.** 8,192 of its tokens stay on the card, as in Strata's own setup; the rest is in RAM. Until 27 December our launcher kept
-32,768 there, which took the room of about 250 experts. A user's GTX 1660 was fastest with 8,192, in writing and in reading
-([#31](https://github.com/BenediktChlopik/bun-engine/issues/31)). `tune` still tries 16,384 and 4,096 behind the long prompt and counts reading and writing
+32,768 there, which took the room of about 250 experts. A user's GTX 1660 wrote fastest with 8,192
+([#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39)). `tune` still tries 16,384 and 4,096 behind the long prompt and counts reading and writing
 together. If 8,192 does not start, it goes on with 4,096.
 
 ---
@@ -594,11 +598,11 @@ The new core ([reference](#new-fpga-core-the-whole-model-on-the-boards)) is only
 ### 7a. NVIDIA GPUs with Strata (recommended for GPUs)
 
 [Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for models of this kind. `bin/bun-engine strata` fetches a pinned, unchanged version, lets Strata's own
-setup install its ready-made engine and prepare the model, and starts it with settings for small cards. **Never run on a real GPU with these settings: report errors word for word.**
+setup install its ready-made engine and prepare the model, and starts it with settings for small cards. It [runs on a user's GTX 1660](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december); other cards are untested. Report errors word for word.
 
 | Item | Need | Check |
 |---|---|---|
-| GPU | RTX 20 or newer, 6 GB or more. A GTX 16 (1660) works as second card or alone ([notes](#a-gtx-1660-computes-the-model)), never run here | `nvidia-smi` lists it |
+| GPU | RTX 20 or newer, 6 GB or more. A GTX 16 (1660) works alone ([notes](#a-gtx-1660-computes-the-model), run by a user) or as second card (never run) | `nvidia-smi` lists it |
 | Driver | 580 or newer. With an older one the script picks Strata's experimental CUDA 12 engine | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | CUDA toolkit | not needed | - |
 | Python | 3.10 or newer with venv; without it Strata's setup calls `sudo apt-get install` by itself, so check first | `python3 -c 'import venv, ensurepip, sys; print(sys.version_info >= (3, 10))'` prints `True` |
@@ -658,7 +662,7 @@ bin/bun-engine start qwen                 # from now on: uses runs/strata/start-
 
 ##### A GTX 1660 computes the model
 
-6 GB, no tensor cores. Same commands as above; **nothing here has run on one**.
+6 GB, no tensor cores. Same commands as above. A user [runs it this way](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM.
 
 - Strata turns its faster prompt path for these cards on by itself: nothing to set.
 - `tune` also tries `STRATA_SM75_PERF=0` and `STRATA_Q8_V70=1` (same answers), and offers `STRATA_SELECT_SIMT=1` (answers change a little: add it with `--set` yourself).
@@ -687,7 +691,7 @@ GTX 1660 alone: [each card alone](#each-card-alone-at-256k-tune-and-measure).
 
 ##### Less RAM
 
-Strata alone copies all experts into RAM and locks them there. A user [measured](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) 22 GiB in use that way,
+Strata alone copies all experts into RAM and locks them there. A user [measured](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) 22 GiB in use that way,
 and 7.7 GiB with RustingStrata, which writes about as fast (28-32 against 32-34 tok/s): it leaves the experts in the model file, and Linux caches them
 in RAM that is free. Strata can do the same, so since 27 December `strata run` starts it that way. **Not run on a card yet.**
 
@@ -730,7 +734,8 @@ bin/bun-engine start qwen --lookup /path/to/your/project     # check: the engine
 
 **Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
 later ([the plan](#-plan)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
-RTX 3060's generation (40 minutes on 2 CPU cores, less with more); **never run on a GPU**.
+RTX 3060's generation (40 minutes on 2 CPU cores, less with more). For a GTX 1660 a user built it with CUDA 12.4 and
+runs it: 33.4 tok/s, against 32.1 with the ready-made engine; never run on an RTX 3060.
 
 ```bash
 bin/bun-engine strata build                                  # check: the last lines start with "built" and "now"
@@ -755,17 +760,18 @@ human first) to comparing the answers with and without it: [docs/lora.md](docs/l
 
 #### RustingStrata: the third engine
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
-written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) it writes about as fast as Strata, and **reads long prompts at
-343-366 tok/s** with a third of the RAM ([#31](https://github.com/BenediktChlopik/bun-engine/issues/31)):
+written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM.
+**Our version with its patches has not run on a card yet.**
 
-| Engine, UD-IQ3_XXS, 256K window | writes, tok/s | reads the prompt, tok/s |
-|---|---:|---:|
-| RustingStrata 1.9.0, prompt of 22.5K tokens | 31.4-32.0 | 343-366 |
-| Strata, our build (`--own`), 8,192 tokens of the window on the card (now the default), prompt of `tune` | 33.4 | 368 |
-| the same with 32,768 (the default until 27 December) | 31.8 | 153 |
-| Strata, ready-made, 32,768, prompt of `tune` | 32.1 | 133 |
+| Engine, UD-IQ3_XXS, 256K window, GTX 1660 | writes, tok/s | reads, tok/s | prompt | RAM |
+|---|---:|---:|---|---:|
+| RustingStrata 1.9.0 | 31.4-32.0 | 343-366 | 22.5K tokens; new to the engine? [Not certain any more](https://github.com/BenediktChlopik/bun-engine/issues/39) | 7.7 GiB |
+| Strata, our build (`--own`), tuned | 28.3 | **154** | 16K tokens, all new | |
+| the same, a chat that goes on | 33.1-34.5 | only the new part is read | up to 168K tokens | |
+| Strata, ready-made | 32.1 | 133 | the short prompt of `tune` | 22 GiB |
 
-So with the right window setting Strata reads about as fast. `tune`'s prompt has only a few thousand tokens, so the comparison is not exact. A full 256K prompt and 16 GB of RAM are untested.
+If the figure for RustingStrata holds, it reads new prompts more than twice as fast. **That is the most useful thing to measure next** (step 3 below, both engines with the
+same new prompt). A full 256K prompt and 16 GB of RAM are untested.
 
 **What it needs:** an NVIDIA card with 6 GB ([GTX 1660](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) or [RTX 2060](#with-the-rtx-2060)), Rust 1.95 or
 newer to build, the CUDA toolkit (the engine compiles its GPU code with `libnvrtc` when it starts) and the model files of UD-IQ3_XXS. `strata setup` is
@@ -850,7 +856,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
   [Our patch 02](patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a
   card of 8 GB or less (`STRATA_SAVED_HOST=0` turns it off). At 256K patch 13 matters more ([above](#rusting-patches)). **Worked out from the source and checked without a card; the speed is not measured.** The daily
-  engine job leaves the version alone. All figures on this page are from 1.9.0.
+  engine job leaves the version alone. The figures from a GTX 1660 on this page are from 1.9.0.
 - **Compare with 1.9.0:** build it from its own folder, then run the same measurement with each:
 
   ```bash
@@ -1839,7 +1845,7 @@ bun-engine logs qwen -f           # its output
 bun-engine stop                   # everything; or: stop qwen
 ```
 
-**Qwen4 on the GTX 1660** (untested on a card):
+**Qwen4 on the GTX 1660:**
 
 ```bash
 bun-engine hardware               # what on this PC slows it down
@@ -1968,7 +1974,8 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 
 | Setup | Chat tok/s | Code tok/s | Status |
 |---|---:|---:|---|
-| **Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, GTX 1660 alone** | **28-32** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december), 31 GiB RAM |
+| **Qwen4-35B-A3B, UD-IQ3_XXS, Strata (our build, tuned), 256K, GTX 1660 alone** | **33-34** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
+| **The same with RustingStrata 1.9.0** | **28-32** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
 | Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, RTX 2060, both cards or RTX 3060 | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
 | Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
 | Muse Glimmer 30B, pure ternary | ~34 | ~34 | estimate |
@@ -1976,10 +1983,10 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 | Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
 | Muse `--kv-host` at 256K | — | — | not measured |
 
-**GTX 1660:** nothing is measured on our PC. With RustingStrata 1.9.0 a [user measured](https://github.com/BenediktChlopik/bun-engine/issues/23) 28-32 tok/s writing, 343-366 tok/s reading
-(prompts up to 22.5K tokens) and 7.7 GiB of RAM in use, on a PC with 31 GiB; with 16 GB expect less. Our build of it, with our
-[patches](patches/rustingstrata/README.md), is not measured. For comparison: the same user's newest Strata run wrote
-[33.4 and read 368 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) with 8,192 tokens of the window on the card (one run).
+**GTX 1660:** all of this is from one [user](https://github.com/BenediktChlopik/bun-engine/issues/39)'s PC with 31 GiB of RAM; with 16 GB expect less. **Reading:** Strata reads a new prompt of 16,000 tokens at
+154 tok/s, so it takes about 1:45 minutes. In a chat that goes on, only what is new is read: with 165,487 of 168,317 tokens known, the engine reported 310 tok/s.
+RustingStrata 1.9.0 read 22,500 tokens at 366 tok/s with 7.7 GiB of RAM; whether that prompt was new to it is uncertain. Our build of it, with our
+[patches](patches/rustingstrata/README.md), is not measured.
 Also known are figures [reported by RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with a smaller
 file (Qwen4 UD-IQ2_XXS) and 32 GB of RAM: **46.8 tok/s**, and **54.1 tok/s** with `--mtp 1`. Do not compare them with the rows above.
 
@@ -2021,7 +2028,7 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 <details>
 <summary><b>Every measured result</b></summary>
 
-State: 27 December 2026. This section collects the measured results found in this repository, its branches, its issues and the Bantam submodule.
+State: 28 December 2026. This section collects the measured results found in this repository, its branches, its issues and the Bantam submodule.
 Estimates and simulations are left out.
 
 **This project itself has not measured any model on a graphics card or on the target PC.** The GPU numbers below come from a user or from the
@@ -2039,11 +2046,11 @@ projects this one builds on. Setups differ in card, model file, RAM and prompt, 
 
 ### 1. User reports (gredo11dev)
 
-#### 1.1 Qwen4-35B-A3B on a GTX 1660, 27 December
+#### 1.1 Qwen4-35B-A3B on a GTX 1660, 27 and 28 December
 
 Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K window. Sources: issues
 [#23](https://github.com/BenediktChlopik/bun-engine/issues/23), [#24](https://github.com/BenediktChlopik/bun-engine/issues/24),
-[#25](https://github.com/BenediktChlopik/bun-engine/issues/25) and gredo11dev's files in [`bench/`](bench/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
+[#25](https://github.com/BenediktChlopik/bun-engine/issues/25), [#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) and gredo11dev's files in [`bench/`](bench/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
 
 | Engine and model file | MTP | Decode | Prefill, cold | First token, warm | RAM | VRAM |
 |---|---|---:|---:|---:|---:|---:|
@@ -2073,7 +2080,8 @@ RustingStrata by prompt length:
 
 Read with care:
 
-- The window was 256K, but the longest prompt tested had 22.5K tokens. A full 256K run is still open.
+- The window was 256K, but the longest prompt in these tables had 22.5K tokens. Later chats reached 168K (below). A full 256K run is still open.
+- On 28 December the reporter wrote that it is not known whether RustingStrata's 343-366 tok/s were reached with a cache that already held the prompt ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)).
 - All RAM figures except RustingStrata's are above the 16 GB that this project allows. Nothing was run with 16 GB.
 - RustingStrata needed `--kv q8 --kv-host all --chunk 512` to start at 256K (#24). `rusting run` sets what it needs by itself now ([settings](#rustingstrata-the-third-engine)).
 - #25 says in words that Strata's prefill is faster and uses less RAM than RustingStrata's. Its own numbers say the opposite; the table follows the numbers.
@@ -2090,32 +2098,63 @@ What the reporter concluded (#23):
 - The server started by the wrapper listened on 127.0.0.1 only; for another PC on the network they had to start the engine themselves with
   `--addr`. `strata run` takes the address from `Q4_HOST`.
 
-**`strata tune --own` on the same PC** ([#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31); driver 615.78.08,
-nvcc 12.4, commit `2e38473` with pull request 29, `--main 0 --helpers none`). "Reads" is the prompt of `tune`, a few thousand tokens:
+**Strata, our build, on the same PC** ([#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39); driver 615.78.08, nvcc 12.4, commit `2e38473` with
+pull request 29, `--main 0 --helpers none`).
 
-| Setting | writes | reads | writes behind 70K tokens |
+The server with the tuned settings (`--own --kv-resident 8192 --draft mtp:2`), from the engine's log, 28 December:
+
+| Prompt | of it known already | reads, tok/s | writes, tok/s |
 |---|---:|---:|---:|
-| ready-made engine, as set up (the best of its 14 rows) | 32.1 | 133 | |
-| our build, as set up, first start of the day | 22.1 | 134 | |
-| our build, `experts: decoded in one go` | 28.4 | 152 | |
-| and `cache: new experts one step later` | 31.7 | 153 | 29.2 |
-| and DraftBridge | 31.8 | 153 | |
-| `long window: queries in registers` | 29.8 | 146 | 30.5 |
-| `GTX 16: attention without MMA, FP32` | 28.9 | 153 | 31.1 |
-| `GTX 16: window search (SELECT_SIMT=1)` | 32.0 | 152 | 28.4 |
-| 16,384 tokens of the window on the card | 23.5 | 218 | 24.2 |
-| **8,192 tokens of the window on the card** | **33.4** | **368** | **32.4** |
-| 4,096 tokens of the window on the card | 32.6 | 358 | 20.1 |
+| **16,023 tokens, new** | 0 | **153.7** | 28.3 |
+| 168,317 tokens | 165,487 | 309.8 | 33.1 |
+| 165,491 tokens | 160,573 | 324.9 | |
+| 159,039 tokens | 158,314 | 258.1 | |
 
-- **8,192 tokens on the card reach the goal of 30 tok/s writing and 300 reading**, for the first time with Strata on this card. One run each, reported
-  by the user, not repeated.
-- The report calls 368 the speed for a 70K prompt. `tune` of that commit printed the speed of its short prompt there; how fast the 70,000 tokens
-  themselves were read was not shown. It is now ("which it read at").
-- Settings that should be equal lie between 17 and 32 tok/s, with 6.3 GiB of swap in use and the disk 97 % full. So single rows say little; `tune` now
+Writing stayed at 33.1-34.5 tok/s, also in chats of more than 160,000 tokens.
+
+What `strata tune --own` found on the way there. "Reads" is its own prompt of a few thousand tokens:
+
+| Setting | writes | reads |
+|---|---:|---:|
+| ready-made engine, as set up (the best of its 14 rows) | 32.1 | 133 |
+| our build, as set up, first start of the day | 22.1 | 134 |
+| drafts: up to 2 tokens / 4 tokens | 25.5 / 23.8 | 144 / 152 |
+| drafts: smaller draft layer / word table in 4 bits | 23.7 / 23.4 | 152 / 146 |
+| **experts: decoded in one go** | 28.4 | 152 |
+| experts: inputs in shared memory / gate and up in one kernel | 25.3 / 24.1 | 151 / 136 |
+| layers independent / fewer launches | 16.9 / 21.1 | 143 / 144 |
+| tables: inputs loaded once / unrolled loops | 16.7 / 20.4 | 145 / 144 |
+| attention: two cells per step / queries in registers | 22.3 / 28.3 | 141 / 138 |
+| GPU priorities in the graph | 28.0 | 144 |
+| **cache: new experts one step later** | 31.7 | 153 |
+| DraftBridge | 31.8 | 153 |
+| CPU: 3-bit rows with AVX2 / likely experts read ahead | 30.8 / 21.5 | 150 / 142 |
+| GTX 16: without the newer Turing kernels / draft checks unrolled | 30.8 / 31.4 | 137 / 153 |
+| GTX 16: window search (`SELECT_SIMT=1`) | 32.0 | 152 |
+| GTX 16: attention without tensor-core instructions, FP32 / fp16 | 28.9 / 30.2 | 153 / 152 |
+
+How many tokens of the window stay on the card, also behind a prompt of 70,000 tokens:
+
+| Tokens on the card | writes | reads the short prompt | writes behind 70K tokens |
+|---:|---:|---:|---:|
+| 131,072 | does not fit | | |
+| 65,536 | 29.5 | 137 | 26.9 |
+| 32,768 (our default until 27 December) | 31.8 | 153 | 29.2 |
+| 16,384 | 23.5 | 218 | 24.2 |
+| **8,192 (now the default on 8 GB or less)** | **33.4** | 368 | **32.4** |
+| 4,096 | 32.6 | 358 | 20.1 |
+| 8,192, window in 4 bits (`--kv q4_0`) | 29.9 | 367 | 29.8 |
+
+- **30 tok/s writing is reached. 300 tok/s reading is not:** new long prompts are read at about 150 tok/s. This page said otherwise on 27 December; that rested on
+  the 368 in the last table.
+- **Why 368 there and 154 with a real prompt?** The reporter takes the 368 for a prompt that was cached. Our reading of the numbers is another one, **a guess, not tested:** `tune` starts
+  the server anew for each row, and the figure follows the setting (368, 358 and 367 with 8,192 tokens or fewer on the card, 137 to 218 with more). The short prompt fits into the part of the window
+  that is on the card, 16,000 tokens do not. Either way it says nothing about long prompts. `tune` now also shows how fast the long prompt itself is read.
+- Settings that should be equal lie between 17 and 32 tok/s, with 6.3 GiB of swap in use and the disk 97 % full at the time. So single rows say little; `tune` now
   measures gains twice.
-- Not in the report: 190K tokens, llama.cpp with our patches on the same PC, a long run for stability.
+- **Still to come from the reporter:** MTP on and off at 190K tokens, a long run for stability with RAM and video memory, llama.cpp with our patches on this PC.
 
-**One change at a time.** To find out what a setting does, with the 22.5K prompt of the RustingStrata figures. Each line takes one start and writes
+**One change at a time.** To find out what a setting does, with a new prompt of 22.5K tokens, as in the RustingStrata figures. Each line takes one start and writes
 `runs/measure/NAME/qwen.md`. `measure` starts with the tuned settings if there are any, so put them away first:
 
 ```bash
@@ -2565,7 +2604,7 @@ No answer here has a speed measured on your cards yet.
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) itself (`--moe-cache-mib`, `--moe-cache-fit`) | the expert cache that tandem.cpp builds on. One Reddit post: 11 → 34 tok/s on a GTX 1660 SUPER | Qwen3-30B, not Qwen4; not checked | already in our build |
 | [qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660) (settings and measurements, not a fork) | GTX 1660 SUPER, 16 GB RAM. Prompt: 89 tok/s with Strata 0.1.83, about 550 with RustingStrata 1.8.6. Answers: 50-73 tok/s with either | 2-bit file (IQ2_S). That Strata is older than the GTX 16 prompt work used here, so the prompt gap today is unknown | its RAM figures led to [`--ram file`](#less-ram): Strata left 1.5-3.8 GB of 16 free, RustingStrata over 12 |
 | [JustMeROMs/Strata](https://github.com/JustMeROMs/Strata) | two GTX 1660 SUPER: 35-37 tok/s answers, about 86 tok/s prompt | needs two cards | not taken: Strata here splits over cards itself |
-| [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | its own licence | back as the [third engine](#rustingstrata-the-third-engine), 1.9.0; its ideas are also our Strata patches 07 and 08 |
+| [RustingStrata](https://github.com/RustingStudio/RustingStrata) (own engine, Rust) | testers: 54 tok/s on a GTX 1660 SUPER (IQ2_XXS file, 32 GB RAM) | its own licence | back as the [third engine](#rustingstrata-the-third-engine), 1.9.1 with our patches; its ideas are also our Strata patches 07 and 08 |
 
 Already in the Strata version used here: faster prompt layers for GTX 16 cards (Strata PR 9974; its author reports 2.2x prompt speed on a GTX 1660 SUPER), on without a switch.
 
@@ -2646,7 +2685,7 @@ Tap your answer to open the next question.
 <summary>Build Strata myself</summary>
 <blockquote>
 
-- **Patch 08** (`strata build`, `strata run --own`): no tensor-core instructions in any prompt kernel, after RustingStrata. Never run on a card
+- **Patch 08** (`strata build`, `strata run --own`): no tensor-core instructions in any prompt kernel, after RustingStrata. On a user's GTX 1660 our build with it read at 134-153 tok/s, the ready-made engine at 133
 - **Patch 09**, `STRATA_BF16_F32=1`: the hyper-connections through FP32, the way Strata does it on a GTX 10. Never run on a card
 - **Patch 07**, `STRATA_PA_F16=1`: fp16 prompt attention; answers can differ slightly
 
@@ -2687,7 +2726,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - [LuckySpec](https://arxiv.org/abs/2612.19204) for Qwen4 on Strata, not built yet ([measuring tools](research_notes/luckyspec/README.md))
-- GTX 16 only: fp16 prompt attention, `STRATA_PA_F16=1` (Strata patch 07, never run on a card)
+- GTX 16 only: fp16 prompt attention, `STRATA_PA_F16=1` (Strata patch 07, no faster on a user's GTX 1660)
 
 </blockquote>
 </details>
@@ -2746,7 +2785,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Opt-in patch:** [lookup drafting](docs/lookup.md), `strata run --lookup DIR`
-- **Opt-in patch, never run on a GPU:** [DraftBridge](https://arxiv.org/abs/2612.23924), `STRATA_DRAFTBRIDGE=1` (`strata tune --own` tries it)
+- **Opt-in patch, no gain in one run on a GTX 1660:** [DraftBridge](https://arxiv.org/abs/2612.23924), `STRATA_DRAFTBRIDGE=1` (`strata tune --own` tries it)
 - **Not built yet:** [XGrammar-2](https://arxiv.org/abs/2601.04426) for tool calls (constrains output)
 
 </blockquote>
@@ -3163,7 +3202,7 @@ as of 2026-12-26. None of the six reports a measurement on an RTX 3060.
 
 - **What it does:** Uses the first drafted tokens to find matching places in the context and verifies them together with the draft as one tree.
 - **What you get:** Reported 1.05-3.83x over the same drafter on code editing, on 8B models. No training, but it needs tree verification.
-- **Here:** built for Strata, off by default: `STRATA_DRAFTBRIDGE=1` (patch 06). Never run on a GPU.
+- **Here:** built for Strata, off by default: `STRATA_DRAFTBRIDGE=1` (patch 06). No gain in one run on a user's GTX 1660.
 - *Output exact · effort M*
 
 </details>
@@ -3215,13 +3254,13 @@ None of the reports below is for a GTX 16 running Strata.
 <details>
 <summary><b>Open work, in order</b></summary>
 
-Open work only. What is finished is described in the this README, [Installation](#-installation) and [docs](docs/). All tok/s are
+Open work only. What is finished is described in this README, [Installation](#-installation) and [docs](docs/). All tok/s are
 estimates unless marked as measured.
 
 **Target PC: NixOS, GTX 1660 6 GB (sometimes an RTX 2060), 16 GB RAM.** 3-bit models only ([ADR 0008](docs/decisions/0008-three-bit-first.md)).
 Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor cores.
 **Use:** coding and agents, general chat, long contexts up to 256K.
-**Measured there so far:** nothing. No model has answered on the target PC yet.
+**Measured there so far:** nothing. On a user's PC with the same card and 31 GiB of RAM Qwen4 runs ([figures](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)).
 
 **Order** (first: the JEPA handoff, then more tok/s on the 1660, then one binary and one command line):
 
@@ -3242,7 +3281,7 @@ Later, needs more than the 1660:
 11. [A 100B+ model on three cards](#11-a-100b-model-on-three-cards)
 
 The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and their state](#papers-and-their-state),
-[built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues-all-closed).
+[built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues).
 
 ### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
 
@@ -3352,16 +3391,18 @@ auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-W
 Measured by gredo11dev on a GTX 1660 with 31 GiB of RAM on 27 December ([#23](https://github.com/BenediktChlopik/bun-engine/issues/23),
 not repeated here; Qwen4 UD-IQ3_XXS, 256K window):
 
-| engine | writes, tok/s | reads the prompt, tok/s |
+| engine | writes, tok/s | reads, tok/s |
 |---|---|---|
-| `strata setup` (ready-made Strata 0.2.44) | about 32-34 | about 137 |
-| RustingStrata 1.9.0 ([`rusting`](#rustingstrata-the-third-engine)) | 28-32 | 343-366 |
-| Strata, our build, 8,192 tokens of the window on the card ([#31](https://github.com/BenediktChlopik/bun-engine/issues/31)) | 33.4 | 368 (a prompt of a few thousand tokens) |
+| Strata, our build, tuned ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) | 33-34 | **154** (new prompt, 16K tokens) |
+| Strata, ready-made (`strata setup`) | about 32-34 | about 137 |
+| RustingStrata 1.9.0 ([`rusting`](#rustingstrata-the-third-engine)) | 28-32 | 343-366 (22.5K tokens; perhaps known already) |
 
-**The goal of 30 tok/s writing and 300 reading is reached once**, in the last row, with 31 GiB of RAM. Open are a repeat, a long prompt and 16 GB of RAM.
+**Goal: 30 tok/s writing and 300 reading. Writing is reached; reading new prompts is half way.** Open are 16 GB of RAM and a full window, too.
 
-- [ ] **Repeat it:** `strata tune --own --quick`, then `measure qwen --fill 22500` and `--fill 190000` (where gredo11dev's agent shortens its chat).
-      `measure` shows how fast the long prompt itself is read.
+- [ ] **Both engines on the same new prompt**, freshly started: `measure rusting --only =plain --fill 22500` and `measure qwen --only =strata --fill 22500`
+      ([commands](#rustingstrata-the-third-engine)). This decides which engine to work on for reading.
+- [ ] **Is it the window on the card?** The same with `--fill 6000` and `--fill 16000`. If the short prompt is read at more than 300 tok/s and the longer one at 150, then reading slows down where the
+      window leaves the card, and the work belongs there.
 - [ ] **llama.cpp with our patches on the same PC**, and a run over hours for stability (both announced in [#30](https://github.com/BenediktChlopik/bun-engine/issues/30)).
 - [ ] **Tuning without loading the model again for each try** ([#34](https://github.com/BenediktChlopik/bun-engine/issues/34)). Both engines read their switches once, at the start, and
       keep them in constants; changing them in a running server needs a patch in each engine. Until then: `--quick`, and a stopped run goes on.
@@ -3379,7 +3420,8 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
 - [ ] **Prompt reading without tensor-core instructions** (Strata patch 08, after RustingStrata): `strata build`, then `strata run --own`;
-      compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. Compiled for this card and checked on the CPU; no run on a GPU yet.
+      compare with `STRATA_TU11X_MMA=0 bin/bun-engine strata build`. It runs on gredo11dev's GTX 1660: our build with it read
+      a short prompt at 134-153 tok/s, the ready-made engine at 133. Open: the same build with and without it.
       Its first `nvcc` build did not link (reported by gredo11dev, [#28](https://github.com/BenediktChlopik/bun-engine/issues/28)); fixed by their
       [pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29), and with it the build went through on their GTX 1660.
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
@@ -3394,9 +3436,9 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       from the disks, and in its last row Strata's own clocks per phase.
 - [ ] **Less RAM** ([`--ram file`](#less-ram), the new default): RAM in use and tok/s against `--ram all`; `measure qwen` has both. With 16 GB, is
       `--ram 6` faster?
-- [ ] **DraftBridge** (Strata patch 06) on and off: faster, and the same answers?
-- [ ] **Patch 07** (prompt attention in fp16, `STRATA_PA_F16=1`) on and off, also against `STRATA_PROMPT_ATTN_OLD=1`. New code, not bit-identical.
-- [ ] **256K:** `--ctx 262144`: does it load, and how fast is a nearly full window? ([steps](#each-card-alone-at-256k-tune-and-measure))
+- [ ] **DraftBridge** (Strata patch 06) and **patch 07** (prompt attention in fp16, `STRATA_PA_F16=1`): no gain in gredo11dev's `tune` (one run each). Again with a coding chat, where DraftBridge should help, and are
+      the answers the same?
+- [ ] **256K:** it loads, and chats of 168,000 tokens write at 33 tok/s on gredo11dev's PC. Open: a full window, and 16 GB of RAM ([steps](#each-card-alone-at-256k-tune-and-measure))
 - [ ] **DFlash2** against MTP drafts.
 - [ ] **llama.cpp with tandem.cpp's changes** (`tandem-server`, [patches](patches/llama.cpp)) against Strata: same model file and prompts. Never run on a GPU.
 - [ ] **Later, only if drafting or expert reads are the limit:** SpecFit for Strata, [H-OPT](https://arxiv.org/abs/2612.35846).
@@ -3709,7 +3751,7 @@ The list with explanations is under [Research ideas](#-research-ideas-december-2
 |---|---|---|
 | AgSpec-style lookup drafting | [#7](https://github.com/BenediktChlopik/bun-engine/issues/7) | built: `muse --lookup`, `strata lookup` |
 | LibraSpec | #7 | built for Muse (llama.cpp patch, `--draft-alpha`) |
-| DraftBridge | [#22](https://github.com/BenediktChlopik/bun-engine/issues/22) | in Strata (patch 06) and RustingStrata (patch 01, `rusting run --bridge`), off by default; not for Muse |
+| DraftBridge | [#22](https://github.com/BenediktChlopik/bun-engine/issues/22) | in Strata (patch 06; no gain in one run on a GTX 1660) and RustingStrata (patch 01, `rusting run --bridge`), off by default; not for Muse |
 | SpecFit, EVICT | #22 | in RustingStrata (patches 01 and 08, `rusting run --specfit`), off by default; never run on a card |
 | Expert Tiering, CCAMoE, PSA | none | in RustingStrata ([patches 05, 08, 09](patches/rustingstrata/README.md)), off by default; never run on a card |
 | CECAR, PSR, AcceptMoE | none | the same (patches 07 and 08); they change the answers, so `rusting tune` only tells what they give |
@@ -3733,11 +3775,11 @@ On `main`, without a step above. None of this has run with the real files on a G
       needs more RAM than this PC has.
 - [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): compiles and links since 27 December 2026
       (nvcc 13.0, sm_75, after three small fixes); never run on a card. AitherZeal only, too.
-- [ ] **llama.cpp with tandem.cpp's changes** and **Strata patches 06 and 07:** compile checked only, never run on a GPU.
+- [ ] **llama.cpp with tandem.cpp's changes:** compile checked only, never run on a GPU.
 
-### From the issues (all closed)
+### From the issues
 
-All issues were closed on 27 December 2026, after their content was moved into this README. **Closed does not mean done:** the open steps are
+All issues up to #34 were closed on 27 December 2026, after their content was moved into this README; #39 is open. **Closed does not mean done:** the open steps are
 listed here and in the sections named. Speed figures from the issues are estimates or were reported by others; none was measured by us.
 Ask before downloading models.
 
@@ -3751,21 +3793,22 @@ Ask before downloading models.
 | [#18](https://github.com/BenediktChlopik/bun-engine/issues/18) | ACE Music v1 Flash | below | everything; does not fit the target PC |
 | [#19](https://github.com/BenediktChlopik/bun-engine/issues/19) | NeuTTS Mini 1, text to speech | [guide](#speech-text-to-speech), [plan 7](#7-speech) | a run with the model, NixOS, `speak measure` |
 | [#21](https://github.com/BenediktChlopik/bun-engine/issues/21) | more tok/s on the GTX 1660 | [plan 1](#1-more-toks-on-the-gtx-1660) | every measurement |
-| [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | a full 256K prompt; a run with patch 08 |
+| [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | a full 256K prompt; a run with patch 08 |
 | [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
 | [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
 | [#28](https://github.com/BenediktChlopik/bun-engine/issues/28) | patch 08 does not link with nvcc (gredo11dev) | [plan 1](#1-more-toks-on-the-gtx-1660), [troubleshooting](#9-troubleshooting) | fixed by pull request 29; the speed on the card |
-| [#30](https://github.com/BenediktChlopik/bun-engine/issues/30) | every row of `strata tune --own` on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | 190K tokens, llama.cpp on that PC, a long run |
-| [#31](https://github.com/BenediktChlopik/bun-engine/issues/31) | reading prompts: 153 against 366 tok/s (gredo11dev) | [the window on a 6 GB card](#each-card-alone-at-256k-tune-and-measure), [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december) | a repeat; how fast a long prompt itself is read |
+| [#30](https://github.com/BenediktChlopik/bun-engine/issues/30) | every row of `strata tune --own` on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | 190K tokens, llama.cpp on that PC, a long run |
+| [#31](https://github.com/BenediktChlopik/bun-engine/issues/31) | reading prompts: 153 against 366 tok/s (gredo11dev) | [the window on a 6 GB card](#each-card-alone-at-256k-tune-and-measure), [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | **not solved:** new long prompts are read at about 150 tok/s ([plan 1](#1-more-toks-on-the-gtx-1660)) |
 | [#32](https://github.com/BenediktChlopik/bun-engine/issues/32) | the name `STRATA_EXPERIMENTAL_SM60` (gredo11dev) | [troubleshooting](#9-troubleshooting) | nothing: explained; it is Strata's own name |
 | [#33](https://github.com/BenediktChlopik/bun-engine/issues/33) | `strata setup` finds model files that are there (gredo11dev) | [installation](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) | nothing known |
 | [#34](https://github.com/BenediktChlopik/bun-engine/issues/34) | `tune` takes hours (gredo11dev) | [tuning](#7a-nvidia-gpus-with-strata-recommended-for-gpus) | the model is still loaded again for every try ([plan 1](#1-more-toks-on-the-gtx-1660)) |
+| **[#39](https://github.com/BenediktChlopik/bun-engine/issues/39), open** | the whole `tune` table, the running server, reading with and without a cache (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | 190K tokens with MTP on and off, a long run, RAM and video memory under load |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
 cards was found.
 
-- [ ] Qwen4, per card: `strata setup --ctx 262144` (does it load and answer a long prompt?), `strata tune`, `measure qwen` with RAM and swap,
+- [ ] Qwen4, per card (the GTX 1660 is done on gredo11dev's PC with 31 GiB of RAM): `strata setup --ctx 262144`, `strata tune`, `measure qwen` with RAM and swap,
       and the same with `--kv q4_0` (less memory, answers change a little).
 - [ ] Muse (#17): `muse --ctx 262144 --dry-run`; does it load within 16 GB of RAM? With and without `--kv-host`.
 
@@ -3953,8 +3996,8 @@ How the llama.cpp estimates are calculated: `scripts/estimate_tps.py`.
 ### Tests
 
 With random-weight models of the real shape, simulated boards and CPU processes as GPUs, the output matches plain llama.cpp or the original engine
-(all tokens, or up to a near tie). `build-fast` compiles on the target PC; Strata compiles for these cards but has not run.
-**Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
+(all tokens, or up to a near tie). `build-fast` compiles on the target PC; Strata has run on a user's GTX 1660 only.
+**Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
 for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
@@ -3976,6 +4019,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **Correction: 300 tok/s reading is not reached.** gredo11dev's [new measurements](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) show 154 tok/s for a new prompt of 16,000 tokens on a GTX 1660. The 368 that this page
+  reported on 27 December do not hold for long prompts. **Writing holds: 33-34 tok/s**, also in chats of 168,000 tokens. 8,192 tokens of the window on the card stay the default, because that writes fastest.
+- **This README checked from top to bottom:** what a user's GTX 1660 has shown by now is no longer called "never run", with the whole table of `tune`, plan and issue list up to date.
 - **RustingStrata for 6 GB cards, set by itself** ([what changes](#rusting-patches)): five more patches (12 to 16). One is a fix: at 256K version 1.9.1 put next to no experts on a 6 GB
   card. The others: experts on the CPU about 1.9 times as fast (measured on another CPU), prompts read 2,048 instead of 512 tokens at once in room that the experts lend, a
   window in RAM that grows with the chat, several chats with 256K each. `rusting run` sets them, `--plain` does not. **Not run on a card, tok/s not measured.**
@@ -3996,13 +4042,13 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **[How others made RustingStrata faster](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)** on a GTX 1660 or RTX 2060: settings, forks and what to leave alone, with sources. 1.9.0 beat 1.9.1 on a GTX 1660 SUPER. **Reports of others, nothing repeated or built in.**
 - **[Guide for an RTX 2060](#with-the-rtx-2060)** with Strata or RustingStrata, and the [RustingStrata guide](#rustingstrata-the-third-engine) in three steps. **Never run on an RTX 2060.**
 - **Fix:** `strata tune` and `rusting tune` dropped `--main 0` and `--mtp 0`, so with two cards they could tune the wrong one, and `rusting check` compared with drafts on.
-- **30 tok/s writing and 300 reading on a GTX 1660, reached in a user's run** ([table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-december)): 33.4 and 368 with Strata and
+- **33.4 tok/s writing on a GTX 1660 in a user's run** ([table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december); the 368 tok/s reading reported with it [do not hold for long prompts](#2026-12-28)), with Strata and
   8,192 tokens of the window on the card. `strata run` now does that by itself on a card of 8 GB or less. **Not repeated by us.**
 - **Tuning can be stopped** ([how](#7a-nvidia-gpus-with-strata-recommended-for-gpus)): `strata tune` and `rusting tune` save every try and go on with the same command, show
   how far they are, have `--quick`, warm up first and measure every gain twice. `rusting tune` counts reading and writing together and says whether
   30 / 300 are reached. Tested with stand-ins, **never run on a card.**
 - **Model files that are there are found:** `strata setup` and `rusting` look in the usual folders before 28 GB are downloaded
-  ([how](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window)). Issues #30 to #34 are [worked in and closed](#from-the-issues-all-closed).
+  ([how](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window)). Issues #30 to #34 are [worked in and closed](#from-the-issues).
 - **`rusting tune`, `rusting tune --prompt` and `rusting check`**, after Strata's ([what they try](#rustingstrata-the-third-engine)): they write
   `runs/rusting/start-tuned.sh`, which `start rusting` uses. The engine's own search is now `rusting calibrate`. Tested with a stand-in, **never run on a card.**
 - **`measure` reports how fast the long prompt itself was read**, and `--only =NAME` takes exactly one setting: Strata and RustingStrata can be
@@ -4020,7 +4066,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Strata and llama.cpp fit into one program**, CUDA code included ([`scripts/link_test.py`](scripts/link_test.py)): the way to a single binary is open. **Not run on a GPU.**
 - **The GPU backend of `host/` compiles with `nvcc`** for the first time, after three small fixes. **Not run on a card.**
 - **StepJEPA, three seeds:** no better than answering directly ([numbers](research_notes/stepjepa/README.md#three-seeds)).
-- **All issues closed:** what they held is now in this README; [the table](#from-the-issues-all-closed) says where, and what is still open.
+- **All issues closed:** what they held is now in this README; [the table](#from-the-issues) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**
 - **Much less RAM** ([how](#less-ram)), after RustingStrata: `strata run` leaves the experts in the model file instead of locking about 14 GB of RAM, the
   window's copy grows with the chat, and parked chats take 2 GB at most. `--ram all` is the old way. llama.cpp's servers keep 1 GB of earlier chats

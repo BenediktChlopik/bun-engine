@@ -103,7 +103,7 @@ GTX16_SWITCHES = [("GTX 16: without the newer Turing kernels", {"STRATA_SM75_PER
 GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT": "1"}),  # sums in another order: offered, never taken
                 # Strata's prompt attention uses tensor-core instructions, which a GTX 16 has not: the kernels of the answers, in FP32
                 ("GTX 16: attention without MMA, FP32", {"STRATA_PROMPT_ATTN_OLD": "1"})]
-# The same in fp16, our patch (patches/strata/07): only the engine of "strata build" has it, and nobody has run it on a card yet.
+# The same in fp16, our patch (patches/strata/07): only the engine of "strata build" has it, a user's GTX 1660 read no faster with it (issue #39).
 OWN_GTX16_OFFERS = [("GTX 16: attention without MMA, fp16", {"STRATA_PA_F16": "1"})]
 # "tune --prompt" on a GTX 16: (label, switches, needs the engine of "strata build"?). Strata keeps the hyper-connections as BF16 and has a fast way for them on GTX 10
 # (FP32) and RTX 20 (FP16, tensor cores), but leaves a GTX 16 on cuBLAS's plain BF16 call. These change the rounding, except the tile sizes and SM75_PERF.
@@ -301,7 +301,7 @@ def helpers(a, gpus):
 
 def resident(a, gpus, main):
     """tokens of a long window that stay on the card. Strata's own setup keeps 8192 on a 6 GB card, and gredo11dev's GTX 1660 was fastest that way in
-    writing and in reading (issue #31: 33.4 and 368 tok/s, against 23.5 and 218 with 16384). A larger card has room: a report on an RTX 4070 had
+    writing and in reading a short prompt (issue #31: 33.4 and 368 tok/s, against 23.5 and 218 with 16384; a new 16K prompt: 154, #39). A larger card has room: a report on an RTX 4070 had
     77 % hits with 4096 and 99 % with 32768"""
     if a.kv_resident is not None:
         return a.kv_resident
