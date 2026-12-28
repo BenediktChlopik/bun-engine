@@ -220,7 +220,7 @@ class Tries:
             r = dict({k: 1.0 for k in ("gen", "prompt")}, **({k: 1.0 for k in ("filled", "read", "all", "quick", "share")} if fill or self.then else {}), label=label, config=c)
             self.results.append(r)
             return dict(r, turn=1.0)
-        if self.saved and again < 1:
+        if self.saved and again != 1:
             self.saved.begin(label, 46)
 
         def start():
@@ -270,6 +270,8 @@ class Tries:
                 self.noise = 1 + min(abs(a - b) / max(a, b), 0.1)
                 self.keep(self.both(self.best, again), anew=True)
                 self.say("noise   : the same setting twice differs by %.1f %%; smaller gains do not count" % (100 * (self.noise - 1)))
+                if self.noise > 1.05 and not self.counting:  # issue #45: 6 to 8 % with 4 GiB of swap in use; most patches bring less than that
+                    self.say("warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh")
 
     @staticmethod
     def both(a, b):
@@ -593,6 +595,36 @@ def far_away(t, card, far):
     t.keep(dict(near, config=t.best["config"]), anew=True)  # the speeds at the end are those of an ordinary prompt
 
 
+def drafts_again(t, card):
+    """drafts were tried first; the switches chosen since then can turn the result round (asked for in issue #45)"""
+    a = t.a
+    if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit:
+        return
+    if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
+        t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, key="gen")
+    if not t.counting and (not drafting(t, card) or t.on("--mtp") not in (None, 1)) or t.counting:
+        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, {"STRATA_CACHE_DRAFT": None}, key="gen")
+
+
+def last_word(t):
+    """the best and the start once more, one after the other: over hours the PC gets warmer and its memory fuller"""
+    if t.a.quick or t.best["config"] == t.first:
+        return
+    if t.counting:
+        t.count += 2
+        return
+    now = []
+    for label, config in (("once more: as set up", t.first), ("once more: the best", t.best["config"])):
+        now.append(t.measure(label, config, again=2))
+        t.say("failed: %s" % now[-1]["error"] if "error" in now[-1] else "%s tok/s" % ", ".join(TIMES[k] % now[-1][k] for k in ("gen", "prompt")))
+    if any("error" in r for r in now):
+        return
+    start, best = now
+    if best["turn"] < start["turn"]:
+        t.say("warning : without a long prompt the settings as set up are as fast now. What was gained is speed behind long prompts, or chance: compare\n"
+              "          both with \"bin/bun-engine measure rusting --only tuned\" and \"--only 'mtp 1'\"")
+
+
 def tries(t, card, fill):
     """one setting after the other. a.quick: only those that mattered in the reports from a GTX 1660 (issues #30, #31 and #39)"""
     a, small, alone, several = t.a, card[2] <= R.SMALL, (t.a.parallel or 1) == 1, "," in str(card[0])
@@ -672,6 +704,7 @@ def tries(t, card, fill):
             t.go("the weights copied into RAM (--arena)", {"--arena": True}, margin=1.03, offer="takes about 17 GB of RAM for itself")
             t.go("the experts locked in RAM, copied without a detour", env={"STRATA_MLOCK_EXPERTS": "1"}, margin=1.03, offer="keeps about 14 GB of RAM (and wants \"ulimit -l unlimited\")")
             t.go("the n-gram table read into RAM", {"--ple-rows": "ram"})
+        drafts_again(t, card)
     if fill >= 2048:
         t.say("now behind a prompt of about %d tokens" % fill)
         best = t.best
@@ -713,6 +746,7 @@ def tries(t, card, fill):
                         t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
     if not a.quick and min(a.far, a.ctx - 8192) >= 80000:
         far_away(t, card, min(a.far, a.ctx - 8192))
+    last_word(t)
     running(t, card)
     return t
 

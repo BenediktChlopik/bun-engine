@@ -46,6 +46,6 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
-Never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
+01 to 24 ran on a user's RTX 2060 ([numbers](../../README.md#rtx-2060-measured)); 25 to 34 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

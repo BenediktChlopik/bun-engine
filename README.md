@@ -874,7 +874,7 @@ bin/bun-engine start rusting                    # now with the tuned settings
 "reading a long prompt" of the two reports):
 
 ```bash
-bin/bun-engine measure rusting --ctx 262144
+bin/bun-engine measure rusting                  # in the window that was tuned (since 29 December); --ctx N for another
 bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
 bin/bun-engine measure qwen --only =strata --fill 22500
 ```
@@ -1172,7 +1172,7 @@ Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in it
 
 ###### What we built from it
 
-None of it has run on a real card; how it was checked is in [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked).
+None of it (patches 30 to 33) has run on a real card; how it was checked is in [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked).
 
 | Change | Cards | What it could bring | How it is used |
 |---|---|---|---|
@@ -1368,7 +1368,7 @@ RustingStrata picks the draft length by accepted tokens only; the extra experts 
 | [Fewer Expert Transfers](https://arxiv.org/abs/2611.15842) ★ | give up the expert that was used least lately, older uses counting less | 14 % fewer copies than LRU. RustingStrata already does something like it | yes | not needed |
 | [PSA](https://arxiv.org/abs/2612.40067) | keep the parts of the window on the card that the search picks again and again | see the fork `4cfd12d8` above | yes | `STRATA_KV_BLOCK_CACHE=64` |
 
-Everything under "Here" is a [patch of ours](patches/rustingstrata/README.md): off by default, tried by `rusting tune`, **never run on a card.** Not built: LiteTopK (a faster window search). The search
+Everything under "Here" is a [patch of ours](patches/rustingstrata/README.md): off by default, tried by `rusting tune`. On an RTX 2060 none of 19 to 24 brought a gain ([numbers](#rtx-2060-measured)). Not built: LiteTopK (a faster window search). The search
 takes about 1 % of the time of a 22K prompt and perhaps 10 % at a full 256K (our estimate), and Qwen4 picks blocks of the window, which the paper's method is not made for.
 
 **Reading prompts:** the better leads are in the engines, not in papers.
@@ -2537,7 +2537,8 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 |---|---:|---:|---:|---|
 | **Qwen4-35B-A3B, UD-IQ3_XXS, Strata (our build, tuned), 256K, GTX 1660 alone** | **33-34** | — | **154** (16K tokens) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
 | **The same with RustingStrata 1.9.0** | **28-32** | — | 343-366 (22.5K tokens; perhaps partly from the cache) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
-| Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, RTX 2060, both cards or RTX 3060 | — | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
+| **Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata 1.9.1 with our patches 01-24, tuned, 256K, RTX 2060 alone** | **36** (31 behind a long prompt) | — | **275**, a long prompt 416 | [measured by a user](#rtx-2060-measured), laptop, 15.4 GB RAM |
+| The same on both cards or an RTX 3060 | — | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
 | Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | — | estimate |
 | Muse Glimmer 30B, pure ternary | ~34 | ~34 | — | estimate |
 | Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | — | reported by 0xVirlx, not our build |
@@ -2549,7 +2550,7 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 **GTX 1660:** all of this is from one [user](https://github.com/BenediktChlopik/bun-engine/issues/39)'s PC with 31 GiB of RAM; with 16 GB expect less. **Reading:** Strata reads a new prompt of 16,000 tokens at
 154 tok/s, so it takes about 1:45 minutes. In a chat that goes on, only what is new is read: with 165,487 of 168,317 tokens known, the engine reported 310 tok/s.
 RustingStrata 1.9.0 read 22,500 tokens at 366 tok/s with 7.7 GiB of RAM; whether that prompt was new to it is uncertain. Our build of it, with our
-[patches](patches/rustingstrata/README.md), is not measured.
+[patches](patches/rustingstrata/README.md), is not measured on this card; on an RTX 2060 it is ([numbers](#rtx-2060-measured)).
 Also known are figures [reported by RustingStrata's testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md) on a **GTX 1660 SUPER** with a smaller
 file (Qwen4 UD-IQ2_XXS) and 32 GB of RAM: **46.8 tok/s**, and **54.1 tok/s** with `--mtp 1`. Do not compare them with the rows above.
 
@@ -2732,6 +2733,41 @@ m piece-2k --prefill 2048
 m kv-4bit --kv q4_0           # half the size; answers change a little
 m own --own                   # after "strata build"
 MEASURE_DIR=runs/measure/rusting bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
+```
+
+<a id="rtx-2060-measured"></a>
+#### 1.1b Qwen4-35B-A3B on an RTX 2060, 28 December
+
+From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): RTX 2060 6 GB, Debian, 15.4 GB RAM, UD-IQ3_XXS, RustingStrata 1.9.1 with our patches as of `2fcb32f` (01 to 24), CUDA 13.1.
+**The first numbers of our patched RustingStrata on a real card.** `tune` with a 256K window: 105 tries, 4 hours 7 minutes.
+
+| | writes | reads |
+|---|---:|---:|
+| as set up | 34.3 | 218 |
+| **tuned** | **36.0** | **275** |
+| tuned, behind a long prompt | 30.8 | 416 (the long prompt itself) |
+| 8 chats at once, together | 129.1 | a short message waits 25.3 s behind a long prompt |
+
+- **The goal of 30 tok/s writing and 300 reading is reached** by the figures behind a long prompt. `rusting check`: 3 of 3 answers unchanged.
+- **Patches:** 02, 12, 14 and 16 stay on; 20 and 21 were slower elsewhere; 01, 03 to 11, 15, 19 and 22 to 24 brought no gain. The same setting twice differed by 6.3 to 8.3 %, with
+  3.9 to 4.9 GiB of swap in use, so smaller gains could not be seen. That is no proof that a patch does nothing, nor that one that stayed on helps.
+- Patches 25 to 34 came later and are not measured.
+
+The report of `bench rusting --report` for the same laptop, tok/s:
+
+| `--mtp 1` | fast, bridge | fast | 4 drafts, SpecFit | plain | tuned | 4 drafts | context drafts | window in 4 bits |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **40.2** | 38.0 | 37.3 | 37.2 | 35.9 | 35.4 | 35.3 | 31.3 | 28.2 |
+
+**Why one draft beats the tuned settings here:** probably because the two did not measure the same window. Without `--ctx` this report used 16,384 tokens, which stay on the card, while `tune` had
+searched the best for 256K with the window in RAM. Changed on 29 December: the report now takes the window that was tuned and names it, and says so when another setting is clearly ahead;
+`rusting run` starts an RTX 2060 with one draft by itself; `tune` tries drafts once more at the end, measures the start and the best again one after the other, and warns when the
+noise is above 5 %. The changed `tune` has not been run yet. Compare on the laptop, with the swap emptied before:
+
+```bash
+sudo swapoff -a && sudo swapon -a                # needs enough free RAM
+bin/bun-engine measure rusting --only tuned      # the window that was tuned
+bin/bun-engine measure rusting --only "mtp 1"
 ```
 
 #### 1.2 Muse Glimmer 30B on an RTX 3060, 25 December
@@ -4320,12 +4356,12 @@ The list with explanations is under [Research ideas](#-research-ideas-december-2
 | AgSpec-style lookup drafting | [#7](https://github.com/BenediktChlopik/bun-engine/issues/7) | built: `muse --lookup`, `strata lookup` |
 | LibraSpec | #7 | built for Muse (llama.cpp patch, `--draft-alpha`) |
 | DraftBridge | [#22](https://github.com/BenediktChlopik/bun-engine/issues/22) | in Strata (patch 06; no gain in one run on a GTX 1660) and RustingStrata (patch 01, `rusting run --bridge`), off by default; not for Muse |
-| SpecFit, EVICT | #22 | in RustingStrata (patches 01 and 08, `rusting run --specfit`), off by default; never run on a card |
-| Expert Tiering, CCAMoE, PSA | none | in RustingStrata ([patches 05, 08, 09](patches/rustingstrata/README.md)), off by default; never run on a card |
+| SpecFit, EVICT | #22 | in RustingStrata (patches 01 and 08, `rusting run --specfit`), off by default; no gain on an RTX 2060 ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
+| Expert Tiering, CCAMoE, PSA | none | in RustingStrata ([patches 05, 08, 09](patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | CECAR, PSR, AcceptMoE | none | the same (patches 07 and 08); they change the answers, so `rusting tune` only tells what they give |
-| LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, never run on a card; for Strata measuring tools only, the engine change is open (section 4) |
+| LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, no gain on an RTX 2060 ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)); for Strata measuring tools only, the engine change is open (section 4) |
 | StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype tried, no advantage (section 8) |
-| AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; never run on a card |
+| AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | HybridSpec, XGrammar-2 | none | not built |
 
 ### Built, never run for real
@@ -4350,7 +4386,7 @@ On `main`, without a step above. None of this has run with the real files on a G
 
 ### From the issues
 
-All issues were closed on 27 and 28 December 2026, after their content was moved into this README. **Closed does not mean done:** the open steps are
+The issues up to #39 were closed on 27 and 28 December 2026, after their content was moved into this README; #42 to #46 followed on 29 December. **Closed does not mean done:** the open steps are
 listed here and in the sections named. Speed figures from the issues are estimates or were reported by others; none was measured by us.
 Ask before downloading models.
 
@@ -4374,6 +4410,9 @@ Ask before downloading models.
 | [#33](https://github.com/BenediktChlopik/bun-engine/issues/33) | `strata setup` finds model files that are there (gredo11dev) | [installation](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) | nothing known |
 | [#34](https://github.com/BenediktChlopik/bun-engine/issues/34) | `tune` takes hours (gredo11dev) | [tuning](#7a-nvidia-gpus-with-strata-recommended-for-gpus) | the model is still loaded again for every try ([plan 1](#1-more-toks-on-the-gtx-1660)) |
 | [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) | the whole `tune` table, the running server, reading with and without a cache (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), [`rusting tune`](#rustingstrata-the-third-engine) | 190K tokens with MTP on and off, a long run, RAM and video memory under load |
+| [#42](https://github.com/BenediktChlopik/bun-engine/issues/42) | llama.cpp could not be updated: patch 03 clashed | [versions](#recorded-versions-29-december-2026) | speed on a card |
+| [#45](https://github.com/BenediktChlopik/bun-engine/issues/45) | RustingStrata tuned and measured on an RTX 2060 (gredo11dev) | [benchmarks 1.1b](#rtx-2060-measured) | tuned against one draft in the same window, without swap; patches 25 to 34 |
+| [#46](https://github.com/BenediktChlopik/bun-engine/issues/46) | `Q4_HOST=0.0.0.0` answered 403 in the LAN (gredo11dev) | [RustingStrata](#rustingstrata-the-third-engine) | a try from a second PC |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
@@ -4587,6 +4626,13 @@ python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA ch
 <summary><b>What changed, newest first</b></summary>
 
 Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `d5a1be8`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-29
+
+- **[First numbers from an RTX 2060](#rtx-2060-measured)** (#45, gredo11dev): RustingStrata with our patches writes 36 and reads 275 tok/s at 256K. `measure rusting` now uses the tuned window; `rusting tune` looks at drafts again at the end
+  (this part has not been run yet).
+- **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`.
+- **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. Compiles for the CPU part and with CUDA 13.1 for RTX 20 and 30; **speed not measured.**
 
 ### 2026-12-28
 

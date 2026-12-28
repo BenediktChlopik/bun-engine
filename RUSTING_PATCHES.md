@@ -1,7 +1,8 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 34 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
-GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 34 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
+others showed no gain above a noise of 6 to 8 %. **25 to 34 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34.
