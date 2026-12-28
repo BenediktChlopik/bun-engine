@@ -3223,12 +3223,20 @@ The [FPGA boards](#fpga-boards-optional) are optional. Also here: [papers and th
 
 ### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
 
-- [ ] JEPA-Encoder einfrieren und `z_vis`-Shapes/Normen loggen.
-- [ ] Adapter-Embeddings (`e_txt`, `q_t`) via MLP + `LayerNorm` an den Policy-Head anbinden.
-- [ ] A2A-Schnittstelle (Payload: Task-Embedding, Horizon, Confidence, Fallback-Action) definieren und testen.
-- [ ] Erst danach Predictor-Rollouts oder LoRA-Feintuning aktivieren.
+Gebaut als eigener Prototyp in PyTorch neben den Engines: [research_notes/jepa_vla](research_notes/jepa_vla/README.md). **Bisher nur mit einem kleinen,
+selbst trainierten JEPA und einem simulierten Arm geprüft**, nicht mit den echten V-JEPA-2-Gewichten und nicht mit einem Roboter.
 
-Die vier Punkte oben sind die MVP-Reihenfolge. Nichts davon ist in diesem Repository gebaut oder geprüft.
+- [x] JEPA-Encoder einfrieren und `z_vis`-Shapes/Normen loggen (`inspect`).
+- [x] Adapter-Embeddings (`e_txt`, `q_t`) via MLP + `LayerNorm` an den Policy-Head anbinden (`train`): 100 % Erfolg in 300 neuen Szenen, ohne Text oder ohne Bild 4 %.
+- [x] A2A-Schnittstelle (Payload: Task-Embedding, Horizon, Confidence, Fallback-Action) definieren und testen (`agents`).
+- [x] Erst danach Predictor-Rollouts oder LoRA-Feintuning aktivieren: der Predictor sagt die Folgen von Aktionen brauchbar voraus, LoRA brachte nichts.
+
+Offen:
+
+- [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
+      **kein Vorteil**: ein untrainierter Encoder war genauso gut.
+- [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
+- [ ] Qwen4 auf RustingStrata als Planer (`start rusting`, dann `agents --order "..."`): gebaut, nur mit einem Ersatz-Server getestet.
 
 **Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
 Modell. Dazu passen [StepJEPA](#8-stepjepa) (latentes Schließen statt CoT; im ersten Versuch hier ohne Vorteil) und Plato's Key unten
@@ -3928,7 +3936,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
@@ -3943,6 +3951,12 @@ python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA ch
 <summary><b>What changed, newest first</b></summary>
 
 Newest first: highlights per day, and every commit of this repository in the fold-outs, main features in bold (up to `d5a1be8`, newer ones in the [commit history](https://github.com/BenediktChlopik/bun-engine/commits/main)). Speeds are estimates unless marked measured; the line "not measured" means no commit ran it on a GPU.
+
+### 2026-12-28
+
+- **[JEPA for robots, a prototype](research_notes/jepa_vla/README.md)** (item 0 of the [plan](#-plan)): a frozen V-JEPA 2 encoder with text, joint state and a policy head, a
+  checked message format between planner and robot, and Qwen4 on RustingStrata as a possible planner. In a simulated arm it touches the named block in 300 of 300 new
+  scenes. **Not run with the real V-JEPA 2 weights, a real robot or a real language model.** It changes no engine and no tok/s.
 
 ### 2026-12-27
 
