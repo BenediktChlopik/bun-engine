@@ -54,20 +54,20 @@ Test: `python3 tests/bantam/luckyspec_check.py`.
 
 ## Measuring on your PC
 
-`N` is the RTX 3060's number in `nvidia-smi` (target PC with one card: `0`). Run from the repository folder, after `scripts/bantam.sh strata setup`.
+`N` is the RTX 3060's number in `nvidia-smi` (target PC with one card: `0`). Run from the repository folder, after `bin/bun-engine strata setup`.
 
 ```bash
 R=$PWD/research_notes/luckyspec/results/baseline
 research_notes/luckyspec/hardware/collect.sh > $R/hardware.txt
 
 # one server per configuration; then, in a second terminal in the same folder:
-#   scripts/bantam.sh bench --runs 5 --json research_notes/luckyspec/results/baseline/A.json     (B.json, C.json)
-scripts/bantam.sh strata run --main N --helpers none --draft off                                        # A: no drafts
-scripts/bantam.sh strata run --main N --helpers none --draft mtp:3                                      # B: drafts
-scripts/bantam.sh strata run --main N --helpers none --draft mtp:3 --set STRATA_ROUTE_TAIL_SKIP=7       # C: drafts + Strata's skip
+#   bin/bun-engine bench --runs 5 --json research_notes/luckyspec/results/baseline/A.json     (B.json, C.json)
+bin/bun-engine strata run --main N --helpers none --draft off                                        # A: no drafts
+bin/bun-engine strata run --main N --helpers none --draft mtp:3                                      # B: drafts
+bin/bun-engine strata run --main N --helpers none --draft mtp:3 --set STRATA_ROUTE_TAIL_SKIP=7       # C: drafts + Strata's skip
 
 # experts per check, in a run of its own (writing slows it down)
-scripts/bantam.sh strata run --main N --helpers none --set STRATA_ROUTE_DUMP=$R/route.txt
+bin/bun-engine strata run --main N --helpers none --set STRATA_ROUTE_DUMP=$R/route.txt
 python3 research_notes/luckyspec/profiler/analyze.py summary $R/route.txt
 ```
 
