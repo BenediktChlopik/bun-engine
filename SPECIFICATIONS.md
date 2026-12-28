@@ -1,7 +1,7 @@
 # Hardware reported by gredo11dev
 
-State: 27 December 2026. Taken from gredo11dev's issues and the branch
-[`claude/strata-pin-0244`](https://github.com/BenediktChlopik/bun-engine/tree/claude/strata-pin-0244/bench) in this repository. It lists what was
+State: 27 December 2026. Taken from gredo11dev's issues and
+[`bench/`](bench/qwen4-slow-gtx1660.md) in this repository. It lists what was
 reported, which need not be all the hardware there is. Nothing was checked on the machines. The reports do not say whether these are two
 machines or one that was rebuilt.
 

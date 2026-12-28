@@ -2043,8 +2043,7 @@ projects this one builds on. Setups differ in card, model file, RAM and prompt, 
 
 Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K window. Sources: issues
 [#23](https://github.com/BenediktChlopik/bun-engine/issues/23), [#24](https://github.com/BenediktChlopik/bun-engine/issues/24),
-[#25](https://github.com/BenediktChlopik/bun-engine/issues/25) and branch
-[`claude/strata-pin-0244`](https://github.com/BenediktChlopik/bun-engine/tree/claude/strata-pin-0244/bench) (not merged: results, log, `run.sh`).
+[#25](https://github.com/BenediktChlopik/bun-engine/issues/25) and gredo11dev's files in [`bench/`](bench/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
 
 | Engine and model file | MTP | Decode | Prefill, cold | First token, warm | RAM | VRAM |
 |---|---|---:|---:|---:|---:|---:|
