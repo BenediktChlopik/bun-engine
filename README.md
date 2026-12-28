@@ -1981,6 +1981,15 @@ machines without a board).
 | `pkill -f "strata tune"` ends your own shell (exit 143) | It matches itself: `pkill -f "strata[.]py tune"`. |
 | Strata: `lost host child is still present` in a container | A killed server is left as a zombie: `docker restart NAME`, and start containers with `--init` ([Docker](#11-docker-linux-host-only)). |
 
+- **Strata seems to hang while it reads a long prompt** (`reading the prompt: 16,896 of 47,912 tokens`, the same count for 30 s, [#43](https://github.com/BenediktChlopik/bun-engine/issues/43)): by the engine's source it is not stuck. It
+  reports a piece only when the whole piece is done, up to 8,192 tokens at a time, and a GTX 1660 reads about 130 to 155 new tokens a second: 30 to 60 s for one piece, about 3.5 minutes for the
+  31,016 new tokens there. Since 29 December the line goes on meanwhile: `(this piece for 20 s, by now about 19,900; ...)`, an estimate ([patch 10](patches/strata/README.md); get it with
+  `bin/bun-engine strata setup`). **Reading is not faster by it.** Under 10 s for 31,000 tokens would take 3,100 tok/s, which this card is far from. What can shorten the wait:
+  - `bin/bun-engine strata tune --prompt` searches the fastest reading for this card; on a GTX 16 build first (`strata build`), so that patches 07 to 09 take part. Their speed is not measured.
+  - RustingStrata: 343 to 366 tok/s were reported on a GTX 1660, perhaps partly from its cache ([numbers](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)).
+  - Keep the start of the prompt the same, so that it stays cached: no clock or changing list at the top of the system prompt.
+  - `--prefill 2048` gives a report about every 15 s; the whole prompt may take longer. `STRATA_PF_WAVE` and `--chunk` are RustingStrata's and do nothing here.
+
 ### 11. Docker (Linux host only)
 
 The image holds the binaries, not the model. Needs Docker on a Linux host (`docker build` compiles inside; the host CPU needs AVX2).
@@ -2008,14 +2017,6 @@ Hugepages / the host's IOMMU setup stay on the host. **The image was written but
 **A long-running container for Strata** (reported by gredo11dev from Unraid, [#26](https://github.com/BenediktChlopik/bun-engine/issues/26); not
 reproduced here):
 
-- **Strata seems to hang while it reads a long prompt** (`reading the prompt: 16,896 of 47,912 tokens`, the same count for 30 s, [#43](https://github.com/BenediktChlopik/bun-engine/issues/43)): by the engine's source it is not stuck. It
-  reports a piece only when the whole piece is done, up to 8,192 tokens at a time, and a GTX 1660 reads about 130 to 155 new tokens a second: 30 to 60 s for one piece, about 3.5 minutes for the
-  31,016 new tokens there. Since 29 December the line goes on meanwhile: `(this piece for 20 s, by now about 19,900; ...)`, an estimate ([patch 10](patches/strata/README.md); get it with
-  `bin/bun-engine strata setup`). **Reading is not faster by it.** Under 10 s for 31,000 tokens would take 3,100 tok/s, which this card is far from. What can shorten the wait:
-  - `bin/bun-engine strata tune --prompt` searches the fastest reading for this card; on a GTX 16 build first (`strata build`), so that patches 07 to 09 take part. Their speed is not measured.
-  - RustingStrata: 343 to 366 tok/s were reported on a GTX 1660, perhaps partly from its cache ([numbers](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)).
-  - Keep the start of the prompt the same, so that it stays cached: no clock or changing list at the top of the system prompt.
-  - `--prefill 2048` gives a report about every 15 s; the whole prompt may take longer. `STRATA_PF_WAVE` and `--chunk` are RustingStrata's and do nothing here.
 - Start it with `docker run --init ...`. Without an init that collects ended processes (`sleep infinity` as the first process), a killed server
   stays as a zombie and Strata refuses to start ("lost host child is still present"). Stop it with `strata launch --stop`, not `kill`;
   `docker restart NAME` clears the zombies.
@@ -4640,7 +4641,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **[First numbers from an RTX 2060](#rtx-2060-measured)** (#45, gredo11dev): RustingStrata with our patches writes 36 and reads 275 tok/s at 256K. `measure rusting` now uses the tuned window; `rusting tune` looks at drafts again at the end
   (this part has not been run yet).
-- **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`.
+- **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`. Checked on the real server: 403 before, 200 after, and a foreign name still gets 403.
 - **Strata's "reading the prompt" moves on inside a piece** (#43, [patch 10](patches/strata/README.md)): no more 30 s that look like a hang. The speed is the same.
 - **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. Compiles for the CPU part and with CUDA 13.1 for RTX 20 and 30; **speed not measured.**
 
