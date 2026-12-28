@@ -79,6 +79,7 @@ HOST_KV = [("window in RAM: its CPU part waits on a thread of its own", {"STRATA
 HOST_KV_FAST = ("window in RAM: a faster CPU part (AVX2)", {"STRATA_HA_Q8_FAST": "1"})
 SEARCH = [("window search: 8 rows at once", {"STRATA_QSA_SCORE_ROWS": "8"}), ("window search: 24 rows at once", {"STRATA_QSA_SCORE_ROWS": "24"})]
 GATHER_AT = ("window search: only the chosen cells, from 16384 tokens on", {"STRATA_CUDA_QSA_GATHER": "16384"})
+GATHER_FAR = ("window search: only the chosen cells, from 65536 tokens on", {"STRATA_CUDA_QSA_GATHER": "65536"})
 DRAFTS_ON = [("drafts: always, also after many wrong ones", {"STRATA_MTP_ADAPT": "0"}), ("drafts: chosen from all words", {"STRATA_MTP_FULL_VOCAB": "1"})]
 DRAFTS_GEMM = ("drafts: checked by the prompts' kernels", {"STRATA_VERIFY_GEMM": "2"})
 # patch 20; the second number: experts of a layer that stay on the card meanwhile
@@ -119,7 +120,8 @@ ROUNDS = "changes the answers a little"
 LATER = OURS[-1]  # Strata's counterpart (ADAPT_LAG) brought 28.4 -> 31.7 tok/s on a GTX 1660 (issue #39), so --quick tries it too
 # what Strata did there as a running server, tuned (issue #39): (tokens read, tok/s reading, tok/s writing), unseen and with most of it in the cache
 STRATA_1660 = ((16023, 154, 28.3), (2830, 310, 33.1))
-GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # the engine calls it experimental: "check" compares the answers
+GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # from 102400 tokens on. The engine calls it experimental: "check" compares the answers
+FAR = 120000  # tokens of the prompt that shows what GATHER and GATHER_FAR give; an RTX 3060 needs 2 minutes for it, a GTX 1660 about 7
 CHECKED = {k for _, env in SWITCHES + OURS + BLOCKS + PROMPTS + SYSTEM + KERNELS + HOST_KV + SEARCH + DRAFTS_ON + WAVES + [GATHER, LEND, GROW] for k in env} | {x[1] for x in SET} | {"STRATA_HA_THREADS", "STRATA_MLOCK_EXPERTS"}
 HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95, "all": 0.95, "quick": 0.8, "share": 0.8}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
 TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f behind the long prompt", "read": "reads the long prompt at %.0f",
@@ -142,13 +144,14 @@ def start_config(argv):
     ap = R.run_parser("tune")
     ap.add_argument("--tokens", type=int, default=256)
     ap.add_argument("--fill", type=int)
+    ap.add_argument("--far", type=int, default=FAR)
     ap.add_argument("--goal", type=float, default=0)
     ap.add_argument("--prompt", action="store_true")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--fresh", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
-    own = ("set", "port", "dry_run", "tokens", "fill", "goal", "prompt", "quick", "fresh")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -329,14 +332,36 @@ def opening(a, first):
     return card
 
 
+def usual_options(a, card):
+    """what "rusting run" adds by itself for this card and window: {option: value}"""
+    return dict(R.long_window(a.ctx * max(a.parallel or 1, 1), card[2], a.plain))
+
+
+def usual_env(t, card):
+    """the switches of our patches that it sets by itself"""
+    usual = usual_options(t.a, card)
+    in_ram = (t.on("--kv-host") or usual.get("--kv-host") or "none") != "none"
+    return {} if t.a.plain else R.our_switches(card[2], [card[1]], in_ram or bool(usual) and card[2] > R.SMALL, in_ram)
+
+
+def one_draft(a, card):
+    """does "rusting run" start with an MTP draft by itself?"""
+    return 0 < card[2] < R.LARGE and not a.plain and (a.parallel or 1) == 1
+
+
+def drafting(t, card):
+    n = t.on("--mtp")
+    return bool(t.on("--bridge") or t.on("--specfit") or (one_draft(t.a, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"] if n is None else n))
+
+
 def chunks(t, card, **how):
     """other sizes of the pieces in which a prompt is read"""
-    usual = dict(R.small_card(t.a.ctx, card[2], t.a.plain)).get("--chunk")
+    usual = usual_options(t.a, card).get("--chunk")
     if usual == "dynamic":  # a prompt borrows the experts' room (patch 16), at most for so many tokens
         size = {} if t.on("--chunk") in (None, "dynamic") else {"--chunk": "dynamic"}  # from another start: go to dynamic too
         if size:
             t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, **how)
-        for n in lent(t):
+        for n in lent(t, card):
             t.go("prompts: up to %s tokens at once" % n, size, {"STRATA_CHUNK_MAX": n}, **how)
         return t.go(*FIXED, **how)
     for n in CHUNKS[:2] if t.a.quick else CHUNKS:
@@ -364,13 +389,14 @@ def boards(t):
 
 def waves(t, card, **how):
     """prompts layer by layer (patch 20). They need the room that the experts lend (patch 16), so that is switched on with it where it is not"""
-    if R.small_card(t.a.ctx, card[2], t.a.plain) and not t.a.plain or t.on("--chunk") == "dynamic":
+    if (t.on("--chunk") or usual_options(t.a, card).get("--chunk")) == "dynamic" or R.long_window(t.a.ctx, card[2]) and not t.a.plain:
         for label, env in WAVES[:1] if t.a.quick else WAVES:
             t.go(label, {"--chunk": "dynamic"}, dict(BORROW[2], **env), **how)
 
 
-def lent(t):
-    return ("4096",) if t.a.quick else ("1024", "4096")
+def lent(t, card):
+    """other limits for the pieces than the one that "rusting run" sets (GTX 16: 2048, else 4096)"""
+    return [n for n in (("2048", "4096") if t.a.quick else ("1024", "2048", "4096")) if n != usual_env(t, card).get("STRATA_CHUNK_MAX")]
 
 
 def tune(argv):
@@ -428,7 +454,7 @@ GREDO = {"--chunk": "512"}
 def tune_all(argv):
     a, first = start_config(argv)
     card = opening(a, first)
-    if dict(R.small_card(a.ctx, card[2], a.plain)) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
+    if card[2] <= R.SMALL and usual_options(a, card) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
         if os.environ.get("TUNE_START") != "engine":  # the tests: their stand-in's speeds are made for the engine's usual start
             first["args"].update(GREDO)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
@@ -452,6 +478,8 @@ def tune_all(argv):
         n = users["config"]["args"]["--parallel"]
         path = write_start(users["config"], "%s chats at once: %s tok/s" % (n, TIMES["all"] % users["all"]), START_USERS)
         say("several users: %s\nstart it: bin/bun-engine start rusting --users %s   (%s)" % (", ".join(TIMES[k] % users[k] for k in ("all", "wait", "busy", "again") if k in users), n, path))
+        say("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
+            ": as good here, and each reply comes faster. Several at once then only help against waiting"))
 
 
 def together(fill):
@@ -526,6 +554,25 @@ def chats_at_once(t, fill):
     return u.best
 
 
+def far_away(t, card, far):
+    """the search of the window far into a long prompt. Loading only the picked cells starts at 65536 tokens there, so a prompt of 22500 says nothing about it"""
+    t.say("now behind a prompt of about %d tokens; each reads for minutes" % far)
+    near, name = t.best, "STRATA_CUDA_QSA_GATHER"
+    r = t.measure("the best so far", near["config"], far)
+    if "error" in r:
+        return t.say("failed: %s\nwarning : a prompt of this length does not run; see %s/tune.log" % (r["error"], R.STATE))
+    t.keep(r, anew=True)
+    t.say("%s tok/s" % ", ".join(TIMES[k] % r[k] for k in TIMES if k in r))
+    now = t.set(name) or usual_env(t, card).get(name) or "0"
+    if now != "0":
+        t.go("window search: all cells, also far into a prompt", env={name: "0"}, key="read", margin=1.03, fill=far)
+    if now != "65536":
+        t.go(GATHER_FAR[0], env=GATHER_FAR[1], key="read", margin=1.03, fill=far)
+    if now != "auto":
+        t.go("window search: only the chosen cells, from 102400 tokens on", env=GATHER[1], key="read", margin=1.03, fill=far)
+    t.keep(dict(near, config=t.best["config"]), anew=True)  # the speeds at the end are those of an ordinary prompt
+
+
 def tries(t, card, fill):
     """one setting after the other. a.quick: only those that mattered in the reports from a GTX 1660 (issues #30, #31 and #39)"""
     a, small, alone, several = t.a, card[2] <= R.SMALL, (t.a.parallel or 1) == 1, "," in str(card[0])
@@ -540,7 +587,7 @@ def tries(t, card, fill):
             t.go("layers: %s %% on the two cards" % share.replace(",", " and "), {"--split": share})
     if not a.chunk:  # first what reading depends on: it also decides how much room the experts have
         chunks(t, card)
-    usual = dict(R.small_card(a.ctx, card[2], a.plain))
+    usual = usual_options(a, card)
     in_ram = (t.on("--kv-host") or usual.get("--kv-host") or "none") != "none"
     if alone and (t.on("--chunk") or usual.get("--chunk")) != "dynamic":  # that one lends the buffer by itself
         t.go(LEND[0], env=LEND[1])
@@ -549,8 +596,10 @@ def tries(t, card, fill):
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
     if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
+        if one_draft(a, card):  # it starts with one
+            t.go("drafts: none", {"--mtp": 0})
         for n in (1, 2) if a.quick else (1, 2, 3):
-            if not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
+            if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
                 break
         if not a.quick:
             t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"})
@@ -571,7 +620,7 @@ def tries(t, card, fill):
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
         for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS:
             t.go(label, env=env)
-        if t.on("--mtp") or t.on("--bridge") or t.counting:
+        if drafting(t, card) or t.counting:
             for label, env in DRAFTS_ON:
                 t.go(label, env=env)
             t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)
@@ -584,8 +633,7 @@ def tries(t, card, fill):
             physical, logical = cores()
             if logical > physical:
                 t.go("window in RAM: its CPU part on %d threads" % physical, env={"STRATA_HA_THREADS": str(physical)})
-        drafts = t.on("--mtp") or t.on("--bridge") or t.on("--specfit")
-        ours = dict(R.SMALL_ENV, **(R.LONG_ENV if in_ram else {})) if small and not a.plain else {}  # what "rusting run" sets by itself
+        drafts, ours = drafting(t, card), usual_env(t, card)
         for label, name, on, off, why in SET:
             if (in_ram or name != "STRATA_KV_STEPS") and (drafts and a.ctx > 32768 or t.counting or name != "STRATA_MTP_WINDOW"):
                 now = t.set(name) or ours.get(name)
@@ -617,7 +665,8 @@ def tries(t, card, fill):
         else:
             t.keep(r, anew=True)
             t.say("%s tok/s" % ", ".join(TIMES[k] % r[k] for k in TIMES if k in r))
-            t.go(GATHER[0], env=GATHER[1], key="read", margin=1.02, fill=fill)
+            if not small and not in_ram and usual and not a.kv_host:
+                in_ram = t.go("the window in RAM (--kv-host all)", {"--kv-host": "all"}, key="filled", margin=1.03, fill=fill)
             if not a.chunk:
                 chunks(t, card, key="read", margin=1.05, fill=fill)
             waves(t, card, key="read", margin=1.02, fill=fill)
@@ -634,8 +683,13 @@ def tries(t, card, fill):
                 t.go(INDEX[0], env=INDEX[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
             if not a.quick:
                 t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer=ROUNDS)
-                if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
-                    t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
+                if not a.kv and not a.fast and a.ctx >= R.LONG:
+                    if (t.on("--kv") or usual.get("--kv")) == "q4":
+                        t.go("the window in 8 bits (--kv q8)", {"--kv": "q8"}, key="filled", fill=fill, offer="it takes twice the RAM")
+                    else:
+                        t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
+    if not a.quick and min(a.far, a.ctx - 8192) >= 80000:
+        far_away(t, card, min(a.far, a.ctx - 8192))
     running(t, card)
     return t
 
@@ -658,7 +712,7 @@ def tune_prompt(argv):
             speeds.append(got["prompt_per_second"])
         return {"read": sum(speeds[1:]) / 2, "read_n": got["prompt_n"]}
 
-    usual = dict(R.small_card(a.ctx, card[2], a.plain)).get("--chunk")
+    usual = usual_options(a, card).get("--chunk")
     t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 14 + (card[2] <= R.SMALL) + 2 * ("RTX 20" in card[1])))
 
     def go(label, args=None, env=None, offer=""):
@@ -682,7 +736,7 @@ def tune_prompt(argv):
     where(start["config"])
     go(GATHER[0], env=GATHER[1])
     if usual == "dynamic" and not t.on("--chunk"):
-        for n in lent(t):
+        for n in lent(t, card):
             go("up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n})
         go(*FIXED)
     if usual == "dynamic":

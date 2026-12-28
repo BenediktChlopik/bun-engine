@@ -4,7 +4,7 @@ State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 25 patches in [`
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card of 8 GB or less, so on both target cards: 02, 12, 14, 15 (its first switch) and 16. Always on: 13 and 18, two fixes.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch) and 16; with the window in RAM, as on both 6 GB cards, also 14. Always on: 13 and 18, two fixes.
 - **Off until you ask:** 01, 03 to 11 and 19 to 24. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).

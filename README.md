@@ -884,15 +884,17 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | What it tries | kept or only told |
   |---|---|
-  | 1 to 3 MTP drafts, drafts from the text, DraftBridge, SpecFit | kept if faster |
-  | prompts in pieces of up to 1024 or 4096 tokens (2048 is where it starts on a 6 GB card), or always 512 as in 1.9.0 | kept if faster |
+  | no, 2 or 3 MTP drafts (it starts with one), drafts from the text, DraftBridge, SpecFit | kept if faster |
+  | prompts in pieces of up to 1024, 2048 or 4096 tokens, or always 512 as in 1.9.0 | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
   | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
   | 85, 43 and 170 MB of the window on the card, as much as 8,192, 4,096 and 16,384 tokens take: 8,192 was the best size with Strata on a GTX 1660 ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) | kept if faster |
   | our [patches](RUSTING_PATCHES.md) that are off: a prompt buffer of its own that holds experts in between (instead of borrowing their room), an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
   | our patches that `rusting run` sets on a small card, each once without it | left out if that is faster |
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
-  | `--prefill-cpu`, the window in 4 bits, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | behind a prompt of 120,000 tokens (`--far N`, 0 = never): the attention loads only the cells it has picked, from token 65,536 or 102,400 on. Each of these tries reads for 2 minutes on an RTX 3060, about 7 on a GTX 1660 | kept if faster |
+  | on a card above 8 GB: the window in RAM instead of on the card | kept if faster |
+  | `--prefill-cpu`, the window in 4 instead of 8 bits or the other way round, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
   | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660 | kept if faster |
   | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
   | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
@@ -943,8 +945,8 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   drafts, so `all` puts the GTX 16 first. `--split 40,60` sets the layers per card by hand, `bin/bun-engine rusting tune --cards all` tries that too. **On 16 GB of RAM one model on both is the safer
   choice;** what two servers need there is not measured. Then `bin/bun-engine start pool` (check: `ready   : qwen`). Checked with two simulated cards (right answers), never on real ones.
 - **Model files elsewhere:** the [usual folders](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
-- **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk dynamic` and the switches of [our patches](patches/rustingstrata/README.md); the
-  window is then in RAM. Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
+- **256K is the default.** What that needs on your card is set by itself ([table](#all-three-cards-best-settings-several-users-window)): on 8 GB or less `--kv-host all --chunk dynamic` (the window in RAM, in 4 bits below 24 GB of RAM, else in 8), below 24 GB
+  `--kv q8 --chunk dynamic`, on both one MTP draft and the switches of [our patches](patches/rustingstrata/README.md). Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
 - <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft:
 
@@ -994,12 +996,8 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 | `STRATA_CUDA_QSA_GATHER=65536` for long prompts | try it, small gain likely | try it, never measured | yes: 781 → 950 tok/s at 128K ([#377](https://github.com/RustingStudio/RustingStrata/pull/377)) |
 | users at once | 1, the others wait | 1, the others wait | 4, with 64K each |
 
-```bash
-bin/bun-engine rusting run --kv q4 --mtp 1                                             # GTX 1660
-bin/bun-engine rusting run --kv q4 --mtp 1 --set STRATA_CHUNK_MAX=4096                 # RTX 2060
-bin/bun-engine rusting run --kv q8 --chunk 4096 --mtp 1 --set STRATA_CUDA_QSA_GATHER=65536 -- --cache-ram 2048    # RTX 3060, one user
-bin/bun-engine rusting run --parallel 4 --ctx 65536 --kv q8 --chunk 2048 -- --cache-ram 2048                      # RTX 3060, four users
-```
+**`bin/bun-engine start rusting` now sets all of this by itself** (`--dry-run` shows it), except several users: `start rusting --users 4 --ctx 65536` on an RTX 3060. The window is in 4 bits only on a 6 or 8 GB card in a PC with less than 24 GB of RAM;
+`--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 - **RTX 3060:** the window in 8 instead of 16 bits took one owner from 52 to 72-73 tok/s at 256K ([fork](https://github.com/nzxl101/RustingStrata/tree/rtx3060-12gb-qwen4-35b), larger file, 32 GB of RAM). For one fast chat Strata is ahead
   on this card: 121-125 tok/s in short chats against 66-70.
@@ -4255,6 +4253,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **`rusting run` starts each card with the settings of the [research](#all-three-cards-best-settings-several-users-window):** an RTX 3060 keeps the window in 8 instead of 16 bits and gets our memory switches, a 6 GB card in a PC with 16 GB of RAM keeps it in 4 bits,
+  all use one MTP draft, and an RTX 2060 reads up to 4,096 tokens at once. `--specfit` now really decides the number of drafts. `rusting tune` also measures behind a prompt of 120,000 tokens and compares several chats at once with a queue. **Not run on a card.**
 - **[All three cards researched](#all-three-cards-best-settings-several-users-window)** (GTX 1660, RTX 2060, RTX 3060): what makes Qwen4 on RustingStrata read and write faster, for one or several users, and how large the window should be.
   The RTX 3060 should start with a window in 8 instead of 16 bits; an RTX 2060 in a laptop and a GTX 1660 in a server get a server each. Nothing of it measured by us.
   **Corrected:** the simulated number of experts on a 6 GB card is 1,706, not 1,871 (5,618 on both cards, not 6,026): the experts of the layers 23 to 39 are larger than we had assumed.
