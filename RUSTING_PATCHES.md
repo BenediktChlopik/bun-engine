@@ -1,6 +1,6 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 28 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 29 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
@@ -107,6 +107,12 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 |---|---|---|
 | 17 | a request with `"latent": true` | `pool talk` hands messages from one Qwen4 to the other as vectors instead of text. Compiled, its own tests pass, never run with a model |
 
+**Qwen4 on two PCs**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 29 | the engine's `--rpc HOST:PORT`, and `rpc-worker` on the other PC | a second PC computes the first layers of Qwen4, so each PC holds only its part of the model in RAM and on its card. 1.9.1 refuses this for Qwen4 | the same bits as with the same layers on a second card of one PC |
+
 **DeepSeek V4.1 Flash**
 
 | Patch | Switch | What changes | Answers |
@@ -184,6 +190,9 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **28:** a synthetic DeepSeek model of five layers on two processes, the first one without the Engram table, gives the logits of one process bit for bit: prompts in pieces, single tokens and a second
   conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/bantam/rusting_cluster_check.py)).
   593 of the engine's library tests pass with all 28 patches; those that compile kernels were not repeated, the patch changes none. Two real PCs, a real network and the real model were never tried.
+
+- **29:** the tiny Qwen4 on the simulated GTX 1660, its first layers on a worker ([`run.py test`](tests/standin_cuda/run.py) with the engine's `tests/rpc.rs`): every logit of prompts in several pieces, of chats that go on
+  and of drafts that are checked and taken back has the same bits as with the same layers on a second card of one PC, with half of the layers on the worker and with two of eight. Two real PCs and the real model were never tried.
 
 **Two faults were found and repaired:**
 

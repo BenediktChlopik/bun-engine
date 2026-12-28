@@ -1066,7 +1066,7 @@ bin/bun-engine cluster --deepseek me@laptop                # check: "ready   : h
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the
   network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
-- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 cannot be divided this way: the engine refuses `--rpc` for models with an n-gram table in their layers.
+- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 can be divided the same way by hand since [patch 29](patches/rustingstrata/README.md), one chat at a time and never run on two PCs; a command of its own follows.
 
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 
