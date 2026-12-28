@@ -814,6 +814,11 @@ def download(args):
             with open(folder + "/loop_adapter_mlx.json") as f:
                 if json.load(f).get("sha256") != wanted:
                     die("the two files in %s do not belong together: delete them and download them again" % folder)
+    elif name == "vision":  # Qwen4's image reader, for "rusting run"
+        folder = ROOT + "/models/vision"
+        if not verify_only and not os.path.isfile(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf"):
+            fetch("ggml-org/Qwen4-35B-A3B-GGUF", "mmproj-Qwen4-35B-A3B-Q8_0.gguf", folder, "5582a44ed7ba36fa308da296ca31b1fd8874bb23")
+        check_sha256(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf", "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")
     elif name == "dflash2":  # small draft model for --dflash
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
     else:
@@ -896,6 +901,7 @@ bun-engine run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (
 bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned by "cluster" (--ctx default 16384)""",
     "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
 dflash2          a small draft model for "cluster --dflash" (instead of --mtp)
+vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked

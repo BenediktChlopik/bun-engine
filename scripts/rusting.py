@@ -26,6 +26,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
                      47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
                      and 40 % (3) less tok/s on an RTX 4070 Ti. The window takes up to 40 % (2) or 80 % (3) more RAM. Changes the answers
+       --vision X    pictures in the chat: by itself once "bin/bun-engine download vision" (614 MB) is done; off, or another mmproj file. The file
+                     is only opened while a picture is read. A chat with a picture writes without MTP drafts. Smaller pictures, fewer
+                     tokens: --set STRATA_IMAGE_MAX_TOKENS=1024 (4096; a 1920x1080 screenshot takes about 2000)
        --mtp N       draft N tokens a step (1 below 24 GB of video memory, else the engine decides; 0: none)
        --parallel N  chats answered at once, each with the whole window; their RAM grows with their length. MTP drafts then only help
                      while a single chat writes: set by itself between 8 and 24 GB, elsewhere with --mtp 1 (patch 33)
@@ -90,6 +93,8 @@ BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
 BOARDS_BUILD = STATE + "/boards"
 BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-experts.so"  # patches/tritfabric/05
 LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders 2 and 3: a loop adapter each (patch 27)
+# Qwen4's image reader, a file of its own: from "download vision", or the one of the AitherZeal model (the same file)
+VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for folder in ("vision", "qwen4-ternary")]
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
@@ -131,6 +136,14 @@ def model():
     name = "/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % quant
     usual = "%s/%s" % (folder, quant)
     return (usual if os.path.isfile(usual + name) else find_qwen(quant) or usual) + name
+
+
+def image_reader(wanted=None):
+    """the engine's --mmproj for "--vision WANTED": a file, "none", or None without one (the engine then looks beside the model)"""
+    wanted = wanted or os.environ.get("RUSTING_VISION")
+    if wanted:
+        return "none" if wanted == "off" else os.path.abspath(os.path.expanduser(wanted))
+    return next((f for f in VISION if os.path.isfile(f)), None)
 
 
 def deepseek():
@@ -215,6 +228,7 @@ def run_parser(what):
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))
+    ap.add_argument("--vision", metavar="off|FILE")
     ap.add_argument("--mtp", type=int)
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--bridge", action="store_true")
@@ -320,8 +334,8 @@ def start(argv, what):
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
-    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.mtp or (a.parallel or 1) > 1):
-        die("--fast, --bridge, --specfit, --boards, --loops, --mtp and --parallel are for Qwen4, not for --deepseek")
+    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or (a.parallel or 1) > 1):
+        die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp and --parallel are for Qwen4, not for --deepseek")
     found = cards()
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
@@ -364,6 +378,10 @@ def start(argv, what):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
+        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), None)
+        reader = None if ds or theirs else image_reader(a.vision)
+        if reader:
+            cmd += ["--mmproj", reader]
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
     for flag, value in want.items():
         if not any(x == flag or x.startswith(flag + "=") for x in extra):
@@ -398,6 +416,9 @@ def start(argv, what):
     env = card_env(use, env)
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
+    if what == "run" and not ds:
+        print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
+                              "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if mine:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
     print("command : %s" % " ".join(cmd), flush=True)
@@ -408,6 +429,8 @@ def start(argv, what):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     if what == "run" and a.loops and not os.path.isfile("%s/%d/loop_adapter_mlx.safetensors" % (LOOPS, a.loops)):
         die("no loop adapter in %s/%d: bin/bun-engine download loops" % (LOOPS, a.loops))
+    if what == "run" and not ds and reader not in (None, "none") and not os.path.isfile(reader):
+        die("no image reader at %s: bin/bun-engine download vision" % reader)
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)
     os.chdir(folder)  # whatever the server writes lands here
