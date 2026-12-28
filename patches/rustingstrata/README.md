@@ -29,6 +29,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 23 | `STRATA_SHORT_CPU=N` (1: 256), **rounds differently**: for messages below N tokens the CPU computes the experts that are not on the card, nothing is copied | ours; [Ostinato](https://arxiv.org/abs/2611.11533) |
 | 24 | `STRATA_RUN_AHEAD=1`, with `--parallel`: the chats of a step go through the layers each at its own pace. One whose experts are there runs ahead, chats that are ready at the same layer are computed together, and the SSD is read in the order in which experts are needed | ours; [Bevy](https://arxiv.org/abs/2611.04794). There a missing expert goes to the card, here into the RAM and the CPU computes it |
 | 25 | `STRATA_BOARDS=LIBRARY` (`rusting run --boards N`), `STRATA_BOARD_LAYERS=0,1,...`, **changes answers**: FPGA 1768 boards compute whole expert layers in place of the CPU. Only simulated boards so far | ours; the board code is [TritFabric patch 05](../tritfabric/README.md) |
+| 26 | no switch: CUDA kernels for Q1_0, the 1-bit type. 1.9.1 loads ISTA-DASLab's DeepSeek V4.1 Flash IQ1_S but had no CUDA kernel for 52 of its 120 expert matrices. Only DeepSeek reaches them ([`rusting run --deepseek`](../../README.md#deepseek-v41-flash-with-rustingstrata)) | ours |
 
 \* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.

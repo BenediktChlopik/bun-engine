@@ -90,6 +90,12 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|
 | 17 | a request with `"latent": true` | `pool talk` hands messages from one Qwen4 to the other as vectors instead of text. Compiled, its own tests pass, never run with a model |
 
+**DeepSeek V4.1 Flash**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 26 | none, always on | CUDA kernels for Q1_0, the 1-bit type that ISTA-DASLab's IQ1_S build uses for 52 of its 120 expert matrices ([how to run it](README.md#deepseek-v41-flash-with-rustingstrata)). Only DeepSeek reaches them; a Qwen model or draft file with Q1_0 is refused on the card as before | as the CPU computes, up to rounding |
+
 ## GTX 1660 and RTX 2060
 
 | | GTX 1660 | RTX 2060 |
@@ -147,6 +153,9 @@ A wrong token is one that the model, asked again without any shortcut, would not
   chats really ran ahead of each other), prompts with 20 (also with MTP drafts), a short message inside a long prompt with 19, and a chat that takes over another one's start with 21 give the same bits as without. With 23 the last digits differ.
   The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 997 instead of 1,482 experts stay on the card while a prompt is read.
+
+- **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
+  kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; that its Engram table in a file of its own loads with `--ple` was read in the source, not tried. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
 
 **Two faults were found and repaired:**
 
