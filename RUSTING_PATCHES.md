@@ -186,7 +186,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all but 29: 690 and 127, without 12 that need NVIDIA's compiler or a card, and the 5 with a synthetic DeepSeek model.
+- **The engine's own tests** pass with all 33 patches: 690 and 127, without 12 that need NVIDIA's compiler or a card, and the 5 with a synthetic DeepSeek model.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15, and that of 27.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
@@ -206,7 +206,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 995 instead of 1,384 experts stay on the card while a prompt is read.
 
 - **30 to 33** were checked on the simulated cards too:
-  - **30:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card.
+  - **30:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card, and with the layers run twice (27).
   - **31:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
   - **32:** of 65,536 blocks it picks the same 512 as a plain sort, and its scores and its attention differ from plain ones by less than 0.000001. NVIDIA's compiler takes the kernels, with the window in 8 and in 4 bits.
     In the whole tiny model, behind 330 tokens, the score of the best word moved by 0.3 % (by 0.04 % between the engine's own two ways), and one word of four became another one: it computes in half precision, as an RTX 20 does with the rest of a prompt anyway.
