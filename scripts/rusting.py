@@ -258,7 +258,8 @@ def our_switches(size, names, window, host):
 
 
 def slot_drafts(size, many, window, plain=False):
-    """several chats: does one that writes alone draft by itself? The draft layer takes about 250 MB, which a 6 GB card needs more for experts"""
+    """several chats: does one that writes alone draft by itself? The draft layer takes room from the experts: simulated 1412 instead of 1567 stay on a
+    6 GB card (two chats), 3968 instead of 4240 on 12 GB (four)"""
     return many > 1 and bool(window) and SMALL < size < LARGE and not plain
 
 
