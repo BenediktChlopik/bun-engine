@@ -1,10 +1,10 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 33 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 34 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34.
   Always on: 13, 18, 26 and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24 and 32. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
@@ -15,7 +15,7 @@ without one is [below](#what-was-checked).
 ```bash
 bin/bun-engine rusting build                                      # compiles with all patches; needed again after every update of them
 bin/bun-engine rusting run --set STRATA_EXPERT_TIERING=1          # one more switch
-bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 30, 31 and 33
+bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 30, 31, 33 and 34
 bin/bun-engine rusting tune                                       # tries them all, check: the line "patches :" at the end
 ```
 
@@ -89,6 +89,8 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|---|
 | 31 | none, always on | a chat put aside with its reply held the window's rows twice in `--cache-ram`; now once, so twice as many tokens fit | same |
 | 31 | `STRATA_KEEP_TURNS=1`, set | with `--parallel` the next turn does not read the last reply again (up to now only without `--parallel`). A last message that you change or send again starts where its turn began: two such points a chat, 66 MB each | same bits |
+| 34 | `STRATA_KEEP_THINKING=1`, set | an earlier reply goes into the next prompt with the tokens the model wrote, so none of its [thinking](README.md#preserved-thinking) is read again. 1.9.1 cuts the text anew and reads the whole last reply again if one token comes out differently: over the Messages API after nearly every edit of a coding agent, because it sends the arguments of a tool call sorted by name | same words |
+| 34 | `--keep-thinking` (`STRATA_KEEP_THINKING=2`) | the same for a program that leaves the thinking out: the model sees it again, as Qwen4's template means it. The window fills faster | the model knows more |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -142,7 +144,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 
 | | GTX 1660 | RTX 2060 |
 |---|---|---|
-| 02, 12, 14, 15, 16, 30, 31 set by `rusting run` | yes | yes |
+| 02, 12, 14, 15, 16, 30, 31, 34 set by `rusting run` | yes | yes |
 | 06, 32 | do nothing, the card has no tensor cores | tried by `rusting tune` and kept if faster |
 | all others | yes | yes |
 | chosen by itself with both in the PC | yes | no: `--main N`, the number of `nvidia-smi -L` |
@@ -163,6 +165,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 05 and 24 | experts that come from the SSD | 24 orders the reading by chat and layer itself; 05 then only counts for a single chat |
 | 21 and 20 | points in a long prompt | with 20 they lie every 8,192 tokens instead of 4,096 |
 | 21 and 31 | points from which a chat goes on | 21 sets them inside a long prompt, 31 behind each turn |
+| 31 and 34 | the last reply on the next turn | 31 keeps its state, 34 makes the next prompt fit it |
 | 24 and 33 | several chats that write | 33 only counts while one chat writes, 24 from two on |
 | 32 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 32 it is 8,192 unless you set it |
 | 27 and 20, 24 | the order in which layers run | with loops 20 and 24 do nothing |
@@ -186,7 +189,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all 33 patches: 690 and 127, without 12 that need NVIDIA's compiler or a card, and the 5 with a synthetic DeepSeek model.
+- **The engine's own tests** pass with all 34 patches: 694 and 128, without 12 that need NVIDIA's compiler or a card, and the 5 with a synthetic DeepSeek model.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15, and that of 27.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
@@ -212,6 +215,9 @@ A wrong token is one that the model, asked again without any shortcut, would not
     In the whole tiny model, behind 330 tokens, the score of the best word moved by 0.3 % (by 0.04 % between the engine's own two ways), and one word of four became another one: it computes in half precision, as an RTX 20 does with the rest of a prompt anyway.
   - **33:** with a tiny model whose drafts are often right, 28 of 74 were taken and every word was the one of plain steps: alone, after steps shared with another chat, beside a prompt that is being read (also layer by layer, 20) and in the next turn.
     The server gave the same nine answers with and without drafts, 53 of 116 taken.
+
+- **34:** three turns of a chat with thinking on the server with the tiny model ([`run.py turns`](tests/standin_cuda/run.py)). For a program that sends the thinking back, the second turn read 50 of 188 tokens: only the new message and the marks
+  around it. Without the patch it read 90, because it read the whole short reply again. Over the Messages API: 49 instead of 89. For a program that leaves the thinking out, with `--keep-thinking`: 50 instead of 72. With `--parallel 4` the same numbers. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
   kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.

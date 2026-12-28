@@ -1,0 +1,391 @@
+bun-engine: STRATA_KEEP_THINKING, for a chat with thinking: an earlier reply goes into the next prompt with the tokens the model wrote.
+The next prompt is text again, printed by the template and cut into tokens anew, and the cached state only counts if every token is the
+same. 1.9.1 then reads the whole last reply again, with all its thinking, when the arguments of a tool call come back in another order
+(over the Messages API it sends them sorted by name itself, so after nearly every edit or new file of a coding agent), when a number is
+printed shorter, or when the model cut a word its own way.
+1: a reply that comes back as it was sent keeps its tokens, and nothing of it is read again. The words are the same.
+2: also a reply whose thinking the program left out; the model then sees its thinking again, as Qwen4's template means it, and the window
+fills faster. Not when less than an eighth of the window would stay free, nor with --preserve-thinking false.
+Up to 64 MB of replies are kept in RAM, for each key and model on its own, and gone after a restart: do not use it with --prompt-cache.
+Text prompts with a ChatML template only (Qwen3.5 to Qwen4). Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 6fe70f1..a2a09d7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -36,6 +36,7 @@ pub mod cpu_worker;
+ pub mod serve;
+ pub mod serve_rules;
+ pub mod run_ahead;
++pub mod replies;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/main.rs b/src/main.rs
+index ded7df5..5a4b9df 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,7 +1,7 @@
+ use clap::{Args, Parser, Subcommand};
+ use anyhow::Context;
+ mod score;
+-use rusting_strata::{spark, memory};
++use rusting_strata::{spark, memory, replies};
+ use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
+ use std::cell::RefCell;
+ use std::process::{Command, Stdio};
+@@ -7296,6 +7296,20 @@ fn split_think(open: bool, text: &str) -> (String, String) {
+     (r, a)
+ }
+ 
++/// bun-engine: a finished reply as the program sends it back in its next request. `text`: the reply without its tool calls, thinking
++/// included. `sorted`: over the Messages API, where the arguments of a call go out in the order of their names.
++fn sent_back(think_open: bool, text: &str, calls: &[(String, String)], sorted: bool) -> anyhow::Result<Msg> {
++    let (reasoning, answer) = split_think(think_open, text);
++    let calls: Vec<_> = calls.iter().map(|(name, args)| {
++        let args = if sorted { serde_json::from_str(args).unwrap_or(json!({})).to_string() } else { args.clone() };
++        json!({"function": {"name": name, "arguments": args}})
++    }).collect();
++    let mut m = json!({"role": "assistant", "content": answer});
++    if !reasoning.is_empty() { m["reasoning_content"] = reasoning.into(); }
++    if !calls.is_empty() { m["tool_calls"] = calls.into(); }
++    Msg::from_json(&serde_json::from_str(&m.to_string())?)
++}
++
+ /// The content of a whole Messages API reply: the reasoning as a `thinking` block (its signature empty: a local model
+ /// has none to give), then the answer as a `text` block, then the tool calls.
+ fn anthropic_content(reasoning: &str, text: &str, uses: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+@@ -7880,7 +7894,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 if images.is_empty() {
+                     // The history (for the tokens `chat` reuses) beside the prompt: each is ~30 ms at 64K tokens.
+                     let history = tpl.prompt(jinja, &req.messages[..n_hist], &req.tools, think, preserve, false).unwrap_or_default();
+-                    let (ids, h) = rayon::join(|| tok.encode(&prompt), || tok.encode(&history));
++                    // bun-engine, `STRATA_KEEP_THINKING`: the earlier replies with the tokens the model wrote, so that the cached state fits.
++                    let mut kept = match replies::asked() {
++                        0 => vec![],
++                        _ if !prompt.starts_with(&history) => vec![],
++                        n => replies::KEPT.lock().unwrap().find((who.id, replies::model_key(name)), &prompt, n > 1 && preserve),
++                    };
++                    let cut = |kept: &[replies::Span]| rayon::join(|| replies::encode(&prompt, kept, |t| tok.encode(t)), || replies::encode(&history, kept, |t| tok.encode(t)));
++                    let (mut ids, mut h) = cut(&kept);
++                    // Thinking that the program left out comes back only while an eighth of the window stays free.
++                    if kept.iter().any(|s| s.restored) && ids.as_ref().is_ok_and(|i| i.len() > e.ctx - e.ctx / 8) {
++                        kept.retain(|s| !s.restored);
++                        (ids, h) = cut(&kept);
++                    }
++                    if !kept.is_empty() {
++                        detail!("kept replies: {} in this prompt, {} tokens as the model wrote them; the thinking of {} was left out by the program", kept.len(),
++                            kept.iter().map(|s| s.ids.len()).sum::<usize>(), kept.iter().filter(|s| s.restored).count());
++                    }
+                     hist_ids = h?;
+                     return Ok((None, None, ids?));
+                 }
+@@ -7986,6 +8016,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 smp.latent = Some(rusting_strata::latent::Trace::new(mix));
+             }
+             if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
++            // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
++            let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
+             let mut think = Think::new(think_open);
+             let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
+             let sys_ids = tok.encode(&system)?;
+@@ -8155,6 +8187,18 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 None => hold.rest(),
+             };
+             let called = calls.is_some() && (whole || stop);
++            // bun-engine, `STRATA_KEEP_THINKING`: the reply's own tokens, for the next prompt that has it. Not one that ends in the middle of
++            // its thinking or in a stop string, nor one of which the program gets only a part: the next prompt would say something else.
++            if replies::asked() > 0 && !open && images.is_empty() && hold.stop_sequence().is_none() && (calls.is_none() || whole)
++                && (!think_open || hold.text.contains("</think>")) && tok.token_id(replies::END).is_some_and(|t| tok.is_special(t)) {
++                let (text, uses) = calls.as_ref().map_or((&hold.text, &[][..]), |c| (&c.0, &c.1[..]));
++                if let Ok(m) = sent_back(think_open, text, uses, anth) {
++                    let bare = m.reasoning.is_some().then(|| with_reply(Msg { reasoning: None, ..m.clone() })).flatten();
++                    if let Some(full) = with_reply(m) {
++                        replies::KEPT.lock().unwrap().keep((who.id, replies::model_key(name)), &prompt, &full, bare.as_deref(), &out);
++                    }
++                }
++            }
+             last.completion_tokens = out.len();
+             last.finish = if called { "tool_calls" } else if stop { "stop" } else { "length" }.into();
+             let timings = llama_timings(&last, draft_counts.map(|(_, proposed, accepted)| (proposed, accepted)));
+@@ -8268,6 +8312,76 @@ fn qwen4_tool_stream_flushes_pending_text() {
+     }
+ }
+ 
++/// bun-engine, `STRATA_KEEP_THINKING`: a reply with thinking and a tool call goes to a program and comes back in its next request, over both
++/// APIs. As plain text the next prompt has other words than the model wrote (its arguments in another order, a number cut short, or no
++/// thinking), so its cached state would not fit; with the kept reply the prompt goes on from the model's own tokens.
++#[test]
++fn a_reply_comes_back_as_the_model_wrote_it() {
++    use serde_json::Value;
++    let tpl = Template::Qwen4 { effort: None };
++    let tools = json!([{"type": "function", "function": {"name": "Edit", "description": "", "parameters": {"type": "object", "properties": {
++        "file_path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"}, "at": {"type": "number"}}}}}]);
++    let call = "<tool_call>\n<function=Edit>\n<parameter=file_path>\na.rs\n</parameter>\n<parameter=old_string>\nx\n</parameter>\n<parameter=new_string>\ny\n\n</parameter>\n\
++        <parameter=at>\n0.123456789\n</parameter>\n</function>\n</tool_call>";
++    let own: Vec<u32> = (100..140).collect();
++    // A token a character is enough here, with the end of a turn as one.
++    let cut = |t: &str| anyhow::Ok(t.split(replies::END).enumerate().flat_map(|(i, p)| (i > 0).then_some(1).into_iter().chain(p.chars().map(u32::from)).collect::<Vec<_>>()).collect::<Vec<u32>>());
++    for (anth, with_call, drops, fits_plain) in [(false, false, false, true), (false, false, true, false), (false, true, false, false), (true, true, false, false), (true, true, true, false), (true, false, false, true)] {
++        let what = format!("Messages API {anth}, tool call {with_call}, thinking left out {drops}");
++        let written = format!("It has to be y.</think>I change it.{}", if with_call { call } else { "" });
++        let request = |messages: Value| {
++            let body = if anth {
++                let tools: Vec<_> = tools.as_array().unwrap().iter().map(|t| json!({"name": t["function"]["name"], "input_schema": t["function"]["parameters"]})).collect();
++                serve::messages_body(json!({"messages": messages, "tools": tools, "max_tokens": 9}).to_string().as_bytes()).unwrap()
++            } else { json!({"messages": messages, "tools": tools}).to_string().into_bytes() };
++            serve::chat_request(&body).unwrap()
++        };
++        let ask = json!({"role": "user", "content": "Edit it."});
++        let first = request(json!([ask]));
++        let prompt = tpl.prompt(None, &first.messages, &first.tools, true, true, true).unwrap();
++        assert!(prompt.ends_with("<think>"));
++
++        // What the program gets, and what the server keeps of it.
++        let parsed = tpl.parse_calls(&written, &first.tools);
++        assert_eq!(parsed.is_some(), with_call, "{what}");
++        let (text, calls) = parsed.unwrap_or((written.clone(), vec![]));
++        let mut k = replies::Replies::default();
++        let m = sent_back(true, &text, &calls, anth).unwrap();
++        let print = |m: Msg| tpl.prompt(None, &[&first.messages[..], &[m]].concat(), &first.tools, true, true, false).unwrap();
++        k.keep((0, 0), &prompt, &print(m.clone()), Some(&print(Msg { reasoning: None, ..m })), &own);
++        let (reasoning, answer) = split_think(true, &text);
++        let mut back = if anth {
++            let uses = calls.iter().map(|(f, a)| json!({"type": "tool_use", "id": "toolu_1", "name": f, "input": serde_json::from_str::<Value>(a).unwrap()})).collect();
++            json!({"role": "assistant", "content": anthropic_content(&reasoning, &answer, uses)})
++        } else {
++            let calls: Vec<_> = calls.iter().map(|(f, a)| json!({"id": "call_1", "type": "function", "function": {"name": f, "arguments": a}})).collect();
++            let mut m = json!({"role": "assistant", "content": answer, "reasoning_content": reasoning});
++            if !calls.is_empty() { m["tool_calls"] = calls.into(); }
++            m
++        };
++        if drops {
++            if anth { back["content"].as_array_mut().unwrap().retain(|b| b["type"] != "thinking"); } else { back.as_object_mut().unwrap().remove("reasoning_content"); }
++        }
++
++        // The next request.
++        let next = match (anth, with_call) {
++            (true, true) => json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}),
++            (false, true) => json!({"role": "tool", "tool_call_id": "call_1", "content": "ok"}),
++            _ => json!({"role": "user", "content": "Thanks."}),
++        };
++        let second = request(json!([ask, back, next]));
++        let next = tpl.prompt(None, &second.messages, &second.tools, true, true, true).unwrap();
++        assert!(next.starts_with(&prompt), "{what}");
++        assert_eq!(next[prompt.len()..].starts_with(&written), fits_plain, "{what}: {}", &next[prompt.len()..]);
++        assert_eq!(k.find((0, 0), &next, false).len(), !drops as usize, "{what}: thinking that was left out comes back only if asked");
++        let kept = k.find((0, 0), &next, true);
++        assert_eq!(kept.iter().map(|s| s.restored).collect::<Vec<_>>(), [drops], "{what}");
++        let state = [cut(&prompt).unwrap(), own.clone()].concat();
++        assert!(replies::encode(&next, &kept, cut).unwrap().starts_with(&state), "{what}");
++        assert_eq!(replies::encode(&next, &kept, cut).unwrap()[state.len()], 1, "{what}: the end of the turn follows");
++    }
++}
++
+ #[cfg(test)]
+ mod messages_api_tests {
+     use super::*;
+diff --git a/src/replies.rs b/src/replies.rs
+new file mode 100644
+index 0000000..e8e2d6d
+--- /dev/null
++++ b/src/replies.rs
+@@ -0,0 +1,196 @@
++//! bun-engine, `STRATA_KEEP_THINKING`: the replies that this server wrote, token by token, so that the next turn finds them in the
++//! cache however the program sends them back.
++//!
++//! A chat's next prompt is text again: the program returns the thinking, the answer and the tool calls, the template prints them, and the
++//! tokenizer cuts them anew. The cached state only counts if every token comes out as the model wrote it. It does not when the arguments
++//! of a tool call come back in another order (the Messages API sorts them by name), when a number is printed shorter, when the model
++//! split a word its own way, or when the program leaves the thinking out. Then the whole reply, with all its thinking, is read again.
++//! Here the prompt's text is compared with the text that each kept reply has in it, and where both agree the model's own tokens are taken.
++use std::collections::VecDeque;
++use std::sync::{Arc, LazyLock, Mutex};
++
++/// The text that ends a turn in the templates this works with (ChatML: Qwen3.5 to Qwen4). It is one token, so the text on both sides
++/// of it is cut the same way alone as together.
++pub const END: &str = "<|im_end|>";
++/// Bytes of text and tokens that are kept, over all chats. A reply with 10,000 tokens of thinking takes about 130 KB.
++const MOST: usize = 64 << 20;
++
++/// 0: off. 1: a reply that comes back as it was sent keeps its tokens. 2: also one whose thinking the program left out; the model then
++/// sees it again, as Qwen4's template means it (`preserve_thinking`).
++pub fn asked() -> u8 {
++    static ASKED: LazyLock<u8> = LazyLock::new(|| std::env::var("STRATA_KEEP_THINKING").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
++    *ASKED
++}
++
++pub static KEPT: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
++
++struct Reply {
++    /// Whose it is: the key's number and the model.
++    of: (u64, u64),
++    /// The prompt it answered: its length in bytes and its hash.
++    at: usize,
++    hash: u64,
++    /// The reply as the template prints it in the next prompt, up to `END`: with its thinking, and with none.
++    full: String,
++    bare: Option<String>,
++    ids: Arc<[u32]>,
++}
++
++impl Reply {
++    fn bytes(&self) -> usize { self.full.len() + self.bare.as_ref().map_or(0, String::len) + 4 * self.ids.len() }
++}
++
++/// A part of a prompt's text that is a kept reply.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Span { pub from: usize, pub to: usize, pub ids: Arc<[u32]>, /** Its thinking is not in the text. */ pub restored: bool }
++
++#[derive(Default)]
++pub struct Replies { list: VecDeque<Reply>, bytes: usize }
++
++/// FNV-1a, taken up where it was left.
++fn hash(mut h: u64, text: &[u8]) -> u64 {
++    for &b in text { h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3); }
++    h
++}
++const SEED: u64 = 0xcbf29ce484222325;
++
++/// The model's part of `Reply::of`.
++pub fn model_key(name: &str) -> u64 { hash(SEED, name.as_bytes()) }
++
++impl Replies {
++    /// Keep the reply `ids` to `prompt`. `full` and `bare`: whole chats that end with the reply, printed by the template with its
++    /// thinking and without. Nothing is kept if they do not go on from the prompt.
++    pub fn keep(&mut self, of: (u64, u64), prompt: &str, full: &str, bare: Option<&str>, ids: &[u32]) {
++        let part = |chat: &str| chat.strip_prefix(prompt).and_then(|r| r.rfind(END).map(|e| r[..e].to_string()));
++        let Some(full) = part(full).filter(|f| !f.is_empty() && !ids.is_empty()) else { return };
++        let bare = bare.and_then(part).filter(|b| *b != full);
++        let r = Reply { of, at: prompt.len(), hash: hash(SEED, prompt.as_bytes()), full, bare, ids: ids.into() };
++        // The same words in the same place: the later tokens count.
++        if let Some(i) = self.list.iter().position(|x| (x.of, x.at, x.hash) == (r.of, r.at, r.hash) && x.full == r.full) {
++            self.bytes -= self.list.remove(i).unwrap().bytes();
++        }
++        self.bytes += r.bytes();
++        self.list.push_back(r);
++        while self.bytes > MOST { self.bytes -= self.list.pop_front().unwrap().bytes(); }
++    }
++
++    /// The kept replies in `prompt`, first to last. `restore`: also those whose thinking is not in it.
++    pub fn find(&self, of: (u64, u64), prompt: &str, restore: bool) -> Vec<Span> {
++        let mut mine: Vec<_> = self.list.iter().filter(|r| r.of == of && r.at < prompt.len()).collect();
++        mine.sort_by_key(|r| r.at);  // stable: of two replies to one prompt the later one stays behind
++        let (mut h, mut done, mut spans) = (SEED, 0, Vec::<Span>::new());
++        let mut i = 0;
++        while i < mine.len() {
++            let at = mine[i].at;
++            let n = mine[i..].iter().take_while(|r| r.at == at).count();
++            h = hash(h, &prompt.as_bytes()[done..at]);
++            done = at;
++            let here: Vec<_> = mine[i..i + n].iter().rev().filter(|r| r.hash == h).collect();
++            i += n;
++            if here.is_empty() || spans.last().is_some_and(|s| s.to > at) || !prompt.is_char_boundary(at) { continue; }
++            let rest = &prompt[at..];
++            let is = |t: &str| rest.strip_prefix(t).is_some_and(|r| r.starts_with(END));
++            let hit = here.iter().find(|r| is(&r.full)).map(|r| (r, r.full.len(), false))
++                .or_else(|| here.iter().filter(|_| restore).find_map(|r| r.bare.as_ref().filter(|b| is(b)).map(|b| (r, b.len(), true))));
++            if let Some((r, len, restored)) = hit { spans.push(Span { from: at, to: at + len, ids: r.ids.clone(), restored }); }
++        }
++        spans
++    }
++}
++
++/// The tokens of `text`, a prompt or the start of one, with the model's own for the replies `spans` that lie in it.
++pub fn encode(text: &str, spans: &[Span], tokens: impl Fn(&str) -> anyhow::Result<Vec<u32>>) -> anyhow::Result<Vec<u32>> {
++    let (mut ids, mut at) = (vec![], 0);
++    for s in spans.iter().take_while(|s| s.to <= text.len()) {
++        ids.extend(tokens(&text[at..s.from])?);
++        ids.extend_from_slice(&s.ids);
++        at = s.to;
++    }
++    ids.extend(tokens(&text[at..])?);
++    Ok(ids)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const A: (u64, u64) = (0, 7);
++    /// One token a character, `END` as one: what a program's text becomes.
++    fn cut(t: &str) -> anyhow::Result<Vec<u32>> {
++        Ok(t.split(END).enumerate().flat_map(|(i, p)| (i > 0).then_some(1).into_iter().chain(p.chars().map(u32::from)).collect::<Vec<_>>()).collect())
++    }
++    fn chat(turns: &[(&str, &str, &str)], last: &str) -> String {
++        turns.iter().map(|(u, r, a)| format!("<|im_start|>user\n{u}{END}\n<|im_start|>assistant\n<think>{r}</think>{a}{END}\n")).collect::<String>()
++            + &if last.is_empty() { String::new() } else { format!("<|im_start|>user\n{last}{END}\n<|im_start|>assistant\n<think>") }
++    }
++
++    /// The next prompt starts with the last prompt's tokens and the model's own, turn after turn, with the thinking and without.
++    #[test]
++    fn a_reply_keeps_its_tokens() {
++        for restore in [false, true] {
++            let mut k = Replies::default();
++            let mut state: Vec<u32> = vec![];  // what the engine has read and written
++            let mut turns: Vec<(&str, &str, &str)> = vec![];
++            for (i, (u, r, a)) in [("one", "first thought", "A."), ("two", "second", "B."), ("three", "third", "C.")].into_iter().enumerate() {
++                let sent: Vec<_> = turns.iter().map(|&(u, r, a)| (u, if restore { "" } else { r }, a)).collect();
++                let prompt = chat(&sent, u);
++                let spans = k.find(A, &prompt, restore);
++                assert_eq!((spans.len(), spans.iter().filter(|s| s.restored).count()), (i, if restore { i } else { 0 }));
++                let ids = encode(&prompt, &spans, cut).unwrap();
++                assert!(ids.starts_with(&state), "turn {i}: the state is not the start of the prompt");
++                assert!(i == 0 || cut(&prompt).unwrap().get(..state.len()) != Some(&state[..]), "turn {i}: plain text would do, too");
++                let own = [900 + i as u32, 901, 902];
++                let with = |r: &str| chat(&[sent.clone(), vec![(u, r, a)]].concat(), "");
++                k.keep(A, &prompt, &with(r), Some(&with("")), &own);
++                state = [&ids[..], &own].concat();
++                turns.push((u, r, a));
++            }
++            // The history alone, as the engine keeps it, is the start of the prompt.
++            let sent: Vec<_> = turns.iter().map(|&(u, r, a)| (u, if restore { "" } else { r }, a)).collect();
++            let (prompt, history) = (chat(&sent, "four"), chat(&sent, ""));
++            let spans = k.find(A, &prompt, restore);
++            assert!(encode(&prompt, &spans, cut).unwrap().starts_with(&encode(&history, &spans, cut).unwrap()));
++        }
++    }
++
++    /// Other words, another chat before it, another key or model, a reply that only starts the same: the text counts as it is.
++    #[test]
++    fn only_the_same_reply_in_the_same_place() {
++        let mut k = Replies::default();
++        let p = chat(&[], "one");
++        k.keep(A, &p, &chat(&[("one", "why", "Yes")], ""), Some(&chat(&[("one", "", "Yes")], "")), &[9]);
++        let n = |of, t: &[(&str, &str, &str)], restore| k.find(of, &chat(t, "two"), restore).len();
++        assert_eq!(n(A, &[("one", "why", "Yes")], false), 1);
++        assert_eq!(n(A, &[("one", "", "Yes")], false), 0, "left out thinking comes back only if asked");
++        assert_eq!(n(A, &[("one", "", "Yes")], true), 1);
++        assert_eq!(n(A, &[("one", "why", "Yes!")], true), 0);
++        assert_eq!(n(A, &[("one", "other", "Yes")], true), 0);
++        assert_eq!(n(A, &[("ONE", "why", "Yes")], true), 0);
++        assert_eq!(n(A, &[("zero", "", "No"), ("one", "why", "Yes")], true), 0);
++        assert_eq!(n((1, 7), &[("one", "why", "Yes")], true) + n((0, 8), &[("one", "why", "Yes")], true), 0);
++    }
++
++    /// Two answers to one prompt: each keeps its own tokens; with the same words the later ones count.
++    #[test]
++    fn a_second_try_counts() {
++        let mut k = Replies::default();
++        let p = chat(&[], "one");
++        let ids = |k: &Replies, r, restore| k.find(A, &chat(&[("one", r, "Yes")], "two"), restore).first().map(|s| s.ids.to_vec());
++        for (r, t) in [("why", 1), ("because", 2), ("why", 3)] {
++            k.keep(A, &p, &chat(&[("one", r, "Yes")], ""), Some(&chat(&[("one", "", "Yes")], "")), &[t]);
++        }
++        assert_eq!((ids(&k, "why", false), ids(&k, "because", false), ids(&k, "", true)), (Some(vec![3]), Some(vec![2]), Some(vec![3])));
++        assert_eq!(k.list.len(), 2);
++    }
++
++    /// The oldest go first when there is no more room.
++    #[test]
++    fn the_oldest_go_first() {
++        let mut k = Replies::default();
++        let long = "x".repeat(MOST / 3);
++        for (i, u) in ["a", "b", "c", "d"].into_iter().enumerate() { k.keep(A, &chat(&[], u), &chat(&[(u, &long, "Yes")], ""), None, &[i as u32]); }
++        assert!(k.bytes <= MOST && k.list.len() == 2, "{} bytes, {} replies", k.bytes, k.list.len());
++        assert_eq!(k.find(A, &chat(&[("d", &long, "Yes")], "e"), false).len(), 1);
++        assert_eq!(k.find(A, &chat(&[("a", &long, "Yes")], "e"), false).len(), 0);
++        assert_eq!(k.bytes, k.list.iter().map(Reply::bytes).sum::<usize>());
++    }
++}

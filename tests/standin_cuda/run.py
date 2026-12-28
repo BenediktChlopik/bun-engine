@@ -13,6 +13,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end; then one chat alone, and its next turn. Prints the answers, then who was answered when.
            Same answers = same results. ONLY=alone: only that one
+       run.py turns ENGINE [-- engine options]
+           its server and three turns of a chat with thinking, for a program that sends the thinking back, one that leaves it out, and one that
+           speaks the Messages API: how many tokens each turn reads. Compare STRATA_KEEP_THINKING=0, 1 and 2 (patch 34)
        run.py test BINARY [test options]
            an integration test of the engine that wants a card and a Qwen4 (tests/rpc.rs: "cargo test --test rpc --no-run" names the binary):
            it gets the tiny model as STRATA_RPC_QWEN4 and the stand-in as its only backend. 20 minutes for tests/rpc.rs
@@ -22,6 +25,7 @@ FK_ECHO=1: sessions and users with a model whose drafts are often right (model.p
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
+import contextlib
 import glob
 import json
 import os
@@ -67,44 +71,81 @@ def prepare(hole):
     return model, env
 
 
-def users(program, model, env, options):
+@contextlib.contextmanager
+def server(program, model, env, options, name, ctx=1024):
+    """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log"""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    url = "http://127.0.0.1:%d" % port
     open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     env.setdefault("STRATA_FIXED_EXPERTS", "1")
     env.setdefault("FK_MEM", "2000")
     env.setdefault("STRATA_EXPERT_MB", "40")
-    log = open(OUT + "/users.log", "w")
-    p = subprocess.Popen([program, "serve", "--gpu", "--backend", "cuda", "--model", model, "--ctx", "1024", "--chunk", "64", "--parallel", "4", "--vram-margin", "256",
+    log = open("%s/%s.log" % (OUT, name), "w")
+    p = subprocess.Popen([program, "serve", "--gpu", "--backend", "cuda", "--model", model, "--ctx", str(ctx), "--chunk", "64", "--vram-margin", "256",
                           "--addr", "127.0.0.1:%d" % port, "--no-webui"] + ([] if "--mtp" in options else ["--mtp", "0"]) + options, env=env, stdout=log, stderr=log)
+
+    def send(path, body=None):
+        body = None if body is None else json.dumps(body).encode()
+        return json.load(open_url(urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), body, {"Content-Type": "application/json"}), timeout=1500 if body else 2))
+
+    try:
+        while True:
+            if p.poll() is not None:
+                sys.exit("the server ended: see %s/%s.log" % (OUT, name))
+            try:
+                if send("/health").get("status") == "ok":
+                    break
+            except OSError:
+                pass
+            time.sleep(0.5)
+        yield send
+    finally:
+        p.terminate()
+        p.wait()
+
+
+def turns(program, model, env, options):
+    r = random.Random(3)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    asked = [words(12), words(4), words(4)]
+    with server(program, model, env, options, "turns", 4096) as send:  # the random words of this model become many more tokens when they are cut again
+        for way in ("thinking sent back", "thinking left out", "Messages API"):
+            said, read = [], []
+            for i, text in enumerate(asked):
+                said.append({"role": "user", "content": way + " " + text})
+                body = {"messages": said, "max_tokens": 24, "temperature": 0, "ignore_eos": True}
+                if way == "Messages API":
+                    a = send("/v1/messages", dict(body, thinking={"type": "enabled", "budget_tokens": 16}))
+                    said.append({"role": "assistant", "content": a["content"]})
+                    use = (a["usage"]["input_tokens"], a["usage"]["cache_read_input_tokens"])
+                else:
+                    a = send("/v1/chat/completions", dict(body, thinking_budget=16))
+                    m = a["choices"][0]["message"]
+                    said.append({k: v for k, v in m.items() if k != "reasoning_content" or way == "thinking sent back"})
+                    use = (a["timings"]["prompt_n"], a["timings"]["cache_n"])
+                read.append("%d of %d" % (use[0], sum(use)))
+            print("%-19s tokens read: turn 1 %s, turn 2 %s, turn 3 %s" % (way, *read))
+
+
+def users(program, model, env, options):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
     long = words(85)
     chats = [] if os.environ.get("ONLY") == "alone" else [("a", 0, words(20), 24), ("b", 0, words(24), 24), ("long", 1, long + " one", 4), ("short", 8, words(12), 4), ("again", 14, long + " two " + words(3), 4)]
-    got, began = {}, time.time()
+    got, began, send = {}, 0, None
 
     def ask(name, after, text, n, before=(), think=True):
         time.sleep(after)
         body = {"messages": [*before, {"role": "user", "content": text}], "max_tokens": n, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": think}}
         t = time.time()
         try:
-            a = json.load(open_url(urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=1500))
+            a = send("/v1/chat/completions", body)
             got[name] = (a["choices"][0]["message"], a.get("timings", {}), t - began, time.time() - began)
         except Exception as e:
             got[name] = (str(e), {}, t - began, time.time() - began)
 
-    try:
-        while True:
-            if p.poll() is not None:
-                sys.exit("the server ended: see %s/users.log" % OUT)
-            try:
-                if json.load(open_url(url + "/health", timeout=2)).get("status") == "ok":
-                    break
-            except OSError:
-                pass
-            time.sleep(0.5)
+    with server(program, model, env, ["--parallel", "4"] + options, "users") as send:
         began = time.time()
         threads = [threading.Thread(target=ask, args=c) for c in chats]
         for t in threads:
@@ -115,9 +156,6 @@ def users(program, model, env, options):
         chats += [("alone",), ("turn",)]
         ask("alone", 0, alone, 40, think=False)
         ask("turn", 0, words(5), 24, [{"role": "user", "content": alone}, got["alone"][0]] if isinstance(got["alone"][0], dict) else (), think=False)
-    finally:
-        p.terminate()
-        p.wait()
     for name, *_ in chats:
         print("%-6s %s" % (name, json.dumps(got[name][0], sort_keys=True)))
     print("answered, seconds after it was sent: " + ", ".join("%s %.0f (%s of %s tokens new)" % (n, g[3] - g[2], g[1].get("prompt_n"), (g[1].get("prompt_n") or 0) + (g[1].get("cache_n") or 0))
@@ -125,12 +163,12 @@ def users(program, model, env, options):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "turns", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
-    if what == "users":
-        return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
+    if what in ("users", "turns"):
+        return {"users": users, "turns": turns}[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")
         env.setdefault("FK_MEM", "2000")

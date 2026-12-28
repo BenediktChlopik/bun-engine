@@ -40,6 +40,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
+       --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
+                     the window. Without this option only what your program sends back counts, and is not read again (patch 34)
        --tail-skip N   leaves out CPU experts that every token ranks at N or lower (answers change a little)
        --short N       prompts below N tokens go word by word (32)
        --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
@@ -217,6 +219,7 @@ def run_parser(what):
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--specfit", action="store_true")
+    ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     for flag in VALUES:
         ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip", "--short") else str)
@@ -384,6 +387,10 @@ def start(argv, what):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
         if not a.plain and not ds and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
+        # Earlier replies keep the model's own tokens, so their thinking is not read again; 2: also where the program leaves it out. Not with a
+        # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
+        if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and not ds and "STRATA_KEEP_THINKING" not in env:
+            mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
         mine.update(settings(a))
