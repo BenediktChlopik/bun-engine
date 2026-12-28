@@ -1,5 +1,7 @@
 # Muse Glimmer 1.5 30B on GPUs + FPGAs
 
+**This page is about Muse on llama.cpp:** `bun-engine muse`, or `start muse --llama`. Without `--llama`, `start muse` runs on RustingStrata since 29 December 2026 ([how, and its limits](../README.md#rusting-muse)).
+
 [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) is a **dense** model: 52 layers, 6,656 wide, feed-forward
 size 19,968. It has no experts, so every token reads all weights (15.7 GB as Q4_K). Two 6 GB cards hold a bit more than half of them.
 
@@ -52,7 +54,7 @@ assumes enough RAM.
   1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
 
 ```bash
-bin/bun-engine build
+bin/bun-engine rusting build                              # both models run on RustingStrata there (README.md, "Muse Glimmer 30B")
 bin/bun-engine download muse
 bin/bun-engine pool plan configs/pools-rtx3060.json       # check, starts nothing
 bin/bun-engine pool up configs/pools-rtx3060.json         # needs Qwen4's engine too (rusting build)

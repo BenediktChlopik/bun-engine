@@ -25,10 +25,10 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 <details>
 <summary><b>Which guide for which hardware</b></summary>
 
-- **Fastest chat:** `strata run`, then `strata tune`
-- **GTX 1660 or RTX 2060 with little RAM or long prompts:** `rusting build`, then `start rusting`: [the third engine](#rustingstrata-the-third-engine)
+- **Qwen4 on a GTX 1660, RTX 2060 or RTX 3060:** `rusting build`, then `start qwen`, later `rusting tune`: [RustingStrata](#rustingstrata-the-third-engine), the standard engine
+- **Another engine:** `--llama` puts Qwen4 and Muse on llama.cpp, `--engine strata` puts Qwen4 on Strata ([all differences](#which-engine-start-takes))
 - **RTX 2060 (6 GB):** [its own guide](#with-the-rtx-2060)
-- **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `muse` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
+- **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `start muse --llama` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
 - **A gaming PC with an RTX 3060 beside this one:** its card joins while nobody plays, `start share` there and `pool remote` here ([how](#the-gaming-pc-helps-while-nobody-plays))
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
@@ -38,7 +38,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
   port 8081 (untested with the real model)
 - **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](#speech-text-to-speech) on the CPU, port 8082
   (untested with the real model)
-- **Muse Glimmer 30B:** `download muse`, then `muse` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
+- **Muse Glimmer 30B:** `download muse`, then `start muse`, or `start muse --llama` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU
 
@@ -46,9 +46,9 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 
 | Engine | Server names | Runs | On |
 |---|---|---|---|
-| 1. Strata | `qwen` | Qwen4 (main path), Muse | NVIDIA |
-| 2. llama.cpp | `muse`, `bantam`, `cluster`, `ternary` | Muse, other GGUF files | NVIDIA, CPU, boards |
-| 3. [RustingStrata](#rustingstrata-the-third-engine) | `rusting` | Qwen4 | NVIDIA, [boards as helpers](#rusting-boards) |
+| 1. [RustingStrata](#rustingstrata-the-third-engine), the standard | `qwen`, `muse`, `rusting` | Qwen4, Muse | NVIDIA, [boards as helpers](#rusting-boards) |
+| 2. llama.cpp | `qwen --llama`, `muse --llama`, `bantam`, `cluster`, `ternary` | Qwen4, Muse, other GGUF files | NVIDIA, CPU, boards |
+| 3. Strata | `qwen --engine strata` | Qwen4, Muse | NVIDIA |
 | 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `fpga` | ternary AitherZeal | FPGA boards, or the CPU alone |
 
 With more hardware than the target PC:
@@ -78,15 +78,14 @@ CUDA and the builds.
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS      # ~28 GB
-bin/bun-engine rusting build            # Qwen4's engine in the pool; needs Rust 1.95 and the CUDA toolkit (NixOS: in nix-shell shell-rusting.nix)
-bin/bun-engine build                    # for Muse; needs the CUDA toolkit
+bin/bun-engine rusting build            # the engine; needs Rust 1.95 and the CUDA toolkit (NixOS: in nix-shell shell-rusting.nix)
 bin/bun-engine download muse            # 11.7 GB
 bin/bun-engine pool mode bundled        # Qwen4 and Muse in one pool, one of them loaded
 bin/bun-engine start pool               # http://127.0.0.1:8000/v1, "model": "qwen"
 bin/bun-engine pool switch muse         # changes over; back: pool switch qwen
 ```
 
-[Step by step, with checks](#pool-qwen-muse). Only Qwen4: leave out the last five lines and run `bin/bun-engine start rusting` (http://127.0.0.1:8080/v1), or Strata: `strata setup` (~20 GB more), then `strata run`. Qwen4 on llama.cpp instead: `start pool --llama`. Muse is untested with the real file.
+[Step by step, with checks](#pool-qwen-muse). Only Qwen4: leave out the last four lines and run `bin/bun-engine start qwen` (http://127.0.0.1:8080/v1). On llama.cpp instead (first `bin/bun-engine build`): `start qwen --llama`, `start pool --llama`. Muse is untested with the real file.
 
 One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
 untested with our build):
@@ -143,45 +142,51 @@ On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not
 ### 1. Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 
 The main path: a GTX 1660 (6 GB, no tensor cores), with Qwen4 first and then [a pool with Qwen4 and Muse](#pool-qwen-muse). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).
-Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board; the CUDA toolkit only for Muse.
+Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board, but Rust 1.95 and the CUDA toolkit.
 [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) is the one command line: it downloads, sets up and runs the servers.
 
-**What was tested:** a user, gredo11dev, runs this path on a GTX 1660 with 31 GiB of RAM: `strata setup`, `tune`, `build` and chats of up to 168,000 tokens
-([33 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)). **Not tested:** 16 GB of RAM, NixOS with a card. We ourselves tested only with stand-ins for the cards.
+**What was tested:** a user, gredo11dev, ran both engines on a GTX 1660 with 31 GiB of RAM: RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 168,000 tokens
+([33 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)). **Not tested:** RustingStrata 1.9.1 with our patches on any card, 16 GB of RAM, NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
 | Item | Need | Check |
 |---|---|---|
-| GPU | GTX 1660 (6 GB). Strata runs on it ([user report](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)) | `nvidia-smi` lists it |
+| GPU | GTX 1660 (6 GB). RustingStrata and Strata run on it ([user report](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)) | `nvidia-smi` lists it |
 | Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | RAM | 16 GB is enough: what does not fit in it is read from the SSD (offloading), slower | `free -g` |
 | Disk | SSD with about 50 GB free; with Muse 12 GB more, and room for the CUDA toolkit and the build | `df -h .` |
-| For Muse | CUDA toolkit 12.x, clang, cmake, ninja ([packages](#1b-requirements); NixOS: `nix-shell`) | `nvcc --version` |
+| For RustingStrata | Rust 1.95 or newer and the CUDA toolkit (NixOS: `nix-shell shell-rusting.nix`) | `cargo --version`, `nvcc --version` |
+| For llama.cpp | CUDA toolkit 12.x, clang, cmake, ninja ([packages](#1b-requirements); NixOS: `nix-shell`) | `nvcc --version` |
 | Tools | git, aria2, Python 3.10 or newer with venv | `python3 -c 'import venv, ensurepip'` prints nothing |
 
 **The 256K window on 16 GB works by offloading.** The experts (about 14 GB) stay in the model file; Linux keeps as many of them in RAM as are free
 and reads the rest from the SSD, with nothing to set ([how the RAM is used](#less-ram)). The older part of the window is in RAM as well and grows
 with the chat, up to 3.4 GB at 256K. That is slower than with everything in RAM; how much is **not measured**. Setup warns that the model may not
-load or may be very slow: go on, and report what happens. Close other programs first. To save up to 1.5 GB more and keep 256K, add `--kv q4_0` to
-`start qwen` (answers change a little).
+load or may be very slow: go on, and report what happens. Close other programs first. Below 24 GB of RAM
+RustingStrata keeps the window in 4 bits by itself; with Strata add `--kv q4_0` (answers change a little).
 
-Ask the human before `download` (about 28 GB), `setup` (about 3 GB more) and `download muse` (11.7 GB). On NixOS first do [the NixOS steps](#nixos).
+Ask the human before `download` (about 28 GB) and `download muse` (11.7 GB). On NixOS first do [the NixOS steps](#nixos).
 
 **Model files already on the disk?** Skip `download`. `strata setup` and `rusting` look for both parts of UD-IQ3_XXS in this repository, the current
 folder, `~/models`, the caches of Hugging Face and LM Studio, `/models`, `/srv/models`, `/opt/models` and `/mnt/*/models`, and use them where they
 are. For any other place set `Q4_MODELS` to the folder that holds `UD-IQ3_XXS/`, also for `start`:
 
 ```bash
-Q4_MODELS=/path/to/unsloth bin/bun-engine strata setup --ctx 262144 --dry-run    # check: "model   : /path/to/unsloth/UD-IQ3_XXS (yours, not changed)"
+Q4_MODELS=/path/to/unsloth bin/bun-engine start qwen --dry-run    # check: "command :" names /path/to/unsloth/UD-IQ3_XXS/...
 ```
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS
-bin/bun-engine strata setup --ctx 262144 --dry-run     # check: "model   : .../UD-IQ3_XXS (yours, not changed)"; "--gpu N" is the GTX 1660
+bin/bun-engine rusting build                           # several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: a line starting with "built   :"
+bin/bun-engine start qwen --dry-run                    # check: "card    :" says GTX 1660, "command :" names the model file
+bin/bun-engine start qwen                              # check: "ready   : http://127.0.0.1:8080/v1"; the window is 256K by itself
+```
+
+**On another engine:** `start qwen --llama` (llama.cpp, after `build`), or Strata, which needs no Rust and no CUDA toolkit, but about 3 GB more on the disk:
+
+```bash
 bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
-bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the GTX 1660 computes;
-                                                       # "window" says 262144 tokens, 8192 of them on the card. A RAM warning is expected
-bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
+bin/bun-engine start qwen --engine strata --ctx 262144 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
 The engine versions this was written for, and how to go back after a bad update: [Recorded versions](#recorded-versions-27-december-2026).
@@ -194,7 +199,8 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
 ```
 
-`bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `experts via mmap` means that they are read from the model file:
+`bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. Faster settings for this PC: `bin/bun-engine rusting tune --quick`; `start qwen` uses them
+from then on. In Strata's log (`runs/strata/src/terminal/strata-*.log`), `experts via mmap` means that they are read from the model file:
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
 
@@ -206,10 +212,9 @@ One address for both models. With 16 GB of RAM **one of them is loaded at a time
 ```bash
 bin/bun-engine stop qwen                               # the pool needs the card
 git submodule update --init                            # if the clone was made without the submodules
-bin/bun-engine rusting build                           # Qwen4's engine in the pool; several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
-bin/bun-engine build                                   # Muse's engine; takes long. Check: no error at the end
+bin/bun-engine rusting build                           # the engine of both; several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 bin/bun-engine download muse                           # 11.7 GB. Check: "checksum ok"
-CARDS=0 bin/bun-engine start muse --ctx 262144 --dry-run    # check: a plan, no error
+bin/bun-engine start muse --dry-run                    # check: "command :" names the model file, no error
 bin/bun-engine pool mode bundled                       # check: "mode    : bundled", then a line for qwen and one for muse
 bin/bun-engine start pool                              # check: "ready   : qwen"
 curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
@@ -220,10 +225,11 @@ bin/bun-engine pool                                    # what there is and what 
 ```
 
 - **The address is port 8000**, not 8080. A request for the model that is not loaded gets HTTP 503; it does not load it.
-- **Muse is slow on a 6 GB card:** 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it. These are estimates for a 16K window; Muse has never run here with the real file.
-- **Muse's 256K window does not fit?** Take a smaller one: `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
+- **Muse is slow on a 6 GB card:** on llama.cpp by our estimate 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it, at 16K. On RustingStrata nobody has measured or estimated it, and it has [limits](#rusting-muse).
+  Muse has never run here with the real file.
+- **Muse on llama.cpp instead** (`bin/bun-engine build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
 - **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
-- **In the pool Qwen4 runs on RustingStrata,** with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
+- **In the pool both run on RustingStrata,** Qwen4 with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
   Strata: [how](#pool-engines). A pool file from before 29 December keeps its engine until you run `pool mode` again.
 - `bin/bun-engine stop pool` ends it. `pool mode` replaces `runs/pools.json` and keeps the old one as `.bak`.
 
@@ -240,35 +246,34 @@ window in 4 bits and 31 GB of RAM ([what others found](#faster-on-a-gtx-1660-or-
 nvidia-smi -L                                          # check: "GPU 0: NVIDIA GeForce RTX 2060"
 ```
 
-**2. With Strata** (start here; needs no CUDA toolkit):
+**2. With RustingStrata,** the standard (needs Rust 1.95 and the CUDA toolkit, on NixOS `nix-shell shell-rusting.nix`):
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS                     # about 28 GB, ask first; skip it if the files are there
+bin/bun-engine rusting build                           # check: a line starting with "built   :"
+bin/bun-engine start qwen --main 0                     # check: "card    : 0 (NVIDIA GeForce RTX 2060)" and "ready"
+bin/bun-engine stop qwen                               # the tuning needs the card for itself
+bin/bun-engine rusting tune --quick --main 0           # check: "best    :" and "goal    :"
+bin/bun-engine rusting check
+bin/bun-engine start qwen                              # the tuned settings remember the card
+```
+
+**3. Or with Strata** (needs neither Rust nor the CUDA toolkit):
+
+```bash
 bin/bun-engine strata setup --main 0 --dry-run         # check: "--gpu 0"
 bin/bun-engine strata setup --main 0                   # check: the last line starts with "ready"
-bin/bun-engine start qwen --main 0 --helpers none      # check: "ready   : http://127.0.0.1:8080/v1"
+bin/bun-engine start qwen --engine strata --main 0 --helpers none      # check: "ready   : http://127.0.0.1:8080/v1"
 bin/bun-engine stop qwen                               # the tuning needs the card for itself
 bin/bun-engine strata tune --quick --main 0 --helpers none    # check: "best    :" and "goal    :"
 bin/bun-engine strata check                            # check: "same answers"
-bin/bun-engine start qwen                              # now with the tuned settings
-```
-
-**3. Or with RustingStrata** (less RAM; needs Rust 1.95 and the CUDA toolkit, on NixOS `nix-shell shell-rusting.nix`):
-
-```bash
-bin/bun-engine stop qwen
-bin/bun-engine rusting build                           # check: a line starting with "built   :"
-bin/bun-engine start rusting --main 0                  # check: "card    : 0 (NVIDIA GeForce RTX 2060)" and "ready"
-bin/bun-engine stop rusting
-bin/bun-engine rusting tune --quick --main 0           # check: "best    :" and "goal    :"
-bin/bun-engine rusting check
-bin/bun-engine start rusting                           # the tuned settings remember the card
+bin/bun-engine start qwen --engine strata              # now with the tuned settings
 ```
 
 - **Both cards in the PC:** without `--helpers none` Strata computes on the RTX 2060 and the GTX 1660 holds experts; that is the faster way by the
   estimate (55-79 tok/s). RustingStrata is started on one card here and takes the GTX 1660 by itself, so `--main` is needed for the RTX 2060.
-- **To stay on the GTX 1660 alone:** its number with `--main N` in `strata setup`, and `--main N --helpers none` in `start qwen`.
+- **To stay on the GTX 1660 alone:** its number with `--main N` in `strata setup`, and `--main N --helpers none` in `start qwen --engine strata`.
 - **Settings for 6 GB come by themselves:** Strata keeps 8,192 tokens of the window on the card, RustingStrata keeps the window in RAM and
   lets a prompt borrow the experts' room ([what is set](patches/rustingstrata/README.md)).
 - **An RTX 2060 with 12 GB** counts as a larger card: Strata then keeps 32,768 tokens there, and RustingStrata decides by itself.
@@ -290,7 +295,7 @@ bin/bun-engine strata tune --prompt    # up to an hour; check: the line starting
 bin/bun-engine strata check            # are the answers still the same? Some of these settings round differently
 ```
 
-Then `bin/bun-engine start qwen` uses what it found. Run a plain `strata tune` before it, not after: that one starts over. Nobody has run `tune --prompt` on a card yet.
+Then `bin/bun-engine start qwen --engine strata` uses what it found. Run a plain `strata tune` before it, not after: that one starts over. Nobody has run `tune --prompt` on a card yet.
 
 For long prompts try [RustingStrata, the third engine](#rustingstrata-the-third-engine): on the same GTX 1660 it read a prompt of 22.5K tokens at 366 tok/s with 7.7 GiB of RAM. The user
 is no longer sure that this prompt was new to the engine, so it should be measured again.
@@ -361,8 +366,8 @@ Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file
 git submodule update --init
 bin/bun-engine build                             # needs the CUDA toolkit
 bin/bun-engine download muse                          # ternary hybrid
-CARDS=0 bin/bun-engine start muse --dry-run           # check: a plan, no error
-CARDS=0 bin/bun-engine start muse --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
+CARDS=0 bin/bun-engine start muse --llama --dry-run           # check: a plan, no error
+CARDS=0 bin/bun-engine start muse --llama --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 Quality and the other files: [docs/muse.md](docs/muse.md#the-model-files).
 
@@ -381,7 +386,7 @@ For a PC whose only card is an RTX 3060 12 GB (not this PC's usual card). Follow
 [section 0](#0-ground-rules-for-the-agent). One model runs at a time: both listen on port 8080, and together they do not fit the card.
 **Nothing here has run on an RTX 3060 with this repository**, so there is no measured speed of ours.
 
-| Item | Qwen4 (Strata) | Muse Glimmer 30B (llama.cpp) |
+| Item | Qwen4 (here on Strata; standard: RustingStrata, `rusting build`, then `start qwen`) | Muse Glimmer 30B (here on llama.cpp: it fits the card whole) |
 |---|---|---|
 | Driver | 580 or newer | current NVIDIA driver |
 | CUDA toolkit | not needed for the ready-made engine | needed to build (on NixOS: `nix-shell`, [NixOS](#nixos)) |
@@ -397,8 +402,8 @@ the PC, find the 3060's number with `nvidia-smi -L` (`N` below).
 ```bash
 bin/bun-engine download UD-IQ3_XXS
 bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
-bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the RTX 3060 computes
-bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"
+bin/bun-engine start qwen --engine strata --ctx 262144 --dry-run       # check: "cards" says the RTX 3060 computes
+bin/bun-engine start qwen --engine strata --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 
 With more cards add `--main N` to `setup`, and `--main N --helpers none` to `start`.
@@ -409,8 +414,8 @@ With more cards add `--main N` to `setup`, and `--main N --helpers none` to `sta
 bin/bun-engine build                                   # check: no error at the end
 bin/bun-engine download muse-iq3                       # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
-CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
-CARDS=0 bin/bun-engine start muse --ctx 16384             # check: "ready   : http://127.0.0.1:8080/v1"
+CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
+CARDS=0 bin/bun-engine start muse --llama --ctx 16384             # check: "ready   : http://127.0.0.1:8080/v1"
 ```
 
 With more cards put `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front. Change models with `bin/bun-engine stop`, then `start` the
@@ -644,6 +649,8 @@ The new core ([reference](#new-fpga-core-the-whole-model-on-the-boards)) is only
 
 ### 7a. NVIDIA GPUs with Strata (recommended for GPUs)
 
+Since 29 December 2026 `start qwen` runs on [RustingStrata](#rustingstrata-the-third-engine); Strata is `start qwen --engine strata`.
+
 [Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for models of this kind. `bin/bun-engine strata` fetches a pinned, unchanged version, lets Strata's own
 setup install its ready-made engine and prepare the model, and starts it with settings for small cards. It [runs on a user's GTX 1660](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december); other cards are untested. Report errors word for word.
 
@@ -662,8 +669,8 @@ Ask the human before the first two commands: they download about 28 GB and 3 GB.
 bin/bun-engine download UD-IQ3_XXS        # needs aria2 and the submodule
 bin/bun-engine strata setup --dry-run     # check: "model   : .../UD-IQ3_XXS (yours, not changed)" and "--gpu N" with N = the fastest card
 bin/bun-engine strata setup               # check: the last line starts with "ready"
-bin/bun-engine start qwen --dry-run       # check: "cards" names the right cards, "window" the wanted size
-bin/bun-engine start qwen                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
+bin/bun-engine start qwen --engine strata --dry-run       # check: "cards" names the right cards, "window" the wanted size
+bin/bun-engine start qwen --engine strata                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
 The server runs in the background: `bin/bun-engine logs qwen` shows its output, `bin/bun-engine stop qwen` ends it. Then:
@@ -682,7 +689,7 @@ server and compare the lines "in total":
 
 ```bash
 bin/bun-engine bench --users 2 --json strata-queued.json        # server started as above (or with start-tuned.sh)
-bin/bun-engine stop qwen && bin/bun-engine start qwen --parallel 2
+bin/bun-engine stop qwen && bin/bun-engine start qwen --engine strata --parallel 2
 bin/bun-engine bench --users 2 --json strata-parallel.json
 ```
 
@@ -693,7 +700,7 @@ switch also when it only reads prompts 10 % faster:
 bin/bun-engine stop qwen                  # tune starts and stops the server itself
 bin/bun-engine strata tune                # report the whole output and runs/strata/tune.json
 bin/bun-engine strata check               # check: "same answers". Otherwise leave out switches as it says
-bin/bun-engine start qwen                 # from now on: uses runs/strata/start-tuned.sh
+bin/bun-engine start qwen --engine strata                 # from now on: uses runs/strata/start-tuned.sh
 ```
 
 `failed` behind a try is normal for settings that do not fit these cards. For both `strata tune` and `rusting tune`:
@@ -776,7 +783,7 @@ Never run on a real GPU: report errors word for word.
 
 ```bash
 bin/bun-engine strata lookup build                           # check: the last lines start with "built" and "now"
-bin/bun-engine start qwen --lookup /path/to/your/project     # check: the engine log says "strata store: workspace ... files"
+bin/bun-engine start qwen --engine strata --lookup /path/to/your/project     # check: the engine log says "strata store: workspace ... files"
 ```
 
 **Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
@@ -786,7 +793,7 @@ runs it: 33.4 tok/s, against 32.1 with the ready-made engine; never run on an RT
 
 ```bash
 bin/bun-engine strata build                                  # check: the last lines start with "built" and "now"
-bin/bun-engine start qwen --own                              # the same settings, our engine (stop a running one first)
+bin/bun-engine start qwen --engine strata --own                              # the same settings, our engine (stop a running one first)
 bin/bun-engine measure qwen                                  # then also has the line "strata, our build" to compare
 ```
 
@@ -796,7 +803,7 @@ nothing of it has run on a GPU. With an `adapter.gguf` for Qwen4:
 ```bash
 bin/bun-engine lora merge adapter.gguf --name coder         # a copy of the model files with the adapter added; needs build
 Q4_MODELS=$PWD/models/lora/coder bin/bun-engine strata setup --label coder
-bin/bun-engine start qwen --label coder                     # without --label: the model as it was
+bin/bun-engine start qwen --engine strata --label coder                     # without --label: the model as it was
 ```
 
 **The coding adapter to try** (issue #2), ready-made ([model page](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF), 77 MB, Apache-2.0
@@ -828,6 +835,8 @@ bin/bun-engine pool add aitherzeal        # or in the pool; it takes the boards 
 - Setup of the boards: [section 6](#6-optional-fpga-1768-boards).
 
 #### RustingStrata: the third engine
+
+**The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](#pool-engines); it was the third one added, hence the title.
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM.
 **Our version with its patches has not run on a card yet.**
@@ -959,6 +968,20 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - It works with the window in RAM, drafts, several chats, two cards (the looped layers stay on one) and FPGA boards. Patches 20 and 24 pause with it. `tune` does not try it, because it only costs tok/s;
     `rusting tune --loops 3` finds the best settings for it. In the pool: `pool add qwen --engine rusting --gpus 0 -- --loops 3`.
   - Checked on a simulated card with drawn adapters, **never with the real adapter or on a real card.**
+- <a id="rusting-muse"></a>**Muse Glimmer 30B** ([engine's notes](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/MODELS.md#muse-glimmer-15-30b)). `start muse` runs it here since 29 December; `start muse --llama` runs it on llama.cpp.
+
+  ```bash
+  bin/bun-engine download muse             # 11.7 GB, ask first. Another file: MUSE_MODEL=/path/file.gguf
+  bin/bun-engine start muse --dry-run      # check: "muse    :" says the window, "command :" names the file
+  bin/bun-engine start muse
+  ```
+
+  - **What the engine cannot do with Muse** (read off its source): it answers one request at a time, always takes the likeliest word (no temperature), and sends the answer only when it is complete, also to a
+    program that asks for a stream. The CPU computes the attention, so it gets slower the longer the chat is.
+  - **Window:** it lies in RAM in 32 bits, about 27 KB a token and only as far as the chat has grown: 1.7 GB for 64K, 7 GB for 256K. So 64K is the default below 24 GB of RAM; `--ctx N` wins.
+  - **Cards:** all of them, the largest first; `--main N` for one. What does not fit is computed by the CPU. 300 MB of each card stay free (`--vram-margin`).
+  - **Drafts** with Meta's draft model (`download muse-dflash`): `start muse -- --draft-model FILE`. Pictures need Muse's own image reader: `-- --mmproj FILE`. Neither was tried.
+  - **Never run with these settings,** not on a card and not with a small model, and no speed is known. For long chats, live output or the most tok/s take `--llama`.
 - <a id="rusting-vision"></a>**Pictures (vision).** Qwen4 reads photos, screenshots and scanned text with a second file, the image reader. Once it is there, `start rusting` uses it by itself.
 
   ```bash
@@ -1039,8 +1062,8 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   m() { RUSTING_DIR=$PWD/$1 MEASURE_DIR=$PWD/$1/measure bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500 $2; }
   m runs/rusting-1.9.0 "-- --plain"; m runs/rusting; m runs/rusting; m runs/rusting-1.9.0 "-- --plain"   # both twice, in this order: the PC gets faster while it warms up
   ```
-- **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts, and `start qwen` then
-  takes whichever was fastest ([how](#which-engine-start-takes)). `start qwen --engine rusting` picks it by hand.
+- **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts. `start qwen` then says if another one was
+  faster ([how](#which-engine-start-takes)).
 - **Remove it:** delete `runs/rusting`.
 
 ##### All three cards: best settings, several users, window
@@ -1575,7 +1598,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there |
 | `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
@@ -1607,20 +1630,19 @@ bin/bun-engine pool plan                            # check: every pool with its
 bin/bun-engine start pool                           # check: "ready   : NAME" for every model
 ```
 
-<a id="pool-engines"></a>**Which engine:** a Qwen4 runs on RustingStrata if you name no other one. llama.cpp is a switch, Strata an engine you name. Nothing of this changes a file you already have.
+<a id="pool-engines"></a>**Which engine:** Qwen4 and Muse run on RustingStrata if you name no other one. llama.cpp is a switch, Strata an engine you name. Nothing of this changes a file you already have.
 
 | | RustingStrata (standard) | llama.cpp | Strata |
 |---|---|---|---|
 | first | `rusting build` | `build` | `strata setup` |
 | one model | `pool add qwen` | `pool add qwen --llama` | `pool add qwen --engine strata` |
-| the whole file | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
+| the whole file, with Muse | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
 | only this time | | `start pool --llama` | |
-| settings | those of `rusting tune`, by themselves | `--mtp --ctx 262144`, as `start qwen --engine llama.cpp` | plain `strata run`: put those of `strata tune` into `args` and `env` |
+| settings | those of `rusting tune`, by themselves | `--mtp --ctx 262144`, as `start qwen --llama` | plain `strata run`: put those of `strata tune` into `args` and `env` |
 | can share a card (`--vram`) | no | yes | no |
 
 - `start pool --llama` leaves out options that only the other engine knows, and says which. The window (`--ctx`) and the quant stay.
-- **Muse runs on llama.cpp either way.** RustingStrata 1.9.1 can compute it, but by its source with the attention on the CPU and an uncompressed window in RAM, always with the same
-  answer (no temperature), and it shows the answer only when it is complete.
+- **Muse** runs on RustingStrata too, with [limits](#rusting-muse). `pool add muse --llama`, or an option that only llama.cpp's Muse has (`--vram`, `--boards`, `-- --fast`), puts it on llama.cpp.
 - Tried with stand-in servers, not on a card.
 
 ##### Several Qwen4 models
@@ -1649,7 +1671,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 
 | Setting | Meaning |
 |---|---|
-| `engine` | `rusting`, `strata`, `cluster` (Qwen4 on llama.cpp), `muse`, `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
+| `engine` | `rusting` (Muse: with `--muse` in `args`), `strata`, `cluster` (Qwen4 on llama.cpp), `muse` (Muse on llama.cpp), `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
 | `gpus` | card numbers of `nvidia-smi`, or the name of an entry in `gpu_pools` |
 | `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
@@ -1707,8 +1729,8 @@ PC without one, or take the pure file.
 bin/bun-engine build                                     # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # if it is still set, muse would run that file
 bin/bun-engine download muse                                  # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384
 ```
 
 For the pure file, run `bin/bun-engine download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
@@ -1746,12 +1768,12 @@ export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gg
 3. Check the memory plan before the first run. `--dry-run` shows what goes on the card and the video memory per part (the `VRAM    :`
    line). `--plan-compare` lists, per KV cache type and buffer size, how many layers stay off the card:
 ```bash
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --dry-run
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384 --plan-compare
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --plan-compare
 ```
 4. Run:
 ```bash
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --ctx 16384
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384
 ```
 
 - `muse` picks the KV cache type and buffers to fit. `--kv q4_0` is the default; 256K is possible only if the plan says it fits.
@@ -1776,7 +1798,7 @@ Memory, options and limits: [docs/muse.md](docs/muse.md#muse-on-strata). Compare
 
 ##### RTX 3060 12 GB: Qwen4 and Muse
 The 3060 is **added** to the RTX 2060 and the GTX 1660: Qwen4 runs on the 2060, Muse on the 3060 and the 1660. No board needed. Not tested on real cards.
-Needs the CUDA toolkit (for Muse) and three PCIe slots. Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
+Needs Rust 1.95, the CUDA toolkit and three PCIe slots. Ask the human before the downloads (about 28 GB and 11.7 GB).
 
 1. Find the card numbers. [`configs/pools-rtx3060.json`](configs/pools-rtx3060.json) assumes `0` = 2060, `1` = 1660, `2` = 3060. If your list differs,
    change `gpus` in the file.
@@ -1787,7 +1809,6 @@ nvidia-smi -L                                     # check: three cards, one of t
 ```bash
 bin/bun-engine download UD-IQ3_XXS
 bin/bun-engine rusting build                 # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
-bin/bun-engine build                         # check: no error at the end
 bin/bun-engine download muse
 ```
 3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
@@ -1798,10 +1819,10 @@ bin/bun-engine start pool                                 # check: "ready   : qw
 ```
 
 - **With less than 24 GB RAM, or with the 3060 as the only card, run one model alone,** as below.
-- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 bin/bun-engine start muse --ctx 16384` (`2,1` adds the 1660).
+- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 bin/bun-engine start muse --llama --ctx 16384` (`2,1` adds the 1660).
 - **Qwen4 alone:** `bin/bun-engine strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code. An owner with 16 GB of RAM measured 121-125 in short chats with a smaller file ([table](#what-others-measured)).
 - **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
-- Muse speed, estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
+- Muse speed on llama.cpp (`--llama`), estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](docs/muse.md#with-an-rtx-3060-12-gb)).
 - **Most tok/s for Muse on the 3060 alone:** a 3-bit file with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model)). Ask the human
   before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
@@ -1843,8 +1864,8 @@ bin/bun-engine start muse --glimmer15               # check: "ready   : http://1
 
 | Command | What it sets up |
 |---|---|
-| `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060 (with the engine above if it is built, window 64K), Qwen4 on the next card |
-| `bin/bun-engine pool mode bundled` | every card for one model, 256K for Muse (llama.cpp); `bin/bun-engine pool switch muse` or `qwen` changes over |
+| `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060, Qwen4 on the next card. The engine above for Muse: `pool remove muse`, then `pool add muse --gpus N -- --glimmer15 --ctx 65536` |
+| `bin/bun-engine pool mode bundled` | every card for one model; `bin/bun-engine pool switch muse` or `qwen` changes over |
 
 ```bash
 bin/bun-engine pool mode bundled        # check: "mode    : bundled"
@@ -1853,7 +1874,7 @@ bin/bun-engine start pool               # check: "ready   : qwen"
 **On 16 GB of RAM use `bundled`.** `per-card` loads two models and wants 24 GB or more: expect swapping or a failed start.
 
 ##### Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
-No board needed. Not tested on real cards. Needs the CUDA toolkit (for Muse). Ask the human before the downloads (about 28 GB, 11.7 GB and 3 GB).
+No board needed. Not tested on real cards. Needs Rust 1.95 and the CUDA toolkit. Ask the human before the downloads (about 28 GB and 11.7 GB).
 
 1. Find the card numbers. In the steps below the 2060 is `0` and the 1660 is `1`; swap them if your list differs.
 ```bash
@@ -1864,11 +1885,10 @@ nvidia-smi -L                                     # check: one line per card, wi
 bin/bun-engine download UD-IQ3_XXS
 bin/bun-engine rusting build                      # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 ```
-3. Prepare Muse (llama.cpp, on the 1660):
+3. Prepare Muse (RustingStrata, on the 1660; its [limits](#rusting-muse)):
 ```bash
-bin/bun-engine build                         # check: no error at the end
 bin/bun-engine download muse
-CARDS=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 bin/bun-engine start muse --ctx 8192 --dry-run   # check: it names the GTX 1660, no error
+bin/bun-engine start muse --main 1 --ctx 8192 --dry-run      # check: "card    :" names the GTX 1660, no error
 ```
 4. Write `runs/pools.json` (`cores`: physical CPU cores per model; these are for a CPU with 6, adjust to yours):
 ```bash
@@ -1878,7 +1898,7 @@ cat > runs/pools.json <<'JSON'
  "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
  "pools": {
   "qwen": {"engine": "rusting", "gpus": "big", "cores": 4},
-  "muse": {"engine": "muse", "gpus": "small", "cores": 2, "args": ["--ctx", "8192"]}}}
+  "muse": {"engine": "rusting", "gpus": "small", "cores": 2, "args": ["--muse", "--ctx", "8192"]}}}
 JSON
 ```
 5. Check, then start:
@@ -2145,7 +2165,7 @@ Research: [first round, German](<research_notes/Mehr Nutzen für die FPGAs/beric
 | RAM | 16 GB (target, tight for Qwen4: parts are read from the SSD); about 43 GiB for `dual` |
 | Disk | SSD with ~28 GB for UD-IQ3_XXS, 23.5 GB for AitherZeal, 11.7 GB for Muse |
 
-##### GPUs: Strata
+##### GPUs: Strata, if you do not want the [standard engine](#rustingstrata-the-third-engine)
 
 [Strata](https://github.com/Niko1221/Strata) (MIT) is an engine written for this kind of model. This repository fetches a fixed version of it, unchanged, and
 starts it with settings for small cards: the faster card computes the model, the slower one holds experts or takes over some layers.
@@ -2154,12 +2174,12 @@ starts it with settings for small cards: the faster card computes the model, the
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS       # ~28 GB
 bin/bun-engine strata setup              # engine and prepared model, ~20 GB more; no CUDA toolkit needed
-bin/bun-engine start qwen                # 256K window, http://127.0.0.1:8080/v1
+bin/bun-engine start qwen --engine strata    # 256K window, http://127.0.0.1:8080/v1
 
 bin/bun-engine stop qwen                 # tune needs the card free
 bin/bun-engine strata tune               # about an hour: tries cards, drafts and speed switches, keeps what is faster
 bin/bun-engine strata check              # do the chosen switches leave the answers unchanged?
-bin/bun-engine start qwen                # starts with the tuned settings
+bin/bun-engine start qwen --engine strata    # starts with the tuned settings
 CARDS=1 bin/bun-engine dual --strata     # or, with qwen stopped: the same with one board as a second server on port 8081
 ```
 
@@ -2341,15 +2361,15 @@ bun-engine stop                   # everything; or: stop qwen
 ```bash
 bun-engine hardware               # what on this PC slows it down
 bun-engine download UD-IQ3_XXS    # ~28 GB
-bun-engine strata setup           # ~20 GB more
-bun-engine strata tune            # tries settings, keeps the fastest
+bun-engine rusting build          # needs Rust 1.95 and the CUDA toolkit
+bun-engine rusting tune --quick   # tries settings, keeps the fastest
 bun-engine start qwen             # http://127.0.0.1:8080/v1
 bun-engine bench                  # tok/s of the running server
 ```
 
 | Server (`start NAME`) | Port | What it is | Needs first |
 |---|---:|---|---|
-| `qwen` | 8080 | Qwen4 on Strata | `download UD-IQ3_XXS`, `strata setup` |
+| `qwen` | 8080 | Qwen4 on RustingStrata | `download UD-IQ3_XXS`, `rusting build` |
 | `muse` | 8080 | Muse Glimmer | `build`, `download muse` |
 | `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
 | `cluster` | 8080 | one model on several GPUs and boards | `build`, `download` |
@@ -2407,7 +2427,7 @@ bun-engine stop web
 <summary><b>Pool commands</b></summary>
 
 One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
-Each model has an engine: **`rusting`** (Qwen4, the standard), `strata`, `cluster` (Qwen4 on llama.cpp: `--llama`), `muse`, `ternary`, `fpga` or `board`; engines can be mixed in one pool.
+Each model has an engine: **`rusting`** (Qwen4 and Muse, the standard), `strata`, `cluster` and `muse` (Qwen4 and Muse on llama.cpp: `--llama`), `ternary`, `fpga` or `board`; engines can be mixed in one pool.
 One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
 on a card.
 
@@ -2431,7 +2451,7 @@ bun-engine pool add qwen --gpus 0 --llama                       # llama.cpp (fir
 bun-engine pool add qwen --gpus 0 --engine strata               # the ready-made Strata (first: strata setup)
 bun-engine pool add qwen --gpus 0 --engine strata -- --own      # our own build with its patches (first: strata build)
 bun-engine pool add coder --engine rusting --gpus 0             # another name, same engine
-bun-engine pool add muse --gpus 0 -- --strata                   # Muse on Strata too (first: strata setup --muse)
+bun-engine pool add muse --gpus 0                               # Muse on RustingStrata; on llama.cpp: --llama; on Strata: -- --strata
 bun-engine start pool --llama                                   # only this time: every model that writes text on llama.cpp, the file stays
 ```
 
@@ -2456,7 +2476,8 @@ GTX 1660 or RTX 2060 here goes on**, also in the middle of an answer. After the 
 
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
-bin/bun-engine strata setup                          # check: the last line starts with "ready"
+bin/bun-engine download UD-IQ3_XXS                   # about 28 GB
+bin/bun-engine rusting build                         # needs Rust 1.95 and the CUDA toolkit; check: a line starting with "built   :"
 bin/bun-engine users add main-pc                     # prints a key: copy it
 bin/bun-engine share run --dry-run                   # check: "the card is free"; with a game running: "needed by ..."
 Q4_HOST=192.168.1.20 bin/bun-engine start share      # this PC's own address; check: "ready   :"
@@ -2486,7 +2507,7 @@ bin/bun-engine pool                                                 # check: "fi
 - **Long chats:** what the 1660 has read, the 3060 has to read again. So a long chat stays here for some answers after a game and moves only when it pays off. Short ones move at once.
 - **An answer that breaks off** goes on here from the last word, or starts again if there was no text yet. Not possible in the middle of a tool call or of JSON output: then the client gets an error
   and has to ask again.
-- **Another engine there:** `start share --engine rusting` (after `rusting build`) or `--engine muse`; the engine's own options behind `--`. Use the same model on both PCs.
+- **Another engine there:** `start share --engine strata` (after `strata setup`) or `--engine muse` (Muse on llama.cpp); Muse on RustingStrata: `start share -- --muse`. The engine's own options go behind `--`. Use the same model on both PCs.
 - **`pool remote qwen off`** ends it. The connection has a key but **no encryption**: only in your own network or through a VPN.
 
 **Speed, estimated:** 54-77 tok/s on the 3060, against 33 tok/s that a user measured on a GTX 1660. **Never run with a real card, a real game or two PCs:** tested with stand-ins for the cards, the
@@ -2534,7 +2555,7 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 {"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
  "pools": {
   "qwen": {"engine": "rusting", "gpus": "big"},
-  "muse": {"engine": "muse", "gpus": "small"}}}
+  "muse": {"engine": "rusting", "gpus": "small", "args": ["--muse"]}}}
 ```
 
 [All settings and commands](#hardware-pools-several-models)
@@ -4041,14 +4062,17 @@ for single kernels, so an update of either could break it. Instead both stay who
 
 #### Which engine `start` takes
 
-`bench qwen --report` notes the fastest engine for these cards in `runs/engines.json`, and `start qwen` uses it from then on
+**`start qwen` and `start muse` run on RustingStrata,** `--llama` puts them on llama.cpp, `--engine strata` puts Qwen4 on Strata. An option that RustingStrata does not know means the engine
+this model had before: `--helpers` or `--kv q4_0` Strata, `start muse --fast`, `--dflash`, `--glimmer15`, `--users 2` or `CARDS=4` llama.cpp's launcher; `start` says so.
+
+`bench qwen --report` notes the fastest engine for these cards in `runs/engines.json`, and `start qwen` names it if it is another one
 ([`scripts/engine_choice.py`](scripts/engine_choice.py)). It compares only what gives the same model and window: Strata, our own Strata build,
 llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting build` has run). For `start muse --fast`: llama.cpp or Strata on the same 3-bit file.
 
 - What counts is one turn of an agent, 4,000 tokens read and 500 written, because an engine that writes fast but reads slowly keeps you waiting too.
-- Not measured, or other cards than then: Strata for Qwen4, llama.cpp for Muse, as before.
-- `start qwen --engine strata|strata-own|llama.cpp|tandem|rusting` decides by hand. An option that only Strata knows means Strata.
-- The pool always uses the engine its file names, RustingStrata for a new Qwen4; `start pool --llama` is the exception for one start.
+- `start muse --fast` still takes the faster one of its two engines by itself.
+- `start qwen --engine rusting|strata|strata-own|llama.cpp|tandem` decides by hand.
+- The pool always uses the engine its file names, RustingStrata for a new model; `start pool --llama` is the exception for one start.
 
 ### 2. One binary, few commands
 
@@ -4603,9 +4627,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
-- **[RustingStrata is the standard engine of the pool](#pool-engines)** for Qwen4 (before: Strata): `pool add qwen`, `pool swap`, `pool mode` and the example files. It needs `rusting build` once, no `strata setup`, and uses
-  what `rusting tune` found by itself. **`--llama`** is the switch for llama.cpp: `start pool --llama` for one start, `pool add ... --llama` and `pool mode ... --llama` for good. Pool files you already have keep
-  their engine. Muse stays on llama.cpp. Tried with stand-in servers only.
+- **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
+  It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
+  `--engine strata` keeps Strata. Pool files you already have keep their engine. **[Muse on RustingStrata](#rusting-muse) is new and has never run, not even with a small model;** the pool part was tried with
+  stand-in servers, the rest is untested.
 
 ### 2026-12-28
 
