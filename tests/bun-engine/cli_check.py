@@ -410,6 +410,14 @@ def pool_checks(d, env, cli):
     r = cli("model", "switch", "muse")
     got = cfg()["pools"]
     check("... and model switch changes over", r.returncode == 0 and got["qwen"]["off"] is True and "off" not in got["muse"], out(r))
+    with open(d + "/nvidia-smi", "w") as f:  # a PC with the two target cards
+        f.write('#!/bin/sh\ncase "$*" in *index,name,memory.total,memory.used*) printf "0, NVIDIA GeForce RTX 2060, 6144, 5\\n1, NVIDIA GeForce GTX 1660, 6144, 5\\n";; '
+                '*index,memory.total*) printf "0, 6144\\n1, 6144\\n";; *) exit 1;; esac\n')
+    r = cli("pool", "mode", "per-card", "--engine", "rusting")
+    check("pool mode per-card --engine rusting: Qwen4 on every card, each its own server", r.returncode == 0
+          and [(n, m["engine"], m["gpus"]) for n, m in cfg()["pools"].items()] == [("qwen", "rusting", [0]), ("qwen2", "rusting", [1])], out(r))
+    r = cli("pool", "mode", "bundled", "--engine", "rusting")
+    check("pool mode bundled --engine rusting: one Qwen4 on all cards, the GTX 16 first", r.returncode == 0 and cfg()["pools"] == {"qwen": {"engine": "rusting", "gpus": [1, 0]}}, out(r))
     before = cfg()
     r = cli("pool", "mode", "both")
     check("pool mode: only per-card and bundled", r.returncode != 0 and "per-card" in r.stderr and cfg() == before, out(r))
@@ -530,7 +538,8 @@ def engine_checks(d, env, cli):
     check("... --engine strata is the usual one", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
-          and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1", begun("qwen", "--engine", "rusting", "--gpu", "1")[1])
+          and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1"
+          and begun("rusting", "--gpu", "0,1")[1] == "rusting run --port P --cards 0,1", begun("qwen", "--engine", "rusting", "--gpu", "1")[1])
     check("... an option only Strata knows means Strata", begun("qwen", "--kv", "q4_0")[1] == "strata run --port P --kv q4_0")
     note("tandem", "llama.cpp, tandem", ["0, another card"])
     r, words, shown = begun("qwen")

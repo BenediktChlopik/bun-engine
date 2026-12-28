@@ -869,7 +869,8 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
 model: usually the fastest way with GPUs only; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """bun-engine rusting build | run | tune | check | calibrate   Qwen4 on RustingStrata, the third engine, for the GTX 1660 / RTX 2060
-(run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them)""",
+(run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
+run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting")""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
@@ -1532,11 +1533,13 @@ def mode_pools(mode, order, glimmer15):
 
 
 @command("pool mode", "write the pool for this PC: per-card = one card for each model, bundled = all cards for one model at a time",
-         args=[arg("MODE", hint="per-card or bundled")], options=[NO_WAIT], label="Set mode", confirm="Replace the pool file with the mode {0}?")
+         args=[arg("MODE", hint="per-card or bundled")], options=[opt("engine", "rusting", "Only Qwen4, on this engine", hint="rusting"), NO_WAIT], label="Set mode", confirm="Replace the pool file with the mode {0}?")
 def pool_mode(names, got, extra):
     mode = names[0]
     if mode not in ("per-card", "bundled"):
         die("pool mode per-card, or pool mode bundled")
+    if got.get("engine", "rusting") != "rusting":
+        die("pool mode --engine: only rusting (Qwen4 on every card); without it Muse and Qwen4 share the cards")
     pools_module()
     import glimmer15
     import strata
@@ -1549,7 +1552,12 @@ def pool_mode(names, got, extra):
     ready = fast and all(os.path.isfile(x) for x in [glimmer15.RUNNER, glimmer15.MODEL] + [glimmer15.MODELS + "/packed-int4/" + f for f in glimmer15.TOKENIZER])
     cfg = config()
     old = bool(cfg["pools"])
-    cfg["gpu_pools"], cfg["pools"] = {}, mode_pools(mode, [c[0] for c in cards], ready)
+    if "engine" in got:  # Qwen4 alone. On all cards a GTX 16 goes first: the last card also computes the output and the drafts
+        order = [c[0] for c in (sorted(cards, key=lambda c: "GTX 16" not in c[1].upper()) if mode == "bundled" else cards)]
+        cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": order}} if mode == "bundled" else {"qwen%s" % (i + 1 if i else ""): {"engine": "rusting", "gpus": [n]} for i, n in enumerate(order)}
+    else:
+        cfg["pools"] = mode_pools(mode, [c[0] for c in cards], ready)
+    cfg["gpu_pools"] = {}
     _, warnings = checked(cfg)
     if old:
         shutil.copyfile(POOLS, POOLS + ".bak")
@@ -1557,7 +1565,7 @@ def pool_mode(names, got, extra):
     say("mode    : %s" % mode)
     for name, m in cfg["pools"].items():
         say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine pool switch %s)" % name if m.get("off") else ""))
-    if mode == "per-card":
+    if mode == "per-card" and "engine" not in got:
         say("muse    : %s" % ("the engine of build-glimmer15" if ready else
                               "llama.cpp (the faster engine for an RTX 30: build-glimmer15, download muse-glimmer15, then this again)" if fast else "llama.cpp"))
     for w in warnings:
@@ -2158,15 +2166,18 @@ def six(argv):
     if keys is not None:
         return start_with_keys(name, keys, args)
     gpu = option(args, "--gpu") if name != "embed" else None
-    if gpu is not None and not gpu.isdigit():
+    several = gpu is not None and (gpu == "all" or "," in gpu and all(x.isdigit() for x in gpu.split(",")))
+    if gpu is not None and not gpu.isdigit() and not several:
         die("--gpu wants the card's number")
     args = choose_engine(name, args, gpu)
     if gpu is not None:
         engine = PICKED.get(name, (SERVERS[name].get("run") or [""],))[0][0]
+        if several and engine != "rusting":
+            die("--gpu 0,1 is for RustingStrata (start rusting, or --engine rusting). Strata: start qwen -- without --gpu it uses every card")
         if name == "qwen" and engine == "strata":
             args = ["--main", gpu, "--helpers", "none"] + args
         elif engine == "rusting":  # its launcher picks the card itself
-            args = ["--main", gpu] + args
+            args = ["--cards" if several else "--main", gpu] + args
         else:
             os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
     if "--foreground" in args:
