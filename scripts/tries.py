@@ -59,17 +59,19 @@ def conditions(folder):
 
 class Saved:
     """The tries of one tuning. Every result is written at once, so the same command goes on where a stopped one was.
-    about: what must be the same for an old result to count (engine, model, card, options)"""
+    about: what must be the same for an old result to count (engine, model, card, options).   way: "quick" or "full"; a full run also
+    uses what a finished quick one measured"""
 
-    def __init__(self, path, about, fresh=False, total=0):
-        self.path, self.about, self.total = path, json.loads(json.dumps(about)), total
+    def __init__(self, path, about, fresh=False, total=0, way="full"):
+        self.path, self.about, self.total, self.way = path, json.loads(json.dumps(about)), total, way
         self.n, self.new, self.times, self.reused = 0, 0, [], 0
         try:
             with open(path) as f:
                 got = json.load(f)
         except (OSError, ValueError):
             got = {}
-        self.kept = got["tries"] if not fresh and got.get("about") == self.about and not got.get("done") and isinstance(got.get("tries"), dict) else {}
+        over = got.get("done") and not (way == "full" and got.get("way") == "quick")
+        self.kept = got["tries"] if not fresh and got.get("about") == self.about and not over and isinstance(got.get("tries"), dict) else {}
         self.kept = {k: r for k, r in self.kept.items() if "error" not in r}  # what failed may work now
         self.found = len(self.kept)
 
@@ -94,7 +96,7 @@ class Saved:
 
     def write(self, done=False):
         with open(self.path + ".tmp", "w") as f:
-            json.dump({"about": self.about, "done": done, "tries": self.kept}, f)
+            json.dump({"about": self.about, "way": self.way, "done": done, "tries": self.kept}, f)
         os.replace(self.path + ".tmp", self.path)
 
 

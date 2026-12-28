@@ -182,6 +182,19 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
+    # several cards: one model on both, the layers divided
+    code, out = rusting("run", "--cards", "0,1", "--dry-run")
+    check("--cards 0,1: one model on both, in the order given, with our switches for 6 GB", code == 0 and "cards   : 0 (NVIDIA GeForce RTX 2060), 1 (NVIDIA GeForce GTX 1660 SUPER)" in out
+          and "--device 0,1 " in out and "STRATA_PF_LEND=1" in out and "--kv-host all" in out, out)
+    code, out = rusting("run", "--cards", "all", "--dry-run")
+    check("--cards all: the GTX 16 first, the last card computes the output", code == 0 and "cards   : 1 " in out and "--device 0,1,2 " in out, out)
+    code, out = rusting("run", "--cards", "1,0", "--split", "40,60", "--dry-run")
+    check("--split goes to the engine", code == 0 and "--split 40,60" in out and "cards   : 1 " in out, out)
+    check("--split wants several cards, --cards real ones", rusting("run", "--split", "40,60", "--dry-run")[0] != 0 and "no card 7" in rusting("run", "--cards", "0,7", "--dry-run")[1]
+          and rusting("run", "--cards", "0,0", "--dry-run")[0] != 0)
+    code, out = rusting("run", "--cards", "0,1", "--split", "40,60", "--main", "1", "--dry-run")
+    check("--main behind --cards wins, as behind start-tuned.sh", code == 0 and "card    : 1 " in out and "--device 0 " in out and "--split" not in out, out)
+
     # tune and check
     script(d + "/server", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
     fast = {"RUSTING_BIN": d + "/server", "TUNE_PROMPT_LINES": "4", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -199,8 +212,13 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune keeps what is faster", code == 0 and all(x in line for x in ("--mtp 1", "--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
-    check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "rows not fetched ahead",
+    check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",
+          "without the saved copy of the state in RAM", "without a window that takes its RAM bit by bit", "without a draft head that keeps 32768",
           "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
+    summed = re.search(r"^patches : (.*)   \(", out, re.M)
+    ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
+    check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16")] == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on"], str(ends) + out)
     known = "".join(open(ROOT + "/scripts/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
     known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
@@ -247,10 +265,12 @@ with tempfile.TemporaryDirectory() as d:
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
     check("tune --fresh starts over", code == 0 and "going on" not in again, again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
-    code, again = rusting("tune", "--quick", "--tokens", "8", **fast)
-    check("tune --quick: other options, so nothing old counts; only the few tries that matter", code == 0 and "going on" not in again and "CPU: " not in again
+    code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
+    check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
           and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
-    rusting("tune", "--tokens", "8", **fast)
+    measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
+    code, again = rusting("tune", "--tokens", "8", **fast)
+    check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)
     code, out = rusting("tune", "--prompt", "--tokens", "8", "--goal", "5000", **fast)
     check("tune --prompt: from start-tuned.sh, says where the time goes and that the goal is missed",
           code == 0 and "from    : the settings of start-tuned.sh" in out and "qsa_attn 80 %, gemm_iq3 20 %" in out and "NOT reached" in out, out)
@@ -259,8 +279,11 @@ with tempfile.TemporaryDirectory() as d:
     check("tune --prompt stops at the goal", code == 0 and "goal    : reached" in out and "tokens at once" not in out, out)
     before = tuned()
     code, out = rusting("tune", "--prompt", "--main", "0", "--tokens", "8", **fast)
-    check("tune --prompt on an RTX 2060: int8 tensor cores are told, not taken", code == 0 and "prompts on int8 tensor cores" in out and "rounds prompts another way: your choice" in out
-          and "STRATA_TURING_I8" not in tuned(), out)
+    check("tune --prompt on an RTX 2060: keeps the int8 tensor cores where they are faster", code == 0 and "prompts on int8 tensor cores" in out and "without tensor cores" in out
+          and "STRATA_TURING_I8=1" in tuned() and "GEMM_FMA" not in tuned(), tuned() + out)
+    code, out = rusting("tune", "--quick", "--cards", "0,1", "--tokens", "8", "--fill", "0", **fast)
+    check("tune --cards: both cards, also the share of the layers, and start-tuned.sh keeps them", code == 0 and "card    : 0,1 (NVIDIA GeForce RTX 2060 + NVIDIA GeForce GTX 1660 SUPER)" in out
+          and "60 and 40 %" in out and "--cards 0,1" in tuned(), tuned() + out)
     with open(d + "/state/start-tuned.sh", "w") as f:
         f.write(before)
     code, out = rusting("check", **fast)
