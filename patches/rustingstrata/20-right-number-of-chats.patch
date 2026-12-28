@@ -1,0 +1,226 @@
+bun-engine: STRATA_RIGHT_SIZE=1, with --parallel: how many chats share a step is found while running (BigRabbit, arXiv 2612.22935): the number that
+writes the most words per second now, 1 to 4 (or 8, 16 where the engine has its batched step). Its neighbours are measured again every 64
+steps. The chats left out take turns; the paper parks the newest ones, but their windows lie in RAM here anyway. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/main.rs b/src/main.rs
+index 3a7fe45..76c6eed 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6461,6 +6461,9 @@ struct Sched {
+     slot_jobs: Vec<Job>,
+     /// bun-engine: `STRATA_QUEUE`.
+     queue: Option<rusting_strata::serve_rules::Queue>,
++    /// bun-engine: `STRATA_RIGHT_SIZE`, and the rows it wants in the next step (0: as many as wait).
++    size: Option<rusting_strata::serve_rules::RightSize>,
++    want: usize,
+ }
+ 
+ impl Sched {
+@@ -6487,7 +6490,7 @@ impl Sched {
+     /// How long to wait for jobs: until the steps of all decoding slots are in, at most `GATHER` after the first.
+     fn wait(&self) -> Duration {
+         match self.since {
+-            Some(t) if self.steps.len() < self.decoding() => Self::GATHER.saturating_sub(t.elapsed()),
++            Some(t) if self.steps.len() < self.enough() => Self::GATHER.saturating_sub(t.elapsed()),
+             Some(_) => Duration::ZERO,
+             None => Duration::from_millis(5),
+         }
+@@ -6547,7 +6550,10 @@ impl Sched {
+         else { *snapshot = idle_slot(g, sl); }
+     }
+ 
+-    fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.decoding() || t.elapsed() >= Self::GATHER) }
++    /// The steps to wait for before a forward.
++    fn enough(&self) -> usize { if self.want > 0 { self.decoding().min(self.want) } else { self.decoding() } }
++
++    fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.enough() || t.elapsed() >= Self::GATHER) }
+ 
+     /// One forward over the oldest steps (with more than `STEP_ROWS` slots decoding, each waits its turn), in slot order
+     /// (fewer graphs to capture).
+@@ -6558,14 +6564,20 @@ impl Sched {
+         // Dense 4: at 4 rows step_batch took 15.9 ms against step_rows' 17.0 (Qwen3-4B Q4_K_M) and 29.4 against 36.9
+         // (BF16), and from 5 rows step_rows needs two forwards.
+         let min = std::env::var("STRATA_BATCH_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(if g.is_moe() { 16 } else { 4 });
+-        let big = g.batch_cap() > 0 && self.steps.len() >= min;
+-        let cap = if big { g.batch_cap() } else { rusting_strata::gpu_model::step_rows_max() };
++        let most = rusting_strata::gpu_model::step_rows_max();
++        let min = if self.size.is_some() { most + 1 } else { min };
++        let big = g.batch_cap() > 0 && self.steps.len() >= min && (self.want == 0 || self.want > most);
++        let cap = if self.want > 0 { self.want } else if big { g.batch_cap() } else { most };
++        let cap = if big { cap } else { cap.min(most) };
+         let batch: Vec<_> = self.steps.drain(..self.steps.len().min(cap)).collect();
+         let t0 = Instant::now();
+-        self.since = if self.steps.is_empty() { None } else { Some(Instant::now() - Self::GATHER) };
++        // `STRATA_RIGHT_SIZE`: the chats left over wait for others to fill the next step.
++        let wait = !self.steps.is_empty() && self.steps.len() < self.want;
++        self.since = if self.steps.is_empty() { None } else { Some(t0 - Self::GATHER) };
+         // Shifted image slots and architectures without batched decode use the single-slot forward. The scheduler
+         // may still serve multiple requests, interleaving their independent slot states.
+         let (lone, mut batch): (Vec<_>, Vec<_>) = batch.into_iter().partition(|b| g.serial_decode_only() || g.slot_shifted(b.0));
++        let serial = !lone.is_empty();
+         for (sl, token, want, back) in lone {
+             g.use_slot(sl);
+             let _ = back.send(g.step(token).map(|l| (rusting_strata::ops::argmax(&l) as u32, if want { l } else { vec![] })));
+@@ -6582,11 +6594,18 @@ impl Sched {
+             self.since = Some(Instant::now() - Self::GATHER);
+         }
+         let rows: Vec<_> = batch.iter().map(|b| (b.0, b.1, b.2)).collect();
++        let ran = if serial { 0 } else { rows.len() };
+         match if big { g.step_batch(&rows) } else { g.step_rows(&rows) } {
+             Ok(rows) => for (b, l) in batch.into_iter().zip(rows) { let _ = b.3.send(Ok(l)); },
+             Err(err) => for b in batch { let _ = b.3.send(Err(serve::copy_err(&err))); },
+         }
+         if let Some(q) = &mut self.queue { q.step(t0.elapsed()); }
++        let chats = self.decoding();
++        if let Some(s) = &mut self.size {
++            if ran > 0 { s.took(ran, t0.elapsed()); }
++            self.want = s.want(chats);
++        }
++        if wait { self.since = Some(Instant::now()); }
+     }
+ }
+ 
+@@ -6608,7 +6627,11 @@ impl Serving {
+             // Owned here, so that a panic drops the queued jobs' reply channels and the request threads end (the
+             // scope then joins them and the panic goes on).
+             let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n],
+-                queue: rusting_strata::serve_rules::Queue::parse(std::env::var("STRATA_QUEUE").ok().as_deref()), ..Default::default() });
++                queue: rusting_strata::serve_rules::Queue::parse(std::env::var("STRATA_QUEUE").ok().as_deref()),
++                size: rusting_strata::serve_rules::RightSize::asked().then(|| {
++                    let most = rusting_strata::gpu_model::step_rows_max();
++                    rusting_strata::serve_rules::RightSize::new((1..=most).chain((3..7).map(|e| 1 << e).filter(|&k| k > most && k <= g.batch_cap())))
++                }), ..Default::default() });
+             let mut open = true;
+             loop {
+                 while open && wake.is_none() && next.lock().unwrap().is_none() {
+diff --git a/src/serve_rules.rs b/src/serve_rules.rs
+index 4000ff6..13eb67a 100644
+--- a/src/serve_rules.rs
++++ b/src/serve_rules.rs
+@@ -1,5 +1,6 @@
+ //! bun-engine: rules for `serve --parallel`, apart from the model so that they can be tested without a card.
+ 
++use std::collections::VecDeque;
+ use std::time::Duration;
+ 
+ /// `STRATA_QUEUE=1` (or the milliseconds a word may take, 200): the queue rules of AgentServe (arXiv 2603.10342). A
+@@ -49,9 +50,117 @@ impl Queue {
+     }
+ }
+ 
++/// `STRATA_RIGHT_SIZE=1`: how many chats share a decode step, found while running (BigRabbit, arXiv 2612.22935): the size
++/// that writes the most words per second now, instead of as many as wait. Its neighbours are measured again from time to
++/// time, since the best size falls as the chats grow. The chats left out take turns (the paper parks the newest ones; their
++/// windows lie in RAM here anyway, so that would free nothing).
++#[derive(Default, Debug)]
++pub struct RightSize { sizes: Vec<Size>, steps: u64, trial: Option<usize>, up: bool }
++
++#[derive(Default, Debug)]
++struct Size { rows: usize, ms: VecDeque<f64>, warm: bool, last: u64 }
++
++impl Size {
++    /// Milliseconds of a step: the median of the last ones, as a step that captures a graph takes far longer.
++    fn ms(&self) -> Option<f64> {
++        let mut v: Vec<f64> = self.ms.iter().copied().collect();
++        v.sort_by(f64::total_cmp);
++        v.get(v.len() / 2).copied()
++    }
++}
++
++impl RightSize {
++    const KEEP: usize = 5;
++    /// Steps between two looks at a neighbour, and steps such a look takes.
++    const EVERY: u64 = 64;
++    const LOOK: usize = 3;
++    /// Another size must be this much better.
++    const GAIN: f64 = 1.03;
++
++    pub fn asked() -> bool { std::env::var_os("STRATA_RIGHT_SIZE").is_some_and(|v| v == "1") }
++
++    /// `sizes`: the rows a step may have, in rising order.
++    pub fn new(sizes: impl IntoIterator<Item = usize>) -> RightSize {
++        RightSize { sizes: sizes.into_iter().map(|rows| Size { rows, ..Default::default() }).collect(), ..Default::default() }
++    }
++
++    fn rate(&self, i: usize) -> Option<f64> { self.sizes[i].ms().map(|ms| self.sizes[i].rows as f64 / ms) }
++
++    /// The rows of the next step while `chats` write.
++    pub fn want(&mut self, chats: usize) -> usize {
++        let n = self.sizes.iter().take_while(|s| s.rows <= chats.max(1)).count().max(1);
++        if let Some(i) = self.trial.filter(|&i| i < n) { return self.sizes[i].rows; }
++        self.trial = None;
++        // Every size first, the largest before the others.
++        if let Some(i) = (0..n).rev().find(|&i| self.sizes[i].ms.len() < Self::LOOK) { return self.sizes[i].rows; }
++        let mut best = n - 1;
++        for i in (0..n).rev() { if self.rate(i) > self.rate(best).map(|r| r * Self::GAIN) { best = i; } }
++        if self.steps % Self::EVERY == 0 {
++            self.up = !self.up;
++            let i = if self.up { best + 1 } else { best.wrapping_sub(1) };
++            if i < n && self.steps - self.sizes[i].last >= Self::EVERY {
++                self.sizes[i].ms.clear();
++                self.trial = Some(i);
++                return self.sizes[i].rows;
++            }
++        }
++        self.sizes[best].rows
++    }
++
++    /// A step of `rows` rows took `t`.
++    pub fn took(&mut self, rows: usize, t: Duration) {
++        self.steps += 1;
++        let Some(i) = self.sizes.iter().position(|s| s.rows == rows) else { return };
++        let s = &mut self.sizes[i];
++        s.last = self.steps;
++        // The first step of a size compiles and captures.
++        if !std::mem::replace(&mut s.warm, true) { return; }
++        s.ms.push_back(t.as_secs_f64() * 1e3);
++        if s.ms.len() > Self::KEEP { s.ms.pop_front(); }
++        if self.trial == Some(i) && s.ms.len() >= Self::LOOK { self.trial = None; }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    /// Runs `n` steps with `chats` chats on a card where a step of k rows takes `ms(k)`; how often each size ran.
++    fn run(r: &mut RightSize, chats: usize, n: usize, ms: impl Fn(usize) -> f64) -> Vec<usize> {
++        let mut count = vec![0; 17];
++        for _ in 0..n {
++            let k = r.want(chats);
++            assert!(k <= chats);
++            count[k] += 1;
++            r.took(k, Duration::from_secs_f64(ms(k) / 1e3));
++        }
++        count
++    }
++
++    #[test]
++    fn the_best_size_is_found_and_followed() {
++        let mut r = RightSize::new(1..=4);
++        // 1 / 2 / 3 / 4 rows: 25 / 35 / 45 / 80 ms: three rows write the most
++        let c = run(&mut r, 4, 1000, |k| [25.0, 35.0, 45.0, 80.0][k - 1]);
++        assert!(c[3] > 900, "{c:?}");
++        // the chats have grown: every row costs as much as a step of its own, and more
++        let c = run(&mut r, 4, 2000, |k| 40.0 * k as f64 * (1.0 + 0.1 * k as f64));
++        assert!(c[1] > 1500, "{c:?}");
++        // never more than there are chats
++        run(&mut r, 2, 200, |k| 20.0 + k as f64);
++        assert_eq!(r.want(1), 1);
++    }
++
++    #[test]
++    fn as_many_as_wait_when_that_is_best() {
++        let c = run(&mut RightSize::new(1..=4), 4, 1000, |k| 20.0 + 5.0 * k as f64);
++        assert!(c[4] > 900, "{c:?}");
++        // one slow step does not turn it
++        let mut r = RightSize::new([1, 2, 3, 4, 8, 16]);
++        run(&mut r, 16, 100, |k| 20.0 + k as f64);
++        r.took(16, Duration::from_secs(2));
++        assert!(run(&mut r, 16, 100, |k| 20.0 + k as f64)[16] > 80);
++    }
+     const fn ms(n: u64) -> Duration { Duration::from_millis(n) }
+ 
+     #[test]

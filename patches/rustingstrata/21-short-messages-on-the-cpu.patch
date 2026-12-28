@@ -1,0 +1,103 @@
+bun-engine: STRATA_SHORT_CPU=N (1: 256): Ostinato's routing by length (arXiv 2611.11533): when a message adds fewer than N tokens, the CPU computes
+the experts that are not on the card, and none is copied. Below 32 tokens the engine did so already. Rounds as --prefill-cpu does, so
+answers can differ a little. Whether it pays depends on CPU and PCIe; over PCIe 3.0 x16 probably only for short messages. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 58e9cfb..e71c5ec 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1077,6 +1077,10 @@ pub struct GpuModel<'a> {
+     pf_total: usize,
+     /// bun-engine: `prefill_nested` is running.
+     pf_nested: bool,
++    /// bun-engine: `STRATA_SHORT_CPU`: the tokens that this prompt adds to what was reused (0: not known), and whether its
++    /// missed experts all run on the CPU.
++    pf_new: usize,
++    pf_all_cpu: bool,
+     /// bun-engine: `between` runs between two layers of a wave (`STRATA_PF_WAVE`): the slot's state is not one of any position.
+     mid_wave: bool,
+     pub gpu: Box<dyn Backend>,
+@@ -2530,7 +2534,7 @@ impl<'a> GpuModel<'a> {
+         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+-                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, hand: Vec::new(), ledger,
++                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+     }
+ 
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index e380512..47fe563 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -123,6 +123,12 @@ fn split_kept(missed: &[usize], off: &[usize], room: usize) -> (Vec<usize>, Vec<
+     (v, rest)
+ }
+ 
++/// bun-engine: `STRATA_SHORT_CPU=N` (1: 256), the routing by length of Ostinato (arXiv 2611.11533): when a prompt adds fewer
++/// than N tokens, its missed experts are computed by the CPU and none is copied to the card. A few tokens need nearly as
++/// many experts as many do, so the copies cost more than the computing. Rounds as `--prefill-cpu` does.
++static SHORT_CPU: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
++    std::env::var("STRATA_SHORT_CPU").ok().and_then(|v| v.trim().parse().ok()).map_or(0, |n| if n == 1 { 256 } else { n }));
++
+ /// Pick whole experts by transfer and compute cost. Every miss saves one expert's
+ /// weight transfer, and its CPU cost grows with the number of routed rows.
+ fn split_cpu_experts(missed: &mut Vec<usize>, off: &[usize], early_ids: &[usize], frac: f64, fixed: bool, probe: bool) -> Vec<usize> {
+@@ -406,6 +412,7 @@ impl GpuModel<'_> {
+     /// `prefill`, calling `between` between two chunks (`serve --parallel` decodes the other slots there; it may
+     /// make another slot current, and the prompt's slot is made current again after it).
+     pub fn prefill_with(&mut self, tokens: &[u32], between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<Vec<f32>> {
++        self.pf_all_cpu = (if self.pf_new > 0 { self.pf_new } else { tokens.len() }) < *SHORT_CPU;
+         let short = |s: &mut Self| { let r = s.step_all(tokens); crate::term::prefilled(tokens.len()); r };
+         if self.pf_missing() {
+             if let Some((min, _)) = self.pf_chunk_bounds() {
+@@ -739,7 +746,7 @@ impl GpuModel<'_> {
+     pub fn prefill_cached_with(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
+         -> anyhow::Result<(Vec<f32>, usize)> {
+         let r = self.prefill_cached_body(tokens, sys, keep, between);
+-        self.pf_total = 0;
++        (self.pf_total, self.pf_new) = (0, 0);
+         if r.is_err() { let _ = self.pf_end(); }
+         r
+     }
+@@ -747,12 +754,13 @@ impl GpuModel<'_> {
+     /// bun-engine: `prefill_cached` for a short prompt in slot `slot` while a longer one of another slot is being read,
+     /// from its `between`: with the buffer that one has, which stays as it is, as do the experts' places.
+     pub fn prefill_nested(&mut self, slot: usize, owner: u64, tokens: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+-        let (cur, own) = (self.cur, self.owner);
++        let (cur, own, new, all_cpu) = (self.cur, self.owner, self.pf_new, self.pf_all_cpu);
+         self.use_slot(slot);
+         self.owner = owner;
+         self.pf_nested = true;
+         let r = self.prefill_cached_body(tokens, sys, keep, &mut |_| Ok(()));
+         self.pf_nested = false;
++        (self.pf_new, self.pf_all_cpu) = (new, all_cpu);
+         self.use_slot(cur);
+         self.owner = own;
+         r
+@@ -787,6 +795,7 @@ impl GpuModel<'_> {
+         let reused = self.cache_begin(tokens, keep)?;
+         crate::term::reused(reused);
+         if !self.pf_nested { self.pf_total = tokens.len(); }
++        self.pf_new = tokens.len() - reused;
+         if sys > reused {
+             self.prefill_with(&tokens[reused..sys], between)?;
+             self.stash(&tokens[..sys])?;
+@@ -1095,10 +1104,11 @@ impl GpuModel<'_> {
+         // before their matrices. SAME_X never spans h and hr. Set per block in the loop: the MTP draft block (il =
+         // n_layer) is stored plain (`config::Hadamard::from_gguf`).
+         let file_dense = self.hada.as_ref().zip(c.hadamard.as_ref()).filter(|(_, r)| r.dense);
+-        let cpu_enabled = c.hadamard.is_none() && (rows.is_some() || self.m.w.g.moe.prefill_cpu);
+-        let fixed_cpu_frac = self.m.w.g.moe.cpu_frac
+-            .filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+-        let early_enabled = rows.is_none() && g.beside_overlaps() && g.copy_beside_overlaps() && wave.as_ref().is_none_or(|w| w.i == 0 && pf.keep >= pf.groups);
++        let all_cpu = self.pf_all_cpu && rows.is_none() && c.hadamard.is_none() && self.next.is_none() && input.is_none();
++        let cpu_enabled = c.hadamard.is_none() && (rows.is_some() || self.m.w.g.moe.prefill_cpu || all_cpu);
++        let fixed_cpu_frac = if all_cpu { Some(1.0) } else { self.m.w.g.moe.cpu_frac
++            .filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)) };
++        let early_enabled = rows.is_none() && !all_cpu && g.beside_overlaps() && g.copy_beside_overlaps() && wave.as_ref().is_none_or(|w| w.i == 0 && pf.keep >= pf.groups);
+         let in_wave = wave.is_some();
+         let only = wave.as_ref().map(|w| w.il);
+         let mut early_utilization = 1.0f64;

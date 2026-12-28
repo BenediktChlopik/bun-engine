@@ -1,0 +1,192 @@
+bun-engine: STRATA_RUN_AHEAD=N (1: 4), with --parallel and a model that does not fit in RAM: chats whose experts are in RAM do not wait for one whose
+experts come from the SSD; that one gets a step of its own after at most N steps of the others. After Bevy (arXiv 2611.04794), but by steps:
+the paper lets chats run ahead layer by layer, which would need a second pass through the layers beside the first. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
+index 6dcde47..da30ecb 100644
+--- a/src/cpu_worker.rs
++++ b/src/cpu_worker.rs
+@@ -152,6 +152,13 @@ impl Mailbox {
+ /// runs when the model is taken to fit in RAM (other programs may have pushed it out). 0: no such thread. Else as before.
+ fn reader_asked(v: Option<&str>) -> Option<bool> { match v { Some("1") => Some(true), Some("0") => Some(false), _ => None } }
+ 
++/// bun-engine: `STRATA_RUN_AHEAD` (`serve_rules::RunAhead`): per row of the last step, the experts that were not in the page
++/// cache when it needed them.
++static COLD_ROWS: [AtomicU32; TMAX] = [const { AtomicU32::new(0) }; TMAX];
++
++/// `COLD_ROWS`, set back to 0.
++pub fn take_cold_rows() -> [u32; TMAX] { std::array::from_fn(|t| COLD_ROWS[t].swap(0, Ordering::Relaxed)) }
++
+ /// What a worker computes, on its thread: the weighted sum of a layer's missed experts. `new` runs Qwen's experts
+ /// (`cpu_moe`), `with` those of a model `cpu_moe` does not know (Gemma 4).
+ pub trait HostExperts {
+@@ -301,6 +308,7 @@ impl CpuWorker {
+             let tiering = std::env::var_os("STRATA_EXPERT_TIERING").is_some_and(|v| v == "1");
+             let coprune = CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).filter(|_| scales && ex.thins());
+             let last = moe_layers.iter().max().map_or(0, |&il| il + 1);
++            let count_cold = crate::serve_rules::RunAhead::asked().is_some() && !crate::weights::fits_ram();
+             let mut route_words = Vec::new();
+             let mut selected = Vec::new();
+             let mut hidden_words = vec![0; n.next_multiple_of(4)];
+@@ -359,6 +367,11 @@ impl CpuWorker {
+                         COPRUNED.fetch_add((0..kt).filter(|&j| !keep[j]).count() as u64, Ordering::Relaxed);
+                         COPRUNE_SEEN.fetch_add((0..kt).filter(|&j| v[2 * kt + j] as i32 == -1).count() as u64, Ordering::Relaxed);
+                     }
++                    if count_cold {
++                        for j in (0..kt).filter(|&j| v[2 * kt + j] as i32 == -1 && keep[j]) {
++                            if !ex.ranges(il, &[v[j] as usize]).into_iter().all(|(p, n)| crate::weights::cached(p, n)) { COLD_ROWS[j / k].fetch_add(1, Ordering::Relaxed); }
++                        }
++                    }
+                     // Slot -1: the CPU's (-2: the GPU reads it from host memory, the host share; >= 0: in VRAM).
+                     if pre.is_some() || tiering {
+                         let mut missed: Vec<_> = (0..kt).filter(|&j| v[2 * kt + j] as i32 == -1 && keep[j]).map(|j| v[j] as usize).collect();
+diff --git a/src/main.rs b/src/main.rs
+index 76c6eed..10c26a8 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6464,6 +6464,10 @@ struct Sched {
+     /// bun-engine: `STRATA_RIGHT_SIZE`, and the rows it wants in the next step (0: as many as wait).
+     size: Option<rusting_strata::serve_rules::RightSize>,
+     want: usize,
++    /// bun-engine: `STRATA_RUN_AHEAD`.
++    ahead: Option<rusting_strata::serve_rules::RunAhead>,
++    /// Only chats that `ahead` holds back wait: for the next step of the others.
++    stay: bool,
+ }
+ 
+ impl Sched {
+@@ -6540,6 +6544,7 @@ impl Sched {
+     fn answer(&mut self, g: &GpuModel, sl: usize, owner: u64, r: anyhow::Result<(Vec<f32>, usize)>, started: Instant,
+               back: &std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>, stats: &std::sync::Mutex<serve::Stats>) {
+         (self.held[sl], self.who[sl]) = (r.is_ok(), owner);
++        if let Some(a) = &mut self.ahead { a.fresh(sl); }
+         if back.send(r.map(|(l, u)| (l, u, sl, started))).is_err() && self.held[sl] {
+             self.held[sl] = false;
+             self.tick += 1;
+@@ -6551,7 +6556,7 @@ impl Sched {
+     }
+ 
+     /// The steps to wait for before a forward.
+-    fn enough(&self) -> usize { if self.want > 0 { self.decoding().min(self.want) } else { self.decoding() } }
++    fn enough(&self) -> usize { if self.want > 0 && !self.stay { self.decoding().min(self.want) } else { self.decoding() } }
+ 
+     fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.enough() || t.elapsed() >= Self::GATHER) }
+ 
+@@ -6569,10 +6574,21 @@ impl Sched {
+         let big = g.batch_cap() > 0 && self.steps.len() >= min && (self.want == 0 || self.want > most);
+         let cap = if self.want > 0 { self.want } else if big { g.batch_cap() } else { most };
+         let cap = if big { cap } else { cap.min(most) };
++        let mut later = vec![];
++        if let Some(r) = &mut self.ahead {
++            let behind = r.behind(&self.steps.iter().map(|b| b.0).collect::<Vec<_>>());
++            let mut all = std::mem::take(&mut self.steps);
++            let mut b = behind.iter();
++            later = all.extract_if(.., |_| *b.next().unwrap()).collect();
++            self.steps = all;
++        }
+         let batch: Vec<_> = self.steps.drain(..self.steps.len().min(cap)).collect();
+         let t0 = Instant::now();
++        // Those that stay behind wait for the others' next step, not longer than `GATHER`.
++        self.stay = self.steps.is_empty() && !later.is_empty();
++        self.steps.extend(later);
+         // `STRATA_RIGHT_SIZE`: the chats left over wait for others to fill the next step.
+-        let wait = !self.steps.is_empty() && self.steps.len() < self.want;
++        let wait = self.stay || !self.steps.is_empty() && self.steps.len() < self.want;
+         self.since = if self.steps.is_empty() { None } else { Some(t0 - Self::GATHER) };
+         // Shifted image slots and architectures without batched decode use the single-slot forward. The scheduler
+         // may still serve multiple requests, interleaving their independent slot states.
+@@ -6595,11 +6611,17 @@ impl Sched {
+         }
+         let rows: Vec<_> = batch.iter().map(|b| (b.0, b.1, b.2)).collect();
+         let ran = if serial { 0 } else { rows.len() };
++        let slots: Vec<usize> = rows.iter().map(|r| r.0).collect();
++        if self.ahead.is_some() { rusting_strata::cpu_worker::take_cold_rows(); }
+         match if big { g.step_batch(&rows) } else { g.step_rows(&rows) } {
+             Ok(rows) => for (b, l) in batch.into_iter().zip(rows) { let _ = b.3.send(Ok(l)); },
+             Err(err) => for b in batch { let _ = b.3.send(Err(serve::copy_err(&err))); },
+         }
+         if let Some(q) = &mut self.queue { q.step(t0.elapsed()); }
++        if let Some(r) = &mut self.ahead {
++            let cold = rusting_strata::cpu_worker::take_cold_rows();
++            for (t, sl) in slots.iter().enumerate().filter(|_| !big) { r.took(*sl, cold[t]); }
++        }
+         let chats = self.decoding();
+         if let Some(s) = &mut self.size {
+             if ran > 0 { s.took(ran, t0.elapsed()); }
+@@ -6631,7 +6653,8 @@ impl Serving {
+                 size: rusting_strata::serve_rules::RightSize::asked().then(|| {
+                     let most = rusting_strata::gpu_model::step_rows_max();
+                     rusting_strata::serve_rules::RightSize::new((1..=most).chain((3..7).map(|e| 1 << e).filter(|&k| k > most && k <= g.batch_cap())))
+-                }), ..Default::default() });
++                }),
++                ahead: rusting_strata::serve_rules::RunAhead::asked().map(|k| rusting_strata::serve_rules::RunAhead::new(k, n)), ..Default::default() });
+             let mut open = true;
+             loop {
+                 while open && wake.is_none() && next.lock().unwrap().is_none() {
+diff --git a/src/serve_rules.rs b/src/serve_rules.rs
+index 13eb67a..8b84607 100644
+--- a/src/serve_rules.rs
++++ b/src/serve_rules.rs
+@@ -121,10 +121,60 @@ impl RightSize {
+     }
+ }
+ 
++/// `STRATA_RUN_AHEAD=N` (1: 4): chats whose experts are in RAM do not wait for one whose experts come from the drive, after
++/// Bevy (arXiv 2611.04794). The paper lets chats run ahead layer by layer; here all chats of a step share one pass
++/// through the layers, so this is its form by steps: chats that had to read from the drive in their last steps go into steps
++/// of their own, after at most N steps of the others.
++#[derive(Default, Debug)]
++pub struct RunAhead { steps: u32, cold: Vec<f64>, held: u32 }
++
++impl RunAhead {
++    pub fn asked() -> Option<u32> {
++        let n: u32 = std::env::var("STRATA_RUN_AHEAD").ok()?.trim().parse().ok()?;
++        (n > 0).then_some(if n == 1 { 4 } else { n })
++    }
++
++    pub fn new(steps: u32, slots: usize) -> RunAhead { RunAhead { steps, cold: vec![0.0; slots], held: 0 } }
++
++    /// Slot `s` has a new chat.
++    pub fn fresh(&mut self, s: usize) { self.cold[s] = 0.0; }
++
++    /// In a step slot `s` waited for `experts` experts from the drive.
++    pub fn took(&mut self, s: usize, experts: u32) { self.cold[s] = 0.5 * self.cold[s] + 0.5 * f64::from(experts); }
++
++    fn slow(&self, s: usize) -> bool { self.cold[s] >= 1.0 }
++
++    /// Of the chats that wait for a step, which stay behind this time (never all of them).
++    pub fn behind(&mut self, waiting: &[usize]) -> Vec<bool> {
++        let slow: Vec<bool> = waiting.iter().map(|&s| self.slow(s)).collect();
++        if slow.iter().all(|&s| s) || !slow.contains(&true) { self.held = 0; return vec![false; slow.len()]; }
++        if self.held >= self.steps { self.held = 0; return slow.iter().map(|s| !s).collect(); }
++        self.held += 1;
++        slow
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_chat_that_reads_the_drive_holds_up_nobody_and_gets_its_turn() {
++        let mut r = RunAhead::new(2, 3);
++        assert_eq!(r.behind(&[0, 1, 2]), [false; 3]);
++        for _ in 0..3 { r.took(1, 6); r.took(0, 0); }
++        assert_eq!(r.behind(&[0, 1, 2]), [false, true, false]);
++        assert_eq!(r.behind(&[0, 1]), [false, true]);
++        assert_eq!(r.behind(&[0, 1, 2]), [true, false, true]); // its turn, alone
++        assert_eq!(r.behind(&[1, 0]), [true, false]);
++        assert_eq!(r.behind(&[1]), [false]);                   // nobody else waits
++        for _ in 0..6 { r.took(1, 0); }
++        assert_eq!(r.behind(&[0, 1, 2]), [false; 3]);
++        r.took(2, 9);
++        r.fresh(2);
++        assert_eq!(r.behind(&[0, 2]), [false; 2]);
++    }
++
+     /// Runs `n` steps with `chats` chats on a card where a step of k rows takes `ms(k)`; how often each size ran.
+     fn run(r: &mut RightSize, chats: usize, n: usize, ms: impl Fn(usize) -> f64) -> Vec<usize> {
+         let mut count = vec![0; 17];
