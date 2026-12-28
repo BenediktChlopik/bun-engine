@@ -1026,8 +1026,47 @@ bin/bun-engine rusting run --deepseek         # every card of the PC; --main N: 
 - **On a GTX 1660 or RTX 2060 (6 GB) with 16 GB of RAM it was not tried.** The figures above are from 12 GB and 32 GB: expect less.
 - **Use it from another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run --deepseek` on this one, then `http://<its address>:8080/v1` on the other. No key, no encryption: trusted LAN only.
 - **Decoding is greedy,** one chat at a time, without drafts, and only `/v1/chat/completions` (no `/v1/messages`). Tool calls are built in; its authors did not run them with the real model.
-- **One PC only:** the engine's network mode (`--rpc`) refuses DeepSeek, so the RAM and cards of two PCs do not add up.
+- **On two PCs** together: [next section](#deepseek-v41-flash-on-two-pcs).
 - None of the patches for Qwen4 does anything here, and the speedups of the [Strata patches](patches/strata/README.md) add nothing: the engine reads prompts in int8 already, the rest is about Qwen4.
+
+##### DeepSeek V4.1 Flash on two PCs
+
+For a laptop with the RTX 2060 that has the files on its SSD, and a server with the GTX 1660 that starts it and answers. Both run RustingStrata with
+[our patch 28](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest and the Engram table. **Checked with a tiny
+model on one PC only** (two processes give the logits of one, bit for bit): never with the real model, on a card or between two PCs.
+
+```bash
+# both PCs: the same commit of this repository
+git pull && git submodule update --init third_party/rustingstrata
+nix-shell shell-rusting.nix                   # NixOS only; brings Rust, the CUDA libraries, aria2, ssh and sshfs
+bin/bun-engine rusting build                  # check: a line starting with "built   :"
+
+# laptop, once: the only place for the big files (214 GB)
+bin/bun-engine download deepseek              # DEEPSEEK_DIR=/folder for another place
+
+# server: the laptop has to let it in without a password (check: "ssh me@laptop true" asks for nothing)
+ssh-copy-id me@laptop                         # once; no key yet: ssh-keygen first
+bin/bun-engine cluster --deepseek me@laptop --dry-run      # shows the three commands
+bin/bun-engine cluster --deepseek me@laptop                # check: "ready   : http://127.0.0.1:8080/v1". Ctrl-C stops both PCs
+```
+
+- **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model in its
+  `models/deepseek` (else `--dir DIR`). It must not go to sleep, and it should be plugged in.
+- **Nothing big is stored on the server.** It mounts the laptop's folder with `sshfs`, read-only, and reads only its own layers. An expert that is in neither its
+  RAM nor its card crosses the network: about 0.1 GB/s on Gigabit Ethernet, against several GB/s from an SSD. So it takes only as many layers as fit there:
+  with 16 GB of RAM and 6 GB on the card layers 0-7 of 40, about 21 GB. `--layers 2` gives it less, `--layers 14` or `20` more (the model
+  can be cut before layer 1, 2, 8, 14 or 20 only).
+- **Faster if the server has room:** `--copy DIR` reads the five model files (104 GB, without the Engram table) from the server's own SSD. Then `--layers 20` fits.
+- **What to expect, an estimate from the engine's own figures above:** 1-3 tok/s written, 0.5-2 tok/s read, so a prompt of 1,000 tokens takes 8 to 30 minutes. One answer at
+  a time; further requests wait. A follow-up question reads only what is new, but two chats in turn read everything again each time. The window is 32,768 tokens (`--ctx N`) and
+  takes about 82 KB of RAM a token, four fifths of it on the laptop.
+- **Whether two PCs are faster than the laptop alone is open.** They compute one after the other. What is gained is memory: more experts in RAM and on
+  cards, less read from the SSD. Compare with `bin/bun-engine rusting run --deepseek` on the laptop.
+- **Wired Ethernet, not Wi-Fi.** The first answer is slow, because the server's layers come over the network once.
+- **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the
+  network, without a key: trusted LAN only.
+- **If a PC or the network fails,** everything stops with a message; start it again.
+- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 cannot be divided this way: the engine refuses `--rpc` for models with an n-gram table in their layers.
 
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 

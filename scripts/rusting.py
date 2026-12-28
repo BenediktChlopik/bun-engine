@@ -14,6 +14,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --deepseek    DeepSeek V4.1 Flash (1214) instead of Qwen4: first "bin/bun-engine download deepseek" (214 GB; DEEPSEEK_DIR=/folder
                      for another disk, DEEPSEEK_MODEL=/path for the first file of another build). Every card is used (--main N: one). Greedy decoding only, and none of
                      the switches below that are about Qwen4. Never run with the real model
+                     On two PCs: "bin/bun-engine cluster --deepseek [USER@]OTHER_PC"
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
                      "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
@@ -265,6 +266,19 @@ def ram_gib():
         return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
 
 
+def card_env(use, env):
+    """the environment that shows the engine these cards and NVIDIA's kernel compiler; says which cards"""
+    if use:
+        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=",".join(str(c[0]) for c in use))
+        print("%s : %s%s" % ("cards  " if len(use) > 1 else "card   ", ", ".join("%d%s" % (n, " (%s)" % name if name else "") for n, name, _ in use),
+                             "   one model, its layers divided" if len(use) > 1 else ""))
+    cuda = os.environ.get("CUDA_PATH", "")
+    if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
+        env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
+        env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
+    return env
+
+
 def start(argv, what):
     cut = argv.index("--") if "--" in argv else len(argv)
     a = run_parser(what).parse_args(argv[:cut])
@@ -333,14 +347,7 @@ def start(argv, what):
             mine.update(board_env(a.boards, env))
         mine.update(settings(a))
         env.update(mine)
-    if use:
-        env.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=",".join(str(c[0]) for c in use))
-        print("%s : %s%s" % ("cards  " if len(use) > 1 else "card   ", ", ".join("%d%s" % (n, " (%s)" % name if name else "") for n, name, _ in use),
-                             "   one model, its layers divided" if len(use) > 1 else ""))
-    cuda = os.environ.get("CUDA_PATH", "")
-    if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
-        env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
-        env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
+    env = card_env(use, env)
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
     if mine:
@@ -367,6 +374,9 @@ if __name__ == "__main__":
         build_boards()
     elif what in ("run", "calibrate"):
         start(rest, what)
+    elif what == "cluster":
+        import rusting_cluster
+        rusting_cluster.cluster(rest)
     elif what in ("tune", "check"):
         import rusting_tune
         getattr(rusting_tune, what)(rest)
