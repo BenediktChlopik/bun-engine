@@ -1,0 +1,23 @@
+bun-engine: STRATA_KV_BLOCK_CACHE (patch 09) together with STRATA_PF_LEND and --chunk dynamic (patch 16), the way "rusting run" starts on a
+6 GB card: the room of the cache is now taken off before the experts get theirs. Without this the engine ended at the start with a cache of
+85 MB (as much as 8192 tokens of the window at --kv q8, issue #39) or more: "under the 512 MB margin". Simulated for 6 GB at 256K
+(tests/standin_cuda/run.py plan): 85 MB cost 69 of 1817 experts, and it starts. No switch of its own: without STRATA_KV_BLOCK_CACHE nothing
+changes. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence). Never run on a card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 59f646b72592bd16d9299bb2bf0bd7a12be8d40f..01c13f7c0db91073b7db5e1d68e2725f537306eb 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -2014,7 +2014,10 @@ impl<'a> GpuModel<'a> {
+                 (qsa_reserve + 4 * QSA_ROWS.max(TMAX) * (ctx / QSA_POOL) + 2 * ns * 4 * c.n_layer * QSA_RING, 3 + 2 * ns)
+             } else { (0, 0) };
+             let saved_bytes: usize = if ns == 1 && !saved_host { saved_lens(&layers).map(|(c, s)| c + s).sum() } else { 0 };
+-            qsa + saved_bytes + lazy_scratch(c, auto_cap) + ((qsa_bufs + 2 + 6) << 21)
++            // bun-engine: the cache for a window in RAM (`STRATA_KV_BLOCK_CACHE`, below) comes after the arena too.
++            let hosted = (range.start..range.end.min(c.n_layer)).any(crate::host_attn::on_host);
++            let blocks = if qsa_on && ns == 1 && hosted && gpu.hk_kernels() { kv_block_cache() << 20 } else { 0 };
++            qsa + blocks + saved_bytes + lazy_scratch(c, auto_cap) + ((qsa_bufs + 2 + 6) << 21)
+         } else { 0 };
+         let held = if lend { vram_margin + post_arena } else { (vram_margin + post_arena).max(1536 << 20).max(att_reserve) };
+         let draft_reserve = m.draft_model.as_deref().map_or(0, |dm| {
