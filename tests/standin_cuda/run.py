@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""RustingStrata's CUDA path without a graphics card: a stand-in for NVIDIA's driver and kernel compiler that runs the kernels on the CPU.
+
+usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engine options]
+           how the engine divides a card's memory for the real model, whose shapes come from an empty file (30 GB on paper, 5 MB on disk).
+           Computes nothing. Default: 6144 MB, 250 of them used by other programs, 256K, a prompt of 30000 tokens
+       run.py sessions PROGRAM [CTX CHUNK DRAFTS SLOTS]
+           several chats, one after the other and two at once, on a tiny random model. PROGRAM is the engine's example "session_check"
+           (cargo build --example session_check). Same lines as with other settings = same results. Takes minutes
+STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp.
+It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
+Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
+"""
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+OUT = os.environ.get("STANDIN_DIR") or ROOT + "/runs/standin_cuda"
+SHOW = re.compile(r"arena \d+ MB|K/V|GPU memory|prefill chunk|prefill buffer|slots for|rror|no room|peak|crosses|not device")
+
+
+def newer(target, *sources):
+    return os.path.exists(target) and all(os.path.getmtime(target) >= os.path.getmtime(s) for s in sources)
+
+
+def prepare(hole):
+    os.makedirs(OUT + "/cache", exist_ok=True)
+    cxx = os.environ.get("CXX", "clang++").split()
+    for source, lib, more in (("cuda.cpp", "libcuda.so.1", ["-lpthread"]), ("nvrtc.cpp", "libnvrtc.so", [])):
+        if not newer(OUT + "/" + lib, HERE + "/" + source):
+            subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)
+    model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
+    if not newer(model, HERE + "/model.py"):
+        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
+    env = dict(os.environ, LD_LIBRARY_PATH=OUT, STRATA_NVRTC=OUT + "/libnvrtc.so", XDG_CACHE_HOME=OUT + "/cache", FK_SRC=HERE, FK_CACHE=OUT + "/cache")
+    return model, env
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions"):
+        sys.exit(__doc__)
+    what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
+    model, env = prepare(what == "plan")
+    if what == "sessions":
+        env.setdefault("STRATA_FIXED_EXPERTS", "1")
+        env.setdefault("FK_MEM", "2000")  # the engine fills the whole card, and here that is RAM
+        sys.exit(subprocess.run([program, model] + (rest or ["1024", "64", "1", "1"]), env=env).returncode)
+    cut = rest.index("--") if "--" in rest else len(rest)
+    a = dict({"--mem": "6144", "--used": "250", "--ctx": "262144", "--prompt": "30000"}, **dict(zip(rest[:cut:2], rest[1:cut:2])))
+    r = random.Random(1)
+    with open(OUT + "/prompt.json", "w") as f:
+        json.dump({"prompt": [r.randrange(33, 3000) for _ in range(int(a["--prompt"]))], "continuation": [5, 6, 7]}, f)
+    env.update(FK_DRY="1", FK_LOG="1", FK_MEM=a["--mem"], FK_USED=a["--used"])
+    p = subprocess.run([program, "score", "--gpu", "--model", model, "--input", OUT + "/prompt.json", "--ctx", a["--ctx"], *rest[cut + 1:]], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    for line in dict.fromkeys(p.stderr.splitlines()):
+        if SHOW.search(line) and "shared memory" not in line:
+            print(re.sub(r"^\[[\d:]+\] ", "", line)[:230])
+    sys.exit(p.returncode)
+
+
+if __name__ == "__main__":
+    main()

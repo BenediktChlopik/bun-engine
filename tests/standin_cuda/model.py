@@ -1,0 +1,36 @@
+"""A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
+model.py MAKER OUT.gguf [--hole]: MAKER is tests/bantam/make_synthetic_model.py, whose functions are reused."""
+import struct, sys, types
+import numpy as np
+
+maker, out, hole = sys.argv[1], sys.argv[2], "--hole" in sys.argv
+sys.argv = ["m", out, "7", "iq3mtp"]
+src = open(maker).read()
+if not hole:
+    E, V, L, N = 512, 4096, 8, 32
+    heads = [1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051, 1061, 1063, 1069, 1087, 1091, 1093, 1097]
+    rows = (sum(heads) + 31) // 32 * 32
+    S = 4 * E
+    for a, b in [("E, VOCAB, LAYERS = 2048, 248320, 40", f"E, VOCAB, LAYERS = {E}, {V}, {L}"),
+                 ("[128, 160003584]", f"[{E//16}, {rows}]"), ('("embedding_length_per_layer_input", 128)', f'("embedding_length_per_layer_input", {E//16})'), ("8192, 256]", f"{S}, 64]"), ("[256, 8192]", f"[64, {S}]"), ("[8192, 260]", f"[{S}, 68]"), ("[8192]", f"[{S}]"),
+                 ('("hyper_connection.low_rank", 256)', '("hyper_connection.low_rank", 64)'), ('("expert_count", 256)', f'("expert_count", {N})'),
+                 ("F32, [E, 256])", f"F32, [E, {N}])"), ("[E, 512, 256]", f"[E, 512, {N}]"), ("[512, E, 256]", f"[512, E, {N}]"),
+                 ('("attention.indexer.top_k", 2048)', '("attention.indexer.top_k", 64)'),
+                 ('("ple.eos_token_id", 248044), ("ple.image_token_id", 248056)', f'("ple.eos_token_id", {V-4}), ("ple.image_token_id", {V-3})'),
+                 ("[1] * 248044 + [3] * (VOCAB - 248044)", f"[1] * {V-4} + [3] * 4"), ("248046", str(V - 2)), ("U32, 248044", f"U32, {V-4}"),
+                 ('("context_length", 1048576)', '("context_length", 262144)'),
+                 ("if name == \"per_layer_token_embd.weight\":\n                continue", "if False: continue"),
+                 ]:
+        assert a in src, a
+        src = src.replace(a, b)
+    import re
+    src = re.sub(r"heads = \[.*?\]", "heads = " + repr(heads), src, count=1, flags=re.S)
+    # q_proj (16 heads of 2 x 256), qkv_gate, conv and ple_key keep their real widths where they do not depend on E
+    src = src.replace('("ple_conv1d.weight", BF16, [4, 8192])', f'("ple_conv1d.weight", BF16, [4, {S}])').replace('("ple_key.weight", Q4_K, [E, 8192])', f'("ple_key.weight", Q4_K, [E, {S}])')
+    src = src.replace(f'("attn_q.weight", Q4_K, [E, {S}])', '("attn_q.weight", Q4_K, [E, 8192])')
+    src = src.replace(f'("ssm_conv1d.weight", F32, [4, {S}])', '("ssm_conv1d.weight", F32, [4, 8192])')
+    src = src.replace('    else:               # PTQ1_0', '    elif ty == Q5_0:\n        scale(0, 1 / 200)\n    else:               # PTQ1_0')
+else:
+    src = src.replace("f.write(fill(rng, name, ty, ne))", "pass")
+m = types.ModuleType("maker"); exec(compile(src, maker, "exec"), m.__dict__)
+m.main()
