@@ -217,7 +217,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
     The server gave the same nine answers with and without drafts, 53 of 116 taken.
 
 - **34:** three turns of a chat with thinking on the server with the tiny model ([`run.py turns`](tests/standin_cuda/run.py)). For a program that sends the thinking back, the second turn read 50 of 188 tokens, only the new message and the marks
-  around it, instead of 90; for one that leaves it out 50 instead of 72 with `--keep-thinking`. Over the Messages API the same. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
+  around it, instead of 90, the whole reply of 24 tokens again with them; over the Messages API 49 instead of 89; for a program that leaves the thinking out 50 instead of 72 with `--keep-thinking`. With `--parallel 4` the same. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
   kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.

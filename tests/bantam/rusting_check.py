@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--parallel", "4", "--mtp", "1", "--plain")
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
-    check("24 GB: the engine decides", not any(x in out for x in ("--kv", "--chunk", "--mtp", "STRATA_")), out)
+    check("24 GB: the engine decides, only earlier replies keep their tokens", not any(x in out for x in ("--kv", "--chunk", "--mtp")) and out.count("STRATA_") == out.count("STRATA_KEEP_THINKING=1") == 1, out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
