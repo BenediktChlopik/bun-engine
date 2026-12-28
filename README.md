@@ -184,7 +184,7 @@ bin/bun-engine start qwen --ctx 262144 --dry-run       # check: "cards" says the
 bin/bun-engine start qwen --ctx 262144                 # check: "ready   : http://127.0.0.1:8080/v1"; the first start takes a few minutes
 ```
 
-The engine versions this was written for, and how to go back after a bad update: [Recorded versions](#recorded-versions-27-december-2026).
+The engine versions this was written for, and how to go back after a bad update: [Recorded versions](#recorded-versions-29-december-2026).
 
 Then:
 
@@ -4748,7 +4748,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **tandem.cpp in llama.cpp** (`4920558`): patches 11-14, off unless you start `tandem-server`; `bin/bun-engine tandem MODEL.gguf` compares both.
   On a tiny model on the CPU both gave the same answers. **Not run on a GPU.**
 - **Engine versions stay put** (`b349c5c`, `768a45c`): `strata setup` takes the engine of the recorded release only; the guide has the
-  [versions and the way back](#recorded-versions-27-december-2026).
+  [versions and the way back](#recorded-versions-29-december-2026).
 - **Engines update with git** (`7d75745`, `c93a896`, `d5a1be8`): llama.cpp, Strata and Bantam are submodules, our changes are patch files,
   `scripts/update_engine.py` moves an engine to a newer version and a daily GitHub job offers it as a pull request. The job has never run.
 - **Six commands** (`ada23ef`): `status`, `get`, `start`, `stop`, `logs` and `bench`. Tried with stand-ins only.
