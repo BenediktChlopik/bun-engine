@@ -96,6 +96,9 @@ template <class T> inline T __shfl_sync(unsigned, T v, int src) { return fk::shf
 template <class T> inline T __shfl_xor_sync(unsigned, T v, int o) { return fk::shfl(v, (fk::lane() ^ o) & 31); }
 template <class T> inline T __shfl_up_sync(unsigned, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l >= (unsigned)o ? l - o : l); }
 template <class T> inline T __shfl_down_sync(unsigned, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l + o < 32 ? l + o : l); }
+// warp reductions (sm_80 and newer), over the full warp
+template <class T> inline T __reduce_min_sync(unsigned m, T v) { for (int o = 16; o; o >>= 1) { T u = __shfl_xor_sync(m, v, o); v = u < v ? u : v; } return v; }
+template <class T> inline T __reduce_max_sync(unsigned m, T v) { for (int o = 16; o; o >>= 1) { T u = __shfl_xor_sync(m, v, o); v = u > v ? u : v; } return v; }
 template <class T> inline T __shfl_sync(unsigned m, T v, int s, int w) { return __shfl_sync(m, v, (int)(fk::lane() & ~(w - 1)) | (s & (w - 1))); }
 template <class T> inline T __shfl_xor_sync(unsigned m, T v, int o, int) { return __shfl_xor_sync(m, v, o); }
 inline unsigned __ballot_sync(unsigned mask, int p) {
@@ -224,4 +227,22 @@ inline void fk_mma8816i(int* c, unsigned a, unsigned b) {
     int l = fk::lane(), y = l / 4, x = 2 * (l % 4);
     for (int j = 0; j < 2; j++) for (int k = 0; k < 16; k++) c[j] += A[y][k] * Bm[k][x + j];
 }
+// mma.m16n8k16 and k32 s8 (sm_80+): a register holds four K steps of one row (A) or one column (B); the second half of K
+// of the k32 form is in the next registers. C is 16x8 s32, two a lane in the upper and two in the lower eight rows.
+template <int K> inline void fk_mma_s8(int* c, const unsigned* a, const unsigned* b) {
+    struct Ra { unsigned r[K / 8]; } va, ra[32]; struct Rb { unsigned r[K / 16]; } vb, rb[32];
+    for (int i = 0; i < K / 8; i++) va.r[i] = a[i];
+    for (int i = 0; i < K / 16; i++) vb.r[i] = b[i];
+    fk_all(va, ra); fk_all(vb, rb);
+    int A[16][K], Bm[K][8];
+    for (int t = 0; t < 32; t++) for (int s = 0; s < K / 16; s++) for (int h = 0; h < 4; h++) {
+        int g = t / 4, k = 16 * s + 4 * (t % 4) + h;
+        A[g][k] = (signed char)(ra[t].r[2 * s] >> 8 * h); A[g + 8][k] = (signed char)(ra[t].r[2 * s + 1] >> 8 * h);
+        Bm[k][g] = (signed char)(rb[t].r[s] >> 8 * h);
+    }
+    int l = fk::lane(), y = l / 4, x = 2 * (l % 4);
+    auto dot = [&](int i, int j) { int s = 0; for (int k = 0; k < K; k++) s += A[i][k] * Bm[k][j]; return s; };
+    c[0] += dot(y, x); c[1] += dot(y, x + 1); c[2] += dot(y + 8, x); c[3] += dot(y + 8, x + 1);
+}
+inline void fk_cp_async(void* d, const void* s, int n, int size) { memset(d, 0, n); memcpy(d, s, size); }
 inline void fk_missing(const char* what) { fprintf(stderr, "fakecuda: kernel uses '%s', which has no stand-in\n", what); abort(); }
