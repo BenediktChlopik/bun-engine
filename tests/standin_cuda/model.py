@@ -32,5 +32,9 @@ if not hole:
     src = src.replace('    else:               # PTQ1_0', '    elif ty == Q5_0:\n        scale(0, 1 / 200)\n    else:               # PTQ1_0')
 else:
     src = src.replace("f.write(fill(rng, name, ty, ne))", "pass")
+    # the sizes of UD-IQ3_XXS as an engine's log shows them (RustingStrata issue 468): 1.195 MiB an expert in layers 0-22, about 1.49 in 23-39
+    a = '23 if n.startswith("blk.2.") else 21 if "down" in n else 18'
+    assert a in src, a
+    src = src.replace(a, '21 if "down" in n else 23 if int(n.split(".")[1]) >= 23 else 18')
 m = types.ModuleType("maker"); exec(compile(src, maker, "exec"), m.__dict__)
 m.main()

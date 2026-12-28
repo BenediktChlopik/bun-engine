@@ -137,7 +137,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **The engine's own tests** pass with all 25 patches: 694 and 127.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15.
-- **Memory at 256K** on 6 GB, simulated with the real model's shapes: 1,871 of 10,496 experts on one card, 6,026 on both cards together.
+- **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
 - **25 with simulated boards:** the results of a layer are 4 % off the CPU's (13 % with IQ4_XS) on random weights; after a failure of the board they are the CPU's, bit for bit.
   The whole engine also ran with a simulated card and a board that held 2 of 8 layers: it answered and went on with its chats, some words differed.
 - **07 changes the answers, as it says:** no wrong experts, one other token in three replies.
@@ -146,7 +146,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **19, 20, 21, 23 and 24** were checked with [`session_check`](tests/standin_cuda/run.py) on the simulated GTX 1660, half of the experts not on the card: four chats at once with 24 (also with an SSD imitated as very slow, where
   chats really ran ahead of each other), prompts with 20 (also with MTP drafts), a short message inside a long prompt with 19, and a chat that takes over another one's start with 21 give the same bits as without. With 23 the last digits differ.
   The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
-  before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 997 instead of 1,482 experts stay on the card while a prompt is read.
+  before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 995 instead of 1,384 experts stay on the card while a prompt is read.
 
 **Two faults were found and repaired:**
 

@@ -98,6 +98,8 @@ template <class T> inline T __shfl_up_sync(unsigned, T v, int o) { unsigned l = 
 template <class T> inline T __shfl_down_sync(unsigned, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l + o < 32 ? l + o : l); }
 template <class T> inline T __shfl_sync(unsigned m, T v, int s, int w) { return __shfl_sync(m, v, (int)(fk::lane() & ~(w - 1)) | (s & (w - 1))); }
 template <class T> inline T __shfl_xor_sync(unsigned m, T v, int o, int) { return __shfl_xor_sync(m, v, o); }
+template <class T> inline T __reduce_max_sync(unsigned, T v) { for (int o = 16; o; o >>= 1) { T w = __shfl_xor_sync(~0u, v, o); if (w > v) v = w; } return v; }
+template <class T> inline T __reduce_min_sync(unsigned, T v) { for (int o = 16; o; o >>= 1) { T w = __shfl_xor_sync(~0u, v, o); if (w < v) v = w; } return v; }
 inline unsigned __ballot_sync(unsigned mask, int p) {
     fk::Warp& w = fk::warp(); int q = p != 0;
     memcpy(w.v[w.gen & 1][fk::lane()], &q, 4);
