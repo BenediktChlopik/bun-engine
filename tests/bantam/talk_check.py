@@ -33,6 +33,22 @@ def words_of(content):
     return content if isinstance(content, str) else "\n".join(p["latent"]["data"] if p["type"] == "latent" else p["text"] for p in content)
 
 
+def clever(messages, n):
+    """a stand-in that does what the check asks for, and otherwise talks"""
+    text = words_of(messages[-1]["content"])
+    if "Repeat the message" in text:
+        return text.split("---")[1].strip()
+    if "How many marbles does" in text:
+        who = re.search(r"How many marbles does (\w+)", text)[1]
+        found = re.search(who + r" has (\d+)", text)
+        return found[1] if found else "I do not know"
+    if "Pass this on" in text:
+        return text.partition(": ")[2]
+    if "The talk is over" in text:
+        return "OUTCOME"
+    return "ready" if "Say: ready" in text else "point %s number %d" % (chr(97 + n % 26), n)
+
+
 class Models(BaseHTTPRequestHandler):
     """chat and embeddings; say(messages, number of the request) gives the next answer"""
     seen, vectors, say = [], [], staticmethod(lambda messages, n: "message %d" % n)
@@ -76,10 +92,11 @@ if "--serve" in sys.argv:  # an engine of the pool
     words = sys.argv[sys.argv.index("--serve") + 1:]
     with open(os.environ["STARTS"], "a") as f:
         f.write(json.dumps(words) + "\n")
-    Models.say = staticmethod(lambda messages, n: "OUTCOME" if "The talk is over" in words_of(messages[-1]["content"]) else "point %s number %d" % (chr(97 + n), n))
+    Models.say = staticmethod(clever)
     ThreadingHTTPServer(("127.0.0.1", int(words[words.index("--port") + 1])), Models).serve_forever()
 
 import talk as T  # noqa: E402
+T.PAUSE = 0
 
 ok = True
 
@@ -97,9 +114,9 @@ SIDES = [{"name": "a", "url": URL, "model": "qwen", "role": "ROLE A"}, {"name": 
 shown = []
 
 
-def run(say, turns=6, listener=None, mix=None):
+def run(say, turns=6, listener=None, mix=None, **more):
     Models.say, Models.seen[:], shown[:] = staticmethod(say), [], []
-    return T.talk("tea or coffee", SIDES, turns, 50, listener, lambda text, end="\n": shown.append(text + end), mix=mix)
+    return T.talk("tea or coffee", SIDES, turns, 50, listener, lambda text, end="\n": shown.append(text + end), mix=mix, **more)
 
 
 # ---- the talk
@@ -150,13 +167,109 @@ check("the other model does not take them: the same message again as text, and n
       and [m["vectors"] for m in messages] == [2, 0, 0, 0] and all(isinstance(m["content"], str) for s in seen for m in s["messages"]) and seen[-1]["messages"][1]["content"] == "message 1", (messages, seen[-1]))
 Models.takes = ("qwen", "qwen2")
 
-repeat = lambda m, n: words_of(m[-1]["content"]).split("---")[1].strip() if "Repeat" in words_of(m[-1]["content"]) else "Ada Miller is 42 and lives in Bonn number %d" % n
-Models.say = staticmethod(repeat)
-result, good = T.check(SIDES, lambda *a, **k: None)
-check("--check: a model that reads the vectors passes", good and min(result.values()) == 1, result)
-Models.say = staticmethod(lambda m, n: "I see only noise" if "Repeat" in words_of(m[-1]["content"]) and any(isinstance(p, dict) and p["type"] == "latent" for p in m[-1]["content"]) else repeat(m, n))
-result, good = T.check(SIDES, lambda *a, **k: None)
-check("--check: one that reads only text does not", not good and result["as text"] == 1 and result["vectors, half prediction"] < .3, result)
+# ---- the check, and what is remembered of it
+
+quiet = lambda *a, **k: shown.append(" ".join(map(str, a)))
+blind = lambda m, n: clever([{"content": [p for p in m[-1]["content"] if p["type"] == "text"] if isinstance(m[-1]["content"], list) else m[-1]["content"]}], n)
+half = lambda m, n: blind(m, n) if any(p["type"] == "latent" and p["latent"]["mix"] for p in m[-1]["content"] if isinstance(p, dict)) else clever(m, n)
+knows = {}
+
+
+def cheats(m, n):
+    """knows every number from the questions it saw before, whatever the message says"""
+    text = words_of(m[-1]["content"])
+    knows.update(re.findall(r"(\w+) has (\d+)", text) if "Pass this on" in text else [])
+    who = re.search(r"How many marbles does (\w+)", text)
+    return knows[who[1]] if who else clever(m, n)
+
+
+for name, say, want in (("reads the vectors: half prediction", clever, .5), ("reads them only without prediction: then without", half, 0.0), ("reads only text: none", blind, None)):
+    Models.say, Models.seen[:] = staticmethod(say), []
+    works, numbers = T.check(SIDES, quiet)
+    check("check: a model that %s" % name, works == want and numbers["as text"] == {"mix": None, "repeated": 1, "facts": 5, "wrong message": 0}, (works, numbers))
+Models.say = staticmethod(cheats)
+works, numbers = T.check(SIDES, quiet)
+check("check: right answers from a wrong message do not count as reading", works is None and numbers["as text"]["wrong message"] > 1 and "not even text" in "".join(shown), numbers)
+
+tmp = tempfile.TemporaryDirectory()
+D = tmp.name
+T.FOLDER = D + "/remembered"
+
+
+def settled(say=clever, **more):
+    Models.say, Models.seen[:], shown[:] = staticmethod(say), [], []
+    return T.settle(SIDES, quiet, **more), len(Models.seen)
+
+
+(first, many), (second, one), (third, again) = settled(), settled(blind), settled(blind, anew=True)
+check("the check runs once and is remembered; --check does it anew", (first, second, third) == (.5, .5, None) and one == 1 and many > 20 and again > 20, (first, many, second, one, third, again))
+check("... what failed stays off, and says how to try again", settled()[0] is None and "--check" in "".join(shown), shown)
+Models.gives = False
+check("an engine without vectors: text, no check", settled() == (None, 1) and "rusting build" in "".join(shown), shown)
+Models.gives, Models.takes = True, ("qwen",)
+os.remove(T.FOLDER + "/check.json")
+check("the second model refuses them: text", settled()[0] is None and "takes no vectors" in "".join(shown), shown)
+Models.takes = ("qwen", "qwen2")
+
+# ---- a task, a talk that goes on, a word from the human, interruptions
+
+
+def in_turns():
+    """no model ever gets two messages of the same role in a row"""
+    return all(a["role"] != b["role"] for s in Models.seen for a, b in zip(s["messages"], s["messages"][1:]))
+
+
+messages, outcome, why = run(lambda m, n: ["draft one", "line 2 is wrong", "draft two", "END"][n - 1], 6, mix=.5, work=True)
+check("task: written, reviewed, improved; without further objections the last version is the result", outcome == "draft two" and len(Models.seen) == 4 and why == "b wrote END"
+      and "You work with" in Models.seen[0]["messages"][0]["content"], (outcome, why, len(Models.seen)))
+messages, outcome, why = run(lambda m, n: "FINAL" if "The review is over" in words_of(m[-1]["content"]) else "text %d" % n, 4, work=True)
+check("task: out of turns after a review: it is worked in", outcome == "FINAL" and len(messages) == 4 and in_turns(), (outcome, messages))
+
+old = [{"from": "a", "text": "first"}, {"from": "b", "text": "second"}, {"from": "a", "text": "third", "human": ["be brief"]}]
+messages, _, why = run(lambda m, n: "new %d" % n, 2, mix=.5, old=old, note="what about cocoa?")
+seen = Models.seen
+check("continue: the right one speaks next, with everything said before as text", [m["from"] for m in messages] == ["a", "b", "a", "b", "a"] and seen[0]["model"] == "qwen2"
+      and [m["role"] for m in seen[0]["messages"]] == ["system", "user", "assistant", "user"] and in_turns(), seen[0]["messages"])
+last = seen[0]["messages"][-1]["content"]
+check("... with the words of the human, old and new, for both", all(x in last for x in ("third", "be brief", "what about cocoa?")) and "what about cocoa?" in words_of(seen[1]["messages"][-1]["content"])
+      and messages[2]["human"] == ["be brief", "what about cocoa?"] and "human" not in old[0], (last, messages))
+check("... vectors and the human's words fit into one message", [p["type"] for p in seen[1]["messages"][-1]["content"]] == ["text", "latent"], seen[1]["messages"][-1])
+
+words = iter(["", "and water?", "", "END"])
+messages, outcome, why = run(lambda m, n: "message %d" % n, 9, mix=.5, join=lambda: next(words))
+check("join: Enter goes on, words reach both, END comes to an end", len(messages) == 4 and why == "you ended it" and messages[1]["human"] == ["and water?"]
+      and all("and water?" in words_of(Models.seen[i]["messages"][-1]["content"]) for i in (2, 3)) and in_turns(), (messages, why))
+Models.takes = ("qwen",)
+run(lambda m, n: "message %d" % n, 3, mix=.5, old=old, note="cocoa")
+last = [s for s in Models.seen if s["model"] == "qwen2"][-1]
+check("no vectors after all: the message becomes text again, with all that stood in it", in_turns() and all(isinstance(m["content"], str) for m in last["messages"])
+      and "cocoa" in last["messages"][3]["content"], last)
+Models.takes = ("qwen", "qwen2")
+
+messages, _, _ = run(lambda m, n: None if n == 3 else "message %d" % n, 4)
+check("a broken answer is asked for once more", len(messages) == 4 and "once more" in "".join(shown) and len(Models.seen) == 6, (messages, len(Models.seen)))
+
+
+def interrupted(times):
+    left = [times]
+
+    def show(text, end="\n"):
+        shown.append(text + end)
+        if left[0] and ("message 3" in "".join(shown[-3:]) or left[0] < times):
+            left[0] -= 1
+            raise KeyboardInterrupt
+    Models.say, Models.seen[:], shown[:] = staticmethod(lambda m, n: "message %d" % n), [], []
+    return T.talk("tea", SIDES, 9, 50, None, show)
+
+
+messages, outcome, why = interrupted(1)
+check("Ctrl-C: no further message, but an outcome", len(messages) == 2 and why == "you ended it" and outcome == "message 4", (messages, outcome, why))
+try:
+    interrupted(2)
+    stopped = False
+except KeyboardInterrupt:
+    stopped = True
+check("Ctrl-C twice: stop", stopped)
 
 if T.np is None:
     print("[PASS] JEPA (skipped: no numpy)")
@@ -165,8 +278,6 @@ import numpy as np  # noqa: E402
 
 # ---- JEPA while they talk
 
-tmp = tempfile.TemporaryDirectory()
-D = tmp.name
 listen = lambda folder=D + "/none": T.Listener(T.Encoder(URL, "embed"), "tea or coffee", folder)
 different = ["Green tea keeps you calm", "Espresso costs less per cup", "Water quality decides both", "Beans travel around half the world", "Pots break, machines rust", "Milk hides mistakes"]
 run(lambda m, n: different[(n - 1) % 6], 6, listen())
@@ -251,12 +362,13 @@ with open(D + "/pools.json", "w") as f:
     json.dump({"port": free, "pools": {}}, f)
 try:
     r = cli("pool", "talk", "tea", "or", "coffee?", "--turns", "4", "--role-b", "You doubt everything")
+    first = r.stdout
     pool = json.load(open(D + "/pools.json"))["pools"]
     two = "embed" in pool  # with one CPU core there is no room for the encoder
     check("talk: an empty pool gets one Qwen4 on RustingStrata with two names", pool["qwen"] == {"engine": "rusting", "gpus": [0]} and pool["qwen2"] == {"like": "qwen"}, (pool, r.stderr))
     check("... and they talk in vectors", r.returncode == 0 and r.stdout.count("vectors of 4 numbers") == 4 and "\nqwen: point" in r.stdout and "\nqwen2: point" in r.stdout and "outcome (qwen, 4 messages): OUTCOME" in r.stdout
           and (not two or "jepa    : learning" in r.stdout), r.stdout + r.stderr)
-    files = os.listdir(D + "/talk")
+    files = [f for f in os.listdir(D + "/talk") if f != "check.json"]
     saved = json.load(open(D + "/talk/" + files[0]))
     check("... and it is written down", saved["topic"] == "tea or coffee?" and len(saved["messages"]) == 4 and saved["outcome"] == "OUTCOME" and (not two or len(T.talks(D + "/talk", "embed")) == 1), saved)
     starts = [json.loads(x) for x in open(D + "/starts")]
@@ -265,8 +377,18 @@ try:
     r = cli("pool", "talk", "again", "--turns", "2", "--with", "qwen2,qwen", "--no-jepa", "--text")
     check("talk: again, with the running pool, the other one first, as text", r.returncode == 0 and "vectors" not in r.stdout and "talk    : qwen2 and qwen" in r.stdout and "jepa    : off" in r.stdout
           and len([1 for x in open(D + "/starts")]) == len(starts), r.stdout + r.stderr)
+    check("... after a check of the vectors", "the vectors are understood" in first and "vectors : on, 50 % prediction" in first, first)
     r = cli("pool", "talk", "--check")
-    check("talk --check: runs without a topic", "came back" in r.stdout and "result  :" in r.stdout, r.stdout + r.stderr)
+    check("talk --check: runs without a topic", r.returncode == 0 and "the vectors are understood" in r.stdout and "outcome" not in r.stdout, r.stdout + r.stderr)
+    before = sorted(os.listdir(D + "/talk"))
+    r = cli("pool", "talk", "--continue", "and cocoa?", "--turns", "2", "--no-jepa")
+    now = json.load(open(D + "/talk/" + [f for f in before if f != "check.json"][-1]))
+    check("talk --continue: the last talk goes on in its file, the check is remembered", r.returncode == 0 and "goes on : again (2 messages" in r.stdout and len(now["messages"]) == 4
+          and now["messages"][1]["human"] == ["and cocoa?"] and sorted(os.listdir(D + "/talk")) == before and "word for word" not in r.stdout, r.stdout + r.stderr)
+    r = cli("pool", "talk", "--task", "write a haiku", "--turns", "3")
+    check("talk --task", r.returncode == 0 and "result (qwen" in r.stdout and "does not listen to a task" in r.stdout, r.stdout + r.stderr)
+    r = cli("pool", "talk", "x", "--join")
+    check("talk --join: only in a terminal", r.returncode and "terminal" in r.stderr, r.stderr)
     check("talk: a topic or --check, not both and not neither", all(cli("pool", "talk", *x).returncode and "a topic is needed" in cli("pool", "talk", *x).stderr for x in ([], ["x", "--check"])))
     r = cli("pool", "talk", "x", "--with", "qwen,nobody")
     check("talk: an unknown model is named", r.returncode and "nobody" in r.stderr, r.stderr)

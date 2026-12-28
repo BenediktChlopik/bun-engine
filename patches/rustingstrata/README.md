@@ -20,7 +20,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 14 \*\* | `STRATA_KV_STEPS=1`: a window in RAM takes its RAM as the chat grows, for every slot of `--parallel` | idea from Strata (MIT), code ours |
 | 15 | `STRATA_MTP_WINDOW=32768` \*\*: the draft head keeps the last 32,768 tokens. `STRATA_QSA_F16=1`: the search index in half the video memory, rounds a little differently | the first is an idea from Strata (MIT), code ours |
 | 16 \*\* | `STRATA_PF_LEND=1`, `STRATA_PF_PARK_MB=0` with `--chunk dynamic`: a prompt borrows the experts' video memory, so 2,048 instead of 512 tokens are read at once. With it 03 and 10 do nothing: they are the other way, for a fixed `--chunk` | idea from Strata (MIT), code ours |
-| 17 | a request with `"latent": true`: the reply also as vectors, and vectors as part of a message (`pool talk`). Compiled, **never run**; `pool talk --check` tests it on your card | ours; [CIPHER](https://arxiv.org/abs/2310.06272) |
+| 17 | a request with `"latent": true`: the reply also as vectors, and vectors as part of a message (`pool talk`). Compiled, **never run**; `pool talk` tests it on your card before the first use | ours; [CIPHER](https://arxiv.org/abs/2310.06272) |
 | 18 | no switch, a fix for 09 with 16: the room of the window cache is taken off before the experts get theirs. Without it the engine did not start on 6 GB with a cache of 85 MB or more (simulated) | ours |
 
 \* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`

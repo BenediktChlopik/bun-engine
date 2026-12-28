@@ -1965,18 +1965,20 @@ With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#s
 bun-engine rusting build                      # once; and the model: bun-engine download UD-IQ3_XXS
 bun-engine get embed                          # once, for JEPA (640 MB)
 bun-engine pool talk "Tea or coffee for the office?"
+bun-engine pool talk --task "Write a bash script that backs up my home folder"   # one works, the other reviews, a result in the end
+bun-engine pool talk --continue "And what about cocoa?"                          # the last one goes on, with a word from you
 ```
 
 An empty pool is set up by itself: one loaded Qwen4 on [RustingStrata](#rustingstrata-the-third-engine) with two names, `qwen` and `qwen2`, and `embed` on one CPU core.
 The first one brings ideas, the second one examines them (`--role-a`, `--role-b`), and the first one writes the outcome. `--turns 8`, `--words 120`, `--with A,B`.
+`--join`: you can say something after each message. **Ctrl-C** brings them to an end with an outcome, a second one stops at once. Everything is saved in `runs/talk/`.
 
 **Messages travel as vectors, not as text** ([patch 17](patches/rustingstrata/README.md) for RustingStrata). The engine gives one vector per token and takes them back in place of
 token embeddings. A vector is half what was said and half the model's prediction of its own next input vector: JEPA's principle, predict the vector and not the word. You see
 the text all the same. `--mix 0` to `100` sets the share of the prediction, `--text` sends text instead.
 
-```bash
-bun-engine pool talk --check                  # first: do the models understand the vectors? One repeats what the other sent
-```
+**They are checked before the first talk,** by themselves and once for each model (some minutes; again with `pool talk --check`): one model repeats word for word what the
+other sent, and answers questions that only the message answers, also with a wrong message to see that it really reads. Not understood: first without prediction, then as text.
 
 - **Expect no better answers.** In a [benchmark of December 2026](https://arxiv.org/abs/2612.03355) no way of passing latents came up to text. An older paper with vectors much like
   these ([CIPHER](https://arxiv.org/abs/2310.06272)) found 0.5 to 5 % more in debates.
@@ -3337,8 +3339,8 @@ Offen:
 - [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
       **kein Vorteil**: ein untrainierter Encoder war genauso gut.
 - [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
-- [ ] Zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu ([`pool talk`](#two-qwen4-talk-with-each-other)): gebaut, nur mit Ersatz-Servern getestet. Auf dem PC prüfen: zuerst
-      `pool talk --check` (versteht Qwen4 die Vektoren?), dann ob JEPA nach
+- [ ] Zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu ([`pool talk`](#two-qwen4-talk-with-each-other)): gebaut, nur mit Ersatz-Servern getestet. Auf dem PC prüfen: was die
+      Prüfung vor dem ersten Gespräch sagt (versteht Qwen4 die Vektoren?), dann ob JEPA nach
       fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
 - [ ] Qwen4 auf RustingStrata als Planer (`start rusting`, dann `agents --order "..."`): gebaut, nur mit einem Ersatz-Server getestet.
 
@@ -4068,7 +4070,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
   `bench --fill`; now it is always unseen. Tested without a card, **never run on one.**
 - **[Two Qwen4 talk with each other](#two-qwen4-talk-with-each-other):** `bun-engine pool talk "TOPIC"`, one command, also from an empty pool. JEPA predicts in latents what comes next and
   keeps them from going round in circles. RustingStrata is now an engine of the pool. **Tried with stand-ins only.**
-- **They pass vectors instead of text:** RustingStrata patch 17, checked by `pool talk --check`. Compiled, **never run.** After an update: `bun-engine rusting build`.
+- **They pass vectors instead of text:** RustingStrata patch 17, checked by itself before the first talk. Compiled, **never run.** After an update: `bun-engine rusting build`.
+- **`pool talk` can do more:** `--task` (one works, the other reviews, a result in the end), `--continue`, `--join`, Ctrl-C for an early outcome, one more try after a broken answer.
 - **[Five papers on shared representations read](#papers-gemeinsame-repräsentationen-platonic-representation-hypothesis)**, with what follows from them for our JEPA parts.
 - **Correction: 300 tok/s reading is not reached.** gredo11dev's [new measurements](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) show 154 tok/s for a new prompt of 16,000 tokens on a GTX 1660. The 368 that this page
   reported on 27 December do not hold for long prompts. **Writing holds: 33-34 tok/s**, also in chats of 168,000 tokens. 8,192 tokens of the window on the card stay the default, because that writes fastest.
