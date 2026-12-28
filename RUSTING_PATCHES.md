@@ -11,6 +11,7 @@ without one is [below](#what-was-checked).
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
+- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35 and 36 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 
 ```bash

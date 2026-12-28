@@ -1203,6 +1203,7 @@ None of it (patches 30 to 33) has run on a real card; how it was checked is in [
 |---|---|---|---|
 | Each card starts with the settings of the table; the tuner also measures behind 120,000 tokens | all, most on the RTX 3060 | +39 % writing at 256K, measured by one owner for the 8 bits alone | by itself |
 | [One address for two PCs](#rusting-two-pcs) | laptop and server | two chats at once, about the sum of both cards | `pool add ... --url`, `pool add both --among` |
+| [One model on two PCs](#qwen4-as-one-model-on-two-pcs) | laptop and server | half the model in each PC's RAM; both cards read a prompt together, and write together for two chats | `cluster --rusting` (patches 29, 35, 36) |
 | What was read stays: the reply with `--parallel`, the start of the last two turns, one copy of a chat put aside | all | up to several minutes less for a chat that would be read again | by itself (patch 31) |
 | Two faster kernels that 1.9.1 uses on AMD cards only | all | +2 to +5 % writing, estimated | the first by itself, the second if the tuner finds it faster (patch 30) |
 | Drafts on a `--parallel` server while a single chat writes | RTX 3060 | what one draft brings a single chat | by itself with several users; on 6 GB `--mtp 1` (patch 33) |
@@ -1253,9 +1254,59 @@ curl http://127.0.0.1:8000/v1/models                               # check: qwen
   `"model": "laptop"` or `"qwen"` names one of them.
 - **RAM:** by our count each PC has just enough with a window in 4 bits (about 14.1 of 15.5 GB behind a full window). A desktop on the laptop takes 1 to 2 GB more; then experts come from the SSD now and then.
 - **If somebody plays on the laptop,** use [`start share`](#the-gaming-pc-helps-while-nobody-plays) there and `pool remote qwen ADDRESS` here instead: the model then leaves the card for a game, and the server's own card goes on.
-- **One model over both PCs** would save RAM, not time: the cards work one after the other, and by our estimate it is about as fast as the RTX 2060 alone and reads prompts slower. 1.9.1 refuses it for Qwen4
-  ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)); [our patch 29](patches/rustingstrata/README.md) allows it, for one chat at a time.
+- **One model over both PCs** is the other way: [next section](#qwen4-as-one-model-on-two-pcs). Each PC then holds only its part of the model, both cards read every prompt together, and with two chats both
+  write all the time. 1.9.1 refuses it for Qwen4 ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)); [our patches 29, 35 and 36](patches/rustingstrata/README.md) build it.
 - Tested with stand-in servers only, never on two PCs.
+
+##### Qwen4 as one model on two PCs
+
+For a laptop with the RTX 2060 that has the model on its SSD, and a server with the GTX 1660 that starts everything. Both run RustingStrata with
+[our patches 29, 35 and 36](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
+**Checked with a tiny Qwen4 on one PC only** (a simulated GTX 1660, the same bits as two cards in one PC): never with the real model, on a card or between two PCs.
+**No tok/s is measured.**
+
+```bash
+# both PCs: the same commit of this repository
+git pull && git submodule update --init third_party/rustingstrata
+nix-shell shell-rusting.nix                   # NixOS only; brings Rust, the CUDA libraries, ssh and sshfs
+bin/bun-engine rusting build                  # check: a line starting with "built   :"
+
+# laptop, once: the model (28 GB)
+bin/bun-engine download UD-IQ3_XXS
+
+# server: the laptop has to let it in without a password (check: "ssh me@laptop true" asks for nothing)
+ssh-copy-id me@laptop                         # once; no key yet: ssh-keygen first
+bin/bun-engine cluster --rusting me@laptop --dry-run      # shows the commands
+bin/bun-engine cluster --rusting me@laptop                # check: "ready   : http://127.0.0.1:8080/v1". Ctrl-C stops both PCs
+```
+
+| | what the two PCs do | against one PC |
+|---|---|---|
+| a prompt is read | both at the same time: while the laptop computes a piece of 512 tokens, the server computes the next | each has only its part of the layers to do; at best the two speeds add up |
+| two or more chats write | both at the same time: the server computes the step of one half of the chats while the laptop computes the other's | at best twice what one chat gets here; no drafts |
+| one chat writes | one after the other, with a draft (`--users 1`) | not faster than the laptop alone can be |
+| memory | each PC holds the experts and the window of its own layers only | about 5 GB of experts on the server and 9 GB on the laptop instead of 14 GB on each |
+
+- **Which is for what:** [one server on each PC](#rusting-two-pcs) gives every chat its own card with drafts, and one PC goes on when the other is off; each PC then needs the whole model in its 16 GB.
+  One model on both gives each chat both cards for reading, leaves room in RAM, and stops when one PC is gone. **Which is faster for your chats is not measured:** try both and compare the `timings` in the answers.
+- **Chats:** `--users N` (2) at once, each with the whole window (`--ctx`, 262,144). With 2 or more no chat drafts, and a chat that writes alone goes through one PC after the other; `--users 1` is the faster choice for a
+  single user. A next turn reads the last reply again, a few hundred tokens: the server cannot hold a second state for the laptop to fall back on, and a kept reply whose thoughts the next prompt leaves out would cost
+  the whole chat. With a program that sends the thinking back, or with [`--keep-thinking`](#preserved-thinking), the reply fits and can stay: `cluster --rusting me@laptop -- --keep-thinking --set STRATA_RPC_HISTORY=0`. A chat that had to give its place to another is read again: there is no `--cache-ram` here.
+- **Experts on the cards,** our simulation of the memory plan at 256K with two chats: 3,402 of 3,584 on the server (layers 0 to 13) and 2,048 of 6,656 on the laptop (layers 14 to 39 and the output), together 5,450 of 10,240.
+  A 6 GB card that holds the whole model has 1,567 of them. [Why that counts](#how-much-of-the-model-lies-on-the-card); it says nothing about speed.
+- **The layers** are divided by the speed of the two cards, 36 % for a GTX 1660 beside an RTX 2060; `--split 45,55` (server, laptop) sets them. If `nvidia-smi` shows one card waiting most of the time, give the other fewer;
+  more layers on the server also put more of the laptop's experts on its card.
+- **The window** is stored as `rusting run` does it for the smaller card and RAM: in RAM and in 4 bits, up to 0.4 GB on the server and 1.0 GB on the laptop for a chat that fills 256K. `--kv q8` on both is closer to the
+  engine's 16 bits and takes twice that, which the divided model leaves free.
+- **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
+  It must not go to sleep, and it should be plugged in.
+- **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
+  own SSD instead (a file that holds only the n-gram table is not needed there).
+- **Wired Ethernet, not Wi-Fi:** a piece of 512 tokens is 16 MB on its way back.
+- **Not with it:** pictures, saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
+- **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
+- **If a PC or the network fails,** everything stops with a message; start it again.
+- By hand, without SSH: the engine's `rpc-worker` on one PC and `bin/bun-engine rusting run --rpc HOST:PORT` on the other; both need the same `--kv`. The connection is then not encrypted.
 
 ##### DeepSeek V4.1 Flash with RustingStrata
 
@@ -1318,7 +1369,7 @@ bin/bun-engine cluster --deepseek me@laptop                # check: "ready   : h
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the
   network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
-- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 can be divided the same way by hand since [patch 29](patches/rustingstrata/README.md), one chat at a time and never run on two PCs; a command of its own follows.
+- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 is divided the same way with [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs).
 
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 
@@ -4683,9 +4734,10 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_cluster rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
+python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
@@ -4715,6 +4767,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Qwen4 as one model on two PCs](#qwen4-as-one-model-on-two-pcs):** `bin/bun-engine cluster --rusting me@laptop` starts it through SSH from the PC without the model files. Each PC holds only its part of the layers, both cards read
+  every prompt at the same time, and with two chats both write all the time ([patches 29, 35 and 36](RUSTING_PATCHES.md)). In a simulation the same bits as two cards in one PC. **Never run on two PCs, no tok/s measured.** After the update: `rusting build` on both.
 - **[Preserved thinking is no longer read again](#preserved-thinking)** (RustingStrata [patch 34](RUSTING_PATCHES.md)): an earlier reply goes into the next prompt with the tokens the model wrote. Before, a coding agent over the Messages API had the
   whole last reply read again after nearly every edit, with all its thinking. `start rusting` sets it; `--keep-thinking` also gives back thinking that your program leaves out. **Never run on a card.** After the update: `rusting build`.
 - **[Pictures in the chat](#rusting-vision)** with Qwen4 on RustingStrata: `download vision` (614 MB), then `start rusting` takes photos and screenshots by itself. Costs nothing while no picture is read. Also a [list of add-ons](#rusting-addons) for Qwen4

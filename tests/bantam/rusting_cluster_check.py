@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""bin/bun-engine cluster --deepseek with stand-ins for ssh, sshfs, the engine and nvidia-smi: what runs where, and that all of it ends.
-No network, no GPU, no model. What the two engines compute together is checked by patch 28's own test (tests/deepseek_synthetic.rs)."""
+"""bin/bun-engine cluster --rusting and --deepseek with stand-ins for ssh, sshfs, the engine and nvidia-smi: what runs where, and that all
+of it ends. No network, no GPU, no model. What the two engines compute together is checked by the engine's own tests with our patches
+(tests/rpc.rs through tests/standin_cuda/run.py for Qwen4, tests/deepseek_synthetic.rs for DeepSeek)."""
 import os
 import shutil
 import signal
@@ -12,11 +13,13 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODEL = "DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-00001-of-00005.gguf"
+QWEN = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
 ENGINE = '''#!%s
 import os, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 args = sys.argv[1:]
-print(" ".join(args) + " card=" + os.environ.get("CUDA_VISIBLE_DEVICES", ""), file=open(os.environ["LOG"], "a"), flush=True)
+print(" ".join(args) + " card=" + os.environ.get("CUDA_VISIBLE_DEVICES", "") + " " + " ".join("=".join(x) for x in sorted(os.environ.items()) if x[0].startswith("STRATA_")),
+      file=open(os.environ["LOG"], "a"), flush=True)
 if args[0] == "rpc-worker":
     if os.environ.get("WORKER_FAILS"):
         sys.exit("error: no card")
@@ -47,61 +50,119 @@ def script(path, text):
 with tempfile.TemporaryDirectory() as d:
     home, state, log = d + "/home", d + "/state", d + "/log"
     os.makedirs(home + "/models with space")
+    os.makedirs(home + "/q4")
     os.makedirs(d + "/bin")
     os.symlink(ROOT, home + "/bun-engine")
     for name in (MODEL, "DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf"):
         open(home + "/models with space/" + name, "w").close()
+    for name in (QWEN, QWEN.replace("00001", "00002")):
+        open(home + "/q4/" + name, "w").close()
     script(d + "/engine", ENGINE)
-    script(d + "/bin/nvidia-smi", "#!/bin/sh\necho '0, NVIDIA GeForce GTX 1660, 6144'\n")
+    # this PC has a GTX 1660 (or CARD_HERE), the other one an RTX 2060
+    script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
+           "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncd "$HOME" && exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncd "$HOME" && THERE=1 RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\ncd "$HOME" && cp "${1#*:}"/* "$2"\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
-    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1")
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1",
+               RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16")
     env.pop("DEEPSEEK_DIR", None)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
-    base = [ROOT + "/bin/bun-engine", "cluster", "--deepseek", "me@laptop", "--dir", "models with space", "--port", port]
 
-    def run(*more, **extra):
+    def run(*words, **extra):
         open(log, "w").close()
-        r = subprocess.run(base + list(more), env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        r = subprocess.run([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         return r.returncode, r.stdout, open(log).read()
 
-    code, out, did = run("--dry-run", "--layers", "8", Q4_HOST="0.0.0.0")
-    check("--dry-run: shows the three commands and starts none", code == 0 and not did and all(x in out for x in ("mount   : sshfs", "here    : ", "there   : ssh")), out)
-    check("--layers and Q4_HOST reach the commands", "--split 8,32" in out and "-L 0.0.0.0:%s:127.0.0.1:%s" % (port, port) in out, out)
+    def live(*words, **extra):
+        """start it, wait until the API answers, press Ctrl-C: (what it printed, what ran, the engines that are left)"""
+        open(log, "w").close()
+        p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        out = ""
+        for line in p.stdout:
+            out += line
+            if line.startswith("ready"):
+                break
+        did = open(log).read()
+        os.killpg(p.pid, signal.SIGINT)
+        out += p.communicate(timeout=60)[0]
+        return out, did + "\nafter Ctrl-C:\n" + open(log).read()[len(did):], subprocess.run(["pgrep", "-f", d + "/engine"], stdout=subprocess.PIPE, text=True).stdout, p.returncode
+
+    # DeepSeek
+    ds = ("--deepseek", "me@laptop", "--dir", "models with space")
+    code, out, did = run(*ds, "--dry-run", "--layers", "8", Q4_HOST="0.0.0.0")
+    check("deepseek --dry-run: shows the three commands and starts none", code == 0 and not did and all(x in out for x in ("mount   : sshfs", "here    : ", "there   : ssh")), out)
+    check("deepseek: --layers and Q4_HOST reach the commands", "--split 8,32" in out and "-L 0.0.0.0:%s:127.0.0.1:%s" % (port, port) in out, out)
     check("... and the engine there answers under this PC's names (#46)", "env STRATA_ALLOWED_HOSTS=" in out, out)
-    code, out, did = run("--layers", "9", "--dry-run")
-    check("a layer where the model cannot be cut is refused", code != 0 and "invalid choice" in out, out)
-    code, out, did = run("--copy", home + "/models with space", "--dry-run")
-    check("--copy: no mount, the worker reads the copy", code == 0 and "mount" not in out and "/models with space/" + MODEL in out, out)
-
-    code, out, did = run("--dir", "missing")
-    check("a folder that is not there is named, and nothing starts", code != 0 and "sshfs does not reach" in out and "rpc-worker" not in did, out + did)
-    code, out, did = run(WORKER_FAILS="1")
-    check("a worker that ends stops everything, unmounted", code != 0 and "worker on this PC did not start" in out and "serve" not in did and "fusermount3 -u" in did, out + did)
-
-    open(log, "w").close()
-    p = subprocess.Popen(base, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-    out = ""
-    for line in p.stdout:
-        out += line
-        if line.startswith("ready"):
-            break
-    did = open(log).read()
-    check("both engines run and the API answers here", "ready   : http://127.0.0.1:%s/v1" % port in out, out + did)
+    code, out, did = run(*ds, "--layers", "9", "--dry-run")
+    check("deepseek: a layer where the model cannot be cut is refused", code != 0 and "invalid choice" in out, out)
+    code, out, did = run(*ds, "--copy", home + "/models with space", "--dry-run")
+    check("deepseek --copy: no mount, the worker reads the copy", code == 0 and "mount" not in out and "/models with space/" + MODEL in out, out)
+    code, out, did = run("--deepseek", "me@laptop", "--dir", "missing")
+    check("deepseek: a folder that is not there is named, and nothing starts", code != 0 and "sshfs does not reach" in out and "rpc-worker" not in did, out + did)
+    code, out, did = run(*ds, WORKER_FAILS="1")
+    check("deepseek: a worker that ends stops everything, unmounted", code != 0 and "worker on this PC did not start" in out and "serve" not in did and "fusermount3 -u" in did, out + did)
+    out, did, left, code = live(*ds)
     worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
     serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
-    check("this PC: a worker on 127.0.0.1 with the mounted model", "--addr 127.0.0.1:50052 --model %s/other-pc/%s card=0" % (state, MODEL) in worker, did)
-    check("the other PC: the model and the Engram table of its folder, and the worker", "--model %s/models with space/%s" % (home, MODEL) in serve
+    check("deepseek: both engines run and the API answers here", "ready   : http://127.0.0.1:%s/v1" % port in out, out + did)
+    check("deepseek, this PC: a worker on 127.0.0.1 with the mounted model", "--addr 127.0.0.1:50052 --model %s/other-pc/%s card=0" % (state, MODEL) in worker, did)
+    check("deepseek, the other PC: the model and the Engram table of its folder, and the worker", "--model %s/models with space/%s" % (home, MODEL) in serve
           and "--ple %s/models with space/" % home in serve and "--rpc 127.0.0.1:50052" in serve, did)
-    os.killpg(p.pid, signal.SIGINT)
-    rest = p.communicate(timeout=60)[0]
-    did = open(log).read()
-    left = subprocess.run(["pgrep", "-f", d + "/engine"], stdout=subprocess.PIPE, text=True).stdout
-    check("Ctrl-C ends both engines and unmounts", p.returncode == 0 and not left and "fusermount3 -u" in did, rest + did + left)
-    check("no engine is left", not left, left)
+    check("deepseek: Ctrl-C ends both engines and unmounts", code == 0 and not left and "fusermount3 -u" in did, out + did + left)
+
+    # Qwen4
+    q = ("--rusting", "me@laptop")
+    code, out, did = run(*q, "--dry-run")
+    check("rusting --dry-run: shows the commands, starts nothing and asks the other PC nothing", code == 0 and not did and "<its model folder>" in out and "--parallel 2" in out
+          and "--kv q4 --kv-host all" in out and "STRATA_KV_STEPS=1" in out and "STRATA_PF_LEND" not in out, out + did)
+    code, out, did = run(*q, "--dry-run", "--", "--set", "STRATA_RPC_HISTORY=0", "--threads", "6")
+    check("rusting: what follows \"--\" goes to \"rusting run\" on the other PC", code == 0 and "--parallel 2 --set STRATA_RPC_HISTORY=0 --threads 6" in out, out)
+    code, out, did = run(*q, "--dry-run", "--users", "1", "--split", "40,60", "--ctx", "32768", "--chunk", "512")
+    check("rusting: --users 1 leaves the drafts on, --split, --ctx and --chunk reach the other PC; a short window stays on the card",
+          code == 0 and "--parallel" not in out and "--split 40,60" in out and "--ctx 32768 --chunk 512" in out and "--kv-host" not in out, out)
+    code, out, did = run("--rusting", "me@laptop", "--repo", "nowhere")
+    check("rusting: an other PC that does not answer is named, and nothing starts", code != 0 and "does not answer as expected" in out and "rpc-worker" not in did, out + did)
+    out, did, left, code = live(*q)
+    asked = next((x for x in did.splitlines() if x.startswith("ssh -o BatchMode=yes")), "")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting: both engines run and the API answers here", "ready   : http://127.0.0.1:%s/v1" % port in out, out + did)
+    check("rusting: the other PC is asked for its model and card first", "rusting model" in asked and "sshfs me@laptop:%s/q4 " % home in did, did)
+    check("rusting: the faster card gets more layers, and it is said", "layers  : 36 % here (NVIDIA GeForce GTX 1660), the rest there (NVIDIA GeForce RTX 2060)" in out and "--split 36,64" in serve, out + did)
+    check("rusting, this PC: a worker with the mounted model and the window in RAM", "--addr 127.0.0.1:50052 --model %s/other-pc/%s --kv q4 --kv-host all card=0" % (state, QWEN) in worker, did)
+    check("rusting, this PC: the worker has our switches for a small card, and none that is the main engine's", "STRATA_SAVED_HOST=1" in worker and "STRATA_KV_STEPS=1" in worker
+          and not any(x in worker for x in ("STRATA_RPC_AHEAD", "STRATA_PF_LEND", "STRATA_KEEP_TURNS")), did)
+    check("rusting, the other PC: its own file, the worker, two chats, fixed pieces, the window in RAM", "--model %s/q4/%s" % (home, QWEN) in serve and "--rpc 127.0.0.1:50052" in serve
+          and "--parallel 2" in serve and "--chunk 512" in serve and "--kv q4" in serve and "--kv-host all" in serve and "--cache-ram" not in serve and "--mtp" not in serve, did)
+    check("rusting, the other PC: the next piece of a prompt goes to this PC ahead, and its engine ends when this PC is lost", "STRATA_RPC_AHEAD=1" in serve and "STRATA_RPC_EXIT=1" in serve
+          and "STRATA_RPC_HISTORY=1" in serve and not any(x in serve for x in ("STRATA_PF_LEND", "STRATA_PARALLEL_DRAFTS", "STRATA_KEEP_TURNS")), did)
+    check("rusting: Ctrl-C ends both engines and unmounts", code == 0 and not left and "fusermount3 -u" in did, out + did + left)
+    out, did, left, code = live(*q, "--copy", home + "/q4")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    check("rusting --copy: no mount, the worker reads the copy", "sshfs" not in did and "--model %s/q4/%s" % (home, QWEN) in worker and not left, out + did)
+    code, out, did = run(*q, "--copy", home + "/q4", "--dry-run", CARD_HERE="NVIDIA GeForce RTX 3060, 12288")
+    check("rusting --dry-run with a 12 GB card here: nothing is known of the other PC, so the window as for 12 GB", code == 0 and "--kv q8" in out and "--kv-host" not in out, out)
+    out, did, left, code = live(*q, "--copy", home + "/q4", CARD_HERE="NVIDIA GeForce RTX 3060, 12288")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting, a large card here and a small one there: both engines get what the small one needs, our switches only the small one",
+          "--kv q4 --kv-host all" in worker and "STRATA_KV_STEPS=1" in worker and "--kv q4" in serve and "--kv-host all" in serve and not left, out + did)
+    out, did, left, code = live(*q, "--copy", home + "/q4", "--kv", "q8", "--users", "1", RUSTING_RAM_GIB="64", RAM_THERE_KB="16000000")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting --kv q8 --users 1: both engines store the window that way, and one chat drafts", "--kv q8 --kv-host all" in worker and "--kv q8" in serve and "--mtp 1" in serve
+          and "--parallel" not in serve and not left, out + did)
+    out, did, left, code = live(*q, "--copy", home + "/q4", RUSTING_RAM_GIB="64", RAM_THERE_KB="16000000")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    check("rusting, much RAM here and little there: the window of both as the PC with less needs it", "--kv q4 --kv-host all" in worker and not left, out + did)
+    os.makedirs(home + "/elsewhere")
+    os.rename(home + "/q4/" + QWEN, home + "/elsewhere/" + QWEN)
+    out, did, left, code = live(*q, "--dir", "elsewhere")
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting --dir: that folder of the other PC, given from its home folder on", "sshfs me@laptop:elsewhere " in did and "--model %s/elsewhere/%s" % (home, QWEN) in serve and not left, out + did)
 
 sys.exit("rusting_cluster_check: %d failed" % len(failed) if failed else 0)

@@ -18,6 +18,7 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
+| [`rusting_cluster.py`](rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
 | [`engine_choice.py`](engine_choice.py) | which engine `start` takes: the one that measured faster on these cards |
 | [`link_test.py`](link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program (plan section 2, step 4) |
 | [`tune.py`](tune.py) | finds the fastest settings of `cluster` |
