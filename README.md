@@ -221,10 +221,11 @@ bin/bun-engine start rusting                           # the tuned settings reme
 - **Both cards in the PC:** without `--helpers none` Strata computes on the RTX 2060 and the GTX 1660 holds experts; that is the faster way by the
   estimate (55-79 tok/s). RustingStrata is started on one card here and takes the GTX 1660 by itself, so `--main` is needed for the RTX 2060.
 - **To stay on the GTX 1660 alone:** its number with `--main N` in `strata setup`, and `--main N --helpers none` in `start qwen`.
-- **Settings for 6 GB come by themselves:** Strata keeps 8,192 tokens of the window on the card, RustingStrata starts with `--kv q8 --kv-host all --chunk 512`.
+- **Settings for 6 GB come by themselves:** Strata keeps 8,192 tokens of the window on the card, RustingStrata keeps the window in RAM and
+  lets a prompt borrow the experts' room ([what is set](patches/rustingstrata/README.md)).
 - **An RTX 2060 with 12 GB** counts as a larger card: Strata then keeps 32,768 tokens there, and RustingStrata decides by itself.
-- **It does not start?** Close programs that use the card (`nvidia-smi` lists them), then try `--kv q4_0` with Strata or `--kv q4` with RustingStrata; answers
-  change a little. Report the error word for word.
+- **It does not start?** Close programs that use the card (`nvidia-smi` lists them), then try `--kv q4_0` with Strata; with RustingStrata first
+  `--plain`, then `--kv q4`. Another `--kv` changes answers a little. Report the error word for word.
 
 #### Switches to try on the GTX 1660
 
@@ -442,7 +443,7 @@ Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exi
 |---|---|---|
 | llama.cpp | b13729 | `a7309679fed956cbe27856a5e013835b8c658db5` |
 | Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
-| RustingStrata | v1.9.1 with [patch 02](patches/rustingstrata/README.md), held on purpose ([why](#rustingstrata-the-third-engine)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
+| RustingStrata | v1.9.1 with [our patches](patches/rustingstrata/README.md), held on purpose ([why](#rustingstrata-the-third-engine)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
 | Bantam | your fork | `5e0d78bb08b51de05227965706634ca16803224d` |
 
 A new release upstream changes nothing here: an engine moves only when this repository records another commit. `strata setup` takes the
@@ -785,7 +786,7 @@ bin/bun-engine start rusting                    # check: "ready   : http://127.0
 
 ```bash
 bin/bun-engine stop rusting
-bin/bun-engine rusting tune --quick             # about 14 settings; without --quick about 42, plan several hours. Check: "best    :" and "goal    :"
+bin/bun-engine rusting tune --quick             # about 13 settings; without --quick about 40, plan several hours. Check: "best    :" and "goal    :"
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
 bin/bun-engine start rusting                    # now with the tuned settings
 ```
@@ -811,12 +812,12 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | What it tries | kept or only told |
   |---|---|
   | 1 to 3 MTP drafts, drafts from the text, DraftBridge, SpecFit | kept if faster |
-  | prompts in pieces of 1024, 2048, 4096 or as big as needed (512 is where it starts on a 6 GB card) | kept if faster |
+  | prompts in pieces of up to 1024 or 4096 tokens (2048 is where it starts on a 6 GB card), or always 512 as in 1.9.0 | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
   | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
-  | our [patches](patches/rustingstrata/README.md): experts in the prompt buffer, buffers that grow with the chat, a cache for the window in RAM, an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
+  | our [patches](patches/rustingstrata/README.md): a prompt buffer of its own that holds experts in between (instead of borrowing their room), a cache for the window in RAM, an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
-  | `--prefill-cpu`, the window in 4 bits, on an RTX 20 prompts on int8 tensor cores (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | `--prefill-cpu`, the window in 4 bits, the window's search index in half floats, on an RTX 20 prompts on int8 tensor cores (answers change a little), `--arena` (17 GB of RAM) | only told |
 
   `rusting tune --prompt` works on reading alone, on top of the above, with prompts of 8,000 tokens (`--goal N` stops at N tok/s). The engine's own search
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. Strata's step with the window (8,192 tokens on the card) has no counterpart to try
@@ -824,23 +825,39 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.
 - **Which card:** the first GTX 16 in the PC, else the first card. `--main N` (as `nvidia-smi -L` counts) picks another one.
 - **Model files elsewhere:** the [usual folders](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
-- **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk 512`; without them it does not start on a GTX 1660
-  ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)). Your own values go behind `--` and win. The window is then kept in RAM (2,720 MB at 256K, as #24 reports).
+- **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk dynamic` and the switches of [our patches](patches/rustingstrata/README.md); the
+  window is then in RAM. Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
+  ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
+- <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft:
+
+  | | 1.9.1 as it is | with our patches |
+  |---|---:|---:|
+  | experts on the card | 0 (without drafts 32 of 10,240) | 1,871 of 10,496, 2,277 MB |
+  | tokens of a prompt read at once | 512 | up to 2,048 |
+  | RAM for the window, per chat | 2,720 MB, always | 170 MB, up to 2,720 MB as the chat grows |
+  | chats at once with 256K each (`--parallel`) | 1 | 3 planned, 510 MB of RAM at the start |
+
+  The first row is a fault of 1.9.1: it counts the window in RAM as video memory. 1.9.0 does not have it. On the CPU the experts of this file are read and
+  computed about 1.9 times as fast (3.8 → 7.3 GB/s, measured on two cores of an Intel Xeon with the code that a Ryzen uses). **None of this has run on a
+  graphics card, and the effect on tok/s is not measured.** Bigger pieces helped others: 618 → 1,120 tok/s from 512 to 2,048 on an RTX 3060 Laptop with 6 GB
+  ([#222](https://github.com/RustingStudio/RustingStrata/issues/222)).
+- **Several chats at once:** `bin/bun-engine start rusting --parallel 2`. Each has the whole 256K window, its RAM grows with its length, and chats put aside may take 2 GB of
+  RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). There are no MTP drafts then.
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](patches/rustingstrata/README.md),
-  all off by default. One alone: `rusting run --set STRATA_LEND_PREFILL=1`. `rusting tune` tries every one.
+  off by default except [those for 6 GB](#rusting-patches). One alone: `rusting run --set STRATA_EXPERT_TIERING=1`. `rusting tune` tries every one.
 - **Version: 1.9.1, meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
   of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
   [Our patch 02](patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a
-  card of 8 GB or less (`STRATA_SAVED_HOST=0` turns it off). **Worked out from the source and checked without a card; the speed is not measured.** The daily
+  card of 8 GB or less (`STRATA_SAVED_HOST=0` turns it off). At 256K patch 13 matters more ([above](#rusting-patches)). **Worked out from the source and checked without a card; the speed is not measured.** The daily
   engine job leaves the version alone. All figures on this page are from 1.9.0.
 - **Compare with 1.9.0:** build it from its own folder, then run the same measurement with each:
 
   ```bash
   git clone --depth 1 -b v1.9.0 https://github.com/RustingStudio/RustingStrata ../rusting-1.9.0
   RUSTING_SRC=$PWD/../rusting-1.9.0 RUSTING_DIR=$PWD/runs/rusting-1.9.0 bin/bun-engine rusting build
-  m() { RUSTING_DIR=$PWD/$1 MEASURE_DIR=$PWD/$1/measure bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500; }
-  m runs/rusting-1.9.0; m runs/rusting; m runs/rusting; m runs/rusting-1.9.0      # both twice, in this order: the PC gets faster while it warms up
+  m() { RUSTING_DIR=$PWD/$1 MEASURE_DIR=$PWD/$1/measure bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500 $2; }
+  m runs/rusting-1.9.0 "-- --plain"; m runs/rusting; m runs/rusting; m runs/rusting-1.9.0 "-- --plain"   # both twice, in this order: the PC gets faster while it warms up
   ```
 - **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts, and `start qwen` then
   takes whichever was fastest ([how](#which-engine-start-takes)). `start qwen --engine rusting` picks it by hand.
@@ -867,7 +884,7 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 | `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below; meant for a PC whose RAM is smaller than the model | GTX 1650 | yes |
 | `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | on an RTX 20, only told |
 
-**Changes that 1.9.0 does not have.** Fitted to our 1.9.1 as [patches](patches/rustingstrata/README.md), each its own switch and off by default. **The figures are the authors'; ours never ran on a card:**
+**Changes that 1.9.0 does not have.** Fitted to our 1.9.1 as [patches](patches/rustingstrata/README.md), each its own switch and off by default (our own five for 6 GB cards are [above](#rusting-patches)). **The figures are the authors'; ours never ran on a card:**
 
 | Change | What its author measured | Same answers? | Here |
 |---|---|---|---|
@@ -2059,7 +2076,7 @@ Read with care:
 
 - The window was 256K, but the longest prompt tested had 22.5K tokens. A full 256K run is still open.
 - All RAM figures except RustingStrata's are above the 16 GB that this project allows. Nothing was run with 16 GB.
-- RustingStrata needed `--kv q8 --kv-host all --chunk 512` to start at 256K (#24). `rusting run` now sets these by itself.
+- RustingStrata needed `--kv q8 --kv-host all --chunk 512` to start at 256K (#24). `rusting run` sets what it needs by itself now ([settings](#rustingstrata-the-third-engine)).
 - #25 says in words that Strata's prefill is faster and uses less RAM than RustingStrata's. Its own numbers say the opposite; the table follows the numbers.
 - The measuring script (`bench_strata.py`) is not in the repository.
 
@@ -3369,8 +3386,8 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are nine [patches](patches/rustingstrata/README.md) from three forks and nine papers, each its own
-      switch, and `rusting tune` tries every one. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are fourteen [patches](patches/rustingstrata/README.md) from three forks, nine papers and Strata, each its own
+      switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, the kernel changes of `9c9cfa1c`.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
@@ -3943,6 +3960,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 ```bash
 for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
+python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
@@ -3959,6 +3977,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **RustingStrata for 6 GB cards, set by itself** ([what changes](#rusting-patches)): five more patches (12 to 16). One is a fix: at 256K version 1.9.1 put next to no experts on a 6 GB
+  card. The others: experts on the CPU about 1.9 times as fast (measured on another CPU), prompts read 2,048 instead of 512 tokens at once in room that the experts lend, a
+  window in RAM that grows with the chat, several chats with 256K each. `rusting run` sets them, `--plain` does not. **Not run on a card, tok/s not measured.**
+- **RustingStrata's CUDA path without a card** (`tests/standin_cuda`): a stand-in for the driver and the kernel compiler runs its kernels on the CPU and shows its memory plan for the real model. It found the fault above.
 - **[Nine more patches for RustingStrata](patches/rustingstrata/README.md)** on a GTX 1660 or RTX 2060, from [forks](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [papers](#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add): experts in the prompt buffer, buffers that grow
   with the chat, a cache for the window in RAM, computing while the SSD reads, int8 tensor cores for the RTX 2060, drafts by the experts on the card, LuckySpec and more.
   Each is a switch of its own and off by default; **`rusting tune` tries every one**, and what changes the answers it only reports. The engine's tests pass, its kernels compile for
