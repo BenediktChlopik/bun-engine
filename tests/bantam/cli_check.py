@@ -281,7 +281,8 @@ def pool_checks(d, env, cli):
     check("model add: two models on one card are refused, with the way out", r.returncode != 0 and "GPU 0 is in" in r.stderr
           and "--off" in r.stderr and "qwen" not in cfg()["pools"], out(r))
     r = cli("model", "add", "qwen", "--pool", "big", "--off")
-    check("model add --off: in the file, not loaded", r.returncode == 0 and cfg()["pools"]["qwen"]["off"] is True and cfg()["pools"]["qwen"]["engine"] == "strata", out(r))
+    check("model add --off: in the file, not loaded", r.returncode == 0 and cfg()["pools"]["qwen"]["off"] is True and cfg()["pools"]["qwen"]["engine"] == "rusting"
+          and "RustingStrata is not built yet" in r.stdout, out(r))
 
     r = cli("start", "pool")
     check("start pool: ready behind one address", r.returncode == 0 and "ready   : muse" in r.stdout and url + "/v1" in r.stdout, out(r))
@@ -302,7 +303,7 @@ def pool_checks(d, env, cli):
     check("switch: the other model on the card is unloaded", r.returncode == 0 and "unloaded: muse" in r.stdout and "ready   : qwen" in r.stdout, out(r))
     check("... with everything it started, the server stays", not running(muse["pid"]) and not running(muse["child"]) and server() == first and running(first))
     code, qwen = ask("qwen")
-    check("requests follow the switch", code == 200 and qwen["args"][:2] == ["strata", "run"] and ask("muse")[0] == 503, qwen)
+    check("requests follow the switch", code == 200 and qwen["args"][:2] == ["rusting", "run"] and ask("muse")[0] == 503, qwen)
 
     r = cli("model", "add", "tiny", "--engine", "muse", "--pool", "small")
     code, tiny = ask("tiny")
@@ -345,8 +346,8 @@ def pool_checks(d, env, cli):
     check("... and back", r.returncode == 0 and ask("qwen")[0] == 200 and ask("muse")[0] == 503, out(r))
     r = cli("pool", "add", "qwen2", "--like", "qwen")
     code, copy = ask("qwen2")
-    check("a copy answers under its own name, from the one server, as one more user", r.returncode == 0 and code == 200
-          and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel 2" in " ".join(copy["args"]) and server() == first, out(r))
+    check("a copy answers under its own name, from the one server; on RustingStrata they take turns", r.returncode == 0 and code == 200
+          and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel" not in copy["args"] and server() == first, out(r))
     check("... and status lists it", "copy of qwen" in cli("pool").stdout, cli("pool").stdout)
     r = cli("model", "remove", "qwen")
     check("a model with copies is not removed", r.returncode != 0 and "has copies" in r.stderr, out(r))
@@ -358,11 +359,25 @@ def pool_checks(d, env, cli):
     check("... the others are unloaded", r.returncode == 0 and ask("muse")[0] == 200 and ask("qwen")[0] == 503 and ask("qwen2")[0] == 503, out(r))
     cli("model", "use", "qwen")
     r = cli("model", "remove", "qwen2")
-    check("a removed copy leaves one user", r.returncode == 0 and ask("qwen2")[0] == 404 and "--parallel" not in ask("qwen")[1]["args"], out(r))
+    check("a removed copy is gone, the model stays", r.returncode == 0 and ask("qwen2")[0] == 404 and ask("qwen")[0] == 200, out(r))
     r = cli("model", "add", "q4", "--engine", "cluster", "--gpus", "1", "--cores", "1", "--quant", "UD-IQ2_XXS", "--off")
     check("model add --quant picks the Qwen4 files", r.returncode == 0 and cfg()["pools"]["q4"]["env"] == {"QUANT_NAME": "UD-IQ2_XXS"}
           and "UD-IQ2_XXS" in cli("pool").stdout, out(r))
     cli("model", "remove", "q4")
+    llama = ["--mtp", "--ctx", "262144"]
+    r = cli("pool", "add", "q4", "--llama", "--gpus", "1", "--cores", "1", "--off")
+    check("pool add --llama: Qwen4 on llama.cpp, with the settings of start qwen --engine llama.cpp", r.returncode == 0 and "model q4 (llama.cpp)" in r.stdout
+          and cfg()["pools"]["q4"] == {"engine": "cluster", "gpus": [1], "cores": 1, "args": llama, "off": True}, out(r))
+    cli("model", "remove", "q4")
+    r = cli("pool", "add", "qwen4", "--llama", "--gpus", "1", "--vram", "4000", "--cores", "1", "--off", "--", "--ctx", "8192", "--no-ngram")
+    check("... own options win, and it can share a card", r.returncode == 0 and cfg()["pools"]["qwen4"]["args"] == ["--mtp", "--ctx", "8192", "--no-ngram"] and cfg()["pools"]["qwen4"]["vram"] == 4000, out(r))
+    cli("model", "remove", "qwen4")
+    r = [cli("pool", "add", "q5", "--llama", "--engine", "strata", "--gpus", "1"), cli("pool", "add", "embed", "--llama", "--off"), cli("start", "qwen", "--llama"), cli("pool", "add", "q5", "--gpus", "1", "--engine", "rusting", "--vram", "4000")]
+    check("... not with another engine or model; start qwen names its own word; a shared card names --llama", all(x.returncode for x in r) and "no --engine" in r[0].stderr
+          and "the name embed" in r[1].stderr and "--engine llama.cpp" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
+    r = cli("pool", "add", "qwen-own", "--label", "mine", "--gpus", "1", "--cores", "1", "--off")
+    check("... files of one's own (--label) stay with Strata", r.returncode == 0 and cfg()["pools"]["qwen-own"]["engine"] == "strata", out(r))
+    cli("model", "remove", "qwen-own")
 
     r = cli("pool", "remove", "big")
     check("pool remove: refused while a model uses it", r.returncode != 0 and "used by" in r.stderr and "big" in cfg()["gpu_pools"], out(r))
@@ -378,6 +393,18 @@ def pool_checks(d, env, cli):
     r = cli("stop")
     check("stop ends the pool server and every model", "pool   stopped" in r.stdout and not any(map(running, (first, muse["pid"], muse["child"])))
           and not os.path.exists(d + "/state/pool.state.json"), out(r))
+
+    before = cfg()
+    cli("pool", "use", "qwen")
+    r = cli("start", "pool", "--llama")
+    code, qwen = ask("qwen")
+    shown = cli("pool").stdout
+    check("start pool --llama: this time on llama.cpp, the file stays", r.returncode == 0 and code == 200 and qwen["args"][:4] == ["cluster"] + llama
+          and cfg()["pools"]["qwen"]["engine"] == "rusting" and "cluster" in shown and "llama.cpp" in shown, out(r) + shown)
+    r = cli("pool", "add", "qwen2", "--like", "qwen")
+    check("... also what is loaded later", r.returncode == 0 and ask("qwen2")[1]["args"][:3] == ["cluster", "--users", "2"], out(r))
+    cli("stop", "pool")
+    write(before)
 
     cli("start", "pool")
     code, muse = ask("muse")
@@ -402,10 +429,16 @@ def pool_checks(d, env, cli):
     r = cli("pool", "mode", "per-card")
     got = cfg()["pools"]
     check("pool mode per-card: Muse on the fastest card, Qwen4 on the next, the old file kept", r.returncode == 0 and got["muse"]["gpus"] == [2]
-          and got["qwen"]["gpus"] == [0] and "off" not in got["muse"] and os.path.exists(file + ".bak"), out(r))
+          and got["qwen"] == {"engine": "rusting", "gpus": [0]} and "off" not in got["muse"] and os.path.exists(file + ".bak") and "RustingStrata" in r.stdout, out(r))
+    r = cli("pool", "mode", "per-card", "--llama")
+    check("... --llama: Qwen4 on llama.cpp", r.returncode == 0 and cfg()["pools"]["qwen"] == {"engine": "cluster", "gpus": [0], "args": llama} and "qwen    : llama.cpp" in r.stdout, out(r))
+    r = cli("pool", "mode", "bundled", "--llama")
+    check("... also with all cards, the fastest first; not together with --engine rusting", r.returncode == 0 and cfg()["pools"]["qwen"]["gpus"] == [2, 0, 1]
+          and "not both" in cli("pool", "mode", "bundled", "--llama", "--engine", "rusting").stderr, out(r))
     r = cli("pool", "mode", "bundled")
     got = cfg()["pools"]
-    check("pool mode bundled: every card for one model, the other one waits", r.returncode == 0 and got["qwen"]["gpus"] == got["muse"]["gpus"] == [2, 0, 1]
+    check("pool mode bundled: every card for one model, the other one waits; RustingStrata gets the fastest card last", r.returncode == 0
+          and got["qwen"] == {"engine": "rusting", "gpus": [1, 0, 2]} and got["muse"]["gpus"] == [2, 0, 1]
           and got["muse"]["off"] is True and "off" not in got["qwen"], out(r))
     r = cli("model", "switch", "muse")
     got = cfg()["pools"]
