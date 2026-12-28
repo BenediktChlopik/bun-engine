@@ -8,6 +8,7 @@ NOTES = """A request to the pool (port 8000) picks a model with "model". --engin
 (qwen, qwen2, qwen-code: Strata). Several Qwen4 models run side by side, each with its own card; --quant and --label pick its files.
 A model has to be there already (bun-engine download ..., "bun-engine strata setup"). State and logs are in runs/cli/.
 CARDS, Q4_HOST, CUDA_VISIBLE_DEVICES and other variables of the shell count: "bun-engine help run" lists them."""
+import getpass
 import hashlib
 import json
 import os
@@ -59,6 +60,8 @@ SERVERS = {
     "speak": {"run": ["speak"], "port": 8082, "path": "/v1/audio/speech", "options": "--language de",
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
     "pool": {"port": 8000, "path": "/v1", "gpu": True, "models": True, "help": "the models of runs/pools.json behind one address"},
+    "share": {"run": ["share", "run"], "port": 8100, "path": "/v1", "gpu": True, "options": "--engine rusting",
+              "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},
     "web": {"port": 8090, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))
@@ -909,6 +912,9 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
 runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
+    "share": """bun-engine share run | status | pause [MINUTES] | resume | play COMMAND | unit   on a PC that is also used for games: the model runs
+only while the card is free, and ends as soon as a game wants it (scripts/share.py; bun-engine share -h). In the background: "start share".
+On the PC with the pool: bun-engine pool remote qwen http://ADDRESS:8100""",
     "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pools.py);
 "start pool" does the same in the background.""",
     "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
@@ -981,6 +987,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine logs [MODEL] [-f]
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
+  bun-engine pool remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
   bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
 
 MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
@@ -1052,7 +1059,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py"):
+    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py"):
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]
@@ -1331,6 +1338,7 @@ def pool_info():
             state = "not applied"
         base = cfg["pools"].get(of, m)
         models.append({"name": name, "engine": base.get("engine"), "variant": "copy of " + of if of != name else variant(m),
+                       "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models}
@@ -1346,6 +1354,8 @@ def overview():
         where = "pool %s" % m["pool"] if m["pool"] else "GPU %s" % (",".join(map(str, m["gpus"])) or "-")
         what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload"}.get(m["state"], m["state"])
         say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
+        if m["remote"]:
+            say("      %-10s first: %s, %s" % ("", m["remote"], {"ready": "its card is free", "busy": "its card is needed there"}.get(m["far"], m["far"])))
     if not info["models"]:
         say("no models yet: bun-engine pool add NAME --engine muse --gpus 0")
 
@@ -1788,6 +1798,35 @@ def pool_swap(names, got, extra):
     load_models(cfg, [new], "no-wait" not in got)
 
 
+@command("pool remote", "another PC answers first for NAME while its card is free (there: bun-engine start share); off: no longer",
+         args=[arg("NAME", "models"), arg("URL", hint="http://192.168.1.20:8100")], options=[opt("key", "KEY", "Key"), NO_WAIT], label="Other PC", web=False)
+def pool_remote(names, got, extra):
+    name, url = names if len(names) == 2 else die("pool remote NAME http://ADDRESS:8100 | off")
+    cfg, remote = models_named([name]), pools_module().remote
+    m, url = cfg["pools"][base_of(cfg, name)], url.rstrip("/").removesuffix("/v1")
+    if url == "off":
+        m.pop("remote", None)
+        say("removed : the other PC of %s" % name)
+        return apply(cfg, waits="no-wait" not in got)
+    url = url if "://" in url else "http://" + url
+    if not remote.split(url):
+        die("the address looks like http://192.168.1.20:8100")
+    key = got.get("key") or remote.load_keys().get(url)
+    try:
+        now = remote.ask(url, "/health")[1]
+        if remote.ask(url, "/v1/models", key)[0] == 401:
+            key = getpass.getpass("key of the other PC (there: bun-engine users list): ") if sys.stdin.isatty() and "key" not in got else None
+            if not key or remote.ask(url, "/v1/models", key)[0] == 401:
+                die("the other PC does not take this key. There: bun-engine users add main-pc; here: add --key KEY")
+        say("answers : %s, its card is %s" % (url, {"ready": "free", "busy": "needed for something else"}.get(now.get("card"), now.get("card"))))
+    except OSError as e:
+        say("note    : %s does not answer now (%s); it is used as soon as it does" % (url, e))
+    if key:
+        remote.save_key(url, key)
+    m["remote"] = url
+    apply(cfg, waits="no-wait" not in got)
+
+
 @command("pool remove", "take a model out of the file", args=[arg("NAME", "models")], options=[NO_WAIT],
          confirm="Remove {0} from the pool file?", danger=True)
 def model_remove(names, got, extra):
@@ -1902,6 +1941,7 @@ for row in (
         ("run", "llama.cpp, with the FPGA boards if there are any", llama_run),
         ("cluster", "one model on several GPUs and the boards", cluster),
         ("worker", "lend this PC's GPU to another one: ADDRESS [PORT], trusted LAN only", worker),
+        ("share", "lend this PC's card to a pool while nobody plays here: run | status | pause | resume | play COMMAND | unit", of_script("share.py")),
         ("dual", "two servers: GPUs on 8080, boards on 8081", of_script("dual.py", with_cards=True)),
         ("serve", "several people at once: --users N", of_script("users.py", "serve", with_cards=True)),
         ("ternary", "ternary models: list | check | build | download | run", of_script("ternary.py")),
@@ -2187,6 +2227,8 @@ def six(argv):
     name = names[0]
     if name.endswith(".gguf"):
         name, args = "ternary", [os.path.abspath(name)] + args
+    if name == "share":  # its options are its own, --engine and --gpu too
+        return ["start", name] + args
     keys = option(args, "--keys")
     if keys is not None:
         return start_with_keys(name, keys, args)

@@ -24,6 +24,8 @@ FILE (default runs/pools.json):
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
                       "model": "",        muse, fpga: a GGUF file; ternary: a file or org/repo
+                      "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
+                                          share). Requests go there first; this PC's model answers when it is busy, off or already has one
                       "env": {}},
              "NAME2": {"like": "NAME"}}}   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
@@ -47,6 +49,7 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
 import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
+import remote  # noqa: E402  the same model on another PC
 import users  # noqa: E402  keys, free_port()
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
@@ -160,7 +163,7 @@ def plan(cfg, gpus, boards, phys):
     for name, p in pools.items():
         if not name or ":" in name or "/" in name:
             die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off"}
+        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote"}
         if unknown:
             die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
         engine = p.get("engine")
@@ -172,6 +175,8 @@ def plan(cfg, gpus, boards, phys):
             die('%s: "args" is a list of strings' % name)
         if "--port" in p.get("args", []):
             die('%s: no "--port" in "args", the pools get their ports themselves' % name)
+        if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
+            die('%s: "remote" is http://ADDRESS:PORT of the other PC, for a model that writes text' % name)
         if p.get("gpus") and engine not in GPU_ENGINES:
             die("%s: the %s engine takes no GPU" % (name, engine))
         if p.get("boards") and engine not in BOARD_ENGINES:
@@ -281,7 +286,7 @@ def plan(cfg, gpus, boards, phys):
         next_board += cards
         out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
-                    "spec": dict(p, copies=len(copies.get(name, [])) if engine != "rusting" else 0)})  # another number of copies restarts the server
+                    "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=len(copies.get(name, [])) if engine != "rusting" else 0)})  # another number of copies restarts the server
     return out, warnings
 
 
@@ -299,10 +304,21 @@ def copies_of(cfg):
     return {n: p["like"] for n, p in cfg["pools"].items() if "like" in p and not p.get("off")}
 
 
-def gate(address, ports, alive, open_door, off=(), like=None):
-    """one address for all pools; ports: {name: port}, alive: {name: bool}, off: names that are not loaded, like: {copy: model}.
-    up() changes them while it serves"""
-    like = {} if like is None else like
+def remotes_of(cfg):
+    return {n: p["remote"] for n, p in cfg["pools"].items() if p.get("remote") and not p.get("off")}
+
+
+def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict):
+    """one address for all pools; ports: {name: port}, alive: {name: bool}, off: names that are not loaded, like: {copy: model}, far: {name: remote.Remote},
+    ready: names that answer, running: {name: requests at work}. up() changes them while it serves. only: every request is for this model;
+    about(): more for /health"""
+    like, far, running = {} if like is None else like, {} if far is None else far, {} if running is None else running
+    counting = threading.Lock()
+
+    def count(name, n):
+        with counting:
+            running[name] = running.get(name, 0) + n
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
         timeout = 600
@@ -330,12 +346,12 @@ def gate(address, ports, alive, open_door, off=(), like=None):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/health":
-                return self.answer(200, {"status": "ok", "pools": {**alive, **{c: alive.get(m, False) for c, m in dict(like).items()}}})
+                return self.answer(200, {"status": "ok", **about(), "pools": {**alive, **{c: alive.get(m, False) for c, m in dict(like).items()}}})
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             if path != "/v1/models":
                 return self.refuse(404, "not available here")
-            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in {**alive, **{c: alive.get(m) for c, m in dict(like).items()}}.items() if on]})
+            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in {**alive, **{c: alive.get(m) for c, m in dict(like).items()}}.items() if on or like.get(n, n) in far and far[like.get(n, n)].state == "ready"]})
 
         def do_POST(self):
             if not self.allowed():
@@ -349,36 +365,64 @@ def gate(address, ports, alive, open_door, off=(), like=None):
             try:
                 body = json.loads(data)
                 model = body.get("model") or ""
-                name = model.split(":")[0]  # "name:high" keeps its suffix for the engine
+                name = only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
             except (ValueError, AttributeError):
                 return self.refuse(400, "not a JSON object")
-            known = dict(ports)
-            running = dict(alive)
-            for copy, base in dict(like).items():
-                if base in known:
-                    known[copy], running[copy] = known[base], running.get(base)
+            known, copies = dict(ports), dict(like)
+            known.update({copy: known[base] for copy, base in copies.items() if base in known})
             if not name and len(known) == 1:
                 name = next(iter(known))
             if name in off:
                 return self.refuse(503, "the pool %s is not loaded" % name)
             if name not in known:
                 return self.refuse(404, '"model" must be one of: ' + ", ".join(known))
-            if not running.get(name):
-                return self.refuse(503, "the pool %s is not running" % name)
-            upstream = http.client.HTTPConnection("127.0.0.1", known[name], timeout=3600)
+            base, path = copies.get(name, name), self.path.split("?")[0]
+            other, started = far.get(base), False
+            if other and path in remote.TEXT and other.first(body, running.get(base, 0) if base in ready else None):
+                left = other.answer(self, self.path, body)
+                if not left:
+                    return
+                body, started = left
+                if body is None:
+                    return self.fail(started, "the answer broke off on the other PC and cannot be continued: ask again")
+                data = json.dumps(body).encode()
+            if not alive.get(base):
+                return self.fail(started, "the pool %s is not running" % name)
+            count(base, 1)
+            try:
+                self.relay(known[name], data, started, name)
+            finally:
+                count(base, -1)
+
+        def head(self, kind, code=200):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.end_headers()
+
+        def fail(self, started, text):
+            if not started:
+                return self.refuse(503, text)
+            try:  # the client is reading a stream already
+                self.wfile.write(b"data: %s\n\n" % json.dumps({"error": {"message": text, "type": "server_error", "code": 503}}).encode())
+            except OSError:
+                pass
+
+        def relay(self, port, data, started, name):
+            upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=3600)
             try:
                 upstream.request("POST", self.path, data, {"Content-Type": "application/json"})
                 r = upstream.getresponse()
-                self.send_response(r.status)
-                self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
-                self.end_headers()
+                if started and r.status != 200:
+                    return self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
+                if not started:
+                    self.head(r.getheader("Content-Type", "application/json"), r.status)
                 while chunk := r.read1(65536):
                     self.wfile.write(chunk)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # the client is gone; closing our side stops the engine's answer
             except (OSError, http.client.HTTPException):
-                self.refuse(503, "the pool %s does not answer yet" % name)
+                self.fail(started, "the pool %s does not answer yet" % name)
             finally:
                 upstream.close()
 
@@ -402,9 +446,9 @@ def group(pid):
     return [e for e in os.listdir("/proc") if e.isdigit() and (f := proc_stat(e)) and int(f[2]) == pid and f[0] != "Z"]
 
 
-def end(procs):
+def end(procs, patience=90):
     """stop models with everything they started (the board server parks its conversation on disk first, hence the long wait)"""
-    for sig, wait in ((signal.SIGTERM, 90), (signal.SIGKILL, 10)):
+    for sig, wait in ((signal.SIGTERM, patience), (signal.SIGKILL, 10)):
         for p in procs:
             if group(p.pid):
                 try:
@@ -433,8 +477,8 @@ def up(cfg, jobs, path):
         die("make keys before you open this to the network: bin/bun-engine users add NAME")
     state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
     ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
-    like = copies_of(cfg)
-    door = gate((host, port), ports, alive, open_door, off, like)  # first, so that a busy port shows before a model is loaded
+    like, far, models, ready = copies_of(cfg), {}, {}, set()  # models: {name: {"job", "proc", "start"}}
+    door = gate((host, port), ports, alive, open_door, off, like, far, ready)  # first, so that a busy port shows before a model is loaded
 
     def interrupted(*_):
         raise KeyboardInterrupt
@@ -445,7 +489,6 @@ def up(cfg, jobs, path):
         signal.signal(signal.SIGHUP, lambda *_: wanted.append(1))
     elif signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # a closed terminal must not leave the models behind
         signal.signal(signal.SIGHUP, interrupted)
-    models, ready = {}, set()  # {name: {"job", "proc", "start"}}
     seq, error, written = 0, None, None
 
     def publish():
@@ -454,7 +497,7 @@ def up(cfg, jobs, path):
             return
         now = {"pid": os.getpid(), "seq": seq, "error": error, "models": {n: {
             "state": "ended" if not alive[n] else "ready" if n in ready else "loading",
-            "pid": m["proc"].pid, "start": m["start"], "cores": m["job"]["cores"]} for n, m in models.items()}}
+            "pid": m["proc"].pid, "start": m["start"], "cores": m["job"]["cores"], **({"remote": far[n].state} if n in far else {})} for n, m in models.items()}}
         if now != written:
             with open(state + ".tmp", "w") as f:
                 json.dump(now, f)
@@ -474,6 +517,13 @@ def up(cfg, jobs, path):
         ready.discard(name)
         publish()
 
+    def other_pcs():
+        want = remotes_of(cfg)
+        for n in [n for n in far if want.get(n) != far[n].url]:
+            far.pop(n).closed = True
+        for n in set(want) - set(far):
+            far[n] = remote.Remote(n, want[n])
+
     def change(jobs):
         """make what runs match the file: stop what is gone, changed or ended, then start what is missing"""
         new = {j["name"]: j for j in jobs}
@@ -484,6 +534,7 @@ def up(cfg, jobs, path):
             print("stopping: %s" % n, flush=True)
         end([models[n]["proc"] for n in leave])
         for n in leave:
+            ready.discard(n)
             del models[n], ports[n], alive[n]
         phys = dual.cores()
         held = {int(c) for n in keep for c in models[n]["job"]["cpus"].split(",")}
@@ -496,6 +547,7 @@ def up(cfg, jobs, path):
     try:
         for j in jobs:
             load(j)
+        other_pcs()
         threading.Thread(target=door.serve_forever, daemon=True).start()
         print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join(ports)), flush=True)
         while state or any(alive.values()):  # under bun-engine the address stays up with nothing loaded
@@ -515,10 +567,12 @@ def up(cfg, jobs, path):
                     like.clear()
                     like.update(copies_of(cfg))
                     change(jobs)
+                    other_pcs()
                 seq += 1
             for name, m in models.items():
                 if alive[name] and m["proc"].poll() is not None:
                     alive[name] = False
+                    ready.discard(name)
                     print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
                 elif alive[name] and name not in ready and dual.healthy(ports[name]):
                     ready.add(name)
