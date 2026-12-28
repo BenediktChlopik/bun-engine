@@ -9,8 +9,14 @@
 Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issues/5)): **NixOS 25.05, Ryzen 7 5800X, 16 GB RAM, GTX 1660 6 GB
 (sometimes an RTX 2060), no FPGA board**. An RTX 3060 and up to four FPGA 1768 boards work as well ([their speeds](#speed-estimates-with-a-256k-window-toks)).
 
-> **What to expect on a GTX 1660** (Qwen4, 256K window, [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM): **about 33 tok/s writing**. A new long prompt is read at
-> about 150 tok/s with Strata; when a chat goes on, only the new part is read.
+> **What to expect on a GTX 1660** (Qwen4 UD-IQ3_XXS, 256K window, [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM):
+>
+> | Engine | Output: writes | Input: reads a new prompt |
+> |---|---:|---:|
+> | Strata, our build, tuned | about 33 tok/s (28 right after the long prompt) | **154 tok/s** (16,000 tokens in about 1:45 minutes) |
+> | RustingStrata 1.9.0 | 28-32 tok/s | 343-366 tok/s, but [perhaps partly from the cache](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) |
+>
+> When a chat goes on, only the new part is read.
 >
 > ⚠️ We ourselves have tested only without a graphics card. With 16 GB of RAM nothing is measured yet.
 
@@ -62,16 +68,14 @@ builds: set up one of the two first.
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS      # ~28 GB
 bin/bun-engine strata setup             # ~20 GB more
-bin/bun-engine strata run               # http://127.0.0.1:8080/v1
-```
-
-Muse Glimmer (GPUs + CPU; untested with the real file):
-
-```bash
-bin/bun-engine build
+bin/bun-engine build                    # for Muse; needs the CUDA toolkit
 bin/bun-engine download muse            # 11.7 GB
-CARDS=0 bin/bun-engine muse --ctx 16384
+bin/bun-engine pool mode bundled        # Qwen4 and Muse in one pool, one of them loaded
+bin/bun-engine start pool               # http://127.0.0.1:8000/v1, "model": "qwen"
+bin/bun-engine pool switch muse         # changes over; back: pool switch qwen
 ```
+
+[Step by step, with checks](#pool-qwen-muse). Only Qwen4: leave out the last five lines and run `bin/bun-engine strata run` (http://127.0.0.1:8080/v1). Muse is untested with the real file.
 
 One RTX 3060 alone, for the most tok/s: 3 bit plus a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model);
 untested with our build):
@@ -127,8 +131,8 @@ On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not
 
 ### 1. Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 
-The main path: a GTX 1660 (6 GB, no tensor cores). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).
-Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board and no CUDA toolkit.
+The main path: a GTX 1660 (6 GB, no tensor cores), with Qwen4 first and then [a pool with Qwen4 and Muse](#pool-qwen-muse). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).
+Self-contained: follow this section and the ground rules in [section 0](#0-ground-rules-for-the-agent). Needs no FPGA board; the CUDA toolkit only for Muse.
 [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page) is the one command line: it downloads, sets up and runs the servers.
 
 **What was tested:** a user, gredo11dev, runs this path on a GTX 1660 with 31 GiB of RAM: `strata setup`, `tune`, `build` and chats of up to 168,000 tokens
@@ -139,7 +143,8 @@ Self-contained: follow this section and the ground rules in [section 0](#0-groun
 | GPU | GTX 1660 (6 GB). Strata runs on it ([user report](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)) | `nvidia-smi` lists it |
 | Driver | 580 or newer | `nvidia-smi --query-gpu=driver_version --format=csv,noheader` |
 | RAM | 16 GB is enough: what does not fit in it is read from the SSD (offloading), slower | `free -g` |
-| Disk | SSD with about 50 GB free | `df -h .` |
+| Disk | SSD with about 50 GB free; with Muse 12 GB more, and room for the CUDA toolkit and the build | `df -h .` |
+| For Muse | CUDA toolkit 12.x, clang, cmake, ninja ([packages](#1b-requirements); NixOS: `nix-shell`) | `nvcc --version` |
 | Tools | git, aria2, Python 3.10 or newer with venv | `python3 -c 'import venv, ensurepip'` prints nothing |
 
 **The 256K window on 16 GB works by offloading.** The experts (about 14 GB) stay in the model file; Linux keeps as many of them in RAM as are free
@@ -148,7 +153,7 @@ with the chat, up to 3.4 GB at 256K. That is slower than with everything in RAM;
 load or may be very slow: go on, and report what happens. Close other programs first. To save up to 1.5 GB more and keep 256K, add `--kv q4_0` to
 `start qwen` (answers change a little).
 
-Ask the human before `download` (about 28 GB) and `setup` (about 3 GB more). On NixOS first do [the NixOS steps](#nixos).
+Ask the human before `download` (about 28 GB), `setup` (about 3 GB more) and `download muse` (11.7 GB). On NixOS first do [the NixOS steps](#nixos).
 
 **Model files already on the disk?** Skip `download`. `strata setup` and `rusting` look for both parts of UD-IQ3_XXS in this repository, the current
 folder, `~/models`, the caches of Hugging Face and LM Studio, `/models`, `/srv/models`, `/opt/models` and `/mnt/*/models`, and use them where they
@@ -181,6 +186,33 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
 `bin/bun-engine logs qwen` shows the server's output, `bin/bun-engine stop qwen` ends it. In the engine log (`runs/strata/src/terminal/strata-*.log`), `experts via mmap` means that they are read from the model file:
 expected here. If a step fails, report its output word for word. All options and tuning: [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 Also read [the notes on a GTX 1660](#a-gtx-1660-computes-the-model).
+
+<a id="pool-qwen-muse"></a>
+#### Open a pool with Qwen4 and Muse
+
+One address for both models. With 16 GB of RAM **one of them is loaded at a time** and gets every card; a command changes over. Do this after Qwen4 has answered above.
+
+```bash
+bin/bun-engine stop qwen                               # the pool needs the card
+git submodule update --init                            # if the clone was made without the submodules
+bin/bun-engine build                                   # Muse's engine; takes long. Check: no error at the end
+bin/bun-engine download muse                           # 11.7 GB. Check: "checksum ok"
+CARDS=0 bin/bun-engine start muse --ctx 262144 --dry-run    # check: a plan, no error
+bin/bun-engine pool mode bundled                       # check: "mode    : bundled", then a line for qwen and one for muse
+bin/bun-engine start pool                              # check: "ready   : qwen"
+curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"qwen","messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
+bin/bun-engine pool switch muse                        # unloads qwen, loads muse. Then the same request with "model":"muse"
+bin/bun-engine pool switch qwen                        # and back
+bin/bun-engine pool                                    # what there is and what is loaded
+```
+
+- **The address is port 8000**, not 8080. A request for the model that is not loaded gets HTTP 503; it does not load it.
+- **Muse is slow on a 6 GB card:** 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it. These are estimates for a 16K window; Muse has never run here with the real file.
+- **Muse's 256K window does not fit?** Take a smaller one: `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
+- **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
+- **Settings found by `strata tune`** are not used in the pool by themselves: [how to put them in](#-several-models-the-pool).
+- `bin/bun-engine stop pool` ends it. `pool mode` replaces `runs/pools.json` and keeps the old one as `.bak`.
 
 #### With the RTX 2060
 
@@ -284,6 +316,7 @@ together. If 8,192 does not start, it goes on with 4,096.
 | Want | Do |
 |---|---|
 | Qwen4-35B-A3B UD-IQ3_XXS on a GTX 1660 (main path) | [section 1](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) |
+| Qwen4 and Muse in one pool | section 1, then [the pool](#pool-qwen-muse) |
 | Qwen4 on other NVIDIA GPUs | sections 0, 1b, 2, then [7a (Strata)](#7a-nvidia-gpus-with-strata-recommended-for-gpus). Skip 3-6 |
 | One RTX 3060 12 GB alone | [section 1a](#1a-one-rtx-3060-alone-12-gb) |
 | Both models with an RTX 3060 12 GB (not this PC's card any more) | sections 0, 1b, 2, then [RTX 3060](#rtx-3060-12-gb-qwen4-and-muse) |
@@ -1621,6 +1654,8 @@ Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#
 **llama.cpp** (needed for boards in the same chat) on both cards: about 37-47 tok/s without boards, 45-57 with them (never run on real boards).
 All llama.cpp and AitherZeal tables: [the plan](#speed-details).
 
+These tables are about output. **Input** is only measured, not estimated: [speed summary](#speed-summary-current-estimates).
+
 - Code is faster only with `--mtp` (1.93 instead of 1.74 accepted tokens per step). All other rows are the same for code.
 - **†** Needs our patch; never run. The FPGA paths are tested only in simulation. A 4th board does not help UD-IQ3.
 - A long prompt takes a while (213K tokens: about 14 minutes on a 6 GB card, Bantam); later turns reuse it.
@@ -2031,16 +2066,18 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 <details open>
 <summary><b>tok/s per setup: measured where there is a figure, else estimated</b></summary>
 
-| Setup | Chat tok/s | Code tok/s | Status |
-|---|---:|---:|---|
-| **Qwen4-35B-A3B, UD-IQ3_XXS, Strata (our build, tuned), 256K, GTX 1660 alone** | **33-34** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
-| **The same with RustingStrata 1.9.0** | **28-32** | — | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
-| Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, RTX 2060, both cards or RTX 3060 | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
-| Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | estimate |
-| Muse Glimmer 30B, pure ternary | ~34 | ~34 | estimate |
-| Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | reported by 0xVirlx, not our build |
-| Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | not measured |
-| Muse `--kv-host` at 256K | — | — | not measured |
+| Setup | Output tok/s, chat | Output tok/s, code | Input tok/s (reads a new prompt) | Status |
+|---|---:|---:|---:|---|
+| **Qwen4-35B-A3B, UD-IQ3_XXS, Strata (our build, tuned), 256K, GTX 1660 alone** | **33-34** | — | **154** (16K tokens) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
+| **The same with RustingStrata 1.9.0** | **28-32** | — | 343-366 (22.5K tokens; perhaps partly from the cache) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
+| Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata, 256K, RTX 2060, both cards or RTX 3060 | — | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
+| Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | — | estimate |
+| Muse Glimmer 30B, pure ternary | ~34 | ~34 | — | estimate |
+| Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | — | reported by 0xVirlx, not our build |
+| Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | — | not measured |
+| Muse `--kv-host` at 256K | — | — | — | not measured |
+
+**Input and output:** input is the prompt that the model reads, output the answer that it writes. — means that nobody has measured or estimated it.
 
 **GTX 1660:** all of this is from one [user](https://github.com/BenediktChlopik/bun-engine/issues/39)'s PC with 31 GiB of RAM; with 16 GB expect less. **Reading:** Strata reads a new prompt of 16,000 tokens at
 154 tok/s, so it takes about 1:45 minutes. In a chat that goes on, only what is new is read: with 165,487 of 168,317 tokens known, the engine reported 310 tok/s.
@@ -4082,6 +4119,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **The install guide opens a [pool with Qwen4 and Muse](#pool-qwen-muse)**, one of them loaded at a time because of the 16 GB of RAM. The speed tables also show **input tok/s**, how fast a new prompt is read.
 - **Our own parts are called bun-engine now, not bantam:** `start bun-engine` (`start bantam` and `start aitherzeal` still work), `runs/bun-engine`, `docs/bun-engine.md`,
   `tests/bun-engine`. `runs/bantam` with your settings and keys moves by itself at the next command. The name Bantam stays where it means the
   [project](https://github.com/mohamed-rabee3/bantam) whose work we use: folder, licence, measurements.
