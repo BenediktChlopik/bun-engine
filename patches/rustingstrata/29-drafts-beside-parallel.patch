@@ -83,7 +83,7 @@ index 842a14d..984ce71 100644
      a.extend(turn(&mut gm, "chat A", &a, 20, n)?);
      turn(&mut gm, "chat B", &b, 0, n)?;
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 4b05a62..79ed9c2 100644
+index 4b05a62..a45f6e6 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -460,6 +460,11 @@ struct PartCopy {
@@ -151,6 +151,15 @@ index 4b05a62..79ed9c2 100644
      /// The saved state is a reply `keep_reply` kept on top of the stash (the history before it). Swapped per slot.
      reply_kept: bool,
      /// Host copy of the saved state at the end of the system prompt (`stash`): buffers, position, PLE tokens, the
+@@ -1505,7 +1536,7 @@ impl<'a> GpuModel<'a> {
+         if gpus.len() == 1 {
+             let g = gpus.into_iter().next().unwrap();
+             let margin = vram_margin[0];
+-            let (kk, nn) = if ns > 1 { (0, ns) } else { (k, 1) };
++            let (kk, nn) = if ns > 1 { (if *PARALLEL_DRAFTS { k } else { 0 }, ns) } else { (k, 1) };
+             return Self::load_part(m, g, ctx, chunk, margin, kk, start..n, nn, auto);
+         }
+         let rates = gpus.iter().map(|g| copy_rate(g.as_ref())).collect::<anyhow::Result<Vec<_>>>()?;
 @@ -1688,8 +1719,11 @@ impl<'a> GpuModel<'a> {
          // The draft head's rows: its window, the longest pass over it and some more, so that it moves its rows down only
          // now and then (`head_room`). A cache that grows (`grow`) keeps the head's at the slot's size.
