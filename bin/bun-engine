@@ -1815,9 +1815,12 @@ def model_remove(names, got, extra):
     if names[0] not in cfg["pools"] and names[0] in cfg["gpu_pools"]:  # the old words for a group of cards
         return pool_ungroup(names, got, extra)
     cfg = models_named(names)
-    copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0] or names[0] in m.get("among", [])]
+    copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0]]
     if copies:
-        die("%s: %s need it, remove them first" % (names[0], ", ".join(copies)))
+        die("%s has copies (%s): remove them first" % (names[0], ", ".join(copies)))
+    fronts = [n for n, m in cfg["pools"].items() if names[0] in m.get("among", [])]
+    if fronts:
+        die("%s stands behind %s: remove that first" % (names[0], ", ".join(fronts)))
     del cfg["pools"][names[0]]
     say("removed : model %s" % names[0])
     apply(cfg, waits="no-wait" not in got)
