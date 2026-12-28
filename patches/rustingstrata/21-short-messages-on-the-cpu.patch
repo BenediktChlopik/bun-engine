@@ -5,10 +5,10 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 58e9cfb..e71c5ec 100644
+index 7ad89d3..df77dd1 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -1077,6 +1077,10 @@ pub struct GpuModel<'a> {
+@@ -1079,6 +1079,10 @@ pub struct GpuModel<'a> {
      pf_total: usize,
      /// bun-engine: `prefill_nested` is running.
      pf_nested: bool,
@@ -19,7 +19,7 @@ index 58e9cfb..e71c5ec 100644
      /// bun-engine: `between` runs between two layers of a wave (`STRATA_PF_WAVE`): the slot's state is not one of any position.
      mid_wave: bool,
      pub gpu: Box<dyn Backend>,
-@@ -2530,7 +2534,7 @@ impl<'a> GpuModel<'a> {
+@@ -2532,7 +2536,7 @@ impl<'a> GpuModel<'a> {
          Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
                        cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
@@ -29,7 +29,7 @@ index 58e9cfb..e71c5ec 100644
      }
  
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index e380512..47fe563 100644
+index 5c4ebbe..0800be6 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -123,6 +123,12 @@ fn split_kept(missed: &[usize], off: &[usize], room: usize) -> (Vec<usize>, Vec<

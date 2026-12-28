@@ -101,7 +101,7 @@
 - **RustingStrata is held at 1.9.1 with our patches** (the user's wish of 27 December 2026: use 1.9.1 at the speed of 1.9.0). 1.9.0 was faster in tests, because 1.9.1 keeps
   room on the card for a copy of the recurrent state; patch 02 puts that copy into the RAM (`STRATA_SAVED_HOST=1`, set by `rusting run` on 8 GB or less). **That it is as
   fast as 1.9.0 is not measured yet.** Patch 13 fixes 1.9.1 itself: it counted a window in RAM as video memory and left no room for experts. `rusting run` sets the switches of
-  12 and 14-16 on 8 GB or less (`--plain`: none); 03-11 are off, for `rusting tune` to try. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
+  12 and 14-16 on 8 GB or less (`--plain`: none); 03-11 and 17-22 are off, for `rusting tune` to try. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.

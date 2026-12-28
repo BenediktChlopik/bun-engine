@@ -34,6 +34,8 @@ def prepare(hole):
     for source, lib, more in (("cuda.cpp", "libcuda.so.1", ["-lpthread"]), ("nvrtc.cpp", "libnvrtc.so", [])):
         if not newer(OUT + "/" + lib, HERE + "/" + source):
             subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)
+    if not os.path.islink(OUT + "/libcuda.so"):  # the engine asks for this name first, and a PC with CUDA has one of its own
+        os.symlink("libcuda.so.1", OUT + "/libcuda.so")
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
         subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)

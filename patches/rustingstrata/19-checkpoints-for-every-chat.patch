@@ -1,15 +1,16 @@
 bun-engine: STRATA_CKPT=1: the points inside a long prompt from which it can be continued exist with --parallel too, for each chat its own, and a
 chat starts from what another chat of the same key has already read, if that is at least 512 tokens more than it knows itself (FrontierReplay,
 arXiv 2611.26020). STRATA_CKPT_DIR=DIR: these points lie on the SSD instead of in RAM, up to 32 a chat instead of 8 (HiState, arXiv
-2610.41508); about 66 MB each with Qwen4-35B-A3B; the files have no name and vanish with the engine. Off unless asked.
+2610.41508); about 66 MB each with Qwen4-35B-A3B; the files have no name and vanish with the engine. STRATA_CKPT_EVERY=N: tokens between
+two of them (4096). Off unless asked.
 Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 7909de8..58e9cfb 100644
+index 7909de8..7ad89d3 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -376,6 +376,55 @@ fn saved_lens(layers: &[Layer]) -> impl Iterator<Item = (usize, usize)> + '_ {
+@@ -376,6 +376,57 @@ fn saved_lens(layers: &[Layer]) -> impl Iterator<Item = (usize, usize)> + '_ {
  #[derive(Clone)]
  struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool }
  
@@ -20,8 +21,10 @@ index 7909de8..58e9cfb 100644
 +/// bun-engine: `STRATA_CKPT_DIR=DIR`: the checkpoints lie in files there instead of in RAM (HiState, arXiv 2610.41508), up to
 +/// 32 a slot instead of 8.
 +static CKPT_DIR: std::sync::LazyLock<Option<std::path::PathBuf>> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_CKPT_DIR").filter(|v| !v.is_empty()).map(Into::into));
++/// bun-engine: `STRATA_CKPT_EVERY=N`: tokens between two checkpoints of a prompt, 4096 unless set.
++static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::env::var("STRATA_CKPT_EVERY").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(4096));
 +/// Tokens that another slot must have in advance, so that copying its K/V is worth it.
-+const SHARE_MIN: usize = 512;
++fn share_min() -> usize { (*CKPT_EVERY).min(512) }
 +
 +/// A state inside a prompt that is still in its slot's K/V: the recurrent buffers, in RAM or in a file.
 +struct Checkpoint { state: Parked, file: Option<CheckpointFile> }
@@ -65,7 +68,7 @@ index 7909de8..58e9cfb 100644
  /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
  #[derive(Clone)]
  struct PartCopy {
-@@ -960,7 +1009,7 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
+@@ -960,7 +1011,7 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
               saved_cvec: bool, sys_cvec: bool,
               #[cfg(feature = "cvec")]
               cvec_on: bool,
@@ -74,7 +77,7 @@ index 7909de8..58e9cfb 100644
  
  /// See `GpuModel::sys`.
  type Stash = (Vec<Vec<u8>>, usize, [i64; 2], Vec<u32>);
-@@ -1088,7 +1137,7 @@ pub struct GpuModel<'a> {
+@@ -1088,7 +1139,7 @@ pub struct GpuModel<'a> {
      /// Saved states that a request with another history replaced, most recent first (`park`).
      parked: Vec<Parked>,
      // Only the recurrent state. KV rows belong to the live text prefix.
@@ -83,7 +86,7 @@ index 7909de8..58e9cfb 100644
      /// Whose request `prefill_cached` serves (an API key's number): it reuses only states of the same owner, so one
      /// key cannot learn from the cached-token count or the response time what another key sent.
      pub owner: u64,
-@@ -2800,6 +2849,7 @@ impl<'a> GpuModel<'a> {
+@@ -2800,6 +2851,7 @@ impl<'a> GpuModel<'a> {
          std::mem::swap(&mut self.ple_prev, &mut q.ple_prev);
          std::mem::swap(&mut self.saved_ple_prev, &mut q.saved_ple_prev);
          std::mem::swap(&mut self.ple_undo, &mut q.ple_undo);
@@ -91,7 +94,7 @@ index 7909de8..58e9cfb 100644
          self.seqs[self.cur] = q;
          self.cur = s;
          #[cfg(feature = "cvec")]
-@@ -4260,9 +4310,11 @@ impl<'a> GpuModel<'a> {
+@@ -4260,9 +4312,11 @@ impl<'a> GpuModel<'a> {
      }
  
      fn trim_branches(&mut self) {
@@ -105,7 +108,7 @@ index 7909de8..58e9cfb 100644
              // Preserve coverage of early and late edits even on very long prompts.
              let i = (0..self.branches.len().saturating_sub(1)).min_by_key(|&i| {
                  let left = if i == 0 { 0 } else { self.branches[i - 1].ids.len() };
-@@ -4274,8 +4326,8 @@ impl<'a> GpuModel<'a> {
+@@ -4274,8 +4328,8 @@ impl<'a> GpuModel<'a> {
      }
  
      fn save_branch(&mut self, ids: &[u32]) -> anyhow::Result<()> {
@@ -116,7 +119,7 @@ index 7909de8..58e9cfb 100644
          if bytes + self.parked.iter().map(Parked::bytes).sum::<usize>() > self.cache_ram { return Ok(()); }
          self.save_state()?;
          (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids.to_vec(), self.owner, self.cvec_enabled());
-@@ -4284,7 +4336,14 @@ impl<'a> GpuModel<'a> {
+@@ -4284,7 +4338,14 @@ impl<'a> GpuModel<'a> {
              let slot = q.slot().iter().map(|b| q.gpu.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
              parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv: vec![], head: None });
          }
@@ -132,7 +135,7 @@ index 7909de8..58e9cfb 100644
          self.trim_branches();
          Ok(())
      }
-@@ -4293,11 +4352,12 @@ impl<'a> GpuModel<'a> {
+@@ -4293,11 +4354,12 @@ impl<'a> GpuModel<'a> {
          self.branches.truncate(i + 1);
          let b = self.branches.pop().unwrap();
          let n = b.ids.len();
@@ -147,7 +150,7 @@ index 7909de8..58e9cfb 100644
              (q.saved_pos, q.saved_ple_prev, q.saved_owner, q.saved_cvec) = (n, copy.ple_prev, b.owner, b.cvec);
              part = q.next.as_deref_mut();
          }
-@@ -4307,6 +4367,48 @@ impl<'a> GpuModel<'a> {
+@@ -4307,6 +4369,48 @@ impl<'a> GpuModel<'a> {
          Ok(n)
      }
  
@@ -196,7 +199,7 @@ index 7909de8..58e9cfb 100644
      fn insert_parked(&mut self, mut pk: Parked) {
          // A system-prompt state stays when a longer conversation that starts with it is parked. Only a state of the
          // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
-@@ -7082,6 +7184,19 @@ impl<'a> GpuModel<'a> {
+@@ -7082,6 +7186,19 @@ impl<'a> GpuModel<'a> {
  
  #[cfg(test)]
  mod tests {
@@ -217,7 +220,7 @@ index 7909de8..58e9cfb 100644
      #[test]
      fn a_saved_state_in_host_ram_leaves_its_vram_to_the_experts() {
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 1e5269a..e380512 100644
+index 1e5269a..5c4ebbe 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -774,6 +774,7 @@ impl GpuModel<'_> {
@@ -228,13 +231,22 @@ index 1e5269a..e380512 100644
          best
      }
  
+@@ -795,7 +796,7 @@ impl GpuModel<'_> {
+             // Save at existing chunk boundaries, without copying the growing KV cache.
+             let mut last = from;
+             self.prefill_with(&tokens[from..keep], &mut |g| {
+-                if g.pos >= last + 4096 && g.pos < keep && !g.mid_wave {
++                if g.pos >= last + *super::CKPT_EVERY && g.pos < keep && !g.mid_wave {
+                     g.save_branch(&tokens[..g.pos])?;
+                     last = g.pos;
+                 }
 @@ -843,7 +844,17 @@ impl GpuModel<'_> {
          let branch = self.branches.iter().rposition(|b| b.ids.len() > floor && b.owner == own && b.cvec == cv
              && self.saved_owner == own && self.saved_cvec == cv && self.saved_ids.starts_with(&b.ids)
              && tokens[..keep].starts_with(&b.ids));
 -        let reused = if let Some(i) = branch {
 +        let here = branch.map_or(floor, |i| self.branches[i].ids.len());
-+        let far = self.other_slot(&tokens[..keep], own, cv, here + super::SHARE_MIN - 1);
++        let far = self.other_slot(&tokens[..keep], own, cv, here + super::share_min() - 1);
 +        let mut copied = false;
 +        if let Some((s, b, n)) = far {
 +            copied = self.copy_slot(s, b)?;
