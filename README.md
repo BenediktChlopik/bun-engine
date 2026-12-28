@@ -963,6 +963,34 @@ attention (1.5 % of the time of a 32K prompt on a GTX 1650); replacing a missing
 **Measure first** ([commands per card](<reports/RustingStrata schneller auf 1660 und 2060.md#testreihenfolge-für-jede-karte>)): the 28-32 tok/s come from a PC with a Ryzen 5 2600, a SATA SSD and 31 GB of RAM. Whether the CPU, PCIe or the SSD is the limit on the target PC (Ryzen 7 5800X, NVMe, 16 GB) is unknown,
 and it decides which table counts. `--set STRATA_PF_PROF=1` prints where a prompt's time goes.
 
+##### Several users at once and faster prompts: which papers fit
+
+Searched and read on 28 December 2026 (★ = passages read, not only the abstract). **No paper measured a 6 GB card; nothing here is built.**
+
+**Where RustingStrata stands today** ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/src/main.rs), [its own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md)):
+
+- With `--parallel N` up to 4 chats share a step. On an RTX 3060 with Qwen4 (Q5_K_M, 30 GB of RAM) 1 / 2 / 4 / 8 chats wrote 44 / 62 / 73 / 72 tok/s in total: **more than 4 at once gain nothing.**
+- Prompts are read one after the other, and between two pieces the other chats write for as long as the piece took. Bigger pieces read faster but stop the others longer: 4,096 tokens paused them for 2.2 s, 512 for 0.4 s.
+- There are no MTP drafts, and the checkpoints inside a long prompt exist for one chat only.
+
+| | Paper | Idea | What its authors measured | Same answers? | For us |
+|---|---|---|---|---|---|
+| **1** | [Layered Prefill](https://arxiv.org/abs/2510.08055) ★ | read the prompt layer by layer, not piece by piece: each layer's experts are loaded once for the whole prompt, and other chats write between two layers | 39 % fewer expert loads on long prompts, first token after 1.24 instead of 3.00 s, on H100s that hold the whole model. With pieces of 2,048 tokens it was no faster there | yes | **both goals at once.** Here experts come over PCIe, so repeated loading costs far more than in the paper |
+| **2** | [BigRabbit](https://arxiv.org/abs/2612.22935) ★, [code](https://github.com/ProjectDMX/BigRabbit) | finds the best number of chats per step while running, and parks the newest in RAM when there are too many | up to 1.75x Strata's total, 64 sessions, RTX 4090 and larger. For Qwen3.6-35B the best number fell from 16 to 4 as chats grew from 1K to 30K tokens | not stated | small first step: measure the best number per PC. All of it is 12,900 lines |
+| **3** | [AgentServe](https://arxiv.org/abs/2603.10342) ★ | new long prompts wait in their own queue, short additions go first, within a budget that follows the writing speed | first token up to 2.8x sooner, writing up to 2.7x steadier; models that fit the card (RTX A5000, 5090) | not stated; only the order changes | the queue rules only, not the splitting of the card. Smallest change of all |
+| **4** | [FrontierReplay](https://arxiv.org/abs/2611.26020) ★, [HiState](https://arxiv.org/abs/2610.41508) ★ | more points from which a chat can be continued, for models with recurrent layers like Qwen4; HiState keeps them on the SSD | FrontierReplay: median first token 16-46 % sooner on Qwen3.5-9B. HiState: the slowest 1 % up to 5.73x sooner (H100) | FrontierReplay: yes, except at near ties | checkpoints for every chat, and one shared system prompt for all users of a key |
+| 5 | [Ostinato](https://arxiv.org/abs/2611.11533) ★ | additions below 512 tokens: experts on the card there, the others on the CPU, nothing copied | wait after a tool call 47-55 % shorter (four RTX 4090D) | its stated aim | close to `--prefill-cpu`; new would be the limit by length |
+| 6 | [Bevy](https://arxiv.org/abs/2611.04794) ★ | chats whose experts are there run ahead while the others wait for theirs | up to 3.46x llama.cpp in total, on machines with shared memory | yes | only if the SSD is the limit (16 GB of RAM); a large change |
+
+**Why number 1 first, an estimate:** a prompt of 22,500 tokens in pieces of 512 passes all layers 44 times. If about 12 GB of experts are not on the card, that is some 500 GB over PCIe 3.0, more than 40 of the 61.5 s
+that gredo11dev measured with 1.9.0. Pieces of 2,048 tokens (our patch 16) need about 11 s for it, layer by layer about 1 s. The price is a buffer for the whole prompt between two layers; it can be in RAM.
+The computing itself does not get faster, so measure first with `--set STRATA_PF_PROF=1` whether loading really is the brake.
+
+**Order:** (a) measure `--parallel 1, 2, 4` and pieces of 512 and 2,048 tokens, (b) the queue rules of 3, (c) 1 as a patch, off unless asked, (d) checkpoints for every chat, (e) the best number of chats by itself.
+
+**Not taken:** [PDScope](https://arxiv.org/abs/2610.39216) ★ needs a predictor trained per model and was compared at 24 GB; [TideKV](https://arxiv.org/abs/2610.24499) ★ reads layer by layer too but throws parts of the window away; [Suffix Replay](https://arxiv.org/abs/2609.33477) is simpler than
+FrontierReplay but lost 13-17 % on a long-text test (measured by FrontierReplay's authors); [VAMP](https://arxiv.org/abs/2609.13537) ★ moves the border between experts and window on the card, and at 256K our window is in RAM.
+
 Uses RustingStrata by Vasyl Trefilov.
 
 ### 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)
@@ -2813,7 +2841,7 @@ Tap your answer to open the next question.
 <summary>Several requests at once are slow</summary>
 <blockquote>
 
-- [BigRabbit](https://arxiv.org/abs/2612.22935), not built yet; exactness not checked
+- Six papers compared for RustingStrata: [which fit](#several-users-at-once-and-faster-prompts-which-papers-fit). None is built yet
 
 </blockquote>
 </details>
@@ -3430,6 +3458,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
 - [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are fourteen [patches](patches/rustingstrata/README.md) from three forks, nine papers and Strata, each its own
       switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, the kernel changes of `9c9cfa1c`.
+- [ ] **RustingStrata for several users, and faster prompts** ([papers and order](#several-users-at-once-and-faster-prompts-which-papers-fit)): first `bench --users 2` and `4` against `--parallel 1, 2, 4`, then the queue rules, then reading layer by layer.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
@@ -4019,6 +4048,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Papers for several users at once and faster prompts](#several-users-at-once-and-faster-prompts-which-papers-fit)** in RustingStrata, ten read in parts and ranked. First choice: reading a prompt layer by layer, so its experts are loaded once. **Nothing built or measured.**
 - **Correction: 300 tok/s reading is not reached.** gredo11dev's [new measurements](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) show 154 tok/s for a new prompt of 16,000 tokens on a GTX 1660. The 368 that this page
   reported on 27 December do not hold for long prompts. **Writing holds: 33-34 tok/s**, also in chats of 168,000 tokens. 8,192 tokens of the window on the card stay the default, because that writes fastest.
 - **This README checked from top to bottom:** what a user's GTX 1660 has shown by now is no longer called "never run", with the whole table of `tune`, plan and issue list up to date.
