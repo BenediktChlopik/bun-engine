@@ -33,6 +33,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
+- **Pictures in the chat (Qwen4):** `download vision`, then `start rusting`: [how, and other add-ons](#rusting-vision) (untested with the real file)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](#embeddings-for-search-in-your-own-files) on the CPU,
   port 8081 (untested with the real model)
 - **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](#speech-text-to-speech) on the CPU, port 8082
@@ -345,6 +346,7 @@ The commands below fetch the files from these Hugging Face pages. Read a model's
 | Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
 | Muse Glimmer IQ3_XXS, 3 bit (11.1 GB), for one 12 GB card | [AtomicChat/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF) | `download muse-iq3` |
 | Muse Glimmer for `--fast` on one 12 GB card: 3 bit (12.6 GB) and a small draft model (0.9 GB) | [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF), [ARRANCORE](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) | `download muse-fast` |
+| Qwen4's image reader (614 MB) | [ggml-org/Qwen4-35B-A3B-GGUF](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) | `download vision`, for [pictures](#rusting-vision) |
 | two loop adapters for Qwen4 (47 MB, MIT) | [sliderforthewin/Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) | `download loops`, for [`--loops`](#rusting-loops) |
 | Muse Glimmer Q4_K (15.7 GB) and its draft model | [meta-models/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) | `download muse-q4k`, `download muse-dflash` |
 | AitherZeal, ternary Qwen4 (23.5 GB) | [Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE](https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE) | `hf download`, section 4 |
@@ -955,6 +957,38 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - It works with the window in RAM, drafts, several chats, two cards (the looped layers stay on one) and FPGA boards. Patches 20 and 24 pause with it. `tune` does not try it, because it only costs tok/s;
     `rusting tune --loops 3` finds the best settings for it. In the pool: `pool add qwen --engine rusting --gpus 0 -- --loops 3`.
   - Checked on a simulated card with drawn adapters, **never with the real adapter or on a real card.**
+- <a id="rusting-vision"></a>**Pictures (vision).** Qwen4 reads photos, screenshots and scanned text with a second file, the image reader. Once it is there, `start rusting` uses it by itself.
+
+  ```bash
+  bin/bun-engine download vision               # 614 MB, ask first. Check: "checksum ok"
+  bin/bun-engine start rusting --dry-run       # check: "pictures: on, .../mmproj-Qwen4-35B-A3B-Q8_0.gguf"
+  bin/bun-engine start rusting
+  echo "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,$(base64 -w0 photo.png)\"}},{\"type\":\"text\",\"text\":\"What is in this picture?\"}]}]}" \
+    | curl -s http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" -d @-
+  ```
+
+  - Any chat program that sends pictures to an OpenAI address works too (`image_url`: PNG, JPEG or WebP, inside the request or as a public web address). The [pool](#-several-models-the-pool) passes them on.
+  - **It costs nothing without a picture:** the file is only opened while one is read. Then the card needs about 250 MB for a 1920x1080 screenshot and 430 MB for the largest picture (by the engine's formula). A 6 GB card has about 570 MB
+    free at 256K (simulated). If there is too little, in a very long chat or beside another program, the CPU reads the picture instead: slower, the same answer up to rounding. A `--vram-margin` of your own is kept free as well.
+  - **Time:** the engine's authors measured 4.1 to 4.5 s for 1024x768 on an RTX 3060 and 24 s on a CPU with 12 threads ([VISION.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/VISION.md)), with another model's
+    reader of the same kind. A 1920x1080 screenshot then counts as about 2,000 tokens of the prompt. A picture that stays in the chat is not read again.
+  - **Smaller and faster:** `start rusting --set STRATA_IMAGE_MAX_TOKENS=1024` shrinks big pictures (default 4096; 160 MB on the card). Small text gets harder to read.
+  - **A chat with a picture writes without MTP drafts,** so a little slower. The first text chat after it is read from the start.
+  - **Off:** `--vision off`. Another file: `--vision FILE`. Not with `cluster --deepseek`.
+  - Checked on a simulated GTX 1660 with a tiny model and drawn pictures ([how](RUSTING_PATCHES.md#what-was-checked)), **never with the real reader or on a real card.**
+- <a id="rusting-addons"></a>**Add-ons for Qwen4-35B-A3B,** small files that go with the model you have (searched on 28 December 2026):
+
+  | Add-on | What for | Size | Here |
+  |---|---|---|---|
+  | [Image reader](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) (mmproj) | pictures | 614 MB | `download vision`, [above](#rusting-vision) |
+  | MTP draft layer | faster writing | in the model file | on by itself, [`--mtp`](#rustingstrata-the-third-engine) |
+  | [Loop adapters](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) | shorter thinking | 47 MB | `download loops`, [`--loops`](#rusting-loops) |
+  | [DFlash2 draft model](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/MTP) | other drafts | 240 or 431 MB | leave it off: slower than MTP on an RTX 3060 ([why](#all-three-cards-best-settings-several-users-window)) |
+  | [Coding adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (LoRA) | coding | 77 MB | `start rusting -- --lora FILE.gguf`, not tried; with Strata: [`lora merge`](#7a-nvidia-gpus-with-strata-recommended-for-gpus) |
+  | [Pi adapter](https://huggingface.co/harness-hub/Qwen4-35B-A3B-pi-adapted) by Hugging Face (LoRA) | the Pi coding agent: as many tasks solved, by its makers 9 to 33 % fewer tokens written | not stated | has to be converted to GGUF first, not tried |
+  | [Embedding adapter](https://huggingface.co/tensorninja2/qwen4-35b-a3b-embedding-1) | search in files | not checked | no, only for the engine NInfer. Use [`embed`](#embeddings-for-search-in-your-own-files) |
+  | [Japanese adapter](https://huggingface.co/tak633b/qwen4-35b-a3b-ja-memt-lora) (LoRA) | Japanese, experimental | 23 MB | would need converting, not tried |
+
 - <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
 
   | | One model on each card | One model on both cards |
@@ -4291,6 +4325,8 @@ The list with explanations is under [Research ideas](#-research-ideas-december-2
 
 On `main`, without a step above. None of this has run with the real files on a GPU.
 
+- [ ] **Pictures with Qwen4 on RustingStrata** ([how](#rusting-vision)): does a real photo get a right answer on the GTX 1660, and how long does it take? Then: MTP drafts also in a chat
+      with a picture. RustingStrata's [pull request 454](https://github.com/RustingStudio/RustingStrata/pull/454) does that behind a switch; 1.9.1 does not have it.
 - [ ] **Muse image input:** `muse --mmproj FILE` is not tested.
 - [ ] **Muse with several users:** `muse --users N` was checked with a tiny model and simulated boards only ([docs](docs/muse.md#several-users)).
 - [ ] **Muse with Meta's draft file:** `download muse-dflash`, then `muse --dflash`. Drafting with a plain DFlash file was fixed (`73db222`), but
@@ -4549,6 +4585,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **[Preserved thinking is no longer read again](#preserved-thinking)** (RustingStrata [patch 34](RUSTING_PATCHES.md)): an earlier reply goes into the next prompt with the tokens the model wrote. Before, a coding agent over the Messages API had the
   whole last reply read again after nearly every edit, with all its thinking. `start rusting` sets it; `--keep-thinking` also gives back thinking that your program leaves out. **Never run on a card.** After the update: `rusting build`.
+- **[Pictures in the chat](#rusting-vision)** with Qwen4 on RustingStrata: `download vision` (614 MB), then `start rusting` takes photos and screenshots by itself. Costs nothing while no picture is read. Also a [list of add-ons](#rusting-addons) for Qwen4
+  and what works here. Tried on a simulated card with drawn pictures, **not with the real file.**
 - **[Four more patches for RustingStrata](RUSTING_PATCHES.md)** (30 to 33), what was worth building from the [research](#all-three-cards-best-settings-several-users-window): faster kernels that 1.9.1 has for AMD cards only; replies and turns that stay read, also with
   several chats, and chats put aside that are stored once instead of twice; the search of a long window on an RTX 2060's tensor cores; drafts with `--parallel` while a single chat writes. `rusting run` sets the ones that change no answer, `rusting tune` tries them all. **Never run on a card.** After the update: `rusting build`.
 - **[Two PCs behind one address](#rusting-two-pcs):** `pool add laptop --url http://...` takes in the server of another PC, `pool add both --among laptop,qwen` makes one name for several. A chat goes back to the PC that has read it, a new one to a free PC, and if one PC is off the other answers.

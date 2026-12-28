@@ -57,7 +57,7 @@
   dual-format streaming matrix core (`PTQ1_0` + `Q4_K`/`Q6_K`/`BF16`, `B=1..64`)
   over DDR4-resident weights (ADR 0006 / ADR 0007).
 - **No GPU dependency.** Deployment is strictly CPU + FPGA 1768.
-- **Image input is host-only and optional.** The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
+- **Image input is host-only and optional** in the `fpga` engine. (RustingStrata has its own: `rusting run --vision`, README.md.) The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
   host (`third_party/tritfabric/host/src/vision/`, library `tritfabric_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
   trunk as image cells (`Qwen4Engine::forward_image`, 2-D M-RoPE positions in `StateCache::ImageSpan`). A text-only
   run must not load, allocate or execute any of it, and core edits for it stay PGO-neutral (new branches in new

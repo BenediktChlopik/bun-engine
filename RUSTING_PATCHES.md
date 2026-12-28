@@ -208,6 +208,10 @@ A wrong token is one that the model, asked again without any shortcut, would not
   The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 995 instead of 1,384 experts stay on the card while a prompt is read.
 
+- **Pictures with our patches** ([how to use them](README.md#rusting-vision); no patch of ours is needed) were checked with [`picture_check`](tests/standin_cuda/picture_check.rs) on the simulated GTX 1660, the window in RAM in 4 bits and half
+  of the experts not on the card: one picture, the same again, the next turn, another picture of the same size, two pictures behind more text, then text alone. Every result has the same bits with 02, 12, 14, 30 and
+  31 as without. Against the model computed on the CPU the scores differ by at most 0.8 % of their range, also with a draft head and its half window (15), with prompts that borrow the experts' room (16) and with two chats. A picture read beside a chat that writes changes
+  neither. The engine's server, with 34 as well, took PNG files, read them with a tiny made-up image reader on the simulated card, and gave the same seven answers as without a card. Not checked: the real reader, a full card (the engine then goes on with the CPU, by its code), 19 to 24, 27, 32.
 - **30 to 33** were checked on the simulated cards too:
   - **30:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card, and with the layers run twice (27).
   - **31:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
