@@ -1119,7 +1119,7 @@ Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in it
 | Your program | RustingStrata 1.9.1 | with our [patch 34](RUSTING_PATCHES.md) |
 |---|---|---|
 | sends the thinking back (`reasoning_content`) | nothing, if every token comes out as the model wrote it, else the whole reply | nothing |
-| speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name | **nothing** |
+| speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name and not as the model wrote them | **nothing** |
 | leaves the thinking out | the answer. The model no longer sees its thinking | the same; with `--keep-thinking` nothing, and the model sees its thinking |
 
 - **What that saves:** 10,000 tokens take about 29 seconds to read on a GTX 1660, 12 on an RTX 2060 and 10 on an RTX 3060, calculated from the speeds in this README. Now the next turn only reads your new message.
