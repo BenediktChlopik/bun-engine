@@ -246,7 +246,8 @@ with tempfile.TemporaryDirectory() as d:
           and all(x in out for x in ("pieces as big as each prompt needs", "prompt buffer between prompts", "buffers on the card grow with the chat")) and "PF_LEND" not in line, line + "\n" + out)
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
-    check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=auto")), line + "\n" + out)
+    check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=16384")), line + "\n" + out)
+    check("tune: the window search also far into a long prompt; several chats at once against a queue", "now behind a prompt of about 120000 tokens" in out and "window search: all cells, also far into a prompt" in out and "in a line : " in out, out)
     check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",
           "without the saved copy of the state in RAM", "without a window that takes its RAM bit by bit", "without a draft head that keeps 32768",
           "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)

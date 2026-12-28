@@ -1005,9 +1005,27 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 - **Several users:** on an RTX 3060 four chats at once wrote 1.2 to 1.3 times what a queue writes, because drafts only work without `--parallel`. On 6 GB a queue should be as good. **Reading an old chat again costs far more:** 460 s against 21-24 s from RAM for
   137,000 tokens on a GTX 1660 SUPER ([#565](https://github.com/RustingStudio/RustingStrata/issues/565)). 2 GB of `--cache-ram` hold about 197,000 tokens in 8 bits, 373,000 in 4 bits.
 - **More than 256K** fits, but the answers are doubtful there; use it only to look up single facts.
-- <a id="rusting-two-pcs"></a>**An RTX 2060 in a laptop and a GTX 1660 in a server, 16 GB of RAM each:** start one server on each PC. Two people then write at the same time, together about the sum of both cards. By our count each PC has just enough RAM with a window in 4 bits
-  (about 14.1 of 15.5 GB behind a full window); a desktop on the laptop takes 1 to 2 GB more. One model over both PCs would save RAM, not time, and RustingStrata refuses it for Qwen4
+
+<a id="rusting-two-pcs"></a>**An RTX 2060 in a laptop and a GTX 1660 in a server, 16 GB of RAM each: one server on each PC, one address for both.** Two chats then write at the same time, each with its own card, drafts and 256K window; together that is about the sum of both cards.
+
+```bash
+# laptop: open it to the network (trusted LAN only: no key, no encryption). Charger plugged in, cable instead of Wi-Fi if you can
+Q4_HOST=0.0.0.0 bin/bun-engine start rusting
+
+# server: its own Qwen4, the laptop's, and one name for both
+bin/bun-engine pool add qwen --engine rusting --no-wait
+bin/bun-engine pool add laptop --url http://192.168.1.20:8080      # the laptop's address
+bin/bun-engine pool add both --among laptop,qwen                   # the laptop first, it is the faster one
+bin/bun-engine start pool                                          # check: "ready   : laptop" in "bin/bun-engine logs pool"
+curl http://127.0.0.1:8000/v1/models                               # check: qwen, laptop, both
+```
+
+- In a request `"model": "both"` goes to the PC that has already read the chat, else to a free one; a long chat waits for its PC rather than being read anew. If the laptop sleeps, the server answers alone, and the laptop is used again within 5 seconds after it is back.
+  `"model": "laptop"` or `"qwen"` names one of them.
+- **RAM:** by our count each PC has just enough with a window in 4 bits (about 14.1 of 15.5 GB behind a full window). A desktop on the laptop takes 1 to 2 GB more; then experts come from the SSD now and then.
+- **One model over both PCs** would save RAM, not time: the cards work one after the other, and by our estimate it is about as fast as the RTX 2060 alone and reads prompts slower. RustingStrata also refuses it for Qwen4
   ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)).
+- Tested with stand-in servers only, never on two PCs.
 
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 
@@ -4253,6 +4271,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[Two PCs behind one address](#rusting-two-pcs):** `pool add laptop --url http://...` takes in the server of another PC, `pool add both --among laptop,qwen` makes one name for several. A chat goes back to the PC that has read it, a new one to a free PC, and if one PC is off the other answers.
+  Works with every engine of the pool. Tested with stand-ins.
 - **`rusting run` starts each card with the settings of the [research](#all-three-cards-best-settings-several-users-window):** an RTX 3060 keeps the window in 8 instead of 16 bits and gets our memory switches, a 6 GB card in a PC with 16 GB of RAM keeps it in 4 bits,
   all use one MTP draft, and an RTX 2060 reads up to 4,096 tokens at once. `--specfit` now really decides the number of drafts. `rusting tune` also measures behind a prompt of 120,000 tokens and compares several chats at once with a queue. **Not run on a card.**
 - **[All three cards researched](#all-three-cards-best-settings-several-users-window)** (GTX 1660, RTX 2060, RTX 3060): what makes Qwen4 on RustingStrata read and write faster, for one or several users, and how large the window should be.

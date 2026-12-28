@@ -6,10 +6,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,6 +157,82 @@ with tempfile.TemporaryDirectory() as tmp:
             p.send_signal(signal.SIGINT)
             out = p.communicate(timeout=60)[0]
         check("Ctrl-C stops everything", p.returncode == 0 and "stopping all pools" in out)
+
+# a server on another PC, and a name for several of them
+check("remote: its address is read, nothing is started for it", pools.remotes_of({"pools": {"l": {"engine": "remote", "url": "http://192.168.1.20:8080/v1"}}}) == {"l": (False, "192.168.1.20", 8080, "", "")}
+      and pools.plan({"pools": {"l": {"engine": "remote", "url": "http://pc:8080"}, "both": {"among": ["l"]}}}, {0: 6144}, 0, PHYS)[0] == [])
+check("remote and among: mistakes are named", refused({"l": {"engine": "remote", "url": "192.168.1.20"}}, "is the address") and refused({"l": {"engine": "remote", "url": "http://a", "gpus": [0]}}, "has only")
+      and refused({"b": {"among": ["x"]}}, "in the file") and refused({"b": {"among": ["b"]}}, "in the file"))
+s, chat = pools.Spread(), [{"role": "user", "content": "x" * 40000}]
+long, more, other = s.marks({"messages": chat}), s.marks({"messages": chat + [{"role": "user", "content": "go on"}]}), s.marks({"messages": [{"role": "user", "content": "hi"}]})
+check("among: the first one, and while it writes the next one", s.order(["a", "b"], other) == ["a", "b"] and (s.begin("a", long), s.order(["a", "b"], other))[1] == ["b", "a"])
+check("among: a long chat goes on where it was read, also behind a reply that runs there; the system prompt alone does not bind",
+      s.order(["b", "a"], more) == ["a", "b"] and pools.Spread.marks({"system": "s"})[1:] == [])
+s.end("a")
+check("among: a short chat does not wait", (s.begin("b", other), s.order(["b", "a"], pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}, {"role": "user", "content": "you"}]})))[1] == ["a", "b"])
+
+
+class There(BaseHTTPRequestHandler):
+    """the server on the other PC"""
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"status": "ok"}')
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"there": body["model"], "key": self.headers.get("Authorization")}).encode())
+
+
+def there(port):
+    server = ThreadingHTTPServer(("127.0.0.1", port), There)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    path, port, far = tmp + "/pools.json", pools.users.free_port(), pools.users.free_port()
+    with open(path, "w") as f:
+        json.dump({"port": port, "pools": {"here": {"engine": "muse", "gpus": [0]}, "laptop": {"engine": "remote", "url": "http://127.0.0.1:%d" % far, "model": "qwen", "key": "k"}, "both": {"among": ["laptop", "here"]}}}, f)
+    with open(tmp + "/nvidia-smi", "w") as f:
+        f.write("#!/bin/sh\necho 0, 6144\n")
+    os.chmod(tmp + "/nvidia-smi", 0o755)
+    env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], USERS_FILE=tmp + "/none", POOLS_LAUNCH="%s %s --fake" % (sys.executable, os.path.abspath(__file__)))
+    p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
+    url = "http://127.0.0.1:%d" % port
+
+    def post(model, **more):
+        req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(dict({"model": model}, **more)).encode(), {"Content-Type": "application/json"})
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=20))
+        except (urllib.error.HTTPError, OSError) as e:
+            return {"code": getattr(e, "code", 0)}
+
+    def until(ok, seconds=20):
+        end = time.time() + seconds
+        while time.time() < end:
+            if ok():
+                return True
+            time.sleep(.2)
+        return False
+
+    try:
+        check("among: without the other PC this one answers", until(lambda: "args" in post("both")) and post("laptop").get("code") == 503)
+        server = there(far)
+        check("remote: it answers as soon as the other PC does, under its name there and with its key", until(lambda: post("laptop") == {"there": "qwen", "key": "Bearer k"}))
+        check("among: the first of the list answers", post("both:high") == {"there": "qwen:high", "key": "Bearer k"})
+        check("among: listed with the others", [m["id"] for m in json.load(urllib.request.urlopen(url + "/v1/models"))["data"]] == ["laptop", "here", "both"])
+        server.shutdown()
+        server.server_close()
+        check("among: the other PC is gone, the same request is answered here", "args" in post("both"))
+    finally:
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=60)
 
 print("%d failed" % failed)
 sys.exit(1 if failed else 0)
