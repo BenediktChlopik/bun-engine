@@ -14,14 +14,16 @@ In the background, and with single models loaded and unloaded while it runs: bin
 FILE (default runs/pools.json):
   {"port": 8000,
    "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
-   "pools": {"NAME": {"engine": "strata | rusting | cluster | muse | ternary | board | embed | speak",
+   "pools": {"NAME": {"engine": "strata | rusting | cluster | muse | ternary | fpga | embed | speak",
+                                          (fpga: bun-engine's own engine, the ternary AitherZeal, on "boards", or without them on the CPU;
+                                          board: the same, only with boards)
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
                       "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
                       "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
-                      "model": "",        muse: a GGUF file; ternary: a file or org/repo
+                      "model": "",        muse, fpga: a GGUF file; ternary: a file or org/repo
                       "env": {}},
              "NAME2": {"like": "NAME"}}}   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
@@ -49,8 +51,8 @@ import users  # noqa: E402  keys, free_port()
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
-ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "board", "embed", "speak")
-GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board")
+ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
@@ -202,6 +204,9 @@ def plan(cfg, gpus, boards, phys):
     big = [n for n, p in pools.items() if p["engine"] not in SMALL]
     if len(big) > 1 and 0 < ram_gib() < 24:
         warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram_gib(), len(big)))
+    own = [n for n, p in pools.items() if p["engine"] == "fpga"]
+    if own and 0 < ram_gib() < 30:
+        warnings.append("%s: the fpga engine reads a model file of 23.5 GB and wants 32 GB of RAM; this PC has %.0f GB" % (" and ".join(own), ram_gib()))
     if gpus is None:
         warnings.append("nvidia-smi does not answer: GPU numbers not checked")
     asked = sum(p.get("boards", 0) for p in pools.values())
@@ -264,9 +269,14 @@ def plan(cfg, gpus, boards, phys):
         else:
             env.update(BACKEND="fpga", GPU="0", NUMA="off", PORT="{port}", PREFILL_THREADS=str(sum(len(c) for _, c in part)),
                        EXTRA_ARGS=" ".join(["--fpga-first", str(next_board)] + args))
-            del env["BUN_ENGINE_FPGA"]
+            env.pop("BUN_ENGINE_FPGA", None)
             env["FPGA_IMAGES"] = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
             cmd = BOARD + ["fg"]
+            if not cards:  # the same server, on the CPU alone
+                env.update(BACKEND="host", EXTRA_ARGS=" ".join(args))
+                del env["FPGA_IMAGES"]
+            if p.get("model"):
+                env["MODEL"] = p["model"]
         env.update({k: str(v) for k, v in p.get("env", {}).items()})
         next_board += cards
         out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),

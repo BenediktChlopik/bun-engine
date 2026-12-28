@@ -52,8 +52,8 @@ SERVERS = {
                 "help": "one model on several GPUs and the boards; options as for \"bun-engine cluster\""},
     "ternary": {"run": ["ternary", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "a model of ternary list",
                 "help": "a ternary GGUF on llama.cpp: start ternary MODEL (\"bun-engine ternary list\" names them)"},
-    "host": {"run": ["host"], "port": 8080, "path": "/v1", "options": "options of bun-engine-server", "dry_run": True,
-             "help": "bun-engine's own engine on the CPU and the boards"},
+    "fpga": {"run": ["fpga"], "port": 8080, "path": "/v1", "options": "options of bun-engine-server", "dry_run": True,
+             "help": "bun-engine's own engine (C++, host/), the fourth engine: the ternary AitherZeal on the FPGA boards, or without them on the CPU; wants 32 GB of RAM"},
     "embed": {"run": ["embed"], "port": 8081, "path": "/v1/embeddings", "options": "--gpu 0",
               "help": "embeddings; options as for \"bun-engine embed\""},
     "speak": {"run": ["speak"], "port": 8082, "path": "/v1/audio/speech", "options": "--language de",
@@ -1637,7 +1637,7 @@ def pool_reload(names, got, extra):
          options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"), opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
                   opt("gpus", "0[,1]", "Cards (without a pool)", hint="0 or 0,1"), opt("vram", "MiB", "VRAM per card, MiB", hint="all"),
                   opt("cores", "N", "CPU cores", hint="equal part"), opt("boards", "N", "FPGA boards", hint="none"),
-                  opt("model", "FILE", "Model file (muse) or repo (ternary)", hint="default"),
+                  opt("model", "FILE", "Model file (muse, fpga) or repo (ternary)", hint="default"),
                   opt("quant", "Q", "Qwen4 quant", hint="UD-IQ3_XXS"), opt("label", "NAME", "Own Qwen4 files (strata setup --label)", hint="none"),
                   opt("off", label="add without loading it"), opt("card", "0[,1]", web=False), opt("board", "N", web=False), NO_WAIT],
          extra="engine", label="Add model")
@@ -1669,15 +1669,16 @@ def model_add(names, got, extra):
         cfg["pools"][name] = m
         say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
         return apply(cfg, [got["like"]], "no-wait" not in got)
-    engine = got.get("engine") or {"muse": "muse", "embed": "embed", "speak": "speak", "aitherzeal": "board"}.get(name) or ("strata" if name.startswith("qwen") else None)
+    engine = got.get("engine") or {"muse": "muse", "embed": "embed", "speak": "speak", "fpga": "fpga", "aitherzeal": "fpga"}.get(name) or ("strata" if name.startswith("qwen") else None)
     if not engine:
         die("which engine? --engine %s" % ", ".join(pools_module().ENGINES))
     m = {"engine": engine}
-    if engine == "board" and "boards" not in got:  # AitherZeal in the pool runs on the boards; without one: bun-engine start aitherzeal
+    if engine in ("board", "fpga") and "boards" not in got:
         found = pools_module().this_pc()[1]
-        if not found:
-            die("%s needs an FPGA board in the pool, and this PC has none; on its own it runs with: bun-engine start aitherzeal" % name)
-        got["boards"] = str(found)
+        if not found and engine == "board":
+            die("%s needs an FPGA board in the pool, and this PC has none; on the CPU: --engine fpga" % name)
+        if found:
+            got["boards"] = str(found)
     if "pool" in got and "gpus" in got:
         die("--pool or --gpus, not both")
     if "pool" in got:
@@ -1904,7 +1905,7 @@ for row in (
         ("dual", "two servers: GPUs on 8080, boards on 8081", of_script("dual.py", with_cards=True)),
         ("serve", "several people at once: --users N", of_script("users.py", "serve", with_cards=True)),
         ("ternary", "ternary models: list | check | build | download | run", of_script("ternary.py")),
-        ("host", "bun-engine's own engine (CPU and boards): --port N", host_server),
+        ("fpga", "bun-engine's own engine, the fourth (FPGA boards, or the CPU alone): --port N", host_server),
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
         ("download", "fetch a model: [NAME]", download),
@@ -1934,11 +1935,11 @@ for row in (
 # ---- the short commands (README.md, plan section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
 # the older words below still work.
 
-ALIASES = {"aitherzeal": "bantam"}
+ALIASES = {"aitherzeal": "bantam", "host": "fpga"}  # the second: the name of that engine before
 CHATS = {"muse": "muse", "qwen": "strata"}  # the two that can run side by side in the pool, with their engine
 NOW = {"strata": "get qwen, start qwen", "rusting": "start rusting", "muse": "start muse", "run": "start aitherzeal",
        "cluster": "start cluster", "ternary": "start FILE.gguf", "embed": "start embed", "speak": "get speak, start speak",
-       "host": "start host", "web": "start", "download": "get MODEL", "hardware": "status", "measure": "bench MODEL --report",
+       "fpga": "start fpga", "web": "start", "download": "get MODEL", "hardware": "status", "measure": "bench MODEL --report",
        "tune": "bench --tune", "worker": "start --lend ADDRESS"}  # what "note" says to whoever types an old word
 
 
@@ -2017,7 +2018,7 @@ def bench(args):
             die("bench --tune is for qwen, rusting and cluster")
         python("tune.py", more)
     if not any(a.startswith("http") for a in more):
-        chat = [n for n in ([name] if name else ["muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "pool"]) if alive(n)]
+        chat = [n for n in ([name] if name else ["muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "pool"]) if alive(n)]
         if name and not chat:
             die("%s is not running: bun-engine start %s" % (name, name))
         if chat:
@@ -2266,6 +2267,8 @@ def pool_words(argv):
 
 
 def main(argv):
+    if argv[:1] == ["host"]:  # its name before
+        argv = ["fpga"] + argv[1:]
     old_start_files()
     argv = list(argv) or ["status"]
     argv[0] = {"pools": "pool", "models": "model", "-h": "help", "--help": "help"}.get(argv[0], argv[0])

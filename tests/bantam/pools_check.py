@@ -103,6 +103,12 @@ check("two Qwen4 on Strata: warned about their own copies only with --ram all", 
 check("more memory than the card has is refused", refused({"a": {"engine": "muse", "gpus": [0], "vram": 4000}, "b": {"engine": "muse", "gpus": [0], "vram": 4000}}, "has 6144 MiB"))
 check("an unknown gpu_pool is refused", refused({"a": {"engine": "muse", "gpus": "nope"}}, "no gpu_pool"))
 check("a missing GPU is refused", refused({"a": {"engine": "muse", "gpus": [5]}}, "no GPU 5"))
+own = lambda **more: pools.plan({"pools": {"own": dict({"engine": "fpga", "model": "/m.gguf", "args": ["--no-lock-weights"]}, **more), "b": {"engine": "muse", "gpus": [0]}}}, {0: 6144}, 2, PHYS)[0][0]
+job = own()
+check("the fpga engine without boards runs on the CPU alone", [job["env"][k] for k in ("BACKEND", "MODEL", "EXTRA_ARGS", "CARDS")] == ["host", "/m.gguf", "--no-lock-weights", "0"] and job["cmd"][-1] == "fg")
+job = own(boards=2)
+check("the fpga engine with boards uses them", [job["env"][k] for k in ("BACKEND", "MODEL", "CARDS")] == ["fpga", "/m.gguf", "2"] and "--fpga-first 0" in job["env"]["EXTRA_ARGS"])
+check("the fpga engine takes no graphics card", refused({"a": {"engine": "fpga", "gpus": [0]}}, "takes no GPU"))
 check("too many boards are refused", refused({"a": {"engine": "board", "boards": 3}}, "3 board(s) asked", boards=2))
 check("too many cores are refused", refused({"a": {"engine": "muse", "gpus": [0], "cores": 9}}, "not enough"))
 check("a mistyped setting is refused", refused({"a": {"engine": "muse", "gpu": [0]}}, "unknown setting gpu"))

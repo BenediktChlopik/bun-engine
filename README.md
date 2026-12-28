@@ -40,6 +40,15 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **Coding adapter (LoRA):** `lora` ([how](docs/lora.md)) with a ready-made [DeepSeek-distilled adapter](#7a-nvidia-gpus-with-strata-recommended-for-gpus)
   or your own; untested, never run on a GPU
 
+**The four engines:**
+
+| Engine | Server names | Runs | On |
+|---|---|---|---|
+| 1. Strata | `qwen` | Qwen4 (main path), Muse | NVIDIA |
+| 2. llama.cpp | `muse`, `bantam`, `cluster`, `ternary` | Muse, other GGUF files | NVIDIA, CPU, boards |
+| 3. [RustingStrata](#rustingstrata-the-third-engine) | `rusting` | Qwen4 | NVIDIA |
+| 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `fpga` | ternary AitherZeal | FPGA boards, or the CPU alone |
+
 With more hardware than the target PC:
 
 - **A second GPU:** Qwen4 and Muse at once, `pool up configs/pools-rtx3060.json` ([how](docs/muse.md#with-an-rtx-3060-12-gb))
@@ -790,6 +799,28 @@ human first) to comparing the answers with and without it: [docs/lora.md](docs/l
 
 **Remove it:** delete `runs/strata`. Everything is in there: source, engine, settings, prepared model.
 
+#### `fpga`: the fourth engine
+
+Our own engine, written in C++: [TritFabric](https://github.com/flufy3d/TritFabric) (`third_party/`) with [our patches](patches/tritfabric). It runs one model, the ternary **AitherZeal** (a smaller-precision Qwen4 that
+[answers worse](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)), on FPGA 1768 boards, or without a board on the CPU alone. It was called `host` before; `start host` still works.
+
+```bash
+bin/bun-engine build-host                 # once; clang 17 or newer, cmake, ninja
+bin/bun-engine download aitherzeal        # 23.5 GB, ask first
+bin/bun-engine start fpga --dry-run       # check: a command, no error
+bin/bun-engine start fpga                 # check: "ready   : http://127.0.0.1:8080/v1"
+bin/bun-engine pool add aitherzeal        # or in the pool; it takes the boards of this PC, if there are any
+```
+
+| TritFabric, the project it comes from: i7-5820K, 32 GB RAM, 64K | Output, tok/s | Input, 64K new tokens |
+|---|---:|---:|
+| CPU alone | 15.3 | 19.7 minutes, older code (about 55 tok/s) |
+| CPU + 1 board | 20.9 | 11.3 minutes (about 97 tok/s) |
+
+- **Not for the target PC:** it wants 32 GB of RAM, and Qwen4 on the GTX 1660 is faster and answers better. With 16 GB `pool plan` warns.
+- **Our Linux version has not run with the real model or a board.** The figures were measured on Windows ([details](#2-tritfabric-fpga-board-and-i7-5820k)).
+- Setup of the boards: [section 6](#6-optional-fpga-1768-boards).
+
 #### RustingStrata: the third engine
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM.
@@ -1215,7 +1246,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|host\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `host`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
 | `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
@@ -1273,7 +1304,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 
 | Setting | Meaning |
 |---|---|
-| `engine` | `strata`, `cluster`, `muse`, `ternary` or `board` |
+| `engine` | `strata`, `rusting`, `cluster`, `muse`, `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
 | `gpus` | card numbers of `nvidia-smi`, or the name of an entry in `gpu_pools` |
 | `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
@@ -1976,7 +2007,7 @@ bun-engine bench                  # tok/s of the running server
 | `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
 | `cluster` | 8080 | one model on several GPUs and boards | `build`, `download` |
 | `ternary MODEL` | 8080 | a ternary GGUF | `ternary build`, `ternary download ORG/REPO` |
-| `host` | 8080 | bun-engine's own CPU + FPGA engine | `build-host`, its model |
+| `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `build-host`, its model |
 | `embed` | 8081 | embeddings | `build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
@@ -1985,7 +2016,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 
 | To do this | Commands |
 |---|---|
-| See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `host` |
+| See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `fpga` |
 | Fetch models | `download NAME` (`help download` lists the names) |
 | Build | `build`, `build-glimmer15`, `build-host`, `strata build` |
 | Tune and measure | `strata tune`, `tune` (cluster), `bench [URL]`, `measure muse\|qwen`, `cpu-speed` |
@@ -3663,7 +3694,7 @@ which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, 
 
 | Today | Then |
 |---|---|
-| `strata`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `host`, `serve`, `dual` | `start MODEL` |
+| `strata`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `fpga`, `serve`, `dual` | `start MODEL` |
 | `web` | part of `start` |
 | `pool`, `model` and their subcommands | `pool` |
 | `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
@@ -4176,6 +4207,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **`fpga` is the [fourth engine](#fpga-the-fourth-engine)**: our own C++ engine, called `host` until now (the old name still works). In the pool it also runs without a board, on the CPU.
 - **[RustingStrata for several users at once, and faster prompts](#several-users-at-once-and-faster-prompts-which-papers-fit):** ten papers read in parts, six of them built as patches 19 to 24: short messages first, prompts layer by layer,
   checkpoints for every chat, the right number of chats per step, short messages on the CPU, and chats that run ahead of each other. Off unless asked. **Never run on a card.**
 - **`rusting tune` goes through every setting** of the engine and of our patches that can matter on the card, about 100 starts, and at the end through 2, 4 and 8 chats at once. `--quick` stays at about 17.

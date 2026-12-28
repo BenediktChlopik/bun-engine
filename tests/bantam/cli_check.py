@@ -127,7 +127,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -453,7 +453,7 @@ def terminal_checks(d, env, cli, started):
     r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
     check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga"]), ("host", ["fpga"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -566,7 +566,10 @@ def pool_small_checks(d, env, cli):
         r = cli("pool", "load", "speak")
         check("pool: embed and speak side by side", r.returncode == 0 and ask("/v1/audio/speech", "speak", "sk-anna") not in (401, 404, 503), r.stdout + r.stderr)
         r = cli("pool", "add", "aitherzeal", "--off")
-        check("pool: aitherzeal needs a board", r.returncode != 0 and "needs an FPGA board" in r.stderr, r.stdout + r.stderr)
+        check("pool: aitherzeal without a board runs on the fpga engine, on the CPU", r.returncode == 0 and "(fpga), not loaded" in r.stdout, r.stdout + r.stderr)
+        cli("pool", "remove", "aitherzeal")
+        r = cli("pool", "add", "zeal", "--engine", "board", "--off")
+        check("pool: the board engine needs a board", r.returncode != 0 and "needs an FPGA board" in r.stderr, r.stdout + r.stderr)
     finally:
         cli("stop")
 
