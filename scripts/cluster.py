@@ -2,7 +2,7 @@
 """Run one ordinary quant (UD-IQ3_XXS ...) on several GPUs plus the FPGA boards. Started by: bin/bun-engine cluster
 
   bin/bun-engine cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P]
-                            [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--experts auto|cache|misses|place] [--forum] [--dry-run] [-- extra llama-server args]
+                            [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--experts auto|cache|misses|place] [--dry-run] [-- extra llama-server args]
 
 Every GPU gets whole layers. The "main" GPU (the fastest one in this machine) has the last layers and the output; each other GPU
 gets a block of layers WITH their experts, so a token enters and leaves it once, also over the network (--rpc). The main GPU
@@ -82,8 +82,6 @@ class Plan:
             v += ["-kvu"]  # one pool of cells: llama.cpp's long-context attention and pausing a request need it
         if len(self.order) > 1:
             v += ["-ts", ",".join(map(str, self.blocks + [self.n_all + 1 - start]))]
-        if self.a.forum:  # a file without this tensor is not affected
-            ot.append(r"^per_layer_token_embd\.weight$=CPU")
         for x in ot:
             v += ["-ot", x]
         return v
@@ -171,17 +169,8 @@ def options():
                          "the boards compute its misses; place: fixed layers everywhere")
     ap.add_argument("--cache-cpu-share", type=float, default=0, help="cache / main: part of the misses that the CPU computes instead of uploading them")
     ap.add_argument("--miss-share", type=float, default=0.8, help="--experts misses: part of the misses for the boards, the rest refreshes the cache")
-    ap.add_argument("--forum", action="store_true",
-                    help="settings from a user report (16 GB card, docs/bun-engine.md): q8_0 KV, the CPU computes half of the cache "
-                         "misses, per-layer embeddings on the CPU and read on demand, with --mtp 2 drafted tokens. Not measured here")
     argv, extra = lib.split_extra()
     a = ap.parse_args(argv)
-    if a.forum:  # only fills what was not chosen
-        a.kv = a.kv or "q8_0"
-        if a.experts != "misses" and not a.cards and not any(x.startswith("--cache-cpu-share") for x in argv):
-            a.cache_cpu_share = 0.5
-        if a.mtp:
-            os.environ.setdefault("MTP_N", "2")
     for bad, why in ((not 0 <= a.cpu_share <= 0.9, "CPU_SHARE must be 0 .. 0.9"),
                      (a.users < 1, "--users must be at least 1"),
                      (a.dflash and a.mtp, "--dflash replaces --mtp: use one of them"),
@@ -294,8 +283,6 @@ def command(a, plan, pinned, fpga, cpu):
     threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port,
            *lib.CACHE_ARGS]
-    if a.forum and not (plan.cache and pinned):  # reading on demand needs mmap, pinned experts run with -lm none
-        cmd += ["--lazy-mode", "on"]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]

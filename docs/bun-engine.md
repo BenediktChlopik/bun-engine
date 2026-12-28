@@ -160,15 +160,10 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
 - **Every other GPU:** a block of whole layers with their experts, as many as fit. So data crosses to it once per token, not per layer.
 - **Boards:** the layers whose experts fit no GPU. Whatever is still left runs on the CPU.
-- **`--forum`** (off by default): settings from
+- **`tune`** also tries the llama.cpp settings of
   [one user's report](https://forum.level1techs.com/t/rustingstrata-ate-my-llama-4-6x-prefill-2-3x-decode-speed-on-an-rx-6800-xt/262432)
-  (Qwen4 UD-IQ3_XXS / Q4_K_M, RX 6800 XT 16 GB, Vulkan, 32 GB RAM): KV `q8_0`, `--moe-cache-cpu-share 0.5`, per-layer
-  embeddings on the CPU and `--lazy-mode on` (not with pinned experts), with `--mtp` two drafted tokens. An explicit `--kv`,
-  `--cache-cpu-share` or `MTP_N` wins. **Not measured here**; on a 6 GB card `q8_0` leaves less room for experts than the
-  `q4_0` used above 64K. Compare with `bin/bun-engine bench` with and without it.
-- **`rusting run --forum`** (off by default) takes the RustingStrata settings of the same report: `--kv q8 --chunk 1024
-  --mtp 2` (no MTP with `--parallel`; your own options and `--fast`, `--bridge`, `--specfit` win). The report ran 1.8.6 on
-  Vulkan; here it is 1.9.1 on CUDA, so compare with `rusting tune`, which also tries `--pin`, `--arena` and piece sizes.
+  (16 GB card, Vulkan): 2 MTP drafts, `--kv q8_0`, `--threads 8`, `--lazy-mode on`, per-layer embeddings on the CPU, and
+  `mmap+mlock` (30 GiB of RAM or more). Each is kept only if it is faster; not measured on a card here.
 - **Without boards (`--experts cache`, the default for `CARDS=0`):** no expert has a fixed place. They wait in pinned RAM, and all GPUs
   share one expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns the prefetch off with two GPUs.

@@ -10,8 +10,6 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
                      From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
                      patches 12-16 (printed as "env"). What you give yourself wins.
-       --forum       settings from a user report on a 16 GB card: --kv q8, --chunk 1024, 2 MTP drafts; what you give yourself
-                     (and --fast, --bridge, --specfit) wins. Not measured here.
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
@@ -138,7 +136,6 @@ def run_parser(what):
     ap.add_argument("--cards", action=Where)
     ap.add_argument("--ctx", type=int, default=262144)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--forum", action="store_true")
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--plain", action="store_true")
     if what == "calibrate":
@@ -231,10 +228,6 @@ def start(argv, what):
         cmd = [BIN, "calibrate", *shared, "--minutes", str(a.minutes)]
     extra = argv[cut + 1:]
     want = {"--kv": "q4"} if a.fast else {}
-    forum = what == "run" and a.forum
-    if forum:  # set before small_card, which would ask for dynamic pieces
-        want.setdefault("--kv", "q8")
-        want["--chunk"] = "1024"
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
     for flag, value in small_card(a.ctx, size, a.plain or what == "calibrate"):
         if what == "calibrate" and flag == "--chunk":
@@ -245,8 +238,6 @@ def start(argv, what):
             want["--spec-type"] = "ngram-mod"
         if a.mtp is None and (a.fast or bridge or specfit):
             want["--mtp"] = "4" if specfit else "1"
-        elif a.mtp is None and forum and (a.parallel or 1) == 1:  # no MTP drafts with several chats at once
-            want["--mtp"] = "2"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
             if value is not None:
