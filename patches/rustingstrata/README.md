@@ -1,6 +1,6 @@
 Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0,
 `LICENSE-RustingStrata`; the patches are under the same licence), applied to the commit that the submodule `third_party/rustingstrata` records.
-`rusting build` compiles with them.
+`rusting build` compiles with them. The guide to them, with what overlaps and how each was checked: [RUSTING_PATCHES.md](../../RUSTING_PATCHES.md).
 
 | patch | switch | from |
 |---|---|---|
@@ -26,7 +26,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 \* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
-**Checked without a card:** the engine's own tests (675 passed), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
+**Checked without a card:** the engine's own tests (682 and 127 passed, with all 18 patches), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
 CPU (`python3 tests/bun-engine/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16 as without, as long as the same experts are on the card. That says nothing about speed.
 

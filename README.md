@@ -792,7 +792,8 @@ bin/bun-engine start rusting                    # check: "ready   : http://127.0
 
 ```bash
 bin/bun-engine stop rusting
-bin/bun-engine rusting tune --quick             # about 16 settings; without --quick about 42, plan several hours. Check: "best    :" and "goal    :"
+bin/bun-engine rusting tune --quick             # about 16 settings. Check: "best    :" and "goal    :"
+bin/bun-engine rusting tune                     # about 45, with every patch: plan several hours. Uses the results of --quick; Ctrl-C stops, the same command goes on
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
 bin/bun-engine start rusting                    # now with the tuned settings
 ```
@@ -813,7 +814,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   never run on a card.**
 
   It judges by one turn of an agent (4,000 tokens read, 500 written), so reading and writing count together, and says at the end whether **30 tok/s
-  writing and 300 reading** are reached. A stopped run goes on, gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+  writing and 300 reading** are reached. Gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
+
+  **Progress is saved** after every try (`runs/rusting/tune-state.json`). The same command goes on after a stop, and the full run also uses what a finished `--quick` measured. After
+  `rusting build`, with another model file or with other options it starts over, because old results would not count then.
 
   | What it tries | kept or only told |
   |---|---|
@@ -822,9 +826,14 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
   | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
   | 85, 43 and 170 MB of the window on the card, as much as 8,192, 4,096 and 16,384 tokens take: 8,192 was the best size with Strata on a GTX 1660 ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) | kept if faster |
-  | our [patches](patches/rustingstrata/README.md): a prompt buffer of its own that holds experts in between (instead of borrowing their room), an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
+  | our [patches](RUSTING_PATCHES.md) that are off: a prompt buffer of its own that holds experts in between (instead of borrowing their room), an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
+  | our patches that `rusting run` sets on a small card, each once without it | left out if that is faster |
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
-  | `--prefill-cpu`, the window in 4 bits, the window's search index in half floats, on an RTX 20 prompts on int8 tensor cores (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | `--prefill-cpu`, the window in 4 bits, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660 | kept if faster |
+  | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
+
+  Without `--quick` it tries every patch that fits the card. The line `patches :` at the end says what became of each: turned on, stays on, no gain, only told.
 
   At the end it runs the best setting as a server in use, as [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) did: an unseen prompt of 16,000 tokens, then the next turn of the same chat with 2,800 new ones. It
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). For an RTX 2060 there are none yet.
@@ -834,6 +843,19 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. `--kv-host all` keeps the window in RAM. In the engine's own table for a GTX 1660 SUPER at 256K
   that is the fastest choice, best with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.
 - **Which card:** the first GTX 16 in the PC, else the first card. `--main N` (as `nvidia-smi -L` counts) picks another one.
+- <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
+
+  | | One model on each card | One model on both cards |
+  |---|---|---|
+  | for the pool | `bin/bun-engine pool mode per-card --engine rusting` | `bin/bun-engine pool mode bundled --engine rusting` |
+  | without the pool | `start rusting --main 0` (one card, one server) | `bin/bun-engine start rusting --gpu all`, or `--gpu 1,0` |
+  | what you get | two servers (`qwen`, `qwen2`), each as fast as its card | one server, its layers divided |
+  | experts in the video memory at 256K, simulated | 1,871 of 10,496 for each | **6,026 of 10,496** (3,223 and 2,803) |
+  | RAM | two windows, two caches for chats; the model file is mapped once for both | one window, divided over the cards |
+
+  With one model on both, the cards work one after the other: the gain is that fewer experts come from the CPU, not twice the speed. The last card also computes the output and the
+  drafts, so `all` puts the GTX 16 first. `--split 40,60` sets the layers per card by hand, `bin/bun-engine rusting tune --cards all` tries that too. **On 16 GB of RAM one model on both is the safer
+  choice;** what two servers need there is not measured. Then `bin/bun-engine start pool` (check: `ready   : qwen`). Checked with two simulated cards (right answers), never on real ones.
 - **Model files elsewhere:** the [usual folders](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
 - **256K is the default.** On a card of 8 GB or less that adds `--kv q8 --kv-host all --chunk dynamic` and the switches of [our patches](patches/rustingstrata/README.md); the
   window is then in RAM. Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
@@ -1199,7 +1221,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
-| `pool mode per-card\|bundled` | writes the pool for this PC: one card per model, or all cards for one model ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
+| `pool mode per-card\|bundled [--engine rusting]` | writes the pool for this PC: one card per model, or all cards for one model; with `--engine rusting` only Qwen4 on [RustingStrata](#rusting-two-cards) ([below](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 
 - Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
@@ -4063,7 +4085,11 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **Our own parts are called bun-engine now, not bantam:** `start bun-engine` (`start bantam` and `start aitherzeal` still work), `runs/bun-engine`, `docs/bun-engine.md`,
   `tests/bun-engine`. `runs/bantam` with your settings and keys moves by itself at the next command. The name Bantam stays where it means the
   [project](https://github.com/mohamed-rabee3/bantam) whose work we use: folder, licence, measurements.
-
+- **RustingStrata on two cards** ([how](#rusting-two-cards)): one Qwen4 on each card, or one on both (`start rusting --gpu all`, `pool mode ... --engine rusting`). For one model on an RTX 2060 and a GTX 1660
+  the simulated plan holds 6,026 instead of 1,871 experts in video memory at 256K. Never run on real cards.
+- **[RUSTING_PATCHES.md](RUSTING_PATCHES.md)**: what the 18 patches do, which are on, which overlap (none is there twice) and how each was checked. **Fixes:** patches 03 and 10 together could
+  end in NaN, that is in nonsense, when the window outgrew a buffer (`rusting tune` tried just that pair); `--parallel` counted 66 MB per chat too much.
+- **`rusting tune` tries every patch that fits the card** and says at the end what became of each; on an RTX 2060 it keeps patch 06 if it is faster. A finished `--quick` counts for the full run.
 - **`rusting tune` uses what a GTX 1660 showed with Strata** ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39), [table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)): it tries 85 MB of the window on the card first, `--quick` also tries 2 drafts and later expert
   swaps, and the end is a running server with a new prompt of 16,000 tokens and the next turn. **Fixes:** with 85 MB the engine did not start on a 6 GB card
   ([patch 18](patches/rustingstrata/README.md), shown with a simulated card: it starts and gives up 69 of 1,817 experts for them); the start of the long prompt could come from the cache in `tune`, `measure --fill` and
