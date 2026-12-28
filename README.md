@@ -4643,7 +4643,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
   (this part has not been run yet).
 - **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`. Checked on the real server: 403 before, 200 after, and a foreign name still gets 403.
 - **Strata's "reading the prompt" moves on inside a piece** (#43, [patch 10](patches/strata/README.md)): no more 30 s that look like a hang. The speed is the same.
-- **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. Compiles for the CPU part and with CUDA 13.1 for RTX 20 and 30; **speed not measured.**
+- **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. The 14 CUDA files with our changes compile with CUDA 13.1 for GTX 16/RTX 20 and RTX 30, and our IQ3 kernel gives the same bits. A whole build was stopped after 183 of 219 steps, without an error so far: **not linked, not run, speed not measured.**
 
 ### 2026-12-28
 
