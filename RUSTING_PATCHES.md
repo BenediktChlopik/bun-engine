@@ -180,7 +180,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with 31 of the 32 patches (all but 28): 689 and 127, without 12 that need NVIDIA's compiler or a card.
+- **The engine's own tests** pass with all 32 patches: 690 and 127, without 12 that need NVIDIA's compiler or a card, and the 5 with a synthetic DeepSeek model.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15, and that of 27.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
