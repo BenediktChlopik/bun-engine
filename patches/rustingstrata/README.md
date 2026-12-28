@@ -22,13 +22,19 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 16 \*\* | `STRATA_PF_LEND=1`, `STRATA_PF_PARK_MB=0` with `--chunk dynamic`: a prompt borrows the experts' video memory, so 2,048 instead of 512 tokens are read at once. With it 03 and 10 do nothing: they are the other way, for a fixed `--chunk` | idea from Strata (MIT), code ours |
 | 17 | a request with `"latent": true`: the reply also as vectors, and vectors as part of a message (`pool talk`). Compiled, **never run**; `pool talk` tests it on your card before the first use | ours; [CIPHER](https://arxiv.org/abs/2310.06272) |
 | 18 | no switch, a fix for 09 with 16: the room of the window cache is taken off before the experts get theirs. Without it the engine did not start on 6 GB with a cache of 85 MB or more (simulated) | ours |
+| 19 | `STRATA_QUEUE=1`, with `--parallel`: short messages go first and are read between two pieces of a long prompt; the other chats write as long as they need for a word every 200 ms (another number sets the milliseconds) | ours; the queue rules of [AgentServe](https://arxiv.org/abs/2603.10342), not its division of the card |
+| 20 | `STRATA_PF_WAVE=N[,E]` (1: 8192,192), with `--chunk dynamic`: a prompt goes through one layer after the other, so a layer's experts are copied once for N tokens instead of once a piece; other chats write after every layer | ours; [Layered Prefill](https://arxiv.org/abs/2510.08055) |
+| 21 | `STRATA_CKPT=1`: points from which a long prompt can be continued, for every chat of `--parallel`; a chat takes over what another one of the same key has read. `STRATA_CKPT_DIR=DIR`: these points on the SSD; `STRATA_CKPT_EVERY=N`: tokens between them (4096) | ours; [FrontierReplay](https://arxiv.org/abs/2611.26020), [HiState](https://arxiv.org/abs/2610.41508) |
+| 22 | `STRATA_RIGHT_SIZE=1`, with `--parallel`: finds while running how many chats should share a step; the others take turns | ours; [BigRabbit](https://arxiv.org/abs/2612.22935) |
+| 23 | `STRATA_SHORT_CPU=N` (1: 256), **rounds differently**: for messages below N tokens the CPU computes the experts that are not on the card, nothing is copied | ours; [Ostinato](https://arxiv.org/abs/2611.11533) |
+| 24 | `STRATA_RUN_AHEAD=1`, with `--parallel`: the chats of a step go through the layers each at its own pace. One whose experts are there runs ahead, chats that are ready at the same layer are computed together, and the SSD is read in the order in which experts are needed | ours; [Bevy](https://arxiv.org/abs/2611.04794). There a missing expert goes to the card, here into the RAM and the CPU computes it |
 
 \* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
 **Checked without a card:** the engine's own tests (682 and 127 passed, with all 18 patches), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
-same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16 as without, as long as the same experts are on the card. That says nothing about speed.
+same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21 and 24 as without, as long as the same experts are on the card. That says nothing about speed.
 
 Never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
 

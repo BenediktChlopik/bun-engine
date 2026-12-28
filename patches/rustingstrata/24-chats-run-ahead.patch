@@ -1,0 +1,835 @@
+bun-engine: STRATA_RUN_AHEAD=1, with --parallel: run-ahead decoding, after Bevy (arXiv 2611.04794). The chats of a step do not go through the
+layers in step: one whose experts are there goes on while others wait for theirs. A step is cut into pieces at the points where the card
+would wait for the CPU; of the chats that are ready, those at the lowest layer go next, all of them as one batch; experts are read from
+the SSD by eight threads in the same order (lowest layer, then the chat that waits for the fewest), and none twice. All chats start and
+end a step together. Differs from the paper: a missing expert goes to the RAM and the CPU computes it, as this engine always does, instead
+of being copied to the card. Up to 8 chats a step (STRATA_STEP_ROWS, 4 unless set). Same operations on every chat. Not with drafts, control
+vectors, LoRA, --tail-skip, STRATA_COPRUNE or a second card: those steps run as before. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/examples/session_check.rs b/examples/session_check.rs
+index 641451a..1915dc4 100644
+--- a/examples/session_check.rs
++++ b/examples/session_check.rs
+@@ -66,5 +66,46 @@ fn main() -> anyhow::Result<()> {
+         }
+         println!("two at once: {r0:?} {r1:?}");
+     }
++    // Prompts whose last token is not a step of its own: every expert runs on the card, so these lines do not depend on which
++    // ones are kept there.
++    gm.use_slot(0);
++    for len in [len_c, 2 * len_c + 7, 3 * len_c] {
++        let p = text(len);
++        println!("{len} tokens read at once: logits {:016x}", hash(&gm.prefill_cached(&p, 0, 0)?.0));
++    }
++    // SLOTS above 2: all of them in one step, a short prompt inside a long one, and a prompt that begins as another slot's.
++    if ns > 2 {
++        let mut last = vec![];
++        for s in 0..ns {
++            gm.use_slot(s);
++            let p = text(40 + 17 * s);
++            last.push(turn(&mut gm, &format!("slot {s} of {ns}"), &p, 0, 1)?[0]);
++        }
++        let mut said: Vec<Vec<u32>> = last.iter().map(|&t| vec![t]).collect();
++        let mut sum = 0u64;
++        for _ in 1..3 * n {
++            let rows: Vec<_> = last.iter().enumerate().map(|(s, &t)| (s, t, true)).collect();
++            for (s, (t, l)) in gm.step_rows(&rows)?.into_iter().enumerate() {
++                (last[s], sum) = (t, sum.rotate_left(1) ^ hash(&l));
++                said[s].push(t);
++            }
++        }
++        println!("{ns} at once: logits {sum:016x} {said:?}");
++        let (long, short) = (text(2 * len_c), text(50));
++        let mut end = long[..long.len() * 3 / 4].to_vec();
++        end.extend(text(30));
++        gm.use_slot(1);
++        let alone = hash(&gm.prefill_cached(&short, 0, short.len() - 1)?.0);
++        gm.erase_slot(1)?;
++        let mut inside = None;
++        gm.use_slot(0);
++        let (l, _) = gm.prefill_cached_with(&long, 0, long.len() - 1, &mut |g| {
++            if inside.is_none() && g.nest_fits(short.len()) { inside = Some(hash(&g.prefill_nested(1, 0, &short, 0, short.len() - 1)?.0)); }
++            Ok(())
++        })?;
++        println!("a long prompt: logits {:016x}; a short one inside it: {}", hash(&l), match inside { Some(h) if h == alone => "the same bits as alone", Some(_) => "OTHER BITS", None => "no pause" });
++        gm.use_slot(2);
++        turn(&mut gm, "slot 2, a prompt that begins as slot 0's", &end, 0, n)?;
++    }
+     Ok(())
+ }
+diff --git a/src/backend.rs b/src/backend.rs
+index 70dab1f..2eb542f 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -19,6 +19,8 @@ pub fn att_gqa_min() -> i32 {
+ const _: () = assert!(ATT_SPLITS <= 256); // attn_merge keeps one weight per split in a 256-thread block
+ /// Positions per GEMM tile. Prefill cuts its tile lists at this size.
+ pub const GEMM_BM: usize = 128;
++/// bun-engine: the first byte of the graph keys of run-ahead decoding (`gpu_model/ahead.rs`).
++pub const AHEAD_GRAPH: u64 = 0xBE;
+ 
+ /// `len` bytes of device memory at device address `addr`, freed when the last clone drops.
+ #[derive(Clone)]
+diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
+index 6dcde47..cbfe892 100644
+--- a/src/cpu_worker.rs
++++ b/src/cpu_worker.rs
+@@ -179,6 +179,16 @@ struct ModelExperts {
+     owned: Vec<f32>,
+ }
+ 
++/// bun-engine: the experts of `m` for layers up to `top`, as the worker computes them. `m` must outlive them.
++pub(crate) fn model_experts(m: &'static Model<'static>, top: usize) -> Box<dyn HostExperts> {
++    let fused_enabled = !m.w.g.moe.no_fused;
++    let fused = (0..=top).map(|il| fused_enabled && crate::cpu_moe::fused_experts_supported(m, il)).collect();
++    Box::new(ModelExperts { m, fused, one: crate::cpu_moe::DecodeExpertScratch::new(), multi: crate::cpu_moe::MultiExpertScratch::new(), owned: Vec::new() })
++}
++
++/// bun-engine: whether the worker leaves experts out by looking at all rows of a request (`--tail-skip`, `STRATA_COPRUNE`).
++pub(crate) fn leaves_out() -> bool { TAIL_SKIP.load(Ordering::Relaxed) > 0 || CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some() }
++
+ impl HostExperts for ModelExperts {
+     fn ranges(&self, il: usize, experts: &[usize]) -> Vec<(usize, usize)> {
+         let m = self.m;
+@@ -238,10 +248,7 @@ impl CpuWorker {
+         let mp = m as *const Model as usize;
+         let top = moe_layers.iter().copied().max().unwrap_or(0);
+         Self::spawn(gpu, m.cfg.n_expert_used, m.cfg.n_embd, moe_layers, m.w.g.moe.pin, Box::new(move || -> Box<dyn HostExperts> {
+-            let m = unsafe { &*(mp as *const Model<'static>) };
+-            let fused_enabled = !m.w.g.moe.no_fused;
+-            let fused = (0..=top).map(|il| fused_enabled && crate::cpu_moe::fused_experts_supported(m, il)).collect();
+-            Box::new(ModelExperts { m, fused, one: crate::cpu_moe::DecodeExpertScratch::new(), multi: crate::cpu_moe::MultiExpertScratch::new(), owned: Vec::new() })
++            model_experts(unsafe { &*(mp as *const Model<'static>) }, top)
+         }))
+     }
+ 
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 9cf30a9..4006a80 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -396,6 +396,8 @@ struct Tune {
+ 
+ /// Graphs kept by `Gpu::graph`.
+ const GRAPHS_MAX: usize = 32;
++/// bun-engine: and of those, beside them, whose key begins with `backend::AHEAD_GRAPH`: about 30 kernels each.
++const AHEAD_GRAPHS_MAX: usize = 256;
+ 
+ impl Tune {
+     /// The shipped values: `GEMM_BK = 64`, no minimum-block hint, the byte-for-byte `QI` load widths.
+@@ -2092,7 +2094,9 @@ impl Backend for Gpu {
+         // Each graph holds device memory, and `step_rows` keys one per combination of slots: past the cap a forward
+         // runs uncaptured (16 slots otherwise ran the device out of memory).
+         // ponytail: a fixed cap; key the graphs without slot numbers if many slots need the graphs' speed.
+-        if *SYNC_EACH || *KPROF || std::env::var_os("STRATA_NO_GRAPH").is_some() || self.graphs.lock().unwrap().len() >= GRAPHS_MAX
++        let ahead = |k: u64| k >> 56 == crate::backend::AHEAD_GRAPH;
++        let full = self.graphs.lock().unwrap().keys().filter(|&&k| ahead(k) == ahead(key)).count() >= if ahead(key) { AHEAD_GRAPHS_MAX } else { GRAPHS_MAX };
++        if *SYNC_EACH || *KPROF || std::env::var_os("STRATA_NO_GRAPH").is_some() || full
+             || self.graphs_full.load(Relaxed) { return f(); }
+         let before = self.lazy_bufs();
+         let Ok(spare) = self.stream.alloc_zeros(1) else { return f() };  // no memory for a graph either
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 1e82701..0a32791 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -153,6 +153,7 @@ fn win_min(a: usize, b: usize) -> usize { if a == 0 || b == 0 { a.max(b) } else
+ use crate::gpu_arena::weights as arena;
+ mod host_share;
+ mod prefill;
++mod ahead;
+ pub mod pf_prof;
+ pub mod rpc;
+ 
+@@ -1079,6 +1080,11 @@ pub struct GpuModel<'a> {
+     pf_total: usize,
+     /// bun-engine: `prefill_nested` is running.
+     pf_nested: bool,
++    /// bun-engine: `STRATA_RUN_AHEAD` (`ahead.rs`): what it keeps, made at its first step; where the rows of the piece being
++    /// enqueued lie; and the routing of the last step, for `after_experts`.
++    ahead: Option<ahead::Ahead>,
++    ahead_at: std::cell::Cell<Option<ahead::At>>,
++    ahead_log: Option<Vec<Vec<(i32, f32, i32)>>>,
+     /// bun-engine: `STRATA_SHORT_CPU`: the tokens that this prompt adds to what was reused (0: not known), and whether its
+     /// missed experts all run on the CPU.
+     pf_new: usize,
+@@ -2539,7 +2545,7 @@ impl<'a> GpuModel<'a> {
+         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+-                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
++                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+     }
+ 
+@@ -3327,7 +3333,7 @@ impl<'a> GpuModel<'a> {
+             }).collect();
+             self.gpu.put(&pe, &self.bufs["emb"], 0)?;
+         }
+-        let res = self.rows_pass(rows, &pos).and_then(|_| {
++        let res = if self.ahead_ok(nt) { self.ahead_pass(rows, &pos) } else { self.rows_pass(rows, &pos) }.and_then(|_| {
+             let t = self.tail();
+             let g = &t.gpu;
+             g.argmax_rows(t.logits.addr(), nvoc, nt, t.amax.addr())?;
+@@ -6486,10 +6492,13 @@ impl<'a> GpuModel<'a> {
+     fn layer(&self, il: usize, l: &Layer, x: u64, step: u64, worker: Option<&CpuWorker>, nt: usize, res: u64, gq: i32, resume: bool, kv_only: bool) -> anyhow::Result<u64> {
+         let c = &self.m.cfg;
+         let (g, eps, ne) = (&self.gpu, c.eps, c.n_embd);
+-        let p = |n: &str| self.bufs[n].addr();
++        // bun-engine: a piece of a run-ahead step has some of its rows elsewhere (`ahead.rs`).
++        let at = self.ahead_at.get();
++        let home = |n: &str| at.map_or(0, |a| a.offset(c, n));
++        let p = |n: &str| self.bufs[n].addr() + home(n);
+         // A windowed draft head (`MtpHead::win`) has rows in `step` and its positions in a buffer of its own.
+         let head = self.mtp.as_ref().filter(|h| il == c.n_layer && h.win > 0);
+-        let rope = head.map_or(self.rope_buf.addr(), |h| h.rope_buf.addr() + (step - h.step_buf.addr()));
++        let rope = head.map_or(self.rope_buf.addr() + home("rope"), |h| h.rope_buf.addr() + (step - h.step_buf.addr()));
+         // A dense rotated file (`config::Hadamard::dense`): the matrices that read "h" read its rotation "hr" (and "hq"
+         // quantizes "hr"); ssm_beta and ssm_alpha read the plain "h". `rot` rotates n wide rows of `src` into "hr".
+         // The MTP draft block (il = n_layer) is stored plain (`config::Hadamard::from_gguf`).
+@@ -6528,6 +6537,7 @@ impl<'a> GpuModel<'a> {
+         let mixer_gemm = vg && ne % 64 == 0 && !matches!(&l.mixer, Mixer::Attn { qsa: Some(_), .. });
+         if !resume {
+             let ha = self.hc_at();
++            let ha = HcAt { inj: ha.inj + home("inj"), emb: ha.emb + home("emb"), ..ha };
+             // The previous layer's deferred stream write: fused into this layer's first hc_read, or run here when
+             // something else reads the stacks first.
+             let pend = self.hc_pend.take();
+@@ -6850,7 +6860,7 @@ impl<'a> GpuModel<'a> {
+                     let lx = cache.layer(il).unwrap();
+                     let [mg, mu, md] = lx.mats;
+                     let [(wg, sg), (wu, su), (wd, sd)] = cache.mat_addrs(lx);
+-                    let slots = self.slots.addr();
++                    let slots = self.slots.addr() + home("slots");
+                     let (mut sq, mut dq) = (0, 0);
+                     let w = worker.unwrap();
+                     // Fully resident (and the backend takes a null mailbox): no CPU part, so `mb = 0` makes the
+@@ -6860,7 +6870,7 @@ impl<'a> GpuModel<'a> {
+                     let explicit_handoff = !fast && g.moe_explicit_handoff();
+                     debug_assert!(!fast || own || (0..c.n_expert).all(|e| cache.slot(il, e) >= 0),
+                         "the fast path needs every expert of layer {il} in VRAM");
+-                    let mb = if fast { 0 } else { w.dev + (4 * il * w.layout.stride) as u64 };
++                    let mb = if fast { 0 } else { at.map_or(w.dev + (4 * il * w.layout.stride) as u64, |a| a.mailbox) };
+                     if !fast { self.mailbox_writes.set(self.mailbox_writes.get() + 1); }
+                     // The previous token's routing of this layer, for the next token's prefetch (R3a).
+                     let pid = self.pids.as_ref().map_or(0, |b| b.addr() + (4 * k * il) as u64);
+@@ -6971,7 +6981,12 @@ impl<'a> GpuModel<'a> {
+                         g.moe_gemv_blocks(md.ty, md.rows, md.cols, hl.down, hl.stride_d, hid, kt, p("ge"), md.cols, 1, p("ye"), None, dq, HOST_BLOCKS)?;
+                     }
+                     let combine_mb = if explicit_handoff { 0 } else { mb };
+-                    if self.dense_pf.is_some() && combine_mb != 0 && nt <= 4 {
++                    if at.is_some() && !resume {
++                        // The piece ends here: the sum of the experts waits for the CPU, but not on the card.
++                        return g.moe_gemv(md.ty, md.rows, md.cols, wd, sd, slots, kt, p("ge"), md.cols, 1, p("ye"), None, dq).map(|_| 0);
++                    } else if at.is_some() {
++                        g.moe_combine(fx, p("ye"), p("wh"), k, sh, sg, combine_mb, w.layout.y, step, slots, md.rows, nt)?;
++                    } else if self.dense_pf.is_some() && combine_mb != 0 && nt <= 4 {
+                         // `moe_down_combine`'s two halves (the trait default, which HIP uses), with the prefetch between
+                         // them: the resident experts' down GEMV stays ahead of it and overlaps the CPU worker.
+                         g.moe_gemv(md.ty, md.rows, md.cols, wd, sd, slots, kt, p("ge"), md.cols, 1, p("ye"), None, dq)?;
+@@ -7175,7 +7190,7 @@ impl<'a> GpuModel<'a> {
+                 // Fast path: every routed expert of the layer is resident by construction, so each token reads k
+                 // hits and the mailbox is not touched. Reading it back to learn that would cost what R2 removes.
+                 if fast { self.hits += k * nt; continue; }
+-                let r = w.routing(il);
++                let r = self.ahead_log.as_mut().map_or_else(|| w.routing(il), |l| std::mem::take(&mut l[il - self.first]));
+                 self.mailbox_reads.set(self.mailbox_reads.get() + 1);
+                 let (hits, misses) = tally(&r);
+                 self.hits += hits;
+@@ -7183,6 +7198,7 @@ impl<'a> GpuModel<'a> {
+                 debug_assert!(misses == 0 || !cache.fully_resident(), "a missed expert in a fully resident cache");
+                 cache.record(il, &r.iter().map(|x| x.0).collect::<Vec<_>>());
+             }
++            self.ahead_log = None;
+             self.cpu_time = w.busy();
+             // No swap can be beneficial with no miss: `adapt` would only scan all 10240 entries (R2).
+             if !fast && self.adapt_every > 0 && (count - nt) / self.adapt_every < count / self.adapt_every {
+diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
+new file mode 100644
+index 0000000..45c0b40
+--- /dev/null
++++ b/src/gpu_model/ahead.rs
+@@ -0,0 +1,283 @@
++//! bun-engine: `STRATA_RUN_AHEAD=1`, with `--parallel`: run-ahead decoding, after Bevy (arXiv 2611.04794). The chats of one step
++//! do not go through the layers in step: one whose experts are there runs ahead while others wait for theirs, which also
++//! shows early what it needs next. All start the step together and end it together.
++//!
++//! A step is cut into pieces where the card would wait for the CPU: a piece adds up the experts of layer l and goes on up to
++//! the routing of the next layer, whose experts on the card it also computes. The card never waits inside a piece. Of the
++//! chats that are ready, those at the lowest layer go next, all of them as one batch (the paper's scheduler); reading and
++//! computing the other experts follows the same order (`run_ahead.rs`). The operations on a chat are those of the ordinary
++//! step (`step_rows`), and so are its bits.
++//!
++//! Between two pieces a chat's rows stay in place: row r of `x`, "inj", "ye", "wh", "shy", "sg" and `slots`. Chats that lie side
++//! by side run in place; others are gathered in the upper half of these buffers and put back afterwards.
++
++use super::*;
++use crate::cpu_worker::{DONE, IDS, NTOK, REQ, SKIP};
++use crate::run_ahead::{Crew, ROWS, next_rows};
++use std::collections::VecDeque;
++use std::time::{Duration, Instant};
++
++pub(super) static ASKED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_RUN_AHEAD").is_some_and(|v| v != "0" && !v.is_empty()));
++
++/// Pieces on the card at a time: one that runs and one behind it, so that the next choice is made late.
++const DEPTH: usize = 2;
++
++/// Where a piece finds the rows that outlive it: from row `off` on; and its mailbox.
++#[derive(Clone, Copy)]
++pub(super) struct At { off: usize, pub mailbox: u64 }
++
++/// Floats a row of the buffers that outlive a piece.
++fn width(c: &crate::config::ModelConfig, name: &str) -> usize {
++    match name {
++        "x" => c.hc_n.max(1) * c.n_embd,
++        "ye" => c.n_expert_used * c.n_embd,
++        "shy" | "emb" => c.n_embd,
++        "wh" | "slots" => c.n_expert_used,
++        "inj" => c.hc_n,
++        "step" | "rope" => 2,
++        "sg" => 1,
++        _ => 0,
++    }
++}
++
++impl At {
++    pub fn offset(&self, c: &crate::config::ModelConfig, name: &str) -> u64 { (4 * self.off * width(c, name)) as u64 }
++}
++
++/// What run-ahead steps keep: a mailbox per row, as the ordinary step has one per layer, and the CPU side.
++pub(super) struct Ahead {
++    _mem: Buf,
++    host: usize,
++    dev: u64,
++    layout: crate::cpu_worker::Mailbox,
++    seq: u32,
++    crew: Crew,
++    /// Graph keys, by the layer a piece begins with and its rows: (row, slot, attention regime).
++    keys: HashMap<(usize, Vec<(usize, usize, bool)>), u64>,
++    /// For the log: steps, pieces, rows of these pieces, and pieces that ran while another chat stood at a lower layer.
++    count: [u64; 4],
++}
++
++impl Ahead {
++    fn at(&self, lane: usize, word: usize) -> *mut u32 { unsafe { (self.host as *mut u32).add(lane * self.layout.stride + word) } }
++    fn raised(&self, lane: usize, flag: usize) -> bool { unsafe { self.at(lane, flag).read_volatile() == self.seq } }
++}
++
++impl Drop for Ahead {
++    fn drop(&mut self) {
++        let [steps, pieces, rows, ahead] = self.count;
++        let (n, ms) = self.crew.reads();
++        if steps > 0 {
++            crate::say!("run-ahead: {steps} steps, {:.1} pieces a step with {:.2} chats each, {:.0} % of them ahead of another chat; {n} experts read from the drive ({:.1} ms each)",
++                pieces as f64 / steps as f64, rows as f64 / pieces.max(1) as f64, 100.0 * ahead as f64 / pieces.max(1) as f64, ms / n.max(1) as f64);
++        }
++    }
++}
++
++/// Where a chat stands: its next piece begins with the experts of layer `il`.
++#[derive(Clone, Copy, PartialEq)]
++enum Chat { OnCard, Waits(usize), Ready(usize), Through }
++
++impl GpuModel<'_> {
++    /// Whether a step of `nt` chats runs ahead: what the pieces do not know of runs in the ordinary step.
++    pub(super) fn ahead_ok(&self, nt: usize) -> bool {
++        #[cfg(feature = "cvec")]
++        if self.cvec.is_some() { return false; }
++        let c = &self.m.cfg;
++        *ASKED && (2..=ROWS).contains(&nt) && self.next.is_none() && self.rpc.is_empty() && self.worker.is_some() && !self.expert_fast_path()
++            && !self.gpu.moe_explicit_handoff() && self.m.loras.is_empty() && self.dflash.is_none() && self.mtp.is_none() && c.hadamard.is_none()
++            && c.mhc_streams == 0 && self.host_exp.is_none() && self.dense_pf.is_none() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
++            && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
++    }
++
++    fn ahead_make(&self) -> anyhow::Result<Ahead> {
++        let c = &self.m.cfg;
++        let layout = crate::cpu_worker::Mailbox::new(c.n_expert_used, c.n_embd);
++        let (mem, host) = self.gpu.host_mailbox(layout.stride * ROWS)?;
++        let (mp, top) = (self.m as *const Model as usize, c.n_layer);
++        // SAFETY: the model outlives `self`, whose drop ends the crew's threads (as with `CpuWorker::new`).
++        let crew = Crew::new(move || crate::cpu_worker::model_experts(unsafe { &*(mp as *const Model<'static>) }, top), !crate::weights::fits_ram())?;
++        crate::detail!("run-ahead: up to {ROWS} chats a step, {} KB of mailboxes", 4 * layout.stride * ROWS >> 10);
++        Ok(Ahead { dev: mem.addr(), _mem: mem, host: host as usize, layout, seq: 0, crew, keys: HashMap::new(), count: [0; 4] })
++    }
++
++    /// The forward of `step_rows` (input in `x` and "emb"), as `rows_pass`.
++    pub(super) fn ahead_pass(&mut self, rows: &[(usize, u32, bool)], pos: &[usize]) -> anyhow::Result<()> {
++        if self.ahead.is_none() { self.ahead = Some(self.ahead_make()?); }
++        let mut a = self.ahead.take().unwrap();
++        a.crew.active(true);
++        let r = self.ahead_run(&mut a, rows, pos);
++        a.crew.active(false);
++        self.ahead_at.set(None);
++        // After an error a sum may still be running for this step: the next one starts with a new crew.
++        if r.is_ok() { self.ahead = Some(a); }
++        r
++    }
++
++    fn ahead_run(&mut self, a: &mut Ahead, rows: &[(usize, u32, bool)], pos: &[usize]) -> anyhow::Result<()> {
++        let nt = rows.len();
++        a.seq = a.seq.wrapping_add(1).max(1);
++        let seq = a.seq;
++        for lane in 0..ROWS { for w in [REQ, SKIP] { unsafe { a.at(lane, w).write_volatile(0) }; } }
++        self.gpu.put(&pos.iter().flat_map(|&p| [p as i32, seq as i32]).collect::<Vec<_>>(), &self.step_buf, 0)?;
++        self.gpu.put(&pos.iter().flat_map(|&p| [p as i32 + self.rope_offset, seq as i32]).collect::<Vec<_>>(), &self.rope_buf, 0)?;
++        let all: Vec<(usize, usize)> = rows.iter().zip(pos).map(|(r, &p)| (r.0, p)).collect();
++        self.ahead_log = Some(vec![vec![]; self.layers.len()]);
++        let mut chats = vec![Chat::OnCard; nt];
++        // The pieces on the card: rows, and the layer whose routing they end with (None: the last layer).
++        let mut card: VecDeque<(Vec<usize>, Option<usize>)> = VecDeque::new();
++        let group: Vec<usize> = (0..nt).collect();
++        let to = self.ahead_send(a, None, &group, &all)?;
++        card.push_back((group, to));
++        a.count[0] += 1;
++        let mut quiet = Instant::now();
++        loop {
++            let mut moved = false;
++            // A piece has routed its rows.
++            while let Some((group, to)) = card.front() {
++                let lane = group[0];
++                let Some(il) = *to else { card.pop_front(); continue };
++                if !a.raised(lane, REQ) && !a.raised(lane, SKIP) { break; }
++                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
++                let group = card.pop_front().unwrap().0;
++                self.ahead_routed(a, &group, il, &mut chats)?;
++                moved = true;
++            }
++            // The CPU has the experts of a chat.
++            for (r, chat) in chats.iter_mut().enumerate() {
++                if let Chat::Waits(il) = *chat && a.crew.result(r, |_| ()).is_some() { (*chat, moved) = (Chat::Ready(il), true); }
++            }
++            if card.len() < DEPTH {
++                let ready = chats.iter().enumerate().filter_map(|(r, c)| if let Chat::Ready(il) = c { Some((r, *il)) } else { None });
++                if let Some((il, group)) = next_rows(ready) {
++                    let to = self.ahead_send(a, Some(il), &group, &all)?;
++                    a.count[1] += 1;
++                    a.count[2] += group.len() as u64;
++                    a.count[3] += u64::from(chats.iter().any(|c| matches!(c, Chat::Waits(l) if *l < il)));
++                    for &r in &group { chats[r] = if to.is_some() { Chat::OnCard } else { Chat::Through }; }
++                    card.push_back((group, to));
++                    moved = true;
++                } else if chats.iter().all(|c| *c == Chat::Through) { break; }
++            }
++            if moved { quiet = Instant::now(); continue; }
++            std::hint::spin_loop();
++            if quiet.elapsed() > Duration::from_secs(10) {
++                ensure!(!a.crew.broken(), "run-ahead: the thread that computes the experts has ended");
++                // No piece waits for the CPU, so the card comes to an end by itself; if it has failed, this says why.
++                self.gpu.sync()?;
++                if let Some((group, Some(il))) = card.front() {
++                    ensure!(a.raised(group[0], REQ) || a.raised(group[0], SKIP), "run-ahead: no routing from layer {il}");
++                }
++                quiet = Instant::now();
++            }
++        }
++        // All chats have been through: the head for all of them at once.
++        self.rows = all;
++        self.ahead_at.set(None);
++        let end = self.first + self.layers.len();
++        let key = crate::backend::AHEAD_GRAPH << 56 | 1 << 48 | nt as u64;
++        self.gpu.graph(key, &mut || self.forward(nt, 0, Some(end)))
++    }
++
++    /// The routing of layer `il` for the rows `group` is in their mailbox: chats without a missing expert are ready, the others
++    /// wait for the CPU.
++    fn ahead_routed(&mut self, a: &Ahead, group: &[usize], il: usize, chats: &mut [Chat]) -> anyhow::Result<()> {
++        let (lane, k, n) = (group[0], a.layout.k, a.layout.n);
++        let kt = k * group.len();
++        let told = unsafe { a.at(lane, NTOK).read_volatile() } as usize;
++        ensure!(told == group.len(), "run-ahead: {told} rows routed at layer {il}, not {}", group.len());
++        let mut v = vec![0u32; (3 * kt).next_multiple_of(4)];
++        unsafe { crate::cpu_worker::read_wc(a.at(lane, IDS), &mut v) };
++        for w in [REQ, SKIP] { unsafe { a.at(lane, w).write_volatile(0) }; }
++        let log = &mut self.ahead_log.as_mut().unwrap()[il - self.first];
++        log.extend((0..kt).map(|j| (v[j] as i32, f32::from_bits(v[kt + j]), v[2 * kt + j] as i32)));
++        let m = self.m;
++        for (t, &r) in group.iter().enumerate() {
++            let sel: Vec<(usize, f32)> = (t * k..(t + 1) * k).filter(|&j| v[2 * kt + j] as i32 == -1).map(|j| (v[j] as usize, f32::from_bits(v[kt + j]))).collect();
++            if sel.is_empty() { chats[r] = Chat::Ready(il); continue; }
++            ensure!(sel.iter().all(|s| s.0 < m.cfg.n_expert), "run-ahead: the router gave an unknown expert at layer {il}");
++            let mut h = vec![0u32; n.next_multiple_of(4)];
++            unsafe { crate::cpu_worker::read_wc(a.at(lane, a.layout.h + t * n), &mut h) };
++            let h = h[..n].iter().map(|&w| f32::from_bits(w)).collect();
++            a.crew.submit(r, il, h, sel, |e| crate::expert_cache::MATS.iter().filter_map(|name| m.w.layer(il, name).ok())
++                .map(|t| { let d = t.expert(e, m.cfg.n_expert).data; (d.as_ptr() as usize, d.len()) }).collect());
++            chats[r] = Chat::Waits(il);
++        }
++        Ok(())
++    }
++
++    /// Enqueue the next piece of the rows `group` (rising), which begins with the experts of layer `from` (None: at the first
++    /// layer). Returns the layer it ends in, None after the last one.
++    fn ahead_send(&mut self, a: &mut Ahead, from: Option<usize>, group: &[usize], all: &[(usize, usize)]) -> anyhow::Result<Option<usize>> {
++        let (lane, n) = (group[0], a.layout.n);
++        if from.is_some() {
++            // What the CPU computed goes where `moe_combine` looks for it. The piece that read this mailbox before has ended:
++            // it raised the flag that made these rows ready.
++            for (t, &r) in group.iter().enumerate() {
++                let _ = a.crew.result(r, |y| if y.len() == n { unsafe { std::ptr::copy_nonoverlapping(y.as_ptr(), a.at(lane, a.layout.y + t * n).cast::<f32>(), n) } });
++            }
++            unsafe { a.at(lane, DONE).write_volatile(a.seq) };
++            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
++        }
++        let end = self.first + self.layers.len();
++        let to = (from.map_or(self.first, |l| l + 1)..end).find(|&il| matches!(self.layers[il - self.first].ffn, Ffn::Moe { .. }));
++        self.rows = group.iter().map(|&r| all[r]).collect();
++        let id = (from.map_or(0, |l| l + 1), group.iter().map(|&r| (r, all[r].0, gq_min(all[r].1, 1) == 0)).collect::<Vec<_>>());
++        let next = a.keys.len() as u64;
++        let key = crate::backend::AHEAD_GRAPH << 56 | *a.keys.entry(id).or_insert(next);
++        let mailbox = a.dev + (4 * lane * a.layout.stride) as u64;
++        let side = group.windows(2).all(|w| w[1] == w[0] + 1);
++        let off = if side { lane } else { ROWS };
++        let this = &*self;
++        this.gpu.graph(key, &mut || {
++            let last = to.unwrap_or(end - 1);
++            let ple = (from.map_or(this.first, |l| l + 1)..=last).any(|il| this.layers[il - this.first].ple.is_some());
++            if !side { this.ahead_move(group, true, ple)?; }
++            this.ahead_at.set(Some(At { off, mailbox }));
++            let r = this.ahead_piece(from, last, group.len(), off);
++            this.ahead_at.set(None);
++            r?;
++            if !side { this.ahead_move(group, false, false)?; }
++            Ok(())
++        })?;
++        self.gpu.kick()?;
++        Ok(to)
++    }
++
++    /// Copy what outlives a piece from the rows `group` to the upper half of the buffers, or back.
++    fn ahead_move(&self, group: &[usize], up: bool, ple: bool) -> anyhow::Result<()> {
++        let c = &self.m.cfg;
++        let mut bufs: Vec<(&str, &Buf)> = vec![("x", &self.x), ("slots", &self.slots)];
++        bufs.extend(["inj", "ye", "wh", "shy", "sg"].iter().filter_map(|&n| Some((n, self.bufs.get(n)?))));
++        if up { bufs.extend([("step", &self.step_buf), ("rope", &self.rope_buf)]); }
++        if up && ple { bufs.push(("emb", &self.bufs["emb"])); }
++        self.gpu.batch(&mut || {
++            for (name, b) in &bufs {
++                let w = 4 * width(c, name);
++                for (t, &r) in group.iter().enumerate().filter(|_| w > 0) {
++                    let (from, to) = if up { (r, ROWS + t) } else { (ROWS + t, r) };
++                    self.gpu.dtod(b, from * w, b, to * w, w)?;
++                }
++            }
++            Ok(())
++        })
++    }
++
++    /// The operations of a piece on `nt` rows: the sum of layer `from`'s experts, then the layers up to `last`, whose experts wait.
++    fn ahead_piece(&self, from: Option<usize>, last: usize, nt: usize, off: usize) -> anyhow::Result<()> {
++        let (g, c, w) = (&self.gpu, &self.m.cfg, self.worker.as_ref());
++        let at = |b: &Buf, name: &str| b.addr() + (4 * off * width(c, name)) as u64;
++        let (x, step) = (at(&self.x, "x"), at(&self.step_buf, "step"));
++        self.hc_defer.set(c.hc_n > 0);
++        let mut res = 0;
++        if let Some(l) = from { res = self.layer(l, &self.layers[l - self.first], x, step, w, nt, 0, 0, true, false)?; }
++        for il in from.map_or(self.first, |l| l + 1)..=last {
++            res = self.layer(il, &self.layers[il - self.first], x, step, w, nt, res, 0, false, false)?;
++        }
++        self.hc_defer.set(false);
++        let pend = self.hc_pend.take();
++        if pend != 0 { g.hc_write(x, pend, at(&self.bufs["inj"], "inj"), c.n_embd, c.hc_n, nt, true)?; }
++        if res != 0 { g.add(x, res, nt * c.n_embd)?; }
++        Ok(())
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 2ec6cf6..5e71fd8 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -33,6 +33,7 @@ pub mod expert_cache;
+ pub mod cpu_worker;
+ pub mod serve;
+ pub mod serve_rules;
++pub mod run_ahead;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/run_ahead.rs b/src/run_ahead.rs
+new file mode 100644
+index 0000000..b692842
+--- /dev/null
++++ b/src/run_ahead.rs
+@@ -0,0 +1,282 @@
++//! bun-engine: the CPU side of run-ahead decoding (`STRATA_RUN_AHEAD=1`, after Bevy, arXiv 2611.04794): the experts of several
++//! chats that stand at different layers. In the paper a missing expert is brought from the drive to the card; here it is
++//! brought from the drive into RAM, if it is not there, and computed by the CPU, as RustingStrata does with every expert
++//! that is not on the card. A chat is ready for its next piece on the card once its result is there.
++
++use crate::cpu_worker::HostExperts;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Condvar, Mutex};
++use std::thread::JoinHandle;
++use std::time::{Duration, Instant};
++
++/// Chats of one step: half the rows that the buffers have, the other half gathers chats that do not lie side by side.
++pub const ROWS: usize = crate::cpu_worker::TMAX / 2;
++/// Threads that read experts from the drive, as many as in the paper.
++const READERS: usize = 8;
++
++/// What a chat needs from the CPU at a layer: the weighted sum of `sel` (expert, weight) on `h`.
++pub struct Task { pub row: usize, pub layer: usize, pub h: Vec<f32>, pub sel: Vec<(usize, f32)>,
++                  /// The experts of `sel` that are still being read.
++                  waits: Vec<usize> }
++
++struct Fetch { layer: usize, expert: usize, ranges: Vec<(usize, usize)>, running: bool }
++
++/// Pending work (Algorithm 1 of the paper, over chats instead of its jobs).
++#[derive(Default)]
++struct Pending { tasks: Vec<Task>, fetches: Vec<Fetch> }
++
++impl Pending {
++    /// Adds a task. `absent` names the bytes of an expert that must be read first, None if it is in RAM. An expert that
++    /// another chat already waits for is not read twice.
++    fn add(&mut self, row: usize, layer: usize, h: Vec<f32>, sel: Vec<(usize, f32)>, absent: impl Fn(usize) -> Option<Vec<(usize, usize)>>) {
++        let mut waits = vec![];
++        for &(e, _) in &sel {
++            if self.fetches.iter().any(|f| (f.layer, f.expert) == (layer, e)) { waits.push(e); }
++            else if let Some(ranges) = absent(e) {
++                self.fetches.push(Fetch { layer, expert: e, ranges, running: false });
++                waits.push(e);
++            }
++        }
++        self.tasks.push(Task { row, layer, h, sel, waits });
++    }
++
++    /// The expert to read next: of the chat at the lowest layer, among those of the one that waits for the fewest.
++    fn next_fetch(&mut self) -> Option<(usize, usize, Vec<(usize, usize)>)> {
++        let queued = |t: &Task| t.waits.iter().find_map(|&e| self.fetches.iter().position(|f| !f.running && (f.layer, f.expert) == (t.layer, e)));
++        let (_, i) = self.tasks.iter().filter_map(|t| Some(((t.layer, t.waits.len()), queued(t)?))).min_by_key(|x| x.0)?;
++        let f = &mut self.fetches[i];
++        f.running = true;
++        Some((f.layer, f.expert, std::mem::take(&mut f.ranges)))
++    }
++
++    /// The expert is in RAM.
++    fn fetched(&mut self, layer: usize, expert: usize) {
++        self.fetches.retain(|f| (f.layer, f.expert) != (layer, expert));
++        for t in self.tasks.iter_mut().filter(|t| t.layer == layer) { t.waits.retain(|&e| e != expert); }
++    }
++
++    /// The chats to compute next: all that are ready at the lowest layer where one is.
++    fn next_group(&mut self) -> Vec<Task> {
++        let Some(l) = self.tasks.iter().filter(|t| t.waits.is_empty()).map(|t| t.layer).min() else { return vec![] };
++        let (go, stay) = std::mem::take(&mut self.tasks).into_iter().partition(|t| t.waits.is_empty() && t.layer == l);
++        self.tasks = stay;
++        go
++    }
++}
++
++struct Shared {
++    pending: Mutex<Pending>,
++    bell: Condvar,
++    /// Raised with every change of `pending`: what the computing thread spins on while a step runs.
++    epoch: AtomicU64,
++    active: AtomicBool,
++    stop: AtomicBool,
++    /// Per row: whether its result lies in `out`.
++    done: [AtomicBool; ROWS],
++    out: [Mutex<Vec<f32>>; ROWS],
++    read_ns: AtomicU64,
++    read: AtomicU64,
++    /// `STRATA_TEST_WORKER_DELAY=ms`: every fifth expert counts as missing from RAM and takes that long, as from a slow drive.
++    slow: Option<Duration>,
++}
++
++impl Shared {
++    fn change<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
++        let r = f(&mut self.pending.lock().unwrap());
++        self.epoch.fetch_add(1, Ordering::Release);
++        self.bell.notify_all();
++        r
++    }
++}
++
++/// The threads that compute and read. Dropping it ends them.
++pub struct Crew { shared: Arc<Shared>, threads: Vec<JoinHandle<()>>, reads: bool }
++
++impl Crew {
++    /// `make` builds the experts on the computing thread. `reads`: the model may not be in RAM as a whole.
++    pub fn new(make: impl FnOnce() -> Box<dyn HostExperts> + Send + 'static, reads: bool) -> anyhow::Result<Crew> {
++        let slow = std::env::var("STRATA_TEST_WORKER_DELAY").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
++        let reads = reads || slow.is_some();
++        let shared = Arc::new(Shared {
++            slow,
++            pending: Mutex::default(), bell: Condvar::new(), epoch: AtomicU64::new(0), active: AtomicBool::new(false), stop: AtomicBool::new(false),
++            done: std::array::from_fn(|_| AtomicBool::new(false)), out: std::array::from_fn(|_| Mutex::default()), read_ns: AtomicU64::new(0), read: AtomicU64::new(0),
++        });
++        let mut threads = vec![];
++        // As the worker of the ordinary step: the loop runs in a pool of its own, whose threads take part in each sum.
++        let pool = rayon::ThreadPoolBuilder::new().num_threads(rayon::current_num_threads()).thread_name(|i| format!("strata-ahead-{i}")).build()?;
++        let s = shared.clone();
++        threads.push(std::thread::Builder::new().name("strata-ahead".into()).spawn(move || pool.install(move || compute(&s, make())))?);
++        for i in 0..if reads { READERS } else { 0 } {
++            let s = shared.clone();
++            threads.push(std::thread::Builder::new().name(format!("strata-fetch-{i}")).spawn(move || fetch(&s))?);
++        }
++        Ok(Crew { shared, threads, reads })
++    }
++
++    /// A step begins or has ended: while one runs, the computing thread does not sleep.
++    pub fn active(&self, on: bool) {
++        self.shared.active.store(on, Ordering::Release);
++        if on { self.shared.change(|_| ()); }
++    }
++
++    /// `ranges(e)`: the bytes of expert `e` of the task's layer in the mapped file.
++    pub fn submit(&self, row: usize, layer: usize, h: Vec<f32>, sel: Vec<(usize, f32)>, ranges: impl Fn(usize) -> Vec<(usize, usize)>) {
++        self.shared.done[row].store(false, Ordering::Release);
++        let absent = |e: usize| {
++            if !self.reads { return None; }
++            let r = ranges(e);
++            if self.shared.slow.is_some() { return ((31 * layer + 7 * e) % 5 == 0).then_some(r); }
++            (!r.iter().all(|&(p, n)| crate::weights::cached(p, n))).then_some(r)
++        };
++        self.shared.change(|p| p.add(row, layer, h, sel, absent));
++    }
++
++    /// The result of the last task of `row`, once it is there.
++    pub fn result<R>(&self, row: usize, f: impl FnOnce(&[f32]) -> R) -> Option<R> {
++        self.shared.done[row].load(Ordering::Acquire).then(|| f(&self.shared.out[row].lock().unwrap()))
++    }
++
++    /// Whether a thread has ended (a panic): no result will come.
++    pub fn broken(&self) -> bool { self.threads.iter().any(JoinHandle::is_finished) }
++
++    /// Experts read from the drive, and the milliseconds that took, all readers together.
++    pub fn reads(&self) -> (u64, f64) { (self.shared.read.load(Ordering::Relaxed), self.shared.read_ns.load(Ordering::Relaxed) as f64 / 1e6) }
++}
++
++impl Drop for Crew {
++    fn drop(&mut self) {
++        self.shared.stop.store(true, Ordering::Release);
++        self.shared.change(|_| ());
++        for t in self.threads.drain(..) { let _ = t.join(); }
++    }
++}
++
++fn compute(s: &Shared, mut ex: Box<dyn HostExperts>) {
++    loop {
++        let seen = s.epoch.load(Ordering::Acquire);
++        if s.stop.load(Ordering::Acquire) { return; }
++        let group = s.pending.lock().unwrap().next_group();
++        if group.is_empty() {
++            let t0 = Instant::now();
++            while s.epoch.load(Ordering::Acquire) == seen {
++                if s.active.load(Ordering::Acquire) && t0.elapsed() < Duration::from_millis(2) { std::hint::spin_loop(); continue; }
++                let p = s.pending.lock().unwrap();
++                if s.epoch.load(Ordering::Acquire) == seen { drop(s.bell.wait_timeout(p, Duration::from_millis(100)).unwrap()); }
++            }
++            continue;
++        }
++        let il = group[0].layer;
++        let give = |row: usize, y: &[f32]| {
++            y.clone_into(&mut s.out[row].lock().unwrap());
++            s.done[row].store(true, Ordering::Release);
++        };
++        if let [t] = &group[..] { give(t.row, ex.one(il, &t.h, &t.sel)); continue; }
++        // One pass over an expert's weights for all chats that chose it.
++        let rows: Vec<usize> = group.iter().map(|t| t.row).collect();
++        let (hs, sels): (Vec<_>, Vec<_>) = group.into_iter().map(|t| (t.h, t.sel)).unzip();
++        if let Some(ys) = ex.many(il, &hs, &sels) {
++            let n = hs[0].len();
++            for (i, &r) in rows.iter().enumerate() { give(r, &ys[i * n..(i + 1) * n]); }
++            continue;
++        }
++        for ((h, sel), &r) in hs.iter().zip(&sels).zip(&rows) { give(r, ex.one(il, h, sel)); }
++    }
++}
++
++fn fetch(s: &Shared) {
++    loop {
++        let (layer, expert, ranges) = {
++            let mut p = s.pending.lock().unwrap();
++            loop {
++                if s.stop.load(Ordering::Acquire) { return; }
++                if let Some(f) = p.next_fetch() { break f; }
++                p = s.bell.wait_timeout(p, Duration::from_millis(500)).unwrap().0;
++            }
++        };
++        let t0 = Instant::now();
++        if let Some(t) = s.slow { std::thread::sleep(t); }
++        for &(p, n) in &ranges { crate::weights::will_need(p, n); }
++        for &(p, n) in &ranges {
++            // Touching a page waits until it is there. SAFETY: the ranges lie in the mapped model, which outlives the crew.
++            for a in (p..p + n).step_by(4096) { unsafe { (a as *const u8).read_volatile() }; }
++        }
++        s.read_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
++        s.read.fetch_add(1, Ordering::Relaxed);
++        s.change(|p| p.fetched(layer, expert));
++    }
++}
++
++/// Of the chats that are ready, as (row, layer): those of the next piece of work on the card, all that are at the lowest
++/// layer (`SelectComputeGroup` of the paper).
++pub fn next_rows(ready: impl Iterator<Item = (usize, usize)> + Clone) -> Option<(usize, Vec<usize>)> {
++    let l = ready.clone().map(|r| r.1).min()?;
++    Some((l, ready.filter(|r| r.1 == l).map(|r| r.0).collect()))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn task(p: &mut Pending, row: usize, layer: usize, experts: &[usize], absent: &[usize]) {
++        p.add(row, layer, vec![], experts.iter().map(|&e| (e, 1.0)).collect(), |e| absent.contains(&e).then(|| vec![(e, 1)]));
++    }
++
++    #[test]
++    fn the_lowest_layer_is_read_first_then_the_chat_that_waits_for_the_least() {
++        let mut p = Pending::default();
++        task(&mut p, 0, 7, &[1, 2, 3], &[1]);
++        task(&mut p, 1, 5, &[4, 5, 6], &[4, 5, 6]);
++        task(&mut p, 2, 5, &[7, 8, 9], &[7, 8]);
++        let order: Vec<_> = std::iter::from_fn(|| p.next_fetch()).map(|f| (f.0, f.1)).collect();
++        assert_eq!(order, [(5, 7), (5, 8), (5, 4), (5, 5), (5, 6), (7, 1)]);
++    }
++
++    #[test]
++    fn two_chats_share_a_read_and_become_ready_together() {
++        let mut p = Pending::default();
++        task(&mut p, 0, 3, &[1, 2], &[1, 2]);
++        task(&mut p, 1, 3, &[2, 4], &[2]);
++        task(&mut p, 2, 4, &[2], &[]);
++        assert_eq!(p.fetches.len(), 2);
++        assert_eq!(p.next_group().iter().map(|t| t.row).collect::<Vec<_>>(), [2]); // runs ahead: its expert 2 is that of layer 4
++        assert_eq!(p.next_fetch().map(|f| f.1), Some(2));                          // chat 1 waits for one expert, chat 0 for two
++        p.fetched(3, 2);
++        assert_eq!(p.next_group().iter().map(|t| t.row).collect::<Vec<_>>(), [1]);
++        assert_eq!(p.next_fetch().map(|f| f.1), Some(1));
++        assert!(p.next_group().is_empty());
++        p.fetched(3, 1);
++        assert_eq!(p.next_group().iter().map(|t| t.row).collect::<Vec<_>>(), [0]);
++        assert!(p.fetches.is_empty() && p.next_fetch().is_none());
++    }
++
++    #[test]
++    fn the_card_takes_all_chats_that_are_ready_at_the_lowest_layer() {
++        assert_eq!(next_rows([(0, 4), (1, 3), (3, 3)].into_iter()), Some((3, vec![1, 3])));
++        assert_eq!(next_rows([].into_iter()), None);
++    }
++
++    struct Double;
++    impl HostExperts for Double {
++        fn ranges(&self, _: usize, _: &[usize]) -> Vec<(usize, usize)> { vec![] }
++        fn one(&mut self, il: usize, h: &[f32], sel: &[(usize, f32)]) -> &[f32] {
++            Box::leak(h.iter().map(|x| x * sel.iter().map(|s| s.1).sum::<f32>() + il as f32).collect::<Vec<_>>().into_boxed_slice())
++        }
++    }
++
++    #[test]
++    fn the_crew_reads_computes_and_answers_every_chat() {
++        let crew = Crew::new(|| Box::new(Double), true).unwrap();
++        let bytes = vec![1u8; 3 << 20];
++        let at = bytes.as_ptr() as usize;
++        for round in 0..20 {
++            crew.active(true);
++            for r in 0..4 { crew.submit(r, round + r % 2, vec![r as f32; 3], vec![(r, 0.5), (9, 1.5)], |e| vec![(at + e * 4096, 9000)]); }
++            for r in 0..4 {
++                let y = loop { if let Some(y) = crew.result(r, <[f32]>::to_vec) { break y; } assert!(!crew.broken()); };
++                assert_eq!(y, vec![2.0 * r as f32 + (round + r % 2) as f32; 3]);
++            }
++            crew.active(false);
++        }
++    }
++}

@@ -25,6 +25,7 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
        --tail-skip N   leaves out CPU experts that every token ranks at N or lower (answers change a little)
+       --short N       prompts below N tokens go word by word (32)
        --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
        bin/bun-engine rusting tune [run options] [--tokens N] [--fill N]
@@ -33,6 +34,9 @@ usage: bin/bun-engine rusting build                     compile it with patches/
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
                      prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken
                      Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, plan a night.
+                     At the end with 2, 4 and 8 chats at once (or --parallel N): total speed, how long a short message waits while a long prompt
+                     is read, a second question about the same text; writes runs/rusting/start-tuned-users.sh ("start rusting --users N")
                      --quick: only what mattered on a GTX 1660. A stopped run (Ctrl-C) goes on with the same command; --fresh starts over
        bin/bun-engine rusting tune --prompt [--goal N] [--fill N]
                      only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels take the time
@@ -74,7 +78,7 @@ LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEN
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
-          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--split": "--split"}
+          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
 
 
@@ -149,7 +153,7 @@ def run_parser(what):
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     for flag in VALUES:
-        ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip") else str)
+        ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip", "--short") else str)
     for flag in SWITCHES:
         ap.add_argument(flag, action="store_true")
     return ap

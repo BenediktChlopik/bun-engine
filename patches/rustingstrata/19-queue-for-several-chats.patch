@@ -1,0 +1,406 @@
+bun-engine: STRATA_QUEUE=1 (or the milliseconds a word may take; 1: 200), with --parallel: the queue rules of AgentServe (arXiv 2603.10342).
+A message with few tokens left to read goes before long prompts and is read between two pieces of a long one; how many tokens count as few
+follows the measured reading speed (1.5 s, 128 to 4096 tokens). A long prompt waits at most 20 s behind them. Between two pieces the other
+chats write only as long as they need for a word every 200 ms, at most as long as the piece took (the rule before). Only the order changes.
+The paper also divides the card's cores between reading and writing: not done, one card stream reads and writes here. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 0d109a4..9d5bd7f 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1026,6 +1026,8 @@ pub struct GpuModel<'a> {
+     /// prompt being read, which comes in up to three parts.
+     stage_rows: usize,
+     pf_total: usize,
++    /// bun-engine: `prefill_nested` is running.
++    pf_nested: bool,
+     pub gpu: Box<dyn Backend>,
+     layers: Vec<Layer>,
+     output_norm: Option<GpuTensor>,
+@@ -2480,7 +2482,7 @@ impl<'a> GpuModel<'a> {
+         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+-                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, hand: Vec::new(), ledger,
++                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, hand: Vec::new(), ledger,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+     }
+ 
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index ac7a6e9..97010ad 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -344,7 +344,9 @@ impl GpuModel<'_> {
+         }
+         let Some(chunk) = self.pf.as_ref().map(|p| p.chunk) else { return short(self) };
+         if tokens.len() < self.short { return short(self); }
+-        if let Err(e) = self.pf_grow(tokens.len()) {
++        if self.pf_nested {
++            // The buffer is the one of the prompt that this one interrupts.
++        } else if let Err(e) = self.pf_grow(tokens.len()) {
+             let now = self.pf.as_ref().map_or(0, |p| p.chunk);
+             crate::say!("prefill buffer: {e:#}; the prompt takes {now} tokens a pass");
+         }
+@@ -387,8 +389,10 @@ impl GpuModel<'_> {
+         }
+         drop(ple_pre);
+         // The prompt's routing predicts the reply's: place its hot experts now instead of 64 per adapt during decode.
+-        self.adapt_experts()?;
+-        self.lend_experts(false)?;
++        if !self.pf_nested {
++            self.adapt_experts()?;
++            self.lend_experts(false)?;
++        }
+         let s = self.tail();
+         let (g, ne) = (&s.gpu, s.m.cfg.n_embd);
+         let h = s.bufs["h"].addr();
+@@ -629,6 +633,39 @@ impl GpuModel<'_> {
+         r
+     }
+ 
++    /// bun-engine: `prefill_cached` for a short prompt in slot `slot` while a longer one of another slot is being read,
++    /// from its `between`: with the buffer that one has, which stays as it is, as do the experts' places.
++    pub fn prefill_nested(&mut self, slot: usize, owner: u64, tokens: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
++        let (cur, own) = (self.cur, self.owner);
++        self.use_slot(slot);
++        self.owner = owner;
++        self.pf_nested = true;
++        let r = self.prefill_cached_body(tokens, sys, keep, &mut |_| Ok(()));
++        self.pf_nested = false;
++        self.use_slot(cur);
++        self.owner = own;
++        r
++    }
++
++    /// Whether `prefill_nested` can take a prompt that ends at position `upto`: the buffer is there, and the room into which
++    /// a layer's K/V is copied (as long as the prompt being read) holds it.
++    pub fn nest_fits(&self, upto: usize) -> bool {
++        upto <= self.ctx && !self.pf_missing() && self.next.is_none() && self.pf_mrope.is_none()
++            && (self.stage_bytes(1).0 == 0 || self.kv_stage.is_none() || upto <= self.stage_rows)
++    }
++
++    /// The tokens of `ids` that a saved, stashed or parked state of `owner` holds, in whichever slot: for the order of
++    /// the queue only, `cache_begin` decides what is reused.
++    pub fn known_prefix(&self, ids: &[u32], owner: u64) -> usize {
++        let mut best = 0;
++        let mut see = |o: u64, v: &[u32]| if o == owner && v.len() > best && ids.starts_with(v) { best = v.len(); };
++        for s in 0..self.slots() { let (v, o) = self.slot_saved(s); see(o, v); }
++        if let Some(s) = &self.sys { see(self.sys_owner, &s.3); }
++        for q in &self.seqs { if let Some(s) = &q.sys { see(q.sys_owner, &s.3); } }
++        for p in &self.parked { see(p.owner, &p.ids); }
++        best
++    }
++
+     fn prefill_cached_body(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
+         -> anyhow::Result<(Vec<f32>, usize)> {
+         anyhow::ensure!(sys <= keep && keep < tokens.len(), "prefill_cached: sys {sys}, keep {keep} of {} tokens", tokens.len());
+@@ -637,7 +674,7 @@ impl GpuModel<'_> {
+         self.note_short_tokens(tokens);
+         let reused = self.cache_begin(tokens, keep)?;
+         crate::term::reused(reused);
+-        self.pf_total = tokens.len();
++        if !self.pf_nested { self.pf_total = tokens.len(); }
+         if sys > reused {
+             self.prefill_with(&tokens[reused..sys], between)?;
+             self.stash(&tokens[..sys])?;
+@@ -660,7 +697,7 @@ impl GpuModel<'_> {
+             }
+         }
+         let logits = self.prefill_with(&tokens[keep..], between)?;
+-        let resting = self.pf_end().unwrap_or_else(|e| { crate::say!("prefill buffer: {e:#}; the reply runs with the buffer it has"); false });
++        let resting = !self.pf_nested && self.pf_end().unwrap_or_else(|e| { crate::say!("prefill buffer: {e:#}; the reply runs with the buffer it has"); false });
+         if resting { if let Err(e) = self.adapt_experts() { crate::say!("prefill buffer: {e:#}; the experts stay where they are"); } }
+         self.ext_draft_sync_prompt(tokens)?;
+         if let Some(ng) = self.ngram.as_mut() { ng.begin(tokens); }
+diff --git a/src/lib.rs b/src/lib.rs
+index 0a104a4..2ec6cf6 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -32,6 +32,7 @@ pub mod cpu_moe;
+ pub mod expert_cache;
+ pub mod cpu_worker;
+ pub mod serve;
++pub mod serve_rules;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/main.rs b/src/main.rs
+index 0354586..3d481de 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6374,9 +6374,9 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
+ enum Job {
+     /// `prefill_cached` in a free slot; answers the logits, the tokens reused, the slot and when the prefill began.
+     /// `gone` is set when the client leaves while the chat waits for a slot; the chat is then dropped.
+-    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
++    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// `prefill_image_with` in a free slot, answered as `Chat`.
+-    Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
++    Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
+     Step { slot: usize, token: u32, logits: bool, back: std::sync::mpsc::Sender<anyhow::Result<(u32, Vec<f32>)>> },
+     /// The request is done with its slot.
+@@ -6415,12 +6415,12 @@ impl Client {
+     fn chat(&mut self, ids: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let ids = ids.to_vec();
+         #[cfg(feature = "cvec")] let cvec = self.cvec;
+-        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, #[cfg(feature = "cvec")] cvec, gone, back })
++        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
+     }
+     fn chat_image(&mut self, p: &vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let (p, embs, hashes) = (p.clone(), embs.to_vec(), hashes.to_vec());
+         #[cfg(feature = "cvec")] let cvec = self.cvec;
+-        self.submit(|owner, gone, back| Job::Image { p, embs, hashes, sys, keep, owner, #[cfg(feature = "cvec")] cvec, gone, back })
++        self.submit(|owner, gone, back| Job::Image { p, embs, hashes, sys, keep, owner, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
+     }
+     /// Send a prompt job and wait for its slot.
+     fn submit(&mut self, job: impl FnOnce(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>) -> Job)
+@@ -6471,6 +6471,8 @@ struct Sched {
+     since: Option<Instant>,
+     /// `Job::Slot`s, run before the next prefill.
+     slot_jobs: Vec<Job>,
++    /// bun-engine: `STRATA_QUEUE`.
++    queue: Option<rusting_strata::serve_rules::Queue>,
+ }
+ 
+ impl Sched {
+@@ -6481,8 +6483,16 @@ impl Sched {
+ 
+     /// The queued chat to start next: the one whose key holds the fewest slots, the oldest among those, so that one
+     /// customer's burst of requests does not hold back the others'. With one key (or none) it is the oldest.
+-    fn next_chat(&self) -> Option<usize> {
++    /// `STRATA_QUEUE`: before that, those with few tokens left to read.
++    fn next_chat(&self, g: &GpuModel) -> Option<usize> {
+         let holds = |o: u64| self.held.iter().zip(&self.who).filter(|&(&h, &w)| h && w == o).count();
++        if let Some(q) = &self.queue {
++            return (0..self.chats.len()).min_by_key(|&j| match &self.chats[j] {
++                Job::Chat { ids, keep, owner, came, .. } => (q.class(ids.len() - g.known_prefix(&ids[..*keep], *owner), came.elapsed()), holds(*owner), j),
++                Job::Image { owner, came, .. } => (q.class(usize::MAX, came.elapsed()), holds(*owner), j),
++                _ => (2, 0, j),
++            });
++        }
+         (0..self.chats.len()).min_by_key(|&j| (if let Job::Chat { owner, .. } | Job::Image { owner, .. } = &self.chats[j] { holds(*owner) } else { usize::MAX }, j))
+     }
+ 
+@@ -6510,6 +6520,45 @@ impl Sched {
+         }
+     }
+ 
++    /// bun-engine, `STRATA_QUEUE`: read the short prompts that wait, while a long one is being read into one of the slots
++    /// `taken`, as long as slots are free and all of them together stay within the budget.
++    fn short_ones(&mut self, g: &mut GpuModel, taken: &[usize], stats: &std::sync::Mutex<serve::Stats>) {
++        let Some(mut room) = self.queue.as_ref().map(|q| q.budget()) else { return };
++        while let Some(j) = self.next_chat(g) {
++            let Job::Chat { ids, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &self.chats[j] else { return };
++            let left = ids.len() - g.known_prefix(&ids[..*keep], *owner);
++            if left > room || !g.nest_fits(ids.len()) { return; }
++            #[cfg(feature = "cvec")]
++            if g.has_cvec() && *cvec != g.cvec_enabled() { return; }
++            let Some(sl) = (0..self.held.len()).filter(|i| !self.held[*i] && !taken.contains(i)).max_by_key(|&i| {
++                let (sv, o) = g.slot_saved(i);
++                (if o == *owner && ids[..*keep].starts_with(sv) { sv.len() } else { 0 }, std::cmp::Reverse(self.freed[i]))
++            }) else { return };
++            let Some(Job::Chat { ids, sys, keep, owner, gone, back, .. }) = self.chats.remove(j) else { return };
++            if gone.load(Relaxed) { continue; }
++            room -= left;
++            stats.lock().unwrap().slot_list[sl].begin(owner, ids.len());
++            let started = Instant::now();
++            let r = g.prefill_nested(sl, owner, &ids, sys, keep);
++            if let Some(q) = &mut self.queue { q.read(left, started.elapsed()); }
++            self.answer(g, sl, owner, r, started, &back, stats);
++        }
++    }
++
++    /// Send a prompt's result to its request, which then holds slot `sl` (not if it failed or the client has left).
++    fn answer(&mut self, g: &GpuModel, sl: usize, owner: u64, r: anyhow::Result<(Vec<f32>, usize)>, started: Instant,
++              back: &std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>, stats: &std::sync::Mutex<serve::Stats>) {
++        (self.held[sl], self.who[sl]) = (r.is_ok(), owner);
++        if back.send(r.map(|(l, u)| (l, u, sl, started))).is_err() && self.held[sl] {
++            self.held[sl] = false;
++            self.tick += 1;
++            self.freed[sl] = self.tick;
++        }
++        let snapshot = &mut stats.lock().unwrap().slot_list[sl];
++        if self.held[sl] { snapshot.advance(snapshot.n_prompt_tokens); }
++        else { *snapshot = idle_slot(g, sl); }
++    }
++
+     fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.decoding() || t.elapsed() >= Self::GATHER) }
+ 
+     /// One forward over the oldest steps (with more than `STEP_ROWS` slots decoding, each waits its turn), in slot order
+@@ -6524,6 +6573,7 @@ impl Sched {
+         let big = g.batch_cap() > 0 && self.steps.len() >= min;
+         let cap = if big { g.batch_cap() } else { rusting_strata::gpu_model::step_rows_max() };
+         let batch: Vec<_> = self.steps.drain(..self.steps.len().min(cap)).collect();
++        let t0 = Instant::now();
+         self.since = if self.steps.is_empty() { None } else { Some(Instant::now() - Self::GATHER) };
+         // Shifted image slots and architectures without batched decode use the single-slot forward. The scheduler
+         // may still serve multiple requests, interleaving their independent slot states.
+@@ -6548,6 +6598,7 @@ impl Sched {
+             Ok(rows) => for (b, l) in batch.into_iter().zip(rows) { let _ = b.3.send(Ok(l)); },
+             Err(err) => for b in batch { let _ = b.3.send(Err(serve::copy_err(&err))); },
+         }
++        if let Some(q) = &mut self.queue { q.step(t0.elapsed()); }
+     }
+ }
+ 
+@@ -6568,7 +6619,8 @@ impl Serving {
+         std::thread::scope(|sc| {
+             // Owned here, so that a panic drops the queued jobs' reply channels and the request threads end (the
+             // scope then joins them and the panic goes on).
+-            let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n], ..Default::default() });
++            let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n],
++                queue: rusting_strata::serve_rules::Queue::parse(std::env::var("STRATA_QUEUE").ok().as_deref()), ..Default::default() });
+             let mut open = true;
+             loop {
+                 while open && wake.is_none() && next.lock().unwrap().is_none() {
+@@ -6628,7 +6680,7 @@ impl Serving {
+                 // (the keys `prefill_image_with` matches), else the least recently used one. Taking the least
+                 // recently used slot outright sent every turn of a conversation that holds an image to another slot
+                 // than the one with its state: with several slots each turn prefilled from a stale or foreign state.
+-                if let Some(j) = s.next_chat().filter(|&j| matches!(s.chats[j], Job::Image { .. })) {
++                if let Some(j) = s.next_chat(g).filter(|&j| matches!(s.chats[j], Job::Image { .. })) {
+                     let Job::Image { p, hashes, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &s.chats[j] else { unreachable!() };
+                     let keep = if hashes.len() == p.images.len() { (*keep).min(p.ids.len() - 1) } else { 0 };
+                     let keys = p.cache_keys(hashes);
+@@ -6643,7 +6695,7 @@ impl Serving {
+                     if let Some(sl) = pick { adm.push((sl, s.chats.remove(j).unwrap())); }
+                 }
+                 while adm.len() < lim && !matches!(adm.first(), Some((_, Job::Image { .. }))) {
+-                    let Some(j) = s.next_chat() else { break };
++                    let Some(j) = s.next_chat(g) else { break };
+                     if !adm.is_empty() && !(fits(&s.chats[j]) && fits(&adm[0].1)) { break; }
+                     let Job::Chat { ids, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &s.chats[j] else { break };
+                     let Some(sl) = (0..n).filter(|&i| !s.held[i]).max_by_key(|&i| {
+@@ -6681,7 +6733,13 @@ impl Serving {
+                                 let mut st = self.stats.lock().unwrap();
+                                 for (sl, _) in &adm { st.slot_list[*sl].advance(g.slot_position(*sl)); }
+                             }
+-                            let end = Instant::now() + t0.elapsed();
++                            let pass = t0.elapsed();
++                            if s.queue.is_some() {
++                                s.take(&jobs, Duration::ZERO, g, &self.stats);
++                                s.short_ones(g, &adm.iter().map(|a| a.0).collect::<Vec<_>>(), &self.stats);
++                            }
++                            let turns = s.decoding().div_ceil(rusting_strata::gpu_model::step_rows_max());
++                            let end = Instant::now() + s.queue.as_ref().map_or(pass, |q| q.share(pass, turns));
+                             while s.decoding() > 0 && Instant::now() < end {
+                                 s.take(&jobs, s.wait().min(end.saturating_duration_since(Instant::now())), g, &self.stats);
+                                 if s.ready() { s.run(g); }
+@@ -6730,16 +6788,8 @@ impl Serving {
+                     };
+                     for ((sl, c), r) in adm.into_iter().zip(res) {
+                         let (Job::Chat { owner, back, .. } | Job::Image { owner, back, .. }) = c else { unreachable!() };
+-                        (s.held[sl], s.who[sl]) = (r.is_ok(), owner);
+                         // A client that left during the prefill takes no slot.
+-                        if back.send(r.map(|(l, u)| (l, u, sl, started))).is_err() && s.held[sl] {
+-                            s.held[sl] = false;
+-                            s.tick += 1;
+-                            s.freed[sl] = s.tick;
+-                        }
+-                        let snapshot = &mut self.stats.lock().unwrap().slot_list[sl];
+-                        if s.held[sl] { snapshot.advance(snapshot.n_prompt_tokens); }
+-                        else { *snapshot = idle_slot(g, sl); }
++                        s.answer(g, sl, owner, r, started, &back, &self.stats);
+                     }
+                     gpu_model_stats(g, &mut self.stats.lock().unwrap());
+                 }
+diff --git a/src/serve_rules.rs b/src/serve_rules.rs
+new file mode 100644
+index 0000000..4000ff6
+--- /dev/null
++++ b/src/serve_rules.rs
+@@ -0,0 +1,91 @@
++//! bun-engine: rules for `serve --parallel`, apart from the model so that they can be tested without a card.
++
++use std::time::Duration;
++
++/// `STRATA_QUEUE=1` (or the milliseconds a word may take, 200): the queue rules of AgentServe (arXiv 2603.10342). A
++/// prompt with few tokens left to read goes before long ones and is read between two passes of a long prompt; how many
++/// tokens count as few follows the measured reading speed; and between two passes of a long prompt the other chats
++/// write only as long as they need for a word every `word_ms`, at most as long as the pass took (the rule without it).
++/// The card is not divided, as the paper does. Only the order changes.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Queue { word_ms: f64, step_ms: f64, read_ms: f64 }
++
++impl Queue {
++    /// What a short prompt may hold up a long one, and how long a long prompt waits at most behind short ones.
++    const SHORT_MS: f64 = 1500.0;
++    pub const PATIENCE: Duration = Duration::from_secs(20);
++
++    pub fn parse(v: Option<&str>) -> Option<Queue> {
++        let n: f64 = v?.trim().parse().ok()?;
++        (n > 0.0).then_some(Queue { word_ms: if n == 1.0 { 200.0 } else { n }, step_ms: 0.0, read_ms: 0.0 })
++    }
++
++    fn mean(old: f64, new: f64) -> f64 { if old == 0.0 { new } else { 0.75 * old + 0.25 * new } }
++
++    /// A short prompt of `tokens` took `t`.
++    pub fn read(&mut self, tokens: usize, t: Duration) {
++        if tokens > 0 { self.read_ms = Self::mean(self.read_ms, t.as_secs_f64() * 1e3 / tokens as f64); }
++    }
++
++    /// A decode step took `t`.
++    pub fn step(&mut self, t: Duration) { self.step_ms = Self::mean(self.step_ms, t.as_secs_f64() * 1e3); }
++
++    /// The most tokens a prompt may have left to count as short.
++    pub fn budget(&self) -> usize {
++        if self.read_ms == 0.0 { 1024 } else { ((Self::SHORT_MS / self.read_ms) as usize).clamp(128, 4096) }
++    }
++
++    /// 0: next. 1: after the short ones.
++    pub fn class(&self, left: usize, waited: Duration) -> u8 { u8::from(left > self.budget() && waited < Self::PATIENCE) }
++
++    /// How long the chats that write (`turns` steps give each of them a word) run after a pass of a long prompt that
++    /// took `pass`.
++    pub fn share(&self, pass: Duration, turns: usize) -> Duration {
++        let word = self.step_ms * turns.max(1) as f64;
++        if word == 0.0 || word >= self.word_ms { return pass; }
++        // `pass + t` for `t / word` words must stay below `word_ms` each.
++        let t = pass.as_secs_f64() * 1e3 * word / (self.word_ms - word);
++        Duration::from_secs_f64(t.max(word) / 1e3).min(pass)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const fn ms(n: u64) -> Duration { Duration::from_millis(n) }
++
++    #[test]
++    fn queue_is_off_unless_asked() {
++        assert_eq!(Queue::parse(None), None);
++        assert_eq!(Queue::parse(Some("0")), None);
++        assert_eq!(Queue::parse(Some("x")), None);
++        assert_eq!(Queue::parse(Some("1")).unwrap().word_ms, 200.0);
++        assert_eq!(Queue::parse(Some("350")).unwrap().word_ms, 350.0);
++    }
++
++    #[test]
++    fn short_prompts_go_first_and_long_ones_do_not_starve() {
++        let mut q = Queue::parse(Some("1")).unwrap();
++        assert_eq!((q.class(1024, ms(0)), q.class(1025, ms(0)), q.class(90_000, Queue::PATIENCE)), (0, 1, 0));
++        // 3 ms a token: 500 tokens in 1.5 s
++        q.read(400, ms(1200));
++        assert_eq!(q.budget(), 500);
++        q.read(0, ms(1200));
++        assert_eq!(q.budget(), 500);
++        for _ in 0..50 { q.read(100, ms(10_000)); }
++        assert_eq!(q.budget(), 128);
++    }
++
++    #[test]
++    fn the_writers_get_what_they_need_and_never_more_than_before() {
++        let mut q = Queue::parse(Some("200")).unwrap();
++        assert_eq!(q.share(ms(3000), 1), ms(3000)); // nothing measured yet: as without the rules
++        q.step(ms(50));
++        // 1 s of writing gives 20 words in 4 s: one every 200 ms
++        assert_eq!(q.share(ms(3000), 1), ms(1000));
++        assert_eq!(q.share(ms(3000), 2), ms(3000));
++        assert_eq!(q.share(ms(3000), 4), ms(3000)); // a word already takes 200 ms
++        assert_eq!(q.share(ms(60), 1), ms(50));     // at least one step
++        assert_eq!(q.share(ms(20), 1), ms(20));
++    }
++}

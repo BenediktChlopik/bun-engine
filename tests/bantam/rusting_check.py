@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """scripts/rusting.py with a stand-in engine, cargo and nvidia-smi: the card, the command and the refusals. No GPU, no model."""
+import fnmatch
 import glob
 import json
 import os
@@ -8,7 +9,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 failed = []
@@ -45,7 +47,7 @@ def serve(args):
                   "kprof: qsa_attn g8x2z1 b256   50.00  10  9.00  5.0%\nkprof: gemm_iq3 g1x1z1 b256   200.00  10  9.00  20.0%", flush=True)
             os._exit(0)
         signal.signal(signal.SIGTERM, end)
-    drafts = value("--mtp") not in (None, "0")
+    drafts, chats = value("--mtp") not in (None, "0"), int(value("--parallel") or 1)
     other = env.get("BREAK") == "1" and env.get("STRATA_MOE_PREFETCH") == "1" or env.get("LOOSE") == "1" and drafts
     if env.get("STRATA_FIXED_EXPERTS") and env.get("UNSTEADY"):
         other = os.getpid()
@@ -76,12 +78,17 @@ def serve(args):
             if n > 15000 and value("--vram-margin") == "256":  # the experts took the room that a long prompt needs
                 os._exit(1)
             long = n > 5000
+            speed = gen
+            if chats > 1:  # 2 / 4 / 8 chats write 40 / 52 / 48 tok/s together
+                speed = ({2: 40, 4: 52}.get(chats, 48) + 5 * ("STRATA_RIGHT_SIZE" in env) - 9 * (env.get("STRATA_STEP_ROWS") == "2")) / chats
+                asks_again = text.endswith("the last one?")
+                time.sleep(0.4 if long and not asks_again else 0.2 * ("STRATA_CKPT" not in env) if asks_again else 0.15 * ("STRATA_QUEUE" not in env) if text == "Say OK." else 0)
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER") else 1)
             self.reply({"choices": [{"message": {"content": "%s %s" % (other, text[:1000])}}],
-                        "timings": {"predicted_per_second": gen + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "85"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
+                        "timings": {"predicted_per_second": speed + 10 * (long and value("--kv") == "q4") + 2 * (long and env.get("STRATA_KV_BLOCK_CACHE") == "85"), "predicted_n": body["max_tokens"], "prompt_per_second": pp,
                                     "prompt_n": n - had, "cache_n": had, "prompt_ms": 1000 * (n - had) / pp}})
 
-    HTTPServer(("127.0.0.1", int(value("--addr").split(":")[1])), H).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", int(value("--addr").split(":")[1])), H).serve_forever()
 
 
 if sys.argv[1:2] == ["--serve"]:
@@ -98,6 +105,7 @@ with tempfile.TemporaryDirectory() as d:
                 RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="", RUSTING_SRC=d + "/source")
     os.mkdir(d + "/source")
     base.pop("Q4_HOST", None)
+    base["TUNE_HEAD_START"] = "0.1"
     for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
         base.pop(name, None)
 
@@ -227,10 +235,29 @@ with tempfile.TemporaryDirectory() as d:
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
           and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16")] == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on"], str(ends) + out)
+    users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
+    check("tune: then with several chats at once, without drafts, into a file of its own", all(x in users for x in ("--parallel 4", "STRATA_QUEUE=1", "STRATA_CKPT=1", "STRATA_RIGHT_SIZE=1"))
+          and not any(x in users for x in ("--mtp", "--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
+    check("tune: what is for several chats is not in the file for one", "--parallel" not in line and "STRATA_QUEUE" not in line, line)
+    r = subprocess.run(["bash", d + "/state/start-tuned-users.sh", "--dry-run", "--parallel", "3"], capture_output=True, text=True, env=dict(base, **fast))
+    check("the file for several users starts, a number of your own wins", r.returncode == 0 and "--parallel 3" in r.stdout and "STRATA_QUEUE=1" in r.stdout, r.stdout + r.stderr)
+    check("tune tries the prompts layer by layer, the kernels, the CPU's part of the window", all(x in out for x in ("layer by layer, 8192", "kernels: wider loads", "window in RAM: its CPU part waits", "word by word")), out)
     known = "".join(open(ROOT + "/scripts/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
+    # every setting of the engine: tried, set by "run", or in LEFT_OUT with the reason
+    sys.path.insert(0, ROOT + "/scripts")
+    import rusting_tune  # noqa: E402
+    left_out = " ".join(rusting_tune.LEFT_OUT.values()).split()
+    source = ROOT + "/third_party/rustingstrata/src"
+    if os.path.isdir(source):
+        every = {n for p in glob.glob(source + "/**/*.rs", recursive=True) for n in re.findall(r'"STRATA_(\w+)"', open(p).read())}
+        odd = sorted(n for n in every if not re.search("STRATA_" + n + r"\b", known) and not any(fnmatch.fnmatch(n, x) for x in left_out))
+        check("tune: every setting of the engine is tried or left out for a reason", len(every) > 200 and not odd, str(odd))
+        both = sorted(x for x in left_out if "*" not in x and x in every and re.search('"STRATA_' + x + r'"\s*:', open(ROOT + "/scripts/rusting_tune.py").read()))
+        check("tune: nothing is tried and left out at once", not both, str(both))
+    known += " " + " ".join("STRATA_" + x for x in left_out)
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
     known += " STRATA_DRAFTBRIDGE STRATA_SPECFIT"  # --bridge, --specfit
-    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE"  # for tests
+    known += " STRATA_LEND_CHECK STRATA_FORCE_AVX2 STRATA_IQ3_FAST_ALL STRATA_MTP_TRACE STRATA_TEST_WORKER_DELAY"  # for tests
     known += " STRATA_LORA_HOST STRATA_KV_WINDOW STRATA_NO_DP4A STRATA_SCALAR"  # the engine's own, in a line that a patch moves
     left = sorted(n for n in names if not re.search(n + r"\b", known))
     check("run or tune knows every switch that a patch reads", len(names) > 20 and not left, "%s missing of %s" % (left, sorted(names)))

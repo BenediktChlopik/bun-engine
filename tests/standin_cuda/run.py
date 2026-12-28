@@ -7,6 +7,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engi
        run.py sessions PROGRAM [CTX CHUNK DRAFTS SLOTS]
            several chats, one after the other and two at once, on a tiny random model. PROGRAM is the engine's example "session_check"
            (cargo build --example session_check). Same lines as with other settings = same results. Takes minutes
+       run.py users ENGINE [-- engine options]
+           its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
+           long prompt again with another end. Prints the answers, then who was answered when. Same answers = same results
 STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
 FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
@@ -17,8 +20,12 @@ import json
 import os
 import random
 import re
+import socket
 import subprocess
 import sys
+import threading
+import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -39,6 +46,12 @@ def prepare(hole):
     for so in glob.glob(OUT + "/cache/*.so"):  # kernels that an older version of these files made
         if not newer(so, *(HERE + "/" + f for f in ("cc.sh", "gen.py", "host.h", "runtime.inc"))):
             os.remove(so)
+    for made in glob.glob(OUT + "/cache/rusting_strata/*.cubin"):  # what the engine keeps of them is the path of such a file
+        with open(made, "rb") as f:
+            if not os.path.exists(f.read().strip(b"\0").decode(errors="replace")):
+                os.remove(made)
+    if not os.path.islink(OUT + "/libcuda.so"):  # the engine asks for this name first, and a PC with CUDA has one of its own
+        os.symlink("libcuda.so.1", OUT + "/libcuda.so")
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
         subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
@@ -46,11 +59,66 @@ def prepare(hole):
     return model, env
 
 
+def users(program, model, env, options):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    url = "http://127.0.0.1:%d" % port
+    open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    env.setdefault("STRATA_FIXED_EXPERTS", "1")
+    env.setdefault("FK_MEM", "2000")
+    env.setdefault("STRATA_EXPERT_MB", "40")
+    log = open(OUT + "/users.log", "w")
+    p = subprocess.Popen([program, "serve", "--gpu", "--backend", "cuda", "--model", model, "--ctx", "1024", "--chunk", "64", "--parallel", "4", "--mtp", "0", "--vram-margin", "256",
+                          "--addr", "127.0.0.1:%d" % port, "--no-webui"] + options, env=env, stdout=log, stderr=log)
+    r = random.Random(3)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    long = words(85)
+    chats = [("a", 0, words(20), 24), ("b", 0, words(24), 24), ("long", 1, long + " one", 4), ("short", 8, words(12), 4), ("again", 14, long + " two " + words(3), 4)]
+    got, began = {}, time.time()
+
+    def ask(name, after, text, n):
+        time.sleep(after)
+        body = {"messages": [{"role": "user", "content": text}], "max_tokens": n, "temperature": 0, "ignore_eos": True}
+        t = time.time()
+        try:
+            a = json.load(open_url(urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=1500))
+            got[name] = (a["choices"][0]["message"], a.get("timings", {}), t - began, time.time() - began)
+        except Exception as e:
+            got[name] = (str(e), {}, t - began, time.time() - began)
+
+    try:
+        while True:
+            if p.poll() is not None:
+                sys.exit("the server ended: see %s/users.log" % OUT)
+            try:
+                if json.load(open_url(url + "/health", timeout=2)).get("status") == "ok":
+                    break
+            except OSError:
+                pass
+            time.sleep(0.5)
+        began = time.time()
+        threads = [threading.Thread(target=ask, args=c) for c in chats]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        p.terminate()
+        p.wait()
+    for name, *_ in chats:
+        print("%-6s %s" % (name, json.dumps(got[name][0], sort_keys=True)))
+    print("answered, seconds after it was sent: " + ", ".join("%s %.0f (%s of %s tokens new)" % (n, g[3] - g[2], g[1].get("prompt_n"), (g[1].get("prompt_n") or 0) + (g[1].get("cache_n") or 0))
+                                                             for n, g in sorted(got.items(), key=lambda x: x[1][3])), file=sys.stderr)
+
+
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
+    if what == "users":
+        return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "sessions":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")
         env.setdefault("FK_MEM", "2000")  # the engine fills the whole card, and here that is RAM

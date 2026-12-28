@@ -825,7 +825,7 @@ bin/bun-engine start rusting                    # check: "ready   : http://127.0
 ```bash
 bin/bun-engine stop rusting
 bin/bun-engine rusting tune --quick             # about 16 settings. Check: "best    :" and "goal    :"
-bin/bun-engine rusting tune                     # about 45, with every patch: plan several hours. Uses the results of --quick; Ctrl-C stops, the same command goes on
+bin/bun-engine rusting tune                     # about 100, every setting that can matter here: plan a night. Uses the results of --quick; Ctrl-C stops, the same command goes on
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
 bin/bun-engine start rusting                    # now with the tuned settings
 ```
@@ -871,6 +871,11 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). For an RTX 2060 there are none yet.
   `--quick` tries what gained there: 1 and 2 drafts, DraftBridge, experts that change places later, 85 MB of the window on the card. `--fill 70000` measures behind as long a prompt.
 
+  | every other setting of the engine that can matter on this card: how prompts place and copy experts, prompts [layer by layer](#several-users-at-once-and-faster-prompts-which-papers-fit), kernel shapes, how the CPU waits for the card, huge pages, the CPU's part of a window in RAM | kept if faster, only told where answers change a little |
+  | at the end 2, 4 and 8 chats at once with patches 19, 21, 22 and 24: total speed, how long a short message waits behind a long prompt, a second question about the same text | written to `runs/rusting/start-tuned-users.sh`; `start rusting --users N` uses it |
+
+  What it leaves out, and why, is listed in [`rusting_tune.py`](scripts/rusting_tune.py) (`LEFT_OUT`); a test compares that list with the engine's source.
+
   `rusting tune --prompt` works on reading alone, on top of the above, with prompts of 8,000 tokens (`--goal N` stops at N tok/s). The engine's own search
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. `--kv-host all` keeps the window in RAM. In the engine's own table for a GTX 1660 SUPER at 256K
   that is the fastest choice, best with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.
@@ -905,7 +910,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   computed about 1.9 times as fast (3.8 → 7.3 GB/s, measured on two cores of an Intel Xeon with the code that a Ryzen uses). **None of this has run on a
   graphics card, and the effect on tok/s is not measured.** Bigger pieces helped others: 618 → 1,120 tok/s from 512 to 2,048 on an RTX 3060 Laptop with 6 GB
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222)).
-- **Several chats at once:** `bin/bun-engine start rusting --parallel 2`. Each has the whole 256K window, its RAM grows with its length, and chats put aside may take 2 GB of
+- **Several chats at once:** `bin/bun-engine start rusting --users 2`, with [switches of its own](#several-users-at-once-and-faster-prompts-which-papers-fit). Each has the whole 256K window, its RAM grows with its length, and chats put aside may take 2 GB of
   RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). There are no MTP drafts then.
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](patches/rustingstrata/README.md),
@@ -1020,6 +1025,54 @@ attention (1.5 % of the time of a 32K prompt on a GTX 1650); replacing a missing
 
 **Measure first** ([commands per card](<reports/RustingStrata schneller auf 1660 und 2060.md#testreihenfolge-für-jede-karte>)): the 28-32 tok/s come from a PC with a Ryzen 5 2600, a SATA SSD and 31 GB of RAM. Whether the CPU, PCIe or the SSD is the limit on the target PC (Ryzen 7 5800X, NVMe, 16 GB) is unknown,
 and it decides which table counts. `--set STRATA_PF_PROF=1` prints where a prompt's time goes.
+
+##### Several users at once and faster prompts: which papers fit
+
+Searched and read on 28 December 2026 (★ = passages read, not only the abstract). **The six chosen ones are built** as [patches 19 to 24](patches/rustingstrata/README.md), each with a switch of its own and off
+unless asked. **None has run on a card, and no speed is measured.** No paper measured a 6 GB card.
+
+**Where RustingStrata stands today** ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/src/main.rs), [its own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md)):
+
+- With `--parallel N` up to 4 chats share a step. On an RTX 3060 with Qwen4 (Q5_K_M, 30 GB of RAM) 1 / 2 / 4 / 8 chats wrote 44 / 62 / 73 / 72 tok/s in total: **more than 4 at once gain nothing.**
+- Prompts are read one after the other, and between two pieces the other chats write for as long as the piece took. Bigger pieces read faster but stop the others longer: 4,096 tokens paused them for 2.2 s, 512 for 0.4 s.
+- There are no MTP drafts, and the checkpoints inside a long prompt exist for one chat only.
+
+**What is built, and how to turn it on:** `bin/bun-engine rusting tune` tries all of it with 2, 4 and 8 chats and keeps what is faster. By hand:
+
+```bash
+bin/bun-engine rusting run --parallel 4 --set STRATA_QUEUE=1 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
+```
+
+| Patch | Switch | For | What differs from the paper |
+|---|---|---|---|
+| 19 AgentServe | `STRATA_QUEUE=1` | a short message is answered while a long prompt is being read | only the order; the card is not divided |
+| 20 Layered Prefill | `STRATA_PF_WAVE=1` | faster prompts: experts are copied once for 8,192 tokens instead of once for 2,048 | the experts of a layer come over PCIe; needs about 0.6 GB more of the experts' video memory while a prompt is read |
+| 21 FrontierReplay, HiState | `STRATA_CKPT=1`, `STRATA_CKPT_DIR=DIR` | another question about the same long text starts from what is already read; also for a second chat of the same key | the points lie every 4,096 tokens (with patch 20 every 8,192) |
+| 22 BigRabbit | `STRATA_RIGHT_SIZE=1` | the best number of chats per step, found while running | the others take turns instead of being parked |
+| 23 Ostinato | `STRATA_SHORT_CPU=1` | messages below 256 tokens: the CPU computes the missing experts, nothing is copied | one card; **answers can differ slightly** |
+| 24 Bevy | `STRATA_RUN_AHEAD=1` | chats do not wait for each other's experts, layer by layer | a missing expert goes into the RAM and to the CPU, not to the card |
+
+| | Paper | Idea | What its authors measured | Same answers? | For us |
+|---|---|---|---|---|---|
+| **1** | [Layered Prefill](https://arxiv.org/abs/2510.08055) ★ | read the prompt layer by layer, not piece by piece: each layer's experts are loaded once for the whole prompt, and other chats write between two layers | 39 % fewer expert loads on long prompts, first token after 1.24 instead of 3.00 s, on H100s that hold the whole model. With pieces of 2,048 tokens it was no faster there | yes | **both goals at once.** Here experts come over PCIe, so repeated loading costs far more than in the paper |
+| **2** | [BigRabbit](https://arxiv.org/abs/2612.22935) ★, [code](https://github.com/ProjectDMX/BigRabbit) | finds the best number of chats per step while running, and parks the newest in RAM when there are too many | up to 1.75x Strata's total, 64 sessions, RTX 4090 and larger. For Qwen3.6-35B the best number fell from 16 to 4 as chats grew from 1K to 30K tokens | not stated | small first step: measure the best number per PC. All of it is 12,900 lines |
+| **3** | [AgentServe](https://arxiv.org/abs/2603.10342) ★ | new long prompts wait in their own queue, short additions go first, within a budget that follows the writing speed | first token up to 2.8x sooner, writing up to 2.7x steadier; models that fit the card (RTX A5000, 5090) | not stated; only the order changes | the queue rules only, not the splitting of the card. Smallest change of all |
+| **4** | [FrontierReplay](https://arxiv.org/abs/2611.26020) ★, [HiState](https://arxiv.org/abs/2610.41508) ★ | more points from which a chat can be continued, for models with recurrent layers like Qwen4; HiState keeps them on the SSD | FrontierReplay: median first token 16-46 % sooner on Qwen3.5-9B. HiState: the slowest 1 % up to 5.73x sooner (H100) | FrontierReplay: yes, except at near ties | checkpoints for every chat, and one shared system prompt for all users of a key |
+| 5 | [Ostinato](https://arxiv.org/abs/2611.11533) ★ | additions below 512 tokens: experts on the card there, the others on the CPU, nothing copied | wait after a tool call 47-55 % shorter (four RTX 4090D) | its stated aim | close to `--prefill-cpu`; new would be the limit by length |
+| 6 | [Bevy](https://arxiv.org/abs/2611.04794) ★ | chats whose experts are there run ahead while the others wait for theirs | up to 3.46x llama.cpp in total, on machines with shared memory | yes | only if the SSD is the limit (16 GB of RAM); a large change |
+
+**Why number 1 first, an estimate:** a prompt of 22,500 tokens in pieces of 512 passes all layers 44 times. If about 12 GB of experts are not on the card, that is some 500 GB over PCIe 3.0, more than 40 of the 61.5 s
+that gredo11dev measured with 1.9.0. Pieces of 2,048 tokens (our patch 16) need about 11 s for it, layer by layer about 1 s, or about 3 s in three rounds as patch 20 does. The price is a buffer for the tokens between two layers; ours lies on the card (32 KB per token), so 8,192 tokens at once.
+The computing itself does not get faster, so measure first with `--set STRATA_PF_PROF=1` whether loading really is the brake.
+
+**Checked without a card,** on a stand-in for the driver with a tiny model: with 19, 20, 21 and 24 every chat gets the same bits as without them (four chats at once, half of the experts not on the card, a slow SSD imitated, also with MTP drafts for 20).
+With 23 the last digits differ, as intended. Memory at 256K on 6 GB: reading layer by layer borrows 1,110 instead of 530 MB from the experts while a prompt is read (997 instead of 1,482 of them stay on the card). **It says nothing about speed.**
+The engine's server, asked by five users at once, answered the same with and without the switches; the short message came before the long prompt instead of after it.
+
+**Next:** measure on a card, first `--parallel 1, 2, 4` without the switches, then with them. `rusting tune` does both in one night.
+
+**Not taken:** [PDScope](https://arxiv.org/abs/2610.39216) ★ needs a predictor trained per model and was compared at 24 GB; [TideKV](https://arxiv.org/abs/2610.24499) ★ reads layer by layer too but throws parts of the window away; [Suffix Replay](https://arxiv.org/abs/2609.33477) is simpler than
+FrontierReplay but lost 13-17 % on a long-text test (measured by FrontierReplay's authors); [VAMP](https://arxiv.org/abs/2609.13537) ★ moves the border between experts and window on the card, and at 256K our window is in RAM.
 
 Uses RustingStrata by Vasyl Trefilov.
 
@@ -2902,7 +2955,7 @@ Tap your answer to open the next question.
 <summary>Reopening an old chat takes long</summary>
 <blockquote>
 
-- [HiState](https://arxiv.org/abs/2610.41508), and category 4 below. Not built yet
+- [HiState](https://arxiv.org/abs/2610.41508), and category 4 below. In RustingStrata as `STRATA_CKPT_DIR` ([patch 21](patches/rustingstrata/README.md)), never run on a card
 
 </blockquote>
 </details>
@@ -2911,7 +2964,7 @@ Tap your answer to open the next question.
 <summary>Several requests at once are slow</summary>
 <blockquote>
 
-- [BigRabbit](https://arxiv.org/abs/2612.22935), not built yet; exactness not checked
+- Six papers compared for RustingStrata: [which fit](#several-users-at-once-and-faster-prompts-which-papers-fit). None is built yet
 
 </blockquote>
 </details>
@@ -3529,9 +3582,10 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are fourteen [patches](patches/rustingstrata/README.md) from three forks, nine papers and Strata, each its own
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are twenty-four [patches](patches/rustingstrata/README.md) from three forks, sixteen papers and Strata, each its own
       switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, the kernel changes of `9c9cfa1c`.
+- [ ] **RustingStrata for several users, and faster prompts** ([what is built](#several-users-at-once-and-faster-prompts-which-papers-fit)): six papers as patches 19 to 24, off unless asked. **Open: all of it on a card.** `rusting tune` measures them with 2, 4 and 8 chats.
 - [ ] **RustingStrata on this PC:** `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. Measured so far only on gredo11dev's PC with 31 GiB of RAM;
       with 16 GB, and with a full 256K prompt, nothing is known. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
@@ -3859,7 +3913,8 @@ The list with explanations is under [Research ideas](#-research-ideas-december-2
 | CECAR, PSR, AcceptMoE | none | the same (patches 07 and 08); they change the answers, so `rusting tune` only tells what they give |
 | LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, never run on a card; for Strata measuring tools only, the engine change is open (section 4) |
 | StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype tried, no advantage (section 8) |
-| HybridSpec, XGrammar-2, HiState, BigRabbit | none | not built |
+| AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; never run on a card |
+| HybridSpec, XGrammar-2 | none | not built |
 
 ### Built, never run for real
 
@@ -4121,6 +4176,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[RustingStrata for several users at once, and faster prompts](#several-users-at-once-and-faster-prompts-which-papers-fit):** ten papers read in parts, six of them built as patches 19 to 24: short messages first, prompts layer by layer,
+  checkpoints for every chat, the right number of chats per step, short messages on the CPU, and chats that run ahead of each other. Off unless asked. **Never run on a card.**
+- **`rusting tune` goes through every setting** of the engine and of our patches that can matter on the card, about 100 starts, and at the end through 2, 4 and 8 chats at once. `--quick` stays at about 17.
 - **All of Bantam's engine changes are patches on our llama.cpp now** ([list](patches/llama.cpp/README.md)): the last two are uploading the next layer's experts ahead (15) and attention that reads only the
   chosen cells with the window in RAM (16). Without 16 our build copied the whole window to the card for every token then. Same answers on a software GPU, **never run on a card.** After an update: `bun-engine build`.
 - **No engine code in this repository any more, only patches.** The own engine (before: `host/` and `fpga/`) is [TritFabric](https://github.com/flufy3d/TritFabric) as a submodule with [four patches](patches/tritfabric);
@@ -4129,7 +4187,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **The install guide opens a [pool with Qwen4 and Muse](#pool-qwen-muse)**, one of them loaded at a time because of the 16 GB of RAM. The speed tables also show **input tok/s**, how fast a new prompt is read.
 - **RustingStrata on two cards** ([how](#rusting-two-cards)): one Qwen4 on each card, or one on both (`start rusting --gpu all`, `pool mode ... --engine rusting`). For one model on an RTX 2060 and a GTX 1660
   the simulated plan holds 6,026 instead of 1,871 experts in video memory at 256K. Never run on real cards.
-- **[RUSTING_PATCHES.md](RUSTING_PATCHES.md)**: what the 18 patches do, which are on, which overlap (none is there twice) and how each was checked. **Fixes:** patches 03 and 10 together could
+- **[RUSTING_PATCHES.md](RUSTING_PATCHES.md)**: what the patches do, which are on, which overlap (none is there twice) and how each was checked. **Fixes:** patches 03 and 10 together could
   end in NaN, that is in nonsense, when the window outgrew a buffer (`rusting tune` tried just that pair); `--parallel` counted 66 MB per chat too much.
 - **`rusting tune` tries every patch that fits the card** and says at the end what became of each; on an RTX 2060 it keeps patch 06 if it is faster. A finished `--quick` counts for the full run.
 - **`rusting tune` uses what a GTX 1660 showed with Strata** ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39), [table](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)): it tries 85 MB of the window on the card first, `--quick` also tries 2 drafts and later expert

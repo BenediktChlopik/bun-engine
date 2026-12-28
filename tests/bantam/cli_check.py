@@ -530,7 +530,7 @@ def engine_checks(d, env, cli):
     r, words, shown = begun("qwen")
     check("... measured with other cards: the usual one", words == "strata run --port P" and "measured with other cards" in shown, words + shown)
     check("--users: each engine's own word", begun("qwen", "--users", "2")[1] == "strata run --port P --parallel 2"
-          and begun("muse", "--users", "3")[1] == "muse --port P --users 3")
+          and begun("muse", "--users", "3")[1] == "muse --port P --users 3" and begun("rusting", "--users", "2")[1] == "rusting run --port P --parallel 2")
     adapter = d + "/adapter.gguf"
     open(adapter, "w").close()
     check("--lora goes to llama.cpp", begun("qwen", "--lora", adapter)[1] == "cluster --mtp --ctx 262144 --port P -- --lora " + adapter)
