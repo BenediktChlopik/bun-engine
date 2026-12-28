@@ -1,9 +1,9 @@
 bun-engine: STRATA_LEND_PREFILL=1: the buffer for reading prompts holds experts while a reply is written, and gives the room back before the
 next prompt. For one chat at a time and a fixed --chunk ("--chunk dynamic" does this its own way). STRATA_LEND_CHECK=1 compares every lent
 expert with the model file at each change. After eiselems/RustingStrata, commit e7a31c79 by Marcus Eisele, moved to 1.9.1; there it is on by
-default. Ours: off by default, the refusals, 64-bit addresses in moe_prefetch, a test with a stand-in card. Never run on a GTX 16 or RTX 20
-(its author measured an RTX 3070). RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this
-patch; the patch is under the same licence).
+default. Ours: off by default, the refusals, the buffer cleared also when the pools are resized (else the next prompt ended in NaN), 64-bit
+addresses in moe_prefetch, a test with a stand-in card. Never run on a GTX 16 or RTX 20 (its author measured an RTX 3070). RustingStrata
+1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
 index ad594b2d..058d06b3 100644
@@ -19,7 +19,7 @@ index ad594b2d..058d06b3 100644
      for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < lines; i += gridDim.x * blockDim.x)
          asm volatile("prefetch.global.L2 [%0];" ::"l"(p + ((size_t)i << 7)));
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index bd28dd4f..e5ec878c 100644
+index bd28dd4f..bc7548d3 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
 @@ -56,7 +56,22 @@ pub struct LayerExperts {
@@ -82,16 +82,23 @@ index bd28dd4f..e5ec878c 100644
          if mapped { return Ok(cache); }
          cache.fill(m, gpu, true)?;
          cache.full = (cache.slot_bytes_total(), cache.slots());
-@@ -405,6 +422,8 @@ impl ExpertCache {
+@@ -405,8 +422,15 @@ impl ExpertCache {
          if want.iter().zip(&self.pools).all(|(&w, p)| w == p.buf.len() / p.slot_bytes) { return Ok(false); }
          for l in self.layers.iter_mut().flatten() { l.table.fill(-1); }
          self.pools.clear();
 +        // The new pools sit elsewhere: the slab's slots would not line up with them any more.
-+        if self.lend.take().is_some() { crate::say!("expert slots: resized, the prefill slab is no longer lent"); }
++        let lent = self.lend.take();
          // Queued work may still read the old pools; the backend frees them for good at this sync.
          gpu.sync_freed()?;
++        if let Some(l) = lent {
++            crate::say!("expert slots: resized, the prefill slab is no longer lent");
++            // The prefill gets it as `lend_out` leaves it.
++            if !l.out { gpu.memset(&l.buf)?; }
++        }
          self.pools = {
-@@ -723,7 +742,22 @@ impl ExpertCache {
+             let _strict = crate::backend::strict_margin();
+             alloc_pools(gpu, &self.specs, frac, 1, self.margin)?
+@@ -723,7 +747,22 @@ impl ExpertCache {
                  return Ok(());
              }
          }
@@ -115,7 +122,7 @@ index bd28dd4f..e5ec878c 100644
          if sync { self.sync_table(gpu, il)?; }
          Ok(())
      }
-@@ -744,7 +778,8 @@ impl ExpertCache {
+@@ -744,7 +783,8 @@ impl ExpertCache {
      pub fn mat_addrs(&self, lx: &LayerExperts) -> [(u64, usize); 3] {
          match lx.host {
              Some(h) => [0, 1, 2].map(|i| (h[i], lx.mats[i].bytes)),
@@ -125,7 +132,7 @@ index bd28dd4f..e5ec878c 100644
          }
      }
      pub fn mapped(&self) -> bool { self.mapped }
-@@ -752,6 +787,116 @@ impl ExpertCache {
+@@ -752,6 +792,116 @@ impl ExpertCache {
      pub fn mapped_bytes(&self) -> usize {
          if self.mapped { self.layers.iter().flatten().map(|l| l.mats.iter().map(|m| m.bytes).sum::<usize>()).sum::<usize>() * self.n_expert } else { 0 }
      }
@@ -242,7 +249,7 @@ index bd28dd4f..e5ec878c 100644
      /// Cache slot of expert `e` in layer `il`, or -1.
      pub fn slot(&self, il: usize, e: usize) -> i32 { self.layers[il].as_ref().map_or(-1, |l| l.table[e]) }
      pub fn resident(&self, il: usize, e: usize) -> bool { self.layers[il].as_ref().is_some_and(|l| l.table[e] >= 0) }
-@@ -781,7 +926,8 @@ impl ExpertCache {
+@@ -781,7 +931,8 @@ impl ExpertCache {
      pub fn prefetch_geom(&self, il: usize) -> Option<(u64, u64, usize, usize)> {
          let lx = self.layer(il).filter(|_| !self.mapped)?;
          let p = &self.pools[lx.pool];
@@ -252,7 +259,7 @@ index bd28dd4f..e5ec878c 100644
      }
  
      pub fn record(&mut self, il: usize, ids: &[i32]) {
-@@ -1268,13 +1414,13 @@ pub(crate) mod tests {
+@@ -1268,13 +1419,13 @@ pub(crate) mod tests {
              for e in 0..k { table[e] = e as i32; }
              ls[il] = Some(LayerExperts { pool: p, mats, table, table_dev: Buf::new(0, 4 * n, ()), host: None });
              let owner = (0..k).map(|e| (il, e)).collect();
@@ -268,7 +275,7 @@ index bd28dd4f..e5ec878c 100644
      }
  
      /// A decode step while the buffer was grown swapped a parked expert in for a resident one, its pool had one host
-@@ -1319,6 +1465,48 @@ pub(crate) mod tests {
+@@ -1319,6 +1470,48 @@ pub(crate) mod tests {
          let _ = std::fs::remove_file(&path);
      }
  
@@ -317,7 +324,7 @@ index bd28dd4f..e5ec878c 100644
      #[test]
      fn pool_slots_keep_the_floor_and_the_ceiling() {
          assert_eq!(pool_slots(0.0, 256, 1), 1);
-@@ -1332,7 +1520,7 @@ pub(crate) mod tests {
+@@ -1332,7 +1525,7 @@ pub(crate) mod tests {
      /// `resident` experts of every layer are placed. No model and no device: the placement flags are the whole state
      /// the fast path and `save_profile` read.
      fn fake(layers: usize, n: usize, resident: usize, profile: Option<PathBuf>) -> ExpertCache {
@@ -326,7 +333,7 @@ index bd28dd4f..e5ec878c 100644
          let ls = (0..layers).map(|_| Some(LayerExperts {
              pool: 0,
              mats: [Mat { ty: GgmlType::F32, rows: 0, cols: 0, off: 0, bytes: 128 }; 3],
-@@ -1341,7 +1529,7 @@ pub(crate) mod tests {
+@@ -1341,7 +1534,7 @@ pub(crate) mod tests {
              host: None,
          })).collect();
          let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, counts: vec![0.0; layers * n],
@@ -335,7 +342,7 @@ index bd28dd4f..e5ec878c 100644
          for il in 0..layers {
              for e in 0..resident {
                  c.pools[0].owner.push((il, e));
-@@ -1375,7 +1563,7 @@ pub(crate) mod tests {
+@@ -1375,7 +1568,7 @@ pub(crate) mod tests {
          })).collect();
          let mut c = ExpertCache {
              pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],

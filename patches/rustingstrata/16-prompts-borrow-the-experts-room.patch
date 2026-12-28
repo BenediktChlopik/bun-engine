@@ -9,7 +9,7 @@ slots), code ours. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrat
 the patch is under the same licence). Never run on a card.
 
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index 500ab554..75d1c38d 100644
+index 5c2718e4..81c9bf79 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
 @@ -168,6 +168,8 @@ pub struct ExpertCache {
@@ -30,7 +30,7 @@ index 500ab554..75d1c38d 100644
              arena: arena.is_some() && !mapped, lend: None,
              defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
          if mapped { return Ok(cache); }
-@@ -501,6 +503,10 @@ impl ExpertCache {
+@@ -506,6 +508,10 @@ impl ExpertCache {
          }
      }
  
@@ -41,7 +41,7 @@ index 500ab554..75d1c38d 100644
      /// Reserve the host RAM buffer for evicted experts without registering it with the GPU yet.
      /// Loaders that have later fallible steps call this first and `pin_evicted` only after all
      /// fallible load steps succeed, so error exits cannot drop a pinned buffer before unpinning.
-@@ -674,9 +680,9 @@ impl ExpertCache {
+@@ -679,9 +685,9 @@ impl ExpertCache {
      }
  
      fn evict_put(&mut self, gpu: &dyn Backend, p: usize, il: usize, e: usize, slot: usize) -> anyhow::Result<bool> {
@@ -53,7 +53,7 @@ index 500ab554..75d1c38d 100644
          if let Err(e) = gpu.dtoh_async(&self.pools[p].buf, slot * stride, &mut ev.buf[off..off + stride]) {
              ev.give(off, stride);
              return Err(e);
-@@ -1486,7 +1492,7 @@ pub(crate) mod tests {
+@@ -1491,7 +1497,7 @@ pub(crate) mod tests {
              at += (k * stride) as u64;
          }
          let nl = m.cfg.n_layer;
@@ -62,7 +62,7 @@ index 500ab554..75d1c38d 100644
              counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
              recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
      }
-@@ -1626,7 +1632,7 @@ pub(crate) mod tests {
+@@ -1631,7 +1637,7 @@ pub(crate) mod tests {
              table_dev: Buf::new(0, 4 * n, ()),
              host: None,
          })).collect();
@@ -71,7 +71,7 @@ index 500ab554..75d1c38d 100644
              long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
          for il in 0..layers {
              for e in 0..resident {
-@@ -1661,7 +1667,7 @@ pub(crate) mod tests {
+@@ -1666,7 +1672,7 @@ pub(crate) mod tests {
          })).collect();
          let mut c = ExpertCache {
              pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
@@ -81,7 +81,7 @@ index 500ab554..75d1c38d 100644
          assert!(c.mapped());
          assert!(c.fully_resident());
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index ddb890d9..59f646b7 100644
+index 961f234c..7cdd4f21 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -74,6 +74,16 @@ const KV_LADDER: usize = 4;

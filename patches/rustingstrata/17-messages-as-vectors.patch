@@ -9,7 +9,7 @@ JEPA's. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1
 under the same licence). src/latent.rs is tested by itself; the engine with it was compiled, never run.
 
 diff --git a/src/chat.rs b/src/chat.rs
-index 4aeb53f..7cb60f2 100644
+index 4aeb53fd..7cb60f29 100644
 --- a/src/chat.rs
 +++ b/src/chat.rs
 @@ -189,6 +189,11 @@ impl Msg {
@@ -34,7 +34,7 @@ index 4aeb53f..7cb60f2 100644
          }
          let calls = match m.get("tool_calls") {
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 59f646b..cdf86e8 100644
+index 7cdd4f21..c7d75df3 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -5083,6 +5083,8 @@ impl<'a> GpuModel<'a> {
@@ -47,7 +47,7 @@ index 59f646b..cdf86e8 100644
  
      /// MTP draft: logits for the token after `token`, from hidden state `row` of the last `step` or `verify` (the
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 9365cd8..ac7a6e9 100644
+index 9365cd81..ac7a6e92 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -533,11 +533,13 @@ impl GpuModel<'_> {
@@ -76,7 +76,7 @@ index 9365cd8..ac7a6e9 100644
          r?;
 diff --git a/src/latent.rs b/src/latent.rs
 new file mode 100644
-index 0000000..c19eae2
+index 00000000..c19eae2e
 --- /dev/null
 +++ b/src/latent.rs
 @@ -0,0 +1,254 @@
@@ -335,7 +335,7 @@ index 0000000..c19eae2
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 25bd8a8..0a104a4 100644
+index 25bd8a80..0a104a4c 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -51,6 +51,7 @@ pub mod inkling2;
@@ -347,7 +347,7 @@ index 25bd8a8..0a104a4 100644
  pub mod muse_glimmer;
  pub mod kv_turbo;
 diff --git a/src/main.rs b/src/main.rs
-index 5b7f83d..0354586 100644
+index 5b7f83d0..0354586d 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -651,6 +651,10 @@ impl Runner<'_> {
@@ -463,7 +463,7 @@ index 5b7f83d..0354586 100644
                      "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings}))
              }
 diff --git a/src/ops.rs b/src/ops.rs
-index 19dd1c4..5932841 100644
+index 19dd1c43..59328417 100644
 --- a/src/ops.rs
 +++ b/src/ops.rs
 @@ -338,6 +338,8 @@ pub struct Sampler {
@@ -485,7 +485,7 @@ index 19dd1c4..5932841 100644
  
      /// True when any sampling penalty is active, so raw unpenalized GPU argmax is NOT equivalent to `pick`.
 diff --git a/src/serve.rs b/src/serve.rs
-index 3ed64d4..52e0893 100644
+index 3ed64d49..52e08934 100644
 --- a/src/serve.rs
 +++ b/src/serve.rs
 @@ -913,6 +913,8 @@ pub struct ChatRequest {

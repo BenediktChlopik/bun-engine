@@ -6,7 +6,7 @@ changes. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 
 under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 59f646b72592bd16d9299bb2bf0bd7a12be8d40f..01c13f7c0db91073b7db5e1d68e2725f537306eb 100644
+index c7d75df3..0d109a41 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -2014,7 +2014,10 @@ impl<'a> GpuModel<'a> {
