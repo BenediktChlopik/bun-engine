@@ -12,12 +12,12 @@
 | Deliverable | Result |
 |---|---|
 | Throughput polish (FOR-32 ×2 / Q4_K ×2) | **Not included** — full-design synthesis was already at **68 % ALMs** (291,069 / 427,200) without it; doubling would land at ~76–85 % (§2). WP-2.2a core architecture kept; one bug fix plus latency-only timing changes (§3.4). |
-| Shell RTL (`fpga/rtl/shell/`) | `tf_pcie_poll_ring`, `tf_pcie_dma_engine`, `tf_ddr_port`, `tf_core_link`, `tf_ddr_gearbox`, `tf_shell_prims`, `tf_shell` (§3, timing structure §3.6) |
+| Shell RTL (`third_party/tritfabric/fpga/rtl/shell/`) | `tf_pcie_poll_ring`, `tf_pcie_dma_engine`, `tf_ddr_port`, `tf_core_link`, `tf_ddr_gearbox`, `tf_shell_prims`, `tf_shell` (§3, timing structure §3.6) |
 | Full-shell Questa simulation | **104 / 104 checks PASS**, **44 / 44 golden cases bit-exact** to the DSP model (39 WP-2.1 compact vectors + 3 strided-output + 2 B = 64), rel L2 vs M3 ≤ 7.9e-7, Top-K index sets exact; `vlog -lint` 0 / 0, vsim 0 errors / 0 warnings (§4) |
 | Core regression after the fix + timing changes | `run_sim.ps1 -Golden`: **39 / 39 PASS** (bit-exact); `-FpUnits`: FP32 units 0 mismatches vs x86 (add 100,338, FMA 101,000, div 100,121, SiLU 25,024, Q8_0 1,562 blocks, FWHT 64 blocks); `-FxRound`: pipelined rounding / conversions 1,371,904 vectors, 0 mismatches |
-| Quartus project (`fpga/shell/`) | `make_qsys.tcl`, `gen_qsys.ps1`, `tf_shell.qpf/.qsf/.sdc`, `tf_shell_fit.sdc`, `build.ps1`, `sta_report.tcl`, `sta_fail.tcl` (§5) |
+| Quartus project (`third_party/tritfabric/fpga/shell/`) | `make_qsys.tcl`, `gen_qsys.ps1`, `tf_shell.qpf/.qsf/.sdc`, `tf_shell_fit.sdc`, `build.ps1`, `sta_report.tcl`, `sta_fail.tcl` (§5) |
 | Fit / timing | **Timing requirements met on every clock** (final build P2, §5.3): `clk_core` 175 MHz setup +0.490 ns (Fmax 191.4 MHz), PCIe `CORE_CLK_OUT` 256 MHz +0.057 ns, EMIF top / bottom +0.220 / +0.415 ns; worst hold +0.014 ns, recovery / removal / pulse width positive, no failing endpoint in any corner. 280,661 ALMs (66 %), 470,711 registers, 637 M20K (23 %), 1,017 DSP (67 %). Five full builds (it1–it3, P1, P2; §5.2) |
-| `tf_shell.sof` | `fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256 `BBB61CDD93FE55F5F638F7180A9E9801DDFA9B8923BCB3D5596B02FD1717EB4F`, built from the working-tree RTL; not programmed (supervised JTAG bring-up, §6.2) |
+| `tf_shell.sof` | `third_party/tritfabric/fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256 `BBB61CDD93FE55F5F638F7180A9E9801DDFA9B8923BCB3D5596B02FD1717EB4F`, built from the working-tree RTL; not programmed (supervised JTAG bring-up, §6.2) |
 | Power (`quartus_pow`, estimate) | **27.2 W** total on-chip at a fixed junction temperature of 85 °C: core dynamic 9.0 W, static 9.5 W, I/O 6.2 W, transceivers 2.5 W (vectorless, default toggle rates, confidence low; with the default cooling assumption the analyzer stops because Tj would exceed 100 °C, §5.5) |
 
 ## 2. Throughput-polish check (deliverable 1)
@@ -58,7 +58,7 @@ Gate G4 (sustained DDR4 ≥ 30 GB/s) does not need it: PTQ1_0 (1.56 w/c), Q6_K /
 
 ### 3.1 Structure and clocks
 
-| File (`fpga/rtl/shell/`) | Clock(s) | Role |
+| File (`third_party/tritfabric/fpga/rtl/shell/`) | Clock(s) | Role |
 |---|---|---|
 | `tf_shell.sv` | all | board top: `tf_shell_sys` (PCIe HIP + 2 EMIF + IOPLL + temp sensor + 32 KiB scratch RAM), power-on pulses, PCIe / datapath reset distribution, temperature word, LEDs |
 | `tf_pcie_poll_ring.sv` | PCIe | BAR0 register file (frozen map + debug words at `0x0C0..0x0D0`), doorbell, descriptor prefetch (8-deep FIFO), H2D request tags / beat router, serial executor, completion records, head write-back |
@@ -77,7 +77,7 @@ Gate G4 (sustained DDR4 ≥ 30 GB/s) does not need it: PTQ1_0 (1.56 w/c), Q6_K /
 
 ### 3.2 Descriptor execution
 
-* `DOORBELL = tail` (wrapped index, as `host/src/fpga/fpga_transport.cpp:225`); the prefetcher reads
+* `DOORBELL = tail` (wrapped index, as `third_party/tritfabric/host/src/fpga/fpga_transport.cpp:225`); the prefetcher reads
   up to 8 descriptors per H2D request; `RING_HEAD` = fetch index (slots below it are reusable);
   head write-back writes it after each completed descriptor.
 * One descriptor at a time, in ring order (`FL_FENCE` holds trivially):
@@ -117,7 +117,7 @@ The WP-2.2a core had only been simulated and synthesized; its first place & rout
 `lpm_divide` carry arrays, 36- / 72-deep compare chains, 384-bit normalize / round in two
 stages). Every change below is latency only — the arithmetic is the same, and after each step
 the 39 golden vectors stayed **bit-identical to `out_exact`** and the FP32 units matched the x86
-reference vectors (details: `fpga/rtl/core/README.md`, "WP-2.2b changes").
+reference vectors (details: `third_party/tritfabric/fpga/rtl/core/README.md`, "WP-2.2b changes").
 
 | Area | Change |
 |---|---|
@@ -169,14 +169,14 @@ executor (next to the hard IP) and the per-channel DDR ports (next to their EMIF
 * D2H packer: a page-closed segment's next host address is the next 4 KiB page (staging ≡ host
   mod 4096) instead of an add chain; 256→576 gearbox keeps `left != 0` registered; the 64 KiB
   landing / staging rings get a third read register (their M20Ks span many columns).
-* `fpga/shell/tf_shell_fit.sdc`: fitter-only setup over-constraint (PCIe +0.3 ns, EMIF user
+* `third_party/tritfabric/fpga/shell/tf_shell_fit.sdc`: fitter-only setup over-constraint (PCIe +0.3 ns, EMIF user
   +0.2 ns, `clk_core` +0.2 ns), read after the IP SDC files; sign-off STA uses the real
   constraints. (Intel's own AVMM DMA logic also missed 3.906 ns by 1.0 ns in the first fit: a
   3,436-fanout read enable routed across ~37 columns.)
 
 ## 4. Full-shell Questa simulation
 
-### 4.1 Testbench (`fpga/sim/tb_shell.sv`, `fpga/sim/run_shell_sim.ps1`)
+### 4.1 Testbench (`third_party/tritfabric/fpga/sim/tb_shell.sv`, `third_party/tritfabric/fpga/sim/run_shell_sim.ps1`)
 
 The DUT is the real board top `tf_shell` (resets, temperature, LEDs, register file, ring, DMA
 engine, core link, `tf_matrix_core`, both `tf_ddr_port`s). The generated Platform Designer system
@@ -281,7 +281,7 @@ Model totals for one full run: 3,439 read descriptors (12.85 MB), 229 write desc
 
 ### 5.1 Project and flow
 
-| File (`fpga/shell/`) | Content |
+| File (`third_party/tritfabric/fpga/shell/`) | Content |
 |---|---|
 | `make_qsys.tcl` | `tf_shell_sys`: PCIe HIP (07_dma parameters verbatim: Gen3 x8, Avalon-MM with DMA, `internal_controller_hwtcl 0`, MPS 256, 64-bit TXS, `1172:E003`, 64-bit prefetchable BAR0), `add_emif` ×2 verbatim from 05_ddr4 (DDR4-2133, 72-bit, ECC off), `altera_temp_sense`, IOPLL (`clk_core`), `regs_br` (BAR0 `0x0000-0x7FFF`, 15-bit), 32 KiB scratch RAM at `0x8000` on the PCIe clock; **no `pr_ip`**, no 50 MHz clock |
 | `gen_qsys.ps1 -CoreMHz` | `qsys-script` + serial `qsys-generate` (parallel generation hangs on this host); writes `CORE_MHZ` and the QSF `CORE_CLK_HZ` together; keeps `tf_shell_fit.sdc` after the regenerated `IP_FILE` lines; this build: `-CoreMHz 175` |
@@ -401,8 +401,8 @@ clock (§5.3).
 
 `build.ps1 -Stage all`, started 2026-12-08 19:13:56 (detached): synthesis 0:13:05, fit 4:37:11,
 STA 0:01:57, assembler 0:01:36, then `sta_report.tcl` / `sta_fail.tcl`. The 31 build inputs
-(`fpga/rtl/**`, the `fpga/shell` scripts, QSF / SDC / `.qsys`) were hashed at launch and are
-identical in the working tree after the build (only `fpga/rtl/core/README.md`, documentation, was
+(`third_party/tritfabric/fpga/rtl/**`, the `third_party/tritfabric/fpga/shell` scripts, QSF / SDC / `.qsys`) were hashed at launch and are
+identical in the working tree after the build (only `third_party/tritfabric/fpga/rtl/core/README.md`, documentation, was
 edited since).
 
 | `fit.summary` | |
@@ -434,7 +434,7 @@ in ns over the four corners (slow 900 mV 100 °C / 0 °C, fast 900 mV 100 °C / 
 the slow corners and no failing hold endpoint in the fast corners, and `quartus_sta` reports no
 "Timing requirements not met" (332148): **all timing requirements are met.**
 
-**`tf_shell.sof`:** `fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256
+**`tf_shell.sof`:** `third_party/tritfabric/fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256
 `BBB61CDD93FE55F5F638F7180A9E9801DDFA9B8923BCB3D5596B02FD1717EB4F` (assembled 2026-12-09 00:07:49).
 Not programmed. A copy with the reports, logs and the exact build sources is kept in
 `runs/wp22b-p2/` (git-ignored); the P1 build (misses `clk_core`) in `runs/wp22b-p1/`.
@@ -472,7 +472,7 @@ measurement. It says the card needs its heat sink and airflow for this design; t
 
 ### 6.1 Host (WP-3.1a, committed as `b59c026` during this WP) vs this bitstream
 
-A read-only audit of `host/src/fpga/*` (I did not modify `host/`) found requests the WP-2.2a core
+A read-only audit of `third_party/tritfabric/host/src/fpga/*` (I did not modify `third_party/tritfabric/host/`) found requests the WP-2.2a core
 rejects by design (its documented v1 limits) — these will fail on hardware, not in the mock:
 
 | # | Host behavior | Core limit | Effect |

@@ -3,7 +3,7 @@
 
 Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
 CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.
-Writes runs/bun-engine/start-tuned.sh (the fastest command) and runs/bun-engine/tune.json (all results).
+Writes runs/bantam/start-tuned.sh (the fastest command) and runs/bantam/tune.json (all results).
 """
 import glob
 import json
@@ -15,17 +15,22 @@ import sys
 import time
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks"]
 from bench_tps import filled, measure  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bun-engine"
+STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
 LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster"]  # the tests replace it
 # settings that are not options of "cluster" but variables of the environment
 VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
         "short_spin": {"BUN_ENGINE_SPIN_US": "200"},       # our threads leave the CPU to llama.cpp's soon after a layer
-        "fixed_rows": {"CPU_BW": "0"}}                     # the CPU takes only the rows that the boards cannot hold
-LOCAL = ("numa", "short_ngram", *VARS)
+        "fixed_rows": {"CPU_BW": "0"},                     # the CPU takes only the rows that the boards cannot hold
+        "mtp2": {"MTP_N": "2"}}                            # two drafted tokens of the MTP head instead of one
+# llama-server's options that "cluster" does not set, tried one by one (from a user's report, docs/bun-engine.md)
+FLAGS = {"lazy": ["--lazy-mode", "on"],
+         "ple_cpu": ["-ot", r"^per_layer_token_embd\.weight$=CPU"],
+         "mlock": ["--load-mode", "mmap+mlock"]}
+LOCAL = ("numa", "short_ngram", *FLAGS, *VARS)
 KEEP = ("CARDS", "QUANT_NAME", "CUDA_VISIBLE_DEVICES", "CPU_SHARE", "THREADS", "CLUSTER_MODEL", "MTP_N", "DFLASH_N", "DFLASH_MODEL", "Q4_MODELS", "BUN_ENGINE_FPGA", "BUN_ENGINE_SPIN_US", "CPU_BW")
 
 
@@ -48,8 +53,9 @@ def command(c, port=None):
     if port:
         args += ["--port", str(port)]
     extra = ["--numa", "isolate"] if c.get("numa") else []
-    if c.get("short_ngram"):  # drafts of at most 8 tokens: longer ones leave the boards idle (docs/bun-engine.md)
+    if c.get("short_ngram"):  # drafts of at most 8 tokens: longer ones leave the boards idle (docs/bantam.md)
         extra += ["--spec-ngram-mod-n-min", "4", "--spec-ngram-mod-n-max", "7"]
+    extra += [x for name, flags in FLAGS.items() if c.get(name) for x in flags]
     return args + (["--"] + extra if extra else [])
 
 
@@ -179,6 +185,16 @@ def main():
         go("cache lookup on the host", host_lookup=True)
     for ub in (1024, 2048):
         go("--ub %d" % ub, ub=ub)
+    if best["config"].get("--mtp"):
+        go("MTP drafts 2 tokens", mtp2=True)
+    if not base.get("--kv"):
+        go("--kv q8_0", kv="q8_0")
+    if not base.get("--threads"):
+        go("--threads 8", threads=8)
+    go("tensors read on demand (--lazy-mode on)", lazy=True)
+    go("per-layer embeddings on the CPU", ple_cpu=True)
+    if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >= 30 * 2**30:  # locking the model into RAM needs more than 16 GB
+        go("model locked in RAM (mmap+mlock)", mlock=True)
     if base.get("--rpc"):
         go("without the second machine", rpc=None, experts=None)
     env = {k: os.environ[k] for k in KEEP if k in os.environ}

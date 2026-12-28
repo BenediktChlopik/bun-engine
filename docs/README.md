@@ -1,6 +1,6 @@
 # Documentation index
 
-**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [GPU, boards and 3-bit experts](bun-engine.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
+**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
 
 | Document | Purpose |
 |---|---|
@@ -15,7 +15,7 @@
 | [`muse.md`](muse.md) | Muse Glimmer 1.5 30B (dense) on GPUs + boards; how the UD-IQ3 experts got around the 32-byte rule. |
 | [`faq.md`](faq.md) | Questions people asked: model quality, multi-card, CPU choice, the card's names, Quartus license, JTAG, cooling, flash boot, server speed and cache. |
 | [`server.md`](server.md) | `bun-engine-server`: start / stop, OpenAI-compatible API, reasoning efforts, the three-layer prefix cache, opencode setup, performance and tuning. |
-| [`../fpga/spec/ddr4_map_and_abi.md`](../fpga/spec/ddr4_map_and_abi.md) | Frozen 4.50 GiB DDR4 memory map, BAR0 registers, and ABI 1.0 descriptor specification. |
+| [`../fpga/spec/ddr4_map_and_abi.md`](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/spec/ddr4_map_and_abi.md) | Frozen 4.50 GiB DDR4 memory map, BAR0 registers, and ABI 1.0 descriptor specification. |
 | [`../reports/`](../reports/) | Measured milestone reports (`m2b`–`m6`); final summary in [`m6-128k-and-hardening.md`](../reports/m6-128k-and-hardening.md). |
 
 ## Reading order

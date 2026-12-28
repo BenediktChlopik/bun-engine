@@ -3,16 +3,19 @@ import json
 import os
 import re
 import shlex
+import sys
 import threading
 import time
 import urllib.request
 
 import rusting as R
-from bench_tps import ask, lines
-from rusting import die, say
-from strata_tune import TEXTS, joined
-from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn
-from tune import free_port, run_once
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks")
+from bench_tps import ask, lines  # noqa: E402
+from rusting import die, say  # noqa: E402
+from strata_tune import TEXTS, joined  # noqa: E402
+from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn  # noqa: E402
+from tune import free_port, run_once  # noqa: E402
 
 LAUNCH = [R.ROOT + "/bin/bun-engine", "rusting", "run"]
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "RUSTING_DIR", "RUSTING_BIN", "RUSTING_MODEL")
@@ -45,7 +48,7 @@ OWN_DRAFTS = ("drafts: by the experts on the card alone (patch 08)", {"STRATA_CA
 # 16384 on everything was slower (issue #39). Here that is a cache for the picked parts; 8192 tokens take 85 MB with --kv q8
 BLOCKS = [("window in RAM: %s MB of it on the card (patch 09)" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("85", "43", "170")]
 # The other settings of the engine that can change the speed on an NVIDIA card with this model; the standard tune tries every one. What is left
-# out, and why, is in LEFT_OUT (tests/bun-engine/rusting_check.py compares both with the engine's source).
+# out, and why, is in LEFT_OUT (tests/bantam/rusting_check.py compares both with the engine's source).
 PROMPTS = [("prompts: experts placed freely after each", {"STRATA_PREFILL_PROTECT": "0"}),
            ("prompts: experts placed after every second piece", {"STRATA_PF_ADAPT": "2"}),
            ("prompts: 96 experts copied ahead of each layer", {"STRATA_STAGE_EARLY": "96"}),
@@ -329,8 +332,11 @@ def chunks(t, card, **how):
     """other sizes of the pieces in which a prompt is read"""
     usual = dict(R.small_card(t.a.ctx, card[2], t.a.plain)).get("--chunk")
     if usual == "dynamic":  # a prompt borrows the experts' room (patch 16), at most for so many tokens
+        size = {} if t.on("--chunk") in (None, "dynamic") else {"--chunk": "dynamic"}  # from another start: go to dynamic too
+        if size:
+            t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, **how)
         for n in lent(t):
-            t.go("prompts: up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n}, **how)
+            t.go("prompts: up to %s tokens at once" % n, size, {"STRATA_CHUNK_MAX": n}, **how)
         return t.go(*FIXED, **how)
     for n in CHUNKS[:2] if t.a.quick else CHUNKS:
         if n != usual and (not n.isdigit() or int(n) < t.a.ctx) and not (n == "dynamic" and (t.a.parallel or 1) > 1):
@@ -344,10 +350,10 @@ FIXED = ("prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 
 
 
 def waves(t, card, **how):
-    """prompts layer by layer (patch 20), where they borrow the experts' room"""
-    if (t.on("--chunk") or dict(R.small_card(t.a.ctx, card[2], t.a.plain)).get("--chunk")) == "dynamic":
+    """prompts layer by layer (patch 20). They need the room that the experts lend (patch 16), so that is switched on with it where it is not"""
+    if R.small_card(t.a.ctx, card[2], t.a.plain) and not t.a.plain or t.on("--chunk") == "dynamic":
         for label, env in WAVES[:1] if t.a.quick else WAVES:
-            t.go(label, env=env, **how)
+            t.go(label, {"--chunk": "dynamic"}, dict(BORROW[2], **env), **how)
 
 
 def lent(t):
@@ -401,9 +407,17 @@ def about(a, first, card, fill):
     return ["rusting", stamp(R.BIN), stamp(R.model()), card, first, a.tokens, fill]
 
 
+# where "tune" starts on a small card with a long window: the best values gredo11dev measured on a GTX 1660 (issue #23: 1.9.0, q8 window
+# in RAM, 512 tokens at once). --kv and --kv-host are what "rusting run" sets there anyway. Only the start: everything is still tried
+GREDO = {"--chunk": "512"}
+
+
 def tune_all(argv):
     a, first = start_config(argv)
     card = opening(a, first)
+    if dict(R.small_card(a.ctx, card[2], a.plain)) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
+        if os.environ.get("TUNE_START") != "engine":  # the tests: their stand-in's speeds are made for the engine's usual start
+            first["args"].update(GREDO)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
     dry = tries(Tries(a, first, "tune", counting=True), card, fill)
     if not a.quick:
@@ -655,8 +669,9 @@ def tune_prompt(argv):
         for n in lent(t):
             go("up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n})
         go(*FIXED)
+    if usual == "dynamic":
         for label, env in WAVES:
-            go(label, env=env)
+            go(label, {"--chunk": "dynamic"}, dict(BORROW[2], **env))
     for n in ("512",) + CHUNKS if usual != "dynamic" else ():
         if n != (t.on("--chunk") or usual) and (not n.isdigit() or int(n) < a.ctx):
             go("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n, {"--chunk": n})

@@ -5,14 +5,14 @@
 - **Date:** 2026-12-07 (proposed) · **2026-12-09 (accepted, WP-3.2)**
 - **Status:** accepted — implemented and verified on the live FPGA 1768 (`tf_shell.sof` @ 175 MHz, 0 RTL / 0 ABI 1.0 changes); measured results in `reports/m5-prefill-adr0007-g5.md`
 - **Extends:** `docs/decisions/0006-qwen4-specialized-engine.md` and the PCIe weight-streaming invariant in `AGENTS.md`.
-- **Evidence (proposal):** WP-2.2a matrix-core RTL throughput & synthesis (`fpga/rtl/core/README.md` @ `8c1b251`), WP-2.0 live PCIe bulk DMA measurement (`reports/m4-wp20-hardware-precheck.md`: **7.105 GB/s H2D**), M3 64.6k real prefill profile (`reports/m3-host-engine-g3.md`), and M2b 40-layer expert hotness (`reports/m2b-expert-hotness.md`).
+- **Evidence (proposal):** WP-2.2a matrix-core RTL throughput & synthesis (`third_party/tritfabric/fpga/rtl/core/README.md` @ `8c1b251`), WP-2.0 live PCIe bulk DMA measurement (`reports/m4-wp20-hardware-precheck.md`: **7.105 GB/s H2D**), M3 64.6k real prefill profile (`reports/m3-host-engine-g3.md`), and M2b 40-layer expert hotness (`reports/m2b-expert-hotness.md`).
 - **Evidence (ratification, silicon):** Gate G4 device rates (`reports/m4-gate-g4-onboard.md`), WP-3.1b live heterogeneous runs (`reports/m5-live-heterogeneous.md`), WP-3.2 phase-switch implementation and runs (`reports/m5-prefill-adr0007-g5.md`).
 
 ## Context
 
 `AGENTS.md` enforces the invariant: *"PCIe carries hidden/partial tensors only. Never stream weights per token (including MoE misses and prefill)."*
 
-In the frozen WP-2.1 Decode DDR4 map (`fpga/spec/ddr4_map_and_abi.md`), FPGA 1768's 4.50 GiB DDR4 holds:
+In the frozen WP-2.1 Decode DDR4 map (`third_party/tritfabric/fpga/spec/ddr4_map_and_abi.md`), FPGA 1768's 4.50 GiB DDR4 holds:
 - 50% of 40-layer Trunk (~0.70 GiB, incl. FOR-32 BF16 `hc_*`, K-quant GDN/QSA, F32 router);
 - 50% of `lm_head` (~0.20 GiB Q6_K);
 - 5,645 hottest routed experts (~3.63 GiB PTQ1_0).

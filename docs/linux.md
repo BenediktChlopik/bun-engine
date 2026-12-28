@@ -7,9 +7,10 @@ clang 18 on Ubuntu 24.04; nothing has run on the R630 or with a real card.
 
 ## Build
 
-    cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
-    ninja -C build-linux            # all targets except oracle_dumper, test_gguf_and_pool and test_vision, which need Windows
-    # optional: -DBUN_ENGINE_ENABLE_THINLTO=ON, -DBUN_ENGINE_PGO_GEN/USE=ON (same flags as the Windows build)
+    bin/bun-engine build-host       # all targets except oracle_dumper, test_gguf_and_pool and test_vision, which need Windows
+    # optional: -DTRITFABRIC_ENABLE_THINLTO=ON, -DTRITFABRIC_PGO_GEN/USE=ON (same flags as the Windows build)
+
+The source is TritFabric (`third_party/tritfabric`) with [`patches/tritfabric`](../patches/tritfabric).
 
 clang is required: the oracle-parity kernels rely on `#pragma clang fp contract(off)`. The Linux build uses the same
 `-ffp-contract=fast-honor-pragmas` policy as the clang-cl build, so numerics match Windows by construction.
@@ -63,7 +64,7 @@ split for N cards and the GPU weight are model estimates. Step-by-step install f
 
 ## HDL simulation
 
-Installed: Icarus Verilog 12, Verilator 5.020, GHDL 4.1. The project's regression (`fpga/sim/run_sim.ps1`) is written for
+Installed: Icarus Verilog 12, Verilator 5.020, GHDL 4.1. The project's regression (`third_party/tritfabric/fpga/sim/run_sim.ps1`) is written for
 Questa and needs Intel's encrypted `twentynm_mac` model, so it does not run on these. Verilator lints the whole matrix
 core; its only error is the missing `twentynm_mac` (tf_prims.sv:182). Verilator cannot build `tb_fp32_units`
 (delayed assignment to an array inside a for loop, `fp32_assist_unit.sv:752`), and Icarus rejects the SystemVerilog

@@ -10,10 +10,10 @@ Legend: "measured" = measured by the source on its own hardware; "EST" = my arit
 The core is a matrix times activation engine: about 0.16 TMAC/s for Q4_K, about 0.8 TMAC/s for ternary and only about 0.012 TMAC/s for BF16 per board (derived from on-board measurements). Attention, softmax, convolution and KV cache stay on the host, so for dense Q4_K side models one board computes about as fast as a desktop CPU, not like a GPU.
 
 ### Cited Findings
-- The FPGA implements a single streaming matrix core; no attention, state or KV logic. 1,518 DSPs, 8.4 MiB SRAM, 4.50 GiB DDR4 at 36.4 GB/s. — [fpga/README.md](../../fpga/README.md)
-- Formats: PTQ1_0 (ternary), Q4_K, Q6_K, BF16, F32. Limits: Q4_K/Q6_K input width K <= 4096 and a multiple of 256; PTQ1 K in {512, 1024, 2048}; batch B up to 64. — [core README](../../fpga/rtl/core/README.md)
+- The FPGA implements a single streaming matrix core; no attention, state or KV logic. 1,518 DSPs, 8.4 MiB SRAM, 4.50 GiB DDR4 at 36.4 GB/s. — [fpga/README.md](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/README.md)
+- Formats: PTQ1_0 (ternary), Q4_K, Q6_K, BF16, F32. Limits: Q4_K/Q6_K input width K <= 4096 and a multiple of 256; PTQ1 K in {512, 1024, 2048}; batch B up to 64. — [core README](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/rtl/core/README.md)
 - Measured on a real board at 175 MHz: Q4_K 4.5 MiB matrix takes 33,889 cycles at B=1, 36,139 at B=4, 143,198 at B=16. Ternary 0.439 MiB takes 7,146 cycles at B=16; BF16 reaches 1.5 GB/s at B=16. DMA 7.08 GB/s, round trip 2.7 us. — [G4 on-board report](../../reports/m4-gate-g4-onboard.md)
-- Host Q4_K kernel: 10.8 GB/s per thread for one token on a 2-core cloud Xeon. — [docs/bun-engine.md](../../docs/bun-engine.md)
+- Host Q4_K kernel: 10.8 GB/s per thread for one token on a 2-core cloud Xeon. — [docs/bantam.md](../../docs/bantam.md)
 - The bitstream is not in this repo (release of the original project); Quartus Prime Pro is paid, a full build takes 5-6 hours. — [README](../../README.md), [bitstream-decision](../../docs/bitstream-decision.md)
 - Current bitstream uses 66 % of ALMs; about 70 % is called the comfortable limit. — [bitstream-decision](../../docs/bitstream-decision.md)
 

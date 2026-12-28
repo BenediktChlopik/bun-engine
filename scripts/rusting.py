@@ -29,6 +29,7 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
        bin/bun-engine rusting tune [run options] [--tokens N] [--fill N]
+                     on a card of 8 GB or less with a long window it starts from --chunk 512, the best measured on a GTX 1660 (issue #23)
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
                      prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken

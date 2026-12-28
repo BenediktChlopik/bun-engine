@@ -30,7 +30,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bun-engine/users.txt"
+KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
 LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/bin/bun-engine"]  # the tests replace it
 # everything else stays closed: /slots, for example, shows the chats of the others
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")

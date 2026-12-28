@@ -4,7 +4,7 @@
 
 Date 2026-12-25. Labels: **[measured]** by others on their hardware, or on one 1768 board where stated; **[simulated]** repo RTL in Verilator; **[estimated]** arithmetic. Nothing in this fork has run on a real GPU, board or model file ([README](../../README.md)). All estimates are UD-IQ3_XXS, RTX 2060 + GTX 1660, 16K window unless stated, as "low-high".
 
-How the new estimates were made: throwaway scripts that import `scripts/estimate_newcore.py`, `estimate_strata.py` and `muse.py` without editing them (they were in /tmp/arch_est and are not part of the repo).
+How the new estimates were made: throwaway scripts that import `benchmarks/estimate_newcore.py`, `estimate_strata.py` and `muse.py` without editing them (they were in /tmp/arch_est and are not part of the repo).
 - U users on the new core: one pass, 8/U tokens each. `step(N,8)` plus (U-1) x (states DDR4 + sparse attention), experts x (distinct share / 0.70), share 0.80 / 0.85 / 0.90 for U = 2 / 4 / 8 (0.80 is the repo's, the others assumed). Accepted tokens per user = the repo's geometric acceptance; drafts off if that is faster.
 - Low end: repo LOW assumptions **plus** the GDN unit time of the extra users not hidden behind matrices (3.0 ms per state on 4 boards, 4.0 on 3). High end: repo HIGH, hidden.
 - Drafting for U users is assumed to cost the same as for one (the repo's assumption).
@@ -15,9 +15,9 @@ How the new estimates were made: throwaway scripts that import `scripts/estimate
 Only one candidate raises single-chat speed beyond software: the new core (shared pass, 8 tokens) with the GPUs computing hot experts, and only for predictable text. Layer pipeline, expert-parallel split, mixed board roles and 16 tokens per pass are all equal or worse.
 
 ### Cited Findings
-- [simulated] New core, 4 boards: 17.6 ms experts + 13.6 ms rest per 8-token step at 200 MHz; the DDR4 model matches 36.47 GB/s measured on one board. Sparse attention, output, sequencer and shell are not built; DSP use about 1,427 of 1,518 (counted by yosys or hand, not Quartus) — [fpga/rtl/nc/README.md](../../fpga/rtl/nc/README.md)
-- [estimated] Software baseline, Strata, 2060+1660, one chat: prose 55-79, code 69-98 — `python3 -B scripts/estimate_strata.py`
-- [estimated] New core, one chat — `python3 -B scripts/estimate_newcore.py`
+- [simulated] New core, 4 boards: 17.6 ms experts + 13.6 ms rest per 8-token step at 200 MHz; the DDR4 model matches 36.47 GB/s measured on one board. Sparse attention, output, sequencer and shell are not built; DSP use about 1,427 of 1,518 (counted by yosys or hand, not Quartus) — [fpga/rtl/nc/README.md](../../docs/new-fpga-core.md)
+- [estimated] Software baseline, Strata, 2060+1660, one chat: prose 55-79, code 69-98 — `python3 -B benchmarks/estimate_strata.py`
+- [estimated] New core, one chat — `python3 -B benchmarks/estimate_newcore.py`
 
 | Setup | no drafts | prose | code | math |
 |---|---:|---:|---:|---:|
@@ -67,7 +67,7 @@ Batching users into the shared pass is the best FPGA use for sharing: 4 boards g
 | 4 boards + GPU experts, prose | 56-73 / 56-73 | 41-58 / 82-116 | 26-42 / 106-167 | 14-25 / 108-197 |
 | 4 boards + GPU experts, code | 112-146 / 112-146 | 68-96 / 135-191 | 33-51 / 130-205 | 14-25 / 108-197 |
 
-- [estimated] Limit found beyond the repo's model: the single GDN unit does one state at a time, 2,491 cycles per head, about 3.0 ms per user per step on 4 boards (4.0 on 3) ([nc README](../../fpga/rtl/nc/README.md)). With 8 users that is about 24 ms; if the sequencer cannot overlap it, totals stop rising after 4 users (the low ends above). A second GDN unit needs about 150 DSPs that are not free (about 90 left).
+- [estimated] Limit found beyond the repo's model: the single GDN unit does one state at a time, 2,491 cycles per head, about 3.0 ms per user per step on 4 boards (4.0 on 3) ([nc README](../../docs/new-fpga-core.md)). With 8 users that is about 24 ms; if the sequencer cannot overlap it, totals stop rising after 4 users (the low ends above). A second GDN unit needs about 150 DSPs that are not free (about 90 left).
 - [estimated] Users that fit in 4.5 GiB per board (0.2 GiB reserve assumed; one user = KV, one GDN state, index). More than 8 users must take turns (8 tokens per pass).
 
 | Setup | weights per board | per user 16K / 64K / 256K (GiB) | users 16K / 64K / 256K |

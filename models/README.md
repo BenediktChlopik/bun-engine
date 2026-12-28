@@ -18,7 +18,7 @@ Model files are **not committed** (git-ignored). **Keep the GGUF on an SSD**: it
 16 rows per token at random offsets and does not stay in the file cache of a 32 GB machine, so from a hard disk new
 text decodes 2.5x slower and new prompts are processed 4x slower (measured: `docs/server.md`). `start_server.ps1`
 looks for the file in `C:\bun-engine\models\` first (`-ModelDir`), then here. The tests and CLI tools default to this
-directory (`BUN_ENGINE_MODEL_GGUF` in CMake, `--model` on the command line):
+directory (`TRITFABRIC_MODEL_GGUF` in CMake, `--model` on the command line):
 
 ```text
 models/qwen4-ternary/

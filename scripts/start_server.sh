@@ -57,7 +57,7 @@ esac
 
 running && { echo "already running (pid $(cat "$STATE"))"; exit 0; }
 [[ -f "$MODEL" ]] || { echo "model not found: $MODEL (set MODEL=...)"; exit 2; }
-[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build: cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ && ninja -C build-linux bun-engine-server)"; exit 2; }
+[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build it with: bin/bun-engine build-host)"; exit 2; }
 
 use_fpga=0; BDF=""; live=--fpga
 if [[ "$BACKEND" == mock ]]; then use_fpga=1; BDF=simulated; live=--fpga-mock

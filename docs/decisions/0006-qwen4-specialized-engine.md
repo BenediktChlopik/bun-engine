@@ -69,7 +69,7 @@ These measurements prove three architectural facts:
 1. **Pivot active deployment target to `AitherZeal-35B-v2-PTQ1_0-MoTE`
    (Qwen4-35B-A3B ternary).** The Bonsai 27B route remains archived on
    `backup/route-27b-dense-fpga`.
-2. **Build a dedicated, model-specialized host inference engine in `host/`.**
+2. **Build a dedicated, model-specialized host inference engine in `third_party/tritfabric/host/`.**
    - Language & toolchain: **C++20**, **Clang/LLVM** with **LTO + PGO**.
    - Compute stack: **AVX2/FMA/F16C/BMI2 SIMD intrinsics** as the primary kernel
      layer, **Xbyak** for dynamically specialized x86 microkernels (fixed Qwen4
@@ -105,7 +105,7 @@ These measurements prove three architectural facts:
 
 ## Consequences
 
-- Host runtime code now lives directly in `host/` inside bun-engine rather than
+- Host runtime code now lives directly in `third_party/tritfabric/host/` inside bun-engine rather than
   only as patches in `flufy3d/llama.cpp`.
 - `flufy3d/llama.cpp` stays minimal and clean as the reference oracle.
 - FPGA RTL scope is dramatically narrowed (no GDN, QSA, KV, or FlashAttention

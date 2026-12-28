@@ -50,7 +50,7 @@ differ slightly (UD-Q4_K_XL, RTX 5090); only rank 7 was measured.
 | `profiler/events.schema.json` | one routing event per line, for a later engine hook |
 | `results/baseline/` | results go here; raw traces stay out of git |
 
-Test: `python3 tests/bun-engine/luckyspec_check.py`.
+Test: `python3 tests/bantam/luckyspec_check.py`.
 
 ## Measuring on your PC
 
@@ -71,7 +71,7 @@ bin/bun-engine strata run --main N --helpers none --set STRATA_ROUTE_DUMP=$R/rou
 python3 research_notes/luckyspec/profiler/analyze.py summary $R/route.txt
 ```
 
-**What CoPrune would remove** needs router weights. Record them with llama.cpp on the same model file ([how](../../docs/bun-engine.md#router-traces-and-the-cache-simulator), with
+**What CoPrune would remove** needs router weights. Record them with llama.cpp on the same model file ([how](../../docs/bantam.md#router-traces-and-the-cache-simulator), with
 `--weights`), then:
 
 ```bash

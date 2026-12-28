@@ -24,10 +24,10 @@ bin/bun-engine download muse
 bin/bun-engine muse --ctx 16384
 ```
 
-- **Boards:** not usable with the ternary files yet; `muse.py` gives them Q4_K layers only. The weights could be repacked for them without loss (`host/include/bun_engine/tq1_repack.hpp`), the rest is not built.
-- **Speed** (`scripts/estimate_tps.py`), RTX 2060 + GTX 1660: hybrid 9-12 tok/s, pure about 23. Estimates; nobody has measured CUDA's ternary
+- **Boards:** not usable with the ternary files yet; `muse.py` gives them Q4_K layers only. The weights could be repacked for them without loss (`third_party/tritfabric/host/include/tritfabric/tq1_repack.hpp`), the rest is not built.
+- **Speed** (`benchmarks/estimate_tps.py`), RTX 2060 + GTX 1660: hybrid 9-12 tok/s, pure about 23. Estimates; nobody has measured CUDA's ternary
   kernels on these cards.
-- **Tested:** `tests/bun-engine/muse_check.py --ternary --cards 0`: a small random TQ1_0 model on CPU, 16 of 16 tokens equal. Not tested: the real
+- **Tested:** `tests/bantam/muse_check.py --ternary --cards 0`: a small random TQ1_0 model on CPU, 16 of 16 tokens equal. Not tested: the real
   files, CUDA.
 - [g023's PTQ1_0 model](https://huggingface.co/g023/Ternary-Muse-Glimmer-1.5-30B-PTQ1_0) is not supported: its repository holds the GGUF only,
   and we found no published program that runs it.
@@ -42,7 +42,7 @@ bin/bun-engine muse --ctx 16384
 | + GTX 1660 | 15 | 25 | 34 |
 | + RTX 2060 | 18 | 25 | 34 |
 
-tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude and
+tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`benchmarks/estimate_tps.py`); the model is crude and
 assumes enough RAM.
 
 - **The figures of the 3060 are probably too high.** The same simple model gives 26 tok/s for the IQ3_XXS file below, where 21 were measured.
@@ -136,7 +136,7 @@ No extra video memory. **Gain: not measured**; for Strata, a replay saved only 1
 What is left out of folders, and why not to share such a server between people who must not see each other's text:
 [docs/lookup.md](lookup.md#what-it-keeps-in-memory).
 
-`tests/bun-engine/muse_draft_check.py` runs both options with tiny random models on the CPU: same tokens as llama.cpp alone, drafts from a project
+`tests/bantam/muse_draft_check.py` runs both options with tiny random models on the CPU: same tokens as llama.cpp alone, drafts from a project
 file and from an earlier request, secret and hidden files left out. Not tested: the real files, CUDA, any speed.
 
 ## Muse on Strata
@@ -260,7 +260,7 @@ together. With one board it is large enough that all remaining layers fit.
 
 ## Expected speed
 
-For the Q4_K file. **Estimates, nothing measured** (`scripts/estimate_tps.py`): RTX 2060 + GTX 1660, 16K, no draft model.
+For the Q4_K file. **Estimates, nothing measured** (`benchmarks/estimate_tps.py`): RTX 2060 + GTX 1660, 16K, no draft model.
 
 | Boards | Layers on GPUs / boards / CPU alone | Boards only (`--cpu-rows 0`) | CPU share (default) | With the CPU share |
 |---:|---:|---:|---:|---:|
@@ -290,7 +290,7 @@ GPUs, so the boards get more layers. With `serve`, a long prompt of one user doe
 
 ## How the boards compute it
 
-`host/src/bun_engine/dense_ffn.cpp`, no new bitstream. The core has two limits for Q4_K: at most 4,096 columns, and activation rows in whole
+`third_party/tritfabric/host/src/bantam/dense_ffn.cpp`, no new bitstream. The core has two limits for Q4_K: at most 4,096 columns, and activation rows in whole
 32-byte beats, i.e. columns in steps of 2,048. So the matrices are cut into column segments, the last one padded with zeros, and the host
 adds the partial sums. The padding costs 16 % of the boards' time and memory.
 
@@ -304,11 +304,11 @@ Every weight is read back once after the upload, so loading takes longer than wi
 | Check | Result |
 |---|---|
 | `test_dense_ffn`: 1 to 4 simulated boards, CPU shares 0, 0.2 and 0.5, vs. the host's Q4_K kernels; real matrix sizes with 1 and 3 boards, shares 0 and 0.21 | equal up to rounding |
-| `tests/bun-engine/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
-| `tests/bun-engine/iq3_kernel_check.py`: the new IQ3 kernel code against llama.cpp's, compiled for the CPU: 200,000 random blocks x 8 x each type | equal bits |
+| `tests/bantam/muse_check.py`: 5 random layers of real size, 2 stand-in GPUs, vs. llama.cpp alone: 1 board (share 0.41), 2 (0 and 0.26), 4 (0.5), all simulated | 16 of 16 tokens |
+| `tests/bantam/iq3_kernel_check.py`: the new IQ3 kernel code against llama.cpp's, compiled for the CPU: 200,000 random blocks x 8 x each type | equal bits |
 | `muse_check.py --users 3`: three prompts at the same time on 2 simulated boards, each against llama.cpp answering it alone; with and without the equal time split | 48 of 48 tokens |
 | `muse_check.py`: the time per layer (`BUN_ENGINE_TRACE`, [benchmarking](benchmarking.md#time-per-layer-on-the-boards-path)), one line per layer and pass on the boards | 56 of 56 lines |
-| `muse_check.py --fault fail` / `hot`: a simulated board reports errors or 110 °C in the middle of an answer ([emergency stop](bun-engine.md#emergency-stop)) | the request and the next one end in "Compute error", no tokens |
+| `muse_check.py --fault fail` / `hot`: a simulated board reports errors or 110 °C in the middle of an answer ([emergency stop](bantam.md#emergency-stop)) | the request and the next one end in "Compute error", no tokens |
 
 **Not tested:** the real model file, CUDA, real boards, `--dflash`, `--mmproj`, any speed.
 
@@ -316,5 +316,5 @@ Every weight is read back once after the upload, so loading takes longer than wi
 
 The 32-byte rule also hit the older path for ordinary Qwen4 quants (`kquant_experts.cpp`): 512-column down matrices make 584-byte rows, which
 `tf_matrix_core.sv` refuses (`row_bytes[4:0] != 0` gives `ERR_BAD_SHAPE`). Now four experts share one 2,048-column matrix
-([layout](bun-engine.md#ud-iq3_xxs-and-other-ordinary-quants)). **Fixed in simulation, not tested on a real board.** The simulator applies the rule to every
+([layout](bantam.md#ud-iq3_xxs-and-other-ordinary-quants)). **Fixed in simulation, not tested on a real board.** The simulator applies the rule to every
 path; the switch that turned it off is gone. Price: with 3 boards the experts take an estimated 10.6 instead of 7.6 ms per token.

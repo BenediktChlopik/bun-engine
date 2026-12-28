@@ -127,7 +127,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all 18 patches: 682 and 127.
+- **The engine's own tests** passed with 18 patches: 682 and 127. With all 24: 683 of 685; one needs a real card, one is about the sandbox folder. The tests that compile every kernel were left out this time, as 19 to 24 change no kernel.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes: 1,871 of 10,496 experts on one card, 6,026 on both cards together.
@@ -136,7 +136,8 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **19, 20, 21, 23 and 24** were checked with [`session_check`](tests/standin_cuda/run.py) on the simulated GTX 1660, half of the experts not on the card: four chats at once with 24 (also with an SSD imitated as very slow, where
   chats really ran ahead of each other), prompts with 20 (also with MTP drafts), a short message inside a long prompt with 19, and a chat that takes over another one's start with 21 give the same bits as without. With 23 the last digits differ.
-  22 only has tests of its own. At 256K on 6 GB the plan holds with 20: 997 instead of 1,482 experts stay on the card while a prompt is read.
+  The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
+  before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 997 instead of 1,482 experts stay on the card while a prompt is read.
 
 **Two faults were found and repaired:**
 

@@ -1,1 +1,0 @@
-Explain in two concise sentences why long-context LLM decoding is memory-bandwidth bound:

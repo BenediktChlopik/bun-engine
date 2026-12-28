@@ -43,10 +43,10 @@ Today the GPUs do attention, KV, output and 28 FFN layers; the boards do the oth
 
 ### Cited Findings
 - Boards hold FFN layers only; all boards work on the same layer, each on its rows; CPU computes a share — [docs/muse.md](../../docs/muse.md)
-- Core limits: at most 4,096 columns, rows in steps of 2,048; padding costs 16 % of board time and memory; kTile = 4: 1 to 4 tokens take the same time, more take proportionally longer — [dense_ffn.hpp](../../host/include/bun_engine/dense_ffn.hpp)
+- Core limits: at most 4,096 columns, rows in steps of 2,048; padding costs 16 % of board time and memory; kTile = 4: 1 to 4 tokens take the same time, more take proportionally longer — [dense_ffn.hpp](../../patches/tritfabric)
 - `muse.py` passes `-np 1`; with `--dflash`, 3 tokens are drafted — [muse.py](../../scripts/muse.py), [launchlib.py](../../scripts/launchlib.py)
 - [M] DDR4 sustained read 36.47 GB/s per board, 175 MHz — [on-board report](../../reports/m4-gate-g4-onboard.md)
-- [E] 0 / 1 / 2 / 3 / 4 boards: 3.1-5.3 / 3.2-3.6 / 5.5-5.6 / 7.1-7.3 / 8.4-8.5 tok/s boards only; with CPU share at 15 GB/s: 4.9-5.0 / 6.7-6.8 / 8.0-8.2 / 9.1-9.3 — [estimate_tps.py](../../scripts/estimate_tps.py) (re-run 2026-12-25)
+- [E] 0 / 1 / 2 / 3 / 4 boards: 3.1-5.3 / 3.2-3.6 / 5.5-5.6 / 7.1-7.3 / 8.4-8.5 tok/s boards only; with CPU share at 15 GB/s: 4.9-5.0 / 6.7-6.8 / 8.0-8.2 / 9.1-9.3 — [estimate_tps.py](../../benchmarks/estimate_tps.py) (re-run 2026-12-25)
 - [S] dense_ffn is tested against simulated boards only; no real model, CUDA, board, --dflash or speed test — [docs/muse.md](../../docs/muse.md)
 - [E] A 2-words-per-cycle Q4_K engine gives +12-14 % over best software (+19-27 % over boards-only) for Muse; 8-12 weeks, about 75 % ALMs, "tight" — [docs/bitstream-decision.md](../../docs/bitstream-decision.md)
 
@@ -64,9 +64,9 @@ Today the GPUs do attention, KV, output and 28 FFN layers; the boards do the oth
 Order of value [E]: (1) batching users on today's bitstream (4 boards: 8.4 to 21-24 aggregate at 4 users); (2) speculative decoding (13-15 single user today, 16-19 with a new engine); (3) an 8-tokens-per-pass DDR-limited FFN engine (10.8 single, 31-40 aggregate at 8). Putting the whole model on the boards shares best (about 67 aggregate at 8 users) but barely helps one user and needs the most new RTL.
 
 ### Cited Findings
-- [S] New core (NC): 8 tokens per pass, Q4_K at 512 weights per cycle and 37.0 GB/s at 200 MHz on the DDR4 model; matrix unit uses 1,104 of 1,518 DSPs; total about 1,427 DSPs; no Quartus run, no board; sparse attention, output, sequencer and shell are open. It is designed for Qwen4, not Muse — [fpga/rtl/nc/README.md](../../fpga/rtl/nc/README.md)
+- [S] New core (NC): 8 tokens per pass, Q4_K at 512 weights per cycle and 37.0 GB/s at 200 MHz on the DDR4 model; matrix unit uses 1,104 of 1,518 DSPs; total about 1,427 DSPs; no Quartus run, no board; sparse attention, output, sequencer and shell are open. It is designed for Qwen4, not Muse — [fpga/rtl/nc/README.md](../../docs/new-fpga-core.md)
 - [S]/[E] NC also computes IQ3_XXS (3.09 bit) natively — same file
-- [E] Repo assumption for GPU step cost: 1.45x for 2 tokens (derived), +0.30 to +0.45 per extra token — [estimate_bitstream.py](../../scripts/estimate_bitstream.py)
+- [E] Repo assumption for GPU step cost: 1.45x for 2 tokens (derived), +0.30 to +0.45 per extra token — [estimate_bitstream.py](../../benchmarks/estimate_bitstream.py)
 - [P] A single-FPGA LLaMA2-7B decoder reached about 85 % of theoretical DDR4 bandwidth — [arXiv 2502.10659](https://arxiv.org/abs/2502.10659)
 - [P] CD-LLM is a published multi-FPGA batched-decoding system for 70B+ models on U250-class cards — [ACM TRETS](https://dl.acm.org/doi/10.1145/3771288) (search excerpt only; the author PDF returned 403, so no figures are used)
 

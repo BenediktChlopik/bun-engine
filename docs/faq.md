@@ -102,7 +102,7 @@ in the server log ends with the die temperature. Do not run long prefills on a c
 
 A bitstream loaded over JTAG is volatile: after a power cycle the card boots whatever its configuration flash holds.
 If that is not `tf_shell`, either program `tf_shell.sof` again with the Hardware Lab scripts (step 2 of
-[Build, program, reproduce](../README.md#build-program-reproduce)), warm-reboot and `-Restart` the server, or write the bitstream
+["Build, program, reproduce" in TritFabric's README](https://github.com/flufy3d/TritFabric/blob/226e6eb/README.md)), warm-reboot and `-Restart` the server, or write the bitstream
 to the flash once, so that the card boots it by itself:
 
 ```powershell

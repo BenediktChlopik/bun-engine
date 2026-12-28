@@ -7,7 +7,7 @@
 
 FILE is one of
   events                 JSON lines, events.schema.json
-  RTR1 / MCT1            scripts/router_trace.cpp (--weights for CoPrune) or llama.cpp with LLAMA_MOE_CACHE_TRACE
+  RTR1 / MCT1            benchmarks/router_trace.cpp (--weights for CoPrune) or llama.cpp with LLAMA_MOE_CACHE_TRACE
   Strata --dump-routing  binary, one record per layer and token: int32 layer, int32 k, int32 ids[k], float weights[k]
   Strata STRATA_ROUTE_DUMP  text, one line per layer and check: "layer tokens distinct misses | expert:tokens:where ..." (summary only)
 
@@ -22,7 +22,7 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "benchmarks"))
 import cache_sim as cs  # noqa: E402
 
 FIELDS = ("request_id", "layer", "token_idx", "expert_id", "router_weight", "placement", "cache_hit", "load_ms", "compute_ms", "transfer_bytes")
@@ -338,7 +338,7 @@ def main(argv=None):
     for name, (n, out, lost, worst) in res.items():
         print("%-32s %9.2f %9.2f %6.1f%% %22s" % (name, n, out, 100 * (1 - out / base) if base else 0, "-" if lost is None else "%.3f (max %.3f)" % (lost, worst)))
     if not data.weighted:
-        print("CoPrune needs router weights: record with scripts/router_trace.cpp --weights")
+        print("CoPrune needs router weights: record with benchmarks/router_trace.cpp --weights")
 
 
 if __name__ == "__main__":

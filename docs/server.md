@@ -4,8 +4,8 @@
 
 An OpenAI-compatible HTTP server on bun-engine's own engine: one model
 (`AitherZeal-35B-v2-PTQ1_0-MoTE`), text and images in, text out, CPU + FPGA 1768 or CPU only, no GPU. Source:
-[`host/src/server/`](../host/src/server); Winsock HTTP/1.1 + Server-Sent Events, the Qwen4 chat template and tool-call
-format in C++, and for pictures the model's vision tower ([`host/src/vision/`](../host/src/vision)) with the vendored
+[`third_party/tritfabric/host/src/server/`](https://github.com/flufy3d/TritFabric/blob/226e6eb/host/src/server); Winsock HTTP/1.1 + Server-Sent Events, the Qwen4 chat template and tool-call
+format in C++, and for pictures the model's vision tower ([`third_party/tritfabric/host/src/vision/`](https://github.com/flufy3d/TritFabric/blob/226e6eb/host/src/vision)) with the vendored
 `stb_image` decoder.
 
 - [Start, stop, status](#start-stop-status)

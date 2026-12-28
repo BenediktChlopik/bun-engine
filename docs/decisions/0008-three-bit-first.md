@@ -14,12 +14,12 @@ New work goes to 3-bit GGUF files first:
 | Qwen4-35B-A3B | Unsloth UD-IQ3_XXS (~28 GB with the n-gram table) | Strata on the GPUs (main path); llama.cpp with the boards; the new FPGA core (simulated only) |
 | Muse Glimmer 1.5 30B | HCHs ternary hybrid, TQ1_0 (11.7 GB) | llama.cpp on GPUs and CPU. **The boards cannot take it yet**: they need Q4_K feed-forward layers |
 
-Secondary: AitherZeal (ternary) with the host engine `host/`, today's ternary bitstream core and the board server of `dual`; Muse as Q4_K when the boards are to help.
+Secondary: AitherZeal (ternary) with the host engine `third_party/tritfabric/host/`, today's ternary bitstream core and the board server of `dual`; Muse as Q4_K when the boards are to help.
 
 ## What this does not change
 
-- The host engine `host/` and `bun-engine-server` load only AitherZeal. They cannot run a 3-bit file.
-- On today's bitstream, 3-bit experts run on the Q4_K engine after conversion ([bun-engine.md](../bun-engine.md)).
+- The host engine `third_party/tritfabric/host/` and `bun-engine-server` load only AitherZeal. They cannot run a 3-bit file.
+- On today's bitstream, 3-bit experts run on the Q4_K engine after conversion ([bantam.md](../bantam.md)).
 - Nothing has run on a real GPU, board or model file in this Linux fork.
 
 ## Open work

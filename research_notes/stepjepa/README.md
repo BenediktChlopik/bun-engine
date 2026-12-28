@@ -4,7 +4,7 @@
 written from the paper (version 3) and compares it with three controls on one causal LM: the same without the JEPA loss, Chain-of-Thought and
 direct answering. No code of the authors or of others is used.
 
-**State:** the parts work ([test](../../tests/bun-engine/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
+**State:** the parts work ([test](../../tests/bantam/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
 In short runs with three seeds StepJEPA did not get ahead of answering directly ([numbers](#three-seeds)).
 
 ```bash

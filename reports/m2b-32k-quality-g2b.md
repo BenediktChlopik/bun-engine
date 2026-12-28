@@ -26,7 +26,7 @@
 | Item | Value |
 |---|---|
 | Model | `AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` (Qwen4-35B-A3B ternary, SHA-256 `100ba4d5…c637`) |
-| TritFabric | repo `837ac78` (clean), `host/build/pgo-use/tritfabric.exe` (SHA-256 `5cb8ce37dc93921a…`) |
+| TritFabric | repo `837ac78` (clean), `third_party/tritfabric/host/build/pgo-use/tritfabric.exe` (SHA-256 `5cb8ce37dc93921a…`) |
 | Oracle / baseline | `flufy3d/llama.cpp` **`104431274`** (`master` == `feat/qsa-sparse-decode`), `build-tf-qsa`. `llama-completion.exe` (`4fbad58303b4cf5e…`) and `llama-tokenize.exe` (`b432d412fc6e20ae…`); not modified |
 | Harness | `benchmarks/run_m2b_32k_quality.py`, Python 3.9.13 stdlib only, `SEED = 42` |
 | Background load | pm2 `node` neighbor left running (see memory note); both engines at HIGH priority |

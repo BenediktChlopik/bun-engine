@@ -5,10 +5,10 @@
 > Status: measured 2026-12-09 on the live board (Microsoft 1768 / Arria 10 10AX115, warm-rebooted
 > with `tf_shell.sof` already loaded over JTAG by the operator; this WP did not program, flash or
 > reboot anything). Host: i7-5820K, Windows 10 19045, Lab KMDF driver 1.1. Host code: `a69d56f`
-> (WP-2.2b) + the uncommitted `host/src/fpga/` changes of §2 (release build, clang-cl ThinLTO).
+> (WP-2.2b) + the uncommitted `third_party/tritfabric/host/src/fpga/` changes of §2 (release build, clang-cl ThinLTO).
 > Raw JSON: `runs/gate-g4/live_all_rep{1,2,3}.json` (git-ignored).
 >
-> Bitstream: `fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256
+> Bitstream: `third_party/tritfabric/fpga/shell/output_files/tf_shell.sof`, 36,930,035 bytes, SHA-256
 > `BBB61CDD93FE55F5F638F7180A9E9801DDFA9B8923BCB3D5596B02FD1717EB4F` (re-hashed on disk for this
 > report; same build as `reports/m4-wp22-rtl-fit.md`).
 >
@@ -35,12 +35,12 @@ issues: 38 / 39 full vectors passed, and `q6k_qkv_gate_l0_B16` returned `ERR_BAD
 
 | File | Change |
 |---|---|
-| `host/include/tritfabric/fpga_protocol.hpp` | One shared model of the core's v1 limits (from `tf_matrix_core.sv` S_DEC2..S_DEC4): `kCoreActDepth = 512`, fused 256, `kCoreOutWordsCh = 32768`, `core_lines_per_token` (exact per-format `lpt`: BF16_RAW ⌈K/72⌉, FOR-32 ⌈K/64⌉, F32 ⌈K/36⌉, else K/128), `core_max_batch` (`NT·lpt ≤ depth`, non-Top-K `B·R ≤ 32768`, fused `B·1024`), `core_weight_passes`, `core_stream_words`. `static_assert`s pin the §6.1 #2 table (qkv_gate B ≤ 10, 2048-row B ≤ 16, FOR-32 K=8192 B ≤ 16, router B ≤ 32, fused FFN B ≤ 32, full-logit `lm_head` 0). |
-| `host/src/fpga/fpga1768_backend.cpp` (#1, #2) | `submit()`: tokens per descriptor = min(`core_max_batch`, arena). The full-logit `OP_LM_HEAD_Q6K` (62,080 rows/ch, no `FL_TOPK`) is cut into row slices of ≤ ⌊32768 / B⌋ rows per channel, rounded down to the 3-row Q6_K bundle (only the last slice ends inside a bundle). Each slice gets `ch*_word_addr += (r0/3)·bundle_words` and `ch*_word_count = packed_words(Q6_K, K, rows)`. The wire activations are quantized once per token group, and the Ch0/Ch1 halves are copied back through a new `Copy::src_ld`. The `Engine` interface is unchanged. `submit_moe_hot_experts()`: B ≤ 32 per fused-FFN descriptor. |
-| `host/src/fpga/transport_mock.cpp` | Rejects exactly what the silicon rejects (`ERR_BAD_SHAPE` for `NT·lpt` over depth, non-Top-K `B·R > 32768`, fused `B·1024 > 32768`, K > 8192). `DDR_RD_CH*` and the modeled cycles follow `core_stream_words`. |
-| `host/src/fpga/gate_g4.cpp` (#3) | A vector over the limits runs as 4-token-aligned sub-batches (`q6k_qkv_gate_l0_B16`: B = 8 + 8, outputs concatenated, cycles summed). Reads `DDR_RD_CH0/1` around every op. Reports matrix GB/s and DDR4 read GB/s separately. Gates only DDR-bound full-size vectors. `--live` also requires `relL2(exact) == 0`. |
-| `host/tools/fpga_gate_g4_verify.cpp` | New JSON fields (`n_sub`, `ddr_read_bytes[_expected]`, `ddr_gbps`, `ddr_bound`, temperatures, `clk_hz`). Non-finite numbers are written as `null`; rep 0 had written a bare `inf` that no JSON parser accepts. |
-| `host/tests/test_fpga1768_backend.cpp` | Mock contract checks for the new `ERR_BAD_SHAPE` cases. |
+| `third_party/tritfabric/host/include/tritfabric/fpga_protocol.hpp` | One shared model of the core's v1 limits (from `tf_matrix_core.sv` S_DEC2..S_DEC4): `kCoreActDepth = 512`, fused 256, `kCoreOutWordsCh = 32768`, `core_lines_per_token` (exact per-format `lpt`: BF16_RAW ⌈K/72⌉, FOR-32 ⌈K/64⌉, F32 ⌈K/36⌉, else K/128), `core_max_batch` (`NT·lpt ≤ depth`, non-Top-K `B·R ≤ 32768`, fused `B·1024`), `core_weight_passes`, `core_stream_words`. `static_assert`s pin the §6.1 #2 table (qkv_gate B ≤ 10, 2048-row B ≤ 16, FOR-32 K=8192 B ≤ 16, router B ≤ 32, fused FFN B ≤ 32, full-logit `lm_head` 0). |
+| `third_party/tritfabric/host/src/fpga/fpga1768_backend.cpp` (#1, #2) | `submit()`: tokens per descriptor = min(`core_max_batch`, arena). The full-logit `OP_LM_HEAD_Q6K` (62,080 rows/ch, no `FL_TOPK`) is cut into row slices of ≤ ⌊32768 / B⌋ rows per channel, rounded down to the 3-row Q6_K bundle (only the last slice ends inside a bundle). Each slice gets `ch*_word_addr += (r0/3)·bundle_words` and `ch*_word_count = packed_words(Q6_K, K, rows)`. The wire activations are quantized once per token group, and the Ch0/Ch1 halves are copied back through a new `Copy::src_ld`. The `Engine` interface is unchanged. `submit_moe_hot_experts()`: B ≤ 32 per fused-FFN descriptor. |
+| `third_party/tritfabric/host/src/fpga/transport_mock.cpp` | Rejects exactly what the silicon rejects (`ERR_BAD_SHAPE` for `NT·lpt` over depth, non-Top-K `B·R > 32768`, fused `B·1024 > 32768`, K > 8192). `DDR_RD_CH*` and the modeled cycles follow `core_stream_words`. |
+| `third_party/tritfabric/host/src/fpga/gate_g4.cpp` (#3) | A vector over the limits runs as 4-token-aligned sub-batches (`q6k_qkv_gate_l0_B16`: B = 8 + 8, outputs concatenated, cycles summed). Reads `DDR_RD_CH0/1` around every op. Reports matrix GB/s and DDR4 read GB/s separately. Gates only DDR-bound full-size vectors. `--live` also requires `relL2(exact) == 0`. |
+| `third_party/tritfabric/host/tools/fpga_gate_g4_verify.cpp` | New JSON fields (`n_sub`, `ddr_read_bytes[_expected]`, `ddr_gbps`, `ddr_bound`, temperatures, `clk_hz`). Non-finite numbers are written as `null`; rep 0 had written a bare `inf` that no JSON parser accepts. |
+| `third_party/tritfabric/host/tests/test_fpga1768_backend.cpp` | Mock contract checks for the new `ERR_BAD_SHAPE` cases. |
 
 ### 2.1 Correction to the WP-2.3 brief: DDR reads are not `weight_bytes × ⌈B/4⌉`
 

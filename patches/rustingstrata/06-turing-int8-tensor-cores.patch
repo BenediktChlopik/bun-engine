@@ -1,7 +1,7 @@
 bun-engine: STRATA_TURING_I8=1, RTX 20 only: the matrix products of a prompt run in int8 on the tensor cores (two m8n8k16 for each m16n8k16
 of the newer cards) instead of fp16. It rounds a prompt as 1.9.1 does on a GTX 16 or RTX 30, not as it does on an RTX 20. After
 st0rer/RustingStrata, commit 6cc03181, whose kernel this follows; the kernel here is written anew. Compiles for sm_75; on a CPU stand-in it
-gave the bits of the GTX 16 path (dp4a) for five weight types (tests/bun-engine/rusting_kernels_check.py). Never run on a card. RustingStrata
+gave the bits of the GTX 16 path (dp4a) for five weight types (tests/bantam/rusting_kernels_check.py). Never run on a card. RustingStrata
 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu

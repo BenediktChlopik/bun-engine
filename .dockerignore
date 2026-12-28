@@ -1,4 +1,6 @@
 build*/
 runs/
 models/
-.git/
+# the engine is fetched while the image is built; the models lie in third_party/bantam
+third_party/
+.git/modules/

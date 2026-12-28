@@ -122,14 +122,17 @@ def tests(name):
     if name == "llama.cpp":
         return [[python, tool, "build"] + ([] if nvcc else ["-DGGML_CUDA=OFF"])]
     if name == "strata":
-        checks = [[python, ROOT + "/tests/bun-engine/strata_check.py"], [python, ROOT + "/tests/bun-engine/lookup_check.py"]]
+        checks = [[python, ROOT + "/tests/bantam/strata_check.py"], [python, ROOT + "/tests/bantam/lookup_check.py"]]
         if not nvcc:
             engines.say("no nvcc: Strata itself is not compiled here")
             return checks
         return checks + [[python, tool, "strata", "build"]]
     if name == "rustingstrata":
-        return [[python, ROOT + "/tests/bun-engine/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
-    return [[python, ROOT + "/tests/bun-engine/cli_check.py"]]
+        return [[python, ROOT + "/tests/bantam/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
+    if name == "tritfabric":
+        return [[python, tool, "build-host"], ["ctest", "--test-dir", ROOT + "/build-linux", "-R", "^(balance|board_guard|multicard|tq1_repack|dense_ffn)$",
+                                               "--output-on-failure", "--no-tests=error"]]
+    return [[python, ROOT + "/tests/bantam/cli_check.py"]]
 
 
 def test(name):

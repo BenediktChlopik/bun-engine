@@ -10,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends clang cmake nin
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/bun-engine
 COPY . .
-RUN cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+# from a git clone, not a downloaded archive: .git says which commit of the engine is fetched and patched here
+RUN python3 -c "import sys; sys.path.insert(0, 'scripts'); import engines; engines.checkout('tritfabric', 'runs/tritfabric')" \
+    && cmake -S runs/tritfabric/host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
       -DBUN_ENGINE_CUDA=$([ "$CUDA" = 1 ] && echo ON || echo OFF) \
     && ninja -C build-linux bun-engine bun-engine-server fpga_pack_weights
 
