@@ -1,0 +1,289 @@
+bun-engine: libbun-engine-experts.so, whole expert layers on the boards behind a small C interface (experts_c.h). RustingStrata uses it
+(patches/rustingstrata/25). The plugin for llama.cpp opens the boards with the same code and now heeds --fpga-first.
+
+diff --git a/host/CMakeLists.txt b/host/CMakeLists.txt
+index 3904b46..b668782 100644
+--- a/host/CMakeLists.txt
++++ b/host/CMakeLists.txt
+@@ -586,6 +586,7 @@ if (BUN_ENGINE_BANTAM_LLAMA)
+         src/bantam/ggml_bun_engine.cpp
+         src/bantam/plugin_ops.cpp
+         src/bantam/plugin_service.cpp
++        src/bantam/board_open.cpp
+         src/bantam/expert_server.cpp
+         src/bantam/board_host.cpp
+         src/bantam/kquant_experts.cpp
+@@ -608,6 +609,18 @@ if (BUN_ENGINE_BANTAM_LLAMA)
+     add_test(NAME kquant_experts_iq4 COMMAND test_kquant_experts iq4)
+ endif()
+ 
++# the same board code behind a small C interface (experts_c.h), for engines that are not llama.cpp: RustingStrata loads it (its patch 25)
++set_target_properties(tritfabric_core tritfabric_fpga tritfabric_fpga1768 PROPERTIES POSITION_INDEPENDENT_CODE ON)
++add_library(bun-engine-experts MODULE EXCLUDE_FROM_ALL
++    src/bantam/experts_c.cpp
++    src/bantam/board_open.cpp
++    src/bantam/board_host.cpp
++    src/bantam/kquant_experts.cpp
++)
++target_link_libraries(bun-engine-experts PRIVATE tritfabric_fpga1768)
++set_target_properties(bun-engine-experts PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
++target_link_options(bun-engine-experts PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
++
+ # feed-forward layers of dense models (docs/muse.md) on mock boards against the host's Q4_K kernels; needs no model and no llama.cpp
+ add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/board_host.cpp src/bantam/dense_ffn.cpp)
+ target_link_libraries(test_dense_ffn PRIVATE tritfabric_fpga1768)
+diff --git a/host/include/tritfabric/board_open.hpp b/host/include/tritfabric/board_open.hpp
+new file mode 100644
+index 0000000..6ebb480
+--- /dev/null
++++ b/host/include/tritfabric/board_open.hpp
+@@ -0,0 +1,18 @@
++// bun-engine - opens the FPGA boards that BUN_ENGINE_FPGA names, for the llama.cpp plugin and for libbun-engine-experts.so.
++#pragma once
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "tritfabric/fpga_session.hpp"
++#include "tritfabric/fpga_transport.hpp"
++
++namespace tritfabric::host {
++
++// The options of the --fpga family in BUN_ENGINE_FPGA, e.g. "--fpga --fpga-cards 2 --fpga-first 1"; --fpga-mock simulates the boards.
++fpga::FpgaCliOptions board_options();
++// Transports, not opened yet. Throws if the options name no board.
++std::vector<std::unique_ptr<fpga::FpgaTransport>> open_boards(const fpga::FpgaCliOptions& f);
++
++}  // namespace tritfabric::host
+diff --git a/host/include/tritfabric/experts_c.h b/host/include/tritfabric/experts_c.h
+new file mode 100644
+index 0000000..a22bb3c
+--- /dev/null
++++ b/host/include/tritfabric/experts_c.h
+@@ -0,0 +1,31 @@
++/* bun-engine - expert layers on the FPGA boards behind a C interface: libbun-engine-experts.so. Used by RustingStrata
++ * (patches/rustingstrata/25-experts-on-fpga-boards.patch). The boards are the ones that BUN_ENGINE_FPGA names, BUN_ENGINE_THREADS
++ * (default 4) is the number of host threads beside them. One caller at a time. Functions that can fail write the reason to err. */
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define BUN_ENGINE_EXPERTS_ABI 1
++
++int bun_engine_experts_abi(void);
++/* ggml type ids: Q4_K, IQ3_S and IQ3_XXS as they are (2: up to rounding), IQ4_XS only as a second quantization (1), others not at all (0) */
++int bun_engine_experts_type(int ggml_type);
++/* how many layers of 256 experts of 2048 x 512 fit on the boards without any work for the CPU; -1: error */
++int bun_engine_experts_capacity(int max_layers, char* err, size_t err_len);
++/* opens the boards for these layers (0..255); NULL: error */
++void* bun_engine_experts_open(const int* layers, int n, char* err, size_t err_len);
++/* one whole expert tensor of a layer; part: 0 gate, 1 up, 2 down. Written to board memory and read back once. 0 = good */
++int bun_engine_experts_load(void* h, int layer, int part, int ggml_type, const uint8_t* data, char* err, size_t err_len);
++/* expert outputs without their weights: x = T rows of 2048, sel = T rows of k ids (-1: none, its output is zero), out = T * k rows of 2048.
++ * After an error the boards are in an unknown state: do not call it again. 0 = good */
++int bun_engine_experts_compute(void* h, int layer, int T, const float* x, const int32_t* sel, int k, float* out, char* err, size_t err_len);
++/* layer calls, experts computed, milliseconds, and how many of them went into waiting for the boards */
++void bun_engine_experts_stats(void* h, uint64_t* calls, uint64_t* runs, double* ms, double* wait_ms);
++void bun_engine_experts_close(void* h);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/host/src/bantam/board_open.cpp b/host/src/bantam/board_open.cpp
+new file mode 100644
+index 0000000..0bc253f
+--- /dev/null
++++ b/host/src/bantam/board_open.cpp
+@@ -0,0 +1,45 @@
++#include "tritfabric/board_open.hpp"
++
++#include <cstdlib>
++#include <sstream>
++#include <stdexcept>
++
++namespace tritfabric::host {
++
++fpga::FpgaCliOptions board_options() {
++    fpga::FpgaCliOptions f;
++    const char* given = std::getenv("BUN_ENGINE_FPGA");
++    std::vector<std::string> words{"bun-engine"};
++    std::istringstream is(given ? given : "");
++    for (std::string w; is >> w;) words.push_back(w);
++    std::vector<char*> argv;
++    for (std::string& w : words) argv.push_back(w.data());
++    for (int i = 1; i < static_cast<int>(argv.size()); ++i)
++        if (!fpga::parse_fpga_option(static_cast<int>(argv.size()), argv.data(), i, f))
++            throw std::invalid_argument(std::string("BUN_ENGINE_FPGA: unknown option ") + argv[static_cast<size_t>(i)]);
++    return f;
++}
++
++std::vector<std::unique_ptr<fpga::FpgaTransport>> open_boards(const fpga::FpgaCliOptions& f) {
++    if (!f.active()) throw std::runtime_error("no board named (BUN_ENGINE_FPGA=\"--fpga --fpga-cards N\")");
++    std::vector<std::unique_ptr<fpga::FpgaTransport>> t;
++    for (int i = 0; i < f.cards; ++i) {
++        if (f.mode == fpga::FpgaCliOptions::Mode::Mock) {
++            fpga::MockOptions mo;
++            mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
++            mo.compute_threads = 2;
++            mo.unpack_cache_bytes = 0;
++            mo.temp_c = f.mock_temp_c;
++            mo.hot_after = f.mock_hot_after;
++            mo.fail_after = f.mock_fail_after;
++            t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
++        } else {
++            fpga::LinuxVfioOptions lo;
++            lo.index = f.first_card + i;  // the ones before it belong to another server (--fpga-first)
++            t.push_back(std::make_unique<fpga::LinuxVfioTransport>(lo));
++        }
++    }
++    return t;
++}
++
++}  // namespace tritfabric::host
+diff --git a/host/src/bantam/experts_c.cpp b/host/src/bantam/experts_c.cpp
+new file mode 100644
+index 0000000..60a16e5
+--- /dev/null
++++ b/host/src/bantam/experts_c.cpp
+@@ -0,0 +1,77 @@
++#include "tritfabric/experts_c.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <exception>
++#include <memory>
++#include <stdexcept>
++#include <vector>
++
++#include "tritfabric/board_open.hpp"
++#include "tritfabric/kquant_experts.hpp"
++
++using namespace tritfabric;
++
++namespace {
++
++template <class F, class R>
++R guarded(char* err, size_t len, R failed, F&& f) {
++    const auto say = [&](const char* what) {
++        if (err && len) std::snprintf(err, len, "%s", what);
++        return failed;
++    };
++    try {
++        return f();
++    } catch (const std::exception& e) {
++        return say(e.what());
++    } catch (...) {
++        return say("unknown error");
++    }
++}
++
++kq::KquantExperts& of(void* h) { return *static_cast<kq::KquantExperts*>(h); }
++
++}  // namespace
++
++#define API extern "C" __attribute__((visibility("default")))
++
++API int bun_engine_experts_abi(void) { return BUN_ENGINE_EXPERTS_ABI; }
++
++API int bun_engine_experts_type(int t) { return !kq::convertible(t) ? 0 : t == kq::kTypeIq4Xs ? 1 : 2; }
++
++API int bun_engine_experts_capacity(int max_layers, char* err, size_t len) {
++    return guarded(err, len, -1, [&] {
++        const auto f = host::board_options();
++        return f.active() ? kq::layer_capacity(f.cards, 0, max_layers) : 0;
++    });
++}
++
++API void* bun_engine_experts_open(const int* layers, int n, char* err, size_t len) {
++    return guarded(err, len, static_cast<void*>(nullptr), [&]() -> void* {
++        const char* t = std::getenv("BUN_ENGINE_THREADS");
++        const int threads = t && std::atoi(t) > 0 ? std::atoi(t) : 4;
++        return new kq::KquantExperts(host::open_boards(host::board_options()), std::vector<int>(layers, layers + n), threads);
++    });
++}
++
++API int bun_engine_experts_load(void* h, int layer, int part, int type, const uint8_t* data, char* err, size_t len) {
++    return guarded(err, len, 1, [&] {
++        if (part < 0 || part > 2 || !kq::convertible(type)) throw std::invalid_argument("experts: this tensor cannot go to a board");
++        of(h).load(layer, static_cast<kq::Part>(part), type, data);
++        return 0;
++    });
++}
++
++API int bun_engine_experts_compute(void* h, int layer, int T, const float* x, const int32_t* sel, int k, float* out, char* err, size_t len) {
++    return guarded(err, len, 1, [&] {
++        of(h).compute(layer, T, x, kq::kE, sel, k, k, out);
++        return 0;
++    });
++}
++
++API void bun_engine_experts_stats(void* h, uint64_t* calls, uint64_t* runs, double* ms, double* wait_ms) {
++    const auto& s = of(h).stats();
++    *calls = s.calls, *runs = s.runs, *ms = s.ms, *wait_ms = s.wait_ms;
++}
++
++API void bun_engine_experts_close(void* h) { delete static_cast<kq::KquantExperts*>(h); }
+diff --git a/host/src/bantam/plugin_service.cpp b/host/src/bantam/plugin_service.cpp
+index d577e76..950a120 100644
+--- a/host/src/bantam/plugin_service.cpp
++++ b/host/src/bantam/plugin_service.cpp
+@@ -4,11 +4,11 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <fstream>
+-#include <sstream>
+ #include <stdexcept>
+ #include <utility>
+ #include <vector>
+ 
++#include "tritfabric/board_open.hpp"
+ #include "plugin_ops.hpp"
+ 
+ namespace tritfabric::plugin {
+@@ -17,40 +17,8 @@ namespace {
+ 
+ int threads() { return std::atoi(env("BUN_ENGINE_THREADS", "4").c_str()); }
+ 
+-fpga::FpgaCliOptions board_options() {
+-    fpga::FpgaCliOptions f;
+-    std::vector<std::string> words{"bun-engine"};
+-    std::istringstream is(env("BUN_ENGINE_FPGA"));
+-    for (std::string w; is >> w;) words.push_back(w);
+-    std::vector<char*> argv;
+-    for (std::string& w : words) argv.push_back(w.data());
+-    for (int i = 1; i < static_cast<int>(argv.size()); ++i)
+-        if (!fpga::parse_fpga_option(static_cast<int>(argv.size()), argv.data(), i, f))
+-            throw std::invalid_argument(std::string("BUN_ENGINE_FPGA: unknown option ") + argv[static_cast<size_t>(i)]);
+-    return f;
+-}
+-
+-std::vector<std::unique_ptr<fpga::FpgaTransport>> open_boards(const fpga::FpgaCliOptions& f) {
+-    if (!f.active()) throw std::runtime_error("BUN_ENGINE_LAYERS / _FFN_LAYERS need a board (BUN_ENGINE_FPGA=\"--fpga --fpga-cards N\")");
+-    std::vector<std::unique_ptr<fpga::FpgaTransport>> t;
+-    for (int i = 0; i < f.cards; ++i) {
+-        if (f.mode == fpga::FpgaCliOptions::Mode::Mock) {
+-            fpga::MockOptions mo;
+-            mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
+-            mo.compute_threads = 2;
+-            mo.unpack_cache_bytes = 0;
+-            mo.temp_c = f.mock_temp_c;
+-            mo.hot_after = f.mock_hot_after;
+-            mo.fail_after = f.mock_fail_after;
+-            t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
+-        } else {
+-            fpga::LinuxVfioOptions lo;
+-            lo.index = i;
+-            t.push_back(std::make_unique<fpga::LinuxVfioTransport>(lo));
+-        }
+-    }
+-    return t;
+-}
++using host::board_options;
++using host::open_boards;
+ 
+ // RAM that the experts may take without pushing out the rest of the model
+ size_t spare_ram() {

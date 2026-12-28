@@ -19,7 +19,7 @@ FILE (default runs/pools.json):
                                           board: the same, only with boards)
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
                       "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
-                      "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
+                      "boards": 2,        FPGA boards (cluster, muse, rusting, fpga), handed out in the order of the file
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
@@ -52,7 +52,7 @@ import users  # noqa: E402  keys, free_port()
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
 ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
-GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
@@ -252,7 +252,7 @@ def plan(cfg, gpus, boards, phys):
             env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
             del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
             few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
-            cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + few + head + ["--port", "{port}"] + tail
+            cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
             if engine == "muse" and p.get("model"):

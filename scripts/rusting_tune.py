@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.request
 
+import pools  # noqa: E402
 import rusting as R
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks")
@@ -305,8 +306,8 @@ class Tries:
 
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
-    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on"}
+    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "not tried here")
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
@@ -347,6 +348,18 @@ def chunks(t, card, **how):
 
 # the other way round (patches 03 and 10): the prompts' room is small and holds experts between prompts
 FIXED = ("prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)", {"--chunk": "512"}, dict({"STRATA_PF_LEND": "0", "STRATA_CHUNK_MAX": None}, **LEND[1], **GROW[1]))
+
+
+WORSE = "answers can get worse, because the boards round the experts once more"
+
+
+def boards(t):
+    """how many FPGA boards to try: one, and all of this PC. Without the library for them: none, and how to get it"""
+    here = pools.this_pc()[1]
+    if here and not os.path.isfile(R.BOARDS):
+        t.say("FPGA    : %d board(s) here, not tried: bin/bun-engine rusting build --boards first" % here)
+        return ()
+    return sorted({1, min(here, 4)} - {0}) if here else ()
 
 
 def waves(t, card, **how):
@@ -582,6 +595,9 @@ def tries(t, card, fill):
                 t.go(label, env=env)
         for label, env, checks in LOSSY:
             t.go(label, {"--mtp": 2} if checks and not drafts else None, env, margin=1.03, offer="changes the answers")
+        if not a.boards:
+            for n in boards(t):
+                t.go("%d FPGA board%s compute%s expert layers in place of the CPU (--boards, patch 25)" % (n, *(("", "s") if n == 1 else ("s", ""))), {"--boards": n}, margin=1.03, offer=WORSE)
         if a.tail_skip is None:
             t.go("CPU experts of rank 6 and lower left out (--tail-skip)", {"--tail-skip": 6}, margin=1.03, offer="changes the answers")
         if R.ram_gib() >= 24:  # the engine wants 6 GiB to spare beside the model
@@ -713,7 +729,7 @@ def check(argv):
     tuned = tuned_options() or die("no start-tuned.sh yet: bin/bun-engine rusting tune")
     a, c = start_config(joined(tuned, argv))
     opening(a, c)
-    same = ("--ctx", "--main", "--cards", "--split", "--kv", "--kv-host")
+    same = ("--ctx", "--main", "--cards", "--split", "--boards", "--kv", "--kv-host")
     drafts = any(k in c["args"] for k in DRAFTS) or "STRATA_CACHE_DRAFT" in c["set"]
     always = dict({"--mtp": 0}, **({"--kv": "q4"} if a.fast and not a.kv else {}))  # --fast also means the window in 4 bits
     env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT")}

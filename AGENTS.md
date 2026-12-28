@@ -3,7 +3,7 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). Third engine: RustingStrata (`rusting`, Qwen4). Fourth: our own C++ engine (`fpga`, before `host`; source in `host/`, as `fpga/` holds the gateware). On a user's GTX 1660 (issue #39) Strata writes 33 tok/s
+- **Main path:** Strata on NVIDIA GPUs (Qwen4), llama.cpp (Muse). Third engine: RustingStrata (`rusting`, Qwen4). Fourth: our own C++ engine (`fpga`, before `host`; source: `third_party/tritfabric`). On a user's GTX 1660 (issue #39) Strata writes 33 tok/s
   and reads a new 16K prompt at 154 (goal: 30 and 300; the 368 of issue #31 do not hold for long prompts). 8,192 tokens of the window on the card (`--kv-resident`) are the default on 8 GB or less;
   do not raise that default without a measurement. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
   our own switches for it; nothing has been measured there by us.
@@ -99,7 +99,7 @@
 - **RustingStrata is held at 1.9.1 with our patches** (the user's wish of 27 December 2026: use 1.9.1 at the speed of 1.9.0). 1.9.0 was faster in tests, because 1.9.1 keeps
   room on the card for a copy of the recurrent state; patch 02 puts that copy into the RAM (`STRATA_SAVED_HOST=1`, set by `rusting run` on 8 GB or less). **That it is as
   fast as 1.9.0 is not measured yet.** Patch 13 fixes 1.9.1 itself: it counted a window in RAM as video memory and left no room for experts. `rusting run` sets the switches of
-  12 and 14-16 on 8 GB or less (`--plain`: none); 01, 03-11 and 19-24 are off, for `rusting tune` to try. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
+  12 and 14-16 on 8 GB or less (`--plain`: none); 01, 03-11 and 19-24 are off, for `rusting tune` to try. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. 25 (`--boards N`) hands expert layers to FPGA boards through `libbun-engine-experts.so` (`patches/tritfabric/05`); it changes answers, so `tune` only tells it. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.

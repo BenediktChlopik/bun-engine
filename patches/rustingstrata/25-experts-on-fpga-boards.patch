@@ -1,0 +1,353 @@
+bun-engine: STRATA_BOARDS=PATH of libbun-engine-experts.so (patches/tritfabric/05, experts_c.h, "rusting build --boards"; set by "rusting
+run --boards N"): Microsoft FPGA 1768 boards hold whole expert layers and compute, in place of the CPU, the picks of those layers that missed
+the card. While the model writes, such a layer needs neither RAM nor the drive. Prompts do not gain: there the card computes the experts and
+reads them from the model file. One board holds 10 of 40 layers (2: 21, 3: 31, 4: 40), those first that the boards take almost as they are
+(Q4_K, IQ3_S, IQ3_XXS; IQ4_XS is quantized a second time); STRATA_BOARD_LAYERS=0,1,... names them. The MTP layer stays on the CPU. Changes the
+answers: the boards compute in Q4_K. If a board fails, the CPU takes over from the model file, with its own bits, and the boards are not
+used again. Off without the switch.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence; the board library is bun-engine's own code). Tried with simulated boards and a simulated card, never on real ones.
+
+diff --git a/src/boards.rs b/src/boards.rs
+new file mode 100644
+index 00000000..b333966c
+--- /dev/null
++++ b/src/boards.rs
+@@ -0,0 +1,193 @@
++//! bun-engine: whole expert layers on Microsoft FPGA 1768 boards (`STRATA_BOARDS`). The boards keep a copy of some
++//! layers' experts in their own memory and compute the picks of those layers that missed the card, in place of the CPU.
++//! Such a layer needs neither the RAM of its experts nor the drive while the model writes. The board code is
++//! bun-engine's: `libbun-engine-experts.so`, loaded at run time (patches/tritfabric/05 there, experts_c.h).
++//!
++//! `STRATA_BOARDS=PATH` of that library turns it on; `BUN_ENGINE_FPGA="--fpga --fpga-cards N"` names the boards.
++//! `STRATA_BOARD_LAYERS=0,1,...`: these layers; else as many as fit, those first whose weights the boards take as they are.
++
++use crate::model::Model;
++use crate::quant::GgmlType;
++use anyhow::{Context, bail, ensure};
++use libloading::Library;
++use std::ffi::{CStr, c_char, c_int, c_void};
++use std::sync::{Arc, Mutex, Weak};
++
++const E: usize = 2048;
++const FF: usize = 512;
++const N_EXPERT: usize = 256;
++const MATS: [&str; 3] = ["ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"];
++
++type Open = unsafe extern "C" fn(*const c_int, c_int, *mut c_char, usize) -> *mut c_void;
++type Load = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, *const u8, *mut c_char, usize) -> c_int;
++type Compute = unsafe extern "C" fn(*mut c_void, c_int, c_int, *const f32, *const i32, c_int, *mut f32, *mut c_char, usize) -> c_int;
++type Stats = unsafe extern "C" fn(*mut c_void, *mut u64, *mut u64, *mut f64, *mut f64);
++
++pub struct Boards {
++    h: *mut c_void,
++    on: Vec<bool>,
++    fault: bool,
++    compute: Compute,
++    stats: Stats,
++    close: unsafe extern "C" fn(*mut c_void),
++    x: Vec<f32>,
++    sel: Vec<i32>,
++    out: Vec<f32>,
++    y: Vec<f32>,
++    _lib: Library,
++}
++// SAFETY: the library allows one caller at a time from any thread; every use goes through the `Mutex` around `Boards`.
++unsafe impl Send for Boards {}
++
++/// The model that has the boards now, by the address of its first expert tensor.
++static OPEN: Mutex<(usize, Weak<Mutex<Boards>>)> = Mutex::new((0, Weak::new()));
++
++fn id(t: GgmlType) -> c_int {
++    match t { GgmlType::Q4K => 12, GgmlType::IQ3XXS => 18, GgmlType::IQ3S => 21, GgmlType::IQ4XS => 23, _ => -1 }
++}
++
++fn failed(err: &[c_char]) -> String { unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned() }
++
++/// The layers to take: `fit[il]` is 0 (not possible), 1 (its weights are rounded once more) or 2 (as they are).
++fn choose(fit: &[c_int], asked: Option<&str>, room: usize) -> anyhow::Result<Vec<usize>> {
++    if let Some(list) = asked {
++        let mut v = list.split(',').map(|x| x.trim().parse::<usize>()).collect::<Result<Vec<_>, _>>().context("STRATA_BOARD_LAYERS wants layer numbers: 0,1,2")?;
++        v.sort_unstable();
++        v.dedup();
++        if let Some(il) = v.iter().find(|&&il| fit.get(il).is_none_or(|&f| f == 0)) { bail!("STRATA_BOARD_LAYERS: layer {il} cannot go to a board"); }
++        ensure!(v.len() <= room, "STRATA_BOARD_LAYERS: {} layers, but the boards hold {room}", v.len());
++        return Ok(v);
++    }
++    let mut v: Vec<usize> = (0..fit.len()).filter(|&il| fit[il] > 0).collect();
++    v.sort_by_key(|&il| (-fit[il], il));
++    v.truncate(room);
++    v.sort_unstable();
++    Ok(v)
++}
++
++impl Boards {
++    /// The boards for `m`, opened and filled at the first call; None if `STRATA_BOARDS` is not set.
++    pub fn of(m: &Model) -> anyhow::Result<Option<Arc<Mutex<Boards>>>> {
++        let Some(path) = std::env::var_os("STRATA_BOARDS").filter(|p| !p.is_empty() && p != "0") else { return Ok(None) };
++        let Some(key) = (0..m.cfg.n_layer).find_map(|il| m.w.layer(il, MATS[0]).ok()).map(|t| t.data.as_ptr() as usize) else {
++            bail!("STRATA_BOARDS: this model has no experts");
++        };
++        let mut open = OPEN.lock().unwrap();
++        if let Some(b) = open.1.upgrade() {
++            ensure!(open.0 == key, "the FPGA boards are in use by another model of this process");
++            return Ok(Some(b));
++        }
++        let b = Arc::new(Mutex::new(Self::open(m, &path).with_context(|| format!("FPGA boards ({})", path.display()))?));
++        *open = (key, Arc::downgrade(&b));
++        Ok(Some(b))
++    }
++
++    fn open(m: &Model, path: &std::ffi::OsStr) -> anyhow::Result<Boards> {
++        let c = &m.cfg;
++        ensure!(c.n_embd == E && c.n_expert == N_EXPERT && c.hadamard.is_none(), "only models with 256 experts of 2048 x 512, such as Qwen4-35B-A3B");
++        ensure!(m.loras.is_empty(), "not together with a LoRA adapter");
++        // SAFETY: the user names the library; its interface is checked by the version it returns.
++        let lib = unsafe { Library::new(path) }?;
++        let (open, load, compute, stats, close, room, fit) = unsafe {
++            let abi = lib.get::<unsafe extern "C" fn() -> c_int>(b"bun_engine_experts_abi\0")?();
++            ensure!(abi == 1, "the library has interface {abi}, this engine needs 1: build both anew");
++            let mut err = [0 as c_char; 512];
++            let room = lib.get::<unsafe extern "C" fn(c_int, *mut c_char, usize) -> c_int>(b"bun_engine_experts_capacity\0")?(c.n_layer as c_int, err.as_mut_ptr(), err.len());
++            ensure!(room >= 0, "{}", failed(&err));
++            let rate = lib.get::<unsafe extern "C" fn(c_int) -> c_int>(b"bun_engine_experts_type\0")?;
++            let fit: Vec<c_int> = (0..c.n_layer).map(|il| MATS.iter().map(|s| match m.w.layer(il, s) {
++                Ok(t) if t.cols * t.rows == E * FF * N_EXPERT && t.cols == if *s == MATS[2] { FF } else { E } && id(t.ty) >= 0 => rate(id(t.ty)),
++                _ => 0,
++            }).min().unwrap()).collect();
++            (*lib.get::<Open>(b"bun_engine_experts_open\0")?, *lib.get::<Load>(b"bun_engine_experts_load\0")?, *lib.get::<Compute>(b"bun_engine_experts_compute\0")?,
++             *lib.get::<Stats>(b"bun_engine_experts_stats\0")?, *lib.get::<unsafe extern "C" fn(*mut c_void)>(b"bun_engine_experts_close\0")?, room as usize, fit)
++        };
++        ensure!(room > 0, "no board named: BUN_ENGINE_FPGA=\"--fpga --fpga-cards N\"");
++        let layers = choose(&fit, std::env::var("STRATA_BOARD_LAYERS").ok().as_deref(), room)?;
++        ensure!(!layers.is_empty(), "no expert layer of this file can go to a board (they take Q4_K, IQ3_S, IQ3_XXS and IQ4_XS)");
++        let mut err = [0 as c_char; 512];
++        let t0 = std::time::Instant::now();
++        let ids: Vec<c_int> = layers.iter().map(|&il| il as c_int).collect();
++        let h = unsafe { open(ids.as_ptr(), ids.len() as c_int, err.as_mut_ptr(), err.len()) };
++        ensure!(!h.is_null(), "{}", failed(&err));
++        let mut on = vec![false; c.n_layer];
++        for &il in &layers { on[il] = true; }
++        // From here on dropping `b` closes the boards.
++        let b = Boards { h, on, fault: false, compute, stats, close, x: vec![], sel: vec![], out: vec![], y: vec![], _lib: lib };
++        for &il in &layers {
++            for (part, s) in MATS.iter().enumerate() {
++                let t = m.w.layer(il, s)?;
++                let bad = unsafe { load(b.h, il as c_int, part as c_int, id(t.ty), t.data.as_ptr(), err.as_mut_ptr(), err.len()) };
++                ensure!(bad == 0, "layer {il}: {}", failed(&err));
++            }
++        }
++        let again = layers.iter().filter(|&&il| fit[il] == 1).count();
++        crate::say!("FPGA boards: the experts of {} of {} layers ({}), loaded in {:.0} s{}", layers.len(), c.n_layer, spans(&layers), t0.elapsed().as_secs_f32(),
++            if again > 0 { format!("; {again} of them rounded once more (IQ4_XS)") } else { String::new() });
++        Ok(b)
++    }
++
++    pub fn has(&self, il: usize) -> bool { !self.fault && self.on.get(il).copied().unwrap_or(false) }
++
++    /// For each token the weighted sum of its picks (flat, a row of `E` each). None: a board failed. The boards are not
++    /// used again then, and the caller computes this and every later request from the model file.
++    pub fn run<'a>(&mut self, il: usize, hs: impl ExactSizeIterator<Item = &'a [f32]>, sels: &[&[(usize, f32)]]) -> Option<&[f32]> {
++        let (nt, k) = (hs.len(), sels.iter().map(|s| s.len()).max().unwrap_or(0).max(1));
++        self.x.clear();
++        for h in hs { self.x.extend_from_slice(h); }
++        self.sel.clear();
++        for s in sels { self.sel.extend((0..k).map(|j| s.get(j).map_or(-1, |p| p.0 as i32))); }
++        self.out.resize(nt * k * E, 0.0);
++        assert!(self.x.len() == nt * E && sels.len() == nt);
++        let mut err = [0 as c_char; 512];
++        let bad = unsafe { (self.compute)(self.h, il as c_int, nt as c_int, self.x.as_ptr(), self.sel.as_ptr(), k as c_int, self.out.as_mut_ptr(), err.as_mut_ptr(), err.len()) };
++        if bad != 0 {
++            self.fault = true;
++            crate::say!("ERROR: FPGA boards: layer {il}: {}. They are not used any more; the CPU computes their layers from now on", failed(&err));
++            return None;
++        }
++        self.y.clear();
++        self.y.resize(nt * E, 0.0);
++        for (t, s) in sels.iter().enumerate() {
++            let y = &mut self.y[t * E..(t + 1) * E];
++            for (j, &(_, w)) in s.iter().enumerate() {
++                for (a, b) in y.iter_mut().zip(&self.out[(t * k + j) * E..]) { *a += w * b; }
++            }
++        }
++        Some(&self.y)
++    }
++}
++
++impl Drop for Boards {
++    fn drop(&mut self) {
++        let (mut calls, mut runs, mut ms, mut wait) = (0, 0, 0.0, 0.0);
++        unsafe { (self.stats)(self.h, &mut calls, &mut runs, &mut ms, &mut wait) };
++        if calls > 0 {
++            crate::say!("FPGA boards: {runs} experts in {calls} layer calls, {:.3} ms a call, {:.3} of it waiting for the boards", ms / calls as f64, wait / calls as f64);
++        }
++        unsafe { (self.close)(self.h) };
++    }
++}
++
++/// 0-3,7
++fn spans(v: &[usize]) -> String {
++    let mut out: Vec<(usize, usize)> = Vec::new();
++    for &x in v { match out.last_mut() { Some(l) if l.1 + 1 == x => l.1 = x, _ => out.push((x, x)) } }
++    out.iter().map(|&(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect::<Vec<_>>().join(",")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn layers_that_need_no_rounding_come_first() {
++        let fit = [1, 2, 0, 2, 1, 2];
++        assert_eq!(choose(&fit, None, 2).unwrap(), [1, 3]);
++        assert_eq!(choose(&fit, None, 4).unwrap(), [0, 1, 3, 5]);
++        assert_eq!(choose(&fit, None, 9).unwrap(), [0, 1, 3, 4, 5]);
++        assert_eq!(choose(&fit, Some("5, 1,1"), 2).unwrap(), [1, 5]);
++        assert!(choose(&fit, Some("2"), 2).is_err() && choose(&fit, Some("9"), 2).is_err() && choose(&fit, Some("0,1,3"), 2).is_err() && choose(&fit, Some("x"), 2).is_err());
++        assert_eq!(spans(&[0, 1, 2, 5, 7, 8]), "0-2,5,7-8");
++    }
++}
+diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
+index cbfe8921..85916817 100644
+--- a/src/cpu_worker.rs
++++ b/src/cpu_worker.rs
+@@ -174,24 +174,31 @@ pub trait HostExperts {
+ struct ModelExperts {
+     m: &'static Model<'static>,
+     fused: Vec<bool>,
++    /// bun-engine: the layers whose experts are on FPGA boards (`STRATA_BOARDS`).
++    boards: Option<Arc<Mutex<crate::boards::Boards>>>,
+     one: crate::cpu_moe::DecodeExpertScratch,
+     multi: crate::cpu_moe::MultiExpertScratch,
+     owned: Vec<f32>,
+ }
+ 
+ /// bun-engine: the experts of `m` for layers up to `top`, as the worker computes them. `m` must outlive them.
+-pub(crate) fn model_experts(m: &'static Model<'static>, top: usize) -> Box<dyn HostExperts> {
++pub(crate) fn model_experts(m: &'static Model<'static>, top: usize, boards: Option<Arc<Mutex<crate::boards::Boards>>>) -> Box<dyn HostExperts> {
+     let fused_enabled = !m.w.g.moe.no_fused;
+     let fused = (0..=top).map(|il| fused_enabled && crate::cpu_moe::fused_experts_supported(m, il)).collect();
+-    Box::new(ModelExperts { m, fused, one: crate::cpu_moe::DecodeExpertScratch::new(), multi: crate::cpu_moe::MultiExpertScratch::new(), owned: Vec::new() })
++    Box::new(ModelExperts { m, fused, boards, one: crate::cpu_moe::DecodeExpertScratch::new(), multi: crate::cpu_moe::MultiExpertScratch::new(), owned: Vec::new() })
+ }
+ 
+ /// bun-engine: whether the worker leaves experts out by looking at all rows of a request (`--tail-skip`, `STRATA_COPRUNE`).
+ pub(crate) fn leaves_out() -> bool { TAIL_SKIP.load(Ordering::Relaxed) > 0 || CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some() }
+ 
++impl ModelExperts {
++    fn on_boards(&self, il: usize) -> bool { self.boards.as_ref().is_some_and(|b| b.lock().unwrap().has(il)) }
++}
++
+ impl HostExperts for ModelExperts {
+     fn ranges(&self, il: usize, experts: &[usize]) -> Vec<(usize, usize)> {
+         let m = self.m;
++        if self.on_boards(il) { return Vec::new(); } // nothing to read
+         // Gate and up first: they are read first.
+         ["ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"].iter()
+             .filter_map(|s| m.w.layer(il, s).ok())
+@@ -207,12 +214,29 @@ impl HostExperts for ModelExperts {
+     }
+ 
+     fn one(&mut self, il: usize, h: &[f32], sel: &[(usize, f32)]) -> &[f32] {
++        if self.on_boards(il) {
++            let mut b = self.boards.as_ref().unwrap().lock().unwrap();
++            if let Some(y) = b.run(il, std::iter::once(h), &[sel]) {
++                y.clone_into(&mut self.owned);
++                drop(b);
++                return &self.owned;
++            }
++        }
+         if self.fused[il] { return self.one.run(self.m, il, h, sel); }
+         self.owned = crate::cpu_moe::experts(self.m, il, h, sel);
+         &self.owned
+     }
+ 
+     fn many(&mut self, il: usize, hs: &[Vec<f32>], sels: &[Vec<(usize, f32)>]) -> Option<&[f32]> {
++        if self.on_boards(il) {
++            let sels: Vec<&[(usize, f32)]> = sels.iter().map(|s| s.as_slice()).collect();
++            let mut b = self.boards.as_ref().unwrap().lock().unwrap();
++            if let Some(y) = b.run(il, hs.iter().map(|h| h.as_slice()), &sels) {
++                y.clone_into(&mut self.owned);
++                drop(b);
++                return Some(&self.owned);
++            }
++        }
+         let ModelExperts { m, fused, multi, owned, .. } = self;
+         if fused[il] && let Some(ys) = multi.run(m, il, hs, sels) { return Some(ys); }
+         owned.clear();
+@@ -247,8 +271,10 @@ impl CpuWorker {
+     pub fn new(m: &Model, gpu: &dyn Backend, moe_layers: Vec<usize>) -> anyhow::Result<CpuWorker> {
+         let mp = m as *const Model as usize;
+         let top = moe_layers.iter().copied().max().unwrap_or(0);
++        // The draft layer stays on the CPU: it is not one of the model's own layers.
++        let boards = if moe_layers.iter().any(|&il| il < m.cfg.n_layer) { crate::boards::Boards::of(m)? } else { None };
+         Self::spawn(gpu, m.cfg.n_expert_used, m.cfg.n_embd, moe_layers, m.w.g.moe.pin, Box::new(move || -> Box<dyn HostExperts> {
+-            model_experts(unsafe { &*(mp as *const Model<'static>) }, top)
++            model_experts(unsafe { &*(mp as *const Model<'static>) }, top, boards)
+         }))
+     }
+ 
+@@ -913,4 +939,37 @@ mod tests {
+         assert_eq!(route_words.as_ptr(), ptr_route);
+         assert_eq!(out.as_ptr(), ptr_out);
+     }
++
++    /// bun-engine: expert layers on (simulated) FPGA boards against the CPU. Needs `BOARDS_MODEL`, a file with experts of
++    /// Qwen4-35B-A3B's shapes, `STRATA_BOARDS` and `BUN_ENGINE_FPGA="--fpga --fpga-mock"`; without them it does nothing.
++    /// With `--fpga-mock-fail-after N` in there the boards fail on the way, and the results become the CPU's.
++    #[test]
++    fn boards_compute_what_the_cpu_computes() {
++        let Ok(path) = std::env::var("BOARDS_MODEL") else { return };
++        let g = crate::gguf::Gguf::open(std::path::Path::new(&path)).unwrap();
++        let m = Model::load(&g).unwrap();
++        let m: &'static Model<'static> = unsafe { &*(&m as *const Model as usize as *const Model<'static>) };
++        let make = |boards| ModelExperts { m, fused: (0..m.cfg.n_layer).map(|il| crate::cpu_moe::fused_experts_supported(m, il)).collect(), boards,
++            one: crate::cpu_moe::DecodeExpertScratch::new(), multi: crate::cpu_moe::MultiExpertScratch::new(), owned: Vec::new() };
++        let boards = crate::boards::Boards::of(m).unwrap().expect("STRATA_BOARDS");
++        let (mut cpu, mut fpga) = (make(None), make(Some(boards.clone())));
++        let fails = std::env::var("BUN_ENGINE_FPGA").is_ok_and(|v| v.contains("fail"));
++        let mut r = 12345u32;
++        let mut rnd = || { r = r.wrapping_mul(1664525).wrapping_add(1013904223); r >> 8 };
++        let off = |a: &[f32], b: &[f32]| (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.iter().map(|x| x * x).sum::<f32>()).sqrt();
++        let layers: Vec<usize> = (0..m.cfg.n_layer).filter(|&il| boards.lock().unwrap().has(il)).collect();
++        for &il in layers.iter().chain(&layers) {
++            let hs: Vec<Vec<f32>> = (0..5).map(|_| (0..2048).map(|_| (rnd() % 2001) as f32 / 1000.0 - 1.0).collect()).collect();
++            let sels: Vec<Vec<(usize, f32)>> = (0..5).map(|t| (0..8 - t).map(|j| (((rnd() % 30) * 8 + j as u32) as usize, (1 + rnd() % 100) as f32 / 400.0)).collect()).collect();
++            let was = boards.lock().unwrap().has(il);
++            let (a, b) = (cpu.one(il, &hs[0], &sels[0]).to_vec(), fpga.one(il, &hs[0], &sels[0]).to_vec());
++            let (c, d) = (cpu.many(il, &hs, &sels).unwrap().to_vec(), fpga.many(il, &hs, &sels).unwrap().to_vec());
++            let is = boards.lock().unwrap().has(il);
++            println!("layer {il}: one {:.4}, many {:.4} off{}", off(&a, &b), off(&c, &d), if is { "" } else { "   (the boards have failed)" });
++            assert!(off(&a, &b) < 0.15 && off(&c, &d) < 0.15);
++            assert_eq!(is, fpga.ranges(il, &[1]).is_empty());
++            if !was { assert_eq!((a, c), (b, d), "after a failure the CPU computes, bit for bit"); }
++        }
++        assert_eq!(fails, boards.lock().unwrap().has(layers[0]) == false);
++    }
+ }
+diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
+index 45c0b402..a50ac982 100644
+--- a/src/gpu_model/ahead.rs
++++ b/src/gpu_model/ahead.rs
+@@ -96,7 +96,8 @@ impl GpuModel<'_> {
+         let (mem, host) = self.gpu.host_mailbox(layout.stride * ROWS)?;
+         let (mp, top) = (self.m as *const Model as usize, c.n_layer);
+         // SAFETY: the model outlives `self`, whose drop ends the crew's threads (as with `CpuWorker::new`).
+-        let crew = Crew::new(move || crate::cpu_worker::model_experts(unsafe { &*(mp as *const Model<'static>) }, top), !crate::weights::fits_ram())?;
++        let boards = crate::boards::Boards::of(self.m)?;
++        let crew = Crew::new(move || crate::cpu_worker::model_experts(unsafe { &*(mp as *const Model<'static>) }, top, boards), !crate::weights::fits_ram())?;
+         crate::detail!("run-ahead: up to {ROWS} chats a step, {} KB of mailboxes", 4 * layout.stride * ROWS >> 10);
+         Ok(Ahead { dev: mem.addr(), _mem: mem, host: host as usize, layout, seq: 0, crew, keys: HashMap::new(), count: [0; 4] })
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index 5e71fd8b..8958a2d7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -28,6 +28,7 @@ mod crew;
+ pub mod vulkan;
+ pub mod hip;
+ pub mod gpu_model;
++pub mod boards;
+ pub mod cpu_moe;
+ pub mod expert_cache;
+ pub mod cpu_worker;

@@ -109,6 +109,8 @@ check("the fpga engine without boards runs on the CPU alone", [job["env"][k] for
 job = own(boards=2)
 check("the fpga engine with boards uses them", [job["env"][k] for k in ("BACKEND", "MODEL", "CARDS")] == ["fpga", "/m.gguf", "2"] and "--fpga-first 0" in job["env"]["EXTRA_ARGS"])
 check("the fpga engine takes no graphics card", refused({"a": {"engine": "fpga", "gpus": [0]}}, "takes no GPU"))
+job = pools.plan({"pools": {"own": {"engine": "fpga", "boards": 1}, "q": {"engine": "rusting", "gpus": [0], "boards": 2}}}, {0: 6144}, 3, PHYS)[0][1]
+check("RustingStrata gets the boards that are left", " --boards 2 " in " ".join(job["cmd"]) and job["env"]["BUN_ENGINE_FPGA"].endswith("--fpga-first 1"))
 check("too many boards are refused", refused({"a": {"engine": "board", "boards": 3}}, "3 board(s) asked", boards=2))
 check("too many cores are refused", refused({"a": {"engine": "muse", "gpus": [0], "cores": 9}}, "not enough"))
 check("a mistyped setting is refused", refused({"a": {"engine": "muse", "gpu": [0]}}, "unknown setting gpu"))

@@ -329,6 +329,27 @@ with tempfile.TemporaryDirectory() as d:
     check("check: only the drafts change some, as the engine allows", code == 0 and "with drafts some differ" in out, out)
     code, out = rusting("check", UNSTEADY="1", **fast)
     check("check: a PC that does not repeat its answers", code == 0 and "cannot tell" in out, out)
+    probe = """import sys; sys.path.insert(0, %r)
+import rusting as R, rusting_tune as T
+T.pools.this_pc = lambda: ({0: 6144}, 2, [])
+for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
+    R.BOARDS = lib
+    a, first = T.start_config([])
+    t = T.Tries(a, first, "probe", counting=lib != "/")
+    if lib == "/": print(T.boards(t)); continue
+    T.tries(t, (0, "GTX 1660", 6144), 0)
+    print([x for x in t.ended if "board" in x[0]], T.by_patch(t.ended))""" % (ROOT + "/scripts")
+    r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(os.environ, RUSTING_DIR=d + "/probe"))
+    check("tune tries one board and all of them, and only with their library", r.stdout.startswith("FPGA    : 2 board(s) here, not tried") and "1 FPGA board computes" in r.stdout
+          and "2 FPGA boards compute " in r.stdout and "'no gain': [1" in r.stdout and "25]" in r.stdout, r.stdout + r.stderr)
+    source = open(ROOT + "/scripts/rusting_tune.py").read()
+    check("... with the warning about the answers", "offer=WORSE" in source and "answers can get worse" in source)
+    code, out = rusting("run", "--boards", "2", "--dry-run", **fast)
+    check("--boards: the library and the boards", code == 0 and "libbun-engine-experts.so" in out and "BUN_ENGINE_FPGA='--fpga --fpga-cards 2'" in out, out)
+    code, out = rusting("run", "--boards", "1", "--dry-run", BUN_ENGINE_FPGA="--fpga --fpga-first 1", **fast)
+    check("... those that the pool names", "BUN_ENGINE_FPGA='--fpga --fpga-first 1 --fpga-cards 1'" in out, out)
+    code, out = rusting("run", "--boards", "1", **fast)
+    check("... not without the library", code != 0 and "rusting build --boards" in out, out)
     code, out = rusting("build")
     check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "/source" in out, out)
     code, out = rusting("build", FAKE_RUST="1.86.0")

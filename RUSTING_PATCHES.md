@@ -1,12 +1,13 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 24 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 25 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card of 8 GB or less, so on both target cards: 02, 12, 14, 15 (its first switch) and 16. Always on: 13 and 18, two fixes.
 - **Off until you ask:** 01, 03 to 11 and 19 to 24. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
+- **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 
 ```bash
@@ -77,6 +78,12 @@ bin/bun-engine rusting tune                                       # tries them a
 | 07 | `STRATA_COPRUNE=1` | weak experts that are not on the card are left out while drafts are checked |
 | 08 | `STRATA_ROUTE_NEAR=1.5` | experts on the card are preferred |
 
+**With FPGA boards**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 25 | `--boards N` | FPGA 1768 boards compute whole expert layers in place of the CPU; these need no RAM and no SSD while the model writes. If a board fails, the CPU goes on | **can get worse:** 3-bit experts are rounded to the boards' 4-bit format |
+
 **Between two models**
 
 | Patch | Switch | What changes |
@@ -127,10 +134,12 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** passed with 18 patches: 682 and 127. With all 24: 683 of 685; one needs a real card, one is about the sandbox folder. The tests that compile every kernel were left out this time, as 19 to 24 change no kernel.
+- **The engine's own tests** pass with all 25 patches: 694 and 127.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes: 1,871 of 10,496 experts on one card, 6,026 on both cards together.
+- **25 with simulated boards:** the results of a layer are 4 % off the CPU's (13 % with IQ4_XS) on random weights; after a failure of the board they are the CPU's, bit for bit.
+  The whole engine also ran with a simulated card and a board that held 2 of 8 layers: it answered and went on with its chats, some words differed.
 - **07 changes the answers, as it says:** no wrong experts, one other token in three replies.
 - **Only read, or tested by parts:** `STRATA_ROUTE_NEAR` of 08 and 17. What 04, 05 and `STRATA_PLE_WILLNEED` save on a real SSD, the tiny model cannot show.
 

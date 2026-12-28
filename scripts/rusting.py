@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), the third engine, for the GTX 1660 and RTX 2060.
 
-usage: bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
+usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
+       bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
@@ -11,6 +12,9 @@ usage: bin/bun-engine rusting build                     compile it with patches/
                      From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
                      patches 12-16 (printed as "env"). What you give yourself wins.
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
+       --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
+                     "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
+                     answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
        --dry-run     only show the command
@@ -32,7 +36,8 @@ usage: bin/bun-engine rusting build                     compile it with patches/
                      on a card of 8 GB or less with a long window it starts from --chunk 512, the best measured on a GTX 1660 (issue #23)
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
-                     prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken
+                     prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken.
+                     With FPGA boards in the PC it also tries --boards, and says that answers can get worse with them
                      Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
                      Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, plan a night.
                      At the end with 2, 4 and 8 chats at once (or --parallel N): total speed, how long a short message waits while a long prompt
@@ -54,6 +59,7 @@ off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measu
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -66,6 +72,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 SRC = os.environ.get("RUSTING_SRC") or STATE + "/src"  # RUSTING_SRC: a source folder of your own, taken as it is; else the recorded commit with patches/rustingstrata (scripts/engines.py)
 BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
+BOARDS_BUILD = STATE + "/boards"
+BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-experts.so"  # patches/tritfabric/05
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
@@ -126,6 +134,31 @@ def build():
     print("built   : %s/release/rustingstrata" % target)
 
 
+def build_boards():
+    """the board code of third_party/tritfabric as a library that the engine loads"""
+    for tool in ("clang++", "cmake", "ninja"):
+        shutil.which(tool) or die("no %s: on NixOS run this inside nix-shell, elsewhere install clang, cmake and ninja-build" % tool)
+    source = ROOT + "/runs/tritfabric"  # as "bun-engine build" has it
+    engines.ready("tritfabric")
+    engines.checkout("tritfabric", source)
+    for cmd in (["cmake", "-S", source + "/host", "-B", BOARDS_BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++"],
+                ["ninja", "-C", BOARDS_BUILD, "bun-engine-experts"]):
+        if subprocess.call(cmd):
+            die("the build failed (see above)")
+    print("built   : %s/libbun-engine-experts.so" % BOARDS_BUILD)
+
+
+def board_env(n, env):
+    """what the engine needs for N boards. The pool says in BUN_ENGINE_FPGA which ones are ours (--fpga-first)"""
+    given = env.get("BUN_ENGINE_FPGA", "").split()
+    if not any(x in ("--fpga", "--fpga-mock", "--fpga-mock-dsp") for x in given):
+        given.insert(0, "--fpga")
+    if "--fpga-cards" in given:
+        i = given.index("--fpga-cards")
+        given[i:i + 2] = []
+    return {"STRATA_BOARDS": BOARDS, "BUN_ENGINE_FPGA": " ".join(given + ["--fpga-cards", str(n)])}
+
+
 class Where(argparse.Action):
     """--main N or --cards 0,1: the one given last counts, so that they can follow the options of start-tuned.sh"""
     def __call__(self, parser, a, value, option=None):
@@ -147,6 +180,7 @@ def run_parser(what):
         ap.add_argument("--minutes", type=int, default=30)
         return ap
     ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--mtp", type=int)
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--bridge", action="store_true")
@@ -266,6 +300,8 @@ def start(argv, what):
         mine.update(our_switches(cmd, size, a.plain, env))
         if not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
+        if a.boards:
+            mine.update(board_env(a.boards, env))
         mine.update(settings(a))
         env.update(mine)
     if use:
@@ -277,11 +313,13 @@ def start(argv, what):
         env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
         env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
     if mine:
-        print("env     : %s" % " ".join("%s=%s" % x for x in mine.items()))
+        print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return
     ready_to_run()
+    if what == "run" and a.boards and not os.path.isfile(BOARDS):
+        die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)
     os.chdir(folder)  # whatever the server writes lands here
@@ -292,6 +330,8 @@ if __name__ == "__main__":
     what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
     if what == "build" and not rest:
         build()
+    elif what == "build" and rest == ["--boards"]:
+        build_boards()
     elif what in ("run", "calibrate"):
         start(rest, what)
     elif what in ("tune", "check"):

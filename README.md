@@ -46,7 +46,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 |---|---|---|---|
 | 1. Strata | `qwen` | Qwen4 (main path), Muse | NVIDIA |
 | 2. llama.cpp | `muse`, `bantam`, `cluster`, `ternary` | Muse, other GGUF files | NVIDIA, CPU, boards |
-| 3. [RustingStrata](#rustingstrata-the-third-engine) | `rusting` | Qwen4 | NVIDIA |
+| 3. [RustingStrata](#rustingstrata-the-third-engine) | `rusting` | Qwen4 | NVIDIA, [boards as helpers](#rusting-boards) |
 | 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `fpga` | ternary AitherZeal | FPGA boards, or the CPU alone |
 
 With more hardware than the target PC:
@@ -895,6 +895,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | `--prefill-cpu`, the window in 4 bits, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
   | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660 | kept if faster |
   | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
+  | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
 
   Without `--quick` it tries every patch that fits the card. The line `patches :` at the end says what became of each: turned on, stays on, no gain, only told.
 
@@ -911,6 +912,23 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. `--kv-host all` keeps the window in RAM. In the engine's own table for a GTX 1660 SUPER at 256K
   that is the fastest choice, best with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.
 - **Which card:** the first GTX 16 in the PC, else the first card. `--main N` (as `nvidia-smi -L` counts) picks another one.
+- <a id="rusting-boards"></a>**FPGA boards as helpers (`--boards N`).** The boards hold whole expert layers and compute them in place of the CPU
+  ([patch 25](patches/rustingstrata/README.md)). One board takes 10 of the 40 layers, two 21, three 31, four all.
+
+  ```bash
+  bin/bun-engine rusting build --boards        # once; clang 17 or newer, cmake, ninja (NixOS: in nix-shell). Check: "built   :"
+  bin/bun-engine rusting build                 # the engine, with patch 25
+  bin/bun-engine start rusting --boards 1      # check in "logs rusting": "FPGA boards: the experts of 10 of 40 layers"
+  bin/bun-engine rusting tune                  # tries them too, if boards are in the PC
+  ```
+
+  - First bind the boards ([section 6](#6-optional-fpga-1768-boards), only the first block; no weight images are needed).
+  - **Answers can get worse:** the boards compute in 4 bits (Q4_K), so the 3-bit experts are rounded once more. In a test with random weights the results of a layer were 4 % off, and 13 % in
+    layers in IQ4_XS (24-39 of our file; used only from three boards on). `tune` therefore only tells what the boards would give. How much answers suffer is not measured.
+  - **What to hope for:** about 0.35 GB of RAM less for each layer on a board while the model writes, which counts with 16 GB. By our estimate one board needs about 0.15 ms for an expert: not faster
+    than a good CPU that has it in RAM, but faster than the SSD. **Prompts do not get faster**, there the graphics card computes the experts.
+  - If a board fails, the CPU goes on by itself. In the pool: `pool add qwen --engine rusting --gpus 0 --boards 1`.
+  - Tried with simulated boards and a simulated card (`BUN_ENGINE_FPGA="--fpga-mock"`), **never on real ones.**
 - <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
 
   | | One model on each card | One model on both cards |
@@ -4207,6 +4225,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **RustingStrata can use the FPGA boards** ([`--boards N`](#rusting-boards), patch 25): they compute whole expert layers in place of the CPU. `rusting tune` tries them and warns that answers can get worse.
+  Only with simulated boards so far. Two models in the pool no longer open the same board with llama.cpp's plugin (`--fpga-first` was ignored there).
 - **`fpga` is the [fourth engine](#fpga-the-fourth-engine)**: our own C++ engine, called `host` until now (the old name still works). In the pool it also runs without a board, on the CPU.
 - **[RustingStrata for several users at once, and faster prompts](#several-users-at-once-and-faster-prompts-which-papers-fit):** ten papers read in parts, six of them built as patches 19 to 24: short messages first, prompts layer by layer,
   checkpoints for every chat, the right number of chats per step, short messages on the CPU, and chats that run ahead of each other. Off unless asked. **Never run on a card.**
