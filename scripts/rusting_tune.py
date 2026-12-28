@@ -16,13 +16,27 @@ LAUNCH = [R.ROOT + "/bin/bun-engine", "rusting", "run"]
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "RUSTING_DIR", "RUSTING_BIN", "RUSTING_MODEL")
 START = R.STATE + "/start-tuned.sh"
 CHUNKS = ("1024", "2048", "4096", "dynamic")  # tokens of a prompt read at once: bigger loads the experts less often and leaves them less video memory
-# Switches that change when something is copied or searched, not what is computed (docs/USAGE.md and src/gpu_model.rs of the engine)
+# Switches that change when something is copied, read or searched, not what is computed. The first group is the engine's own (docs/USAGE.md
+# and src/gpu_model.rs there; its server changes 16 experts every 16 tokens), the second comes from patches/rustingstrata.
 SWITCHES = [("experts: hint the next layer's to the card's cache", {"STRATA_MOE_PREFETCH": "1"}),
-            ("experts: change places twice as often", {"STRATA_ADAPT_EVERY": "4"}),
-            ("experts: change places half as often", {"STRATA_ADAPT_EVERY": "16"}),
-            ("experts: more of them at once", {"STRATA_ADAPT_SWAPS": "128"})]
+            ("experts: change places four times as often", {"STRATA_ADAPT_EVERY": "4"}),
+            ("experts: change places half as often", {"STRATA_ADAPT_EVERY": "32"}),
+            ("experts: more of them at once", {"STRATA_ADAPT_SWAPS": "128"}),
+            ("experts: those on the card stay in the file cache", {"STRATA_COLD_KEEP": "1", "STRATA_NO_PAGEOUT": "1"})]
+OURS = [("SSD: a reader outside the pinned CPU threads", {"STRATA_CPU_PREFETCH": "1"}),
+        ("SSD: compute the experts in RAM while others load", {"STRATA_EXPERT_TIERING": "1"}),
+        ("SSD: all rows of the n-gram table at once", {"STRATA_PLE_WILLNEED": "1"}),
+        ("experts: change places beside the next token", {"STRATA_SWAP_DEFER": "1"})]
+ON_CARD = ("the saved copy of the state on the card, not in RAM", {"STRATA_SAVED_HOST": "0"})  # "rusting run" puts it into the RAM on a small card
+LEND = ("experts: use the prompt buffer between prompts", {"STRATA_LEND_PREFILL": "1"})
+GROW = ("window in RAM: its buffers on the card grow with the chat", {"STRATA_CARD_KV_GROW": "1"})
+OWN_DRAFTS = ("drafts: by the experts on the card alone", {"STRATA_CACHE_DRAFT": "2"})
+BLOCKS = [("window in RAM: %s MB of it on the card" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("64", "128")]
+# These change the answers: only told, never kept
+LOSSY = [("weak experts of a check left out (LuckySpec)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR)", {"STRATA_ROUTE_NEAR": "1.5"}, False)]
+RTX20 = [("prompts on int8 tensor cores", {"STRATA_TURING_I8": "1"}), ("prompts with integers, without tensor cores", {"STRATA_GEMM_FMA": "1"})]
 GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "auto"})  # the engine calls it experimental: "check" compares the answers
-CHECKED = {k for _, env in SWITCHES + [GATHER] for k in env}
+CHECKED = {k for _, env in SWITCHES + OURS + BLOCKS + [GATHER, LEND, GROW, ON_CARD] for k in env}
 HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
 TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f behind the long prompt", "read": "reads the long prompt at %.0f"}
 
@@ -253,6 +267,11 @@ def tries(t, card, fill):
         die("it does not start; see %s/tune.log" % R.STATE)
     if not a.chunk:  # first what reading depends on: it also decides how much room the experts have
         chunks(t, card)
+    in_ram = (t.on("--kv-host") or dict(R.small_card(a.ctx, card[2])).get("--kv-host") or "none") != "none"
+    if alone and t.on("--chunk") != "dynamic":  # that one lends the buffer by itself
+        t.go(LEND[0], env=LEND[1])
+        if in_ram and a.ctx > 32768:
+            t.go(GROW[0], env=GROW[1])
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
     if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
@@ -264,6 +283,7 @@ def tries(t, card, fill):
         t.go("drafts: from the text too (DraftBridge)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None})
         if not a.quick:
             t.go("drafts: only as many as pay off (SpecFit)", {"--specfit": True, "--mtp": 4})
+            t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, OWN_DRAFTS[1])
     if not a.quick:
         if a.threads is None:
             physical, logical = cores()
@@ -272,9 +292,16 @@ def tries(t, card, fill):
         t.go("CPU: threads pinned to cores", {"--pin": True})
         if not a.ple_rows:
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
-        for label, env in SWITCHES:
+        for label, env in SWITCHES + OURS + ([ON_CARD] if small else []):
             t.go(label, env=env)
-        t.go("CPU: faster 8-bit way (--fast-cpu)", {"--fast-cpu": True}, margin=1.03, offer="changes the answers a little")
+        if "RTX 20" in card[1]:
+            for label, env in RTX20:
+                t.go(label, env=env, offer="rounds prompts another way")
+        for label, env, checks in LOSSY:
+            if not checks or t.on("--mtp") or t.on("--bridge") or t.counting:
+                t.go(label, env=env, margin=1.03, offer="changes the answers")
+        if a.tail_skip is None:
+            t.go("CPU experts of rank 6 and lower left out (--tail-skip)", {"--tail-skip": 6}, margin=1.03, offer="changes the answers")
         if R.ram_gib() >= 24:  # the engine wants 6 GiB to spare beside the model
             t.go("the weights copied into RAM (--arena)", {"--arena": True}, margin=1.03, offer="takes about 17 GB of RAM for itself")
     if fill >= 2048:
@@ -293,6 +320,9 @@ def tries(t, card, fill):
             t.go(GATHER[0], env=GATHER[1], key="read", margin=1.02, fill=fill)
             if not a.chunk:
                 chunks(t, card, key="read", margin=1.05, fill=fill)
+            if in_ram:
+                for label, env in BLOCKS[:1] if a.quick else BLOCKS:
+                    t.go(label, env=env, key="filled", margin=1.02, fill=fill)
             if not a.quick:
                 t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer="changes the answers a little")
                 if not a.kv and not a.fast and a.ctx >= R.LONG and t.on("--kv") != "q4":
@@ -319,7 +349,7 @@ def tune_prompt(argv):
         return {"read": sum(speeds[1:]) / 2, "read_n": got["prompt_n"]}
 
     usual = dict(R.small_card(a.ctx, card[2])).get("--chunk")
-    t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 11 + (card[2] <= R.SMALL)))
+    t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 11 + (card[2] <= R.SMALL) + 2 * ("RTX 20" in card[1])))
 
     def go(label, args=None, env=None, offer=""):
         if not t.best or not a.goal or t.best["read"] < a.goal:
@@ -346,6 +376,9 @@ def tune_prompt(argv):
             go("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n, {"--chunk": n})
     if card[2] <= R.SMALL and not t.on("--vram-margin"):
         go("256 instead of 512 MB kept free", {"--vram-margin": 256})
+    if "RTX 20" in card[1]:
+        for label, env in RTX20:
+            go(label, env=env, offer="rounds prompts another way")
     go("some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, offer="changes the answers a little")
     best = t.best
     if best is not start:
@@ -380,9 +413,9 @@ def check(argv):
     a, c = start_config(joined(tuned, argv))
     opening(a, c)
     same = ("--ctx", "--main", "--kv", "--kv-host")
-    drafts = any(k in c["args"] for k in DRAFTS)
+    drafts = any(k in c["args"] for k in DRAFTS) or "STRATA_CACHE_DRAFT" in c["set"]
     always = dict({"--mtp": 0}, **({"--kv": "q4"} if a.fast and not a.kv else {}))  # --fast also means the window in 4 bits
-    env = {k: v for k, v in c["set"].items() if k != "STRATA_SNAP_DRAFTS"}
+    env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT")}
     plain = {"args": {k: v for k, v in c["args"].items() if k in same} | always, "set": {k: v for k, v in env.items() if k not in CHECKED}, "extra": c["extra"]}
     quiet = {"args": {k: v for k, v in c["args"].items() if k not in DRAFTS} | always, "set": env, "extra": c["extra"]}
     runs = [("as set up", plain), ("the same again", plain)] + ([("tuned, without drafts", quiet)] if quiet != plain else []) + ([("tuned", c)] if drafts else [])

@@ -19,7 +19,9 @@ usage: bin/bun-engine rusting build                     compile it with patches/
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
-       --set NAME=VALUE   a setting of the engine (environment)
+       --tail-skip N   leaves out CPU experts that every token ranks at N or lower (answers change a little)
+       --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too, all off unless set:
+                     patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
        bin/bun-engine rusting tune [run options] [--tokens N] [--fill N]
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
@@ -61,7 +63,7 @@ LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "512"))
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
-          "--ple-rows": "--ple-rows"}
+          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
 
 
@@ -126,7 +128,7 @@ def run_parser(what):
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     for flag in VALUES:
-        ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin") else str)
+        ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip") else str)
     for flag in SWITCHES:
         ap.add_argument(flag, action="store_true")
     return ap
