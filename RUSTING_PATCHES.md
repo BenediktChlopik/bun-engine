@@ -1,6 +1,6 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 27 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 28 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
@@ -112,6 +112,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 26 | none, always on | CUDA kernels for Q1_0, the 1-bit type that ISTA-DASLab's IQ1_S build uses for 52 of its 120 expert matrices ([how to run it](README.md#deepseek-v41-flash-with-rustingstrata)). Only DeepSeek reaches them; a Qwen model or draft file with Q1_0 is refused on the card as before | as the CPU computes, up to rounding |
+| 28 | `cluster --deepseek [USER@]OTHER_PC` | a second PC computes the first layers ([how to run it](README.md#deepseek-v41-flash-on-two-pcs)). Only one of them needs the Engram table, and the other can read the model over the network | the same, bit for bit in the tests |
 
 ## GTX 1660 and RTX 2060
 
@@ -178,7 +179,11 @@ A wrong token is one that the model, asked again without any shortcut, would not
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 997 instead of 1,482 experts stay on the card while a prompt is read.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
-  kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; that its Engram table in a file of its own loads with `--ple` was read in the source, not tried. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
+  kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
+
+- **28:** a synthetic DeepSeek model of five layers on two processes, the first one without the Engram table, gives the logits of one process bit for bit: prompts in pieces, single tokens and a second
+  conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/bantam/rusting_cluster_check.py)).
+  593 of the engine's library tests pass with all 28 patches; those that compile kernels were not repeated, the patch changes none. Two real PCs, a real network and the real model were never tried.
 
 **Two faults were found and repaired:**
 
