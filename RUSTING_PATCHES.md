@@ -65,7 +65,8 @@ bin/bun-engine rusting tune                                       # tries them a
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
-| 29 | `STRATA_PARALLEL_DRAFTS=1`, set with `--parallel` between 8 and 24 GB | a chat that writes alone drafts, which 1.9.1 never does with `--parallel`. As soon as a second one writes, they share plain steps. Elsewhere: `--parallel 4 --mtp 1` | same |
+| 29 | `STRATA_PARALLEL_DRAFTS=1`, set with `--parallel` between 8 and 24 GB | a chat that writes alone drafts, which 1.9.1 never does with `--parallel`. As soon as a second one writes, they share plain steps. Elsewhere: `--parallel 4 --mtp 1`. The draft layer takes room: simulated 1,412 instead of 1,567 experts stay on a 6 GB card (two chats), 3,968 instead of 4,240 on 12 GB (four chats of 64K) | same |
+| 29 | none, always on | after a message of a few tokens the first draft starts from the last word and not from an earlier one | same |
 | 01 | `--bridge` | MTP drafts merged with what followed the same words earlier | same |
 | 01, 08 | `--specfit` | checks only as many drafts as pay off | same |
 | 08 | `STRATA_CACHE_DRAFT=2` | without the draft head: the model drafts with the experts on the card alone. One card only | same |
@@ -154,7 +155,7 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all 25 patches: 694 and 127.
+- **The engine's own tests** pass with all 29 patches: 684 and 127, without those that need NVIDIA's compiler or a card.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
 - **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes and expert sizes: 1,706 of 10,496 experts on one card, 5,618 on both cards together.
@@ -167,6 +168,13 @@ A wrong token is one that the model, asked again without any shortcut, would not
   chats really ran ahead of each other), prompts with 20 (also with MTP drafts), a short message inside a long prompt with 19, and a chat that takes over another one's start with 21 give the same bits as without. With 23 the last digits differ.
   The engine's server with five requests at the same time gave the same answers without a switch, with 19, and with 19, 21, 22 and 24 together ([`run.py users`](tests/standin_cuda/run.py)): the short message was answered
   before the long prompt instead of after it, and the second question about the long text read 120 of 568 tokens new. At 256K on 6 GB the plan holds with 20: 995 instead of 1,384 experts stay on the card while a prompt is read.
+
+- **26 to 29** were checked on the simulated cards too:
+  - **26:** five chats in turn and three at once give the same bits with both switches as without, also with half of the experts not on the card.
+  - **27:** the turn behind a kept reply gives the same bits as if the chat had simply gone on, with one chat and with three; a changed last message starts where its turn began.
+  - **28:** the attention over the chosen blocks differs from a plain reference by at most 0.0000004. NVIDIA's compiler takes the kernels, with the window in 8 and in 4 bits.
+  - **29:** with a tiny model whose drafts are often right, 28 of 74 were taken and every word was the one of plain steps: alone, after steps shared with another chat, beside a prompt that is being read (also layer by layer, 20) and in the next turn.
+    The server gave the same nine answers with and without drafts, 53 of 116 taken.
 
 **Two faults were found and repaired:**
 

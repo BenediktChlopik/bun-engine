@@ -37,9 +37,9 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
-**Checked without a card:** the engine's own tests (694 and 127 passed, with all 25 patches), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
+**Checked without a card:** the engine's own tests (684 and 127 passed with all 29 patches; those that need NVIDIA's compiler or a card left out), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
-same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21 and 24 as without, as long as the same experts are on the card. That says nothing about speed.
+same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 26 and 27 as without, and the same words with 29, as long as the same experts are on the card. That says nothing about speed.
 
 Never run on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
