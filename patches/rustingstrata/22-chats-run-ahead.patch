@@ -9,13 +9,20 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 0579164..725f2fc 100644
+index 0579164..0211285 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
-@@ -64,5 +64,39 @@ fn main() -> anyhow::Result<()> {
+@@ -64,5 +64,46 @@ fn main() -> anyhow::Result<()> {
          }
          println!("two at once: {r0:?} {r1:?}");
      }
++    // Prompts whose last token is not a step of its own: every expert runs on the card, so these lines do not depend on which
++    // ones are kept there.
++    gm.use_slot(0);
++    for len in [len_c, 2 * len_c + 7, 3 * len_c] {
++        let p = text(len);
++        println!("{len} tokens read at once: logits {:016x}", hash(&gm.prefill_cached(&p, 0, 0)?.0));
++    }
 +    // SLOTS above 2: all of them in one step, a short prompt inside a long one, and a prompt that begins as another slot's.
 +    if ns > 2 {
 +        let mut last = vec![];
@@ -540,10 +547,10 @@ index 0e1bd62..57ea9c5 100644
  pub mod hf;
 diff --git a/src/run_ahead.rs b/src/run_ahead.rs
 new file mode 100644
-index 0000000..b20a9dd
+index 0000000..b692842
 --- /dev/null
 +++ b/src/run_ahead.rs
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,282 @@
 +//! bun-engine: the CPU side of run-ahead decoding (`STRATA_RUN_AHEAD=1`, after Bevy, arXiv 2611.04794): the experts of several
 +//! chats that stand at different layers. In the paper a missing expert is brought from the drive to the card; here it is
 +//! brought from the drive into RAM, if it is not there, and computed by the CPU, as RustingStrata does with every expert
@@ -622,6 +629,8 @@ index 0000000..b20a9dd
 +    out: [Mutex<Vec<f32>>; ROWS],
 +    read_ns: AtomicU64,
 +    read: AtomicU64,
++    /// `STRATA_TEST_WORKER_DELAY=ms`: every fifth expert counts as missing from RAM and takes that long, as from a slow drive.
++    slow: Option<Duration>,
 +}
 +
 +impl Shared {
@@ -639,7 +648,10 @@ index 0000000..b20a9dd
 +impl Crew {
 +    /// `make` builds the experts on the computing thread. `reads`: the model may not be in RAM as a whole.
 +    pub fn new(make: impl FnOnce() -> Box<dyn HostExperts> + Send + 'static, reads: bool) -> anyhow::Result<Crew> {
++        let slow = std::env::var("STRATA_TEST_WORKER_DELAY").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
++        let reads = reads || slow.is_some();
 +        let shared = Arc::new(Shared {
++            slow,
 +            pending: Mutex::default(), bell: Condvar::new(), epoch: AtomicU64::new(0), active: AtomicBool::new(false), stop: AtomicBool::new(false),
 +            done: std::array::from_fn(|_| AtomicBool::new(false)), out: std::array::from_fn(|_| Mutex::default()), read_ns: AtomicU64::new(0), read: AtomicU64::new(0),
 +        });
@@ -667,6 +679,7 @@ index 0000000..b20a9dd
 +        let absent = |e: usize| {
 +            if !self.reads { return None; }
 +            let r = ranges(e);
++            if self.shared.slow.is_some() { return ((31 * layer + 7 * e) % 5 == 0).then_some(r); }
 +            (!r.iter().all(|&(p, n)| crate::weights::cached(p, n))).then_some(r)
 +        };
 +        self.shared.change(|p| p.add(row, layer, h, sel, absent));
@@ -735,6 +748,7 @@ index 0000000..b20a9dd
 +            }
 +        };
 +        let t0 = Instant::now();
++        if let Some(t) = s.slow { std::thread::sleep(t); }
 +        for &(p, n) in &ranges { crate::weights::will_need(p, n); }
 +        for &(p, n) in &ranges {
 +            // Touching a page waits until it is there. SAFETY: the ranges lie in the mapped model, which outlives the crew.
