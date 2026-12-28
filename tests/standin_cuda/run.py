@@ -46,6 +46,10 @@ def prepare(hole):
     for so in glob.glob(OUT + "/cache/*.so"):  # kernels that an older version of these files made
         if not newer(so, *(HERE + "/" + f for f in ("cc.sh", "gen.py", "host.h", "runtime.inc"))):
             os.remove(so)
+    for made in glob.glob(OUT + "/cache/rusting_strata/*.cubin"):  # what the engine keeps of them is the path of such a file
+        with open(made, "rb") as f:
+            if not os.path.exists(f.read().strip(b"\0").decode(errors="replace")):
+                os.remove(made)
     if not os.path.islink(OUT + "/libcuda.so"):  # the engine asks for this name first, and a PC with CUDA has one of its own
         os.symlink("libcuda.so.1", OUT + "/libcuda.so")
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
