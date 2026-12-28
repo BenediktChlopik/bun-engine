@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/hardware.py against made-up /sys and /proc trees, udevadm and nvidia-smi: what it finds and what it calls a limit.
 
-usage: python3 tests/bun-engine/hardware_check.py [-v]
+usage: python3 tests/bantam/hardware_check.py [-v]
 """
 import json
 import os

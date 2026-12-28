@@ -7,11 +7,11 @@
 Every GPU gets whole layers. The "main" GPU (the fastest one in this machine) has the last layers and the output; each other GPU
 gets a block of layers WITH their experts, so a token enters and leaves it once, also over the network (--rpc). The main GPU
 fills its memory with experts too, the boards take what is left, and only what does not fit there either goes to the CPU.
-Without boards the GPUs instead share one expert cache (--experts cache): all experts wait in pinned RAM, and every GPU keeps the
+Without boards the GPUs instead share Bantam's expert cache (--experts cache): all experts wait in pinned RAM, and every GPU keeps the
 ones its own layers use most. About half of all experts fit on two 6 GB cards, so few have to be uploaded per token.
 With boards and enough RAM (--experts misses) the other GPUs hold whole layers, the main GPU alone caches the experts of the rest, and the
 boards compute most of its cache misses while the GPU computes the hits, instead of waiting for uploads.
-llama.cpp itself estimates the memory (llama-fit-params, a dry run without allocation). See docs/bun-engine.md, "Cluster".
+llama.cpp itself estimates the memory (llama-fit-params, a dry run without allocation). See docs/bantam.md, "Cluster".
 """
 import argparse
 import os
@@ -20,7 +20,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bun_engine_layers import GOOD, capacity  # noqa: E402
+from bantam_layers import GOOD, capacity  # noqa: E402
 import launchlib as lib  # noqa: E402
 from launchlib import say  # noqa: E402
 

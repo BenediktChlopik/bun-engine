@@ -1,6 +1,6 @@
-// bun-engine - the routed experts as a stand-alone service (docs/bun-engine.md).
+// bun-engine - the routed experts as a stand-alone service (docs/bantam.md).
 //
-// llama.cpp on the GPU computes everything but the routed experts; this class computes those: resident experts
+// Bantam (llama.cpp on the GPU) computes everything but the routed experts; this class computes those: resident experts
 // on the FPGA boards, the rest (only with a single board, whose DDR4 holds ~68 % of them) with the host's PTQ1_0 kernels.
 // No trunk row ever goes to a board, so two boards hold all 10,240 experts and the host computes none.
 #pragma once

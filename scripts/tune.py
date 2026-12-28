@@ -3,7 +3,7 @@
 
 Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
 CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.
-Writes runs/bun-engine/start-tuned.sh (the fastest command) and runs/bun-engine/tune.json (all results).
+Writes runs/bantam/start-tuned.sh (the fastest command) and runs/bantam/tune.json (all results).
 """
 import glob
 import json
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_tps import filled, measure  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bun-engine"
+STATE = os.environ.get("TUNE_DIR") or ROOT + "/runs/bantam"
 LAUNCH = shlex.split(os.environ.get("TUNE_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster"]  # the tests replace it
 # settings that are not options of "cluster" but variables of the environment
 VARS = {"host_lookup": {"LLAMA_MOE_CACHE_IN_GRAPH": "0"},   # the cache lookup outside the GPU graph
@@ -48,7 +48,7 @@ def command(c, port=None):
     if port:
         args += ["--port", str(port)]
     extra = ["--numa", "isolate"] if c.get("numa") else []
-    if c.get("short_ngram"):  # drafts of at most 8 tokens: longer ones leave the boards idle (docs/bun-engine.md)
+    if c.get("short_ngram"):  # drafts of at most 8 tokens: longer ones leave the boards idle (docs/bantam.md)
         extra += ["--spec-ngram-mod-n-min", "4", "--spec-ngram-mod-n-max", "7"]
     return args + (["--"] + extra if extra else [])
 

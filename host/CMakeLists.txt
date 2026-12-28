@@ -572,60 +572,60 @@ if (BUN_ENGINE_PGO_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     endforeach()
 endif()
 
-# llama.cpp on the GPU + routed experts on the FPGAs (docs/bun-engine.md): libggml-bun-engine.so, an out-of-tree ggml
-# backend. Built against our llama.cpp tree (its ggml headers and libggml-base.so); nothing in that tree is changed.
-set(BUN_ENGINE_LLAMA "" CACHE PATH "built llama.cpp directory (runs/llama.cpp); empty = no plugin")
-if (BUN_ENGINE_LLAMA)
+# Bantam (llama.cpp on the GPU) + routed experts on the FPGAs (docs/bantam.md): libggml-bun-engine.so, an out-of-tree ggml
+# backend. Built against Bantam's llama.cpp tree (its ggml headers and libggml-base.so); nothing in that tree is changed.
+set(BUN_ENGINE_BANTAM_LLAMA "" CACHE PATH "Bantam's built llama.cpp directory (third_party/bantam/llama.cpp); empty = no plugin")
+if (BUN_ENGINE_BANTAM_LLAMA)
     set_target_properties(bun_engine_core bun_engine_fpga bun_engine_fpga1768 PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    find_library(BUN_ENGINE_GGML_BASE ggml-base PATHS "${BUN_ENGINE_LLAMA}/build/bin" NO_DEFAULT_PATH REQUIRED)
+    find_library(BANTAM_GGML_BASE ggml-base PATHS "${BUN_ENGINE_BANTAM_LLAMA}/build/bin" NO_DEFAULT_PATH REQUIRED)
     add_library(ggml-bun-engine MODULE
-        src/bun_engine/ggml_bun_engine.cpp
-        src/bun_engine/plugin_ops.cpp
-        src/bun_engine/plugin_service.cpp
-        src/bun_engine/expert_server.cpp
-        src/bun_engine/board_host.cpp
-        src/bun_engine/kquant_experts.cpp
-        src/bun_engine/dense_ffn.cpp
+        src/bantam/ggml_bun_engine.cpp
+        src/bantam/plugin_ops.cpp
+        src/bantam/plugin_service.cpp
+        src/bantam/expert_server.cpp
+        src/bantam/board_host.cpp
+        src/bantam/kquant_experts.cpp
+        src/bantam/dense_ffn.cpp
     )
-    target_include_directories(ggml-bun-engine PRIVATE "${BUN_ENGINE_LLAMA}/ggml/include" "${BUN_ENGINE_LLAMA}/ggml/src")
-    target_link_libraries(ggml-bun-engine PRIVATE bun_engine_fpga1768 "${BUN_ENGINE_GGML_BASE}")
+    target_include_directories(ggml-bun-engine PRIVATE "${BUN_ENGINE_BANTAM_LLAMA}/ggml/include" "${BUN_ENGINE_BANTAM_LLAMA}/ggml/src")
+    target_link_libraries(ggml-bun-engine PRIVATE bun_engine_fpga1768 "${BANTAM_GGML_BASE}")
     # only ggml_backend_init is exported: no symbol of ours can clash with llama.cpp's
     set_target_properties(ggml-bun-engine PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     target_link_options(ggml-bun-engine PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
     # IQ3 -> Q4_K conversion against ggml's own decoder, and the board path on mock boards
     add_executable(test_kquant_experts
         tests/test_kquant_experts.cpp
-        src/bun_engine/board_host.cpp
-        src/bun_engine/kquant_experts.cpp
+        src/bantam/board_host.cpp
+        src/bantam/kquant_experts.cpp
     )
-    target_include_directories(test_kquant_experts PRIVATE "${BUN_ENGINE_LLAMA}/ggml/include")
-    target_link_libraries(test_kquant_experts PRIVATE bun_engine_fpga1768 "${BUN_ENGINE_GGML_BASE}")
+    target_include_directories(test_kquant_experts PRIVATE "${BUN_ENGINE_BANTAM_LLAMA}/ggml/include")
+    target_link_libraries(test_kquant_experts PRIVATE bun_engine_fpga1768 "${BANTAM_GGML_BASE}")
     add_test(NAME kquant_experts COMMAND test_kquant_experts)
     add_test(NAME kquant_experts_iq4 COMMAND test_kquant_experts iq4)
 endif()
 
 # feed-forward layers of dense models (docs/muse.md) on mock boards against the host's Q4_K kernels; needs no model and no llama.cpp
-add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bun_engine/board_host.cpp src/bun_engine/dense_ffn.cpp)
+add_executable(test_dense_ffn tests/test_dense_ffn.cpp src/bantam/board_host.cpp src/bantam/dense_ffn.cpp)
 target_link_libraries(test_dense_ffn PRIVATE bun_engine_fpga1768)
 add_test(NAME dense_ffn COMMAND test_dense_ffn)
 add_executable(test_tq1_repack tests/test_tq1_repack.cpp)
 target_link_libraries(test_tq1_repack PRIVATE bun_engine_fpga1768)
 add_test(NAME tq1_repack COMMAND test_tq1_repack)
 
-# experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bun-engine/README.md)
+# experts-only service behind the plugin; needs a model file, so it is not a CTest (tests/bantam/README.md)
 add_executable(test_expert_server EXCLUDE_FROM_ALL
     tests/test_expert_server.cpp
-    src/bun_engine/board_host.cpp
-    src/bun_engine/expert_server.cpp
+    src/bantam/board_host.cpp
+    src/bantam/expert_server.cpp
 )
 target_link_libraries(test_expert_server PRIVATE bun_engine_fpga1768)
 
 # time that the host needs next to the boards; no model, no board, no CTest
-add_executable(bench_board_host EXCLUDE_FROM_ALL tests/bench_board_host.cpp src/bun_engine/board_host.cpp src/bun_engine/kquant_experts.cpp src/bun_engine/dense_ffn.cpp)
+add_executable(bench_board_host EXCLUDE_FROM_ALL tests/bench_board_host.cpp src/bantam/board_host.cpp src/bantam/kquant_experts.cpp src/bantam/dense_ffn.cpp)
 target_link_libraries(bench_board_host PRIVATE bun_engine_fpga1768)
 
 # GB/s of this CPU on Q4_K rows: bin/bun-engine cpu-speed; the launchers use it to share work between CPU and boards
-add_executable(tf_cpu_speed tools/tf_cpu_speed.cpp src/bun_engine/board_host.cpp)
+add_executable(tf_cpu_speed tools/tf_cpu_speed.cpp src/bantam/board_host.cpp)
 target_link_libraries(tf_cpu_speed PRIVATE bun_engine_fpga1768)
 
 # large pages, disk reads and expert counts on small files; no model, no board

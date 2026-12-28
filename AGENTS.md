@@ -85,7 +85,7 @@
   Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way.
-- `tests/` — Python checks of the launchers and tools (`bun-engine/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
+- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
@@ -106,8 +106,7 @@
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
-- `third_party/bantam` is the user's own fork of another project: change it there, not with a patch. Our own parts are called bun-engine; "Bantam" stays only
-  where it names that project: its folder and address, its licence, and what it measured.
+- `third_party/bantam` is the user's own fork: change it there, not with a patch.
 
 ## Environment (ternary path, the original project's machine; not the target PC)
 

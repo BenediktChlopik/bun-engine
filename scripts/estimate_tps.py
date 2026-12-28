@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Decode speed model for GPU + FPGA boards. A model, not a measurement: python3 scripts/estimate_tps.py
+"""Decode speed model for GPU (Bantam) + FPGA boards. A model, not a measurement: python3 scripts/estimate_tps.py
 
 Measured on one real board by the TritFabric authors (reports/m4-gate-g4-onboard.md, 175 MHz): ternary expert 5,614 cycles;
 Q4_K engine 1 word per cycle and channel plus ~400 cycles per job; board round trip 2.7 us.
 Measured on a GTX 1660 SUPER by Bantam's author (lab notebook 5.18, 5.20): ~22 ms per token without expert uploads, limited by
 ~2,550 kernel launches rather than by memory bandwidth; ~2 ms of it are the expert matmuls that move to the boards.
 Assumed (nobody has measured this combination): the other GPUs scaled from that, GPU <-> CPU handoff, CPU speed, and the time
-for expert layers that stay in the GPU cache.
+for expert layers that stay in Bantam's GPU cache.
 """
 import math
 import random
@@ -22,7 +22,7 @@ GPUS = {                    # memory bandwidth in bytes/s; time = 1660 SUPER tim
 gpu_time = lambda bw: 20e-3 + TRUNK / bw - TRUNK / 336e9
 HANDOFF = (4e-3, 8e-3)      # 40 layers, 0.1 .. 0.2 ms each
 CPU_BW = 30e9               # Q4_K rows on the CPU, bytes/s
-CACHE_LAYER = 0.33e-3       # one layer's experts in the GPU cache, including misses
+CACHE_LAYER = 0.33e-3       # one layer's experts in Bantam's GPU cache, including misses
 N_TRIALS = 20000
 random.seed(1)
 
@@ -102,7 +102,7 @@ t = gpu_time(336e9) * 27 / 40 + gpu_time(192e9) * 13 / 40 + 2e-3 * (8 + 13 * 336
 # 19 layers' IQ3 experts on the CPU: 8 * 306 MiB / 256 each, at 10 .. 30 GB/s (assumed; IQ3 is slow on CPUs)
 lo, hi = (1 / (t + 19 * (8 * 306 * 2**20 / 256 / bw + h / 40)) for bw, h in ((10e9, 8e-3), (30e9, 4e-3)))
 print("  RTX 2060 + GTX 1660, 19 layers' experts on the CPU        = %2.0f - %2.0f tok/s" % (lo, hi))
-# Both GPUs share one expert cache (cluster.py --experts cache). Measured by Bantam on one card: 73 % hits with 11 % of the experts
+# Both GPUs share Bantam's expert cache (cluster.py --experts cache). Measured by Bantam on one card: 73 % hits with 11 % of the experts
 # cached, 87 % with 22 % (UD-IQ2_XXS); the hottest half carries 93 % of the routed weight. Assumed for 47 .. 56 % cached: 92 .. 96 % hits.
 # Uploads at the measured 8.4 GB/s. Draft head, one token: a two-token step with drafting took ~1.45 x the GPU time of a plain one
 # (derived from notebook 5.10, both runs at cache 600) and needs twice the uploads; measured acceptance 0.74 (prose) .. 0.93 (code).

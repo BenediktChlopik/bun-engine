@@ -746,7 +746,7 @@ in RAM that is free. Strata can do the same, so since 27 December `strata run` s
   answers can differ in a few words. Compare both with `bin/bun-engine measure qwen`: it measures `--ram all` too and notes the RAM of each.
 - **After a start** the first answers are slow until the experts are in Linux's cache.
 - **`free -h`:** the cached experts count as `buff/cache`, not as `used`; look at `available`.
-- **Muse, `bun-engine`, `cluster`, `ternary` (llama.cpp):** earlier chats take 1 GB at most instead of llama.cpp's 8 GB, and 8 snapshots of the running chat are kept
+- **Muse, `bantam`, `cluster`, `ternary` (llama.cpp):** earlier chats take 1 GB at most instead of llama.cpp's 8 GB, and 8 snapshots of the running chat are kept
   instead of 32. More: `-- --cache-ram 4096 --ctx-checkpoints 32`. [Measured](#3-this-fork-cpu-only) on a CPU.
 
 **More speed from the PC itself:**
@@ -1024,9 +1024,9 @@ and it decides which table counts. `--set STRATA_PF_PROF=1` prints where a promp
 
 Uses RustingStrata by Vasyl Trefilov.
 
-### 7. Optional: NVIDIA GPU through llama.cpp (can use the boards in the same chat)
+### 7. Optional: NVIDIA GPU through Bantam (llama.cpp; can use the boards in the same chat)
 
-llama.cpp runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,
+Bantam runs everything but the routed experts on the GPU, the FPGA boards run the experts. Needs the CUDA toolkit, clang,
 cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or board so far: report errors verbatim.
 
 ```bash
@@ -1048,16 +1048,16 @@ bin/bun-engine download UD-IQ3_XXS
 CARDS=3 bin/bun-engine layers UD-IQ3_XXS              # check: "... layers go to the boards"; report the type list
 CARDS=3 bin/bun-engine run --quant UD-IQ3_XXS         # check: "[bun-engine] N expert layers go to 3 FPGA board(s)"
 ```
-Newer version: `bin/bun-engine update`. Details: `docs/bun-engine.md`.
+Newer Bantam: `bin/bun-engine update` (goes back by itself if the new version does not work). Details: `docs/bantam.md`.
 
 #### Find the fastest settings (do this first on real hardware)
 ```bash
 bin/bun-engine build                   # check: the GPUs are listed at the end
 CARDS=0 bin/bun-engine tune            # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
-runs/bun-engine/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
+runs/bantam/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
 ```
-Every try loads the model again. Report the whole output and `runs/bun-engine/tune.json` to the human; the log of the last try is
-`runs/bun-engine/tune.log`.
+Every try loads the model again. Report the whole output and `runs/bantam/tune.json` to the human; the log of the last try is
+`runs/bantam/tune.log`.
 
 #### Several GPUs and boards together (cluster)
 ```bash
@@ -1076,7 +1076,7 @@ CARDS=0 bin/bun-engine serve --users 4 --mtp --dry-run             # check: "use
 CARDS=0 Q4_HOST=<LAN address> bin/bun-engine serve --users 4 --mtp      # check: "ready   : http://..."
 BENCH_KEYS=<key1>,<key2> bin/bun-engine bench http://<LAN address>:8080 --users 2      # check: similar tok/s for every user
 ```
-Keys are in `runs/bun-engine/users.txt` (never commit it); adding and removing works while the server runs.
+Keys are in `runs/bantam/users.txt` (never commit it); adding and removing works while the server runs.
 
 #### Muse Glimmer 1.5 30B
 Dense model, other files and another planner than Qwen4. Default file: ternary hybrid, see [Muse, ternary](#muse-ternary). **With boards** you
@@ -1148,7 +1148,8 @@ On NixOS run these inside `nix-shell`: the package's libraries need what the she
 
 #### bun-engine: start, stop, status and a web page
 [`bin/bun-engine`](bin/bun-engine) is the one command line of the repo. `start` runs a server of the sections above in the background; build and
-download first, as described there. `bun-engine help NAME` explains a command. Tried with stand-ins only (`python3 tests/bun-engine/cli_check.py`), and the background
+download first, as described there. It took over from `scripts/bantam.sh`, which is gone: the commands have the same names (only `model` is now
+`split-model`), and `bun-engine help NAME` explains one. Tried with stand-ins only (`python3 tests/bantam/cli_check.py`), and the background
 servers also with llama-server and a tiny model on the CPU; not with a card or a real model file.
 On NixOS run it inside `nix-shell`.
 
@@ -1162,7 +1163,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|rusting\|bun-engine\|cluster\|ternary\|host\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `host`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
+| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|host\|embed\|speak [options]` | starts and returns when the server answers; options as for `muse`, `strata run`, `rusting run`, `run`, `cluster`, `ternary run`, `host`, `embed`, `speak`. `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/strata/start-tuned.sh` of `strata tune` if it is there |
 | `start pool` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)) |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
@@ -1230,7 +1231,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
-- Not tested: real GPUs, boards and models. Check: `python3 tests/bun-engine/pools_check.py` and `cli_check.py` (stand-in servers).
+- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` and `cli_check.py` (stand-in servers).
 
 ##### Add, load, unload and swap models while the pool runs
 With [`bin/bun-engine`](#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.
@@ -1745,7 +1746,7 @@ bin/bun-engine download UD-IQ3_XXS       # ~28 GB
 bin/bun-engine download dflash2          # small draft model (optional)
 
 CARDS=0 bin/bun-engine tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
-runs/bun-engine/start-tuned.sh               # starts that one
+runs/bantam/start-tuned.sh               # starts that one
 ```
 
 `tune` tries both engines, where the experts live, `--mtp` and DFlash2, how much the CPU takes over, the CPU socket and the prompt
@@ -1823,7 +1824,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 
 - GPU support through [Bantam](https://github.com/BenediktChlopik/bantam) (unpatched submodule) and Strata for RTX 20 / GTX 16.
 - 3-bit models on the FPGAs without a new bitstream; the weights change a little
-  ([numbers](docs/bun-engine.md#ud-iq3_xxs-and-other-ordinary-quants)).
+  ([numbers](docs/bantam.md#ud-iq3_xxs-and-other-ordinary-quants)).
 - Several boards and GPUs for one model, planned automatically.
 - Linux (VFIO), several users (`serve`) and two servers side by side (`dual`), the boards' one fitted to your CPU (`board`).
 
@@ -1833,7 +1834,7 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 bin/bun-engine bench --runs 3 --german --json result.json      # median and range, draft acceptance, every run saved
 bin/bun-engine measure muse                                    # start, measure and stop one setting after another; also "qwen"
 bin/bun-engine cpu-speed                                       # how fast the CPU can help the boards
-python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bun-engine.md)
+python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
 python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
@@ -1841,11 +1842,11 @@ bin/bun-engine board table                                     # the boards' own
 bin/bun-engine lora compare tasks.jsonl --json result.json     # tasks with and without a LoRA adapter (docs/lora.md)
 ```
 
-Which drafts work together with the boards: [table](docs/bun-engine.md#which-combinations-work-binbun-engine-cluster).
+Which drafts work together with the boards: [table](docs/bantam.md#which-combinations-work-binbun-engine-cluster).
 
 #### Problems?
 
-- **`tune` prints `failed` for a setting:** normal for settings that do not fit; the last log is `runs/bun-engine/tune.log`
+- **`tune` prints `failed` for a setting:** normal for settings that do not fit; the last log is `runs/bantam/tune.log`
 - **Out of GPU memory:** smaller `--ctx`, or use less of a card: `cluster --vram CUDA0=5000`
 - **Very slow answers:** model on a hard disk or too little RAM: use an SSD, close other programs
 - **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
@@ -1857,7 +1858,7 @@ More: [troubleshooting](#9-troubleshooting).
 
 #### More
 
-[GPU + FPGA in detail](docs/bun-engine.md) · [Muse Glimmer](docs/muse.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
+[GPU + FPGA in detail](docs/bantam.md) · [Muse Glimmer](docs/muse.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
 [FAQ](docs/faq.md) · [architecture](docs/architecture.md) · [answer quality](reports/quality-benchmarks.md) ·
 [original README](docs/README-upstream-windows.md)
 
@@ -1921,7 +1922,7 @@ bun-engine bench                  # tok/s of the running server
 |---|---:|---|---|
 | `qwen` | 8080 | Qwen4 on Strata | `download UD-IQ3_XXS`, `strata setup` |
 | `muse` | 8080 | Muse Glimmer | `build`, `download muse` |
-| `bun-engine` | 8080 | llama.cpp with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
+| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
 | `cluster` | 8080 | one model on several GPUs and boards | `build`, `download` |
 | `ternary MODEL` | 8080 | a ternary GGUF | `ternary build`, `ternary download ORG/REPO` |
 | `host` | 8080 | bun-engine's own CPU + FPGA engine | `build-host`, its model |
@@ -1933,7 +1934,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 
 | To do this | Commands |
 |---|---|
-| See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bun-engine`, `cluster`, `host` |
+| See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `host` |
 | Fetch models | `download NAME` (`help download` lists the names) |
 | Build | `build`, `build-glimmer15`, `build-host`, `strata build` |
 | Tune and measure | `strata tune`, `tune` (cluster), `bench [URL]`, `measure muse\|qwen`, `cpu-speed` |
@@ -1943,6 +1944,9 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Extras | `lora`, `trunk4`, `update` |
 
 Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`: `bun-engine help run` lists them.
+
+**Coming from `scripts/bantam.sh`?** It is gone. Put `bin/bun-engine` in its place; the commands kept their names, only `model` is now
+`split-model`. Old `start-tuned.sh` files are updated at the next run.
 
 ### The dashboard (web page)
 
@@ -2422,7 +2426,7 @@ Run in cloud workspaces with a few CPU cores, no card and no board. They show th
 | Reading table rows that are not in RAM | 1.36 ms/token | 0.16 ms/token |
 | Data read from disk for 200 tokens | 371 MB | 12 MB |
 
-**The CPU's own work beside the boards** ([docs/bun-engine.md](docs/bun-engine.md#the-hosts-part-of-the-time), `bench_board_host`: boards replaced by
+**The CPU's own work beside the boards** ([docs/bantam.md](docs/bantam.md#the-hosts-part-of-the-time), `bench_board_host`: boards replaced by
 stubs that answer at once; ms per token, 2 cores, 2.1 GHz):
 
 | Setup, share of rows on the CPU | Before | Now | Now, threads awake |
@@ -3627,7 +3631,7 @@ One executable from one `nix build` that starts no second program.
 |---|---|
 | the Python command line `bin/bun-engine` | a small program of ours with the 7 commands and the web page |
 | `llama-server`, `tandem-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server` | our one llama.cpp, linked in |
-| the llama.cpp of `third_party/bantam` (FPGA boards) | linked in with its names hidden, or left out (decision C) |
+| Bantam's llama.cpp (FPGA boards) | linked in with its names hidden, or left out (decision C) |
 | the Strata engine and its Python server | the engine linked in; the server: decision A |
 | the FPGA plugin and the programs from `host/` | linked in, behind `start`, `get` and `bench` |
 | NeuTTS Mini 1, a Python package | through its C interface (not checked) |
@@ -4039,7 +4043,7 @@ That file tracks no status. A check against the code on 26 December 2026 found t
 
 - [ ] Every **[HW]** and **[Q]** package: nothing in this fork was measured on a card or board, and the new core has had no Quartus run.
 - [ ] 001: run the commands of [docs/benchmarking.md](docs/benchmarking.md) on the PC; none has been run.
-- [ ] 018: record router traces on the real model and see what `scripts/expert_groups.py` saves ([how](docs/bun-engine.md#router-traces-and-the-cache-simulator)).
+- [ ] 018: record router traces on the real model and see what `scripts/expert_groups.py` saves ([how](docs/bantam.md#router-traces-and-the-cache-simulator)).
 - [ ] 036 and 096: `tune` with `--miss-share`, and the stop on a hot or failing board, on a real board.
 - [ ] 045-051: no fusion kernel in `patches/`.
 
@@ -4100,12 +4104,12 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bun-engine/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
-python3 tests/bun-engine/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
-python3 tests/bun-engine/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
-python3 tests/bun-engine/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
+python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
+python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
+python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
 
 </details>
@@ -4120,9 +4124,6 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-28
 
 - **The install guide opens a [pool with Qwen4 and Muse](#pool-qwen-muse)**, one of them loaded at a time because of the 16 GB of RAM. The speed tables also show **input tok/s**, how fast a new prompt is read.
-- **Our own parts are called bun-engine now, not bantam:** `start bun-engine` (`start bantam` and `start aitherzeal` still work), `runs/bun-engine`, `docs/bun-engine.md`,
-  `tests/bun-engine`. `runs/bantam` with your settings and keys moves by itself at the next command. The name Bantam stays where it means the
-  [project](https://github.com/mohamed-rabee3/bantam) whose work we use: folder, licence, measurements.
 - **RustingStrata on two cards** ([how](#rusting-two-cards)): one Qwen4 on each card, or one on both (`start rusting --gpu all`, `pool mode ... --engine rusting`). For one model on an RTX 2060 and a GTX 1660
   the simulated plan holds 6,026 instead of 1,871 experts in video memory at 256K. Never run on real cards.
 - **[RUSTING_PATCHES.md](RUSTING_PATCHES.md)**: what the 18 patches do, which are on, which overlap (none is there twice) and how each was checked. **Fixes:** patches 03 and 10 together could
@@ -4243,7 +4244,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
   `bin/bun-engine start rusting`. Its testers report 54 tok/s on a GTX 1660 SUPER (Qwen4 IQ2_XXS, 32 GB RAM); not measured here.
 - **Parts of Strata forks** (`d5df7e6`, `b474f4c`): three kernels in `strata build`, and a second Muse engine, `muse --glimmer15`, both for the RTX 3060 ([how](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). Built, **not run on a card**; the speed gain is unknown.
 - **Two pool modes** (`2735604`): `bun-engine pool mode per-card` gives each model a card, `bundled` gives one model all cards.
-- **Boards, safety and measuring** (not run on a GPU or a real board): boards [stop on a fault or above 90 C](docs/bun-engine.md#emergency-stop), time per
+- **Boards, safety and measuring** (not run on a GPU or a real board): boards [stop on a fault or above 90 C](docs/bantam.md#emergency-stop), time per
   layer as CSV, a new `hardware` command, a [measuring protocol](docs/benchmarking.md), `tune` picks `--miss-share`, and experts used together can share a
   matrix. With a random-weight model and a simulated board, every mode of `cluster` (also two users and `--mtp`) passed through llama.cpp.
 - **Muse on Strata** (`strata setup --muse`, `muse --strata`): the 3-bit or Q4_K file on Strata, to [compare](docs/muse.md#muse-on-strata) with llama.cpp. **Not run on a card.**
@@ -4366,7 +4367,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **256K on one 12 GB card** (`e46c256`, `96504e6`, `4b8cde1`): `muse` picks the KV type and buffers to fit, uses a q4_0 KV cache by default, and prints where the video memory goes (`--plan-compare`). Figures are llama.cpp's estimate for the released file sizes, not measured on a card.
 - **RTX 3060 12 GB as main card** (`0d22fd9`, `001ba38`): `muse` puts the 3060 first and fills faster cards first; pool config and estimates added. Target PC in the docs: NixOS, Ryzen 7 5800X, 24 GB RAM.
 - **Muse drafts from repeated text by default** (`269326f`): n-gram drafting, no extra model.
-- **Faster IQ3 token kernel for Ampere** (`a7b2196`): ported from 0xVirlx (MIT, `patches/fast-engine/LICENSE-0xVirlx`). Output sums unchanged in `tests/bun-engine/iq3_kernel_check.py`. Compiled with nvcc 12.0, **never run on a GPU**.
+- **Faster IQ3 token kernel for Ampere** (`a7b2196`): ported from 0xVirlx (MIT, `patches/fast-engine/LICENSE-0xVirlx`). Output sums unchanged in `tests/bantam/iq3_kernel_check.py`. Compiled with nvcc 12.0, **never run on a GPU**.
 - **`download muse-iq3`** (`084cecf`): 3-bit Muse file with checksum check; `--verify-only` available.
 - **Ternary Muse files** (`28a2868`, `5db5c03`): HCHs' TQ1_0 files run through llama.cpp on GPUs; `download muse` fetches the ternary hybrid.
 - **Strata as second GPU engine** (`80ce154`, `fa38a2d`): setup, run, tune and check commands; slower cards hold experts or layers; 256K window. Speed model for RTX 2060 + GTX 1660, an estimate.
@@ -4543,7 +4544,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - [What the FPGAs are good for](#what-the-fpgas-are-good-for)
 - [A coding LoRA: train, load, compare](docs/lora.md)
 - [Several users](#several-users)
-- [Measuring protocol](docs/benchmarking.md) · [Muse on Strata](docs/muse.md#muse-on-strata) · [boards: emergency stop](docs/bun-engine.md#emergency-stop)
+- [Measuring protocol](docs/benchmarking.md) · [Muse on Strata](docs/muse.md#muse-on-strata) · [boards: emergency stop](docs/bantam.md#emergency-stop)
 - [Roadmap](#-plan) · [new FPGA core](#new-fpga-core-the-whole-model-on-the-boards)
 - Notes: [LuckySpec](research_notes/luckyspec/README.md) · [embeddings with Brainsmith](research_notes/brainsmith/README.md) · [coding LoRA](research_notes/fable5_lora/README.md)
 - [How it works](#how-it-works) · [tests](#tests) · [problems](#problems)

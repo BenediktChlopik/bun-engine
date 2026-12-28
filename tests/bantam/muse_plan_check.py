@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of the layer split of scripts/muse.py on mixed cards, with a stand-in for llama-fit-params. python3 tests/bun-engine/muse_plan_check.py"""
+"""Check of the layer split of scripts/muse.py on mixed cards, with a stand-in for llama-fit-params. python3 tests/bantam/muse_plan_check.py"""
 import os
 import sys
 from types import SimpleNamespace

@@ -52,16 +52,16 @@ def gguf(path, layers=40, draft_block=True):
 
 def install(root):
     """the scripts of this repository with everything that they expect next to them"""
-    for d in ("bin", "scripts", "build-bun-engine", "runs/llama.cpp/build/bin"):
+    for d in ("bin", "scripts", "build-bantam", "runs/llama.cpp/build/bin"):
         os.makedirs(root + "/" + d)
     shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
-    for f in ("cluster.py", "launchlib.py", "bun_engine_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
+    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
     for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
         with open("%s/runs/llama.cpp/build/bin/%s" % (root, name), "w") as f:
             f.write(text)
         os.chmod(f.name, 0o755)
-    open(root + "/build-bun-engine/libggml-bun-engine.so", "w").close()
+    open(root + "/build-bantam/libggml-bun-engine.so", "w").close()
     gguf(root + "/model.gguf")
     gguf(root + "/draft.gguf", 5, False)
     # a machine with plenty of RAM: cluster.py reads the real /proc/meminfo, so make the experts look small enough
@@ -164,7 +164,7 @@ def main():
 
         # which plugin and binary "cluster" takes (bun-engine)
         code, text, run = start(root, 4, "--dflash", "--experts", "misses")
-        check("the plugin of the one llama.cpp", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-bun-engine/libggml-bun-engine.so"), text)
+        check("the plugin of the one llama.cpp", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-bantam/libggml-bun-engine.so"), text)
         shutil.rmtree(root + "/runs/llama.cpp")
         code, text, run = start(root, 0, "--dflash")
         check("refused: llama.cpp not built", code != 0 and run is None and "bun-engine build" in text, text)

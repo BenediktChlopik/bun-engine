@@ -36,7 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = os.environ.get("MODEL") or os.environ.get("BUN_ENGINE_MODEL") or ROOT + "/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf"
 IMAGES = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
 OWN = os.environ.get("EXPERT_COUNTS") or ROOT + "/runs/oracle/hotness_own.json"
-BUILDS = [os.environ.get("BUILD_DIR") or ROOT + "/build-linux", ROOT + "/build-bun-engine", ROOT + "/build-bantam"]
+BUILDS = [os.environ.get("BUILD_DIR") or ROOT + "/build-linux", ROOT + "/build-bantam"]
 
 # kind of matrix: (option of fpga_pack_weights, name in the engine's table, MB a board reads for all rows, GB/s of the board, ms the CPU needs for all rows)
 KINDS = {

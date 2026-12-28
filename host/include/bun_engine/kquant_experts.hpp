@@ -1,4 +1,4 @@
-// bun-engine - routed experts of ordinary K- / I-quant models (UD-IQ3_XXS, ...) on the boards' Q4_K engine (docs/bun-engine.md).
+// bun-engine - routed experts of ordinary K- / I-quant models (UD-IQ3_XXS, ...) on the boards' Q4_K engine (docs/bantam.md).
 //
 // The core has no 3-bit engine, but IQ3_S and IQ3_XXS blocks fit into Q4_K blocks: within 32 weights their 16 signed levels
 // are d (2s + 1) * {-15, -13, ..., 13, 15}, evenly spaced like Q4_K's 16 levels. IQ3_S converts without loss (up to the fp16
@@ -76,7 +76,7 @@ struct CpuOptions {
 // model as in scripts/estimate_tps.py).
 RowPlan plan_rows(int n_layers, int n_boards, const CpuOptions& cpu = {});
 // Layers (at most max_layers) that n boards serve while the CPU computes at most cpu_share of the weights: 10, 21, 31, 40 for
-// 1..4 boards without the CPU. scripts/bun_engine_layers.py has the same formula.
+// 1..4 boards without the CPU. scripts/bantam_layers.py has the same formula.
 int layer_capacity(int n_boards, double cpu_share = 0, int max_layers = 40);
 
 enum class Part { Gate, Up, Down };

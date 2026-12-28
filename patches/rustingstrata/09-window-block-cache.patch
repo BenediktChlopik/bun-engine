@@ -2,7 +2,7 @@ bun-engine: STRATA_KV_BLOCK_CACHE=MIB: with the window in RAM (--kv-host), the b
 video memory, so that neighbouring tokens do not fetch the same ones again. Same cells, same answers. The idea and the shape of the cache
 (32 ways, CLOCK) are from helton-godoy/RustingStrata, commit 4cfd12d8; PSA (arXiv 2612.40067) goes the same way. Written anew: any --kv
 format instead of f16 only, room for every block of a forward (there a full bypass gives wrong cells), rejected drafts do not empty it, and
-lane 0 no longer moves the clock hand while others read it. CUDA only. Tested on a CPU stand-in (tests/bun-engine/rusting_kernels_check.py).
+lane 0 no longer moves the clock hand while others read it. CUDA only. Tested on a CPU stand-in (tests/bantam/rusting_kernels_check.py).
 Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence).
 

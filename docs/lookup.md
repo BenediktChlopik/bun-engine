@@ -65,4 +65,4 @@ measured.
 
 [`patches/strata`](../patches/strata) holds the change to Strata (commit `64056e7`, the one `strata setup` pins): the store and its test
 (`engine/src/spec/draft_store*.cpp`) and two hooks in `suffix_drafter.cpp`. [`scripts/strata_lookup.py`](../scripts/strata_lookup.py) builds and replays.
-Check: `python3 tests/bun-engine/lookup_check.py`; with `--strata DIR` (a git clone of Strata) it also applies the patch, builds it for the CPU and runs its tests.
+Check: `python3 tests/bantam/lookup_check.py`; with `--strata DIR` (a git clone of Strata) it also applies the patch, builds it for the CPU and runs its tests.

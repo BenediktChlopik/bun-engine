@@ -41,9 +41,9 @@ One descriptor-driven matrix core does the streaming matmuls (ternary PTQ1 with 
 - Core limit used by the host: Q4_K at most 4,096 columns, activation rows in whole 32-byte beats (columns in steps of 2,048) — [muse.md](../../docs/muse.md)
 - Upstream (no GPU, FPGA + i7-5820K, AitherZeal): 20.87 tok/s decode against 15.30 host-only [M-up] — [faq](../../docs/faq.md); 20.85 at 64K and 20.44 at 128K — [m6 report](../../reports/m6-128k-and-hardening.md)
 - Upstream board-only prefill 98.5 tok/s for 32K [M-up] — [m5-wp33](../../reports/m5-wp33-prefill-opt.md); lossless n-gram speculation B=4: 30.35 tok/s on copy-heavy text, 0.94-0.98x on ordinary text [M-up] — [m5-live](../../reports/m5-live-heterogeneous.md)
-- Under Bantam/llama.cpp a plugin fuses the three expert matmuls; per layer and token 8 KB go out and 64 KB come back; "GPU and boards take turns within a layer" — [bun-engine.md](../../docs/bun-engine.md)
-- Capacity: ternary experts, 1 board holds 6,988/10,240 (68 %), 2+ hold all. UD-IQ3_XXS experts run on the Q4_K engine after conversion: 1/2/3/4 boards hold 10/21/31/40 of 40 layers; with a CPU share 2+ serve all 40 — [bun-engine.md](../../docs/bun-engine.md)
-- Conversion cost: IQ3_XXS 1.9 % RMS weight change, IQ4_XS (layers 24-39) distance grows 7.7 % to 10.1 %; effect on answers not measured — [bun-engine.md](../../docs/bun-engine.md)
+- Under Bantam/llama.cpp a plugin fuses the three expert matmuls; per layer and token 8 KB go out and 64 KB come back; "GPU and boards take turns within a layer" — [bantam.md](../../docs/bantam.md)
+- Capacity: ternary experts, 1 board holds 6,988/10,240 (68 %), 2+ hold all. UD-IQ3_XXS experts run on the Q4_K engine after conversion: 1/2/3/4 boards hold 10/21/31/40 of 40 layers; with a CPU share 2+ serve all 40 — [bantam.md](../../docs/bantam.md)
+- Conversion cost: IQ3_XXS 1.9 % RMS weight change, IQ4_XS (layers 24-39) distance grows 7.7 % to 10.1 %; effect on answers not measured — [bantam.md](../../docs/bantam.md)
 - The bitstream refused the 512-column down matrices of the UD-IQ3 path (584-byte rows); workaround puts four experts in one 2,048-column matrix; fixed in simulation only; 3 boards then take an estimated 10.6 instead of 7.6 ms/token on experts — [muse.md](../../docs/muse.md)
 - Test status: simulated/mock boards give the same tokens as llama.cpp apart from near ties — [README](../../README.md)
 - Upstream shell simulation 104/104 checks, 44/44 golden cases bit-exact [SIM]; 78/78 golden vectors bit-exact on silicon [M-up] — [m4-wp22](../../reports/m4-wp22-rtl-fit.md), [m4-gate-g4](../../reports/m4-gate-g4-onboard.md)
@@ -88,9 +88,9 @@ The newest commits make Strata (GPU only, no FPGA support) the recommended engin
 ### Cited Findings
 - README: one board does not make a chat on two GPUs noticeably faster (36 GB/s vs up to 528); "worth most as a second server next to them" — [README](../../README.md)
 - With today's bitstream experts are about 5-9 ms of a 30-37 ms token; with free experts an RTX 2060 stops at 36-42 tok/s; with two GPUs more than one board adds nothing [EST] — [README](../../README.md)
-- `dual --strata`: GPU server = Strata (tuned script if present), board server = TritFabric engine with AitherZeal on port 8081; CPU cores split; one chat does not get faster — [dual.py](../../scripts/dual.py), [bun-engine.md](../../docs/bun-engine.md)
+- `dual --strata`: GPU server = Strata (tuned script if present), board server = TritFabric engine with AitherZeal on port 8081; CPU cores split; one chat does not get faster — [dual.py](../../scripts/dual.py), [bantam.md](../../docs/bantam.md)
 - dual estimate: GPU server 55-79 (code 69-98) + board server 1/2/3 boards 20-21 / 26-30 / 33-38 = at most 75-100 / 81-109 / 88-117; the 20-21 is "measured without a GPU" (upstream); CPU/RAM contention unknown; no 4-board figure; about 43 GiB RAM — [README](../../README.md)
-- dual is tested with stand-in servers only; board server needs AitherZeal packed images and the expert ranking `hotness_3domain.json`, which is not in the repo — [bun-engine.md](../../docs/bun-engine.md), [README](../../README.md)
+- dual is tested with stand-in servers only; board server needs AitherZeal packed images and the expert ranking `hotness_3domain.json`, which is not in the repo — [bantam.md](../../docs/bantam.md), [README](../../README.md)
 - Strata is fetched unchanged as a second GPU engine; `CARDS=1 ... dual --strata` is its only board combination. Estimate 55-79 tok/s (code 69-98) on RTX 2060 + GTX 1660; Strata "compiles for these cards; not run" — [README](../../README.md)
 - "GPUs and boards in the same chat" = `cluster --mtp` with CARDS=1: slower than Strata, not tested — [README](../../README.md)
 - Muse Glimmer 1.5 30B (dense, 15.7 GB Q4_K): boards compute feed-forward layers that do not fit the GPUs; CPU takes a share of rows; no new bitstream; 1 board holds 18 layers, 2 hold 37, 3+ all 52 — [muse.md](../../docs/muse.md)
@@ -116,7 +116,7 @@ Built-but-unrun uses are experts (several variants), Muse FFN, dual second serve
 | UD-IQ3 experts on Q4_K engine (row split + CPU) | built, simulated | 2060: 24-27 (1), 27-30 (2), 26-29 (3), 25-27 (4) [EST] | [estimate_tps.py](../../scripts/estimate_tps.py) |
 | Cluster 2 GPUs + board, fixed layers | built, simulated | 30-31 vs 34-36 with no board (worse) [EST] | [estimate_tps.py](../../scripts/estimate_tps.py) |
 | Boards compute GPU cache misses (`--experts misses`) | built; newer-engine patch compiled, never run | 16K: 33-37 (Bantam) / 38-45 (patched) vs 34-36 / 37-43 without board; 256K + MTP 45-57 vs 37-47 fresh [EST] | [estimate_tps.py](../../scripts/estimate_tps.py), [README](../../README.md) |
-| MTP draft layer experts on boards | built, simulated (no draft accepted with random weights) | only inside the "+ boards" rows | [bun-engine.md](../../docs/bun-engine.md) |
+| MTP draft layer experts on boards | built, simulated (no draft accepted with random weights) | only inside the "+ boards" rows | [bantam.md](../../docs/bantam.md) |
 | Second independent server (`dual`, `dual --strata`) | built, stand-in tested | +20 tok/s for a second request, 0 for the first (1 board) [EST] | [README](../../README.md) |
 | Boards only, no GPU (Dell R630) | upstream works with 1 board; multi-card untested | 20.87 [M-up]; 2/3 boards 26-30 / 33-38 [EST] | [faq](../../docs/faq.md), [multicard.md](../../docs/multicard.md) |
 | Muse dense FFN + CPU share | built, simulated | 3-5 -> 5 / 7 / 8 / 9 tok/s [EST] | [muse.md](../../docs/muse.md) |

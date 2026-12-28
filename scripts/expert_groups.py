@@ -2,7 +2,7 @@
 """Which four experts should share a matrix on the boards (work package 018)? From router traces, per layer.
 
 usage: scripts/expert_groups.py TRACE... [--test TRACE] [--out groups.json] [--group 4] [--random 5]
-TRACE: MCT1 or RTR1 (docs/bun-engine.md#router-traces-and-the-cache-simulator). Without --test, the last 30 % of each trace are held out.
+TRACE: MCT1 or RTR1 (docs/bantam.md#router-traces-and-the-cache-simulator). Without --test, the last 30 % of each trace are held out.
 A job of the boards computes a whole group's down matrix, so what counts is how many groups the experts of a token touch: fewer is
 faster. Compares the groups found here with today's layout (experts 0-3, 4-7, ...) and with random groups, on the held-out tokens.
 """

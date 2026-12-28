@@ -167,7 +167,7 @@ int main(int argc, char**) {
                 CHECK(g > 0 && d >= 0 && g % 4 == 0 && d % 4 == 0 &&
                           static_cast<uint64_t>(p == &all ? 40 : kq::layer_capacity(n)) * 256 * static_cast<uint64_t>(16 * g + 8 * d) + 8 <= fpga::kDdrWordsPerCh, "rows fit the board");
             }
-        // the same table comes from scripts/bun_engine_layers.py (capacity(n, share), 41 = 40 layers + the MTP layer)
+        // the same table comes from scripts/bantam_layers.py (capacity(n, share), 41 = 40 layers + the MTP layer)
         static constexpr int kCap[3][8] = {{10, 21, 31, 41, 41, 41, 41, 41}, {21, 41, 41, 41, 41, 41, 41, 41}, {41, 41, 41, 41, 41, 41, 41, 41}};
         static constexpr double kShare[3] = {0, 0.5, 0.75};
         for (int i = 0; i < 3; ++i)

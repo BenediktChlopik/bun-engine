@@ -6,7 +6,7 @@ commit 64056e7d70, and issue #9394 there). They lie between 0.7 and 1.3 of the m
 of the RTX 3060 Laptop, but fewer tuned kernels, so the estimates are 0.56 to 0.80 of the model.
 """
 MiB, GB = 2**20, 1e9
-# ---- the file (tests/bun-engine/make_synthetic_model.py: tensor list; formats of the experts read from the real header)
+# ---- the file (tests/bantam/make_synthetic_model.py: tensor list; formats of the experts read from the real header)
 DENSE, HEAD = 1.78e9, 0.417e9                 # bytes that every step reads: all layers without experts; the word table of the output (Q6_K)
 EXPERT = 1.384e6                              # one expert, mean of the 40 layers
 VOCAB = {"full": 1.0, "latin": 62102 / 248320, "en": 40525 / 248320}

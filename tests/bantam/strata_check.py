@@ -302,7 +302,7 @@ def main():
               r3.returncode == 0 and "STRATA_Q8_V70=1" in line and "STRATA_SM75_PERF=0" in line and "reads prompts faster" in r3.stdout
               and "SELECT_SIMT" not in line and any("SELECT_SIMT" in x and "your choice" in x for x in r3.stdout.splitlines()), line + r3.stdout + r3.stderr)
         with open(d + "/strata/start-tuned.sh", "w") as f:  # nothing but a GTX 16 switch: "check" must still compare
-            f.write('#!/usr/bin/env bash\n#\nexec bun-engine run --set STRATA_Q8_V70=1 "$@"\n')
+            f.write('#!/usr/bin/env bash\n#\nexec bantam run --set STRATA_Q8_V70=1 "$@"\n')
         r = strata("check", ALONE="1")
         check("check: a GTX 16 switch is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
         r4 = strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")
@@ -329,7 +329,7 @@ def main():
               "STRATA_HC_Q8_UP32=1" in tuned() and "STRATA_I8_MMA=1" in tuned() and "STRATA_Q8_HOIST" not in tuned() and "table rows read together" in r.stdout,
               tuned() + r.stdout + r.stderr)
         with open(d + "/strata/start-tuned.sh", "w") as f:
-            f.write('#!/usr/bin/env bash\n#\nexec bun-engine run --own --set STRATA_Q8_HOIST=1 "$@"\n')
+            f.write('#!/usr/bin/env bash\n#\nexec bantam run --own --set STRATA_Q8_HOIST=1 "$@"\n')
         r = strata("check", BIG="1")
         check("check: a fork kernel is compared too", r.returncode == 0 and "same answers" in r.stdout and "nothing to check" not in r.stdout, r.stdout + r.stderr)
         quick = strata("tune", "--quick", "--tokens", "8", "--fill", "30000", ALONE="1")
