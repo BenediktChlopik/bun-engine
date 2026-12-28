@@ -1650,6 +1650,7 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 
 - `start pool --llama` leaves out options that only the other engine knows, and says which. The window (`--ctx`) and the quant stay.
 - **Muse** runs on RustingStrata too, with [limits](#rusting-muse). `pool add muse --llama`, or an option that only llama.cpp's Muse has (`--vram`, `--boards`, `-- --fast`), puts it on llama.cpp.
+- **Speed:** [the table](#pool-speed).
 - Tried with stand-in servers, not on a card.
 
 ##### Several Qwen4 models
@@ -2583,17 +2584,35 @@ The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in th
 <details open>
 <summary><b>tok/s per setup: measured where there is a figure, else estimated</b></summary>
 
+<a id="pool-speed"></a>**The pool with its standard engine, RustingStrata** (`pool mode`, `start pool`). Nobody has measured the pool itself; these are runs of the engine alone, by others:
+
+| Model in the pool | Card | Output tok/s | Input tok/s (reads a new prompt) | Status |
+|---|---|---:|---:|---|
+| **Qwen4** | GTX 1660 | **28-32** | 343-366 (22.5K tokens; perhaps partly from the cache) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december): 1.9.0, our file, 256K, 31 GiB RAM |
+| **Qwen4** | RTX 2060 | **36**, 31 behind a long prompt | 275, a long prompt 416 | [measured by a user](#rtx-2060-measured): 1.9.1 with our patches 01-24, tuned, our file, 256K, laptop with **15.4 GB RAM** |
+| Qwen4, 8 chats at once (`--parallel 8`), together | RTX 2060 | 129 | — | the same laptop |
+| Qwen4 | RTX 3060 | 64-72 | — | [measured by others](#what-others-measured): 1.6.1, our file, 128K, 29 GB RAM |
+| Qwen4 | one model on several cards (`bundled`) | — | — | not measured |
+| Muse | any | — | — | never run ([limits](#rusting-muse)) |
+
+- **16 GB of RAM:** measured on the RTX 2060 only, where 3.9 to 4.9 GB of swap were in use. On the other cards expect less.
+- **Two names for one model** (`--like`) take turns and share its speed. **Two models at once** (`per-card`) also share the CPU and the RAM's bandwidth, so each is slower than alone; how much is not measured.
+- **With `--llama`:** the Muse rows below, and for Qwen4 the [llama.cpp estimates](#speed-estimates-with-a-256k-window-toks).
+
+**All engines:**
+
 | Setup | Output tok/s, chat | Output tok/s, code | Input tok/s (reads a new prompt) | Status |
 |---|---:|---:|---:|---|
 | **Qwen4-35B-A3B, UD-IQ3_XXS, Strata (our build, tuned), 256K, GTX 1660 alone** | **33-34** | — | **154** (16K tokens) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
 | **The same with RustingStrata 1.9.0** | **28-32** | — | 343-366 (22.5K tokens; perhaps partly from the cache) | [measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
 | **Qwen4-35B-A3B, UD-IQ3_XXS, RustingStrata 1.9.1 with our patches 01-24, tuned, 256K, RTX 2060 alone** | **36** (31 behind a long prompt) | — | **275**, a long prompt 416 | [measured by a user](#rtx-2060-measured), laptop, 15.4 GB RAM |
 | The same on both cards or an RTX 3060 | — | — | — | not measured; [Strata estimates](#speed-estimates-with-a-256k-window-toks) |
-| Muse Glimmer 30B, ternary hybrid, 16K, no drafting | 22-23 | 22-23 | — | estimate |
-| Muse Glimmer 30B, pure ternary | ~34 | ~34 | — | estimate |
-| Muse 3-bit IQ3_XXS, one RTX 3060 | 21 | 146-202 (code rewrite, greedy, repeated text) | — | reported by 0xVirlx, not our build |
-| Muse `--fast` (draft + IQ3_XXS, one 12 GB card) | — | — | — | not measured |
-| Muse `--kv-host` at 256K | — | — | — | not measured |
+| Muse Glimmer 30B on RustingStrata (`start muse`, the pool) | — | — | — | never run |
+| Muse Glimmer 30B, ternary hybrid, 16K, no drafting, RTX 3060, llama.cpp (`--llama`) | 22-23 | 22-23 | — | estimate |
+| Muse Glimmer 30B, pure ternary, the same | ~34 | ~34 | — | estimate |
+| Muse 3-bit IQ3_XXS, one RTX 3060, llama.cpp | 21 | 146-202 (code rewrite, greedy, repeated text) | — | reported by 0xVirlx, not our build |
+| Muse `--fast` (draft + IQ3_XXS, one 12 GB card), llama.cpp | — | — | — | not measured |
+| Muse `--kv-host` at 256K, llama.cpp | — | — | — | not measured |
 
 **Input and output:** input is the prompt that the model reads, output the answer that it writes. — means that nobody has measured or estimated it.
 
@@ -2613,12 +2632,12 @@ Estimates for Strata and the Muse rows: [All speed tables](#speed-estimates-with
 <details>
 <summary><b>Estimates for one RTX 3060</b></summary>
 
-On one RTX 3060 12 GB. All estimates, nothing measured. The Qwen4 figures assume enough RAM; with 16 GB expect less.
+On one RTX 3060 12 GB. All estimates, nothing measured, and none for the standard engine RustingStrata ([what is known about it](#pool-speed)). The Qwen4 figures assume enough RAM; with 16 GB expect less.
 
 | Model | Chat tok/s | Code tok/s |
 |---|---:|---:|
 | **Qwen4-35B-A3B**, UD-IQ3_XXS, Strata, 256K window | **54-77** | **67-96** |
-| **Muse Glimmer 30B**, ternary hybrid, 16K window, no drafting | **22-23** | **22-23** |
+| **Muse Glimmer 30B**, llama.cpp (`--llama`), ternary hybrid, 16K window, no drafting | **22-23** | **22-23** |
 | Muse Glimmer 30B, pure ternary, same | ~34 | ~34 |
 
 Different file format and window: not a fair model comparison. Muse files (ternary by HCHs):
@@ -4683,6 +4702,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
 - **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
   It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
   `--engine strata` keeps Strata. Pool files you already have keep their engine. **[Muse on RustingStrata](#rusting-muse) is new and has never run, not even with a small model;** the pool part was tried with
