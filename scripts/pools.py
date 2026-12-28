@@ -14,7 +14,7 @@ In the background, and with single models loaded and unloaded while it runs: bin
 FILE (default runs/pools.json):
   {"port": 8000,
    "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
-   "pools": {"NAME": {"engine": "strata | cluster | muse | ternary | board | embed | speak",
+   "pools": {"NAME": {"engine": "strata | rusting | cluster | muse | ternary | board | embed | speak",
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
                       "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
                       "boards": 2,        FPGA boards (cluster, muse, board), handed out in the order of the file
@@ -25,7 +25,8 @@ FILE (default runs/pools.json):
                       "env": {}},
              "NAME2": {"like": "NAME"}}}   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
-                      window equally), for itself and every loaded copy
+                      window equally), for itself and every loaded copy. rusting: they take turns, which keeps its MTP drafts
+                      ("args": ["--parallel", "2"] answers at the same time instead)
 Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users add NAME
 """
 import hmac
@@ -48,8 +49,8 @@ import users  # noqa: E402  keys, free_port()
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
-ENGINES = ("strata", "cluster", "muse", "ternary", "board", "embed", "speak")
-GPU_ENGINES, BOARD_ENGINES = ("strata", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board")
+ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "board", "embed", "speak")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
@@ -64,6 +65,19 @@ def die(text):
 
 def number(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def rusting_tuned():
+    """the options that "rusting tune" found fastest, for a model without options of its own"""
+    import rusting_tune
+    out, words = [], rusting_tune.tuned_options()
+    while words and words[0] != "--":
+        word = words.pop(0)
+        if word in ("--port", "--main"):  # the pool says where
+            words[:1] = []
+        elif word.split("=")[0] not in ("--port", "--main"):
+            out.append(word)
+    return out + words
 
 
 def keeps_copy(args):
@@ -128,8 +142,8 @@ def plan(cfg, gpus, boards, phys):
             die('%s: a copy has only "like" and "off", and its name no ":" or "/"' % name)
         if not isinstance(base, str) or base not in pools or "like" in pools[base]:
             die('%s is a copy of "%s": that model has to be in the file, loaded, and no copy itself' % (name, base))
-        if pools[base].get("engine") not in ("strata", "cluster", "muse"):
-            die("%s: only strata, cluster and muse answer several users" % name)
+        if pools[base].get("engine") not in ("strata", "rusting", "cluster", "muse"):
+            die("%s: only strata, rusting, cluster and muse answer several users" % name)
         copies.setdefault(base, []).append(name)
         del pools[name]
     for name, p in pools.items():
@@ -159,7 +173,7 @@ def plan(cfg, gpus, boards, phys):
             die("%s: the %s engine takes no GPU" % (name, engine))
         if p.get("boards") and engine not in BOARD_ENGINES:
             die("%s: the %s engine takes no board" % (name, engine))
-        if engine in ("strata", "cluster", "muse") and not p.get("gpus"):
+        if engine in ("strata", "rusting", "cluster", "muse") and not p.get("gpus"):
             die("%s: the %s engine needs a GPU" % (name, engine))
         if engine == "board" and not p.get("boards"):
             die('%s: the board engine needs "boards"' % name)
@@ -167,6 +181,8 @@ def plan(cfg, gpus, boards, phys):
             die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
         if engine == "embed" and len(p.get("gpus", [])) > 1:
             die("%s: the embed engine takes one GPU or none" % name)
+        if engine == "rusting" and len(p["gpus"]) > 1:
+            die("%s: the rusting engine takes one GPU" % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
             die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
@@ -214,8 +230,8 @@ def plan(cfg, gpus, boards, phys):
                "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
         if cards:
             env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % next_board
-        args = list(p.get("args", []))
-        if name in copies:
+        args = list(p.get("args", [])) or (rusting_tuned() if engine == "rusting" else [])
+        if name in copies and engine != "rusting":
             many = "--parallel" if engine == "strata" else "--users"
             if many in args:
                 die('%s has copies: they set "%s", take it out of "args"' % (name, many))
@@ -228,6 +244,11 @@ def plan(cfg, gpus, boards, phys):
             env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
             del env["CUDA_VISIBLE_DEVICES"]
             cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + head + ["--port", "{port}"] + tail
+        elif engine == "rusting":  # it hides the other cards from the engine itself
+            env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
+            del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+            few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
+            cmd = LAUNCH + ["rusting", "run", "--main", str(mine[0])] + few + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
             if engine == "muse" and p.get("model"):
@@ -251,7 +272,7 @@ def plan(cfg, gpus, boards, phys):
         next_board += cards
         out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
-                    "spec": dict(p, copies=len(copies.get(name, [])))})  # another number of copies restarts the server
+                    "spec": dict(p, copies=len(copies.get(name, [])) if engine != "rusting" else 0)})  # another number of copies restarts the server
     return out, warnings
 
 
