@@ -1,9 +1,10 @@
 """A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
-model.py MAKER OUT.gguf [--hole]: MAKER is tests/bantam/make_synthetic_model.py, whose functions are reused."""
+model.py MAKER OUT.gguf [--hole | --echo]: MAKER is tests/bantam/make_synthetic_model.py, whose functions are reused.
+--echo: after word t mostly comes t + 1 (not where t is a multiple of 3), which the draft layer guesses: about two of three drafts are right."""
 import struct, sys, types
 import numpy as np
 
-maker, out, hole = sys.argv[1], sys.argv[2], "--hole" in sys.argv
+maker, out, hole, echo = sys.argv[1], sys.argv[2], "--hole" in sys.argv, "--echo" in sys.argv
 sys.argv = ["m", out, "7", "iq3mtp"]
 src = open(maker).read()
 if not hole:
@@ -32,5 +33,33 @@ if not hole:
     src = src.replace('    else:               # PTQ1_0', '    elif ty == Q5_0:\n        scale(0, 1 / 200)\n    else:               # PTQ1_0')
 else:
     src = src.replace("f.write(fill(rng, name, ty, ne))", "pass")
+    # the sizes of UD-IQ3_XXS as an engine's log shows them (RustingStrata issue 468): 1.195 MiB an expert in layers 0-22, about 1.49 in 23-39
+    a = '23 if n.startswith("blk.2.") else 21 if "down" in n else 18'
+    assert a in src, a
+    src = src.replace(a, '21 if "down" in n else 23 if int(n.split(".")[1]) >= 23 else 18')
+if echo:
+    a = '("output.weight", Q6_K, [E, VOCAB])'
+    assert a in src, a
+    src = src.replace(a, '("output.weight", Q4_K, [E, VOCAB])')
 m = types.ModuleType("maker"); exec(compile(src, maker, "exec"), m.__dict__)
+if echo:
+    plain, kept = m.fill, []
+
+    def fill(rng, name, ty, ne):
+        b = plain(rng, name, ty, ne)
+        if name == "token_embd.weight":  # rows of two blocks: scale and minimum (halves) first
+            rows = np.frombuffer(b, "u1").reshape(V, 2, 144).copy()
+            kept.append(rows.copy())
+            loud = np.arange(V) % 3 != 0
+            rows[loud, :, :4] = (rows[loud, :, :4].copy().view("<f2") * 1000).astype("<f2").view("u1")
+            return rows.tobytes()
+        if name == "output.weight":  # word t + 1 looks like the input t
+            return np.roll(kept[0], 1, axis=0).tobytes()
+        if name.endswith("nextn.eh_proj.weight"):  # the draft layer sees the word, not the state before it
+            x = np.zeros((E, 2 * E), "<f4")
+            x[range(E), range(E)] = 44
+            return (x.view("<u4") >> 16).astype("<u2").tobytes()
+        return b
+
+    m.fill = fill
 m.main()

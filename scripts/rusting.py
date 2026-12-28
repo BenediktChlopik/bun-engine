@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), the third engine, for the GTX 1660 and RTX 2060.
+"""Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), the third engine, for the GTX 1660, RTX 2060 and RTX 3060.
 
 usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
        bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
@@ -9,8 +9,12 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      the output and the drafts). More experts are in video memory; the cards work one after the other
        --split 40,60   with --cards: the share of the layers in percent (default: by the free memory)
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
-                     From 65536 on, a card of 8 GB or less gets --kv q8 --kv-host all --chunk dynamic and the memory switches of
-                     patches 12-16 (printed as "env"). What you give yourself wins.
+                     From 65536 on (all chats of --parallel together), what fits the card is set by itself and printed; yours wins:
+                       8 GB or less   the window in RAM (--kv-host all), with less than 24 GB of RAM in 4 bits (--kv q4), else in 8
+                       below 24 GB    the window on the card in 8 bits (--kv q8) instead of the engine's 16; from token 65536 on a prompt
+                                      only loads the cells it has picked (STRATA_CUDA_QSA_GATHER, +22 % at 128K on an RTX 3060)
+                       both           1 MTP draft, prompts in pieces of up to 4096 tokens (GTX 16: 2048) that borrow the experts' room, and
+                                      the memory switches of our patches (printed as "env"); 2 GB for chats put aside below 24 GB of RAM
        --deepseek    DeepSeek V4.1 Flash (1214) instead of Qwen4: first "bin/bun-engine download deepseek" (214 GB; DEEPSEEK_DIR=/folder
                      for another disk, DEEPSEEK_MODEL=/path for the first file of another build). Every card is used (--main N: one). Greedy decoding only, and none of
                      the switches below that are about Qwen4. Never run with the real model
@@ -22,16 +26,17 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
                      47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
                      and 40 % (3) less tok/s on an RTX 4070 Ti. The window takes up to 40 % (2) or 80 % (3) more RAM. Changes the answers
-       --mtp N       draft N tokens a step (without it the engine decides)
-       --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
+       --mtp N       draft N tokens a step (1 below 24 GB of video memory, else the engine decides; 0: none)
+       --parallel N  chats answered at once, each with the whole window; their RAM grows with their length. MTP drafts then only help
+                     while a single chat writes: set by itself between 8 and 24 GB, elsewhere with --mtp 1 (patch 33)
        --dry-run     only show the command
        --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod), up to 8
                      tokens long (STRATA_SNAP_DRAFTS=8, costs some VRAM); what you give yourself wins. Answers can differ
                      slightly, and nobody has measured it here.
        --bridge      DraftBridge: longer drafts where the answer repeats text of the prompt or itself (edits, code). Sets
                      STRATA_DRAFTBRIDGE=1, --spec-type ngram-mod and, without --mtp, 1 MTP draft. Not measured.
-       --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1
-                     and, without --mtp, 4 MTP drafts. Not measured.
+       --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1,
+                     STRATA_MTP_ADAPT=0 (else the engine's own rule mostly allows one) and, without --mtp, 4 MTP drafts. Not measured.
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
@@ -43,7 +48,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      on a card of 8 GB or less with a long window it starts from --chunk 512, the best measured on a GTX 1660 (issue #23)
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
                      what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
-                     prompt (--fill, 22500 tokens; 0 = never). What changes the answers is only told, not taken.
+                     prompt (--fill, 22500 tokens; 0 = never) and once behind a very long one (--far, 120000; 0 = never), where the search of
+                     the window counts. What changes the answers is only told, not taken.
                      With FPGA boards in the PC it also tries --boards, and says that answers can get worse with them
                      Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
                      Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, plan a night.
@@ -60,7 +66,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
 The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
-The version is 1.9.1 with patches/rustingstrata, never run on a card with them. On a card of 8 GB or less their switches are set; one of them
+The version is 1.9.1 with patches/rustingstrata, never run on a card with them. On a card below 24 GB their switches are set; one of them
 off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660: 28-32 tok/s, prompts 343-366 (issue #23).
 """
 import argparse
@@ -83,15 +89,24 @@ BOARDS_BUILD = STATE + "/boards"
 BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-experts.so"  # patches/tritfabric/05
 LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders 2 and 3: a loop adapter each (patch 27)
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
-LONG = 65536  # from this window on a small card has to keep it in RAM
+LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
 PLAIN_SMALL = LONG_SMALL[:2] + (("--chunk", "512"),)  # what starts without our patches (issue #24)
+# the engine's 16 bits take 5 GB at 256K; on an RTX 3060 8 bits took its owner from 52 to 72 tok/s (reports/Qwen4 in RustingStrata on three small cards.md)
+LONG_MIDDLE = (("--kv", "q8"), ("--chunk", "dynamic"))
+FEW_RAM = 24  # GiB: below it the window of a small card is in 4 bits, because the RAM runs out before the card does
 # patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
-# the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12)
-SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568"}
+# the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12); a step of writing in fewer launches (28);
+# a reply and the last turn's start stay read, also with --parallel (29)
+SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1"}
+SLOT_DRAFTS = {"STRATA_PARALLEL_DRAFTS": "1", "STRATA_MTP_WINDOW": "32768"}  # with --parallel: a chat that writes alone drafts (31)
 # with a window that lies in RAM: its RAM grows with the chat (14), the draft head keeps 32768 tokens (15), prompts borrow the experts' room (16)
-LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "2048"}
+LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "4096"}
+GTX16_CHUNK = "2048"  # its own computing is the limit there: more tokens at once would only take more room
+# the window on the card: from this token on a prompt loads the picked cells only. On an RTX 3060 781 -> 950 tok/s at 128K (upstream PR 377), slower before 64K
+MIDDLE_ENV = {"STRATA_CUDA_QSA_GATHER": "65536"}
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
+LARGE = 24000  # MiB: from here on the engine decides, the model fits
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
           "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
@@ -237,18 +252,32 @@ def picked(a, found):
     return [next((c for c in found if c[0] == n), (n, "", 0)) for n in numbers]
 
 
-def small_card(ctx, size, plain=False):
-    """what a long window needs on a small card to start at all"""
-    return (PLAIN_SMALL if plain else LONG_SMALL) if ctx >= LONG and 0 < size <= SMALL else ()
+def long_window(ctx, size, plain=False):
+    """the options for a long window (all chats together): a small card does not start without them, one below LARGE has more room for experts.
+    [] = what the engine does by itself"""
+    if ctx < LONG or not 0 < size < LARGE:
+        return ()
+    if size > SMALL:
+        return () if plain else LONG_MIDDLE
+    return tuple((f, "q4" if f == "--kv" and ram_gib() < FEW_RAM else v) for f, v in (PLAIN_SMALL if plain else LONG_SMALL))
 
 
-def our_switches(cmd, size, plain, env):
-    """the switches of patches/rustingstrata that fit this card and command, without those that are set already"""
-    if plain or not 0 < size <= SMALL:
+def our_switches(size, names, window, host):
+    """the switches of patches/rustingstrata for this card. window: it is a long one, host: it lies in RAM"""
+    if not 0 < size < LARGE:
         return {}
-    given = lambda flag: next((cmd[i + 1] if x == flag else x.split("=", 1)[1] for i, x in enumerate(cmd) if x == flag and i + 1 < len(cmd) or x.startswith(flag + "=")), None)
-    out = dict(SMALL_ENV, **(LONG_ENV if given("--kv-host") else {}))
-    return {k: v for k, v in out.items() if k not in env}
+    out = dict(SMALL_ENV)
+    if window:
+        out.update(LONG_ENV if host else {k: v for k, v in dict(LONG_ENV, **MIDDLE_ENV).items() if k != "STRATA_KV_STEPS"})
+        if any("GTX" in n.upper() for n in names):
+            out["STRATA_CHUNK_MAX"] = GTX16_CHUNK
+    return out
+
+
+def slot_drafts(size, many, window, plain=False):
+    """several chats: does one that writes alone draft by itself? The draft layer takes room from the experts: simulated 1412 instead of 1567 stay on a
+    6 GB card (two chats), 3968 instead of 4240 on 12 GB (four)"""
+    return many > 1 and bool(window) and SMALL < size < LARGE and not plain
 
 
 def ready_to_run(ds=False):
@@ -262,6 +291,8 @@ def ready_to_run(ds=False):
 
 
 def ram_gib():
+    if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
+        return float(os.environ["RUSTING_RAM_GIB"])
     with open("/proc/meminfo") as f:
         return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
 
@@ -309,14 +340,18 @@ def start(argv, what):
         cmd += ["--ple", deepseek()[1]]  # its Engram table is a file of its own
     want = {"--kv": "q4"} if a.fast else {}
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
-    for flag, value in () if ds else small_card(a.ctx, size, a.plain or what == "calibrate"):
+    many = max(a.parallel or 1, 1) if what == "run" else 1
+    usual = () if ds else long_window(a.ctx * many, size, a.plain or what == "calibrate" and size <= SMALL)
+    for flag, value in usual:
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
         want.setdefault(flag, value)
     if what == "run":
         if a.fast or bridge:
             want["--spec-type"] = "ngram-mod"
-        if a.mtp is None and (a.fast or bridge or specfit):
+        own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
+        slots = slot_drafts(size, many, usual, a.plain)
+        if a.mtp is None and not ds and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
             want["--mtp"] = "4" if specfit else "1"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
@@ -338,10 +373,16 @@ def start(argv, what):
             mine["STRATA_DRAFTBRIDGE"] = "1"
         if specfit:
             mine["STRATA_SPECFIT"] = "1"
+            if "STRATA_MTP_ADAPT" not in env:  # its rule (all drafts only after 11 right ones of 12) would decide before SpecFit does
+                mine["STRATA_MTP_ADAPT"] = "0"
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
-        mine.update({} if ds else our_switches(cmd, size, a.plain, env))
-        if not ds and not a.plain and 0 < size <= SMALL and ram_gib() < 24 and "--cache-ram" not in " ".join(cmd):  # chats put aside: 4096 MB is much of 16 GB
+        given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
+        if not a.plain and not ds:
+            mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
+        if many > 1 and not a.plain and not ds and (a.mtp or slots and a.mtp is None):
+            mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
+        if not a.plain and not ds and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         if a.boards:
             mine.update(board_env(a.boards, env))

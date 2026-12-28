@@ -1269,11 +1269,14 @@ def start_pool(waits):
     if not cfg["pools"]:
         die("no models yet: bun-engine pool add NAME --engine muse --gpus 0")
     jobs, _ = checked(cfg)
-    if not jobs:
+    if not jobs and not pools_module().servers_of(cfg):
         die("no model is loaded: bun-engine pool load NAME")
     free_to_start("pool", cfg.get("port", 8000))
     p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up", POOLS], cfg.get("port", 8000), POOLS_STATE=path("pool", "state.json"))
     names = [j["name"] for j in jobs]
+    if not names:
+        wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
+        return say("address : %s/v1; only servers on other PCs answer there\nstop    : bun-engine stop pool" % s["url"])
     if not waits:
         say("starting: pool (%s). See: bun-engine status, bun-engine logs pool -f" % ", ".join(names))
         return
@@ -1357,7 +1360,8 @@ def pool_info():
     """the pool file and what the pool server does with each model of it"""
     cfg = config()
     running = server_runs("pool")
-    live = (pool_state(load("pool")) or {"models": {}})["models"] if running else {}
+    now = (pool_state(load("pool")) or {}) if running else {}
+    live, far = now.get("models", {}), now.get("far", {})
     models = []
     for name, m in cfg["pools"].items():
         of = base_of(cfg, name)
@@ -1365,12 +1369,16 @@ def pool_info():
             state = "not loaded"
         elif not running:
             state = "loads with the server"
+        elif "url" in m:
+            state = {"ready": "ready", "away": "does not answer"}.get(far.get(name), "not applied")
+        elif "among" in m:
+            state = "a name for " + ", ".join(m["among"])
         elif of in live:
             state = "failed" if live[of]["state"] == "ended" else live[of]["state"]
         else:
             state = "not applied"
         base = cfg["pools"].get(of, m)
-        models.append({"name": name, "engine": base.get("engine"), "variant": "copy of " + of if of != name else variant(m),
+        models.append({"name": name, "engine": base.get("engine") or ("among" if "among" in m else "server"), "variant": "copy of " + of if of != name else m.get("url") or variant(m),
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state})
@@ -1677,7 +1685,9 @@ def pool_reload(names, got, extra):
 
 
 @command("pool add", "add a model to the pool and load it: muse, qwen..., a .gguf file", args=[arg("MODEL", hint="muse")],
-         options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"), opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
+         options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"),
+                  opt("url", "URL", "A server on another PC", hint="http://192.168.1.20:8080"), opt("key", "KEY", "Key of the pool there", hint="none"),
+                  opt("among", "A,B", "A name for several: a free one of them answers", hint="laptop,qwen"), opt("engine", "E", "Engine", choices="engines"), opt("pool", "P", "Card pool", choices="gpu_pools"),
                   opt("gpus", "0[,1]", "Cards (without a pool)", hint="0 or 0,1"), opt("vram", "MiB", "VRAM per card, MiB", hint="all"),
                   opt("cores", "N", "CPU cores", hint="equal part"), opt("boards", "N", "FPGA boards", hint="none"),
                   opt("model", "FILE", "Model file (muse, fpga) or repo (ternary)", hint="default"),
@@ -1712,6 +1722,16 @@ def model_add(names, got, extra):
         cfg["pools"][name] = m
         say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
         return apply(cfg, [got["like"]], "no-wait" not in got)
+    if "url" in got or "among" in got:  # nothing that runs on this PC
+        m = {"among": got["among"].split(",")} if "among" in got else {"url": got["url"], **{k: got[k] for k in ("key", "model") if k in got}}
+        if set(got) - ({"among"} if "among" in got else {"url", "key", "model"}) - {"off", "no-wait"} or extra:
+            die("--among takes no other settings" if "among" in got else "--url takes only --key and --model beside it")
+        if got.get("off"):
+            m["off"] = True
+        cfg["pools"][name] = m
+        checked(cfg)
+        say("added   : %s, %s" % (name, "a name for " + " and ".join(m["among"]) if "among" in m else "the server at " + m["url"]))
+        return apply(cfg, waits="no-wait" not in got)
     engine = got.get("engine") or {"muse": "muse", "embed": "embed", "speak": "speak", "fpga": "fpga", "aitherzeal": "fpga"}.get(name) or ("strata" if name.startswith("qwen") else None)
     if not engine:
         die("which engine? --engine %s" % ", ".join(pools_module().ENGINES))
@@ -1870,6 +1890,9 @@ def model_remove(names, got, extra):
     copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0]]
     if copies:
         die("%s has copies (%s): remove them first" % (names[0], ", ".join(copies)))
+    fronts = [n for n, m in cfg["pools"].items() if names[0] in m.get("among", [])]
+    if fronts:
+        die("%s stands behind %s: remove that first" % (names[0], ", ".join(fronts)))
     del cfg["pools"][names[0]]
     say("removed : model %s" % names[0])
     apply(cfg, waits="no-wait" not in got)
