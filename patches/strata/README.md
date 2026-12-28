@@ -13,6 +13,7 @@ A switch is off unless named; `strata tune --own` tries the ones that fit the ca
 | 07 | `STRATA_PA_F16=1`: prompt attention in fp16 on the CUDA cores, int8 window | GTX 16 (sm_75 without tensor cores) | ours; the idea is RustingStrata's (PR #152) |
 | 08 | build option `STRATA_TU11X_MMA` (`strata build` sets it on a GTX 16): the prompt kernels' MMA instructions on the CUDA cores | GTX 16 | ours, after RustingStrata's `mma16816` (`LICENSE-RustingStrata`) |
 | 09 | `STRATA_BF16_F32=1`: the prompt's BF16 products (hyper-connections) through FP32, as Strata does on a GTX 10 | GTX 16, only in a build with 08's option or a CUDA 12 toolkit | ours |
+| 10 | the server's line "reading the prompt" also moves on inside a piece, estimated; always on, also with the ready-made engine | any | ours |
 
 01-03: their authors call them exact. Here they are only compiled (sm_86, and the changed files for sm_75 too); `strata check`
 compares the answers with and without them.
