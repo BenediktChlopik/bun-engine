@@ -159,9 +159,9 @@ with tempfile.TemporaryDirectory() as tmp:
         check("Ctrl-C stops everything", p.returncode == 0 and "stopping all pools" in out)
 
 # a server on another PC, and a name for several of them
-check("remote: its address is read, nothing is started for it", pools.remotes_of({"pools": {"l": {"engine": "remote", "url": "http://192.168.1.20:8080/v1"}}}) == {"l": (False, "192.168.1.20", 8080, "", "")}
-      and pools.plan({"pools": {"l": {"engine": "remote", "url": "http://pc:8080"}, "both": {"among": ["l"]}}}, {0: 6144}, 0, PHYS)[0] == [])
-check("remote and among: mistakes are named", refused({"l": {"engine": "remote", "url": "192.168.1.20"}}, "is the address") and refused({"l": {"engine": "remote", "url": "http://a", "gpus": [0]}}, "has only")
+check("remote: its address is read, nothing is started for it", pools.servers_of({"pools": {"l": {"url": "http://192.168.1.20:8080/v1"}}}) == {"l": (False, "192.168.1.20", 8080, "", "")}
+      and pools.plan({"pools": {"l": {"url": "http://pc:8080"}, "both": {"among": ["l"]}}}, {0: 6144}, 0, PHYS)[0] == [])
+check("remote and among: mistakes are named", refused({"l": {"url": "192.168.1.20"}}, "is the address") and refused({"l": {"url": "http://a", "gpus": [0]}}, "has only")
       and refused({"b": {"among": ["x"]}}, "in the file") and refused({"b": {"among": ["b"]}}, "in the file"))
 s, chat = pools.Spread(), [{"role": "user", "content": "x" * 40000}]
 long, more, other = s.marks({"messages": chat}), s.marks({"messages": chat + [{"role": "user", "content": "go on"}]}), s.marks({"messages": [{"role": "user", "content": "hi"}]})
@@ -198,7 +198,7 @@ def there(port):
 with tempfile.TemporaryDirectory() as tmp:
     path, port, far = tmp + "/pools.json", pools.users.free_port(), pools.users.free_port()
     with open(path, "w") as f:
-        json.dump({"port": port, "pools": {"here": {"engine": "muse", "gpus": [0]}, "laptop": {"engine": "remote", "url": "http://127.0.0.1:%d" % far, "model": "qwen", "key": "k"}, "both": {"among": ["laptop", "here"]}}}, f)
+        json.dump({"port": port, "pools": {"here": {"engine": "muse", "gpus": [0]}, "laptop": {"url": "http://127.0.0.1:%d" % far, "model": "qwen", "key": "k"}, "both": {"among": ["laptop", "here"]}}}, f)
     with open(tmp + "/nvidia-smi", "w") as f:
         f.write("#!/bin/sh\necho 0, 6144\n")
     os.chmod(tmp + "/nvidia-smi", 0o755)

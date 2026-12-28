@@ -22,6 +22,8 @@
   - **16 GB RAM** (a hard cap: do not plan for more); mainly a **GTX 1660 6 GB** (sm_75, no tensor cores), sometimes an
     **RTX 2060 6 GB** (sm_75); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
+- **Second PC** (told by the user on 28 December 2026): Linux, **RTX 3060**, used for games. It runs the same Qwen4 only while its card is free (`scripts/share.py`), and games come first:
+  nothing may keep that card, its RAM or its CPU while somebody plays. The main PC must always work without it.
 - Qwen4 uses the **256K window** and offloads what does not fit in RAM to the SSD, even though it is slower (set by the user on 26 December 2026).
 - RTX 30 kernels (`patches/strata` 01-03 and 05) do nothing on these cards.
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
@@ -99,7 +101,7 @@
 - **RustingStrata is held at 1.9.1 with our patches** (the user's wish of 27 December 2026: use 1.9.1 at the speed of 1.9.0). 1.9.0 was faster in tests, because 1.9.1 keeps
   room on the card for a copy of the recurrent state; patch 02 puts that copy into the RAM (`STRATA_SAVED_HOST=1`, set by `rusting run` below 24 GB of video memory). **That it is as
   fast as 1.9.0 is not measured yet.** Patch 13 fixes 1.9.1 itself: it counted a window in RAM as video memory and left no room for experts. `rusting run` sets the switches of
-  12, 15 and 16 below 24 GB, 14 with the window in RAM (`--plain`: none), with one MTP draft and the window in 4 bits (8 GB or less and under 24 GB of RAM) or 8 bits; 01, 03-11 and 19-24 are off, for `rusting tune` to try. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. 25 (`--boards N`) hands expert layers to FPGA boards through `libbun-engine-experts.so` (`patches/tritfabric/05`); it changes answers, so `tune` only tells it. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
+  12, 15, 16, 28 (its first switch) and 29 below 24 GB, 31 with `--parallel` from 8 GB on, 14 with the window in RAM (`--plain`: none), with one MTP draft and the window in 4 bits (8 GB or less and under 24 GB of RAM) or 8 bits; 01, 03-11, 19-24 and 30 are off, for `rusting tune` to try. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. 25 (`--boards N`) hands expert layers to FPGA boards through `libbun-engine-experts.so` (`patches/tritfabric/05`); it changes answers, so `tune` only tells it. 27 (`--loops 2|3`) runs the middle layers several times with an adapter of `download loops`; slower, other answers, so nothing sets it. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.

@@ -81,7 +81,7 @@ def serve(args):
             speed = gen
             if chats > 1:  # 2 / 4 / 8 chats write 40 / 52 / 48 tok/s together
                 speed = ({2: 40, 4: 52}.get(chats, 48) + 5 * ("STRATA_RIGHT_SIZE" in env) - 9 * (env.get("STRATA_STEP_ROWS") == "2")) / chats
-                speed *= 1.3 if drafts and env.get("STRATA_PARALLEL_DRAFTS") == "1" and not text.startswith("Chat ") else 1  # a chat that writes alone (patch 29)
+                speed *= 1.3 if drafts and env.get("STRATA_PARALLEL_DRAFTS") == "1" and not text.startswith("Chat ") else 1  # a chat that writes alone (patch 31)
                 asks_again = text.endswith("the last one?")
                 time.sleep(0.4 if long and not asks_again else 0.2 * ("STRATA_CKPT" not in env) if asks_again else 0.15 * ("STRATA_QUEUE" not in env) if text == "Say OK." else 0)
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER", "0") != "0" else 1)
@@ -218,6 +218,21 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
+    # DeepSeek
+    code, out = rusting("run", "--deepseek", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek: without its files it names the download, not Qwen4's model", code != 0 and "download deepseek" in out, out)
+    os.makedirs(d + "/ds", exist_ok=True)
+    for name in ("DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-00001-of-00005.gguf", "DeepSeek-V4.1-Flash-1214-Engram-IQ4_NL.gguf"):
+        open(d + "/ds/" + name, "w").close()
+    code, out = rusting("run", "--deepseek", "--dry-run", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek: every card, its Engram table, none of Qwen4's switches", code == 0 and "--model " + d + "/ds/DeepSeek" in out and "--ple " + d + "/ds/" in out
+          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2,3 " in out and "STRATA_" not in out and "--kv" not in out, out)
+    code, out = rusting("run", "--deepseek", "--main", "0", "--dry-run", DEEPSEEK_DIR=d + "/ds")
+    check("--deepseek --main N: that card only", code == 0 and "card    : 0 " in out and "--device 0 " in out, out)
+    check("--deepseek refuses Qwen4's switches", "are for Qwen4" in rusting("run", "--deepseek", "--fast", "--dry-run")[1] and "are for Qwen4" in rusting("run", "--deepseek", "--parallel", "2", "--dry-run")[1])
+    code, out = rusting("run", "--deepseek", DEEPSEEK_MODEL=d + "/none.gguf")
+    check("--deepseek: a missing file is named", code != 0 and "download deepseek" in out, out)
+
     # several cards: one model on both, the layers divided
     code, out = rusting("run", "--cards", "0,1", "--dry-run")
     check("--cards 0,1: one model on both, in the order given, with our switches for 6 GB", code == 0 and "cards   : 0 (NVIDIA GeForce RTX 2060), 1 (NVIDIA GeForce GTX 1660 SUPER)" in out
@@ -264,8 +279,8 @@ with tempfile.TemporaryDirectory() as d:
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
-          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29")]
-          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31")]
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
@@ -381,6 +396,15 @@ for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
     check("... those that the pool names", "BUN_ENGINE_FPGA='--fpga --fpga-first 1 --fpga-cards 1'" in out, out)
     code, out = rusting("run", "--boards", "1", **fast)
     check("... not without the library", code != 0 and "rusting build --boards" in out, out)
+    loops = d + "/loops"
+    code, out = rusting("run", "--loops", "3", "--dry-run", RUSTING_LOOPS=loops, **fast)
+    check("--loops 3: the adapter for three loops, and what to expect", code == 0 and "--loop-adapter %s/3" % loops in out and "slower, other answers" in out, out)
+    code, out = rusting("run", "--dry-run", **fast)
+    check("... nothing of it without the option", code == 0 and "loop" not in out, out)
+    code, out = rusting("run", "--loops", "4", "--dry-run", **fast)
+    check("... two or three", code != 0 and "invalid choice" in out, out)
+    code, out = rusting("run", "--loops", "2", RUSTING_LOOPS=loops, **fast)
+    check("... not without the adapter", code != 0 and "download loops" in out, out)
     code, out = rusting("build")
     check("build: locked, inside the source folder", code == 0 and "build --release --locked" in out and "/source" in out, out)
     code, out = rusting("build", FAKE_RUST="1.86.0")

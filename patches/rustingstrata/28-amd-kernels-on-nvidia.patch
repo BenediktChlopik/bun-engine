@@ -7,10 +7,10 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index c8f3928..71243e4 100644
+index e97e0fd..0dc5a6c 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -1319,7 +1319,8 @@ QTYPES(DEF_DEQUANT)
+@@ -1338,7 +1338,8 @@ QTYPES(DEF_DEQUANT)
  
  // HIP's gemv_* and gemvn_* take a trailing hsc: hc_silu fused into the store of the first matrix (gemv_row_q). CUDA
  // keeps its signatures; its float GEMV fuses the silu through `act` instead.
@@ -20,7 +20,7 @@ index c8f3928..71243e4 100644
  #define GEMV_ACT_PARAM , float hsc
  #define GEMV_ACT (blockIdx.z ? 0.0f : hsc)
  #else
-@@ -5286,7 +5287,7 @@ extern "C" __global__ void hc_mix_q(const float* xn, const float* g, float* out,
+@@ -5339,7 +5340,7 @@ extern "C" __global__ void hc_mix_q(const float* xn, const float* g, float* out,
      quant8(a, c, i, xq + (size_t)t * n, (float*)(xq + (size_t)nt * n) + t * (n / 32), m);
  }
  
@@ -29,7 +29,7 @@ index c8f3928..71243e4 100644
  // The Q8_0 `up` GEMV of a hyper-connection read (g = W lo) and then hc_mix_q in one launch, with the bits of the two
  // (HIP: one launch fewer a read). grid = (n / 32, tokens): a block owns 32 mixed values of one token. It quantizes the
  // token's lo as gemv_q8_0 does, computes rows c * n + i0 .. + 32 of each stream c with gemv_q8_0's row helpers into
-@@ -9809,7 +9810,7 @@ extern "C" __global__ void __launch_bounds__(1024) qsa_select(const float* score
+@@ -9862,7 +9863,7 @@ extern "C" __global__ void __launch_bounds__(1024) qsa_select(const float* score
      }
  }
  
@@ -39,7 +39,7 @@ index c8f3928..71243e4 100644
  // qsa_select is one block a row, so a step of 1 to 3 rows selects on 1 to 3 CUs and its time grows with the context.
  // Here block (g, r) of a (G, rows) grid, G <= QSEL_G, owns slice g of row r's competing blocks [lo, nb). A block
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 4006a80..07c3a33 100644
+index e8546e1..dfb551a 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
 @@ -171,6 +171,10 @@ pub struct Gpu {

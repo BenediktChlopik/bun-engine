@@ -8,10 +8,10 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 1915dc4..842a14d 100644
+index 724ec22..7c71398 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
-@@ -66,6 +66,35 @@ fn main() -> anyhow::Result<()> {
+@@ -70,6 +70,35 @@ fn main() -> anyhow::Result<()> {
          }
          println!("two at once: {r0:?} {r1:?}");
      }
@@ -48,10 +48,10 @@ index 1915dc4..842a14d 100644
      // ones are kept there.
      gm.use_slot(0);
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 0a32791..4b05a62 100644
+index 7db3c22..4816adf 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -390,7 +390,8 @@ static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std:
+@@ -391,7 +391,8 @@ static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std:
  fn share_min() -> usize { (*CKPT_EVERY).min(512) }
  
  /// A state inside a prompt that is still in its slot's K/V: the recurrent buffers, in RAM or in a file.
@@ -61,7 +61,7 @@ index 0a32791..4b05a62 100644
  
  impl std::ops::Deref for Checkpoint { type Target = Parked; fn deref(&self) -> &Parked { &self.state } }
  
-@@ -428,16 +429,52 @@ impl Checkpoint {
+@@ -429,16 +430,52 @@ impl Checkpoint {
      }
  }
  
@@ -117,7 +117,7 @@ index 0a32791..4b05a62 100644
  
      /// Whether two states hold the same buffers. A draft head present or set aside changes which the model has, so a
      /// state parked with one must not replace or shadow a state parked without it. Slot buffers are whole copies and
-@@ -1012,7 +1049,7 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
+@@ -1013,7 +1050,7 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
               saved_cvec: bool, sys_cvec: bool,
               #[cfg(feature = "cvec")]
               cvec_on: bool,
@@ -126,7 +126,7 @@ index 0a32791..4b05a62 100644
  
  /// See `GpuModel::sys`.
  type Stash = (Vec<Vec<u8>>, usize, [i64; 2], Vec<u32>);
-@@ -2865,6 +2902,8 @@ impl<'a> GpuModel<'a> {
+@@ -2878,6 +2915,8 @@ impl<'a> GpuModel<'a> {
          std::mem::swap(&mut self.saved_ple_prev, &mut q.saved_ple_prev);
          std::mem::swap(&mut self.ple_undo, &mut q.ple_undo);
          std::mem::swap(&mut self.branches, &mut q.branches);
@@ -135,7 +135,7 @@ index 0a32791..4b05a62 100644
          self.seqs[self.cur] = q;
          self.cur = s;
          #[cfg(feature = "cvec")]
-@@ -2891,6 +2930,27 @@ impl<'a> GpuModel<'a> {
+@@ -2904,6 +2943,27 @@ impl<'a> GpuModel<'a> {
          if s == self.cur { (&self.saved_ids, self.saved_owner) } else { (&self.seqs[s].saved_ids, self.seqs[s].saved_owner) }
      }
  
@@ -163,7 +163,7 @@ index 0a32791..4b05a62 100644
      /// The most rows `step_batch` takes (0: this model has no batched decode).
      /// Most tokens of one `verify` forward on this backend (4 on HIP, `TMAX` on CUDA and Vulkan).
      pub fn tmax(&self) -> usize { self.gpu.verify_rows() }
-@@ -4255,17 +4315,17 @@ impl<'a> GpuModel<'a> {
+@@ -4268,17 +4328,17 @@ impl<'a> GpuModel<'a> {
      }
  
      /// Host copies of the rows a windowed draft head holds of the first `n` positions.
@@ -185,7 +185,7 @@ index 0a32791..4b05a62 100644
          let h = self.mtp.as_mut().unwrap();
          h.drop = fit.map_or(h.pos, |f| f.0.min(h.pos));
          Ok(())
-@@ -4317,16 +4377,22 @@ impl<'a> GpuModel<'a> {
+@@ -4330,16 +4390,22 @@ impl<'a> GpuModel<'a> {
          while let Some(q) = p {
              let g = &q.gpu;
              let slot = q.slot().iter().map(|b| g.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
@@ -210,7 +210,7 @@ index 0a32791..4b05a62 100644
          let mut bytes = self.branches.iter().map(|p| p.bytes() + p.ids.len() * 4).sum::<usize>();
          let most = if CKPT_DIR.is_some() { 32 } else { 8 };
          while self.branches.len() > most || bytes > room && !self.branches.is_empty() {
-@@ -4343,9 +4409,26 @@ impl<'a> GpuModel<'a> {
+@@ -4356,9 +4422,26 @@ impl<'a> GpuModel<'a> {
      fn save_branch(&mut self, ids: &[u32]) -> anyhow::Result<()> {
          if self.cache_ram == 0 || self.slots() != 1 && !*CKPT || self.windowed(self.cur) || !self.rpc.is_empty() { return Ok(()); }
          let bytes = ids.len() * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
@@ -238,7 +238,7 @@ index 0a32791..4b05a62 100644
          let mut parts = vec![];
          for q in self.parts() {
              let slot = q.slot().iter().map(|b| q.gpu.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
-@@ -4358,7 +4441,7 @@ impl<'a> GpuModel<'a> {
+@@ -4371,7 +4454,7 @@ impl<'a> GpuModel<'a> {
                  Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
              }
          }
@@ -247,7 +247,7 @@ index 0a32791..4b05a62 100644
          self.trim_branches();
          Ok(())
      }
-@@ -4418,7 +4501,7 @@ impl<'a> GpuModel<'a> {
+@@ -4431,7 +4514,7 @@ impl<'a> GpuModel<'a> {
          if self.snapshot_bytes(n) > cap { return Ok(None); }
          let mut parts = vec![];
          for ((q, c), slot) in self.parts().zip(&b.parts).zip(b.slots()?) {
@@ -256,7 +256,7 @@ index 0a32791..4b05a62 100644
              parts.push(PartCopy { ple_prev: c.ple_prev, slot, kv, head: None });
          }
          Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec }))
-@@ -4432,10 +4515,13 @@ impl<'a> GpuModel<'a> {
+@@ -4445,10 +4528,13 @@ impl<'a> GpuModel<'a> {
          self.parked.retain(|old| !(old.same_shape(&pk) && old.owner == pk.owner && old.cvec == pk.cvec
              && (old.ids == pk.ids || (!old.sys && pk.ids.starts_with(&old.ids)))));
          self.parked.insert(0, pk);
@@ -273,7 +273,7 @@ index 0a32791..4b05a62 100644
          }
          crate::detail!("park: {} states, {total} of {} B, {dropped} evicted", self.parked.len(), self.cache_ram);
      }
-@@ -4452,8 +4538,9 @@ impl<'a> GpuModel<'a> {
+@@ -4465,8 +4551,9 @@ impl<'a> GpuModel<'a> {
      /// keeps priority if there is only room for one snapshot.
      fn park_conversation(&mut self) -> anyhow::Result<()> {
          if self.reply_on_stash() {
@@ -285,7 +285,7 @@ index 0a32791..4b05a62 100644
                  && let Some(pk) = self.snapshot_saved(cap)?
                  && let Some(st) = self.stash_parked(&pk)?
              {
-@@ -4699,7 +4786,7 @@ impl<'a> GpuModel<'a> {
+@@ -4713,7 +4800,7 @@ impl<'a> GpuModel<'a> {
                      ensure!(len <= file_len, "truncated or corrupt");
                      let mut buf = vec![0u8; len];
                      r.read_exact(&mut buf)?;
@@ -294,7 +294,7 @@ index 0a32791..4b05a62 100644
                  }
                  parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
              }
-@@ -4710,7 +4797,7 @@ impl<'a> GpuModel<'a> {
+@@ -4724,7 +4811,7 @@ impl<'a> GpuModel<'a> {
  
      /// The stash that `pk` (a snapshot of the saved state) continues, the history before a kept reply, as a parked
      /// state of its own: its KV rows are `pk`'s first ones. None when the saved state does not continue the stash.
@@ -303,7 +303,7 @@ index 0a32791..4b05a62 100644
      fn stash_parked(&self, pk: &Parked) -> anyhow::Result<Option<Parked>> {
          let Some(s) = self.sys.as_ref().filter(|s| self.sys_owner == self.saved_owner && self.sys_cvec == self.saved_cvec && s.3.len() < pk.ids.len() && pk.ids.starts_with(&s.3))
              else { return Ok(None) };
-@@ -4718,7 +4805,7 @@ impl<'a> GpuModel<'a> {
+@@ -4732,7 +4819,7 @@ impl<'a> GpuModel<'a> {
          let (mut parts, mut p) = (vec![], Some(self));
          while let Some(q) = p {
              let s = q.sys.as_ref().context("stash missing in a part")?;
@@ -312,7 +312,7 @@ index 0a32791..4b05a62 100644
              let head = pk.parts[parts.len()].head.clone();
              parts.push(PartCopy { ple_prev: s.2, slot: s.0.clone(), kv, head });
              p = q.next.as_deref();
-@@ -4792,7 +4879,7 @@ impl<'a> GpuModel<'a> {
+@@ -4806,7 +4893,7 @@ impl<'a> GpuModel<'a> {
          for c in p.parts {
              let Some(m) = q else { break };
              for (b, d) in m.slot().iter().zip(&c.slot) { m.gpu.put(d, b, 0)?; }
@@ -321,7 +321,7 @@ index 0a32791..4b05a62 100644
              (m.saved_pos, m.saved_ple_prev, m.saved_ids, m.saved_owner, m.saved_cvec) = (p.ids.len(), c.ple_prev, p.ids.clone(), p.owner, p.cvec);
              if m.mtp.is_some() { head = c.head; }
              q = m.next.as_deref_mut();
-@@ -7382,7 +7469,7 @@ mod tests {
+@@ -7401,7 +7488,7 @@ mod tests {
          // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
          let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false,
              parts: vec![super::PartCopy { head: None, ple_prev: [0, 0], slot: slot.iter().map(|&n| vec![0u8; n]).collect(),
@@ -331,10 +331,10 @@ index 0a32791..4b05a62 100644
          assert!(base.same_shape(&parked(20, &[4], &[160])), "the same row width at twice the tokens is one shape");
          assert!(!base.same_shape(&parked(10, &[4], &[80, 80])), "a KV buffer the head set aside changes the shape");
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index c8bb35b..735b897 100644
+index 5748955..1f8c322 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -888,6 +888,7 @@ impl GpuModel<'_> {
+@@ -895,6 +895,7 @@ impl GpuModel<'_> {
          };
          self.branches.retain(|b| b.ids.len() <= reused && b.owner == own && b.cvec == cv);
          self.reply_kept = false;
@@ -342,7 +342,7 @@ index c8bb35b..735b897 100644
          // The stash stays valid while its KV entries do: this prompt rewrites them only past `reused`. A parked state
          // brings its own KV, which may have been computed in other chunks.
          if best.is_some() || stashed == 0 && self.sys.as_ref().is_some_and(|s| reused < s.3.len()) { self.sys = None; }
-@@ -2686,6 +2687,48 @@ mod tests {
+@@ -2694,6 +2695,48 @@ mod tests {
          let _ = std::fs::remove_dir_all(&dir);
      }
  
@@ -392,10 +392,10 @@ index c8bb35b..735b897 100644
      fn prompt_cache_keeps_the_reply_when_cache_ram_holds_one_state() {
          // `--cache-ram` room for the kept reply's state but not for it and the history before it as well: the reply
 diff --git a/src/main.rs b/src/main.rs
-index 1868c06..7b6d140 100644
+index 6dc69ee..167da34 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -5982,6 +5982,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -5990,6 +5990,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
                      Runner::Gpu(g) => { logits = g.force_tokens(&close_ids, &mut row)?; fed.extend_from_slice(&close_ids); }
                      Runner::Spark(_) | Runner::Cpu(..) | Runner::Slot(..) | Runner::Own(..) => {
                          for &ct in &close_ids { logits = r.step(ct)?; }
@@ -403,7 +403,7 @@ index 1868c06..7b6d140 100644
                      }
                  }
                  for ct in close_ids {
-@@ -6005,6 +6006,10 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -6013,6 +6014,10 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
          let keep = reply_keep_len(&fed, out.len(), fed_eos, |s| Ok(tok.decode(s)?.ends_with(char::is_whitespace)))?;
          g.keep_reply(&fed, row, fed.len() - keep)?;
      }
@@ -414,7 +414,7 @@ index 1868c06..7b6d140 100644
      Ok((out, stopped))
      })();
      // Phase temperatures are scoped to this decode: a sampler reused for a continuation, tool-call round or retry
-@@ -6379,6 +6384,8 @@ enum Job {
+@@ -6387,6 +6392,8 @@ enum Job {
      Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
      /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
      Step { slot: usize, token: u32, logits: bool, back: std::sync::mpsc::Sender<anyhow::Result<(u32, Vec<f32>)>> },
@@ -423,7 +423,7 @@ index 1868c06..7b6d140 100644
      /// The request is done with its slot.
      Done(usize),
      /// `POST /slots/{id}` (`slot_action`), refused while a request holds the slot.
-@@ -6452,6 +6459,13 @@ impl Client {
+@@ -6460,6 +6467,13 @@ impl Client {
      }
  }
  
@@ -437,7 +437,7 @@ index 1868c06..7b6d140 100644
  impl Drop for Client {
      fn drop(&mut self) { if let Some(s) = self.slot { let _ = self.tx.send(Job::Done(s)); } }
  }
-@@ -6471,6 +6485,8 @@ struct Sched {
+@@ -6479,6 +6493,8 @@ struct Sched {
      since: Option<Instant>,
      /// `Job::Slot`s, run before the next prefill.
      slot_jobs: Vec<Job>,
@@ -446,7 +446,7 @@ index 1868c06..7b6d140 100644
      /// bun-engine: `STRATA_QUEUE`.
      queue: Option<rusting_strata::serve_rules::Queue>,
      /// bun-engine: `STRATA_RIGHT_SIZE`, and the rows it wants in the next step (0: as many as wait).
-@@ -6518,11 +6534,19 @@ impl Sched {
+@@ -6526,11 +6542,19 @@ impl Sched {
                  Job::Done(s) => { stats.lock().unwrap().slot_list[s] = idle_slot(g, s); self.held[s] = false; self.tick += 1; self.freed[s] = self.tick; }
                  Job::Step { slot, token, logits, back } => { self.since.get_or_insert_with(Instant::now); self.steps.push((slot, token, logits, back)); }
                  j @ (Job::Slot { .. } | Job::Vram { .. }) => self.slot_jobs.push(j),
@@ -466,7 +466,7 @@ index 1868c06..7b6d140 100644
      /// bun-engine, `STRATA_QUEUE`: read the short prompts that wait, while a long one is being read into one of the slots
      /// `taken`, as long as slots are free and all of them together stay within the budget.
      fn short_ones(&mut self, g: &mut GpuModel, taken: &[usize], stats: &std::sync::Mutex<serve::Stats>) {
-@@ -6533,10 +6557,8 @@ impl Sched {
+@@ -6541,10 +6565,8 @@ impl Sched {
              if left > room || !g.nest_fits(ids.len()) { return; }
              #[cfg(feature = "cvec")]
              if g.has_cvec() && *cvec != g.cvec_enabled() { return; }
@@ -479,7 +479,7 @@ index 1868c06..7b6d140 100644
              let Some(Job::Chat { ids, sys, keep, owner, gone, back, .. }) = self.chats.remove(j) else { return };
              if gone.load(Relaxed) { continue; }
              room -= left;
-@@ -6680,6 +6702,7 @@ impl Serving {
+@@ -6688,6 +6710,7 @@ impl Serving {
                  // A request that comes now stays in the queue and loads the model again.
                  if live.load(Relaxed) == 0 && self.idle.lock().unwrap().is_some_and(|d| last.lock().unwrap().elapsed() >= d) { idle = true; break; }
                  s.take(&jobs, s.wait(), g, &self.stats);
@@ -487,7 +487,7 @@ index 1868c06..7b6d140 100644
                  for j in std::mem::take(&mut s.slot_jobs) {
                      match j {
                          Job::Slot { slot, action, file, owner, back } => {
-@@ -6722,12 +6745,11 @@ impl Serving {
+@@ -6730,12 +6753,11 @@ impl Serving {
                      if !adm.is_empty() && !(fits(&s.chats[j]) && fits(&adm[0].1)) { break; }
                      let Job::Chat { ids, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = &s.chats[j] else { break };
                      let Some(sl) = (0..n).filter(|&i| !s.held[i]).max_by_key(|&i| {
@@ -501,7 +501,7 @@ index 1868c06..7b6d140 100644
                      }) else { break };
                      // Held while the rest are chosen, so that `next_chat` counts it against its key.
                      (s.held[sl], s.who[sl]) = (true, *owner);
-@@ -6757,14 +6779,17 @@ impl Serving {
+@@ -6765,14 +6787,17 @@ impl Serving {
                                  for (sl, _) in &adm { st.slot_list[*sl].advance(g.slot_position(*sl)); }
                              }
                              let pass = t0.elapsed();

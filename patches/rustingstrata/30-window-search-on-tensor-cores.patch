@@ -7,7 +7,7 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 07c3a33..4d2c070 100644
+index dfb551a..4caa0a9 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
 @@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};

@@ -29,6 +29,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **GTX 1660 or RTX 2060 with little RAM or long prompts:** `rusting build`, then `start rusting`: [the third engine](#rustingstrata-the-third-engine)
 - **RTX 2060 (6 GB):** [its own guide](#with-the-rtx-2060)
 - **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `muse` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
+- **A gaming PC with an RTX 3060 beside this one:** its card joins while nobody plays, `start share` there and `pool remote` here ([how](#the-gaming-pc-helps-while-nobody-plays))
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
@@ -344,6 +345,7 @@ The commands below fetch the files from these Hugging Face pages. Read a model's
 | Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
 | Muse Glimmer IQ3_XXS, 3 bit (11.1 GB), for one 12 GB card | [AtomicChat/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF) | `download muse-iq3` |
 | Muse Glimmer for `--fast` on one 12 GB card: 3 bit (12.6 GB) and a small draft model (0.9 GB) | [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF), [ARRANCORE](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) | `download muse-fast` |
+| two loop adapters for Qwen4 (47 MB, MIT) | [sliderforthewin/Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) | `download loops`, for [`--loops`](#rusting-loops) |
 | Muse Glimmer Q4_K (15.7 GB) and its draft model | [meta-models/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) | `download muse-q4k`, `download muse-dflash` |
 | AitherZeal, ternary Qwen4 (23.5 GB) | [Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE](https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE) | `hf download`, section 4 |
 
@@ -892,10 +894,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | our [patches](RUSTING_PATCHES.md) that are off: a prompt buffer of its own that holds experts in between (instead of borrowing their room), an own reader for the SSD, computing while it reads, drafts by the experts on the card | kept if faster |
   | our patches that `rusting run` sets on a small card, each once without it | left out if that is faster |
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
-  | behind a prompt of 120,000 tokens (`--far N`, 0 = never): the attention loads only the cells it has picked, from token 65,536 or 102,400 on; the whole card searches the window while it writes ([patch 26](RUSTING_PATCHES.md)). Each of these tries reads for 2 minutes on an RTX 3060, about 7 on a GTX 1660 | kept if faster |
+  | behind a prompt of 120,000 tokens (`--far N`, 0 = never): the attention loads only the cells it has picked, from token 65,536 or 102,400 on; the whole card searches the window while it writes ([patch 28](RUSTING_PATCHES.md)). Each of these tries reads for 2 minutes on an RTX 3060, about 7 on a GTX 1660 | kept if faster |
   | on a card above 8 GB: the window in RAM instead of on the card | kept if faster |
   | `--prefill-cpu`, the window in 4 instead of 8 bits or the other way round, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
-  | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660. And the search of a long window on the tensor cores ([patch 28](RUSTING_PATCHES.md)), behind 22,500 and 120,000 tokens | kept if faster |
+  | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660. And the search of a long window on the tensor cores ([patch 30](RUSTING_PATCHES.md)), behind 22,500 and 120,000 tokens | kept if faster |
   | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
   | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
 
@@ -906,7 +908,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   `--quick` tries what gained there: 1 and 2 drafts, DraftBridge, experts that change places later, 85 MB of the window on the card. `--fill 70000` measures behind as long a prompt.
 
   | every other setting of the engine that can matter on this card: how prompts place and copy experts, prompts [layer by layer](#several-users-at-once-and-faster-prompts-which-papers-fit), kernel shapes, how the CPU waits for the card, huge pages, the CPU's part of a window in RAM | kept if faster, only told where answers change a little |
-  | at the end 2, 4 and 8 chats at once with patches 19, 21, 22, 24 and 29: total speed, how long a short message waits behind a long prompt, a second question about the same text | written to `runs/rusting/start-tuned-users.sh`; `start rusting --users N` uses it |
+  | at the end 2, 4 and 8 chats at once with patches 19, 21, 22, 24 and 31: total speed, how long a short message waits behind a long prompt, a second question about the same text | written to `runs/rusting/start-tuned-users.sh`; `start rusting --users N` uses it |
 
   What it leaves out, and why, is listed in [`rusting_tune.py`](scripts/rusting_tune.py) (`LEFT_OUT`); a test compares that list with the engine's source.
 
@@ -931,6 +933,28 @@ bin/bun-engine measure qwen --only =strata --fill 22500
     than a good CPU that has it in RAM, but faster than the SSD. **Prompts do not get faster**, there the graphics card computes the experts.
   - If a board fails, the CPU goes on by itself. In the pool: `pool add qwen --engine rusting --gpus 0 --boards 1`.
   - Tried with simulated boards and a simulated card (`BUN_ENGINE_FPGA="--fpga-mock"`), **never on real ones.**
+- <a id="rusting-loops"></a>**Middle layers in loops (`--loops 2` or `3`).** Every token goes two or three times through layers 12 to 27, with a small trained adapter in between, so the model thinks a little in its layers
+  instead of in words ([patch 27](patches/rustingstrata/README.md), from [pull request 268](https://github.com/RustingStudio/RustingStrata/pull/268) of RustingStrata, rebuilt). Off without the option.
+
+  ```bash
+  bin/bun-engine download loops                # two adapters, 47 MB, MIT. Check: "checksum ok" twice
+  bin/bun-engine rusting build                 # the engine, with patch 27
+  bin/bun-engine start rusting --loops 3       # check in "logs rusting": "layers 12..28 run 3 times"
+  ```
+
+  | | normal | `--loops 2` | `--loops 3` |
+  |---|---:|---:|---:|
+  | tok/s writing / reading, measured by [the pull request](https://github.com/RustingStudio/RustingStrata/pull/268) on an RTX 4070 Ti (Q4_K_M) | 99 / 959 | 76 / 882 | 59 / 673 |
+  | RAM for the window at 256K, once a chat is that long | 2.7 GB | 3.8 GB | 4.9 GB |
+  | experts on a 6 GB card at 256K (simulated) | 1,871 | 1,687 | 1,530 |
+
+  - **What to hope for,** by the adapter's [makers](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) (version 2.2, three loops): about half the thinking tokens in planning and in repairing code, none saved in hard maths and contest coding.
+    **Answers do not get better:** 82.6 against 82.0 % right, which is chance. Two loops were a little worse than three (81.0 %).
+  - An [independent test](https://huggingface.co/datasets/akhilaaa3/qwen4-35b-looped-vs-stock-eval) of version 1.0, on maths and contest coding, found as many right answers (368 of 475 each), no shorter thinking and half the speed. The pull request
+    also used 1.0; there three loops missed 14 of 21 repeated tool calls behind 128K tokens. Whether 2.2 does better is not known: **be careful with agents and long chats.**
+  - It works with the window in RAM, drafts, several chats, two cards (the looped layers stay on one) and FPGA boards. Patches 20 and 24 pause with it. `tune` does not try it, because it only costs tok/s;
+    `rusting tune --loops 3` finds the best settings for it. In the pool: `pool add qwen --engine rusting --gpus 0 -- --loops 3`.
+  - Checked on a simulated card with drawn adapters, **never with the real adapter or on a real card.**
 - <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
 
   | | One model on each card | One model on both cards |
@@ -962,7 +986,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   graphics card, and the effect on tok/s is not measured.** Bigger pieces helped others: 618 → 1,120 tok/s from 512 to 2,048 on an RTX 3060 Laptop with 6 GB
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222)).
 - **Several chats at once:** `bin/bun-engine start rusting --users 2`, with [switches of its own](#several-users-at-once-and-faster-prompts-which-papers-fit). Each has the whole 256K window, its RAM grows with its length, and chats put aside may take 2 GB of
-  RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). MTP drafts then help only while a single chat writes ([patch 29](RUSTING_PATCHES.md)): set on an RTX 3060, elsewhere with `--mtp 1`. A chat's last reply is not read again ([patch 27](RUSTING_PATCHES.md)).
+  RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). MTP drafts then help only while a single chat writes ([patch 31](RUSTING_PATCHES.md)): set on an RTX 3060, elsewhere with `--mtp 1`. A chat's last reply is not read again ([patch 29](RUSTING_PATCHES.md)).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](patches/rustingstrata/README.md),
   off by default except [those for 6 GB](#rusting-patches). One alone: `rusting run --set STRATA_EXPERT_TIERING=1`. `rusting tune` tries every one.
@@ -1003,8 +1027,8 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 - **RTX 3060:** the window in 8 instead of 16 bits took one owner from 52 to 72-73 tok/s at 256K ([fork](https://github.com/nzxl101/RustingStrata/tree/rtx3060-12gb-qwen4-35b), larger file, 32 GB of RAM). For one fast chat Strata is ahead
   on this card: 121-125 tok/s in short chats against 66-70.
 - **The window in 4 bits** strays about twice as far from 16 bits as 8 bits do (0.017 against 0.009; two equal runs already differ by 0.004). It leaves 1.3 GB more RAM, and with 16 GB the RAM runs out first: about 11 GB of experts come from there on a 6 GB card.
-- **Several users:** on an RTX 3060 four chats at once wrote 1.2 to 1.3 times what a queue writes; 1.9.1 has no drafts with `--parallel`, our [patch 29](RUSTING_PATCHES.md) adds them for a chat that writes alone. On 6 GB a queue should be as good. **Reading an old chat again costs far more:** 460 s against 21-24 s from RAM for
-  137,000 tokens on a GTX 1660 SUPER ([#565](https://github.com/RustingStudio/RustingStrata/issues/565)). 2 GB of `--cache-ram` hold about 197,000 tokens in 8 bits, 373,000 in 4 bits. 1.9.1 stores a chat and its last reply twice and so holds half of that; [patch 27](RUSTING_PATCHES.md) stores them once.
+- **Several users:** on an RTX 3060 four chats at once wrote 1.2 to 1.3 times what a queue writes; 1.9.1 has no drafts with `--parallel`, our [patch 31](RUSTING_PATCHES.md) adds them for a chat that writes alone. On 6 GB a queue should be as good. **Reading an old chat again costs far more:** 460 s against 21-24 s from RAM for
+  137,000 tokens on a GTX 1660 SUPER ([#565](https://github.com/RustingStudio/RustingStrata/issues/565)). 2 GB of `--cache-ram` hold about 197,000 tokens in 8 bits, 373,000 in 4 bits. 1.9.1 stores a chat and its last reply twice and so holds half of that; [patch 29](RUSTING_PATCHES.md) stores them once.
 - **More than 256K** fits, but the answers are doubtful there; use it only to look up single facts.
 
 <a id="rusting-two-pcs"></a>**An RTX 2060 in a laptop and a GTX 1660 in a server, 16 GB of RAM each: one server on each PC, one address for both.** Two chats then write at the same time, each with its own card, drafts and 256K window; together that is about the sum of both cards.
@@ -1024,9 +1048,34 @@ curl http://127.0.0.1:8000/v1/models                               # check: qwen
 - In a request `"model": "both"` goes to the PC that has already read the chat, else to a free one; a long chat waits for its PC rather than being read anew. If the laptop sleeps, the server answers alone, and the laptop is used again within 5 seconds after it is back.
   `"model": "laptop"` or `"qwen"` names one of them.
 - **RAM:** by our count each PC has just enough with a window in 4 bits (about 14.1 of 15.5 GB behind a full window). A desktop on the laptop takes 1 to 2 GB more; then experts come from the SSD now and then.
+- **If somebody plays on the laptop,** use [`start share`](#the-gaming-pc-helps-while-nobody-plays) there and `pool remote qwen ADDRESS` here instead: the model then leaves the card for a game, and the server's own card goes on.
 - **One model over both PCs** would save RAM, not time: the cards work one after the other, and by our estimate it is about as fast as the RTX 2060 alone and reads prompts slower. RustingStrata also refuses it for Qwen4
   ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)).
 - Tested with stand-in servers only, never on two PCs.
+
+##### DeepSeek V4.1 Flash with RustingStrata
+
+RustingStrata runs [DeepSeek V4.1 Flash](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF) with a backend of its own: the card holds the experts that fit,
+the others are read from the SSD when they are needed. [Our patch 26](patches/rustingstrata/README.md) adds the CUDA kernel for the 1-bit type of ISTA-DASLab's smallest build (IQ1_S).
+**Never run on a card, and never with the real model.**
+
+```bash
+git submodule update --init third_party/rustingstrata
+nix-shell shell-rusting.nix                   # NixOS only; brings Rust, the CUDA libraries and aria2
+export DEEPSEEK_DIR=/big/ssd/deepseek         # only if models/ has no 214 GB free
+bin/bun-engine download deepseek              # model 104 GB, Engram table 111 GB, ask first; checksums checked
+bin/bun-engine rusting build                  # check: a line starting with "built   :"
+bin/bun-engine rusting run --deepseek         # every card of the PC; --main N: one. Check: "ready   : http://127.0.0.1:8080/v1"
+```
+
+- **Expect 2-3.6 tok/s written and 0.5-2 tok/s read.** These are [the engine's own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/BENCHMARKS.md#deepseek-v41-flash-iq2_xxs-249-gb) for an RTX 3060 12 GB,
+  a Ryzen 5 7600X and 32 GB of RAM, with a larger file (IQ2_XXS, 249 GB). Nothing was measured by us. With less RAM more is read from the SSD.
+- **The SSD** needs the 214 GB free, and it sets much of the speed.
+- **On a GTX 1660 or RTX 2060 (6 GB) with 16 GB of RAM it was not tried.** The figures above are from 12 GB and 32 GB: expect less.
+- **Use it from another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run --deepseek` on this one, then `http://<its address>:8080/v1` on the other. No key, no encryption: trusted LAN only.
+- **Decoding is greedy,** one chat at a time, without drafts, and only `/v1/chat/completions` (no `/v1/messages`). Tool calls are built in; its authors did not run them with the real model.
+- **One PC only:** the engine's network mode (`--rpc`) refuses DeepSeek, so the RAM and cards of two PCs do not add up.
+- None of the patches for Qwen4 does anything here, and the speedups of the [Strata patches](patches/strata/README.md) add nothing: the engine reads prompts in int8 already, the rest is about Qwen4.
 
 ##### Faster on a GTX 1660 or RTX 2060: what others found
 
@@ -1055,7 +1104,7 @@ file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead 
 |---|---|---|---|
 | [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655): reading ahead outside the worker threads, with the two file cache settings above | GTX 1650: writes 17-21 % faster | yes | `STRATA_CPU_PREFETCH=1` |
 | [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79): the prompt buffer holds experts between prompts | RTX 3070, up to 120K: writes 6-10 % faster | yes | `STRATA_LEND_PREFILL=1` |
-| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended | the late swaps: `STRATA_SWAP_DEFER=1`, `STRATA_PLE_WILLNEED=1`. The rest changes kernels; 1.9.1 has them in another form, but only for AMD cards: `STRATA_HC_FUSE=1` opens that for NVIDIA ([patch 26](patches/rustingstrata/README.md)) |
+| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended | the late swaps: `STRATA_SWAP_DEFER=1`, `STRATA_PLE_WILLNEED=1`. The rest changes kernels; 1.9.1 has them in another form, but only for AMD cards: `STRATA_HC_FUSE=1` opens that for NVIDIA ([patch 28](patches/rustingstrata/README.md)) |
 | [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model | `STRATA_KV_BLOCK_CACHE=64`, written anew: there it works with `--kv f16` only, and a full cache can give wrong cells |
 | [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | prompts are rounded as on a GTX 1660 | `STRATA_TURING_I8=1` |
 | [marcomartini97](https://github.com/marcomartini97/RustingStrata) `33c50a62`, `6e4b2fe8`: a long window searched and read on tensor cores (RTX 2060 only) | RTX 2080 SUPER, 64 GB of RAM, together with other changes: reads 262,000 tokens at 2,071 instead of 940 | rounds a little differently | `STRATA_QSA_TC=1` |
@@ -1377,6 +1426,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
 | `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
 | `off` | `true`: in the file, but not loaded; it takes no card, board or core |
+| `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
@@ -1402,6 +1452,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](#the-gaming-pc-helps-while-nobody-plays)) |
 | `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
@@ -2164,6 +2215,51 @@ bun-engine pool use qwen qwen-agent          # run exactly these, unload the res
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+### The gaming PC helps while nobody plays
+
+An RTX 3060 in another Linux PC joins the pool of this one. **While nobody needs that card it answers, as the faster one. When a game starts there, the model leaves the card and the
+GTX 1660 or RTX 2060 here goes on**, also in the middle of an answer. After the game the 3060 comes back by itself. One address for all of it: `http://127.0.0.1:8000/v1`.
+
+**On the gaming PC** (Linux, NVIDIA driver; the model is about 28 GB to download, ask first):
+
+```bash
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
+bin/bun-engine strata setup                          # check: the last line starts with "ready"
+bin/bun-engine users add main-pc                     # prints a key: copy it
+bin/bun-engine share run --dry-run                   # check: "the card is free"; with a game running: "needed by ..."
+Q4_HOST=192.168.1.20 bin/bun-engine start share      # this PC's own address; check: "ready   :"
+bin/bun-engine share status                          # check: "qwen answers" after a minute or two
+```
+
+Its firewall has to let the main PC in on port 8100 (with ufw: `sudo ufw allow from MAIN-PC to any port 8100 proto tcp`).
+
+**On the main PC:**
+
+```bash
+bin/bun-engine pool add qwen --gpus 0                               # if it is not in the pool yet
+bin/bun-engine pool remote qwen http://192.168.1.20:8100 --key KEY  # check: "answers :"
+bin/bun-engine start pool                                           # if it does not run yet
+bin/bun-engine pool                                                 # check: "first: http://192.168.1.20:8100, its card is free"
+```
+
+- **What counts as a game:** whatever Steam, Lutris or umu (Heroic, Bottles) start, from the first second. Also any program with 1.5 GB of video memory, or one that uses 15 % of the card
+  twice in a row (`--load`), such as Blender. The desktop and an open browser do not count. `--game NAME` and `--ignore NAME` correct it.
+- **What is freed:** the whole engine ends, so its video memory, RAM and CPU threads are free too. A running answer gets 5 seconds to finish (`--grace`).
+- **To be safe with games that grab all video memory at once,** set this as the launch options in Steam: `/PATH/TO/bun-engine/bin/bun-engine share play %command%`. The game then starts only when
+  the card is free.
+- **By hand:** `share pause`, `share pause 90` (minutes), `share resume`. The model comes back 2 minutes after a game (`--after`).
+- **At every login:** `mkdir -p ~/.config/systemd/user && Q4_HOST=192.168.1.20 bin/bun-engine share unit > ~/.config/systemd/user/bun-engine-share.service`, then
+  `systemctl --user enable --now bun-engine-share`. Then without `start share`.
+- **Two requests at once:** the 3060 takes one, this PC the other one.
+- **Long chats:** what the 1660 has read, the 3060 has to read again. So a long chat stays here for some answers after a game and moves only when it pays off. Short ones move at once.
+- **An answer that breaks off** goes on here from the last word, or starts again if there was no text yet. Not possible in the middle of a tool call or of JSON output: then the client gets an error
+  and has to ask again.
+- **Another engine there:** `start share --engine rusting` (after `rusting build`) or `--engine muse`; the engine's own options behind `--`. Use the same model on both PCs.
+- **`pool remote qwen off`** ends it. The connection has a key but **no encryption**: only in your own network or through a VPN.
+
+**Speed, estimated:** 54-77 tok/s on the 3060, against 33 tok/s that a user measured on a GTX 1660. **Never run with a real card, a real game or two PCs:** tested with stand-ins for the cards, the
+engines and the game (`python3 tests/bantam/share_check.py`). How fast a real engine leaves the card is not measured; after 3 seconds it is ended by force.
 
 ### Two Qwen4 talk with each other
 
@@ -3680,7 +3776,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are twenty-eight [patches](patches/rustingstrata/README.md) from five forks, sixteen papers, Strata and the engine's own AMD part, each its own
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are thirty-one [patches](patches/rustingstrata/README.md) from five forks, a pull request, sixteen papers, Strata and the engine's own AMD part, each its own
       switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, and a fixed set of the most used experts in RAM (needs a higher `ulimit -l`, and Linux keeps what is used often anyway).
 - [ ] **RustingStrata for several users, and faster prompts** ([what is built](#several-users-at-once-and-faster-prompts-which-papers-fit)): six papers as patches 19 to 24, off unless asked. **Open: all of it on a card.** `rusting tune` measures them with 2, 4 and 8 chats.
@@ -4255,7 +4351,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
@@ -4274,7 +4370,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
-- **[Four more patches for RustingStrata](RUSTING_PATCHES.md)** (26 to 29), what was worth building from the [research](#all-three-cards-best-settings-several-users-window): faster kernels that 1.9.1 has for AMD cards only; replies and turns that stay read, also with
+- **[Four more patches for RustingStrata](RUSTING_PATCHES.md)** (28 to 31), what was worth building from the [research](#all-three-cards-best-settings-several-users-window): faster kernels that 1.9.1 has for AMD cards only; replies and turns that stay read, also with
   several chats, and chats put aside that are stored once instead of twice; the search of a long window on an RTX 2060's tensor cores; drafts with `--parallel` while a single chat writes. `rusting run` sets the ones that change no answer, `rusting tune` tries them all. **Never run on a card.** After the update: `rusting build`.
 - **[Two PCs behind one address](#rusting-two-pcs):** `pool add laptop --url http://...` takes in the server of another PC, `pool add both --among laptop,qwen` makes one name for several. A chat goes back to the PC that has read it, a new one to a free PC, and if one PC is off the other answers.
   Works with every engine of the pool. Tested with stand-ins.
@@ -4283,6 +4379,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **[All three cards researched](#all-three-cards-best-settings-several-users-window)** (GTX 1660, RTX 2060, RTX 3060): what makes Qwen4 on RustingStrata read and write faster, for one or several users, and how large the window should be.
   The RTX 3060 should start with a window in 8 instead of 16 bits; an RTX 2060 in a laptop and a GTX 1660 in a server get a server each. Nothing of it measured by us.
   **Corrected:** the simulated number of experts on a 6 GB card is 1,706, not 1,871 (5,618 on both cards, not 6,026): the experts of the layers 23 to 39 are larger than we had assumed.
+- **Middle layers in loops** ([`start rusting --loops 2` or `3`](#rusting-loops), patch 27): RustingStrata's pull request 268, rebuilt so that nothing changes without the option, and with the newer adapter. By its makers half the
+  thinking in planning and bug fixing, at 24 to 40 % less tok/s and with no better answers. Tried on a simulated card only.
+- **[An RTX 3060 in a gaming PC joins the pool while nobody plays](#the-gaming-pc-helps-while-nobody-plays):** `start share` there, `pool remote qwen ADDRESS` here. When a game starts, the model leaves the
+  card and the GTX 1660 or RTX 2060 goes on, also in the middle of an answer; after the game the 3060 comes back by itself. **Tested with stand-ins only, not with a real card or game.**
 - **RustingStrata can use the FPGA boards** ([`--boards N`](#rusting-boards), patch 25): they compute whole expert layers in place of the CPU. `rusting tune` tries them and warns that answers can get worse.
   Only with simulated boards so far. Two models in the pool no longer open the same board with llama.cpp's plugin (`--fpga-first` was ignored there).
 - **`fpga` is the [fourth engine](#fpga-the-fourth-engine)**: our own C++ engine, called `host` until now (the old name still works). In the pool it also runs without a board, on the CPU.

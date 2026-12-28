@@ -65,6 +65,15 @@ def stmt(body):
     if ins == "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32":
         # the sums to add to: operands of their own, or the results themselves ("+r")
         return "{ int t_[2] = {%s}; fk_mma8816i(t_, %s, %s); %s }" % (", ".join(o[4:6] if len(o) > 5 else o[:2]), o[2], o[3], " ".join(f"{o[i]} = t_[{i}];" for i in range(2)))
+    if ins.startswith("cp.async.") and ins.endswith(".shared.global"):  # the copy is done at once; a size of 0 zero-fills, as on the card
+        return "fk_cp_async((void*)%s, (const void*)%s, %d, %s);" % (o[0], o[1], 16 if ".cg." in ins else 8, o[2])
+    if ins in ("cp.async.commit_group", "cp.async.wait_group"): return "((void)0);"
+    if ins in ("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32", "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32"):
+        na, nb = (2, 1) if "k16." in ins else (4, 2)
+        a, b = o[4:4 + na], o[4 + na:4 + na + nb]
+        add = [o[4 + na + nb]] * 4 if len(o) > 4 + na + nb else o[:4]  # "=r" sums start at a constant, "+r" at themselves
+        return "{ int t_[4] = {%s}; unsigned a_[%d] = {%s}, b_[%d] = {%s}; fk_mma_s8<%d>(t_, a_, b_); %s }" % (
+            ", ".join(add), na, ", ".join(a), nb, ", ".join(b), 8 * na, " ".join(f"{o[i]} = t_[{i}];" for i in range(4)))
     return 'fk_missing("%s");' % ins
 
 
