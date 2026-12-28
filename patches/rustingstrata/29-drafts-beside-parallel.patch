@@ -8,7 +8,7 @@ Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICE
 patch is under the same licence). Never run on a card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 842a14d..984ce71 100644
+index 842a14d..d670012 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
 @@ -43,6 +43,70 @@ fn main() -> anyhow::Result<()> {
@@ -82,6 +82,41 @@ index 842a14d..984ce71 100644
      let (mut a, b, c) = (text(len_a), text(len_b), text(len_c));
      a.extend(turn(&mut gm, "chat A", &a, 20, n)?);
      turn(&mut gm, "chat B", &b, 0, n)?;
+@@ -72,19 +136,28 @@ fn main() -> anyhow::Result<()> {
+         let s = ns - 1;
+         gm.use_slot(s);
+         let (p, more, other, away) = (text(90), text(50), text(45), text(60));
+-        let write = |gm: &mut GpuModel| -> anyhow::Result<Vec<u32>> {
++        let write = |gm: &mut GpuModel| -> anyhow::Result<(Vec<u32>, usize)> {
+             let l = gm.prefill_cached(&p, 0, p.len() - 1)?.0;
+             let mut t = vec![(0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b }) as u32];
+-            for _ in 0..n { let x = *t.last().unwrap(); t.push(if ns > 1 { gm.step_rows(&[(s, x, false)])?[0].0 } else { gm.step_greedy(x)? }); }
++            let mut row = 0;
++            for _ in 0..n {
++                let x = *t.last().unwrap();
++                if ns == 1 && k > 0 {
++                    let (toks, next, r) = gm.spec_step(x, row, &mut Sampler::greedy())?;
++                    t.extend(&toks[1..]);
++                    t.push(next);
++                    row = r;
++                } else { t.push(if ns > 1 { gm.step_rows(&[(s, x, false)])?[0].0 } else { gm.step_greedy(x)? }); }
++            }
+             t.pop();
+-            Ok(t)
++            Ok((t, row))
+         };
+-        let fed = write(&mut gm)?;
++        let (fed, _) = write(&mut gm)?;
+         gm.prefill(&more[..more.len() - 1])?;
+         let want = hash(&gm.prefill(&more[more.len() - 1..])?);
+         gm.erase_slot(s)?;
+-        let again = write(&mut gm)?;
+-        gm.keep_slot_reply(s, 0, &again, 0)?;
++        let (again, row) = write(&mut gm)?;
++        if ns == 1 && k > 0 { gm.keep_reply(&again, row, 0)?; } else { gm.keep_slot_reply(s, 0, &again, 0)?; }
+         let next = [&p[..], &fed, &more].concat();
+         let known = gm.slot_prefix(s, &next, 0);
+         let (l, reused) = gm.prefill_cached(&next, 0, next.len() - 1)?;
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
 index 4b05a62..a45f6e6 100644
 --- a/src/gpu_model.rs
@@ -412,7 +447,7 @@ index a50ac98..3554e5f 100644
              && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index bec0cd6..b0f323a 100644
+index 735b897..0e078c9 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -413,7 +413,21 @@ impl GpuModel<'_> {
