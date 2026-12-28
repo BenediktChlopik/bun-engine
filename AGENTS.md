@@ -9,7 +9,7 @@
   our own switches for it; nothing has been measured there by us.
 - **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
-- **Secondary:** the ternary AitherZeal path (`host/`, ternary bitstream). Keep it building and its tests passing.
+- **Secondary:** the ternary AitherZeal path (`third_party/tritfabric`, ternary bitstream). Keep it building and its tests passing.
 - **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. The coding adapter to try is the ready-made
   [DeepSeek-distilled one](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (issue #2); nothing is trained on the FABLE-5 traces. Which data may not be used: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
@@ -38,7 +38,7 @@
   `bun-engine...`; C++ namespace, include folder and libraries: `bun_engine`; environment variables and CMake options:
   `BUN_ENGINE_...`.
 - **TritFabric** now only means the original project by flufy3d: licence, credits, links,
-  `docs/README-upstream-windows.md` and what was measured there (`reports/m2b`-`m7`, `reports/quality-benchmarks.md`;
+  TritFabric's own README and what was measured there (`reports/m2b`-`m7`, `reports/quality-benchmarks.md`;
   `tritfabric.exe` in them is `bun-engine` here).
 - `tf_` stays in the names of the hardware design, because the finished bitstream is called `tf_shell`.
 
@@ -56,7 +56,7 @@
   over DDR4-resident weights (ADR 0006 / ADR 0007).
 - **No GPU dependency.** Deployment is strictly CPU + FPGA 1768.
 - **Image input is host-only and optional.** The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
-  host (`host/src/vision/`, library `bun_engine_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
+  host (`third_party/tritfabric/host/src/vision/`, library `tritfabric_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
   trunk as image cells (`Qwen4Engine::forward_image`, 2-D M-RoPE positions in `StateCache::ImageSpan`). A text-only
   run must not load, allocate or execute any of it, and core edits for it stay PGO-neutral (new branches in new
   functions).
@@ -69,30 +69,28 @@
 
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
-- `docs/server.md` — `bun-engine-server` (OpenAI-compatible API in `host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
+- `docs/server.md` — `bun-engine-server` (OpenAI-compatible API in `third_party/tritfabric/host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
 - `reports/` — measured milestone reports (`m2b`–`m7`).
 - `configs/` — hardware and model manifests.
-- `host/` — standalone C++20 inference engine (`clang-cl` + ThinLTO + PGO + AVX2 + Xbyak), incl. the vision tower (`src/vision/`).
-- `third_party/` — vendored headers: Xbyak, `stb_image` (the oracle's image decoder); the engines `llama.cpp`, `strata` and `bantam` as git
-  submodules (below).
-- `fpga/` — Arria 10 dual-format matrix core RTL, flat PCIe+DDR4 shell, Quartus project, Questa sims.
-- `benchmarks/` — long-context quality harnesses (32k / 128k) and analysis scripts.
-- `scripts/` — on Linux everything starts through `bin/bun-engine` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...); one-click server
-  (`start_server.ps1`) and verification (`verify_bun_engine.ps1`) of the ternary path. List: [scripts/README.md](scripts/README.md).
+- `third_party/` — no engine code of ours or others is in this repository: the engines are git submodules, fetched at the recorded commit (below).
+  `tritfabric` is bun-engine's own engine: `host/` (C++20, incl. the vision tower and the plugin that gives llama.cpp the boards), `fpga/` (Arria 10
+  matrix core RTL, shell, Quartus project, simulations), Xbyak and `stb_image`.
+- `benchmarks/` — everything that measures, simulates or estimates, and results of single machines. New tools of this kind go here, not into `scripts/`.
+- `scripts/` — on Linux everything starts through `bin/bun-engine` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...). List: [scripts/README.md](scripts/README.md).
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
   (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way.
-- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); CTest suite documentation (executables in `host/tests/`).
+- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
 
 ## Engines: submodules plus patches (`scripts/engines.py`)
 
-- One llama.cpp, one Strata and one RustingStrata. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
+- One llama.cpp, one Strata, one RustingStrata and TritFabric. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
   patch in `patches/<engine>/`, applied in name order. Forks go in as patches on these, not as further engines.
 - Just edit the files in `third_party/<engine>`. A build or a commit saves the edits to `patches/<engine>/zz-local.patch` by itself (git hook),
   and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble
@@ -106,7 +104,10 @@
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
-- `third_party/bantam` is the user's own fork: change it there, not with a patch.
+- `third_party/bantam` is the user's own fork, used for its launcher `run.sh` and the model download (the models lie in it: never clean or re-clone it).
+  What Bantam changes in the engine is in `patches/llama.cpp/*-bantam-*`.
+- TritFabric's code keeps its own names (`tritfabric::`, `TRITFABRIC_*`), so that the patches hold only real changes. The built programs are called
+  `bun-engine` and `bun-engine-server`.
 
 ## Environment (ternary path, the original project's machine; not the target PC)
 
@@ -118,7 +119,7 @@
 
 ## Build, test, and commits
 
-- Zero compiler/linker warnings under `clang-cl /W4` (`scripts/verify_bun_engine.ps1 -Mode build`).
+- Zero compiler/linker warnings under `clang-cl /W4` (TritFabric's `scripts/verify_tritfabric.ps1 -Mode build`).
 - Linux, without model, GPU or board: the Python checks listed in [the plan](README.md#tests).
 - Report `bytes/token`, `tok/s` (3-rep median), peak RAM, FPGA DDR4 bytes, and die temp together.
 - One logical change per commit; prefixes: `docs:`, `host:`, `fpga:`, `bench:`, `fix:`, `chore:`.

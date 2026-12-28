@@ -1,0 +1,869 @@
+bun-engine: experts on NVIDIA GPUs (-DBUN_ENGINE_CUDA=ON, docs/gpu-pool.md).
+
+diff --git a/host/include/tritfabric/cuda_backend.hpp b/host/include/tritfabric/cuda_backend.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8879796ece735a9d748bfaaeee592bd60551d7e7
+--- /dev/null
++++ b/host/include/tritfabric/cuda_backend.hpp
+@@ -0,0 +1,60 @@
++// bun-engine - NVIDIA GPU as one more device of the accelerator pool (docs/gpu-pool.md).
++//
++// The GPU is shard `plan.shard_index` of a weighted shard set (fpga_packer.hpp: PlanOptions::shard_weights): next to
++// the FPGA boards it owns one consecutive slice of every trunk / lm_head matrix's device rows, sized by its weight.
++// It computes F32 / BF16 / Q4_K / Q6_K rows straight from their GGUF encoding (weights are uploaded once, lazily, on the
++// first submit of each matrix, from MatmulDescriptor::weight_host) and returns the f32 outputs. It holds no routed
++// experts (those stay on the FPGAs / host), so MoE offload is not supported here.
++//
++// Compiled only with -DBUN_ENGINE_CUDA=ON (needs the CUDA toolkit). Not bit-identical to the host kernels.
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <string>
++
++#include "tritfabric/fpga_device_iface.hpp"
++#include "tritfabric/fpga_packer.hpp"
++
++namespace tritfabric::accel {
++
++struct CudaOptions {
++    int device = 0;
++    int64_t vram_budget_mb = 0;  // 0 = 85 % of the free VRAM at construction
++    bool quiet = false;          // no statistics line on destruction (calibration probes)
++    fpga::PlanOptions plan;      // the pool's plan (split, shard_index = this GPU's shard, shard_count, shard_weights)
++};
++
++class CudaBackend final : public AcceleratorBackend {
++public:
++    explicit CudaBackend(const CudaOptions& o);
++    ~CudaBackend() override;
++    CudaBackend(const CudaBackend&) = delete;
++    CudaBackend& operator=(const CudaBackend&) = delete;
++
++    const char* name() const noexcept override;
++    RowSplit plan_rows(const char* name, int32_t matrix_id, GgmlType type, int64_t n_rows, int64_t n_in) override;
++    void submit(const MatmulDescriptor* descs, int n) override;
++    void wait() override;
++    bool supports_tickets() const noexcept override { return true; }
++    uint64_t take_ticket() override;
++    void wait_ticket(uint64_t ticket) override;
++
++    std::string device_name() const;
++    int64_t planned_bytes() const;  // VRAM the planned slices will occupy
++    int64_t budget_bytes() const;
++
++private:
++    struct Impl;
++    std::unique_ptr<Impl> p_;
++};
++
++// Measured speed of the GPU on a Q4_K matrix of `rows` x `k` (host weights `w`, 1 token): rows per second for a large
++// matrix and the fixed cost of one call (a 64-row matrix), both including the activation / output transfers.
++struct GpuRates {
++    double rows_per_s = 0.0;
++    double latency_s = 0.0;
++};
++GpuRates probe_gpu_rates(int device, const uint8_t* w, int64_t rows, int64_t k, int reps = 20);
++
++}  // namespace tritfabric::accel
+diff --git a/host/include/tritfabric/gpu_kernels.hpp b/host/include/tritfabric/gpu_kernels.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc5d4d71832441396a3cae51caa1e59c5e672f7d
+--- /dev/null
++++ b/host/include/tritfabric/gpu_kernels.hpp
+@@ -0,0 +1,205 @@
++// bun-engine - GPU row-dot math shared by the CUDA kernels (src/cuda/cuda_backend.cu) and their CPU twin (tests).
++//
++// One warp (32 lanes) computes one output row for a chunk of tokens: lane l walks the row's elements l, l+32, l+64, ...
++// (ascending), accumulates w[e] * act[e] in float, then the warp butterfly-reduces (xor 16, 8, 4, 2, 1). The CPU twin
++// reproduces exactly that order, so twin and kernel agree to the last bit when the device uses plain float FMA/mul-add
++// in the same order (nvcc contracts a*b+c into fma by default; the twin uses std::fma to match).
++//
++// Weight formats are the engine's own (tensor_types.hpp): F32, BF16, Q4_K, Q6_K (llama.cpp layouts). The dequantised
++// value of element e of a row is computed on the fly; the weights never leave their GGUF encoding.
++//
++// NOT bit-identical to the host kernels (they quantise the activations to Q8_K / use other summation orders). A row
++// computed here differs from the host's by ~1e-3 relative (activation quantisation noise); see docs/gpu-pool.md.
++#pragma once
++
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++
++#include "tritfabric/iq3_tables.hpp"
++#include "tritfabric/tensor_types.hpp"
++
++#if defined(__CUDACC__)
++#define TF_GPU_HD __host__ __device__ __forceinline__
++#else
++#define TF_GPU_HD inline
++#endif
++
++#if defined(__CUDACC__)
++// device copies of the IQ3_XXS tables in constant memory (the host path reads iq3::kGrid / kSigns directly)
++__constant__ uint32_t kIq3GridDev[256] = {
++#include "tritfabric/iq3_grid_dev.inc"
++};
++__constant__ uint8_t kIq3SignsDev[128] = {
++#include "tritfabric/iq3_signs_dev.inc"
++};
++#endif
++
++namespace tritfabric::gpu {
++
++TF_GPU_HD float half_bits_to_float(uint16_t h) {
++    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
++    uint32_t exp = (h >> 10) & 0x1Fu;
++    uint32_t man = h & 0x3FFu;
++    uint32_t bits;
++    if (exp == 0) {
++        if (man == 0) {
++            bits = sign;
++        } else {  // subnormal half -> normal float
++            exp = 127 - 15 + 1;
++            while ((man & 0x400u) == 0) {
++                man <<= 1;
++                --exp;
++            }
++            man &= 0x3FFu;
++            bits = sign | (exp << 23) | (man << 13);
++        }
++    } else if (exp == 31) {
++        bits = sign | 0x7F800000u | (man << 13);
++    } else {
++        bits = sign | ((exp + 127 - 15) << 23) | (man << 13);
++    }
++    union {
++        uint32_t u;
++        float f;
++    } c{bits};
++    return c.f;
++}
++
++TF_GPU_HD void scale_min_k4(int j, const uint8_t* q, int* d, int* m) {
++    if (j < 4) {
++        *d = q[j] & 63;
++        *m = q[j + 4] & 63;
++    } else {
++        *d = (q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4);
++        *m = (q[j + 4] >> 4) | ((q[j] >> 6) << 4);
++    }
++}
++
++// Dequantised element e (0 <= e < k) of one weight row (row = first byte of the row).
++TF_GPU_HD float weight_at(GgmlType type, const uint8_t* row, int64_t e) {
++    switch (type) {
++        case GgmlType::F32: {
++            union {
++                uint32_t u;
++                float f;
++            } c;
++            const uint8_t* p = row + 4 * e;
++            c.u = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
++                  (static_cast<uint32_t>(p[3]) << 24);
++            return c.f;
++        }
++        case GgmlType::BF16: {
++            const uint8_t* p = row + 2 * e;
++            union {
++                uint32_t u;
++                float f;
++            } c;
++            c.u = (static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8)) << 16;
++            return c.f;
++        }
++        case GgmlType::Q4_K: {
++            const uint8_t* b = row + (e / 256) * 144;
++            const int r = static_cast<int>(e % 256);
++            const int j = r / 64, half = (r % 64) / 32, l = r % 32;
++            const float d = half_bits_to_float(static_cast<uint16_t>(b[0] | (b[1] << 8)));
++            const float dmin = half_bits_to_float(static_cast<uint16_t>(b[2] | (b[3] << 8)));
++            int sc, mn;
++            scale_min_k4(2 * j + half, b + 4, &sc, &mn);
++            const uint8_t q = b[16 + 32 * j + l];
++            const int v = half ? (q >> 4) : (q & 0xF);
++            return (d * static_cast<float>(sc)) * static_cast<float>(v) - dmin * static_cast<float>(mn);
++        }
++        case GgmlType::Q6_K: {
++            const uint8_t* b = row + (e / 256) * 210;
++            const int r = static_cast<int>(e % 256);
++            const int n = r / 128, rr = r % 128, quarter = rr / 32, l = rr % 32, is = l / 16;
++            const uint8_t* ql = b + 64 * n;
++            const uint8_t* qh = b + 128 + 32 * n;
++            const int8_t* sc = reinterpret_cast<const int8_t*>(b + 192) + 8 * n;
++            const float d = half_bits_to_float(static_cast<uint16_t>(b[208] | (b[209] << 8)));
++            const int lo = (quarter & 1) ? ql[l + 32] : ql[l];
++            const int nib = quarter < 2 ? (lo & 0xF) : (lo >> 4);
++            const int q = (nib | (((qh[l] >> (2 * quarter)) & 3) << 4)) - 32;
++            return (d * static_cast<float>(sc[is + 2 * quarter])) * static_cast<float>(q);
++        }
++        case GgmlType::IQ3_XXS: {
++            const uint8_t* b = row + (e / 256) * 98;
++            const int r = static_cast<int>(e % 256);
++            const int ib32 = r / 32, l = (r % 32) / 8, half = (r % 8) / 4, j = r % 4;
++            const uint8_t* qs = b + 2;
++            const uint8_t* sas = qs + 64 + 4 * ib32;
++            const uint32_t aux = static_cast<uint32_t>(sas[0]) | (static_cast<uint32_t>(sas[1]) << 8) | (static_cast<uint32_t>(sas[2]) << 16) |
++                                 (static_cast<uint32_t>(sas[3]) << 24);
++            const float d = half_bits_to_float(static_cast<uint16_t>(b[0] | (b[1] << 8)));
++            const float db = d * (0.5f + static_cast<float>(aux >> 28)) * 0.5f;
++            const int gi = qs[8 * ib32 + 2 * l + half];
++            const int sg = (aux >> (7 * l)) & 127;
++#if defined(__CUDA_ARCH__)
++            const uint32_t g = kIq3GridDev[gi];
++            const uint8_t signs = kIq3SignsDev[sg];
++#else
++            const uint32_t g = iq3::kGrid[gi];
++            const uint8_t signs = iq3::kSigns[sg];
++#endif
++            const float mag = static_cast<float>((g >> (8 * j)) & 0xFF);
++            const bool neg = (signs & (1u << (half * 4 + j))) != 0;
++            return db * mag * (neg ? -1.0f : 1.0f);
++        }
++        default:
++            return 0.0f;
++    }
++}
++
++TF_GPU_HD int64_t row_bytes(GgmlType type, int64_t k) {
++    switch (type) {
++        case GgmlType::F32: return 4 * k;
++        case GgmlType::BF16: return 2 * k;
++        case GgmlType::Q4_K: return (k / 256) * 144;
++        case GgmlType::Q6_K: return (k / 256) * 210;
++        case GgmlType::IQ3_XXS: return (k / 256) * 98;
++        default: return 0;
++    }
++}
++
++TF_GPU_HD bool supported(GgmlType t) {
++    return t == GgmlType::F32 || t == GgmlType::BF16 || t == GgmlType::Q4_K || t == GgmlType::Q6_K || t == GgmlType::IQ3_XXS;
++}
++
++// One lane's partial sum for token `act` (k floats): elements lane, lane+32, ...
++TF_GPU_HD float lane_partial(GgmlType type, const uint8_t* row, const float* act, int64_t k, int lane) {
++    float acc = 0.0f;
++    for (int64_t e = lane; e < k; e += 32) {
++#if defined(__CUDACC__)
++        acc = fmaf(weight_at(type, row, e), act[e], acc);
++#else
++        acc = std::fma(weight_at(type, row, e), act[e], acc);
++#endif
++    }
++    return acc;
++}
++
++// Warp butterfly reduction order (xor 16, 8, 4, 2, 1) on a 32-entry array: the twin of __shfl_xor_sync.
++inline float warp_reduce_twin(float* v) {
++    for (int off = 16; off > 0; off >>= 1) {
++        float t[32];
++        for (int i = 0; i < 32; ++i) t[i] = v[i] + v[i ^ off];
++        for (int i = 0; i < 32; ++i) v[i] = t[i];
++    }
++    return v[0];
++}
++
++// CPU twin of the kernel for rows [row_begin, row_end): out[t * ld_out + r] = dot(row r, act[t]).
++// `weights` points at row 0 of the FULL matrix (the engine's weight_host).
++inline void matmul_twin(GgmlType type, const uint8_t* weights, int64_t k, int64_t row_begin, int64_t row_end, const float* act,
++                        int64_t ld_act, int64_t n, float* out, int64_t ld_out) {
++    const int64_t rb = row_bytes(type, k);
++    for (int64_t r = row_begin; r < row_end; ++r)
++        for (int64_t t = 0; t < n; ++t) {
++            float part[32];
++            for (int l = 0; l < 32; ++l) part[l] = lane_partial(type, weights + r * rb, act + t * ld_act, k, l);
++            out[t * ld_out + r] = warp_reduce_twin(part);
++        }
++}
++
++}  // namespace tritfabric::gpu
+diff --git a/host/include/tritfabric/iq3_grid_dev.inc b/host/include/tritfabric/iq3_grid_dev.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f64bcc1c2c4a68e7e167f67e354aab15fefbf8d
+--- /dev/null
++++ b/host/include/tritfabric/iq3_grid_dev.inc
+@@ -0,0 +1,32 @@
++0x04040404, 0x04040414, 0x04040424, 0x04040c0c, 0x04040c1c, 0x04040c3e, 0x04041404, 0x04041414,
++    0x04041c0c, 0x04042414, 0x04043e1c, 0x04043e2c, 0x040c040c, 0x040c041c, 0x040c0c04, 0x040c0c14,
++    0x040c140c, 0x040c142c, 0x040c1c04, 0x040c1c14, 0x040c240c, 0x040c2c24, 0x040c3e04, 0x04140404,
++    0x04140414, 0x04140424, 0x04140c0c, 0x04141404, 0x04141414, 0x04141c0c, 0x04141c1c, 0x04141c3e,
++    0x04142c0c, 0x04142c3e, 0x04143e2c, 0x041c040c, 0x041c043e, 0x041c0c04, 0x041c0c14, 0x041c142c,
++    0x041c3e04, 0x04240c1c, 0x04241c3e, 0x04242424, 0x04242c3e, 0x04243e1c, 0x04243e2c, 0x042c040c,
++    0x042c043e, 0x042c1c14, 0x042c2c14, 0x04341c2c, 0x04343424, 0x043e0c04, 0x043e0c24, 0x043e0c34,
++    0x043e241c, 0x043e340c, 0x0c04040c, 0x0c04041c, 0x0c040c04, 0x0c040c14, 0x0c04140c, 0x0c04141c,
++    0x0c041c04, 0x0c041c14, 0x0c041c24, 0x0c04243e, 0x0c042c04, 0x0c0c0404, 0x0c0c0414, 0x0c0c0c0c,
++    0x0c0c1404, 0x0c0c1414, 0x0c14040c, 0x0c14041c, 0x0c140c04, 0x0c140c14, 0x0c14140c, 0x0c141c04,
++    0x0c143e14, 0x0c1c0404, 0x0c1c0414, 0x0c1c1404, 0x0c1c1c0c, 0x0c1c2434, 0x0c1c3434, 0x0c24040c,
++    0x0c24042c, 0x0c242c04, 0x0c2c1404, 0x0c2c1424, 0x0c2c2434, 0x0c2c3e0c, 0x0c34042c, 0x0c3e1414,
++    0x0c3e2404, 0x14040404, 0x14040414, 0x14040c0c, 0x14040c1c, 0x14041404, 0x14041414, 0x14041434,
++    0x14041c0c, 0x14042414, 0x140c040c, 0x140c041c, 0x140c042c, 0x140c0c04, 0x140c0c14, 0x140c140c,
++    0x140c1c04, 0x140c341c, 0x140c343e, 0x140c3e04, 0x14140404, 0x14140414, 0x14140c0c, 0x14140c3e,
++    0x14141404, 0x14141414, 0x14141c3e, 0x14142404, 0x14142c2c, 0x141c040c, 0x141c0c04, 0x141c0c24,
++    0x141c3e04, 0x141c3e24, 0x14241c2c, 0x14242c1c, 0x142c041c, 0x142c143e, 0x142c240c, 0x142c3e24,
++    0x143e040c, 0x143e041c, 0x143e0c34, 0x143e242c, 0x1c04040c, 0x1c040c04, 0x1c040c14, 0x1c04140c,
++    0x1c04141c, 0x1c042c04, 0x1c04342c, 0x1c043e14, 0x1c0c0404, 0x1c0c0414, 0x1c0c1404, 0x1c0c1c0c,
++    0x1c0c2424, 0x1c0c2434, 0x1c14040c, 0x1c14041c, 0x1c140c04, 0x1c14142c, 0x1c142c14, 0x1c143e14,
++    0x1c1c0c0c, 0x1c1c1c1c, 0x1c241c04, 0x1c24243e, 0x1c243e14, 0x1c2c0404, 0x1c2c0434, 0x1c2c1414,
++    0x1c2c2c2c, 0x1c340c24, 0x1c341c34, 0x1c34341c, 0x1c3e1c1c, 0x1c3e3404, 0x24040424, 0x24040c3e,
++    0x24041c2c, 0x24041c3e, 0x24042c1c, 0x24042c3e, 0x240c3e24, 0x24141404, 0x24141c3e, 0x24142404,
++    0x24143404, 0x24143434, 0x241c043e, 0x241c242c, 0x24240424, 0x24242c0c, 0x24243424, 0x242c142c,
++    0x242c241c, 0x242c3e04, 0x243e042c, 0x243e0c04, 0x243e0c14, 0x243e1c04, 0x2c040c14, 0x2c04240c,
++    0x2c043e04, 0x2c0c0404, 0x2c0c0434, 0x2c0c1434, 0x2c0c2c2c, 0x2c140c24, 0x2c141c14, 0x2c143e14,
++    0x2c1c0414, 0x2c1c2c1c, 0x2c240c04, 0x2c24141c, 0x2c24143e, 0x2c243e14, 0x2c2c0414, 0x2c2c1c0c,
++    0x2c342c04, 0x2c3e1424, 0x2c3e2414, 0x34041424, 0x34042424, 0x34042434, 0x34043424, 0x340c140c,
++    0x340c340c, 0x34140c3e, 0x34143424, 0x341c1c04, 0x341c1c34, 0x34242424, 0x342c042c, 0x342c2c14,
++    0x34341c1c, 0x343e041c, 0x343e140c, 0x3e04041c, 0x3e04042c, 0x3e04043e, 0x3e040c04, 0x3e041c14,
++    0x3e042c14, 0x3e0c1434, 0x3e0c2404, 0x3e140c14, 0x3e14242c, 0x3e142c14, 0x3e1c0404, 0x3e1c0c2c,
++    0x3e1c1c1c, 0x3e1c3404, 0x3e24140c, 0x3e24240c, 0x3e2c0404, 0x3e2c0414, 0x3e2c1424, 0x3e341c04
+diff --git a/host/include/tritfabric/iq3_signs_dev.inc b/host/include/tritfabric/iq3_signs_dev.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..eac2072329843460550b24d73997922254fe0006
+--- /dev/null
++++ b/host/include/tritfabric/iq3_signs_dev.inc
+@@ -0,0 +1,8 @@
++0, 129, 130, 3, 132, 5, 6, 135, 136, 9, 10, 139, 12, 141, 142, 15,
++    144, 17, 18, 147, 20, 149, 150, 23, 24, 153, 154, 27, 156, 29, 30, 159,
++    160, 33, 34, 163, 36, 165, 166, 39, 40, 169, 170, 43, 172, 45, 46, 175,
++    48, 177, 178, 51, 180, 53, 54, 183, 184, 57, 58, 187, 60, 189, 190, 63,
++    192, 65, 66, 195, 68, 197, 198, 71, 72, 201, 202, 75, 204, 77, 78, 207,
++    80, 209, 210, 83, 212, 85, 86, 215, 216, 89, 90, 219, 92, 221, 222, 95,
++    96, 225, 226, 99, 228, 101, 102, 231, 232, 105, 106, 235, 108, 237, 238, 111,
++    240, 113, 114, 243, 116, 245, 246, 119, 120, 249, 250, 123, 252, 125, 126, 255
+diff --git a/host/src/cuda/cuda_backend.cu b/host/src/cuda/cuda_backend.cu
+new file mode 100644
+index 0000000000000000000000000000000000000000..193d13fa6fc5e3084f62613402ac622ac69ccaab
+--- /dev/null
++++ b/host/src/cuda/cuda_backend.cu
+@@ -0,0 +1,300 @@
++#include "tritfabric/cuda_backend.hpp"
++
++#include <cuda_runtime.h>
++
++#include <algorithm>
++#include <cstring>
++#include <chrono>
++#include <cstdio>
++#include <deque>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++#include "tritfabric/gpu_kernels.hpp"
++
++namespace tritfabric::accel {
++namespace {
++
++#define TF_CUDA(call)                                                                                              \
++    do {                                                                                                           \
++        const cudaError_t e_ = (call);                                                                             \
++        if (e_ != cudaSuccess)                                                                                     \
++            throw std::runtime_error(std::string("CudaBackend: ") + #call + " failed: " + cudaGetErrorString(e_)); \
++    } while (0)
++
++constexpr int kTokChunk = 8;  // tokens per warp pass (accumulators in registers)
++
++// One warp = one row x kTokChunk tokens. Order of operations == gpu::matmul_twin (lane-strided fma, xor butterfly).
++__global__ void k_matmul(GgmlType type, const uint8_t* __restrict__ W, int64_t rb, int64_t k, int64_t rows, const float* __restrict__ act, int n,
++                         float* __restrict__ out) {
++    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
++    const int64_t r = static_cast<int64_t>(blockIdx.x) * (blockDim.x >> 5) + warp;
++    if (r >= rows) return;
++    const int t0 = blockIdx.y * kTokChunk;
++    const int nt = min(kTokChunk, n - t0);
++    const uint8_t* row = W + r * rb;
++    float acc[kTokChunk];
++#pragma unroll
++    for (int i = 0; i < kTokChunk; ++i) acc[i] = 0.0f;
++    for (int64_t e = lane; e < k; e += 32) {
++        const float w = gpu::weight_at(type, row, e);
++#pragma unroll
++        for (int i = 0; i < kTokChunk; ++i)
++            if (i < nt) acc[i] = fmaf(w, act[static_cast<int64_t>(t0 + i) * k + e], acc[i]);
++    }
++#pragma unroll
++    for (int i = 0; i < kTokChunk; ++i) {
++        float v = acc[i];
++        for (int off = 16; off > 0; off >>= 1) v += __shfl_xor_sync(0xFFFFFFFFu, v, off);
++        if (lane == 0 && i < nt) out[static_cast<int64_t>(t0 + i) * rows + r] = v;
++    }
++}
++
++}  // namespace
++
++struct CudaBackend::Impl {
++    struct Mat {
++        GgmlType type = GgmlType::F32;
++        int64_t k = 0, rb = 0, row_begin = 0, row_end = 0;
++        uint8_t* dev = nullptr;
++    };
++    struct Job {  // one submitted descriptor whose output is still on the device / in the staging buffer
++        float* out = nullptr;
++        int64_t ld_out = 0, row_begin = 0, rows = 0, n = 0;
++        const float* staged = nullptr;  // pinned [n][rows]
++    };
++    struct Batch {
++        uint64_t ticket = 0;
++        cudaEvent_t ev = nullptr;
++        std::vector<Job> jobs;
++    };
++
++    CudaOptions o;
++    std::string name = "cuda";
++    std::string dev_name;
++    cudaStream_t stream = nullptr;
++    std::vector<Mat> mats;
++    int64_t planned = 0, budget = 0, uploaded = 0;
++    // per-submit arena (pinned host staging in/out + device act/out), reset when nothing is in flight
++    size_t cap = 0, used_act = 0, used_out = 0;
++    float *h_act = nullptr, *h_out = nullptr, *d_act = nullptr, *d_out = nullptr;
++    std::vector<Job> pending;
++    std::deque<Batch> inflight;
++    uint64_t next_ticket = 1;
++    double wait_ms = 0;  // host time blocked on the GPU (the balance indicator: large = the GPU side is the slower one)
++    uint64_t waits = 0, submits = 0;
++    static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
++
++    void grow_arena(size_t need_act, size_t need_out) {
++        if (need_act <= cap && need_out <= cap) return;
++        drain_all();
++        free_arena();
++        cap = std::max<size_t>({cap * 2, need_act, need_out, size_t{1} << 20});  // floats
++        TF_CUDA(cudaMallocHost(&h_act, cap * 4));
++        TF_CUDA(cudaMallocHost(&h_out, cap * 4));
++        TF_CUDA(cudaMalloc(&d_act, cap * 4));
++        TF_CUDA(cudaMalloc(&d_out, cap * 4));
++    }
++    void free_arena() {
++        if (h_act) cudaFreeHost(h_act);
++        if (h_out) cudaFreeHost(h_out);
++        if (d_act) cudaFree(d_act);
++        if (d_out) cudaFree(d_out);
++        h_act = h_out = d_act = d_out = nullptr;
++    }
++    static void scatter(const std::vector<Job>& jobs) {
++        for (const Job& j : jobs)
++            for (int64_t t = 0; t < j.n; ++t) std::memcpy(j.out + t * j.ld_out + j.row_begin, j.staged + t * j.rows, static_cast<size_t>(j.rows) * 4);
++    }
++    void finish_batch(Batch& b) {
++        TF_CUDA(cudaEventSynchronize(b.ev));
++        scatter(b.jobs);
++        cudaEventDestroy(b.ev);
++    }
++    void drain_all() {
++        TF_CUDA(cudaStreamSynchronize(stream));
++        scatter(pending);
++        pending.clear();
++        for (Batch& b : inflight) {
++            scatter(b.jobs);
++            cudaEventDestroy(b.ev);
++        }
++        inflight.clear();
++        used_act = used_out = 0;
++    }
++};
++
++CudaBackend::CudaBackend(const CudaOptions& o) : p_(new Impl) {
++    p_->o = o;
++    TF_CUDA(cudaSetDevice(o.device));
++    cudaDeviceProp prop{};
++    TF_CUDA(cudaGetDeviceProperties(&prop, o.device));
++    p_->dev_name = prop.name;
++    p_->name = std::string("cuda:") + prop.name;
++    size_t free_b = 0, total_b = 0;
++    TF_CUDA(cudaMemGetInfo(&free_b, &total_b));
++    p_->budget = o.vram_budget_mb > 0 ? o.vram_budget_mb * 1048576 : static_cast<int64_t>(static_cast<double>(free_b) * 0.85);
++    TF_CUDA(cudaStreamCreateWithFlags(&p_->stream, cudaStreamNonBlocking));
++}
++
++CudaBackend::~CudaBackend() {
++    if (!p_) return;
++    if (!p_->o.quiet) std::printf("[gpu] %s: %llu submits, host blocked %.1f ms over %llu waits, %.0f MiB of weights uploaded\n", p_->dev_name.c_str(),
++                static_cast<unsigned long long>(p_->submits), p_->wait_ms, static_cast<unsigned long long>(p_->waits), static_cast<double>(p_->uploaded) / 1048576.0);
++    try {
++        p_->drain_all();
++    } catch (...) {
++    }
++    for (auto& m : p_->mats)
++        if (m.dev) cudaFree(m.dev);
++    p_->free_arena();
++    if (p_->stream) cudaStreamDestroy(p_->stream);
++}
++
++const char* CudaBackend::name() const noexcept { return p_->name.c_str(); }
++std::string CudaBackend::device_name() const { return p_->dev_name; }
++int64_t CudaBackend::planned_bytes() const { return p_->planned; }
++int64_t CudaBackend::budget_bytes() const { return p_->budget; }
++
++RowSplit CudaBackend::plan_rows(const char* nm, int32_t id, GgmlType type, int64_t n_rows, int64_t n_in) {
++    if (!gpu::supported(type)) throw std::invalid_argument(std::string("CudaBackend: unsupported weight type for ") + nm);
++    const bool lm = std::strcmp(nm, "output.weight") == 0;
++    const fpga::ShardSplit s = fpga::shard_row_split(nm, type, n_rows, lm, p_->o.plan);
++    if (id < 0) throw std::invalid_argument("CudaBackend::plan_rows: bad matrix id");
++    if (p_->mats.size() <= static_cast<size_t>(id)) p_->mats.resize(static_cast<size_t>(id) + 1);
++    Impl::Mat& m = p_->mats[static_cast<size_t>(id)];
++    m.type = type;
++    m.k = n_in;
++    m.rb = gpu::row_bytes(type, n_in);
++    m.row_begin = s.dev_begin;
++    m.row_end = s.dev_end;
++    p_->planned += (s.dev_end - s.dev_begin) * m.rb;
++    if (p_->planned > p_->budget)
++        throw std::runtime_error("CudaBackend: planned weight slices (" + std::to_string(p_->planned >> 20) + " MiB) exceed the VRAM budget (" +
++                                 std::to_string(p_->budget >> 20) + " MiB); lower --gpu-weight or raise --gpu-vram-mb");
++    return RowSplit{0, s.host_end, s.dev_begin, s.dev_end};
++}
++
++void CudaBackend::submit(const MatmulDescriptor* d, int n) {
++    Impl& P = *p_;
++    TF_CUDA(cudaSetDevice(P.o.device));
++    P.submits += static_cast<uint64_t>(n);
++    for (int i = 0; i < n; ++i) {
++        const MatmulDescriptor& x = d[i];
++        if (x.matrix_id < 0 || static_cast<size_t>(x.matrix_id) >= P.mats.size()) throw std::logic_error("CudaBackend::submit: unknown matrix");
++        Impl::Mat& m = P.mats[static_cast<size_t>(x.matrix_id)];
++        if (x.row_begin != m.row_begin || x.row_end != m.row_end) throw std::logic_error("CudaBackend::submit: rows differ from the plan");
++        const int64_t rows = m.row_end - m.row_begin;
++        if (rows <= 0) continue;
++        if (!m.dev) {  // first use: upload this GPU's slice in its GGUF encoding
++            if (!x.weight_host) throw std::logic_error("CudaBackend::submit: descriptor carries no host weights");
++            TF_CUDA(cudaMalloc(&m.dev, static_cast<size_t>(rows * m.rb)));
++            TF_CUDA(cudaMemcpy(m.dev, static_cast<const uint8_t*>(x.weight_host) + m.row_begin * m.rb, static_cast<size_t>(rows * m.rb),
++                               cudaMemcpyHostToDevice));
++            P.uploaded += rows * m.rb;
++        }
++        const size_t na = static_cast<size_t>(x.n * m.k), no = static_cast<size_t>(x.n * rows);
++        if (P.used_act + na > P.cap || P.used_out + no > P.cap) {
++            if (na > P.cap || no > P.cap) P.grow_arena(na, no);
++            else P.drain_all();
++        }
++        if (P.cap == 0) P.grow_arena(na, no);
++        float* ha = P.h_act + P.used_act;
++        float* da = P.d_act + P.used_act;
++        float* ho = P.h_out + P.used_out;
++        float* dout = P.d_out + P.used_out;
++        for (int64_t t = 0; t < x.n; ++t) std::memcpy(ha + t * m.k, x.act + t * x.ld_act, static_cast<size_t>(m.k) * 4);
++        TF_CUDA(cudaMemcpyAsync(da, ha, na * 4, cudaMemcpyHostToDevice, P.stream));
++        const dim3 block(128), grid(static_cast<unsigned>((rows + 3) / 4), static_cast<unsigned>((x.n + kTokChunk - 1) / kTokChunk));
++        k_matmul<<<grid, block, 0, P.stream>>>(m.type, m.dev, m.rb, m.k, rows, da, static_cast<int>(x.n), dout);
++        TF_CUDA(cudaGetLastError());
++        TF_CUDA(cudaMemcpyAsync(ho, dout, no * 4, cudaMemcpyDeviceToHost, P.stream));
++        P.used_act += na;
++        P.used_out += no;
++        P.pending.push_back(Impl::Job{x.out, x.ld_out, m.row_begin, rows, x.n, ho});
++    }
++}
++
++void CudaBackend::wait() {
++    const double t = Impl::now_ms();
++    p_->drain_all();
++    p_->wait_ms += Impl::now_ms() - t;
++    ++p_->waits;
++}
++
++uint64_t CudaBackend::take_ticket() {
++    Impl& P = *p_;
++    if (P.pending.empty()) return 0;
++    Impl::Batch b;
++    b.ticket = P.next_ticket++;
++    TF_CUDA(cudaEventCreateWithFlags(&b.ev, cudaEventDisableTiming));
++    TF_CUDA(cudaEventRecord(b.ev, P.stream));
++    b.jobs = std::move(P.pending);
++    P.pending.clear();
++    P.inflight.push_back(std::move(b));
++    return P.inflight.back().ticket;
++}
++
++void CudaBackend::wait_ticket(uint64_t t) {
++    Impl& P = *p_;
++    if (t == 0) return;
++    const double t0 = Impl::now_ms();
++    while (!P.inflight.empty() && P.inflight.front().ticket <= t) {
++        P.finish_batch(P.inflight.front());
++        P.inflight.pop_front();
++    }
++    P.wait_ms += Impl::now_ms() - t0;
++    ++P.waits;
++    if (P.inflight.empty() && P.pending.empty()) P.used_act = P.used_out = 0;
++}
++
++GpuRates probe_gpu_rates(int device, const uint8_t* w, int64_t rows, int64_t k, int reps) {
++    CudaOptions co;
++    co.device = device;
++    co.quiet = true;
++    co.plan.split = fpga::default_split_for_gpu_only(1.0);
++    co.plan.shard_index = 0;
++    co.plan.shard_count = 1;
++    co.plan.gpu_shard = 0;
++    CudaBackend b(co);
++    const int64_t small_rows = 64;
++    const RowSplit big = b.plan_rows("blk.3.attn_q.weight", 0, GgmlType::Q4_K, rows, k);
++    const RowSplit sml = b.plan_rows("blk.3.attn_k.weight", 1, GgmlType::Q4_K, small_rows, k);
++    std::vector<float> act(static_cast<size_t>(k), 0.25f), out(static_cast<size_t>(rows));
++    auto run = [&](const RowSplit& rs, int id, int64_t n_out, int n_calls) {
++        MatmulDescriptor d;
++        d.batch = 1;
++        d.m = rs.dev_end - rs.dev_begin;
++        d.n = 1;
++        d.k = k;
++        d.row_begin = rs.dev_begin;
++        d.row_end = rs.dev_end;
++        d.n_total = 1;
++        d.matrix_id = id;
++        d.act = act.data();
++        d.ld_act = k;
++        d.out = out.data();
++        d.ld_out = n_out;
++        d.type = GgmlType::Q4_K;
++        d.weight_host = w;
++        d.n_out_full = n_out;
++        for (int i = 0; i < n_calls; ++i) {
++            b.submit(&d, 1);
++            b.wait();
++        }
++    };
++    auto timed = [&](const RowSplit& rs, int id, int64_t n_out, int n_calls) {
++        run(rs, id, n_out, 2);  // warm-up: lazy weight upload, arena allocation
++        const auto t0 = std::chrono::steady_clock::now();
++        run(rs, id, n_out, n_calls);
++        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / n_calls;
++    };
++    GpuRates r;
++    const double t_big = timed(big, 0, rows, reps);
++    r.rows_per_s = static_cast<double>(big.dev_end - big.dev_begin) / t_big;
++    r.latency_s = timed(sml, 1, small_rows, reps * 10);
++    return r;
++}
++
++}  // namespace tritfabric::accel
+diff --git a/host/tests/test_gpu_pool.cpp b/host/tests/test_gpu_pool.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..420466adb105d46947dd8e533afea0c1852a9a01
+--- /dev/null
++++ b/host/tests/test_gpu_pool.cpp
+@@ -0,0 +1,226 @@
++// GPU-pool tests that need neither a GPU nor the model: the kernels' math (via its CPU twin) against the host's own
++// dequantisation, and the weighted shard arithmetic the GPU and the boards must agree on.
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#include "tritfabric/fpga_packer.hpp"
++#include "tritfabric/gpu_kernels.hpp"
++#include "tritfabric/iq3_tables.hpp"
++#include "tritfabric/kernels.hpp"
++
++using namespace tritfabric;
++
++static int g_fail = 0;
++#define CHECK(c, msg)                                                          \
++    do {                                                                       \
++        if (!(c)) {                                                            \
++            std::printf("[FAIL] %s  (%s:%d)\n", msg, __FILE__, __LINE__);     \
++            ++g_fail;                                                          \
++        }                                                                      \
++    } while (0)
++
++// Verbatim logic of ggml's dequantize_row_iq3_xxs (llama.cpp @ 7a7142b, MIT): the reference the GPU kernel must equal.
++static void ref_dequantize_row_iq3_xxs(const uint8_t* xb, float* y, int64_t k) {
++    const int64_t nb = k / 256;
++    uint32_t aux32;
++    for (int64_t i = 0; i < nb; i++) {
++        const uint8_t* blk = xb + i * 98;
++        const float d = gpu::half_bits_to_float(static_cast<uint16_t>(blk[0] | (blk[1] << 8)));
++        const uint8_t* qs = blk + 2;
++        const uint8_t* scales_and_signs = qs + 256 / 4;
++        for (int ib32 = 0; ib32 < 256 / 32; ++ib32) {
++            std::memcpy(&aux32, scales_and_signs + 4 * ib32, sizeof(uint32_t));
++            const float db = d * (0.5f + (aux32 >> 28)) * 0.5f;
++            for (int l = 0; l < 4; ++l) {
++                const uint8_t signs = iq3::kSigns[(aux32 >> 7 * l) & 127];
++                const uint8_t* grid1 = reinterpret_cast<const uint8_t*>(iq3::kGrid + qs[2 * l + 0]);
++                const uint8_t* grid2 = reinterpret_cast<const uint8_t*>(iq3::kGrid + qs[2 * l + 1]);
++                for (int j = 0; j < 4; ++j) {
++                    y[j + 0] = db * grid1[j] * (signs & iq3::kMask[j + 0] ? -1.f : 1.f);
++                    y[j + 4] = db * grid2[j] * (signs & iq3::kMask[j + 4] ? -1.f : 1.f);
++                }
++                y += 8;
++            }
++            qs += 8;
++        }
++    }
++}
++
++static uint16_t f32_to_half_bits(float f) {  // round-to-nearest-even, finite inputs only
++    uint32_t u;
++    std::memcpy(&u, &f, 4);
++    const uint32_t sign = (u >> 16) & 0x8000u;
++    int32_t e = static_cast<int32_t>((u >> 23) & 0xFF) - 127 + 15;
++    uint32_t m = u & 0x7FFFFFu;
++    if (e <= 0) return static_cast<uint16_t>(sign);
++    if (e >= 31) return static_cast<uint16_t>(sign | 0x7BFF);
++    uint32_t h = (static_cast<uint32_t>(e) << 10) | (m >> 13);
++    if ((m & 0x1FFFu) > 0x1000u || ((m & 0x1FFFu) == 0x1000u && (h & 1))) ++h;
++    return static_cast<uint16_t>(sign | h);
++}
++
++int main() {
++    std::mt19937 rng(11);
++    std::uniform_real_distribution<float> U(-1.f, 1.f);
++    std::uniform_int_distribution<int> B(0, 255);
++    const int64_t K = 768;  // 3 super-blocks
++    const int64_t ROWS = 7;
++    const int NT = 3;
++    std::vector<float> act(static_cast<size_t>(NT * K));
++    for (float& v : act) v = U(rng);
++
++    // ---- every format: element-wise dequant equals the host's, and the twin's dot is close to a double reference ----
++    for (GgmlType type : {GgmlType::F32, GgmlType::BF16, GgmlType::Q4_K, GgmlType::Q6_K, GgmlType::IQ3_XXS}) {
++        const int64_t rb = gpu::row_bytes(type, K);
++        std::vector<uint8_t> W(static_cast<size_t>(ROWS * rb));
++        for (uint8_t& b : W) b = static_cast<uint8_t>(B(rng));
++        if (type == GgmlType::F32 || type == GgmlType::BF16)  // finite, moderate values
++            for (int64_t i = 0; i < ROWS * K; ++i) {
++                const float v = U(rng);
++                if (type == GgmlType::F32) std::memcpy(&W[static_cast<size_t>(i * 4)], &v, 4);
++                else {
++                    uint32_t u;
++                    std::memcpy(&u, &v, 4);
++                    const uint16_t h = static_cast<uint16_t>(u >> 16);
++                    std::memcpy(&W[static_cast<size_t>(i * 2)], &h, 2);
++                }
++            }
++        for (int64_t r = 0; r < ROWS; ++r)  // sane half scales (random bytes would give inf / nan)
++            for (int64_t b = 0; b < K / 256; ++b) {
++                uint8_t* blk = &W[static_cast<size_t>(r * rb + b * (type == GgmlType::Q4_K ? 144 : type == GgmlType::Q6_K ? 210 : 98))];
++                if (type == GgmlType::Q4_K) {
++                    const uint16_t d = f32_to_half_bits(0.01f * (1 + B(rng) % 5)), m = f32_to_half_bits(0.02f * (1 + B(rng) % 5));
++                    std::memcpy(blk, &d, 2);
++                    std::memcpy(blk + 2, &m, 2);
++                } else if (type == GgmlType::Q6_K) {
++                    const uint16_t d = f32_to_half_bits(0.005f * (1 + B(rng) % 5));
++                    std::memcpy(blk + 208, &d, 2);
++                } else if (type == GgmlType::IQ3_XXS) {
++                    const uint16_t d = f32_to_half_bits(0.003f * (1 + B(rng) % 5));
++                    std::memcpy(blk, &d, 2);
++                }
++            }
++        if (type == GgmlType::Q4_K || type == GgmlType::Q6_K || type == GgmlType::IQ3_XXS) {
++            std::vector<float> ref(static_cast<size_t>(K));
++            bool same = true;
++            for (int64_t r = 0; r < ROWS && same; ++r) {
++                if (type == GgmlType::Q4_K) kern::dequant_row_q4_K(reinterpret_cast<const BlockQ4_K*>(&W[static_cast<size_t>(r * rb)]), ref.data(), K);
++                else if (type == GgmlType::Q6_K) kern::dequant_row_q6_K(reinterpret_cast<const BlockQ6_K*>(&W[static_cast<size_t>(r * rb)]), ref.data(), K);
++                else ref_dequantize_row_iq3_xxs(&W[static_cast<size_t>(r * rb)], ref.data(), K);
++                for (int64_t e = 0; e < K; ++e)
++                    if (gpu::weight_at(type, &W[static_cast<size_t>(r * rb)], e) != ref[static_cast<size_t>(e)]) {
++                        same = false;
++                        std::printf("  %s row %lld elem %lld: gpu %.9g host %.9g\n", ggml_type_name(type), static_cast<long long>(r),
++                                    static_cast<long long>(e), gpu::weight_at(type, &W[static_cast<size_t>(r * rb)], e), ref[static_cast<size_t>(e)]);
++                        break;
++                    }
++            }
++            CHECK(same, "GPU dequantisation equals the host's bit for bit");
++        }
++        std::vector<float> out(static_cast<size_t>(NT * ROWS), -1.f);
++        gpu::matmul_twin(type, W.data(), K, 2, ROWS, act.data(), K, NT, out.data(), ROWS);  // rows [2, 7) only
++        double worst = 0;
++        for (int64_t r = 2; r < ROWS; ++r)
++            for (int t = 0; t < NT; ++t) {
++                double ref = 0, mag = 0;
++                for (int64_t e = 0; e < K; ++e) {
++                    const double w = gpu::weight_at(type, &W[static_cast<size_t>(r * rb)], e);
++                    ref += w * act[static_cast<size_t>(t * K + e)];
++                    mag += std::fabs(w * act[static_cast<size_t>(t * K + e)]);
++                }
++                worst = std::max(worst, std::fabs(out[static_cast<size_t>(t * ROWS + r)] - ref) / (mag + 1e-30));
++            }
++        std::printf("  %-5s twin dot vs double reference: worst error %.2e of sum|w*a|\n", ggml_type_name(type), worst);
++        CHECK(worst < 1e-5, "twin dot is within float accumulation error");
++        CHECK(out[0] == -1.f && out[1] == -1.f, "rows outside [row_begin, row_end) are not touched");
++        CHECK(gpu::supported(type) && gpu::row_bytes(type, K) == rb, "supported / row_bytes");
++    }
++    CHECK(!gpu::supported(GgmlType::Q8_0) && !gpu::supported(GgmlType::PTQ1_0), "other types are not claimed");
++    CHECK(sizeof(BlockIQ3_XXS) == 98 && gpu::row_bytes(GgmlType::IQ3_XXS, 256) == 98 && ggml_type_block_size(GgmlType::IQ3_XXS) == 256, "IQ3_XXS geometry");
++    {   // IQ3_XXS is GPU-only: the GPU shard owns every row, boards and host none
++        fpga::PlanOptions o;
++        o.shard_count = 3;
++        o.expert_shards = 2;
++        o.shard_weights = {1, 1, 5};
++        for (int i = 0; i < 3; ++i) {
++            o.shard_index = i;
++            const fpga::ShardSplit s = fpga::shard_row_split("blk.1.ffn_up_shexp.weight", GgmlType::IQ3_XXS, 1000, false, o);
++            CHECK(i < 2 ? (s.host_end == 1000 && s.dev_begin == 1000 && s.dev_end == 1000) : (s.host_end == 0 && s.dev_begin == 0 && s.dev_end == 1000),
++                  "IQ3_XXS rows all on the GPU shard");
++        }
++        o.expert_shards = 0;
++        bool threw = false;
++        try { fpga::shard_row_split("x.weight", GgmlType::IQ3_XXS, 1000, false, o); } catch (const std::runtime_error&) { threw = true; }
++        CHECK(threw, "IQ3_XXS without a GPU in the pool is rejected");
++    }
++
++    // ---- weighted shards ----
++    for (int64_t g : {2, 12}) {
++        for (std::vector<double> w : {std::vector<double>{1, 1, 1, 5}, {1, 5}, {1, 1, 1}, {1, 1, 1, 1, 1, 7.5}}) {
++            for (int64_t units : {0, 1, 7, 100, 4096}) {
++                const int64_t D = units * g;
++                int64_t pos = 0;
++                bool ok = true;
++                for (int i = 0; i < static_cast<int>(w.size()); ++i) {
++                    const fpga::ShardRange r = fpga::shard_rows_weighted(D, g, i, w);
++                    ok = ok && r.offset == pos && r.rows >= 0 && r.rows % g == 0;
++                    pos += r.rows;
++                }
++                CHECK(ok && pos == D, "weighted shards tile [0, D) in granules");
++            }
++            const int64_t D = 4096 * g;
++            double tot = 0;
++            for (double x : w) tot += x;
++            const fpga::ShardRange last = fpga::shard_rows_weighted(D, g, static_cast<int>(w.size()) - 1, w);
++            const double want = w.back() / tot;
++            CHECK(std::fabs(static_cast<double>(last.rows) / static_cast<double>(D) - want) < 0.002, "last shard gets its weight share");
++        }
++    }
++    // shard_row_split: the boards' and the GPU's view of one matrix tile [host_end, M) with no gap
++    for (const char* nm : {"blk.3.attn_q.weight", "blk.5.ssm_out.weight"})
++        for (GgmlType ty : {GgmlType::Q4_K, GgmlType::Q6_K, GgmlType::BF16, GgmlType::F32}) {
++            fpga::PlanOptions o;
++            o.split = fpga::default_split_for_cards(6);
++            o.shard_count = 3;
++            o.shard_weights = {1, 1, 5};
++            o.expert_shards = 2;
++            int64_t pos = -1, he = -1;
++            bool ok = true;
++            for (int i = 0; i < 3; ++i) {
++                o.shard_index = i;
++                const fpga::ShardSplit s = fpga::shard_row_split(nm, ty, 4096 + 12, false, o);
++                if (s.dev_end == s.dev_begin) continue;
++                if (pos < 0) {
++                    he = s.host_end;
++                    ok = ok && s.dev_begin == he;
++                } else {
++                    ok = ok && s.host_end == he && s.dev_begin == pos;
++                }
++                pos = s.dev_end;
++            }
++            CHECK(ok && (pos < 0 || pos == 4096 + 12), "shard splits of the pool are consecutive and end at M");
++        }
++    {   // GPU alone: one shard that is the GPU; it takes `share` of the rows of the big classes, none of the tiny ones
++        fpga::PlanOptions o;
++        o.split = fpga::default_split_for_gpu_only(0.8);
++        o.shard_count = 1;
++        o.gpu_shard = 0;
++        const fpga::ShardSplit big = fpga::shard_row_split("blk.3.attn_q.weight", GgmlType::Q4_K, 8192, false, o);
++        CHECK(big.host_end + (big.dev_end - big.dev_begin) == 8192 && big.dev_begin == big.host_end && std::fabs((8192.0 - big.host_end) / 8192.0 - 0.8) < 0.01,
++              "GPU-only: the GPU takes ~80 % of a big matrix");
++        const fpga::ShardSplit tiny = fpga::shard_row_split("blk.3.ffn_gate_inp.weight", GgmlType::F32, 256, false, o);
++        CHECK(tiny.dev_end == tiny.dev_begin, "GPU-only: tiny F32 matrices stay on the host");
++        const fpga::ShardSplit iq = fpga::shard_row_split("blk.3.x.weight", GgmlType::IQ3_XXS, 1000, false, o);
++        CHECK(iq.host_end == 0 && iq.dev_end == 1000, "GPU-only: IQ3_XXS rows are all on the GPU");
++    }
++    {
++        const fpga::SplitConfig sp = fpga::default_split_for_gpu_pool(3, 5.0);
++        CHECK(sp[fpga::SplitClass::Q4K] > 0.96 && sp[fpga::SplitClass::LmHead] > 0.96 && sp[fpga::SplitClass::F32] == 0.5,
++              "GPU-pool split leaves the host a sliver of the big classes and keeps the small ones");
++    }
++    std::printf(g_fail ? "[FAIL] %d check(s) failed\n" : "[PASS] gpu pool\n", g_fail);
++    return g_fail ? 1 : 0;
++}

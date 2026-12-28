@@ -120,7 +120,7 @@ def program(name):
     for d in BUILDS:
         if os.access(d + "/" + name, os.X_OK):
             return d + "/" + name
-    raise SystemExit("board: %s is not built: ninja -C build-linux %s" % (name, name))
+    raise SystemExit("board: %s is not built: bin/bun-engine build-host" % name)
 
 
 def counted():
@@ -148,7 +148,7 @@ def ranking():
 
 def rank(files):
     """counts the experts that the model uses for these texts"""
-    texts = files or [ROOT + "/" + f for f in ("docs/architecture.md", "research_notes/Mehr Nutzen für die FPGAs/bericht.md", "host/src/state_cache.cpp", "scripts/cluster.py",
+    texts = files or [ROOT + "/" + f for f in ("docs/architecture.md", "research_notes/Mehr Nutzen für die FPGAs/bericht.md", "scripts/pools.py", "scripts/cluster.py",
                                                "docs/faq.md")]
     for f in texts:
         if not os.path.isfile(f):

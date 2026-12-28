@@ -24,8 +24,8 @@ bin/bun-engine download muse
 bin/bun-engine muse --ctx 16384
 ```
 
-- **Boards:** not usable with the ternary files yet; `muse.py` gives them Q4_K layers only. The weights could be repacked for them without loss (`host/include/bun_engine/tq1_repack.hpp`), the rest is not built.
-- **Speed** (`scripts/estimate_tps.py`), RTX 2060 + GTX 1660: hybrid 9-12 tok/s, pure about 23. Estimates; nobody has measured CUDA's ternary
+- **Boards:** not usable with the ternary files yet; `muse.py` gives them Q4_K layers only. The weights could be repacked for them without loss (`third_party/tritfabric/host/include/tritfabric/tq1_repack.hpp`), the rest is not built.
+- **Speed** (`benchmarks/estimate_tps.py`), RTX 2060 + GTX 1660: hybrid 9-12 tok/s, pure about 23. Estimates; nobody has measured CUDA's ternary
   kernels on these cards.
 - **Tested:** `tests/bantam/muse_check.py --ternary --cards 0`: a small random TQ1_0 model on CPU, 16 of 16 tokens equal. Not tested: the real
   files, CUDA.
@@ -42,7 +42,7 @@ bin/bun-engine muse --ctx 16384
 | + GTX 1660 | 15 | 25 | 34 |
 | + RTX 2060 | 18 | 25 | 34 |
 
-tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`scripts/estimate_tps.py`); the model is crude and
+tok/s, 16K, no draft model, no boards. **Estimates, nothing measured** (`benchmarks/estimate_tps.py`); the model is crude and
 assumes enough RAM.
 
 - **The figures of the 3060 are probably too high.** The same simple model gives 26 tok/s for the IQ3_XXS file below, where 21 were measured.
@@ -260,7 +260,7 @@ together. With one board it is large enough that all remaining layers fit.
 
 ## Expected speed
 
-For the Q4_K file. **Estimates, nothing measured** (`scripts/estimate_tps.py`): RTX 2060 + GTX 1660, 16K, no draft model.
+For the Q4_K file. **Estimates, nothing measured** (`benchmarks/estimate_tps.py`): RTX 2060 + GTX 1660, 16K, no draft model.
 
 | Boards | Layers on GPUs / boards / CPU alone | Boards only (`--cpu-rows 0`) | CPU share (default) | With the CPU share |
 |---:|---:|---:|---:|---:|
@@ -290,7 +290,7 @@ GPUs, so the boards get more layers. With `serve`, a long prompt of one user doe
 
 ## How the boards compute it
 
-`host/src/bantam/dense_ffn.cpp`, no new bitstream. The core has two limits for Q4_K: at most 4,096 columns, and activation rows in whole
+`third_party/tritfabric/host/src/bantam/dense_ffn.cpp`, no new bitstream. The core has two limits for Q4_K: at most 4,096 columns, and activation rows in whole
 32-byte beats, i.e. columns in steps of 2,048. So the matrices are cut into column segments, the last one padded with zeros, and the host
 adds the partial sums. The padding costs 16 % of the boards' time and memory.
 

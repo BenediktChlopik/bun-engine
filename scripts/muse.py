@@ -45,7 +45,7 @@ WORDS = 2**25 - 8  # per board and channel
 
 
 def cpu_rows(rows, share):
-    """rows per channel that the CPU computes: the same formula as cpu_rows in host/src/bantam/dense_ffn.cpp"""
+    """rows per channel that the CPU computes: the same formula as cpu_rows in third_party/tritfabric/host/src/bantam/dense_ffn.cpp"""
     return min(int(share * (rows // 4) + 0.5), rows // 4 - 1) * 4
 
 
@@ -58,7 +58,7 @@ def board_words(n_embd, n_ff, boards, share=0.0):
 
 
 def capacity(n_embd, n_ff, boards, share=0.0):
-    """layers that the boards hold: the same formula as layer_capacity in host/src/bantam/dense_ffn.cpp"""
+    """layers that the boards hold: the same formula as layer_capacity in third_party/tritfabric/host/src/bantam/dense_ffn.cpp"""
     if not boards or n_embd % 256 or n_ff % 256:
         return 0
     return WORDS // board_words(n_embd, n_ff, boards, share)

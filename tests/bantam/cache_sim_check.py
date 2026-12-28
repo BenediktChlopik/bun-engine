@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""scripts/cache_sim.py on small synthetic traces whose right answer is known. No model and no GPU needed.
+"""benchmarks/cache_sim.py on small synthetic traces whose right answer is known. No model and no GPU needed.
 
 usage: cache_sim_check.py [--llama LLAMA_CPP_DIR --recorder ROUTER_TRACE]
-With --llama and --recorder (scripts/router_trace.cpp, built) also against the real engine: a tiny random MoE model, a CPU RPC server in place of the
+With --llama and --recorder (benchmarks/router_trace.cpp, built) also against the real engine: a tiny random MoE model, a CPU RPC server in place of the
 GPU. The recorder and the engine's own trace must hold the same ids, and the simulator must count the engine's hits and misses exactly.
 """
 import argparse
@@ -19,7 +19,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "benchmarks"))
 import cache_sim as cs  # noqa: E402
 
 ap = argparse.ArgumentParser()

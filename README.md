@@ -353,7 +353,7 @@ Quality and the other files: [docs/muse.md](docs/muse.md#the-model-files).
 
 ---
 
-Sections 3-6 are about the ternary model (7 and later cover both kinds): the `host/` engine runs ONE model, `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary, GGUF, 23.5 GB). Other models and
+Sections 3-6 are about the ternary model (7 and later cover both kinds): the `third_party/tritfabric/host/` engine runs ONE model, `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary, GGUF, 23.5 GB). Other models and
 other quantisations do not load in it. That engine runs host-only (CPU) or with Microsoft FPGA 1768 boards (PCI `1172:E003`)
 and optionally an NVIDIA GPU. **For the ternary path, host-only is the baseline: get it working first.**
 
@@ -472,7 +472,8 @@ export ROOT="$PWD"
 git log --oneline | head -3
 ```
 
-Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exist.
+Check: `ls "$ROOT/bin/bun-engine" "$ROOT/scripts/start_server.sh"` both exist. The engines are not in the repository, only our patches: every build
+fetches the recorded version and patches it.
 
 #### Recorded versions (27 December 2026)
 
@@ -481,30 +482,28 @@ Check: `ls "$ROOT/host/CMakeLists.txt" "$ROOT/scripts/start_server.sh"` both exi
 | llama.cpp | b13729 | `a7309679fed956cbe27856a5e013835b8c658db5` |
 | Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
 | RustingStrata | v1.9.1 with [our patches](patches/rustingstrata/README.md), held on purpose ([why](#rustingstrata-the-third-engine)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
-| Bantam | your fork | `5e0d78bb08b51de05227965706634ca16803224d` |
+| TritFabric (own engine and boards) | main, 16 December 2026 | `226e6ebb3290f54bfbf67be2c54cd452e4ab20bf` |
+| Bantam | your fork: its launcher `run.sh` and the model download; its engine changes are llama.cpp patches 07-10, 15 and 16 | `5e0d78bb08b51de05227965706634ca16803224d` |
 
 A new release upstream changes nothing here: an engine moves only when this repository records another commit. `strata setup` takes the
 ready-made engine of exactly that release, or compiles the recorded source (then it needs the CUDA toolkit and CMake).
-`git ls-files -s third_party/llama.cpp third_party/strata third_party/rustingstrata` shows what your copy records.
+`git ls-files -s third_party` shows what your copy records.
 
 If an update broke something, go back:
 
 ```bash
 git log --oneline -- third_party patches        # find the last commit that worked
-git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llama.cpp third_party/strata third_party/rustingstrata
+git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llama.cpp third_party/strata third_party/rustingstrata third_party/tritfabric
 bin/bun-engine build && bin/bun-engine strata setup
 ```
 
 ### 3. Build (host-only, always)
 
 ```bash
-cmake -S host -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
-ninja -C build-linux
+bin/bun-engine build-host          # fetches TritFabric, puts patches/tritfabric on it, builds into build-linux/
 ```
 
-- The full build takes a while on 2 cores; build only what you need first:
-  `ninja -C build-linux bun-engine bun-engine-server fpga_pack_weights bench_decode_profile tf_cpu_speed`.
-- Optional speedups, same flags as upstream: `-DBUN_ENGINE_ENABLE_THINLTO=ON`, `-DBUN_ENGINE_PGO_GEN=ON` / `-DBUN_ENGINE_PGO_USE=ON`.
+- Further words are cmake options, the same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
 
 Checks (no model needed; all must print PASS / PASSED):
 
@@ -623,7 +622,7 @@ The new core ([reference](#new-fpga-core-the-whole-model-on-the-boards)) is only
    ```
 3. **Probe bitstream**, one board. Needs Quartus Prime Pro 25.1 with a licence (ask the human) and several hours:
    ```bash
-   fpga/shell/make_nc_probe.sh         # writes nc_probe.qsf and prints the build commands
+   third_party/tritfabric/fpga/shell/make_nc_probe.sh   # writes nc_probe.qsf and prints the build commands
    build-linux/nc_probe --live         # after the HUMAN has loaded nc_probe.sof and rebooted warm. Goal: "PASS" and at least 30 GB/s with IQ3_XXS and 8 tokens
    ```
    The build has never been tried. If Quartus reports an error in `nc_prims.sv` (DSP blocks), report the message word for word.
@@ -1510,7 +1509,7 @@ on a GPU so far**: expect first-build errors and report them verbatim.
 GPU only, no boards yet (host + GPU; `--gpu` without `--fpga`):
 
 ```bash
-cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON && ninja -C build-linux
+bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
 BACKEND=gpu scripts/start_server.sh fg
 ```
 At start-up it prints `[gpu] balance: host ... GPU ... -> share ...` (it measures both and balances the row split so they
@@ -1519,8 +1518,7 @@ finish together; `GPU_SHARE=0.8` forces a fixed share). Boards later: see below.
 With boards (the GPU is an additional shard):
 
 ```bash
-cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON
-ninja -C build-linux
+bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
 build-linux/fpga_pack_weights ... --out-dir runs/fpga-images-rebal --cards 3 --gpu-weight 5
 GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh fg
 ```
@@ -1648,7 +1646,7 @@ Not sure? Start without FPGAs and let `strata tune` find the settings ([Start](#
 | GTX 1660 | 34-48 | 42-60 | 30-43 | 37-54 |
 
 - Nobody has published a run with these cards. A laptop RTX 3060 (6 GB, about as fast as a 2060) reached 54-75
-  ([report](https://github.com/niko1221/strata/issues/9394)). `scripts/estimate_strata.py` prints the calculation.
+  ([report](https://github.com/niko1221/strata/issues/9394)). `benchmarks/estimate_strata.py` prints the calculation.
 - A full 256K window costs about 13 %: only the last 32K tokens stay on the card, and only part of the window is read per word.
   `strata tune` tries the speed switches; `--kv q4_0` halves the window's memory and changes answers a little.
 
@@ -1834,10 +1832,10 @@ What this fork adds to [TritFabric](https://github.com/flufy3d/TritFabric):
 bin/bun-engine bench --runs 3 --german --json result.json      # median and range, draft acceptance, every run saved
 bin/bun-engine measure muse                                    # start, measure and stop one setting after another; also "qwen"
 bin/bun-engine cpu-speed                                       # how fast the CPU can help the boards
-python3 scripts/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
-python3 scripts/count_launches.py --help                       # GPU kernel launches per token, without a GPU
-python3 scripts/estimate_bitstream.py                          # what a new FPGA bitstream could gain
-python3 scripts/estimate_strata.py                             # speed model for Strata, compared with published runs
+python3 benchmarks/cache_sim.py sim TRACE --cache 22%             # expert cache policies on a router trace (docs/bantam.md)
+python3 benchmarks/count_launches.py --help                       # GPU kernel launches per token, without a GPU
+python3 benchmarks/estimate_bitstream.py                          # what a new FPGA bitstream could gain
+python3 benchmarks/estimate_strata.py                             # speed model for Strata, compared with published runs
 bin/bun-engine board table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
 bin/bun-engine lora compare tasks.jsonl --json result.json     # tasks with and without a LoRA adapter (docs/lora.md)
 ```
@@ -1860,7 +1858,7 @@ More: [troubleshooting](#9-troubleshooting).
 
 [GPU + FPGA in detail](docs/bantam.md) · [Muse Glimmer](docs/muse.md) · [several boards](docs/multicard.md) · [Linux port](docs/linux.md) · [own server](docs/server.md) ·
 [FAQ](docs/faq.md) · [architecture](docs/architecture.md) · [answer quality](reports/quality-benchmarks.md) ·
-[original README](docs/README-upstream-windows.md)
+[original README](https://github.com/flufy3d/TritFabric/blob/226e6eb/README.md)
 
 **Credits:** [flufy3d/TritFabric](https://github.com/flufy3d/TritFabric) (engine, FPGA design),
 [mohamed-rabee3/bantam](https://github.com/mohamed-rabee3/bantam) (35B on a 6 GB card), the Qwen team,
@@ -2150,7 +2148,7 @@ projects this one builds on. Setups differ in card, model file, RAM and prompt, 
 
 Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K window. Sources: issues
 [#23](https://github.com/BenediktChlopik/bun-engine/issues/23), [#24](https://github.com/BenediktChlopik/bun-engine/issues/24),
-[#25](https://github.com/BenediktChlopik/bun-engine/issues/25), [#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) and gredo11dev's files in [`bench/`](bench/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
+[#25](https://github.com/BenediktChlopik/bun-engine/issues/25), [#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) and gredo11dev's files in [`bench/`](benchmarks/gtx1660-strata/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
 
 | Engine and model file | MTP | Decode | Prefill, cold | First token, warm | RAM | VRAM |
 |---|---|---:|---:|---:|---:|---:|
@@ -2162,7 +2160,7 @@ Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K wi
 | the same | off | 23.6-25.7 | 134.9 | | 19 Gi | 5.3 Gi |
 | Strata through `strata.py`, UD-IQ3_XXS GGUF | on / off | about 32-34 | about 137 | 0.10 s | 22 Gi | 5174 MiB |
 
-Single runs through `bench/run.sh`, 256 generated tokens after a warm-up:
+Single runs through [`benchmarks/gtx1660-strata/run.sh`](benchmarks/gtx1660-strata/qwen4-slow-gtx1660.md), 256 generated tokens after a warm-up:
 
 | Profile | Series | Run 1 | Run 2 |
 |---|---|---:|---:|
@@ -3631,9 +3629,8 @@ One executable from one `nix build` that starts no second program.
 |---|---|
 | the Python command line `bin/bun-engine` | a small program of ours with the 7 commands and the web page |
 | `llama-server`, `tandem-server`, `llama-fit-params`, `llama-quantize`, `ggml-rpc-server` | our one llama.cpp, linked in |
-| Bantam's llama.cpp (FPGA boards) | linked in with its names hidden, or left out (decision C) |
 | the Strata engine and its Python server | the engine linked in; the server: decision A |
-| the FPGA plugin and the programs from `host/` | linked in, behind `start`, `get` and `bench` |
+| the FPGA plugin and the programs from `third_party/tritfabric/host/` | linked in, behind `start`, `get` and `bench` |
 | NeuTTS Mini 1, a Python package | through its C interface (not checked) |
 | tests and benchmarks | stay separate |
 
@@ -3651,7 +3648,8 @@ and are applied to a copy by every build.
 |---|---|---|
 | llama.cpp | `ggml-org/llama.cpp` | `patches/llama.cpp` |
 | Strata | `Niko1221/Strata` | `patches/strata` |
-| Bantam | `BenediktChlopik/bantam` | none |
+| TritFabric | `flufy3d/TritFabric` | `patches/tritfabric` |
+| Bantam (launcher and download only) | `BenediktChlopik/bantam` | none; its engine changes are in `patches/llama.cpp` |
 
 `scripts/update_engine.py NAME` moves an engine to a newer version, builds and tests, and changes nothing if a patch no longer fits. A GitHub job
 does the same every day and opens a pull request; `main` changes only when you merge it. The tests run on tiny models **without a GPU**, so try a
@@ -3875,9 +3873,9 @@ On `main`, without a step above. None of this has run with the real files on a G
       Never on the FABLE-5 traces.
 - [ ] **Other ternary models:** `bin/bun-engine ternary` ([docs](docs/ternary.md)) is not tested with a released model, the CUDA kernels or a real
       download.
-- [ ] **Docker images** ([steps](#11-docker-linux-host-only)): written, never built. They hold `host/`, the AitherZeal path, which
+- [ ] **Docker images** ([steps](#11-docker-linux-host-only)): written, never built. They hold `third_party/tritfabric/host/`, the AitherZeal path, which
       needs more RAM than this PC has.
-- [ ] **GPU backend of `host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): compiles and links since 27 December 2026
+- [ ] **GPU backend of `third_party/tritfabric/host/`** (`BUN_ENGINE_CUDA=ON`, [docs](docs/gpu-pool.md)): compiles and links since 27 December 2026
       (nvcc 13.0, sm_75, after three small fixes); never run on a card. AitherZeal only, too.
 - [ ] **llama.cpp with tandem.cpp's changes:** compile checked only, never run on a GPU.
 
@@ -3960,7 +3958,7 @@ Total tok/s of all users, estimated ([report](<reports/FPGA architectures for th
 | New engine, 8 tokens per pass | 7.7 / 9.5 / 10.8 | 20-23 / 23-26 / 25-29 | 27-34 / 30-37 / 31-40 |
 
 - [ ] **Four user slots in the new core**, designed in from the start. More users add little; 4 boards alone hold about 6 at 16K.
-  [Design](fpga/rtl/nc/README.md#several-users); the linear attention takes several users (simulated), the rest comes with the sequencer.
+  [Design](docs/new-fpga-core.md#several-users); the linear attention takes several users (simulated), the rest comes with the sequencer.
 
 #### Other ideas for the boards
 
@@ -3996,7 +3994,7 @@ over the weights, because DDR4 is the limit. The RTX 2060 guesses (DFlash2). It 
 <details>
 <summary>Where the time goes and what changes it</summary>
 
-One step of 8 tokens, ms (`scripts/estimate_newcore.py`):
+One step of 8 tokens, ms (`benchmarks/estimate_newcore.py`):
 
 | Setup | Experts | Other weights | Output | Guessing | Rest | Total |
 |---|---:|---:|---:|---:|---:|---:|
@@ -4018,7 +4016,7 @@ Code, 4 boards, middle assumptions (94 tok/s):
 
 </details>
 
-The [speed model and design](fpga/rtl/nc/README.md) exist and most blocks are simulated. Open steps (the numbers are referred to elsewhere):
+The [speed model and design](docs/new-fpga-core.md) exist and most blocks are simulated. Open steps (the numbers are referred to elsewhere):
 
 - [ ] **0. Compare first:** `bin/bun-engine strata run`, then `bin/bun-engine bench`. If that is already fast enough, stop here
   ([how](#before-the-new-fpga-core-three-measurements)).
@@ -4043,7 +4041,7 @@ That file tracks no status. A check against the code on 26 December 2026 found t
 
 - [ ] Every **[HW]** and **[Q]** package: nothing in this fork was measured on a card or board, and the new core has had no Quartus run.
 - [ ] 001: run the commands of [docs/benchmarking.md](docs/benchmarking.md) on the PC; none has been run.
-- [ ] 018: record router traces on the real model and see what `scripts/expert_groups.py` saves ([how](docs/bantam.md#router-traces-and-the-cache-simulator)).
+- [ ] 018: record router traces on the real model and see what `benchmarks/expert_groups.py` saves ([how](docs/bantam.md#router-traces-and-the-cache-simulator)).
 - [ ] 036 and 096: `tune` with `--miss-share`, and the stop on a hot or failing board, on a real board.
 - [ ] 045-051: no fusion kernel in `patches/`.
 
@@ -4093,7 +4091,7 @@ One board is as fast as two with a GPU, because the CPU computes four of the eig
 
 Sources: [qwen4-turing-lab](https://github.com/luisfelrib/qwen4-turing-lab), [qwen4-6gb](https://github.com/cloudwithax/qwen4-6gb),
 [Bantam lab notebook](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md), [TritFabric reports](reports/).
-How the llama.cpp estimates are calculated: `scripts/estimate_tps.py`.
+How the llama.cpp estimates are calculated: `benchmarks/estimate_tps.py`.
 
 </details>
 
@@ -4123,6 +4121,11 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **All of Bantam's engine changes are patches on our llama.cpp now** ([list](patches/llama.cpp/README.md)): the last two are uploading the next layer's experts ahead (15) and attention that reads only the
+  chosen cells with the window in RAM (16). Without 16 our build copied the whole window to the card for every token then. Same answers on a software GPU, **never run on a card.** After an update: `bun-engine build`.
+- **No engine code in this repository any more, only patches.** The own engine (before: `host/` and `fpga/`) is [TritFabric](https://github.com/flufy3d/TritFabric) as a submodule with [four patches](patches/tritfabric);
+  `bun-engine build-host` fetches, patches and builds it, `bun-engine build` does it for the boards' plugin. Old build folders are renewed by themselves.
+- **[`benchmarks/`](benchmarks)** holds everything that measures or estimates, also what was in `bench/` and the measuring scripts of `scripts/`. The commands stay the same.
 - **The install guide opens a [pool with Qwen4 and Muse](#pool-qwen-muse)**, one of them loaded at a time because of the 16 GB of RAM. The speed tables also show **input tok/s**, how fast a new prompt is read.
 - **RustingStrata on two cards** ([how](#rusting-two-cards)): one Qwen4 on each card, or one on both (`start rusting --gpu all`, `pool mode ... --engine rusting`). For one model on an RTX 2060 and a GTX 1660
   the simulated plan holds 6,026 instead of 1,871 experts in video memory at 256K. Never run on real cards.
@@ -4183,7 +4186,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
   the pool. Tested with stand-ins only.
 - **FPGA, new core:** the convolution, the norms of q and k and the gated output norm of the linear attention exist and are simulated.
 - **Strata and llama.cpp fit into one program**, CUDA code included ([`scripts/link_test.py`](scripts/link_test.py)): the way to a single binary is open. **Not run on a GPU.**
-- **The GPU backend of `host/` compiles with `nvcc`** for the first time, after three small fixes. **Not run on a card.**
+- **The GPU backend of `third_party/tritfabric/host/` compiles with `nvcc`** for the first time, after three small fixes. **Not run on a card.**
 - **StepJEPA, three seeds:** no better than answering directly ([numbers](research_notes/stepjepa/README.md#three-seeds)).
 - **All issues closed:** what they held is now in this README; [the table](#from-the-issues) says where, and what is still open.
 - **Strata patch 08 links now** ([pull request 29](https://github.com/BenediktChlopik/bun-engine/pull/29) by gredo11dev): with `nvcc`, `strata build` for a GTX 16 stopped at the link step. **Speed not measured.**

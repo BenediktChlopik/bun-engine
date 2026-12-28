@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/measure.py against a stand-in server: the settings it starts, what a failed and a missing one leave in the report. No model needed."""
+"""benchmarks/measure.py against a stand-in server: the settings it starts, what a failed and a missing one leave in the report. No model needed."""
 import json
 import os
 import shlex
@@ -81,7 +81,7 @@ def main():
 
         def run(*args):
             open(d + "/starts", "w").close()
-            p = subprocess.run([sys.executable, ROOT + "/scripts/measure.py", *args], env=env, capture_output=True, text=True, timeout=600)
+            p = subprocess.run([sys.executable, ROOT + "/benchmarks/measure.py", *args], env=env, capture_output=True, text=True, timeout=600)
             with open(d + "/starts") as f:
                 return p, [json.loads(x) for x in f]
 

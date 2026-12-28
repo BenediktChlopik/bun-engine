@@ -12,11 +12,11 @@ A board streams about **36.47 GB/s** from DDR4 (measured upstream on one board) 
 
 Published work points the same way. BASIL, which broadcasts weights to several token engines, measured 29.4 tok/s with Qwen3-4B on a KV260 and 40.1 on a ZCU102 with block speculation ([BASIL](https://arxiv.org/html/2612.19859)). These are single-stream results on other boards and do not convert into numbers here. For MoE models, a GPU/NPU study found that verifying longer draft blocks gets dearer as tokens route to different experts ([DraftExpert](https://arxiv.org/html/2607.24434)). No published FPGA measurement of independent users batched on a DDR4 board turned up.
 
-The simulated side is narrow. On 4 boards the new core takes 17.6 ms for experts and 13.6 ms for everything else in an 8-token step at 200 MHz. Sparse attention, output unit, sequencer, shell changes and the GPU helper program do not exist, DSP use is a hand and yosys count of about 1,427 of 1,518, and no Quartus run has happened ([new-core notes](../fpga/rtl/nc/README.md)). Today's design closed timing at 175 MHz ([fit report](m4-wp22-rtl-fit.md)).
+The simulated side is narrow. On 4 boards the new core takes 17.6 ms for experts and 13.6 ms for everything else in an 8-token step at 200 MHz. Sparse attention, output unit, sequencer, shell changes and the GPU helper program do not exist, DSP use is a hand and yosys count of about 1,427 of 1,518, and no Quartus run has happened ([new-core notes](../docs/new-fpga-core.md)). Today's design closed timing at 175 MHz ([fit report](m4-wp22-rtl-fit.md)).
 
 ## Qwen4: only the new core makes one chat faster
 
-Strata on the two GPUs is the bar: an estimated **55-79 tok/s for prose and 69-98 for code**, with no FPGA interface ([estimate_strata.py](../scripts/estimate_strata.py)). Today's bitstream computes experts for the llama.cpp path or serves a second model. The new core moves the whole model onto the boards and checks up to 8 drafted tokens per pass ([estimate_newcore.py](../scripts/estimate_newcore.py)).
+Strata on the two GPUs is the bar: an estimated **55-79 tok/s for prose and 69-98 for code**, with no FPGA interface ([estimate_strata.py](../benchmarks/estimate_strata.py)). Today's bitstream computes experts for the llama.cpp path or serves a second model. The new core moves the whole model onto the boards and checks up to 8 drafted tokens per pass ([estimate_newcore.py](../benchmarks/estimate_newcore.py)).
 
 The table ranks by what to do first. All figures are estimated, 16K window unless stated, UD-IQ3_XXS for the main model; "each" is per user. P is prose, C is code.
 
@@ -56,11 +56,11 @@ All figures are estimated, 16K, given for 2 / 3 / 4 boards. Unless marked, the C
 | 6 | Whole model on exactly 4 boards | about 9.6 | not estimated | about 36 | about 67 (optimistic bound) | many months | very low |
 | 7 | 3-bit feed-forward layers on the new engine | 13 / 14 / 15 | not estimated | not estimated | 33-43 / 34-45 / 35-46 | after rank 4 | very low, quality unknown |
 
-One board cannot hold all 24 layers; it is estimated at 3.2-3.6 tok/s alone, against 3.1-5.3 with none ([estimate_tps.py](../scripts/estimate_tps.py)). The unknown that dominates rank 1 is GPU time for a batched step: the model assumes each extra token adds 30-45 % to a 52 ms base. Each user also needs about 0.3 GB of KV at 16K, which the table ignores and which pushes about 1.3 layers per user onto the boards. GPU-only batching without boards was not estimated, so the boards' own share of the multi-user gain is unknown.
+One board cannot hold all 24 layers; it is estimated at 3.2-3.6 tok/s alone, against 3.1-5.3 with none ([estimate_tps.py](../benchmarks/estimate_tps.py)). The unknown that dominates rank 1 is GPU time for a batched step: the model assumes each extra token adds 30-45 % to a 52 ms base. Each user also needs about 0.3 GB of KV at 16K, which the table ignores and which pushes about 1.3 layers per user onto the boards. GPU-only batching without boards was not estimated, so the boards' own share of the multi-user gain is unknown.
 
 Drafting needs measurement before it gets a slot. Third parties measured 1.77x for one user with DFlash-2 on a 24 GB GPU but a slowdown at 32 clients ([Aleinikov](https://www.alekseialeinikov.com/en/blog/topics/ai/muse-glimmer-1-5-30b-24gb-gpu-benchmark-vram-speed-quality), search excerpt only). Published mean acceptance of about 4.4 to 5.7 tokens per block of 16 is possibly for the 1.0 model ([Inco AI](https://inco.ai/blog/dflash2/)). The drafter also takes about eight layers' worth of VRAM.
 
-Removing the zero padding, worth up to 16 % of board time, is a cheap software step ([dense_ffn.hpp](../host/include/bun_engine/dense_ffn.hpp)). Splitting layers across boards in a chain is a dead end for one user: the board part rises from about 37 ms to 148 ms.
+Removing the zero padding, worth up to 16 % of board time, is a cheap software step ([dense_ffn.hpp](../patches/tritfabric)). Splitting layers across boards in a chain is a dead end for one user: the board part rises from about 37 ms to 148 ms.
 
 ## Where the notes disagree
 

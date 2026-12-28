@@ -102,7 +102,7 @@ def main():
             check("no CPU is shared", not set(g["cpus"]) & set(b["cpus"]))
             check("options reach the right server", g["args"] == ["--port", "18480", "--ctx", "1024", "--mtp"] and g["env"]["CARDS"] == "0"
                   and b["env"]["CARDS"] == "4" and b["env"]["BACKEND"] == "fpga" and b["env"]["NUMA"] == "off")
-            r = subprocess.run([sys.executable, SCRIPTS + "/bench_tps.py", urls[0], "--with", urls[1]], capture_output=True, text=True, timeout=60)
+            r = subprocess.run([sys.executable, SCRIPTS + "/../benchmarks/bench_tps.py", urls[0], "--with", urls[1]], capture_output=True, text=True, timeout=60)
             print(r.stdout + r.stderr)
             check("bench --with sees the slowdown", r.returncode == 0 and "alone   40.0" in r.stdout and "alone   20.0" in r.stdout
                   and "together   18.0" in r.stdout and "together   40.0" not in r.stdout)

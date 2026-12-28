@@ -12,10 +12,10 @@ Constants used for [E]: board DDR4 36.47 GB/s, 4.5 GiB, PCIe 7.1 GB/s, NOP round
 No candidate outside the matrix work promises a large single-chat speedup. The only ones with a plausible gain are small (sparse-attention search on a long window with 4 boards, at most about 5 %; a drafter off the GPU, at most about 8 % and only with much new RTL) or are capacity gains rather than speed (n-gram table or parked sessions in board DDR4).
 
 ### Cited Findings
-- [E-repo] Strata step with 3 tokens, RTX 2060 + GTX 1660, 256K, new chat, 22.5 ms: layer tables 9.1, experts 5.6, kernel launches 2.5, drafts 2.2, output 1.9, extra tokens 1.2 ms. With the window full, the index search adds 3.5 ms (26.0 ms) — [estimate_strata.py](../../scripts/estimate_strata.py), run 2026-12-25.
+- [E-repo] Strata step with 3 tokens, RTX 2060 + GTX 1660, 256K, new chat, 22.5 ms: layer tables 9.1, experts 5.6, kernel launches 2.5, drafts 2.2, output 1.9, extra tokens 1.2 ms. With the window full, the index search adds 3.5 ms (26.0 ms) — [estimate_strata.py](../../benchmarks/estimate_strata.py), run 2026-12-25.
 - [M-ext] GTX 1660 SUPER, llama.cpp/Bantam, UD-IQ2_XXS: 28.5 ms/token wall, 19.0 ms in 2,552 kernel launches, expert uploads 6.55 ms, output head 1.33 ms — [Bantam lab notebook 5.20](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md) (as quoted in [repo_bottleneck.md](../Mehr%20Nutzen%20für%20die%20FPGAs/repo_bottleneck.md)).
 - [E-repo] Strata (no FPGA interface) is the fastest engine here: 55-79 tok/s against 37-47 for llama.cpp paths — [README](../../README.md). The boards plug only into llama.cpp (plugin) and TritFabric's own engine ([bantam.md](../../docs/bantam.md)).
-- Board DDR4 is 4.5 GiB and 36.47 GB/s per board; the fit uses 66 % ALMs — [fpga/README](../../fpga/README.md), [RTL fit](../../reports/m4-wp22-rtl-fit.md).
+- Board DDR4 is 4.5 GiB and 36.47 GB/s per board; the fit uses 66 % ALMs — [fpga/README](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/README.md), [RTL fit](../../reports/m4-wp22-rtl-fit.md).
 
 ### Inferences
 Summary (details and arithmetic in the sections below). "Effort": S = days, M = weeks, L = months.
@@ -45,12 +45,12 @@ Summary (details and arithmetic in the sections below). "Effort": S = days, M = 
 Computing misses on the boards is real expert matmul work and already built. Predicting experts is not an FPGA job: the router of the next layer already predicts well, and it is a small matmul the GPU or CPU can run; the boards are not on the RAM-to-GPU path.
 
 ### Cited Findings
-- [E-repo] "Boards compute misses": Bantam engine 33-37 tok/s (38-47 with MTP), patched newer engine 38-45 (44-57), against 34-36 with a shared cache and no board — [estimate_tps.py](../../scripts/estimate_tps.py). The newer-engine patch has never run ([bantam.md](../../docs/bantam.md)).
+- [E-repo] "Boards compute misses": Bantam engine 33-37 tok/s (38-47 with MTP), patched newer engine 38-45 (44-57), against 34-36 with a shared cache and no board — [estimate_tps.py](../../benchmarks/estimate_tps.py). The newer-engine patch has never run ([bantam.md](../../docs/bantam.md)).
 - In that path, steps of 32 tokens or more leave the boards idle — [bantam.md](../../docs/bantam.md).
 - [M-ext] Bantam: expert prefetch gave about +5 % — [Bantam README](https://github.com/mohamed-rabee3/bantam).
 - [M-ext] Applying layer l+1's router to the hidden state entering layer l picks about 83 % of layer l+1's experts (77-89 % on six further models), untrained — [How Predictable Is Expert Routing, arXiv 2612.13265](https://arxiv.org/html/2612.13265v3).
 - [E-ext, modelled not run] Same paper: prediction-driven eviction saves 12-14 % of modelled decode time for one user over a 25 GB/s link; 9 % at 50 and 2 % at 200 GB/s; 5 % or less at batch 8. Models tested do not include Qwen4 — [arXiv 2612.13265](https://arxiv.org/html/2612.13265v3).
-- The repo has a simulator that tests next-layer prediction from expert ids (`cache_sim.py predict`); no real trace is recorded yet — [cache_sim.py](../../scripts/cache_sim.py), [bantam.md](../../docs/bantam.md).
+- The repo has a simulator that tests next-layer prediction from expert ids (`cache_sim.py predict`); no real trace is recorded yet — [cache_sim.py](../../benchmarks/cache_sim.py), [bantam.md](../../docs/bantam.md).
 - [M-repo, AitherZeal only] A static 55 % hot set on one board covers 92-98 % in-distribution, but leave-one-domain-out drops to 58-85 % — [hotness report](../../reports/m2b-expert-hotness.md).
 
 ### Inferences
@@ -68,11 +68,11 @@ The index search is the one stage that reads a lot of memory per step and could 
 
 ### Cited Findings
 - [E-repo] Full 256K costs about 13 % speed; the search takes about 3.3 of 26 ms; only the last 32K cells stay on the card (0.7 GB instead of 3.1) — [README](../../README.md).
-- [E-repo] Bytes per window token in Strata: int8 keys/values 10,560, q4_0 5,760, plus 1,280 for the index — [estimate_strata.py](../../scripts/estimate_strata.py).
+- [E-repo] Bytes per window token in Strata: int8 keys/values 10,560, q4_0 5,760, plus 1,280 for the index — [estimate_strata.py](../../benchmarks/estimate_strata.py).
 - Strata keeps KV in RAM with only the read part in VRAM, about 13.7 KB of RAM per token (1.7 GB at 128K) — [Strata DETAILS](https://github.com/niko1221/strata/blob/64056e7d70b1a39ab2a69bb5bb33896e881a7bfd/docs/DETAILS.md).
-- The selection is Top-2048 in 10 full-attention layers; index 4 query heads x 128, pools of 4 tokens — [config.hpp](../../host/include/bun_engine/config.hpp). TritFabric reads 21.25 MiB of selected KV per token and keeps a 40 MiB index at 64K — [architecture.md](../../docs/architecture.md).
+- The selection is Top-2048 in 10 full-attention layers; index 4 query heads x 128, pools of 4 tokens — [config.hpp](https://github.com/flufy3d/TritFabric/blob/226e6eb/host/include/tritfabric/config.hpp). TritFabric reads 21.25 MiB of selected KV per token and keeps a 40 MiB index at 64K — [architecture.md](../../docs/architecture.md).
 - [M-repo, old llama.cpp CPU path] At 8K: indexer 0.36 ms, Top-K 1.18, key gather 0.91, attention 17.4 ms (unoptimised `kv_rows=0`) — [port assessment](../../reports/m2-qwen4-port-assessment.md).
-- The repo's new-core plan lists sparse attention on the boards as "open (calculated, not built)", 1.2 ms per step at 16K on 4 boards — [nc README](../../fpga/rtl/nc/README.md).
+- The repo's new-core plan lists sparse attention on the boards as "open (calculated, not built)", 1.2 ms per step at 16K on 4 boards — [nc README](../../docs/new-fpga-core.md).
 - FPGA sparse attention exists in research: FAST-Prefill (long-context prefill with dynamic sparse attention) on an Alveo card with HBM — [arXiv 2602.20515](https://arxiv.org/abs/2602.20515).
 
 ### Inferences
@@ -91,7 +91,7 @@ The index search is the one stage that reads a lot of memory per step and could 
 The table is tiny per token and huge at rest, so it is a RAM/disk capacity matter, not a compute one. lm_head would be slower on the boards than on the GPU. Sampling and grammar are branchy, small CPU work.
 
 ### Cited Findings
-- Table: 13.11 GiB Q5_0, 160,003,584 rows of 128 values; 16 hashed rows per token — [config.hpp](../../host/include/bun_engine/config.hpp), [ple_lookup.cpp](../../host/src/ple_lookup.cpp).
+- Table: 13.11 GiB Q5_0, 160,003,584 rows of 128 values; 16 hashed rows per token — [config.hpp](https://github.com/flufy3d/TritFabric/blob/226e6eb/host/include/tritfabric/config.hpp), [ple_lookup.cpp](https://github.com/flufy3d/TritFabric/blob/226e6eb/host/src/ple_lookup.cpp).
 - [M-repo] `ple` 0.407 ms/token warm (0.6 %) — [G3 report](../../reports/m3-host-engine-g3.md). On a hard disk 40-90 ms/step, moving to SSD took decode from 6.47 to 11.96 tok/s — [faq.md](../../docs/faq.md).
 - lm_head is 417 MB Q6_K over 248,320 words — [port assessment](../../reports/m2-qwen4-port-assessment.md). [M-repo] A board reads half of it (198.9 MiB) at 36.47 GB/s — [G4 report](../../reports/m4-gate-g4-onboard.md).
 - [E-repo] GPU output time 1.9 ms (Strata model); [M-ext] 1.33 ms on 1660 SUPER (Bantam, above).
@@ -154,7 +154,7 @@ Boards are not shown to speed up prefill. As a session store, host RAM and NVMe 
 None is a good target.
 
 ### Cited Findings
-- Delta-net: 30 layers, 17 (Bantam) or 10 (newer engine) launches each — [gpu-launches.md](../../docs/gpu-launches.md); 60 MiB f32 state, about 4.4 ms on CPU [M-repo] — [architecture.md](../../docs/architecture.md). The new core has it in simulation (`nc_gdn`) — [nc README](../../fpga/rtl/nc/README.md).
+- Delta-net: 30 layers, 17 (Bantam) or 10 (newer engine) launches each — [gpu-launches.md](../../docs/gpu-launches.md); 60 MiB f32 state, about 4.4 ms on CPU [M-repo] — [architecture.md](../../docs/architecture.md). The new core has it in simulation (`nc_gdn`) — [nc README](../../docs/new-fpga-core.md).
 - Vision tower: 2.5 s for a 240-token picture, 14.4 s for 1,000 tokens on the CPU [M-repo] — [server.md](../../docs/server.md).
 - Loop guard, chat template, tool-call parsing run in the server — [server.md](../../docs/server.md).
 

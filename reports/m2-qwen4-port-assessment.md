@@ -130,7 +130,7 @@ disproves this:**
 
 1. Run formal 32k quality screening (RULER / NoLiMa subset) and collect 40-layer
    expert-activation frequency histograms (verify 55% hot-expert hit rate).
-2. Build and verify the standalone C++20/Clang/AVX2/Xbyak Host engine in `host/`
+2. Build and verify the standalone C++20/Clang/AVX2/Xbyak Host engine in `third_party/tritfabric/host/`
    with `flufy3d/llama.cpp` as the numerical oracle and baseline.
 3. Measure BF16 exponent lossless compression ratio on `hc_*` weights and PCIe
    polling ring latency on 1768 before finalizing the single dual-format FPGA

@@ -29,6 +29,6 @@
 
 Earlier versions of this file said 26-30 for two and 33-38 for three boards. That counted every board at full memory speed (36 GB/s), but the boards compute two
 of the largest kinds of matrices at 22 to 24 GB/s, and about 15 ms per token stay with the CPU however many boards there are. The
-[new core](../fpga/rtl/nc/README.md) removes both limits.
+[new core](new-fpga-core.md) removes both limits.
 
 More RAM hardly changes the speed. It keeps the n-gram table (13 GB) in memory and allows longer texts.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/expert_groups.py on a made-up trace whose experts come in hidden fours: does it find them? No model needed.
+"""benchmarks/expert_groups.py on a made-up trace whose experts come in hidden fours: does it find them? No model needed.
 
 usage: python3 tests/bantam/expert_groups_check.py [-v]
 """
@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT + "/scripts")
+sys.path.insert(0, ROOT + "/benchmarks")
 sys.dont_write_bytecode = True
 import cache_sim  # noqa: E402
 
@@ -41,7 +41,7 @@ def trace(path, seed, hidden, tokens=600, layers=3):
 
 
 def run(*args):
-    r = subprocess.run([sys.executable, ROOT + "/scripts/expert_groups.py", *args], capture_output=True, text=True, timeout=300)
+    r = subprocess.run([sys.executable, ROOT + "/benchmarks/expert_groups.py", *args], capture_output=True, text=True, timeout=300)
     if VERBOSE:
         print(r.stdout + r.stderr)
     return r

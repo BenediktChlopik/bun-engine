@@ -3,6 +3,12 @@
 	url = https://github.com/BenediktChlopik/bantam
 	branch = main
 	shallow = true
+[submodule "third_party/tritfabric"]
+	path = third_party/tritfabric
+	url = https://github.com/flufy3d/TritFabric
+	branch = main
+	shallow = true
+	ignore = dirty
 [submodule "third_party/llama.cpp"]
 	path = third_party/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp

@@ -3,14 +3,17 @@ import json
 import os
 import re
 import shlex
+import sys
 import urllib.request
 
 import rusting as R
-from bench_tps import ask, lines
-from rusting import die, say
-from strata_tune import TEXTS, joined
-from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn
-from tune import free_port, run_once
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks")
+from bench_tps import ask, lines  # noqa: E402
+from rusting import die, say  # noqa: E402
+from strata_tune import TEXTS, joined  # noqa: E402
+from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn  # noqa: E402
+from tune import free_port, run_once  # noqa: E402
 
 LAUNCH = [R.ROOT + "/bin/bun-engine", "rusting", "run"]
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "RUSTING_DIR", "RUSTING_BIN", "RUSTING_MODEL")

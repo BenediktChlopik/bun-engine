@@ -129,6 +129,9 @@ def tests(name):
         return checks + [[python, tool, "strata", "build"]]
     if name == "rustingstrata":
         return [[python, ROOT + "/tests/bantam/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
+    if name == "tritfabric":
+        return [[python, tool, "build-host"], ["ctest", "--test-dir", ROOT + "/build-linux", "-R", "^(balance|board_guard|multicard|tq1_repack|dense_ffn)$",
+                                               "--output-on-failure", "--no-tests=error"]]
     return [[python, ROOT + "/tests/bantam/cli_check.py"]]
 
 

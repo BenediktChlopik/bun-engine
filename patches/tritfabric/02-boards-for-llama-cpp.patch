@@ -1,0 +1,2985 @@
+bun-engine: libggml-bun-engine.so, the boards as a ggml backend for llama.cpp (docs/bantam.md, docs/muse.md), and its tests.
+
+diff --git a/host/include/tritfabric/board_host.hpp b/host/include/tritfabric/board_host.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a80d03e16503867be95f9c90efd9e62a7abf5532
+--- /dev/null
++++ b/host/include/tritfabric/board_host.hpp
+@@ -0,0 +1,68 @@
++// bun-engine - what the two Q4_K services (kquant_experts.hpp, dense_ffn.hpp) share on the host: opening the boards, uploads with a
++// read-back, and the CPU's own share of the rows on the fast (JIT) kernels.
++#pragma once
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "tritfabric/fpga_transport.hpp"
++#include "tritfabric/tensor_types.hpp"
++#include "tritfabric/thread_pool.hpp"
++
++namespace tritfabric::host {
++
++// Threads next to llama.cpp's own ones: not pinned. BUN_ENGINE_SPIN_US (default 200): how long they keep spinning after a job. A longer
++// time saves waking them in every layer, but takes the cores from llama.cpp's threads; scripts/tune.py tries it.
++ThreadPoolOptions pool_options(int threads);
++
++struct Board {
++    std::unique_ptr<fpga::FpgaTransport> t;
++    fpga::FpgaRing ring;
++    ~Board();
++};
++// Opens a transport and its ring and checks that the shell is the one we know. index: only for the error text.
++std::unique_ptr<Board> open_board(std::unique_ptr<fpga::FpgaTransport> t, int index);
++
++// fn(c) for every board on the pool; the first failure is thrown again as "<who>: board c: <reason>".
++void for_each_board(ThreadPool& pool, int n, const char* who, const std::function<void(int)>& fn);
++
++// Writes to one board's DDR4 and reads everything back once: a flipped bit would stay for the whole session.
++class Upload {
++public:
++    explicit Upload(fpga::FpgaRing& r) : r_(r) { r_.arena_reset(); }
++    // Room for `bytes` that go to `addr` of the channels in the mask (1 = Ch0, 2 = Ch1, 3 = first half Ch0, second half Ch1). Fill it
++    // before the next call. what: for the error text.
++    uint8_t* add(size_t bytes, uint32_t addr, unsigned channels, int what);
++    void finish();  // waits and compares; needed after the last add()
++
++private:
++    void send();
++    struct Piece {
++        fpga::FpgaRing::Buf data, back;
++        uint32_t addr;
++        unsigned channels;
++        int what;
++    };
++    fpga::FpgaRing& r_;
++    std::vector<Piece> pieces_;
++};
++
++inline constexpr size_t kActBlk = 292;  // Q8_K block of 256 columns
++constexpr size_t act_bytes(int cols) { return static_cast<size_t>(cols) / 256 * kActBlk; }
++// f32 rows -> Q8_K rows of act_bytes(cols), with exactly the bytes of kern::quantize_acts
++void quantize(const float* x, int64_t ldx, int cols, int n_tok, uint8_t* dst, ThreadPool* pool = nullptr);
++
++// y[t * ldy + r] = rows[r] . acts[t] for `n_rows` contiguous Q4_K rows; bit-identical to kern::matmul_rows. The acts are tokens
++// [t_off, t_off + n_tok) of a batch of n_total: Q4_K rounds the first n_total - n_total % 4 of a batch differently from the rest.
++// next: what the caller reads afterwards (prefetch), or nullptr.
++void q4k_matmul(const BlockQ4_K* rows, int cols, int64_t n_rows, const uint8_t* acts, int n_tok, int n_total, int t_off, float* y, int64_t ldy,
++                const void* next = nullptr);
++
++// How fast this machine works through Q4_K rows that are not in a cache, in bytes/s, with the pool's threads and n_tok tokens at a time (more
++// tokens: fewer bytes/s). Takes ~0.2 s and 256 MiB of RAM.
++double measure_q4k_speed(ThreadPool& pool, int n_tok = 1);
++
++}  // namespace tritfabric::host
+diff --git a/host/include/tritfabric/dense_ffn.hpp b/host/include/tritfabric/dense_ffn.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d5bad661a83a193416aefec958c1c2ab47da978
+--- /dev/null
++++ b/host/include/tritfabric/dense_ffn.hpp
+@@ -0,0 +1,101 @@
++// bun-engine - feed-forward layers of DENSE models (Muse Glimmer 1.5 30B, ...) on the boards' Q4_K engine (docs/muse.md).
++//
++// A dense model reads every weight for every token, so what counts is memory with its own bandwidth: layers that do not fit the
++// GPUs would otherwise wait for the CPU's RAM. The boards hold whole SwiGLU blocks: down( silu(gate x) * (up x) ).
++//
++// The core accepts at most 4,096 columns for Q4_K (tf_matrix_core.sv, S_DEC4). Wider matrices are cut into column segments; every
++// segment is a matmul of its own and the host adds the partial sums. Activation rows must fill whole 32-byte beats, which means columns in
++// steps of 2,048: the last segment is padded with zero blocks (n_embd 6,656 -> 8,192: 16 % more words per Muse layer). Q8_K activations are independent per 256 columns, so
++// quantizing once and slicing gives each segment exactly the bytes the whole row would have used.
++//
++// Every matrix is also cut by ROWS over all boards, so N boards work on one layer together. Layer slot of a board that owns gate /
++// up rows [a, b) and down rows [p, q) of each half (words per channel):
++//   for every segment of n_embd:  Ch0 gate rows [a, b), Ch1 up rows [a, b)
++//   for every segment of n_ff:    Ch0 down rows [p, q), Ch1 down rows n_embd / 2 + [p, q)
++//
++// CPU share F (0 = boards only): the last F of the gate / up rows and of each half of the down rows stay in host memory as Q4_K. The host's
++// kernels compute them while the boards compute theirs, so both work on every layer and the boards hold more layers.
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <vector>
++
++#include "tritfabric/board_host.hpp"
++#include "tritfabric/tensor_types.hpp"
++#include "tritfabric/thread_pool.hpp"
++
++namespace tritfabric::dense {
++
++inline constexpr int kMaxCols = 4096;  // per Q4_K descriptor
++inline constexpr int kColUnit = 2048;  // 292 * K / 256 bytes per activation row, a multiple of 32
++inline constexpr int kMaxRows = 8192;  // per channel and descriptor: 4 tokens fit the core's 32,768 result words
++inline constexpr int kTile = 4;        // tokens per descriptor: 1 .. 4 take the same time, more would take proportionally longer
++inline constexpr uint32_t kBaseWord = 8;
++
++struct Shape {
++    int n_embd = 0, n_ff = 0;
++    bool operator==(const Shape&) const = default;
++};
++bool supported(const Shape& s);  // columns in whole Q4_K blocks, rows that can be cut into units of 4
++// Rows of `rows` (per channel) that the CPU computes: whole units of 4, at least one unit stays on the boards.
++int cpu_rows(int rows, double cpu_share);
++// Layers that n boards hold together (0 = not supported). scripts/muse.py has the same formula.
++int layer_capacity(const Shape& s, int n_boards, double cpu_share = 0);
++inline constexpr double kMaxCpuShare = 0.9;
++inline constexpr double kShareFromEnv = -1;  // BUN_ENGINE_FFN_CPU_ROWS, 0 if it is not set
++
++enum class Part { Gate, Up, Down };
++
++struct Stats {
++    uint64_t calls = 0, tokens = 0;
++    double ms = 0, wait_ms = 0, cpu_ms = 0;  // total, waiting for the boards, computing the CPU's rows
++};
++
++class DenseFfn {
++public:
++    // Opened transports are not expected; the object opens and closes them.
++    DenseFfn(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads, double cpu_share = kShareFromEnv);
++
++    void load(int layer, Part part, const BlockQ4_K* data);  // one whole Q4_K tensor
++    bool ready(int layer) const;
++    // out[t * n_embd ...] = down( silu(gate x_t) * (up x_t) )
++    void compute(int layer, int T, const float* x, int64_t ldx, float* out);
++
++    const Shape& shape() const { return s_; }
++    int boards() const { return static_cast<int>(b_.size()); }
++    const Stats& stats() const { return st_; }
++    size_t cpu_bytes() const;  // host memory for the CPU's rows of all planned layers
++
++private:
++    struct Board {
++        std::unique_ptr<host::Board> io;
++        int gu0 = 0, gu1 = 0, dn0 = 0, dn1 = 0;  // rows (per channel)
++    };
++    struct Op {  // one descriptor of a tile
++        int board, seg, row0, rows;
++        const float* out;
++    };
++    struct Layer {
++        int slot = -1;
++        unsigned have = 0;  // bit per Part
++        std::vector<BlockQ4_K> cpu[3];  // per Part: the CPU's rows, Down: of the first half, then of the second
++    };
++    uint32_t words(const Board& b) const;  // per layer and channel
++    uint32_t addr(const Board& b, int slot, bool down, int seg, int row) const;
++    void upload(const Layer& l, int ch, bool down, int first_row, const BlockQ4_K* data);
++    void submit(const Layer& l, bool down, const uint8_t* acts, size_t act_row, int n_tok, std::vector<Op>& ops, std::vector<fpga::RingTicket>& tk);
++    void cpu_part(const Layer& l, bool down, const uint8_t* acts, int n_tok, float* out);
++    void collect(bool down, int n_tok, const std::vector<Op>& ops, const std::vector<fpga::RingTicket>& tk, float* sum);
++
++    Shape s_;
++    int gu_cpu_ = 0, dn_cpu_ = 0;  // the CPU's rows at the end of gate / up and of each half of down
++    std::vector<std::unique_ptr<Board>> b_;
++    std::vector<Layer> layers_;
++    ThreadPool pool_;
++    std::vector<uint8_t> xq_, hq_;  // Q8_K activations of the tiles in flight
++    std::vector<float> gu_, h_;
++    Stats st_;
++};
++
++}  // namespace tritfabric::dense
+diff --git a/host/include/tritfabric/expert_server.hpp b/host/include/tritfabric/expert_server.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d9fcda175afb4b6620b4abfbcea8679df27db2a
+--- /dev/null
++++ b/host/include/tritfabric/expert_server.hpp
+@@ -0,0 +1,59 @@
++// bun-engine - the routed experts as a stand-alone service (docs/bantam.md).
++//
++// Bantam (llama.cpp on the GPU) computes everything but the routed experts; this class computes those: resident experts
++// on the FPGA boards, the rest (only with a single board, whose DDR4 holds ~68 % of them) with the host's PTQ1_0 kernels.
++// No trunk row ever goes to a board, so two boards hold all 10,240 experts and the host computes none.
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "tritfabric/engine.hpp"
++#include "tritfabric/fpga_session.hpp"
++#include "tritfabric/moe_ptq1.hpp"
++#include "tritfabric/thread_pool.hpp"
++
++namespace tritfabric {
++
++struct ExpertServerOptions {
++    std::string model;            // the original AitherZeal GGUF (owner of the PTQ1_0 experts)
++    fpga::FpgaCliOptions fpga;    // mode Off = every expert on the host (no board; for tests and as a fallback)
++    std::string hotness;          // expert ranking; only matters when the experts do not all fit on the boards
++    int threads = 4;
++    int max_tokens = 128;         // tokens per device batch (larger requests are cut)
++};
++
++struct ExpertStats {
++    uint64_t calls = 0, slots = 0, device_slots = 0;
++    double ms = 0.0;
++};
++
++class ExpertServer {
++public:
++    explicit ExpertServer(const ExpertServerOptions& o);
++    ~ExpertServer();
++
++    // Unweighted expert outputs of layer `il`: x = T rows of 2048 floats (ldx apart), sel(t, k) = sel[t * ld_sel + k] for
++    // k < n_used (a multiple of 8), out[(t * n_used + k) * 2048 ...] = FFN_expert(x[t]). x and out must not overlap.
++    void compute(int il, int T, const float* x, int64_t ldx, const int32_t* sel, int64_t ld_sel, int n_used, float* out);
++
++    const ExpertStats& stats() const { return st_; }
++    int resident_experts() const { return resident_; }  // on the boards, of 10,240
++
++private:
++    ExpertServerOptions o_;
++    std::unique_ptr<Qwen4Model> model_;
++    std::unique_ptr<ThreadPool> pool_;
++    std::unique_ptr<fpga::FpgaSession> fpga_;
++    std::unique_ptr<moe::RoutedMoe> moe_;
++    std::vector<moe::ExpertSet> experts_;
++    std::vector<int32_t> sel_;
++    std::vector<uint8_t> on_dev_;
++    std::vector<float> slots_;
++    ExpertStats st_;
++    int resident_ = 0;
++};
++
++}  // namespace tritfabric
+diff --git a/host/include/tritfabric/kquant_experts.hpp b/host/include/tritfabric/kquant_experts.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..35b61e5b8fd806fce61e95b39b6fd6337a0e117b
+--- /dev/null
++++ b/host/include/tritfabric/kquant_experts.hpp
+@@ -0,0 +1,144 @@
++// bun-engine - routed experts of ordinary K- / I-quant models (UD-IQ3_XXS, ...) on the boards' Q4_K engine (docs/bantam.md).
++//
++// The core has no 3-bit engine, but IQ3_S and IQ3_XXS blocks fit into Q4_K blocks: within 32 weights their 16 signed levels
++// are d (2s + 1) * {-15, -13, ..., 13, 15}, evenly spaced like Q4_K's 16 levels. IQ3_S converts without loss (up to the fp16
++// rounding of one offset); IQ3_XXS stores 15.5 instead of 15 as its outermost magnitude, which becomes 15 (-3.2 % there).
++// The price is size: 4.5 instead of 3.06 / 3.44 bits per weight in board memory.
++//
++// IQ4_XS (layers 24-39 of Unsloth's UD-IQ3_XXS file use it) has 16 levels that are NOT evenly spaced, so this conversion is a second
++// quantization: the best evenly spaced levels for the range that each group of 32 weights uses. On bell-shaped weights the error grows from
++// 7.7 % to 10.1 % RMS in these layers (Q4_K 7.1 %, IQ3_S 16.6 %, IQ3_XXS 21.3 %). The new core (fpga/rtl/nc) needs no conversion.
++//
++// Every expert is cut by ROWS over all boards, so 8 experts load N boards equally (whole experts per board would leave the
++// boards waiting for the unluckiest one). What the boards cannot hold stays in host memory; the CPU computes it while they work.
++//
++// The core accepts activation rows in whole 32-byte beats only (tf_matrix_core.sv, S_DEC4), i.e. columns in steps of 2,048, but the
++// down matrices have 512. So the down matrices of four consecutive experts lie side by side as ONE 2,048-column matrix, and an
++// activation row carries h of one expert in its quarter and zeros elsewhere. That costs no memory, but a down job streams 4 x the
++// words that it needs. Up to 4 rows take the same time, so selected experts of one group share a job. Because board time is that
++// expensive for down, the rows that do not fit the boards are down rows first, gate / up rows only after that.
++//
++// Slot of one GROUP of 4 experts on board c, which owns g gate / up rows and 2 d down rows per channel of each of them
++// (words per channel; 4 (16 g + 8 d) in total):
++//   16 g i .. + 16 g   expert 4k + i: Ch0 gate rows [a, a + g), Ch1 up rows [a, a + g)      -> ONE Q4_K matmul returns [gate | up]
++//   64 g   .. + 32 d   down rows of experts 4k .. 4k + 3 side by side (4 x 4 words): Ch0 rows [2b, 2b + 2d), Ch1 1024 + the same
++// An expert FFN takes two trips (gate + up, SwiGLU on the host, down). They overlap: the down job of a group is queued as soon as
++// the gate + up of its selected experts is back, while the boards still work on the next experts.
++#pragma once
++
++#include <cstdint>
++#include <filesystem>
++#include <memory>
++#include <vector>
++
++#include "tritfabric/board_host.hpp"
++#include "tritfabric/tensor_types.hpp"
++#include "tritfabric/thread_pool.hpp"
++
++namespace tritfabric::kq {
++
++inline constexpr int kE = 2048, kFF = 512, kNExp = 256;
++inline constexpr int kGroup = 4;                          // experts whose down matrices lie side by side
++inline constexpr uint32_t kBaseWord = 8;
++inline constexpr uint32_t kGuWords = 16, kDnWords = 8;    // per expert and channel: one gate / up row, one PAIR of down rows
++inline constexpr uint32_t kWordsPerRow = kGuWords + kDnWords;
++inline constexpr size_t kLayerBytes = size_t{3} * kE * kFF * kNExp / 256 * sizeof(BlockQ4_K);  // one layer as Q4_K: 432 MiB
++inline constexpr size_t kReservedRam = size_t{20} << 30;  // stays free: the n-gram table in the page cache (13 GiB), the rest of the model, the system
++inline constexpr int kRowUnit = 4;                        // the core writes 32-byte lines
++
++inline constexpr int kTypeQ4K = 12, kTypeIq3Xxs = 18, kTypeIq3S = 21, kTypeIq4Xs = 23;  // ggml type ids
++constexpr bool convertible(int ggml_type) { return ggml_type == kTypeQ4K || ggml_type == kTypeIq3Xxs || ggml_type == kTypeIq3S || ggml_type == kTypeIq4Xs; }
++size_t block_bytes(int ggml_type);  // per 256 weights
++// n_blocks blocks of 256 weights -> Q4_K (a copy for Q4_K itself)
++void to_q4k(int ggml_type, const uint8_t* src, BlockQ4_K* dst, int64_t n_blocks);
++
++// Row split of every expert, each half counted from 0 to 512: board c owns gate / up rows [gu[c], gu[c + 1]) and the down row pairs
++// [dn[c], dn[c + 1]) of each channel; the CPU has the rest, [gu[n], 512) and [dn[n], 512).
++struct RowPlan {
++    std::vector<int> gu, dn;  // n_boards + 1 entries each, multiples of kRowUnit
++    double cpu_speed = 0;     // the one it was made for
++    bool moved = false;       // the CPU has more rows than the boards leave over
++    int cpu_gu() const { return kFF - gu.back(); }
++    int cpu_dn() const { return kFF - dn.back(); }
++    double cpu_share() const {  // of the weights
++        return static_cast<double>(static_cast<int>(kGuWords) * cpu_gu() + static_cast<int>(kDnWords) * cpu_dn()) / (static_cast<int>(kWordsPerRow) * kFF);
++    }
++    size_t cpu_bytes(int n_layers) const { return static_cast<size_t>(cpu_share() * n_layers * static_cast<double>(kLayerBytes) + 0.5); }
++};
++struct CpuOptions {
++    static constexpr double kMeasure = -1;
++    bool allow = true;           // the CPU may compute rows at all
++    double speed = 0;            // bytes/s on Q4_K rows, kMeasure, or 0: it takes only what the boards cannot hold
++    size_t extra_ram = SIZE_MAX;  // for the rows that it takes on top of those
++};
++// Fills the boards: gate / up rows first, then down rows. Throws when that leaves rows to the CPU and it may not take them. With a known CPU
++// speed, down rows also move to the CPU while that shortens a layer: boards and CPU work side by side, so the slower one counts (the same
++// model as in scripts/estimate_tps.py).
++RowPlan plan_rows(int n_layers, int n_boards, const CpuOptions& cpu = {});
++// Layers (at most max_layers) that n boards serve while the CPU computes at most cpu_share of the weights: 10, 21, 31, 40 for
++// 1..4 boards without the CPU. scripts/bantam_layers.py has the same formula.
++int layer_capacity(int n_boards, double cpu_share = 0, int max_layers = 40);
++
++enum class Part { Gate, Up, Down };
++
++struct Stats {
++    uint64_t calls = 0, runs = 0;
++    double ms = 0, wait_ms = 0;
++};
++
++class KquantExperts {
++public:
++    // Opened transports are not expected; the object opens and closes them.
++    KquantExperts(std::vector<std::unique_ptr<fpga::FpgaTransport>> boards, std::vector<int> layers, int threads, CpuOptions cpu = {});
++
++    // Which experts share a down matrix (scripts/expert_groups.py): groups of kGroup experts, every one of the layer's kNExp once.
++    // Before the layer's weights are loaded; without it experts 0-3, 4-7, ... share one.
++    void order(int layer, const std::vector<std::vector<int>>& groups);
++    // order() for every planned layer that the file of scripts/expert_groups.py lists ({"layers": {"3": [[e, e, e, e], ...]}});
++    // returns how many layers those were.
++    int order_from(const std::filesystem::path& file);
++    // Uploads one whole expert tensor [n_in, n_out, 256] (gate and up of a layer are sent together).
++    void load(int layer, Part part, int ggml_type, const uint8_t* data);
++    bool ready(int layer) const;
++
++    // Unweighted expert outputs, as ExpertServer::compute: out[(t * n_used + k) * 2048 ...]. sel = -1: that slot is zero.
++    void compute(int layer, int T, const float* x, int64_t ldx, const int32_t* sel, int64_t ld_sel, int n_used, float* out);
++
++    int boards() const { return static_cast<int>(b_.size()); }
++    const RowPlan& rows() const { return plan_; }
++    const Stats& stats() const { return st_; }
++
++private:
++    struct Layer {
++        int slot = -1;
++        std::vector<BlockQ4_K> gate, up;           // waiting for the other one
++        std::vector<BlockQ4_K> cpu_gu, cpu_dn;     // the CPU's rows: per expert [gate tail | up tail] and [down tail Ch0 | Ch1]
++        std::vector<int32_t> place;                // of each expert among the layer's, order(); empty: its own number
++        bool gu = false, down = false;
++    };
++    struct Job {  // up to 32 positions: gate / up of expert `id`, or down of group `id`
++        int id, first, n;
++    };
++    struct Piece {  // positions of one expert within a job
++        int e, first, n, job_n, job_off;
++    };
++    const std::vector<int>& cuts(bool down) const { return down ? plan_.dn : plan_.gu; }
++    int rows(int c, bool down) const { return cuts(down)[static_cast<size_t>(c) + 1] - cuts(down)[static_cast<size_t>(c)]; }
++    uint32_t gu_addr(const Layer& l, int c, int e) const;
++    uint32_t dn_addr(const Layer& l, int c, int group) const;
++    void upload(const Layer& l, bool down, const BlockQ4_K* ch0, const BlockQ4_K* ch1, size_t stride);
++    void cpu_rows(const Layer& l, bool down, int p0, int p1, const uint8_t* acts, float* out);
++
++    std::vector<std::unique_ptr<host::Board>> b_;
++    std::vector<Layer> layers_;
++    ThreadPool pool_;
++    RowPlan plan_;
++    std::vector<Job> jobs_, dn_jobs_;  // both in the order of positions
++    std::vector<Piece> pieces_;
++    std::vector<uint8_t> xq_, xs_, hq_;  // Q8_K activations: per token, per position (slots grouped by expert), of h
++    std::vector<float> gu_, h_, dn_;
++    std::vector<int32_t> expert_, token_, order_;
++    Stats st_;
++};
++
++}  // namespace tritfabric::kq
+diff --git a/host/src/bantam/board_host.cpp b/host/src/bantam/board_host.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..037fd6bc77e3e01111dd1148158faa7abada921d
+--- /dev/null
++++ b/host/src/bantam/board_host.cpp
+@@ -0,0 +1,144 @@
++#include "tritfabric/board_host.hpp"
++
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <stdexcept>
++
++#include "tritfabric/kernels.hpp"
++#include "tritfabric/xbyak_trunk.hpp"
++
++namespace tritfabric::host {
++
++using namespace fpga;
++
++ThreadPoolOptions pool_options(int threads) {
++    ThreadPoolOptions o;
++    o.n_threads = std::max(1, threads);
++    o.pin_threads = false;
++    const char* v = std::getenv("BUN_ENGINE_SPIN_US");
++    o.spin_us = v && *v ? std::clamp(std::atoi(v), 0, 100000) : 200;
++    return o;
++}
++
++Board::~Board() {
++    ring.close();
++    if (t) t->close();
++}
++
++std::unique_ptr<Board> open_board(std::unique_ptr<FpgaTransport> t, int index) {
++    auto b = std::make_unique<Board>();
++    b->t = std::move(t);
++    b->t->open();
++    const Bar0Check c = check_bar0_contract(*b->t);
++    if (!c.ok) throw std::runtime_error("board " + std::to_string(index) + ": BAR0 contract: " + c.error);
++    RingConfig rc;
++    if (b->t->is_mock()) rc.timeout_s = 3600.0;
++    b->ring.open(*b->t, rc);
++    // another program's image check must not mistake this content for its own map
++    b->t->write32(reg::kMapHashLo, 0);
++    b->t->write32(reg::kMapHashHi, 0);
++    return b;
++}
++
++void for_each_board(ThreadPool& pool, int n, const char* who, const std::function<void(int)>& fn) {
++    std::vector<std::string> err(static_cast<size_t>(n));
++    pool.parallel_for(n, [&](int64_t b, int64_t e, int) {
++        for (int64_t c = b; c < e; ++c) try {  // (an exception must not leave a pool thread)
++            fn(static_cast<int>(c));
++        } catch (const std::exception& x) {
++            err[static_cast<size_t>(c)] = x.what();
++        }
++    });
++    for (size_t c = 0; c < err.size(); ++c)
++        if (!err[c].empty()) throw std::runtime_error(std::string(who) + ": board " + std::to_string(c) + ": " + err[c]);
++}
++
++uint8_t* Upload::add(size_t bytes, uint32_t addr, unsigned channels, int what) {
++    Piece p{r_.arena_alloc(bytes), r_.arena_alloc(bytes), addr, channels, what};
++    if (!p.data || !p.back || r_.free_entries() < 2 * (pieces_.size() + 1)) {
++        finish();
++        p.data = r_.arena_alloc(bytes), p.back = r_.arena_alloc(bytes);
++        if (!p.data || !p.back) throw std::runtime_error("pinned arena too small");
++    }
++    pieces_.push_back(p);
++    return p.data.va;
++}
++
++void Upload::send() {
++    for (const Piece& p : pieces_) {
++        const auto words = static_cast<uint32_t>(p.data.bytes / kDdrWordBytes / (p.channels == 3 ? 2 : 1));
++        TfFpgaDesc d{};
++        if (p.channels & 1) d.ch0_word_addr = p.addr, d.ch0_word_count = words;
++        if (p.channels & 2) d.ch1_word_addr = p.addr, d.ch1_word_count = words;
++        d.op = kOpDmaH2dDdr;
++        d.host_act_bus_addr = p.data.bus;
++        r_.enqueue(d);
++        d.op = kOpDmaD2hDdr;
++        d.flags = kFlFence;
++        d.host_act_bus_addr = 0;
++        d.host_out_bus_addr = p.back.bus;
++        r_.enqueue(d);
++    }
++}
++
++void Upload::finish() {
++    if (!pieces_.empty()) {
++        send();
++        const RingResult res = r_.wait(r_.doorbell());
++        if (res.err_flags) throw std::runtime_error("upload failed, error flags " + std::to_string(res.err_flags));
++        for (const Piece& p : pieces_)
++            if (std::memcmp(p.data.va, p.back.va, p.data.bytes)) throw std::runtime_error("DDR4 read-back of matrix " + std::to_string(p.what) + " differs");
++        pieces_.clear();
++    }
++    r_.arena_reset();
++}
++
++void quantize(const float* x, int64_t ldx, int cols, int n_tok, uint8_t* dst, ThreadPool* pool) {
++    const size_t row = act_bytes(cols);
++    const auto part = [&](int64_t b, int64_t e, int) {
++        for (int64_t t = b; t < e; ++t) xjit::trunk::quantize_q8_K(x + t * ldx, cols, reinterpret_cast<kern::BlockQ8_K*>(dst + static_cast<size_t>(t) * row));
++    };
++    if (pool && n_tok >= 8) pool->parallel_for(n_tok, part);
++    else part(0, n_tok, 0);
++}
++
++void q4k_matmul(const BlockQ4_K* rows, int cols, int64_t n_rows, const uint8_t* acts, int n_tok, int n_total, int t_off, float* y, int64_t ldy, const void* next) {
++    namespace jit = xjit::trunk;
++    const bool batch_order = n_total > 3 && t_off < n_total - n_total % 4;
++    if (n_tok == 1 && !batch_order) jit::gemv(GgmlType::Q4_K, rows, cols, n_rows, acts, y, next);
++    else jit::gemm(GgmlType::Q4_K, rows, cols, n_rows, n_rows, acts, act_bytes(cols), n_tok, n_total, t_off, y, ldy, nullptr);
++}
++
++double measure_q4k_speed(ThreadPool& pool, int n_tok) {
++    // pieces of the size of one expert's down rows, in random order, so that neither cache nor hardware prefetch helps more than in use
++    constexpr int kCols = 512, kRows = 512;
++    constexpr size_t kPiece = size_t{kRows} * kCols / 256, kPieces = (size_t{256} << 20) / (kPiece * sizeof(BlockQ4_K));
++    std::vector<BlockQ4_K> w(kPiece * kPieces);
++    std::mt19937 g(1);
++    pool.parallel_for(static_cast<int64_t>(w.size()), [&](int64_t b, int64_t e, int) {
++        for (int64_t i = b; i < e; ++i) std::memset(&w[static_cast<size_t>(i)], static_cast<int>(i % 97), sizeof(BlockQ4_K)), w[static_cast<size_t>(i)].d = w[static_cast<size_t>(i)].dmin = 0x1400;
++    });
++    std::vector<int> order(kPieces);
++    for (size_t i = 0; i < kPieces; ++i) order[i] = static_cast<int>(i);
++    std::shuffle(order.begin(), order.end(), g);
++    const auto tok = static_cast<size_t>(std::clamp(n_tok, 1, 32));
++    std::vector<float> x(tok * kCols, 0.5f), y(tok * kPieces * kRows);
++    std::vector<uint8_t> a(tok * act_bytes(kCols));
++    quantize(x.data(), kCols, kCols, static_cast<int>(tok), a.data());
++    double best = 1e30;
++    for (int rep = 0; rep < 3; ++rep) {
++        const auto t0 = std::chrono::steady_clock::now();
++        pool.parallel_for(static_cast<int64_t>(kPieces), [&](int64_t b, int64_t e, int) {
++            for (int64_t i = b; i < e; ++i)
++                q4k_matmul(w.data() + static_cast<size_t>(order[static_cast<size_t>(i)]) * kPiece, kCols, kRows, a.data(), static_cast<int>(tok), static_cast<int>(tok), 0,
++                           y.data() + i * kRows, static_cast<int64_t>(kPieces * kRows));
++        });
++        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
++    }
++    return static_cast<double>(w.size() * sizeof(BlockQ4_K)) / best;
++}
++
++}  // namespace tritfabric::host
+diff --git a/host/src/bantam/dense_ffn.cpp b/host/src/bantam/dense_ffn.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..28459ff8b6e0e602968333d946e7ace161672434
+--- /dev/null
++++ b/host/src/bantam/dense_ffn.cpp
+@@ -0,0 +1,278 @@
++#include "tritfabric/dense_ffn.hpp"
++
++#include <algorithm>
++#include <charconv>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <stdexcept>
++#include <string>
++
++#include "tritfabric/kernels.hpp"
++
++namespace tritfabric::dense {
++
++using namespace fpga;
++
++namespace {
++
++constexpr int kUnit = 4;          // rows per channel: result lines of 32 bytes, DDR4 bursts of 8 words
++constexpr int kTilesInFlight = 8;  // per arena lap
++
++using host::act_bytes;
++int segments(int cols) { return (cols + kMaxCols - 1) / kMaxCols; }
++int seg_used(int cols, int seg) { return std::min(kMaxCols, cols - seg * kMaxCols); }                         // columns with weights
++int seg_cols(int cols, int seg) { return (seg_used(cols, seg) + kColUnit - 1) / kColUnit * kColUnit; }  // as stored and streamed
++int cut(int rows, int n, int c) { return static_cast<int>(int64_t{rows / kUnit} * c / n) * kUnit; }  // first row of board c
++uint32_t row_words(int cols) { return static_cast<uint32_t>(cols) / 256 * 2; }
++int stored(int cols) { return (cols + kColUnit - 1) / kColUnit * kColUnit; }
++
++// Not strtod: llama.cpp's programs may set a locale with a decimal comma.
++double share_from_env() {
++    const char* v = std::getenv("BUN_ENGINE_FFN_CPU_ROWS");
++    if (!v || !*v) return 0;
++    double f = 0;
++    const char* end = v + std::strlen(v);
++    const auto r = std::from_chars(v, end, f);
++    if (r.ec != std::errc{} || r.ptr != end || !(f >= 0 && f <= kMaxCpuShare))
++        throw std::invalid_argument("dense FFN: BUN_ENGINE_FFN_CPU_ROWS=" + std::string(v) + " is not a share from 0 to 0.9");
++    return f;
++}
++
++}  // namespace
++
++bool supported(const Shape& s) {
++    return s.n_embd >= 256 && s.n_ff >= 256 && s.n_embd % 256 == 0 && s.n_ff % 256 == 0;
++}
++
++int cpu_rows(int rows, double share) {
++    const int units = rows / kUnit;
++    return std::min(static_cast<int>(share * units + 0.5), units - 1) * kUnit;
++}
++
++int layer_capacity(const Shape& s, int n, double share) {
++    if (!supported(s) || n < 1 || n > 8 || !(share >= 0 && share <= kMaxCpuShare)) return 0;
++    const int gu = s.n_ff - cpu_rows(s.n_ff, share), dn = s.n_embd / 2 - cpu_rows(s.n_embd / 2, share);  // rows of the boards
++    uint64_t worst = 0;
++    for (int c = 0; c < n; ++c)
++        worst = std::max(worst, uint64_t{static_cast<uint32_t>(cut(gu, n, c + 1) - cut(gu, n, c))} * row_words(stored(s.n_embd)) +
++                                    uint64_t{static_cast<uint32_t>(cut(dn, n, c + 1) - cut(dn, n, c))} * row_words(stored(s.n_ff)));
++    return static_cast<int>((kDdrWordsPerCh - kBaseWord) / worst);
++}
++
++DenseFfn::DenseFfn(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, Shape shape, int threads, double cpu_share) : s_(shape), pool_(host::pool_options(threads)) {
++    const bool from_env = cpu_share == kShareFromEnv;
++    if (from_env) cpu_share = share_from_env();
++    const int n = static_cast<int>(boards.size()), cap = layer_capacity(shape, n, cpu_share);
++    if (cap == 0) throw std::invalid_argument("dense FFN: this shape, board count or CPU share is not supported");
++    gu_cpu_ = cpu_rows(s_.n_ff, cpu_share), dn_cpu_ = cpu_rows(s_.n_embd / 2, cpu_share);
++    if (static_cast<int>(layers.size()) > cap)
++        throw std::invalid_argument("dense FFN: " + std::to_string(layers.size()) + " layers do not fit, " + std::to_string(n) + " board(s) hold " + std::to_string(cap));
++    for (size_t i = 0; i < layers.size(); ++i) {
++        const int l = layers[i];
++        if (l < 0 || l > 1023) throw std::invalid_argument("dense FFN: bad layer");
++        if (static_cast<size_t>(l) >= layers_.size()) layers_.resize(static_cast<size_t>(l) + 1);
++        if (layers_[static_cast<size_t>(l)].slot >= 0) throw std::invalid_argument("dense FFN: layer listed twice");
++        layers_[static_cast<size_t>(l)].slot = static_cast<int>(i);
++    }
++    for (int c = 0; c < n; ++c) {
++        auto b = std::make_unique<Board>();
++        b->gu0 = cut(s_.n_ff - gu_cpu_, n, c), b->gu1 = cut(s_.n_ff - gu_cpu_, n, c + 1);
++        b->dn0 = cut(s_.n_embd / 2 - dn_cpu_, n, c), b->dn1 = cut(s_.n_embd / 2 - dn_cpu_, n, c + 1);
++        b->io = host::open_board(std::move(boards[static_cast<size_t>(c)]), c);
++        b_.push_back(std::move(b));
++    }
++    if (from_env && gu_cpu_ > 0)
++        std::fprintf(stderr, "[bun-engine] the CPU computes %.1f %% of the rows of these layers (%.2f GB of RAM)\n", 100.0 * gu_cpu_ / s_.n_ff, static_cast<double>(cpu_bytes()) / 1e9);
++}
++
++size_t DenseFfn::cpu_bytes() const {
++    size_t n = 0;
++    for (const Layer& l : layers_) n += l.slot >= 0;
++    return n * 2 * (static_cast<size_t>(gu_cpu_) * static_cast<size_t>(s_.n_embd / 256) + static_cast<size_t>(dn_cpu_) * static_cast<size_t>(s_.n_ff / 256)) * sizeof(BlockQ4_K);
++}
++
++bool DenseFfn::ready(int l) const { return l >= 0 && static_cast<size_t>(l) < layers_.size() && layers_[static_cast<size_t>(l)].have == 7; }
++
++uint32_t DenseFfn::words(const Board& b) const {
++    return static_cast<uint32_t>(b.gu1 - b.gu0) * row_words(stored(s_.n_embd)) + static_cast<uint32_t>(b.dn1 - b.dn0) * row_words(stored(s_.n_ff));
++}
++
++// row: relative to the board's first one
++uint32_t DenseFfn::addr(const Board& b, int slot, bool down, int seg, int row) const {
++    const uint32_t gu = static_cast<uint32_t>(b.gu1 - b.gu0), rows = down ? static_cast<uint32_t>(b.dn1 - b.dn0) : gu;
++    return kBaseWord + static_cast<uint32_t>(slot) * words(b) + (down ? gu * row_words(stored(s_.n_embd)) : 0) + rows * row_words(seg * kMaxCols) +
++           static_cast<uint32_t>(row) * row_words(seg_cols(down ? s_.n_ff : s_.n_embd, seg));
++}
++
++// One channel of every board: rows first_row + [the board's rows] of a matrix, column segment by column segment.
++void DenseFfn::upload(const Layer& l, int ch, bool down, int first_row, const BlockQ4_K* data) {
++    const int cols = down ? s_.n_ff : s_.n_embd;
++    host::for_each_board(pool_, boards(), "dense FFN", [&](int c) {
++        Board& b = *b_[static_cast<size_t>(c)];
++        const int r0 = down ? b.dn0 : b.gu0, rows = (down ? b.dn1 : b.gu1) - r0;
++        host::Upload up(b.io->ring);
++        for (int seg = 0; seg < segments(cols); ++seg) {
++            const size_t row_b = static_cast<size_t>(seg_cols(cols, seg)) / 256 * sizeof(BlockQ4_K), used_b = static_cast<size_t>(seg_used(cols, seg)) / 256 * sizeof(BlockQ4_K);
++            const int step = static_cast<int>(b.io->ring.arena_max_alloc() / row_b) / kUnit * kUnit;
++            for (int a = 0; a < rows; a += step) {
++                const int m = std::min(step, rows - a);
++                uint8_t* to = up.add(row_b * static_cast<size_t>(m), addr(b, l.slot, down, seg, a), 1u << ch, l.slot);
++                for (int i = 0; i < m; ++i, to += row_b) {
++                    std::memcpy(to, data + static_cast<size_t>(first_row + r0 + a + i) * static_cast<size_t>(cols / 256) + static_cast<size_t>(seg * (kMaxCols / 256)), used_b);
++                    std::memset(to + used_b, 0, row_b - used_b);
++                }
++            }
++        }
++        up.finish();
++    });
++}
++
++void DenseFfn::load(int il, Part part, const BlockQ4_K* data) {
++    if (il < 0 || static_cast<size_t>(il) >= layers_.size() || layers_[static_cast<size_t>(il)].slot < 0) throw std::invalid_argument("dense FFN: layer not planned");
++    Layer& l = layers_[static_cast<size_t>(il)];
++    if (part == Part::Down) {
++        upload(l, 0, true, 0, data);
++        upload(l, 1, true, s_.n_embd / 2, data);
++    } else {
++        upload(l, part == Part::Up, false, 0, data);
++    }
++    // the caller's memory is gone after this call: keep a copy of the CPU's rows
++    const bool down = part == Part::Down;
++    const size_t blk = static_cast<size_t>(down ? s_.n_ff : s_.n_embd) / 256, R = static_cast<size_t>(down ? dn_cpu_ : gu_cpu_), half = static_cast<size_t>(down ? s_.n_embd / 2 : s_.n_ff);
++    auto& keep = l.cpu[static_cast<int>(part)];
++    keep.resize((down ? 2 : 1) * R * blk);
++    for (size_t h = 0; h < (down ? 2u : 1u) && R; ++h) std::memcpy(keep.data() + h * R * blk, data + ((h + 1) * half - R) * blk, R * blk * sizeof(BlockQ4_K));
++    l.have |= 1u << static_cast<int>(part);
++}
++
++// All descriptors of one matrix pair (gate | up) or of down, for up to kTile tokens; one doorbell per board.
++void DenseFfn::submit(const Layer& l, bool down, const uint8_t* acts, size_t act_row, int n_tok, std::vector<Op>& ops, std::vector<RingTicket>& tk) {
++    const int cols = down ? s_.n_ff : s_.n_embd;
++    ops.clear();
++    tk.assign(b_.size(), {});
++    for (size_t c = 0; c < b_.size(); ++c) {
++        Board& b = *b_[c];
++        FpgaRing& r = b.io->ring;
++        const int rows = down ? b.dn1 - b.dn0 : b.gu1 - b.gu0;
++        if (rows == 0) continue;
++        for (int seg = 0; seg < segments(cols); ++seg) {
++            const int k = seg_cols(cols, seg);
++            const size_t ab = act_bytes(k), used = act_bytes(seg_used(cols, seg));
++            const FpgaRing::Buf a = r.arena_alloc(ab * static_cast<size_t>(n_tok));
++            if (!a) throw std::runtime_error("dense FFN: pinned arena too small");
++            for (int t = 0; t < n_tok; ++t) {
++                std::memcpy(a.va + ab * static_cast<size_t>(t), acts + act_row * static_cast<size_t>(t) + act_bytes(seg * kMaxCols), used);
++                std::memset(a.va + ab * static_cast<size_t>(t) + used, 0, ab - used);
++            }
++            for (int r0 = 0; r0 < rows; r0 += kMaxRows) {
++                const int m = std::min(kMaxRows, rows - r0);
++                const FpgaRing::Buf o = r.arena_alloc(size_t{2} * static_cast<size_t>(m) * sizeof(float) * static_cast<size_t>(n_tok));
++                if (!o || r.free_entries() == 0) throw std::runtime_error("dense FFN: pinned arena or ring too small");
++                TfFpgaDesc d{};
++                d.op = kOpGemmQ4k;
++                d.act_fmt = kActQ8_K;
++                d.batch_B = static_cast<uint16_t>(n_tok);
++                d.rows_per_ch = static_cast<uint32_t>(m);
++                d.cols_K = static_cast<uint32_t>(k);
++                d.ch0_word_addr = d.ch1_word_addr = addr(b, l.slot, down, seg, r0);
++                d.ch0_word_count = d.ch1_word_count = static_cast<uint32_t>(m) * row_words(k);
++                d.host_act_bus_addr = a.bus;
++                d.host_out_bus_addr = o.bus;
++                r.enqueue(d);
++                ops.push_back({static_cast<int>(c), seg, (down ? b.dn0 : b.gu0) + r0, m, reinterpret_cast<const float*>(o.va)});
++            }
++        }
++        tk[c] = r.doorbell();
++    }
++}
++
++// The CPU's rows of one tile while the boards compute theirs. out: as sum of collect()
++void DenseFfn::cpu_part(const Layer& l, bool down, const uint8_t* acts, int n_tok, float* out) {
++    const int64_t R = down ? dn_cpu_ : gu_cpu_, half = down ? s_.n_embd / 2 : s_.n_ff, cols = down ? s_.n_ff : s_.n_embd, blk = cols / 256;
++    if (R == 0) return;
++    const auto t0 = std::chrono::steady_clock::now();
++    constexpr int64_t kChunk = 32;
++    const int64_t nc = (R + kChunk - 1) / kChunk;
++    pool_.parallel_for(2 * nc, [&](int64_t i0, int64_t i1, int) {
++        for (int64_t i = i0; i < i1; ++i) {
++            const int64_t h = i / nc, r0 = i % nc * kChunk;
++            const BlockQ4_K* w = (down ? l.cpu[2].data() + h * R * blk : l.cpu[h].data()) + r0 * blk;
++            host::q4k_matmul(w, static_cast<int>(cols), std::min(R - r0, kChunk), acts, n_tok, n_tok, 0, out + (h + 1) * half - R + r0, 2 * half, r0 + kChunk < R ? w + kChunk * blk : nullptr);
++        }
++    });
++    st_.cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++}
++
++// sum: per token [Ch0 rows | Ch1 rows]
++void DenseFfn::collect(bool down, int n_tok, const std::vector<Op>& ops, const std::vector<RingTicket>& tk, float* sum) {
++    const auto t0 = std::chrono::steady_clock::now();
++    for (size_t c = 0; c < b_.size(); ++c) {
++        if (tk[c].count == 0) continue;
++        const RingResult res = b_[c]->io->ring.wait(tk[c]);
++        if (res.err_flags) throw std::runtime_error("dense FFN: board " + std::to_string(c) + ": error flags " + std::to_string(res.err_flags));
++    }
++    st_.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++    const size_t half = static_cast<size_t>(down ? s_.n_embd / 2 : s_.n_ff);
++    for (const Op& o : ops) {  // segment 0 comes first for every row, so it can overwrite
++        const float* src = o.out;
++        for (int t = 0; t < n_tok; ++t)
++            for (size_t ch = 0; ch < 2; ++ch, src += o.rows) {
++                float* dst = sum + (2 * static_cast<size_t>(t) + ch) * half + o.row0;
++                if (o.seg == 0) std::memcpy(dst, src, static_cast<size_t>(o.rows) * sizeof(float));
++                else for (int i = 0; i < o.rows; ++i) dst[i] += src[i];
++            }
++    }
++}
++
++void DenseFfn::compute(int il, int T, const float* x, int64_t ldx, float* out) {
++    if (!ready(il)) throw std::logic_error("dense FFN: layer " + std::to_string(il) + " is not loaded");
++    if (T < 1) throw std::invalid_argument("dense FFN: bad shape");
++    const auto t_all = std::chrono::steady_clock::now();
++    const Layer& l = layers_[static_cast<size_t>(il)];
++    const size_t ax = act_bytes(s_.n_embd), ah = act_bytes(s_.n_ff), ff = static_cast<size_t>(s_.n_ff), e = static_cast<size_t>(s_.n_embd);
++    struct Tile {
++        std::vector<Op> gu, dn;
++        std::vector<RingTicket> tg, td;
++    };
++    std::vector<Tile> tiles(kTilesInFlight);
++    // the activations of all tiles in flight: the CPU needs them after the boards got their copy
++    const size_t xs = ax * kTile + 64, hs = ah * kTile + 64, laps = static_cast<size_t>(std::min(kTilesInFlight, (T + kTile - 1) / kTile));
++    // members: fresh memory of this size would cost page faults in every call
++    if (xq_.size() < xs * laps) xq_.resize(xs * laps), hq_.resize(hs * laps);
++    gu_.resize(2 * ff * kTile), h_.resize(ff * kTile);
++    const auto xq = [&](int j) { return xq_.data() + xs * static_cast<size_t>(j); };
++    const auto hq = [&](int j) { return hq_.data() + hs * static_cast<size_t>(j); };
++    std::vector<float>&gu = gu_, &h = h_;
++    for (int b = 0; b < T; b += kTile * kTilesInFlight) {
++        const int nt = std::min(T - b, kTile * kTilesInFlight), n_tiles = (nt + kTile - 1) / kTile;
++        const auto count = [&](int j) { return std::min(kTile, nt - j * kTile); };
++        for (auto& bd : b_) bd->io->ring.arena_reset();
++        for (int j = 0; j < n_tiles; ++j) {
++            host::quantize(x + (b + j * kTile) * ldx, ldx, s_.n_embd, count(j), xq(j));
++            Tile& t = tiles[static_cast<size_t>(j)];
++            submit(l, false, xq(j), ax, count(j), t.gu, t.tg);
++        }
++        // the down job of a tile is queued as soon as its gate + up is back, while the boards work on the next tiles
++        for (int j = 0; j < n_tiles; ++j) {
++            Tile& t = tiles[static_cast<size_t>(j)];
++            cpu_part(l, false, xq(j), count(j), gu.data());
++            collect(false, count(j), t.gu, t.tg, gu.data());
++            for (int i = 0; i < count(j); ++i) kern::swiglu_vec(gu.data() + 2 * ff * static_cast<size_t>(i), gu.data() + 2 * ff * static_cast<size_t>(i) + ff, h.data() + ff * static_cast<size_t>(i), s_.n_ff);
++            host::quantize(h.data(), s_.n_ff, s_.n_ff, count(j), hq(j));
++            submit(l, true, hq(j), ah, count(j), t.dn, t.td);
++        }
++        for (int j = 0; j < n_tiles; ++j) {
++            const Tile& t = tiles[static_cast<size_t>(j)];
++            float* dst = out + static_cast<size_t>(b + j * kTile) * e;
++            cpu_part(l, true, hq(j), count(j), dst);
++            collect(true, count(j), t.dn, t.td, dst);
++        }
++    }
++    ++st_.calls;
++    st_.tokens += static_cast<uint64_t>(T);
++    st_.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_all).count();
++}
++
++}  // namespace tritfabric::dense
+diff --git a/host/src/bantam/expert_server.cpp b/host/src/bantam/expert_server.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e9ae47e1331cda67d5bde5d6850d418e57c1900
+--- /dev/null
++++ b/host/src/bantam/expert_server.cpp
+@@ -0,0 +1,83 @@
++#include "tritfabric/expert_server.hpp"
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <stdexcept>
++
++#include "tritfabric/board_host.hpp"
++
++namespace tritfabric {
++
++ExpertServer::ExpertServer(const ExpertServerOptions& o) : o_(o) {
++    if (o_.model.empty()) throw std::runtime_error("no expert model given (BUN_ENGINE_EXPERTS=<AitherZeal ... .gguf>)");
++    o_.threads = std::max(1, o_.threads);
++    o_.max_tokens = std::max(1, o_.max_tokens);
++    model_ = std::make_unique<Qwen4Model>(o_.model);
++    pool_ = std::make_unique<ThreadPool>(host::pool_options(o_.threads));
++    experts_.reserve(cfg::N_LAYERS);
++    for (const LayerWeights& lw : model_->w.layers) experts_.push_back(moe::expert_set(*lw.ffn_gate_exps, *lw.ffn_up_exps, *lw.ffn_down_exps));
++    moe_ = std::make_unique<moe::RoutedMoe>(o_.max_tokens, o_.threads);
++
++    if (o_.fpga.active()) {
++        if (o_.fpga.gpu) throw std::runtime_error("--gpu does not apply here: Bantam owns the GPU");
++        fpga::FpgaCliOptions f = o_.fpga;
++        for (double& s : f.split.frac) s = 0.0;  // experts only: no trunk / lm_head row on a board
++        f.split.out_frac = -1.0;
++        f.split_given = true;
++        f.prefill = fpga::FpgaCliOptions::Prefill::Off;
++        fpga_ = std::make_unique<fpga::FpgaSession>(f, *model_, o_.model, o_.hotness, o_.threads);
++        for (int c = 0; c < fpga_->n_cards(); ++c) {
++            fpga_->card_backend(c).set_pool(pool_.get());
++            resident_ += static_cast<int>(fpga_->card_map(c).n_slots);
++        }
++    }
++    const size_t S = static_cast<size_t>(o_.max_tokens) * moe::kTopK;
++    sel_.resize(S);
++    on_dev_.resize(S);
++}
++
++ExpertServer::~ExpertServer() = default;
++
++void ExpertServer::compute(int il, int T, const float* x, int64_t ldx, const int32_t* sel, int64_t ld_sel, int n_used, float* out) {
++    constexpr int K8 = moe::kTopK;
++    constexpr size_t E = static_cast<size_t>(moe::kE);
++    if (il < 0 || il >= cfg::N_LAYERS || T < 1 || n_used < K8 || n_used % K8 != 0) throw std::invalid_argument("ExpertServer::compute: bad shape");
++    const auto t0 = std::chrono::steady_clock::now();
++    accel::AcceleratorBackend* dev = fpga_ ? fpga_->accel() : nullptr;
++    const moe::ExpertSet& es = experts_[static_cast<size_t>(il)];
++    // llama.cpp's warm-up pass selects all 256 experts per token: groups of 8 keep the kernels' and the ring's shapes
++    const bool direct = n_used == K8;
++    if (!direct) slots_.resize(static_cast<size_t>(o_.max_tokens) * K8 * E);
++    for (int g = 0; g < n_used; g += K8) {
++        for (int b = 0; b < T; b += o_.max_tokens) {
++            const int n = std::min(o_.max_tokens, T - b);
++            for (int t = 0; t < n; ++t)
++                for (int k = 0; k < K8; ++k) {
++                    const int32_t e = sel[(b + t) * ld_sel + g + k];
++                    if (e < 0 || e >= cfg::N_EXPERTS) throw std::out_of_range("ExpertServer::compute: expert id out of range");
++                    sel_[static_cast<size_t>(t * K8 + k)] = e;
++                }
++            const float* xb = x + b * ldx;
++            float* dst = direct ? out + static_cast<size_t>(b) * K8 * E : slots_.data();
++            const int S = n * K8;
++            std::fill(on_dev_.begin(), on_dev_.begin() + S, uint8_t{0});
++            const int n_dev = dev && dev->supports_moe_offload() ? dev->submit_moe_hot_experts(il, n, xb, ldx, sel_.data(), on_dev_.data(), dst) : 0;
++            if (n_dev < S) moe_->forward_split_host(*pool_, es, n, xb, ldx, sel_.data(), on_dev_.data(), 0);
++            if (n_dev > 0) dev->wait_moe_hot_experts();
++            if (n_dev < S)
++                for (int s = 0; s < S; ++s)
++                    if (!on_dev_[static_cast<size_t>(s)]) std::memcpy(dst + static_cast<size_t>(s) * E, moe_->host_slot(s), E * sizeof(float));
++            if (!direct)
++                for (int t = 0; t < n; ++t)
++                    std::memcpy(out + (static_cast<size_t>(b + t) * static_cast<size_t>(n_used) + static_cast<size_t>(g)) * E,
++                                dst + static_cast<size_t>(t) * K8 * E, K8 * E * sizeof(float));
++            st_.slots += static_cast<uint64_t>(S);
++            st_.device_slots += static_cast<uint64_t>(n_dev);
++        }
++    }
++    ++st_.calls;
++    st_.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++}
++
++}  // namespace tritfabric
+diff --git a/host/src/bantam/ggml_bun_engine.cpp b/host/src/bantam/ggml_bun_engine.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7a7feebbeb0cfe373174e4956674ffcb88413b2
+--- /dev/null
++++ b/host/src/bantam/ggml_bun_engine.cpp
+@@ -0,0 +1,400 @@
++// libggml-bun-engine.so - bun-engine as an out-of-tree ggml backend (docs/bantam.md).
++//
++// Bantam's llama.cpp loads it through GGML_BACKEND_PATH, llama.cpp's own hook for external backends: neither Bantam nor
++// llama.cpp is patched. It registers one ACCEL device that claims exactly four ops per MoE layer,
++//     up = MUL_MAT_ID(ffn_up_exps, x, ids)   gate = MUL_MAT_ID(ffn_gate_exps, x, ids)
++//     h  = SWIGLU(gate, up)                  down = MUL_MAT_ID(ffn_down_exps, h, ids)
++// and computes them as ONE fused expert FFN (what an FPGA descriptor does) when it reaches `down`. The router, the
++// router-weighted sum, the shared expert and the whole trunk stay with the other backends, i.e. on the GPU.
++//
++// llama.cpp builds with linked-in backends (Bantam's) read GGML_BACKEND_PATH only when a device option is parsed: the
++// launcher passes a no-op `-ot` rule for that.
++//
++// The expert tensors llama.cpp sees are placeholders (scripts/make_trunk_gguf.py: type q1_0, poisoned with NaN); the real
++// PTQ1_0 experts come from BUN_ENGINE_EXPERTS. up / gate / h are never materialised, only `down` is.
++//
++// Second mode, for ordinary quants (UD-IQ3_XXS ...; kquant_experts.hpp): BUN_ENGINE_LAYERS names layers whose IQ3 / Q4_K experts
++// go to the boards' Q4_K engine. Those tensors are placed in this backend's buffer type (LLAMA_ARG_OVERRIDE_TENSOR=
++// "<regex>=BUN_ENGINE"); llama.cpp then hands us their data while it loads the model, and it goes straight to board memory.
++//
++// Third mode (BUN_ENGINE_MISSES=1 with BUN_ENGINE_LAYERS): the experts stay in host memory and the GPU keeps llama.cpp's expert cache;
++// the boards hold a copy and compute the misses that the cache leaves to the "CPU" (--moe-cache-cpu-share). llama.cpp marks them with
++// ids from a map that is -1 for every other expert. The copy of a layer is made at its first miss.
++//
++// Dense mode (BUN_ENGINE_FFN_LAYERS; dense_ffn.hpp, docs/muse.md): whole feed-forward blocks of a dense model with Q4_K weights,
++//     up = MUL_MAT(ffn_up, x)   gate = SILU(MUL_MAT(ffn_gate, x))   down = MUL_MAT(ffn_down, MUL(gate, up))
++// placed like the experts of the second mode (buffer type BUN_ENGINE) and again computed as one op at `down`.
++//
++// Files: plugin_ops (which ops are ours), plugin_service (boards and experts), this one (ggml's backend interface).
++//
++// Environment:
++//   BUN_ENGINE_FFN_LAYERS  "20,21,..." selects the dense mode (only BUN_ENGINE_FPGA and _THREADS apply besides)
++//   BUN_ENGINE_LAYERS    "0,1,2,..." selects the second mode (then BUN_ENGINE_EXPERTS / _HOTNESS are not used)
++//   BUN_ENGINE_MISSES    1 = third mode
++//   BUN_ENGINE_CPU_ROWS  0 = the CPU may not compute any expert rows (default 1: it takes what the boards cannot hold)
++//   BUN_ENGINE_CPU_BW    CPU speed on Q4_K rows in GB/s, or "auto" to measure it at the start (default 0 = off): the CPU then also takes
++//                        down rows where that is faster and enough RAM is free
++//   BUN_ENGINE_SPIN_US   how long the expert threads spin after a job before they sleep (default 200)
++//   BUN_ENGINE_EXPERTS   the original AitherZeal GGUF (required)
++//   BUN_ENGINE_FPGA      options of bun-engine's --fpga family, e.g. "--fpga --fpga-cards 3 --fpga-images DIR"
++//                        ("" = no board, experts on the host CPU)
++//   BUN_ENGINE_HOTNESS   expert ranking (needed with --fpga)
++//   BUN_ENGINE_THREADS   host threads of the expert path (default 4)
++//   BUN_ENGINE_TRACE     FILE: one CSV line per layer that is computed here (see "timing per layer" below); unset: no timing at all
++//   BUN_ENGINE_EXPERT_GROUPS  second and third mode: which experts share a down matrix on the boards (scripts/expert_groups.py)
++#include <sys/mman.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include "ggml-backend-impl.h"
++#include "ggml-backend.h"
++#include "ggml.h"
++#include "plugin_ops.hpp"
++#include "plugin_service.hpp"
++
++namespace {
++
++using namespace tritfabric;
++using namespace tritfabric::plugin;
++
++constexpr int64_t kEmbd = moe::kE;
++
++// ---- timing per layer (BUN_ENGINE_TRACE=FILE) -------------------------------------------------------
++// t_us: when the input of the layer arrived, since the first one. copy_us: copying it. other_us: from then until `down` was due, the time
++// the other backends took (router, GPU). lock_us: waiting for the boards' lock. load_us: copying a layer to the boards at its first miss.
++// compute_us: the experts or the feed-forward block, on the boards or the CPU. Lines are written at once: a server is often killed.
++
++FILE* trace_file() {
++    static FILE* f = [] {
++        const char* path = std::getenv("BUN_ENGINE_TRACE");
++        if (!path || !*path) return static_cast<FILE*>(nullptr);
++        FILE* out = std::fopen(path, "w");
++        if (!out) {
++            std::fprintf(stderr, "[bun-engine] WARNING: cannot write BUN_ENGINE_TRACE=%s, no timing\n", path);
++            return out;
++        }
++        std::setvbuf(out, nullptr, _IOLBF, 0);
++        std::fputs("t_us,mode,layer,tokens,copy_us,other_us,lock_us,load_us,compute_us\n", out);
++        return out;
++    }();
++    return f;
++}
++
++long long now_us() {
++    static const auto start = std::chrono::steady_clock::now();
++    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
++}
++
++// ---- backend --------------------------------------------------------------------------------------
++
++// The first failure of the boards (error flags, a timeout, overheating: FpgaRing::guard) stops this backend for good, so that no later
++// answer is computed on a board in an unknown state. llama.cpp answers "Compute error."; the server has to be started again.
++std::string board_fault;  // guarded by service().mu
++
++bool stopped() {
++    std::lock_guard<std::mutex> lock(service().mu);
++    if (board_fault.empty()) return false;
++    std::fprintf(stderr, "[bun-engine] ERROR: stopped after an earlier fault: %s\n", board_fault.c_str());
++    return true;
++}
++
++struct Context {
++    const ggml_tensor *gate = nullptr, *up = nullptr;  // third mode: the weights of the layer in flight
++    // x of the layer in flight: the graph allocator may reuse its memory once `up` and `gate` are done, before `down` runs
++    std::vector<float> x;
++    int il = -1;
++    int64_t n_tokens = 0;
++    long long t_x = 0, t_copied = 0;  // BUN_ENGINE_TRACE: when x of that layer arrived and was copied
++};
++
++void trace_line(FILE* f, const Context& c, const char* mode, int il, long long t_down, long long t_locked, long long t_loaded) {
++    const long long done = now_us();
++    std::fprintf(f, "%lld,%s,%d,%lld,%lld,%lld,%lld,%lld,%lld\n", c.t_x, mode, il, static_cast<long long>(c.n_tokens), c.t_copied - c.t_x, t_down - c.t_copied,
++                 t_locked - t_down, t_loaded - t_locked, done - t_loaded);
++}
++
++const char* be_name(ggml_backend_t) { return "BUN_ENGINE"; }
++void be_free(ggml_backend_t b) {
++    delete static_cast<Context*>(b->context);
++    delete b;
++}
++
++const float* row_f32(const ggml_tensor* t, int64_t i2) { return reinterpret_cast<const float*>(static_cast<const char*>(t->data) + i2 * static_cast<int64_t>(t->nb[2])); }
++
++bool none_selected(const ggml_tensor* ids) {
++    for (int64_t t = 0; t < ids->ne[1]; ++t)
++        for (int64_t k = 0; k < ids->ne[0]; ++k)
++            if (*reinterpret_cast<const int32_t*>(static_cast<const char*>(ids->data) + t * static_cast<int64_t>(ids->nb[1]) + k * static_cast<int64_t>(ids->nb[0])) >= 0) return false;
++    return true;
++}
++
++ggml_status dense_compute(Context& c, ggml_cgraph* g) {
++    FILE* const trace = trace_file();
++    for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
++        ggml_tensor* n = ggml_graph_node(g, i);
++        if (n->op == GGML_OP_NONE || is_view_op(n->op) || ggml_is_empty(n) || is_glue(n)) continue;
++        int il = -1;
++        const Role r = op_role(n, &il);
++        if (r == Role::Up || r == Role::Gate) {
++            const ggml_tensor* x = n->src[1];  // [n_embd, T]
++            if (c.il == il && c.n_tokens == x->ne[1]) continue;  // second of the pair, same x
++            c.il = il;
++            c.n_tokens = x->ne[1];
++            if (trace) c.t_x = now_us();
++            c.x.resize(static_cast<size_t>(ggml_nelements(x)));
++            for (int64_t t = 0; t < x->ne[1]; ++t)
++                std::memcpy(c.x.data() + t * x->ne[0], static_cast<const char*>(x->data) + t * static_cast<int64_t>(x->nb[1]), static_cast<size_t>(x->ne[0]) * sizeof(float));
++            if (trace) c.t_copied = now_us();
++        } else if (r == Role::Down && c.il == il && c.n_tokens == n->ne[1]) {
++            c.il = -1;  // consumed, also when the computation fails
++            const int e = static_cast<int>(n->src[0]->ne[1]), ff = static_cast<int>(n->src[0]->ne[0]);
++            const long long t_down = trace ? now_us() : 0;
++            std::lock_guard<std::mutex> lock(service().mu);
++            const long long t_locked = trace ? now_us() : 0;
++            try {
++                service().dense({e, ff}).compute(il, static_cast<int>(c.n_tokens), c.x.data(), e, static_cast<float*>(n->data));
++                if (trace) trace_line(trace, c, "dense", il, t_down, t_locked, t_locked);
++            } catch (const std::exception& ex) {
++                board_fault = ex.what();
++                std::fprintf(stderr, "[bun-engine] ERROR: layer %d: %s\n", il, ex.what());
++                return GGML_STATUS_FAILED;
++            }
++        } else {
++            std::fprintf(stderr, "[bun-engine] ERROR: unexpected op %s (%s)\n", ggml_op_name(n->op), n->name);
++            return GGML_STATUS_FAILED;
++        }
++    }
++    return GGML_STATUS_SUCCESS;
++}
++
++ggml_status be_compute(ggml_backend_t b, ggml_cgraph* g) {
++    if (stopped()) return GGML_STATUS_FAILED;
++    if (dense_mode()) return dense_compute(*static_cast<Context*>(b->context), g);
++    Context& c = *static_cast<Context*>(b->context);
++    FILE* const trace = trace_file();
++    for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
++        ggml_tensor* n = ggml_graph_node(g, i);
++        if (n->op == GGML_OP_NONE || is_view_op(n->op) || ggml_is_empty(n)) continue;
++        int il = -1;
++        const Role r = op_role(n, &il);
++        if (r == Role::Up || r == Role::Gate) {
++            const ggml_tensor* x = n->src[1];  // [2048, 1, T]
++            (r == Role::Up ? c.up : c.gate) = n->src[0];
++            if (c.il == il && c.n_tokens == x->ne[2]) continue;  // second of the pair, same x
++            c.il = il;
++            c.n_tokens = x->ne[2];
++            if (trace) c.t_x = now_us();
++            c.x.resize(static_cast<size_t>(c.n_tokens * kEmbd));
++            for (int64_t t = 0; t < c.n_tokens; ++t) std::memcpy(c.x.data() + t * kEmbd, row_f32(x, t), static_cast<size_t>(kEmbd) * sizeof(float));
++            if (trace) c.t_copied = now_us();
++        } else if (r == Role::Down) {
++            const ggml_tensor* ids = n->src[2];  // [n_used, T], possibly a strided view of the argsort
++            if (c.il != il || c.n_tokens != ids->ne[1]) {
++                std::fprintf(stderr, "[bun-engine] ERROR: layer %d: down projection without its gate / up\n", il);
++                return GGML_STATUS_FAILED;
++            }
++            c.il = -1;  // consumed, also when the computation fails
++            const long long t_down = trace ? now_us() : 0;
++            std::lock_guard<std::mutex> lock(service().mu);
++            const long long t_locked = trace ? now_us() : 0;
++            ExpertServer* s = kq_mode() ? nullptr : service().ptq1();
++            if (!s && !kq_mode()) return GGML_STATUS_FAILED;
++            try {
++                if (miss_mode() && !service().has(il)) {
++                    if (none_selected(ids)) {  // nothing to compute: do not load the layer for it
++                        std::memset(n->data, 0, ggml_nbytes(n));
++                        continue;
++                    }
++                    service().adopt(il, c.gate, c.up, n->src[0]);
++                }
++                const long long t_loaded = trace ? now_us() : 0;
++                if (kq_mode())
++                    service().kquant().compute(il, static_cast<int>(c.n_tokens), c.x.data(), kEmbd, static_cast<const int32_t*>(ids->data),
++                                               static_cast<int64_t>(ids->nb[1] / sizeof(int32_t)), static_cast<int>(ids->ne[0]), static_cast<float*>(n->data));
++                else s->compute(il, static_cast<int>(c.n_tokens), c.x.data(), kEmbd, static_cast<const int32_t*>(ids->data),
++                           static_cast<int64_t>(ids->nb[1] / sizeof(int32_t)), static_cast<int>(ids->ne[0]), static_cast<float*>(n->data));
++                if (trace) trace_line(trace, c, miss_mode() ? "miss" : kq_mode() ? "kq" : "ptq1", il, t_down, t_locked, t_loaded);
++            } catch (const std::exception& e) {
++                board_fault = e.what();
++                std::fprintf(stderr, "[bun-engine] ERROR: layer %d: %s\n", il, e.what());
++                return GGML_STATUS_FAILED;
++            }
++        } else if (!is_glue(n)) {
++            std::fprintf(stderr, "[bun-engine] ERROR: unexpected op %s (%s)\n", ggml_op_name(n->op), n->name);
++            return GGML_STATUS_FAILED;
++        }
++    }
++    return GGML_STATUS_SUCCESS;
++}
++
++ggml_guid_t be_guid() {
++    static ggml_guid g = {0x74, 0x72, 0x69, 0x74, 0x66, 0x61, 0x62, 0x72, 0x69, 0x63, 0x2d, 0x65, 0x78, 0x70, 0x72, 0x74};
++    return &g;
++}
++
++// ---- buffer type of the second mode: anonymous memory for compute tensors; the data of an expert tensor never reaches it
++// ---- (its pages stay untouched, so they cost address space only) but goes to the boards
++
++struct Mem {
++    void* p = nullptr;
++    size_t n = 0;
++};
++void buf_free(ggml_backend_buffer_t b) {
++    auto* m = static_cast<Mem*>(b->context);
++    if (m->p) munmap(m->p, m->n);
++    delete m;
++}
++void* buf_base(ggml_backend_buffer_t b) { return static_cast<Mem*>(b->context)->p; }
++void buf_memset(ggml_backend_buffer_t, ggml_tensor* t, uint8_t v, size_t off, size_t n) { std::memset(static_cast<char*>(t->data) + off, v, n); }
++void buf_set(ggml_backend_buffer_t, ggml_tensor* t, const void* data, size_t off, size_t n) {
++    int il = -1;
++    const Role r = weight_role(t, &il);
++    if (r == Role::None) {
++        std::memcpy(static_cast<char*>(t->data) + off, data, n);
++        return;
++    }
++    if (off != 0 || n != ggml_nbytes(t)) GGML_ABORT("[bun-engine] %s: expert tensors must be loaded in one piece", t->name);
++    using kq::Part;
++    std::lock_guard<std::mutex> lock(service().mu);
++    try {
++        if (dense_mode()) {
++            using P = dense::Part;
++            const int a = static_cast<int>(t->ne[0]), d = static_cast<int>(t->ne[1]);
++            service().dense(r == Role::Down ? dense::Shape{d, a} : dense::Shape{a, d})
++                .load(il, r == Role::Gate ? P::Gate : r == Role::Up ? P::Up : P::Down, static_cast<const BlockQ4_K*>(data));
++            return;
++        }
++        service().kquant().load(il, r == Role::Gate ? Part::Gate : r == Role::Up ? Part::Up : Part::Down, t->type, static_cast<const uint8_t*>(data));
++    } catch (const std::exception& e) {
++        std::fprintf(stderr, "[bun-engine] ERROR: %s: %s\n", t->name, e.what());
++        std::exit(1);  // no way to report it to llama.cpp, and running on would mean a model without these experts
++    }
++}
++void buf_get(ggml_backend_buffer_t, const ggml_tensor* t, void* data, size_t off, size_t n) {
++    if (weight_role(t) != Role::None) GGML_ABORT("[bun-engine] %s lives on the FPGA boards and cannot be read back", t->name);
++    std::memcpy(data, static_cast<const char*>(t->data) + off, n);
++}
++bool buf_cpy(ggml_backend_buffer_t, const ggml_tensor* src, ggml_tensor* dst) {  // router ids / expert inputs from the GPU, without a detour
++    if (weight_role(dst) != Role::None) return false;
++    ggml_backend_tensor_get(src, dst->data, 0, ggml_nbytes(src));
++    return true;
++}
++void buf_clear(ggml_backend_buffer_t b, uint8_t v) {
++    if (v) std::memset(static_cast<Mem*>(b->context)->p, v, b->size);  // fresh anonymous memory is zero
++    else if (b->size) madvise(static_cast<Mem*>(b->context)->p, static_cast<Mem*>(b->context)->n, MADV_DONTNEED);
++}
++const char* buft_name(ggml_backend_buffer_type_t) { return "BUN_ENGINE"; }
++size_t buft_align(ggml_backend_buffer_type_t) { return 64; }
++ggml_backend_buffer_t buft_alloc(ggml_backend_buffer_type_t bt, size_t size) {
++    auto* m = new Mem;
++    m->n = (std::max<size_t>(size, 1) + 4095) & ~size_t{4095};
++    m->p = mmap(nullptr, m->n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++    if (m->p == MAP_FAILED) {
++        delete m;
++        return nullptr;
++    }
++    ggml_backend_buffer_i i{};
++    i.free_buffer = buf_free;
++    i.get_base = buf_base;
++    i.memset_tensor = buf_memset;
++    i.set_tensor = buf_set;
++    i.get_tensor = buf_get;
++    i.cpy_tensor = buf_cpy;
++    i.clear = buf_clear;
++    return ggml_backend_buffer_init(bt, i, m, size);
++}
++ggml_backend_dev_t device();
++ggml_backend_buffer_type_t board_buft() {
++    static ggml_backend_buffer_type t = [] {
++        ggml_backend_buffer_type x{};
++        x.iface.get_name = buft_name;
++        x.iface.alloc_buffer = buft_alloc;
++        x.iface.get_alignment = buft_align;
++        x.device = device();
++        return x;
++    }();
++    return &t;
++}
++
++// ---- device ---------------------------------------------------------------------------------------
++
++const char* dev_name(ggml_backend_dev_t) { return "BUN_ENGINE"; }
++const char* dev_desc(ggml_backend_dev_t) { return "bun-engine experts / feed-forward layers (Microsoft FPGA 1768 / host PTQ1_0)"; }
++void dev_memory(ggml_backend_dev_t, size_t* f, size_t* t) { *f = *t = 0; }
++enum ggml_backend_dev_type dev_type(ggml_backend_dev_t) { return GGML_BACKEND_DEVICE_TYPE_ACCEL; }
++void dev_props(ggml_backend_dev_t d, ggml_backend_dev_props* p) {
++    p->name = dev_name(d);
++    p->description = dev_desc(d);
++    p->type = dev_type(d);
++    dev_memory(d, &p->memory_free, &p->memory_total);
++    p->caps = {};
++}
++ggml_backend_t dev_init(ggml_backend_dev_t d, const char*) {
++    ggml_backend_i i{};
++    i.get_name = be_name;
++    i.free = be_free;
++    i.graph_compute = be_compute;
++    return new ggml_backend{be_guid(), i, d, new Context};
++}
++// PTQ1_0 mode: plain host memory, like the BLAS backend: no buffer type of our own, `-cmoe` finds the experts where it always puts them
++ggml_backend_buffer_type_t dev_buft(ggml_backend_dev_t) { return weights_on_boards() ? board_buft() : ggml_backend_cpu_buffer_type(); }
++bool dev_supports_buft(ggml_backend_dev_t, ggml_backend_buffer_type_t b) { return ggml_backend_buft_is_host(b) || (weights_on_boards() && b == board_buft()); }
++bool dev_supports_op(ggml_backend_dev_t, const ggml_tensor* op) {
++    if (op->op == GGML_OP_NONE || is_view_op(op->op)) return true;
++    const Role r = op_role(op);
++    if (dense_mode())
++        return is_glue(op) || (r != Role::None && op->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F32 && op->src[1]->ne[2] == 1 && op->src[1]->ne[3] == 1);
++    if (r != Role::None) {
++        const ggml_tensor *x = op->src[1], *ids = op->src[2];
++        if (op->type != GGML_TYPE_F32 || x->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 || ids->ne[0] % 8 != 0 || ids->ne[2] != 1) return false;
++        return r == Role::Down ? x->ne[1] == ids->ne[0] : x->ne[1] == 1;
++    }
++    return is_glue(op);
++}
++
++ggml_backend_dev_t device();
++
++const char* reg_name(ggml_backend_reg_t) { return "BUN_ENGINE"; }
++size_t reg_count(ggml_backend_reg_t) { return 1; }
++ggml_backend_dev_t reg_dev(ggml_backend_reg_t, size_t) { return device(); }
++
++ggml_backend_reg_t registry() {
++    static ggml_backend_reg r = [] {
++        ggml_backend_reg x{};
++        x.api_version = GGML_BACKEND_API_VERSION;
++        x.iface.get_name = reg_name;
++        x.iface.get_device_count = reg_count;
++        x.iface.get_device = reg_dev;
++        return x;
++    }();
++    return &r;
++}
++
++ggml_backend_dev_t device() {
++    static ggml_backend_device d = [] {
++        ggml_backend_device x{};
++        x.iface.get_name = dev_name;
++        x.iface.get_description = dev_desc;
++        x.iface.get_memory = dev_memory;
++        x.iface.get_type = dev_type;
++        x.iface.get_props = dev_props;
++        x.iface.init_backend = dev_init;
++        x.iface.get_buffer_type = dev_buft;
++        x.iface.supports_op = dev_supports_op;
++        x.iface.supports_buft = dev_supports_buft;
++        x.reg = registry();
++        return x;
++    }();
++    return &d;
++}
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) ggml_backend_reg_t ggml_backend_init(void) { return registry(); }
+diff --git a/host/src/bantam/kquant_experts.cpp b/host/src/bantam/kquant_experts.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d6f493fb9d0799282e1e0d00d0815cc92e28c73
+--- /dev/null
++++ b/host/src/bantam/kquant_experts.cpp
+@@ -0,0 +1,536 @@
++#include "tritfabric/kquant_experts.hpp"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstring>
++#include <stdexcept>
++#include <string>
++
++#include "tritfabric/iq3_tables.hpp"
++#include "tritfabric/iq3s_table.hpp"
++#include "tritfabric/json_lite.hpp"
++#include "tritfabric/kernels.hpp"
++
++namespace tritfabric::kq {
++
++using namespace fpga;
++
++namespace {
++
++constexpr size_t kActX = host::act_bytes(kE), kActH = host::act_bytes(kFF);  // Q8_K rows of x and h; every job on the boards has rows of kActX bytes
++static_assert(kActX % 32 == 0 && kActH * kGroup == kActX && kFF * kGroup == kE);
++constexpr int kMaxB = 32;
++static_assert(core_max_batch(kOpGemmQ4k, 0, 512, kE) >= kMaxB && core_max_batch(kOpGemmQ4k, 0, 1024, kE) >= kMaxB);
++constexpr size_t kGuBlk = kE / 256, kDnBlk = kFF / 256;  // Q4_K blocks per row
++constexpr int kMaxSlots = 1024;  // (token, expert) pairs per device batch
++static_assert(kRowUnit * kGuWords % kDdrBurstWords == 0 && kRowUnit * kDnWords % kDdrBurstWords == 0 && kBaseWord % kDdrBurstWords == 0);
++static_assert(kNExp % kGroup == 0);
++
++// ggml's packing of the 6-bit scales and of the 4-bit levels
++void put_scales(const uint8_t ls[8], const uint8_t lm[8], uint8_t* s) {
++    for (int j = 0; j < 4; ++j) {
++        s[j] = static_cast<uint8_t>(ls[j] | (ls[j + 4] >> 4) << 6);
++        s[j + 4] = static_cast<uint8_t>(lm[j] | (lm[j + 4] >> 4) << 6);
++        s[j + 8] = static_cast<uint8_t>((ls[j + 4] & 15) | (lm[j + 4] & 15) << 4);
++    }
++}
++void put_levels(const uint8_t q[256], uint8_t* qs) {
++    for (int j = 0; j < 256; j += 64)
++        for (int l = 0; l < 32; ++l) qs[j / 2 + l] = static_cast<uint8_t>(q[j + l] | (q[j + 32 + l] << 4));
++}
++
++// w = d (2s + 1) * m with odd m in [-15, 15]  ==  D * ls * q - M * lm,  D = 2 d, M = 15 d, ls = lm = 2s + 1, q = (m + 15) / 2
++void put_block(float d, const uint8_t ls[8], const uint8_t q[256], BlockQ4_K* o) {
++    o->d = kern::fp32_to_fp16(2.0f * d);
++    o->dmin = kern::fp32_to_fp16(15.0f * d);
++    put_scales(ls, ls, o->scales);
++    put_levels(q, o->qs);
++}
++
++struct BlockIq3S {
++    uint16_t d;
++    uint8_t qs[64], qh[8], signs[32], scales[4];
++};
++static_assert(sizeof(BlockIq3S) == 110);
++struct BlockIq4Xs {
++    uint16_t d, scales_h;
++    uint8_t scales_l[4], qs[128];
++};
++static_assert(sizeof(BlockIq4Xs) == 136);
++
++// ggml's kvalues_iq4nl, and for every range a..b of them the 16 evenly spaced levels lo + st q with the smallest error. A level counts by how
++// often it occurs in bell-shaped weights.
++constexpr int kNl[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
++struct EvenLevels {
++    float lo[16][16], st[16][16];
++    EvenLevels() {
++        double w[16];
++        for (int i = 0; i < 16; ++i) w[i] = std::exp(-0.5 * kNl[i] * kNl[i] / 2500.0) * (i == 0 ? 23 : i == 15 ? 24 : (kNl[i + 1] - kNl[i - 1]) / 2.0);
++        for (int a = 0; a < 16; ++a)
++            for (int b = a; b < 16; ++b) {
++                double best = 1e300;
++                lo[a][b] = static_cast<float>(kNl[a]), st[a][b] = 1;
++                for (double s = 1; b > a && s <= 17; s += 0.125)
++                    for (double l = kNl[a] - s; l <= kNl[a] + s; l += s / 8) {
++                        double e = 0;
++                        for (int i = a; i <= b; ++i) {
++                            const double x = l + s * std::clamp(std::round((kNl[i] - l) / s), 0.0, 15.0) - kNl[i];
++                            e += w[i] * x * x;
++                        }
++                        if (e < best) best = e, lo[a][b] = static_cast<float>(l), st[a][b] = static_cast<float>(s);
++                    }
++            }
++    }
++};
++
++void iq4xs_block(const uint8_t* src, BlockQ4_K* o) {
++    static const EvenLevels ev;
++    BlockIq4Xs x;
++    std::memcpy(&x, src, sizeof x);
++    float d = kern::fp16_to_fp32(x.d);
++    const bool flip = d < 0;
++    d = std::fabs(d);
++    float scale[8], lo[8], st[8];
++    uint8_t n[256];
++    float mst = 0, mlo = 0;
++    for (int b = 0; b < 8; ++b) {
++        int s = static_cast<int>(((x.scales_l[b / 2] >> (4 * (b & 1))) & 15) | (((x.scales_h >> (2 * b)) & 3) << 4)) - 32;
++        if (flip) s = -s;
++        int mn = 15, mx = 0;
++        for (int j = 0; j < 16; ++j) {
++            const uint8_t v = x.qs[16 * b + j];
++            n[32 * b + j] = v & 15, n[32 * b + 16 + j] = v >> 4;
++            mn = std::min({mn, v & 15, v >> 4}), mx = std::max({mx, v & 15, v >> 4});
++        }
++        scale[b] = static_cast<float>(s);
++        const float u = std::fabs(scale[b]);
++        st[b] = u * ev.st[mn][mx];
++        lo[b] = s < 0 ? u * (ev.lo[mn][mx] + 15 * ev.st[mn][mx]) : -u * ev.lo[mn][mx];  // -(lowest level), Q4_K can only subtract
++        lo[b] = std::max(lo[b], 0.0f);
++        mst = std::max(mst, st[b]), mlo = std::max(mlo, lo[b]);
++    }
++    o->d = kern::fp32_to_fp16(mst / 63 * d), o->dmin = kern::fp32_to_fp16(mlo / 63 * d);
++    uint8_t ls[8], lm[8], q[256];
++    for (int b = 0; b < 8; ++b) {
++        ls[b] = static_cast<uint8_t>(mst > 0 ? std::lround(63 * st[b] / mst) : 0), lm[b] = static_cast<uint8_t>(mlo > 0 ? std::lround(63 * lo[b] / mlo) : 0);
++        const float step = mst / 63 * ls[b], off = mlo / 63 * lm[b];
++        uint8_t map[16];
++        for (int i = 0; i < 16; ++i) map[i] = static_cast<uint8_t>(step > 0 ? std::clamp(std::lround((scale[b] * static_cast<float>(kNl[i]) + off) / step), 0L, 15L) : 0);
++        for (int j = 32 * b; j < 32 * b + 32; ++j) q[j] = map[n[j]];
++    }
++    put_scales(ls, lm, o->scales);
++    put_levels(q, o->qs);
++}
++
++inline void put8(uint32_t g1, uint32_t g2, uint8_t sign, bool xxs, uint8_t* q) {
++    for (int j = 0; j < 8; ++j) {
++        int m = static_cast<int>(((j < 4 ? g1 : g2) >> (8 * (j & 3))) & 0xFF);
++        if (xxs) m = std::min(m / 4, 15);  // 4, 12, ..., 52, 62 -> 1, 3, ..., 13, 15 (62 / 4 = 15.5)
++        q[j] = static_cast<uint8_t>(((sign >> j & 1 ? -m : m) + 15) / 2);
++    }
++}
++
++}  // namespace
++
++size_t block_bytes(int t) {
++    switch (t) {
++        case kTypeQ4K: return sizeof(BlockQ4_K);
++        case kTypeIq3Xxs: return sizeof(BlockIQ3_XXS);
++        case kTypeIq3S: return sizeof(BlockIq3S);
++        case kTypeIq4Xs: return sizeof(BlockIq4Xs);
++        default: throw std::invalid_argument("kquant experts: ggml type " + std::to_string(t) + " does not fit the boards' Q4_K engine");
++    }
++}
++
++void to_q4k(int type, const uint8_t* src, BlockQ4_K* dst, int64_t n) {
++    const size_t bb = block_bytes(type);
++    if (type == kTypeQ4K) {
++        std::memcpy(dst, src, bb * static_cast<size_t>(n));
++        return;
++    }
++    if (type == kTypeIq4Xs) {
++        for (int64_t i = 0; i < n; ++i, src += bb) iq4xs_block(src, dst + i);
++        return;
++    }
++    uint8_t q[256], ls[8];
++    for (int64_t i = 0; i < n; ++i, src += bb) {
++        uint16_t dh;
++        std::memcpy(&dh, src, 2);
++        const float d = kern::fp16_to_fp32(dh);
++        const uint8_t* qs = src + 2;
++        if (type == kTypeIq3Xxs) {
++            // w = d / 4 (2s + 1) * grid, grid / 4 = odd magnitude
++            for (int b = 0; b < 8; ++b) {
++                uint32_t a;
++                std::memcpy(&a, qs + 64 + 4 * b, 4);
++                ls[b] = static_cast<uint8_t>(2 * (a >> 28) + 1);
++                for (int l = 0; l < 4; ++l)
++                    put8(iq3::kGrid[qs[8 * b + 2 * l]], iq3::kGrid[qs[8 * b + 2 * l + 1]], iq3::kSigns[(a >> (7 * l)) & 127], true, q + 32 * b + 8 * l);
++            }
++        } else {
++            const uint8_t *qh = qs + 64, *sg = qh + 8, *sc = sg + 32;
++            for (int b = 0; b < 8; ++b) {
++                ls[b] = static_cast<uint8_t>(2 * ((sc[b / 2] >> (4 * (b & 1))) & 15) + 1);
++                for (int l = 0; l < 4; ++l) {
++                    const uint32_t i1 = qs[8 * b + 2 * l] | ((uint32_t{qh[b]} << (8 - 2 * l)) & 256u);
++                    const uint32_t i2 = qs[8 * b + 2 * l + 1] | ((uint32_t{qh[b]} << (7 - 2 * l)) & 256u);
++                    put8(iq3::kIq3sGrid[i1], iq3::kIq3sGrid[i2], sg[4 * b + l], false, q + 32 * b + 8 * l);
++                }
++            }
++        }
++        put_block(d, ls, q, dst + i);
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------
++
++namespace {
++// One decode token, one layer, 8 experts: 175 MHz, 400 cycles per job, 2.7 us per trip, 7.7 down jobs (groups of 4).
++double layer_seconds(const RowPlan& p, double cpu_bw) {
++    double cycles = 0;
++    for (size_t c = 0; c + 1 < p.gu.size(); ++c) {
++        const int g = p.gu[c + 1] - p.gu[c], d = p.dn[c + 1] - p.dn[c];
++        cycles = std::max(cycles, 8.0 * (16 * g + 400) + (d ? 7.7 * (32 * d + 400) : 0.0));
++    }
++    return std::max(cycles / 175e6 + 2 * 2.7e-6, 8.0 * (2304.0 * p.cpu_gu() + 1152.0 * p.cpu_dn()) / cpu_bw);
++}
++}  // namespace
++
++RowPlan plan_rows(int n_layers, int n_boards, const CpuOptions& cpu) {
++    if (n_layers < 1 || n_boards < 1 || n_boards > 8) throw std::invalid_argument("kquant experts: bad layer / board count");
++    const int words = static_cast<int>((kDdrWordsPerCh - kBaseWord) / (static_cast<uint32_t>(n_layers) * kNExp));  // per expert, channel and board
++    constexpr int kUnits = kFF / kRowUnit, kGu = static_cast<int>(kGuWords) * kRowUnit, kDn = static_cast<int>(kDnWords) * kRowUnit;
++    RowPlan p;
++    p.gu.push_back(0);
++    p.dn.push_back(0);
++    const int most = (kUnits + n_boards - 1) / n_boards;
++    const bool all = words >= most * (kGu + kDn);
++    if (!all && !cpu.allow)
++        throw std::invalid_argument("kquant experts: " + std::to_string(n_layers) + " layers do not fit, " + std::to_string(n_boards) + " board(s) hold " +
++                                    std::to_string(layer_capacity(n_boards)));
++    if (words < kGu) throw std::invalid_argument("kquant experts: too many layers");
++    for (int c = 0; c < n_boards; ++c) {
++        const int even = kUnits / n_boards + (c < kUnits % n_boards), g = std::min(even, words / kGu);
++        const int d = all ? even : std::min((words - g * kGu) / kDn, kUnits - p.dn.back() / kRowUnit);
++        p.gu.push_back(p.gu.back() + kRowUnit * g);
++        p.dn.push_back(p.dn.back() + kRowUnit * d);
++    }
++    p.cpu_speed = std::max(0.0, cpu.speed);
++    if (p.cpu_speed > 0 && cpu.allow) {  // try every cap on the down rows of a board
++        const RowPlan base = p;
++        double best = layer_seconds(base, p.cpu_speed);
++        for (int cap = most - 1; cap >= 0; --cap) {
++            RowPlan q = base;
++            q.moved = true;
++            for (size_t i = 0; i + 1 < base.dn.size(); ++i) q.dn[i + 1] = q.dn[i] + std::min(base.dn[i + 1] - base.dn[i], cap * kRowUnit);
++            if (q.cpu_bytes(n_layers) - base.cpu_bytes(n_layers) > cpu.extra_ram) break;
++            const double t = layer_seconds(q, p.cpu_speed);
++            if (t < best) best = t, p = q;
++        }
++    }
++    return p;
++}
++
++int layer_capacity(int n_boards, double cpu_share, int max_layers) {
++    for (int l = max_layers; l > 0; --l) {
++        // all rows on the boards, or a plan with few enough of them on the CPU
++        const int most = (kFF / kRowUnit + n_boards - 1) / n_boards * kRowUnit;
++        if ((kDdrWordsPerCh - kBaseWord) / static_cast<uint32_t>(l * kNExp) >= static_cast<uint32_t>(most) * kWordsPerRow) return l;
++        if (cpu_share > 0 && plan_rows(l, n_boards).cpu_share() <= cpu_share) return l;
++    }
++    return 0;
++}
++
++KquantExperts::KquantExperts(std::vector<std::unique_ptr<FpgaTransport>> boards, std::vector<int> layers, int threads, CpuOptions cpu)
++    : pool_(host::pool_options(threads)) {
++    if (boards.empty()) throw std::invalid_argument("kquant experts: no board");
++    if (cpu.speed == CpuOptions::kMeasure) cpu.speed = cpu.allow ? host::measure_q4k_speed(pool_) : 0;
++    plan_ = plan_rows(static_cast<int>(layers.size()), static_cast<int>(boards.size()), cpu);
++    for (size_t i = 0; i < layers.size(); ++i) {
++        const int l = layers[i];
++        if (l < 0 || l > 255) throw std::invalid_argument("kquant experts: bad layer");
++        if (static_cast<size_t>(l) >= layers_.size()) layers_.resize(static_cast<size_t>(l) + 1);
++        if (layers_[static_cast<size_t>(l)].slot >= 0) throw std::invalid_argument("kquant experts: layer listed twice");
++        layers_[static_cast<size_t>(l)].slot = static_cast<int>(i);
++    }
++    for (auto& t : boards) b_.push_back(host::open_board(std::move(t), static_cast<int>(b_.size())));
++    gu_.resize(size_t{kMaxSlots} * 2 * kFF);
++    h_.resize(size_t{kMaxSlots} * kFF);
++    dn_.resize(size_t{kMaxSlots} * kE);
++    xs_.resize(size_t{kMaxSlots} * kActX + 64);
++    hq_.resize(size_t{kMaxSlots} * kActH + 64);
++    expert_.resize(kMaxSlots);
++    token_.resize(kMaxSlots);
++    order_.resize(kMaxSlots);
++}
++
++bool KquantExperts::ready(int l) const {
++    return l >= 0 && static_cast<size_t>(l) < layers_.size() && layers_[static_cast<size_t>(l)].gu && layers_[static_cast<size_t>(l)].down;
++}
++
++uint32_t KquantExperts::gu_addr(const Layer& l, int c, int e) const {
++    const uint32_t g = static_cast<uint32_t>(rows(c, false)) * kGuWords, d = static_cast<uint32_t>(rows(c, true)) * kDnWords;
++    return kBaseWord + static_cast<uint32_t>((l.slot * kNExp + e) / kGroup * kGroup) * (g + d) + static_cast<uint32_t>(e % kGroup) * g;
++}
++uint32_t KquantExperts::dn_addr(const Layer& l, int c, int group) const { return gu_addr(l, c, group * kGroup) + static_cast<uint32_t>(kGroup * rows(c, false)) * kGuWords; }
++
++// Row 0 of expert e: ch0 / ch1 + e * stride (blocks). Every board takes its own rows.
++void KquantExperts::upload(const Layer& l, bool down, const BlockQ4_K* ch0, const BlockQ4_K* ch1, size_t stride) {
++    host::for_each_board(pool_, boards(), "kquant experts", [&](int c) {
++        if (rows(c, down) == 0) return;
++        const int wide = down ? kGroup : 1;  // experts per matrix
++        const size_t mul = down ? 2 : 1, m = static_cast<size_t>(rows(c, down)) * mul, row0 = static_cast<size_t>(cuts(down)[static_cast<size_t>(c)]) * mul;
++        const size_t blk = down ? kDnBlk : kGuBlk, bytes = m * blk * static_cast<size_t>(wide) * sizeof(BlockQ4_K);  // per matrix and channel
++        host::Upload up(b_[static_cast<size_t>(c)]->ring);
++        for (int e = 0; e < kNExp; e += wide) {
++            uint8_t* to = up.add(2 * bytes, down ? dn_addr(l, c, e / kGroup) : gu_addr(l, c, e), 3, e);
++            for (size_t ch = 0; ch < 2; ++ch, to += bytes) {
++                const BlockQ4_K* src = (ch ? ch1 : ch0) + static_cast<size_t>(e) * stride + row0 * blk;
++                if (!down) std::memcpy(to, src, bytes);
++                else
++                    for (size_t i = 0; i < m * kGroup; ++i)  // row i / 4 of expert e + i % 4
++                        std::memcpy(to + i * blk * sizeof(BlockQ4_K), src + i % kGroup * stride + i / kGroup * blk, blk * sizeof(BlockQ4_K));
++            }
++        }
++        up.finish();
++    });
++}
++
++void KquantExperts::order(int il, const std::vector<std::vector<int>>& groups) {
++    if (il < 0 || static_cast<size_t>(il) >= layers_.size() || layers_[static_cast<size_t>(il)].slot < 0) throw std::invalid_argument("kquant experts: layer not planned");
++    Layer& l = layers_[static_cast<size_t>(il)];
++    if (l.gu || l.down || !l.gate.empty() || !l.up.empty()) throw std::logic_error("kquant experts: order() comes before the weights");
++    std::vector<int32_t> place(kNExp, -1);
++    int at = 0;
++    for (const std::vector<int>& g : groups) {
++        if (g.size() != static_cast<size_t>(kGroup)) throw std::invalid_argument("kquant experts: a group of layer " + std::to_string(il) + " does not have 4 experts");
++        for (const int e : g) {
++            if (e < 0 || e >= kNExp || place[static_cast<size_t>(e)] >= 0) throw std::invalid_argument("kquant experts: layer " + std::to_string(il) + ": expert missing or twice");
++            place[static_cast<size_t>(e)] = at++;
++        }
++    }
++    if (at != kNExp) throw std::invalid_argument("kquant experts: layer " + std::to_string(il) + ": the groups do not hold every expert");
++    l.place = std::move(place);
++}
++
++int KquantExperts::order_from(const std::filesystem::path& file) {
++    const json::Value j = json::parse_file(file);
++    const json::Value* layers = j.get("layers");
++    if (!layers) throw std::invalid_argument("kquant experts: no \"layers\" in " + file.string());
++    int n = 0;
++    for (size_t il = 0; il < layers_.size(); ++il)
++        if (layers_[il].slot >= 0)
++            if (const json::Value* groups = layers->get(std::to_string(il))) {
++                std::vector<std::vector<int>> g;
++                for (const json::Value& x : groups->arr()) {
++                    const std::vector<int32_t> ids = x.ints();
++                    g.emplace_back(ids.begin(), ids.end());
++                }
++                order(static_cast<int>(il), g);
++                ++n;
++            }
++    return n;
++}
++
++void KquantExperts::load(int il, Part part, int type, const uint8_t* data) {
++    if (il < 0 || static_cast<size_t>(il) >= layers_.size() || layers_[static_cast<size_t>(il)].slot < 0) throw std::invalid_argument("kquant experts: layer not planned");
++    Layer& l = layers_[static_cast<size_t>(il)];
++    const int64_t per_expert = int64_t{kE} * kFF / 256;
++    const size_t bb = block_bytes(type), stride = static_cast<size_t>(per_expert);
++    std::vector<BlockQ4_K> q(static_cast<size_t>(per_expert * kNExp));
++    pool_.parallel_for(kNExp, [&](int64_t e0, int64_t e1, int) {
++        for (int64_t e = e0; e < e1; ++e) {  // expert e at its place: from here on the place is its number
++            const int64_t p = l.place.empty() ? e : l.place[static_cast<size_t>(e)];
++            to_q4k(type, data + static_cast<size_t>(e * per_expert) * bb, q.data() + p * per_expert, per_expert);
++        }
++    });
++    // the CPU's tail rows of both halves, per expert
++    const auto keep = [&](std::vector<BlockQ4_K>& dst, const BlockQ4_K* h0, const BlockQ4_K* h1, size_t blk) {
++        const bool dn = part == Part::Down;
++        const size_t off = static_cast<size_t>(cuts(dn).back()) * blk, n = static_cast<size_t>(dn ? plan_.cpu_dn() : plan_.cpu_gu()) * blk;
++        dst.resize(2 * n * kNExp);
++        for (size_t e = 0; e < kNExp && n; ++e) {
++            std::memcpy(&dst[2 * n * e], h0 + e * stride + off, n * sizeof(BlockQ4_K));
++            std::memcpy(&dst[2 * n * e + n], h1 + e * stride + off, n * sizeof(BlockQ4_K));
++        }
++    };
++    if (part == Part::Down) {
++        const BlockQ4_K *h0 = q.data(), *h1 = h0 + stride / 2;  // rows 0..1023 | 1024..2047
++        upload(l, true, h0, h1, stride);
++        keep(l.cpu_dn, h0, h1, 2 * kDnBlk);
++        l.down = true;
++        return;
++    }
++    (part == Part::Gate ? l.gate : l.up) = std::move(q);
++    if (l.gate.empty() || l.up.empty()) return;
++    upload(l, false, l.gate.data(), l.up.data(), stride);
++    keep(l.cpu_gu, l.gate.data(), l.up.data(), kGuBlk);
++    l.gu = true;
++    std::vector<BlockQ4_K>().swap(l.gate);
++    std::vector<BlockQ4_K>().swap(l.up);
++}
++
++// The CPU's rows for positions [p0, p1), which start and end with a gate / up job; acts and out are indexed by position.
++void KquantExperts::cpu_rows(const Layer& l, bool down, int p0, int p1, const uint8_t* acts, float* out) {
++    const int64_t mul = down ? 2 : 1, R = (down ? plan_.cpu_dn() : plan_.cpu_gu()) * mul, first = cuts(down).back() * mul;
++    if (R == 0 || p0 == p1) return;
++    // the host kernel rounds by the place of a row in its batch: use the place it has in the board's job
++    pieces_.clear();
++    for (const Job& j : down ? dn_jobs_ : jobs_)
++        for (int p = std::max(p0, j.first), end = std::min(p1, j.first + j.n), q; p < end; p = q) {
++            const int e = expert_[static_cast<size_t>(order_[static_cast<size_t>(p)])];
++            for (q = p + 1; q < end && expert_[static_cast<size_t>(order_[static_cast<size_t>(q)])] == e;) ++q;
++            pieces_.push_back({e, p, q - p, j.n, p - j.first});
++        }
++    const int64_t half = down ? kE / 2 : kFF, out_n = 2 * half, blk = static_cast<int64_t>(down ? kDnBlk : kGuBlk);
++    const BlockQ4_K* const w = (down ? l.cpu_dn : l.cpu_gu).data();
++    constexpr int64_t kChunk = 32;
++    const int64_t nc = (R + kChunk - 1) / kChunk, items = static_cast<int64_t>(pieces_.size()) * 2 * nc;
++    // item i: rows [r0, r0 + kChunk) of one half of one piece; the halves of an expert lie behind each other
++    const auto rows_of = [&](int64_t i) { return w + ((2 * pieces_[static_cast<size_t>(i / (2 * nc))].e + i / nc % 2) * R + i % nc * kChunk) * blk; };
++    pool_.parallel_for(items, [&](int64_t i0, int64_t i1, int) {
++        for (int64_t i = i0; i < i1; ++i) {
++            const Piece& j = pieces_[static_cast<size_t>(i / (2 * nc))];
++            const int64_t h = i / nc % 2, r0 = i % nc * kChunk;
++            host::q4k_matmul(rows_of(i), down ? kFF : kE, std::min(R - r0, kChunk), acts + static_cast<size_t>(j.first) * (down ? kActH : kActX), j.n, j.job_n, j.job_off,
++                             out + j.first * out_n + h * half + first + r0, out_n, i + 1 < i1 ? rows_of(i + 1) : nullptr);
++        }
++    });
++}
++
++void KquantExperts::compute(int il, int T, const float* x, int64_t ldx, const int32_t* sel, int64_t ld_sel, int n_used, float* out) {
++    if (!ready(il)) throw std::logic_error("kquant experts: layer " + std::to_string(il) + " is not loaded");
++    if (T < 1 || n_used < 1 || n_used > kMaxSlots) throw std::invalid_argument("kquant experts: bad shape");
++    using clock = std::chrono::steady_clock;
++    const auto ms = [](clock::time_point a) { return std::chrono::duration<double, std::milli>(clock::now() - a).count(); };
++    const auto t_all = clock::now();
++    const Layer& l = layers_[static_cast<size_t>(il)];
++    const int step = kMaxSlots / n_used, n = boards();
++    xq_.resize(static_cast<size_t>(std::min(step, T)) * kActX + 64);
++
++    struct Pending {  // one job on one board
++        const uint8_t* out = nullptr;
++        RingTicket t;
++    };
++    std::vector<Pending> gu_bufs, dn_bufs;
++    for (int b = 0; b < T; b += step) {
++        const int nt = std::min(step, T - b), slots = nt * n_used;
++        // ---- slots grouped by expert, cut into jobs of at most 32
++        int32_t start[kNExp + 1] = {};
++        for (int t = 0; t < nt; ++t)
++            for (int k = 0; k < n_used; ++k) {
++                int32_t e = sel[(b + t) * ld_sel + k];
++                if (e != -1) {
++                    if (e < 0 || e >= kNExp) throw std::out_of_range("kquant experts: expert id out of range");
++                    if (!l.place.empty()) e = l.place[static_cast<size_t>(e)];
++                }
++                expert_[static_cast<size_t>(t * n_used + k)] = e;
++                if (e == -1) continue;  // not ours (a cache hit on the GPU): its output is zero
++                ++start[e + 1];
++            }
++        for (int e = 0; e < kNExp; ++e) start[e + 1] += start[e];
++        const int S = start[kNExp];
++        float* dst = out + static_cast<size_t>(b) * static_cast<size_t>(n_used) * kE;
++        if (S < slots) std::memset(dst, 0, static_cast<size_t>(slots) * kE * sizeof(float));
++        if (S == 0) continue;
++        const auto cut_jobs = [&](std::vector<Job>& v, int wide) {
++            v.clear();
++            for (int e = 0; e < kNExp; e += wide)
++                for (int j = start[e]; j < start[e + wide]; j += kMaxB) v.push_back(Job{e / wide, j, std::min(kMaxB, start[e + wide] - j)});
++        };
++        cut_jobs(jobs_, 1);
++        cut_jobs(dn_jobs_, kGroup);
++        for (int s = 0; s < slots; ++s)
++            if (expert_[static_cast<size_t>(s)] >= 0) order_[static_cast<size_t>(start[expert_[static_cast<size_t>(s)]]++)] = s;  // position -> slot
++        host::quantize(x + b * ldx, ldx, kE, nt, xq_.data(), &pool_);
++        for (int p = 0; p < S; ++p) std::memcpy(xs_.data() + static_cast<size_t>(p) * kActX, xq_.data() + static_cast<size_t>(order_[static_cast<size_t>(p)] / n_used) * kActX, kActX);
++
++        // ---- board jobs
++        const size_t J = jobs_.size(), D = dn_jobs_.size(), nn = static_cast<size_t>(n);
++        gu_bufs.assign(J * nn, Pending{});
++        dn_bufs.assign(D * nn, Pending{});
++        const auto submit = [&](int c, size_t j, bool down) {
++            FpgaRing& r = b_[static_cast<size_t>(c)]->ring;
++            const Job& jb = (down ? dn_jobs_ : jobs_)[j];
++            const size_t nb = static_cast<size_t>(jb.n);
++            const uint32_t R = static_cast<uint32_t>(rows(c, down)) * (down ? 2 : 1);
++            if (R == 0) return;
++            const FpgaRing::Buf a = r.arena_alloc(kActX * nb), o = r.arena_alloc(size_t{2} * R * sizeof(float) * nb);
++            if (!a || !o || r.free_entries() == 0) throw std::runtime_error("kquant experts: pinned arena or ring too small");
++            if (!down) std::memcpy(a.va, xs_.data() + kActX * static_cast<size_t>(jb.first), kActX * nb);
++            else {  // h in the quarter of its expert
++                std::memset(a.va, 0, kActX * nb);
++                for (size_t i = 0; i < nb; ++i) {
++                    const size_t p = static_cast<size_t>(jb.first) + i;
++                    std::memcpy(a.va + kActX * i + kActH * static_cast<size_t>(expert_[static_cast<size_t>(order_[p])] % kGroup), hq_.data() + kActH * p, kActH);
++                }
++            }
++            TfFpgaDesc d{};
++            d.op = kOpGemmQ4k;
++            d.act_fmt = kActQ8_K;
++            d.batch_B = static_cast<uint16_t>(jb.n);
++            d.rows_per_ch = R;
++            d.cols_K = kE;
++            d.ch0_word_addr = d.ch1_word_addr = down ? dn_addr(l, c, jb.id) : gu_addr(l, c, jb.id);
++            d.ch0_word_count = d.ch1_word_count = R * (kE / 128);
++            d.host_act_bus_addr = a.bus;
++            d.host_out_bus_addr = o.bus;
++            r.enqueue(d);
++            (down ? dn_bufs : gu_bufs)[j * nn + static_cast<size_t>(c)] = {o.va, r.doorbell()};  // the board starts while the rest is staged
++        };
++        const auto collect = [&](size_t j, bool down) {  // job j of every board -> gu_ / dn_ (by position)
++            const Job& jb = (down ? dn_jobs_ : jobs_)[j];
++            const size_t half = down ? kE / 2 : kFF, mul = down ? 2 : 1;
++            float* to = (down ? dn_.data() : gu_.data()) + static_cast<size_t>(jb.first) * 2 * half;
++            for (int c = 0; c < n; ++c) {
++                const Pending& bf = (down ? dn_bufs : gu_bufs)[j * nn + static_cast<size_t>(c)];
++                if (!bf.out) continue;  // this board has no such rows
++                const auto t0 = clock::now();
++                const RingResult res = b_[static_cast<size_t>(c)]->ring.wait(bf.t);
++                st_.wait_ms += ms(t0);
++                if (res.err_flags) throw std::runtime_error("kquant experts: board " + std::to_string(c) + ": error flags " + std::to_string(res.err_flags));
++                const size_t R = static_cast<size_t>(rows(c, down)) * mul, a = static_cast<size_t>(cuts(down)[static_cast<size_t>(c)]) * mul;
++                const float* src = reinterpret_cast<const float*>(bf.out);
++                for (int t = 0; t < jb.n; ++t, src += 2 * R) {
++                    float* o = to + static_cast<size_t>(t) * 2 * half;
++                    std::memcpy(o + a, src, R * sizeof(float));
++                    std::memcpy(o + half + a, src + R, R * sizeof(float));
++                }
++            }
++        };
++        const auto activate = [&](int p0, int p1) {  // positions: h = SwiGLU(gate, up), then the Q8_K wire format
++            for (int p = p0; p < p1; ++p) kern::swiglu_vec(gu_.data() + size_t{2} * kFF * static_cast<size_t>(p), gu_.data() + size_t{2} * kFF * static_cast<size_t>(p) + kFF, h_.data() + size_t{kFF} * static_cast<size_t>(p), kFF);
++            host::quantize(h_.data() + size_t{kFF} * static_cast<size_t>(p0), kFF, kFF, p1 - p0, hq_.data() + kActH * static_cast<size_t>(p0));
++        };
++
++        for (int c = 0; c < n; ++c) {
++            b_[static_cast<size_t>(c)]->ring.arena_reset();
++            for (size_t j = 0; j < J; ++j) submit(c, j, false);
++        }
++        cpu_rows(l, false, 0, S, xs_.data(), gu_.data());  // while the boards compute theirs
++        if (S < 64) {  // decode: the down job of a group follows the last gate + up of its experts at once
++            for (size_t j = 0, g = 0; j < J; ++j) {
++                const int p0 = jobs_[j].first, p1 = p0 + jobs_[j].n;
++                collect(j, false);
++                activate(p0, p1);
++                for (; g < D && dn_jobs_[g].first + dn_jobs_[g].n <= p1; ++g)
++                    for (int c = 0; c < n; ++c) submit(c, g, true);
++                cpu_rows(l, true, p0, p1, hq_.data(), dn_.data());  // while the boards compute the next experts
++            }
++        } else {
++            for (size_t j = 0; j < J; ++j) collect(j, false);
++            pool_.parallel_for(S, [&](int64_t p0, int64_t p1, int) { if (p1 > p0) activate(static_cast<int>(p0), static_cast<int>(p1)); });
++            for (int c = 0; c < n; ++c)
++                for (size_t j = 0; j < D; ++j) submit(c, j, true);
++            cpu_rows(l, true, 0, S, hq_.data(), dn_.data());
++        }
++        for (size_t j = 0; j < D; ++j) collect(j, true);
++        for (int p = 0; p < S; ++p) std::memcpy(dst + static_cast<size_t>(order_[static_cast<size_t>(p)]) * kE, dn_.data() + static_cast<size_t>(p) * kE, kE * sizeof(float));
++        st_.runs += static_cast<uint64_t>(S);
++    }
++    ++st_.calls;
++    st_.ms += ms(t_all);
++}
++
++}  // namespace tritfabric::kq
+diff --git a/host/src/bantam/plugin_ops.cpp b/host/src/bantam/plugin_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e1a387156ee110d10d438ffab7c85fc8e9d930a
+--- /dev/null
++++ b/host/src/bantam/plugin_ops.cpp
+@@ -0,0 +1,137 @@
++#include "plugin_ops.hpp"
++
++#include <array>
++#include <cstdlib>
++#include <cstring>
++#include <sstream>
++
++#include "tritfabric/dense_ffn.hpp"
++#include "tritfabric/kquant_experts.hpp"
++#include "tritfabric/moe_ptq1.hpp"
++
++namespace tritfabric::plugin {
++
++static_assert(GGML_TYPE_Q4_K == kq::kTypeQ4K && GGML_TYPE_IQ3_XXS == kq::kTypeIq3Xxs && GGML_TYPE_IQ3_S == kq::kTypeIq3S && GGML_TYPE_IQ4_XS == kq::kTypeIq4Xs);
++
++std::string env(const char* k, const char* dflt) {
++    const char* v = std::getenv(k);
++    return v && *v ? v : dflt;
++}
++
++namespace {
++
++constexpr int kMaxLayer = 1024;
++
++std::vector<int> layer_list(const char* name) {
++    std::vector<int> r;
++    std::istringstream is(env(name));
++    for (std::string w; std::getline(is, w, ',');)
++        if (!w.empty()) r.push_back(std::atoi(w.c_str()));
++    return r;
++}
++
++// The names are looked at for every op of every graph, so no scanf and no search in a list here.
++using LayerSet = std::array<bool, kMaxLayer>;
++LayerSet layer_set(const std::vector<int>& v) {
++    LayerSet s{};
++    for (int l : v)
++        if (l >= 0 && l < kMaxLayer) s[static_cast<size_t>(l)] = true;
++    return s;
++}
++
++// "blk.<layer>.ffn_<gate|up|down><suffix>"
++Role parse_name(const char* p, const char* suffix, int* layer) {
++    if (std::strncmp(p, "blk.", 4)) return Role::None;
++    p += 4;
++    int l = 0;
++    const char* digits = p;
++    for (; *p >= '0' && *p <= '9' && l < kMaxLayer; ++p) l = 10 * l + (*p - '0');
++    if (p == digits || l >= kMaxLayer || std::strncmp(p, ".ffn_", 5)) return Role::None;
++    p += 5;
++    Role r = Role::None;
++    if (!std::strncmp(p, "up", 2)) r = Role::Up, p += 2;
++    else if (!std::strncmp(p, "gate", 4)) r = Role::Gate, p += 4;
++    else if (!std::strncmp(p, "down", 4)) r = Role::Down, p += 4;
++    if (r == Role::None || std::strcmp(p, suffix)) return Role::None;
++    *layer = l;
++    return r;
++}
++
++// dense mode: a 2-D Q4_K tensor blk.N.ffn_{gate,up,down}.weight of a listed layer
++Role ffn_role(const ggml_tensor* w, int* il) {
++    static const LayerSet ours = layer_set(ffn_layers());
++    if (!w || w->ne[2] != 1 || w->ne[3] != 1 || w->type != GGML_TYPE_Q4_K) return Role::None;
++    int l = -1;
++    const Role r = parse_name(w->name, ".weight", &l);
++    if (r == Role::None || !ours[static_cast<size_t>(l)]) return Role::None;
++    if (il) *il = l;
++    const auto a = static_cast<int>(w->ne[0]), b = static_cast<int>(w->ne[1]);
++    return dense::supported(r == Role::Down ? dense::Shape{b, a} : dense::Shape{a, b}) ? r : Role::None;
++}
++
++// ids looked up in the cache's map of misses; every other use of a host expert (prompts) belongs to the GPU
++bool are_miss_ids(const ggml_tensor* t) {
++    for (int i = 0; t && i < 8; ++i) {
++        if (!std::strncmp(t->name, "moe_cache.cpu_map", 17)) return true;
++        t = t->view_src ? t->view_src : t->src[0];
++    }
++    return false;
++}
++
++bool is_expert_glu(const ggml_tensor* op) {
++    if (op->op != GGML_OP_GLU || ggml_get_glu_op(op) != GGML_GLU_OP_SWIGLU || op->op_params[1] != 0) return false;
++    int a = -1, b = -2;
++    return op_role(op->src[0], &a) == Role::Gate && op_role(op->src[1], &b) == Role::Up && a == b;
++}
++
++bool is_ffn_silu(const ggml_tensor* op, int* il) { return op && op->op == GGML_OP_UNARY && ggml_get_unary_op(op) == GGML_UNARY_OP_SILU && op_role(op->src[0], il) == Role::Gate; }
++bool is_ffn_mul(const ggml_tensor* op) {
++    if (!op || op->op != GGML_OP_MUL) return false;
++    int a = -1, b = -2;
++    const bool ok = (is_ffn_silu(op->src[0], &a) && op_role(op->src[1], &b) == Role::Up) || (is_ffn_silu(op->src[1], &a) && op_role(op->src[0], &b) == Role::Up);
++    return ok && a == b;
++}
++
++}  // namespace
++
++const std::vector<int>& ffn_layers() {
++    static const std::vector<int> v = layer_list("BUN_ENGINE_FFN_LAYERS");
++    return v;
++}
++bool dense_mode() { return !ffn_layers().empty(); }
++const std::vector<int>& kq_layers() {
++    static const std::vector<int> v = dense_mode() ? std::vector<int>{} : layer_list("BUN_ENGINE_LAYERS");
++    return v;
++}
++bool kq_mode() { return !kq_layers().empty(); }
++bool miss_mode() {
++    static const bool v = kq_mode() && env("BUN_ENGINE_MISSES") == "1";
++    return v;
++}
++bool weights_on_boards() { return dense_mode() || (kq_mode() && !miss_mode()); }
++
++bool is_view_op(ggml_op op) { return op == GGML_OP_VIEW || op == GGML_OP_RESHAPE || op == GGML_OP_PERMUTE || op == GGML_OP_TRANSPOSE; }
++
++Role weight_role(const ggml_tensor* w, int* il) {
++    if (dense_mode()) return ffn_role(w, il);
++    static const LayerSet ours = layer_set(kq_layers());
++    if (!w || w->ne[2] != moe::kNExp) return Role::None;
++    if (kq_mode() ? !kq::convertible(w->type) : w->type != GGML_TYPE_Q1_0) return Role::None;  // (q1_0: the placeholders)
++    int l = -1;
++    const Role r = parse_name(w->name, "_exps.weight", &l);
++    if (r == Role::None || (kq_mode() ? l >= 256 || !ours[static_cast<size_t>(l)] : l >= cfg::N_LAYERS)) return Role::None;  // (256: room for the MTP draft layer, blk.40)
++    if (il) *il = l;
++    const int64_t in = r == Role::Down ? moe::kFF : moe::kE, out = r == Role::Down ? moe::kE : moe::kFF;
++    return w->ne[0] == in && w->ne[1] == out ? r : Role::None;
++}
++
++Role op_role(const ggml_tensor* op, int* il) {
++    if (dense_mode()) return op && op->op == GGML_OP_MUL_MAT ? ffn_role(op->src[0], il) : Role::None;
++    if (!op || op->op != GGML_OP_MUL_MAT_ID || op->src[3] || op->src[4]) return Role::None;  // no per-expert scales
++    if (miss_mode() && !are_miss_ids(op->src[2])) return Role::None;
++    return weight_role(op->src[0], il);
++}
++
++bool is_glue(const ggml_tensor* op) { return dense_mode() ? is_ffn_silu(op, nullptr) || is_ffn_mul(op) : is_expert_glu(op); }
++
++}  // namespace tritfabric::plugin
+diff --git a/host/src/bantam/plugin_ops.hpp b/host/src/bantam/plugin_ops.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee1e3ed2e9e013fb12c136b5a56ae345658a3b6b
+--- /dev/null
++++ b/host/src/bantam/plugin_ops.hpp
+@@ -0,0 +1,27 @@
++// Which ops and tensors of llama.cpp's graph belong to the plugin, and in which mode it runs (ggml_bun_engine.cpp has the overview).
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "ggml.h"
++
++namespace tritfabric::plugin {
++
++std::string env(const char* name, const char* dflt = "");
++
++const std::vector<int>& ffn_layers();  // layers of the dense mode
++const std::vector<int>& kq_layers();   // layers of the second and third mode
++bool dense_mode();                     // BUN_ENGINE_FFN_LAYERS
++bool kq_mode();                        // BUN_ENGINE_LAYERS; neither: PTQ1_0 mode
++bool miss_mode();                      // ... with BUN_ENGINE_MISSES=1
++bool weights_on_boards();              // llama.cpp hands us the weights while it loads the model
++
++enum class Role { None, Up, Gate, Down };
++
++bool is_view_op(ggml_op op);
++Role weight_role(const ggml_tensor* w, int* il = nullptr);  // of a weight tensor
++Role op_role(const ggml_tensor* op, int* il = nullptr);     // of a matmul with one of them
++bool is_glue(const ggml_tensor* op);                        // the ops between gate / up and down, part of the fused FFN
++
++}  // namespace tritfabric::plugin
+diff --git a/host/src/bantam/plugin_service.cpp b/host/src/bantam/plugin_service.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d577e76cf6baaf8d4b0d87527d5a7edae1406ed9
+--- /dev/null
++++ b/host/src/bantam/plugin_service.cpp
+@@ -0,0 +1,156 @@
++#include "plugin_service.hpp"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include <stdexcept>
++#include <utility>
++#include <vector>
++
++#include "plugin_ops.hpp"
++
++namespace tritfabric::plugin {
++
++namespace {
++
++int threads() { return std::atoi(env("BUN_ENGINE_THREADS", "4").c_str()); }
++
++fpga::FpgaCliOptions board_options() {
++    fpga::FpgaCliOptions f;
++    std::vector<std::string> words{"bun-engine"};
++    std::istringstream is(env("BUN_ENGINE_FPGA"));
++    for (std::string w; is >> w;) words.push_back(w);
++    std::vector<char*> argv;
++    for (std::string& w : words) argv.push_back(w.data());
++    for (int i = 1; i < static_cast<int>(argv.size()); ++i)
++        if (!fpga::parse_fpga_option(static_cast<int>(argv.size()), argv.data(), i, f))
++            throw std::invalid_argument(std::string("BUN_ENGINE_FPGA: unknown option ") + argv[static_cast<size_t>(i)]);
++    return f;
++}
++
++std::vector<std::unique_ptr<fpga::FpgaTransport>> open_boards(const fpga::FpgaCliOptions& f) {
++    if (!f.active()) throw std::runtime_error("BUN_ENGINE_LAYERS / _FFN_LAYERS need a board (BUN_ENGINE_FPGA=\"--fpga --fpga-cards N\")");
++    std::vector<std::unique_ptr<fpga::FpgaTransport>> t;
++    for (int i = 0; i < f.cards; ++i) {
++        if (f.mode == fpga::FpgaCliOptions::Mode::Mock) {
++            fpga::MockOptions mo;
++            mo.numerics = f.mock_dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
++            mo.compute_threads = 2;
++            mo.unpack_cache_bytes = 0;
++            mo.temp_c = f.mock_temp_c;
++            mo.hot_after = f.mock_hot_after;
++            mo.fail_after = f.mock_fail_after;
++            t.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
++        } else {
++            fpga::LinuxVfioOptions lo;
++            lo.index = i;
++            t.push_back(std::make_unique<fpga::LinuxVfioTransport>(lo));
++        }
++    }
++    return t;
++}
++
++// RAM that the experts may take without pushing out the rest of the model
++size_t spare_ram() {
++    std::ifstream f("/proc/meminfo");
++    for (std::string key, unit; f >> key;) {
++        size_t kib = 0;
++        f >> kib;
++        std::getline(f, unit);
++        if (key == "MemAvailable:") return kib * 1024 > kq::kReservedRam ? kib * 1024 - kq::kReservedRam : 0;
++    }
++    return 0;
++}
++
++}  // namespace
++
++dense::DenseFfn& Service::dense(dense::Shape s) {
++    if (!ffn_) {
++        const auto f = board_options();
++        ffn_ = std::make_unique<dense::DenseFfn>(open_boards(f), ffn_layers(), s, threads());
++        std::fprintf(stderr, "[bun-engine] %zu feed-forward layers (%d x %d) go to %d FPGA board(s)\n", ffn_layers().size(), s.n_embd, s.n_ff, f.cards);
++    }
++    if (!(ffn_->shape() == s)) throw std::runtime_error("feed-forward layers of different shapes");
++    return *ffn_;
++}
++
++kq::KquantExperts& Service::kquant() {
++    if (kq_) return *kq_;
++    const auto f = board_options();
++    kq::CpuOptions cpu;
++    cpu.allow = env("BUN_ENGINE_CPU_ROWS", "1") != "0";
++    const std::string bw = env("BUN_ENGINE_CPU_BW", "0");
++    cpu.speed = bw == "auto" ? kq::CpuOptions::kMeasure : 1e9 * std::max(0.0, std::atof(bw.c_str()));
++    cpu.extra_ram = spare_ram();
++    auto ex = std::make_unique<kq::KquantExperts>(open_boards(f), kq_layers(), threads(), cpu);
++    if (const std::string path = env("BUN_ENGINE_EXPERT_GROUPS"); !path.empty())
++        std::fprintf(stderr, "[bun-engine] experts of %d layers grouped as in %s\n", ex->order_from(path), path.c_str());
++    kq_ = std::move(ex);
++    const kq::RowPlan& p = kq_->rows();
++    std::fprintf(stderr, "[bun-engine] %zu expert layers go to %d FPGA board(s), %.0f %% of their weights to the CPU (%.1f GiB of RAM)\n", kq_layers().size(), f.cards,
++                 100.0 * p.cpu_share(), static_cast<double>(p.cpu_bytes(static_cast<int>(kq_layers().size()))) / (1 << 30));
++    if (p.cpu_speed > 0)
++        std::fprintf(stderr, "[bun-engine] CPU: %.1f GB/s on Q4_K rows with %d threads%s\n", p.cpu_speed / 1e9, threads(), p.moved ? ", so it takes more rows than the boards leave over" : "");
++    return *kq_;
++}
++
++void Service::adopt(int il, const ggml_tensor* gate, const ggml_tensor* up, const ggml_tensor* down) {
++    using kq::Part;
++    const std::pair<Part, const ggml_tensor*> parts[] = {{Part::Gate, gate}, {Part::Up, up}, {Part::Down, down}};
++    for (const auto& [part, w] : parts) {
++        int l = -1;
++        if (weight_role(w, &l) == Role::None || l != il || !w->data) throw std::runtime_error("the experts of this layer are not in host memory");
++        kquant().load(il, part, w->type, static_cast<const uint8_t*>(w->data));
++    }
++}
++
++Service::~Service() {
++    if (ffn_ && ffn_->stats().calls) {
++        const auto& s = ffn_->stats();
++        std::fprintf(stderr, "[bun-engine] FFN: %llu layer calls on the FPGAs, %llu tokens x layers, %.3f ms per call, %.3f ms of it waiting for the boards\n",
++                     static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.tokens), s.ms / static_cast<double>(s.calls), s.wait_ms / static_cast<double>(s.calls));
++    }
++    if (kq_) {
++        const auto& s = kq_->stats();
++        std::fprintf(stderr, "[bun-engine] experts: %llu MoE layer calls on the FPGAs, %llu expert runs, %.1f ms (%.3f ms per call, %.3f ms of it waiting for the boards)\n",
++                     static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.runs), s.ms, s.calls ? s.ms / static_cast<double>(s.calls) : 0.0,
++                     s.calls ? s.wait_ms / static_cast<double>(s.calls) : 0.0);
++    }
++    if (!srv_) return;
++    const auto& s = srv_->stats();
++    std::fprintf(stderr, "[bun-engine] experts: %llu MoE layer calls, %llu expert runs, %.1f %% on the FPGAs, %.1f ms (%.3f ms per call)\n",
++                 static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.slots),
++                 s.slots ? 100.0 * static_cast<double>(s.device_slots) / static_cast<double>(s.slots) : 0.0, s.ms,
++                 s.calls ? s.ms / static_cast<double>(s.calls) : 0.0);
++}
++    ExpertServer* Service::ptq1() {
++        if (srv_) return srv_.get();
++        if (!error_.empty()) return nullptr;
++        try {
++            ExpertServerOptions o;
++            o.model = env("BUN_ENGINE_EXPERTS");
++            o.hotness = env("BUN_ENGINE_HOTNESS");
++            o.threads = std::atoi(env("BUN_ENGINE_THREADS", "4").c_str());
++            o.fpga = board_options();
++            srv_ = std::make_unique<ExpertServer>(o);
++            if (o.fpga.active())
++                std::fprintf(stderr, "[bun-engine] experts on %d FPGA board(s): %d of %d resident%s\n", o.fpga.cards, srv_->resident_experts(),
++                             cfg::N_LAYERS * cfg::N_EXPERTS,
++                             srv_->resident_experts() < cfg::N_LAYERS * cfg::N_EXPERTS ? ", the rest runs on the host CPU" : "");
++            else
++                std::fprintf(stderr, "[bun-engine] experts on the host CPU (BUN_ENGINE_FPGA is empty: no board in use)\n");
++        } catch (const std::exception& e) {
++            error_ = e.what();
++            std::fprintf(stderr, "[bun-engine] ERROR: the expert backend did not start: %s\n", error_.c_str());
++        }
++        return srv_.get();
++    }
++
++Service& service() {
++    static Service s;
++    return s;
++}
++
++}  // namespace tritfabric::plugin
+diff --git a/host/src/bantam/plugin_service.hpp b/host/src/bantam/plugin_service.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b41f5da6e391d6c11649705098ba12b75dcfe01
+--- /dev/null
++++ b/host/src/bantam/plugin_service.hpp
+@@ -0,0 +1,35 @@
++// The experts / feed-forward layers behind the plugin: one instance per process. Boards are opened by the first weight or the first MoE
++// layer, because llama-fit-params and --list-devices only enumerate devices and must not touch a board.
++#pragma once
++
++#include <memory>
++#include <mutex>
++#include <string>
++
++#include "ggml.h"
++#include "tritfabric/dense_ffn.hpp"
++#include "tritfabric/expert_server.hpp"
++#include "tritfabric/kquant_experts.hpp"
++
++namespace tritfabric::plugin {
++
++struct Service {
++    std::mutex mu;  // held by the callers
++
++    dense::DenseFfn& dense(dense::Shape s);  // dense mode
++    // Second and third mode. Failing must stop the program: the weights have no other home.
++    kq::KquantExperts& kquant();
++    bool has(int il) const { return kq_ && kq_->ready(il); }
++    void adopt(int il, const ggml_tensor* gate, const ggml_tensor* up, const ggml_tensor* down);  // third mode: copy a layer from host memory to the boards
++    ExpertServer* ptq1();                    // PTQ1_0 mode; nullptr after an error
++    ~Service();                              // prints the statistics
++
++private:
++    std::unique_ptr<ExpertServer> srv_;
++    std::unique_ptr<kq::KquantExperts> kq_;
++    std::unique_ptr<dense::DenseFfn> ffn_;
++    std::string error_;
++};
++Service& service();
++
++}  // namespace tritfabric::plugin
+diff --git a/host/tests/bench_board_host.cpp b/host/tests/bench_board_host.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..af88236255609b2939e418e06327c0b347c9125a
+--- /dev/null
++++ b/host/tests/bench_board_host.cpp
+@@ -0,0 +1,175 @@
++// What the HOST side of the expert / feed-forward services costs per token: boards that answer at once take their time out of the
++// measurement, what is left is quantizing, copying, thread wake-ups and the CPU's share of the rows. Needs no model and no board.
++//   bench_board_host [threads] [gap in us between two layers, as the GPU would work there; default 400]
++#include <sys/mman.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#include "tritfabric/dense_ffn.hpp"
++#include "tritfabric/kernels.hpp"
++#include "tritfabric/kquant_experts.hpp"
++
++using namespace tritfabric;
++using Clock = std::chrono::steady_clock;
++
++namespace {
++
++// Bus address = pointer. Uploads are echoed for the read-back, matmuls return zeros.
++class InstantBoard final : public fpga::FpgaTransport {
++public:
++    const char* name() const noexcept override { return "instant"; }
++    void open() override { open_ = true; }
++    void close() noexcept override { open_ = false; }
++    bool is_open() const noexcept override { return open_; }
++    uint32_t read32(uint32_t off) override {
++        using namespace fpga;
++        switch (off) {
++            case reg::kId: return kPcieId;
++            case reg::kShellId: return kShellId;
++            case reg::kCaps: return kCaps;
++            case reg::kVersion: return kAbiVersion;
++            case reg::kDdrStatus: return kDdrEccOff | kDdrCh0CalPass | kDdrCh1CalPass;
++            case reg::kChunkShift: return kChunkShiftBits;
++            case reg::kChunkCount: return kChunkCountMax;
++            case reg::kDdrWordsCh: return kDdrWordsPerCh;
++            case reg::kDdrWordBytes: return kDdrWordBytes;
++            default: return 0;
++        }
++    }
++    void write32(uint32_t off, uint32_t v) override {
++        using namespace fpga;
++        if (off == reg::kRingBaseLo) lo_ = v;
++        if (off == reg::kRingBaseHi) ring_ = reinterpret_cast<const TfFpgaDesc*>((uint64_t{v} << 32) | lo_);
++        if (off == reg::kRingSizeLog2) mask_ = (1u << v) - 1;
++        if (off != reg::kDoorbell) return;
++        if (v == doorbell_value(kDbReset, 0)) {
++            head_ = 0;
++            return;
++        }
++        for (const uint32_t tail = v & 0xFFFFu; head_ != tail; head_ = (head_ + 1) & mask_) {
++            const TfFpgaDesc& d = ring_[head_];
++            auto* out = reinterpret_cast<void*>(d.host_out_bus_addr);
++            const size_t words = size_t{d.ch0_word_count} + d.ch1_word_count;
++            if (d.op == kOpDmaH2dDdr) up_ = reinterpret_cast<const void*>(d.host_act_bus_addr);
++            else if (d.op == kOpDmaD2hDdr) std::memcpy(out, up_, words * kDdrWordBytes);
++            else std::memset(out, 0, size_t{2} * d.rows_per_ch * d.batch_B * sizeof(float));
++            auto* s = reinterpret_cast<TfFpgaStatus*>(d.host_status_bus_addr);
++            s->err_flags = 0;
++            std::atomic_ref<uint32_t>(s->seq_id).store(d.seq_id, std::memory_order_release);
++        }
++    }
++    std::span<const fpga::DmaChunk> dma_alloc(uint32_t n) override {
++        bytes_ = size_t{n} << fpga::kChunkShiftBits;
++        mem_ = static_cast<uint8_t*>(mmap(nullptr, bytes_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0));
++        chunks_.clear();
++        for (uint32_t i = 0; i < n; ++i) {
++            fpga::DmaChunk c{};
++            c.va = mem_ + (size_t{i} << fpga::kChunkShiftBits);
++            c.bus = reinterpret_cast<uint64_t>(c.va);
++            chunks_.push_back(c);
++        }
++        return chunks_;
++    }
++    void dma_free() noexcept override {
++        if (mem_) munmap(mem_, bytes_);
++        mem_ = nullptr;
++    }
++    std::span<const fpga::DmaChunk> dma_chunks() const noexcept override { return chunks_; }
++
++private:
++    bool open_ = false;
++    uint32_t lo_ = 0, mask_ = 0, head_ = 0;
++    const fpga::TfFpgaDesc* ring_ = nullptr;
++    const void* up_ = nullptr;
++    uint8_t* mem_ = nullptr;
++    size_t bytes_ = 0;
++    std::vector<fpga::DmaChunk> chunks_;
++};
++
++std::vector<std::unique_ptr<fpga::FpgaTransport>> boards(int n) {
++    std::vector<std::unique_ptr<fpga::FpgaTransport>> v;
++    for (int i = 0; i < n; ++i) v.push_back(std::make_unique<InstantBoard>());
++    return v;
++}
++
++std::vector<BlockQ4_K> weights(size_t blocks) {
++    std::vector<BlockQ4_K> w(blocks);
++    std::mt19937_64 g(1);
++    for (BlockQ4_K& b : w) {
++        for (size_t i = 0; i + 8 <= sizeof(b); i += 8) {
++            const uint64_t r = g();
++            std::memcpy(reinterpret_cast<uint8_t*>(&b) + i, &r, 8);
++        }
++        b.d = kern::fp32_to_fp16(1e-3f);
++        b.dmin = kern::fp32_to_fp16(1e-2f);
++    }
++    return w;
++}
++
++// median time of one call in us, with an idle gap before each
++template <class F>
++double median_us(int calls, int gap_us, F&& f) {
++    std::vector<double> t;
++    for (int i = 0; i < calls; ++i) {
++        for (const auto a = Clock::now(); Clock::now() - a < std::chrono::microseconds(gap_us);) {
++        }
++        const auto a = Clock::now();
++        f(i);
++        t.push_back(std::chrono::duration<double, std::micro>(Clock::now() - a).count());
++    }
++    std::nth_element(t.begin(), t.begin() + static_cast<long>(t.size() / 2), t.end());
++    return t[t.size() / 2];
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    const int threads = argc > 1 ? std::atoi(argv[1]) : 2, gap = argc > 2 ? std::atoi(argv[2]) : 400;
++    std::mt19937 g(2);
++    std::normal_distribution<float> nd;
++    std::printf("%d threads, %d us between two layers, boards answer at once\n", threads, gap);
++    {
++        constexpr int kLoaded = 3;
++        const auto w = weights(size_t{kq::kE} * kq::kFF / 256 * kq::kNExp);
++        std::vector<float> x(size_t{kq::kE} * 4), out(size_t{kq::kE} * 8 * 4);
++        for (float& v : x) v = nd(g);
++        for (int n : {1, 2, 3, 4}) {
++            std::vector<int> layers(40);
++            for (int i = 0; i < 40; ++i) layers[static_cast<size_t>(i)] = i;
++            kq::KquantExperts ex(boards(n), layers, threads);
++            for (int l = 0; l < kLoaded; ++l)
++                for (kq::Part p : {kq::Part::Gate, kq::Part::Up, kq::Part::Down}) ex.load(l, p, kq::kTypeQ4K, reinterpret_cast<const uint8_t*>(w.data()));
++            for (int T : {1, 4}) {
++                std::vector<int32_t> sel(static_cast<size_t>(8 * T));
++                const double us = median_us(600, gap, [&](int i) {
++                    for (int32_t& e : sel) e = static_cast<int32_t>(g() % 256);
++                    ex.compute(i % kLoaded, T, x.data(), kq::kE, sel.data(), 8, 8, out.data());
++                });
++                std::printf("UD-IQ3 experts, 40 layers on %d board(s), %2.0f %% of the rows on the CPU, %d token(s): %7.1f us per layer, %6.2f ms per step\n", n,
++                            100 * ex.rows().cpu_share(), T, us, us * 40 / 1e3);
++            }
++        }
++    }
++    {
++        const dense::Shape s{6656, 19968};
++        const auto w = weights(size_t{6656} * 19968 / 256);
++        std::vector<float> x(size_t{6656} * 4), out(size_t{6656} * 4);
++        for (float& v : x) v = nd(g);
++        for (double share : {0.0, 0.26, 0.41}) {
++            dense::DenseFfn f(boards(2), {0, 1, 2}, s, threads, share);
++            for (int l = 0; l < 3; ++l)
++                for (dense::Part p : {dense::Part::Gate, dense::Part::Up, dense::Part::Down}) f.load(l, p, w.data());
++            for (int T : {1, 4}) {
++                const double us = median_us(100, gap, [&](int i) { f.compute(i % 3, T, x.data(), s.n_embd, out.data()); });
++                std::printf("Muse, 24 layers on 2 board(s), %2.0f %% of the rows on the CPU, %d token(s): %7.1f us per layer, %6.2f ms per step\n", 100 * share, T, us, us * 24 / 1e3);
++            }
++        }
++    }
++    return 0;
++}
+diff --git a/host/tests/test_dense_ffn.cpp b/host/tests/test_dense_ffn.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..923289ff6af0a199ab334160c85dcb13a3a44908
+--- /dev/null
++++ b/host/tests/test_dense_ffn.cpp
+@@ -0,0 +1,144 @@
++// Feed-forward layers of a dense model on 1 .. 4 mock boards against (1) a float FFN from the decoded weights, (2) the host's Q4_K kernels
++// step by step. The mock refuses the shapes that the silicon refuses, so the column segments are checked as well.
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#include "tritfabric/dense_ffn.hpp"
++#include "tritfabric/kernels.hpp"
++
++using namespace tritfabric;
++
++static int g_fail = 0;
++#define CHECK(c, ...) do { if (!(c)) { std::printf("[FAIL] " __VA_ARGS__); std::printf("\n"); ++g_fail; } } while (0)
++
++static std::vector<BlockQ4_K> random_matrix(int64_t weights, std::mt19937& rng, float d) {
++    std::vector<BlockQ4_K> v(static_cast<size_t>(weights / 256));
++    std::uniform_real_distribution<float> u(0.7f, 1.3f);
++    for (BlockQ4_K& b : v) {
++        uint8_t raw[sizeof(BlockQ4_K)];
++        for (uint8_t& x : raw) x = static_cast<uint8_t>(rng());
++        std::memcpy(&b, raw, sizeof(b));
++        b.d = kern::fp32_to_fp16(d * u(rng));
++        b.dmin = kern::fp32_to_fp16(7.5f * d);
++    }
++    return v;
++}
++
++static double rel(const std::vector<float>& a, const std::vector<float>& b) {
++    double e = 0, s = 0;
++    for (size_t i = 0; i < a.size(); ++i) e += (static_cast<double>(a[i]) - b[i]) * (static_cast<double>(a[i]) - b[i]), s += static_cast<double>(b[i]) * b[i];
++    return std::sqrt(e / s);
++}
++
++static void run(dense::Shape s, std::vector<int> board_counts, std::vector<double> shares, int T) {
++    std::mt19937 rng(5);
++    const int64_t e = s.n_embd, ff = s.n_ff;
++    const auto gate = random_matrix(e * ff, rng, 0.0008f), up = random_matrix(e * ff, rng, 0.0008f), down = random_matrix(e * ff, rng, 0.0008f);
++    std::vector<float> x(static_cast<size_t>(T * e)), ref(x.size());
++    std::normal_distribution<float> nd;
++    for (float& v : x) v = nd(rng);
++    const auto mul = [&](const std::vector<BlockQ4_K>& w, int64_t in, int64_t out, const std::vector<float>& a) {
++        ThreadPoolOptions po;
++        po.n_threads = 2;
++        po.pin_threads = false;
++        ThreadPool pool(po);
++        kern::WeightRef r;
++        r.type = GgmlType::Q4_K, r.data = w.data(), r.n_in = in, r.n_out = out, r.row_bytes = static_cast<size_t>(in / 256) * sizeof(BlockQ4_K);
++        std::vector<uint8_t> scratch(static_cast<size_t>(in / 256 * 292 * T) + 64);
++        std::vector<float> y(static_cast<size_t>(out * T));
++        const void* q = kern::quantize_acts(GgmlType::Q4_K, a.data(), in, in, T, scratch.data(), &pool);
++        kern::matmul_preq(r, q, T, y.data(), out, &pool);
++        return y;
++    };
++    const auto g = mul(gate, e, ff, x), u = mul(up, e, ff, x);
++    std::vector<float> h(g.size());
++    for (int t = 0; t < T; ++t) kern::swiglu_vec(g.data() + t * ff, u.data() + t * ff, h.data() + t * ff, s.n_ff);
++    ref = mul(down, ff, e, h);
++    for (const int n : board_counts) for (const double share : shares) {
++        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
++        for (int i = 0; i < n; ++i) {
++            fpga::MockOptions mo;
++            mo.compute_threads = 2;
++            mo.unpack_cache_bytes = 0;
++            bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
++        }
++        // layer 9 sits in the last slot that fits: its addresses reach the end of the board
++        std::vector<int> layers;
++        const int cap = dense::layer_capacity(s, n, share);
++        for (int l = 10; static_cast<int>(layers.size()) < cap - 1 && l < 1024; ++l) layers.push_back(l);  // (1,023 is the highest layer number)
++        layers.push_back(9);
++        dense::DenseFfn f(std::move(bs), layers, s, 2, share);
++        f.load(9, dense::Part::Down, down.data());
++        f.load(9, dense::Part::Gate, gate.data());
++        CHECK(!f.ready(9), "a layer without up is not ready");
++        f.load(9, dense::Part::Up, up.data());
++        CHECK(f.ready(9) && !f.ready(10), "only layer 9 is ready");
++        std::vector<float> out(x.size()), one(static_cast<size_t>(e));
++        f.compute(9, T, x.data(), e, out.data());
++        const double r = rel(out, ref);
++        const int t1 = T - 1;
++        f.compute(9, 1, x.data() + t1 * e, e, one.data());
++        const double r1 = rel(one, std::vector<float>(ref.begin() + t1 * e, ref.end()));
++        std::printf("%d x %d, %d board(s), CPU share %.2f, %d layers fit: %d tokens %.2g, 1 token %.2g relative difference to the host's Q4_K kernels\n", s.n_embd, s.n_ff, n, share, cap, T, r, r1);
++        CHECK(r < 2e-3 && r1 < 2e-3, "outputs differ");
++        CHECK((f.stats().cpu_ms > 0) == (share > 0) && (f.cpu_bytes() > 0) == (share > 0), "the CPU works only with a share");
++    }
++}
++
++// the fast host kernels against the reference ones: every width in use, batches with both rounding orders, pieces out of a batch
++static void check_host_kernels() {
++    std::mt19937 g(7);
++    std::normal_distribution<float> nd;
++    for (int cols : {256, 512, 2048, 6656, 19968}) {
++        constexpr int kRows = 36, kTok = 7;
++        const size_t blk = static_cast<size_t>(cols) / 256;
++        std::vector<BlockQ4_K> w(kRows * blk);
++        for (BlockQ4_K& b : w) {
++            for (size_t i = 0; i < sizeof(b); ++i) reinterpret_cast<uint8_t*>(&b)[i] = static_cast<uint8_t>(g());
++            b.d = kern::fp32_to_fp16(1e-3f * static_cast<float>(1 + g() % 9)), b.dmin = kern::fp32_to_fp16(1e-2f * static_cast<float>(g() % 5));
++        }
++        std::vector<float> x(static_cast<size_t>(cols * kTok));
++        for (float& v : x) v = nd(g);
++        std::fill(x.begin(), x.begin() + 256, 0.0f);  // a block of zeros has a path of its own
++        const size_t row = host::act_bytes(cols);
++        std::vector<uint8_t> a(row * kTok + 64), b(row * kTok);
++        const auto* ref_a = static_cast<const uint8_t*>(kern::quantize_acts(GgmlType::Q4_K, x.data(), cols, cols, kTok, a.data(), nullptr));
++        host::quantize(x.data(), cols, cols, kTok, b.data());
++        if (std::memcmp(ref_a, b.data(), b.size())) throw std::runtime_error("quantize differs, " + std::to_string(cols) + " columns");
++        kern::WeightRef r;
++        r.type = GgmlType::Q4_K, r.data = w.data(), r.n_in = cols, r.n_out = kRows, r.row_bytes = blk * sizeof(BlockQ4_K);
++        for (int total = 1; total <= kTok; ++total)
++            for (int off = 0; off < total; ++off)
++                for (int n = 1; off + n <= total; ++n) {
++                    std::vector<float> y0(kRows * kTok, -1.0f), y1 = y0;
++                    kern::matmul_rows(r, b.data() + row * static_cast<size_t>(off), n, 0, kRows, y0.data(), kRows, total, off);
++                    host::q4k_matmul(w.data(), cols, kRows, b.data() + row * static_cast<size_t>(off), n, total, off, y1.data(), kRows);
++                    if (std::memcmp(y0.data(), y1.data(), y0.size() * sizeof(float)))
++                        throw std::runtime_error("matmul differs: " + std::to_string(cols) + " columns, tokens " + std::to_string(off) + " + " + std::to_string(n) + " of " + std::to_string(total));
++                }
++    }
++    std::printf("host kernels: bit-identical to the reference\n");
++}
++
++int main() {
++    try {
++        check_host_kernels();
++    } catch (const std::exception& e) {
++        std::printf("[FAIL] %s\n", e.what());
++        return 1;
++    }
++    const dense::Shape muse{6656, 19968};
++    for (int n = 1; n <= 4; ++n) std::printf("Muse Glimmer 1.5 30B: %d board(s) hold %d of 52 layers\n", n, dense::layer_capacity(muse, n));
++    CHECK(!dense::supported({6600, 19968}) && dense::layer_capacity(muse, 0) == 0, "shapes that do not fit are refused");
++    CHECK(dense::layer_capacity(muse, 1, -0.1) == 0 && dense::layer_capacity(muse, 1, 0.95) == 0, "shares outside 0 .. 0.9 are refused");
++    // the values of capacity() in scripts/muse.py
++    const struct { int boards; double share; int layers; } want[] = {{1, 0, 18}, {1, 0.2, 23}, {1, 0.24, 24}, {1, 0.5, 37}, {2, 0, 37}, {2, 0.33, 55}, {3, 0.2, 69}, {4, 0.17, 89}};
++    for (const auto& w : want) CHECK(dense::layer_capacity(muse, w.boards, w.share) == w.layers, "%d board(s), CPU share %.2f: %d layers", w.boards, w.share, dense::layer_capacity(muse, w.boards, w.share));
++    run({2560, 4608}, {1, 2, 3, 4}, {0, 0.2, 0.5}, 35);  // more than one arena lap, last tile not full
++    run(muse, {1, 3}, {0, 0.21}, 5);
++    std::printf("%s dense FFN\n", g_fail ? "[FAIL]" : "[PASS]");
++    return g_fail != 0;
++}
+diff --git a/host/tests/test_expert_server.cpp b/host/tests/test_expert_server.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f4271cf0d1cf2fe6501d528d2e140172f45088f
+--- /dev/null
++++ b/host/tests/test_expert_server.cpp
+@@ -0,0 +1,54 @@
++// ExpertServer (docs/bantam.md): experts on N mock boards are bit-identical to the host's, for decode, prefill batches,
++// strided router ids and llama.cpp's warm-up shape (all 256 experts per token).
++// usage: test_expert_server MODEL.gguf HOTNESS.json CARDS [IMAGES_DIR]   (needs ~3.3 GiB of RAM per half of the experts)
++#include <cstdio>
++#include <cstring>
++#include <random>
++#include <string>
++#include <vector>
++
++#include "tritfabric/expert_server.hpp"
++
++using namespace tritfabric;
++
++int main(int argc, char** argv) {
++    if (argc < 4) return std::fprintf(stderr, "usage: test_expert_server MODEL.gguf HOTNESS.json CARDS [IMAGES_DIR]\n"), 2;
++    ExpertServerOptions h;
++    h.model = argv[1];
++    h.threads = 2;
++    ExpertServerOptions d = h;
++    d.hotness = argv[2];
++    d.fpga.mode = fpga::FpgaCliOptions::Mode::Mock;
++    d.fpga.cards = std::stoi(argv[3]);
++    d.fpga.chunks = 4;
++    if (argc > 4) d.fpga.images = argv[4], d.fpga.images_strict = true;
++    ExpertServer host(h), dev(d);
++    std::mt19937 rng(7);
++    std::normal_distribution<float> nd;
++    int bad = 0, n = 0;
++    const auto check = [&](int il, int T, int used, int ld_sel) {
++        const size_t E = moe::kE;
++        std::vector<float> x(static_cast<size_t>(T) * E), a(static_cast<size_t>(T * used) * E, -1.f), b(a.size(), -2.f);
++        for (float& v : x) v = nd(rng);
++        std::vector<int32_t> sel(static_cast<size_t>(T * ld_sel), -7);  // -7: a stride mix-up would throw
++        for (int t = 0; t < T; ++t)
++            for (int k = 0, e = static_cast<int>(rng() % 256); k < used; ++k, e = (e + 37) % 256) sel[static_cast<size_t>(t * ld_sel + k)] = e;
++        host.compute(il, T, x.data(), moe::kE, sel.data(), ld_sel, used, a.data());
++        dev.compute(il, T, x.data(), moe::kE, sel.data(), ld_sel, used, b.data());
++        const bool same = !std::memcmp(a.data(), b.data(), a.size() * sizeof(float));
++        if (!same) std::printf("[FAIL] layer %d, T = %d, %d experts per token: board and host outputs differ\n", il, T, used);
++        bad += !same;
++        ++n;
++    };
++    for (int il : {0, 1, 19, 39}) {
++        check(il, 1, 8, 8);
++        check(il, 5, 8, 256);
++        check(il, 130, 8, 256);  // more than one device batch
++    }
++    check(3, 1, 256, 256);
++    check(3, 2, 256, 256);
++    std::printf("%d boards: %d of 10240 experts resident, %.1f %% of the expert runs on the boards, %d cases\n", d.fpga.cards, dev.resident_experts(),
++                100.0 * static_cast<double>(dev.stats().device_slots) / static_cast<double>(dev.stats().slots), n);
++    std::printf("%s expert server\n", bad ? "[FAIL]" : "[PASS]");
++    return bad != 0;
++}
+diff --git a/host/tests/test_kquant_experts.cpp b/host/tests/test_kquant_experts.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..510d343dabdf33a8da77324aa066638fa628b53b
+--- /dev/null
++++ b/host/tests/test_kquant_experts.cpp
+@@ -0,0 +1,322 @@
++// UD-IQ3_XXS experts on the boards' Q4_K engine: (1) the conversion against ggml's own decoder, (2) 1..3 mock boards against a
++// plain float expert FFN computed from ggml's decoding of the ORIGINAL 3-bit weights. The mock refuses what tf_matrix_core refuses.
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <numeric>
++#include <random>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++#include "ggml.h"
++#include "tritfabric/kernels.hpp"
++#include "tritfabric/kquant_experts.hpp"
++
++using namespace tritfabric;
++
++static int g_fail = 0;
++#define CHECK(c, ...) do { if (!(c)) { std::printf("[FAIL] " __VA_ARGS__); std::printf("\n"); ++g_fail; } } while (0)
++
++static std::vector<uint8_t> random_blocks(ggml_type t, int64_t n_blocks, std::mt19937& rng, float d) {
++    const size_t bb = ggml_type_size(t);
++    std::vector<uint8_t> v(bb * static_cast<size_t>(n_blocks));
++    for (uint8_t& b : v) b = static_cast<uint8_t>(rng());
++    std::uniform_real_distribution<float> u(0.7f, 1.3f);
++    for (int64_t i = 0; i < n_blocks; ++i) {
++        const uint16_t a = kern::fp32_to_fp16(d * u(rng));
++        std::memcpy(&v[static_cast<size_t>(i) * bb], &a, 2);
++        if (t == GGML_TYPE_Q4_K) {
++            const uint16_t m = kern::fp32_to_fp16(7.5f * d);
++            std::memcpy(&v[static_cast<size_t>(i) * bb + 2], &m, 2);
++        }
++    }
++    return v;
++}
++
++// The rule that the layout of the down matrices is about: 512 columns are refused, 2,048 are not (tf_matrix_core.sv, row_bytes[4:0]).
++static void check_column_rule() {
++    fpga::MockFpgaTransport t;
++    t.open();
++    fpga::FpgaRing r;
++    r.open(t);
++    for (const uint32_t cols : {512u, 1024u, 2048u, 4096u}) {
++        const auto a = r.arena_alloc(cols / 256 * 292), o = r.arena_alloc(64);
++        std::memset(a.va, 0, a.bytes);
++        fpga::TfFpgaDesc d{};
++        d.op = fpga::kOpGemmQ4k;
++        d.act_fmt = fpga::kActQ8_K;
++        d.batch_B = 1;
++        d.rows_per_ch = 8;
++        d.cols_K = cols;
++        d.ch0_word_count = d.ch1_word_count = 8 * cols / 128;
++        d.host_act_bus_addr = a.bus;
++        d.host_out_bus_addr = o.bus;
++        const uint32_t err = r.run1(d).err_flags;
++        CHECK(cols >= 2048 ? err == 0 : (err & fpga::kErrBadShape) != 0, "%u columns: error flags %x", cols, err);
++    }
++    r.close();
++    t.close();
++}
++
++int main(int argc, char**) {
++    check_column_rule();
++    std::mt19937 rng(11);
++    for (const ggml_type t : {GGML_TYPE_IQ3_S, GGML_TYPE_IQ3_XXS, GGML_TYPE_Q4_K}) {
++        const int64_t nb = 4000, n = nb * 256;
++        const auto src = random_blocks(t, nb, rng, 0.003f);
++        std::vector<BlockQ4_K> q(static_cast<size_t>(nb));
++        kq::to_q4k(t, src.data(), q.data(), nb);
++        std::vector<float> a(static_cast<size_t>(n)), b(a);
++        ggml_get_type_traits(t)->to_float(src.data(), a.data(), n);
++        ggml_get_type_traits(GGML_TYPE_Q4_K)->to_float(q.data(), b.data(), n);
++        double e2 = 0, s2 = 0;
++        int64_t outer = 0;
++        for (int64_t i = 0; i < n; ++i) {
++            const double d = b[static_cast<size_t>(i)] - a[static_cast<size_t>(i)];
++            e2 += d * d;
++            s2 += static_cast<double>(a[static_cast<size_t>(i)]) * a[static_cast<size_t>(i)];
++            outer += std::fabs(d) > 0.02 * std::fabs(a[static_cast<size_t>(i)]);
++        }
++        const double rel = std::sqrt(e2 / s2);
++        std::printf("%-8s -> q4_k: relative RMS change %.5f, %.2f %% of the weights moved by more than 2 %%\n", ggml_type_name(t), rel, 100.0 * static_cast<double>(outer) / static_cast<double>(n));
++        CHECK(rel < (t == GGML_TYPE_Q4_K ? 1e-12 : t == GGML_TYPE_IQ3_S ? 5e-4 : 0.02), "%s: conversion error too large", ggml_type_name(t));
++    }
++    CHECK(!kq::convertible(GGML_TYPE_Q3_K) && !kq::convertible(GGML_TYPE_IQ2_XS), "types that the conversion does not know are refused");
++    {   // IQ4_XS is quantized a second time. Bell-shaped weights, quantized by ggml itself, so that the numbers can be compared
++        const int64_t nb = 4000, n = nb * 256;
++        std::vector<float> w(static_cast<size_t>(n)), y(w);
++        std::normal_distribution<float> nd;
++        for (int64_t i = 0; i < nb; ++i) {
++            const float s = 0.01f * std::exp(0.3f * nd(rng));
++            for (int64_t j = 0; j < 256; ++j) w[static_cast<size_t>(i * 256 + j)] = s * nd(rng);
++        }
++        const auto rms = [&](const std::vector<float>& a) {
++            double e = 0, s = 0;
++            for (size_t i = 0; i < w.size(); ++i) e += std::pow(double(a[i]) - w[i], 2), s += double(w[i]) * w[i];
++            return 100 * std::sqrt(e / s);
++        };
++        double err[4];
++        std::vector<uint8_t> src;
++        const ggml_type types[] = {GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S, GGML_TYPE_Q4_K, GGML_TYPE_IQ4_XS};
++        for (int k = 0; k < 4; ++k) {
++            src.resize(ggml_row_size(types[k], n));
++            ggml_quantize_chunk(types[k], w.data(), src.data(), 0, 1, n, nullptr);
++            ggml_get_type_traits(types[k])->to_float(src.data(), y.data(), n);
++            err[k] = rms(y);
++        }
++        std::vector<BlockQ4_K> q(static_cast<size_t>(nb));
++        const auto t0 = std::chrono::steady_clock::now();
++        kq::to_q4k(GGML_TYPE_IQ4_XS, src.data(), q.data(), nb);
++        const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++        ggml_get_type_traits(GGML_TYPE_Q4_K)->to_float(q.data(), y.data(), n);
++        const double conv = rms(y);
++        std::printf("quantization error on bell-shaped weights: iq3_xxs %.1f %%, iq3_s %.1f %%, q4_K %.1f %%, iq4_xs %.1f %%, iq4_xs converted for the boards %.1f %% (%.0f M weights/s per thread)\n",
++                    err[0], err[1], err[2], err[3], conv, static_cast<double>(n) / dt / 1e6);
++        CHECK(conv < 1.4 * err[3] && conv < err[1], "iq4_xs: conversion error too large");
++    }
++
++    // one expert set, layers 3 and 7
++    const int64_t ne = int64_t{kq::kNExp} * kq::kE * kq::kFF;
++    // the layers 0-23 of the UD-IQ3_XXS file, or with an argument the layers 24-31
++    const ggml_type tg = argc > 1 ? GGML_TYPE_IQ4_XS : GGML_TYPE_IQ3_XXS, td = argc > 1 ? GGML_TYPE_Q4_K : GGML_TYPE_IQ3_S;
++    const auto gate = random_blocks(tg, ne / 256, rng, 0.0008f), up = random_blocks(tg, ne / 256, rng, 0.0008f), down = random_blocks(td, ne / 256, rng, 0.0008f);
++    const int T = 70, K = 8;
++    std::vector<float> x(static_cast<size_t>(T) * kq::kE), ref(static_cast<size_t>(T * K) * kq::kE);
++    std::normal_distribution<float> nd;
++    for (float& v : x) v = nd(rng);
++    std::vector<int32_t> sel(static_cast<size_t>(T) * 256, -7);
++    for (int t = 0; t < T; ++t)
++        for (int k = 0, e = static_cast<int>(rng() % 256); k < K; ++k, e = (e + 37) % 256) sel[static_cast<size_t>(t * 256 + k)] = e;
++    const size_t per = static_cast<size_t>(kq::kE) * kq::kFF;
++    std::vector<float> g(per), u(per), d(per);
++    for (int t = 0; t < T; ++t)
++        for (int k = 0; k < K; ++k) {
++            const size_t e = static_cast<size_t>(sel[static_cast<size_t>(t * 256 + k)]);
++            const auto dec = [&](ggml_type ty, const std::vector<uint8_t>& s, std::vector<float>& o) { ggml_get_type_traits(ty)->to_float(s.data() + s.size() / 256 * e, o.data(), static_cast<int64_t>(per)); };
++            dec(tg, gate, g), dec(tg, up, u), dec(td, down, d);
++            std::vector<double> h(kq::kFF);
++            for (int r = 0; r < kq::kFF; ++r) {
++                double a = 0, b = 0;
++                for (int i = 0; i < kq::kE; ++i) {
++                    const double xi = x[static_cast<size_t>(t * kq::kE + i)];
++                    a += xi * g[static_cast<size_t>(r * kq::kE + i)];
++                    b += xi * u[static_cast<size_t>(r * kq::kE + i)];
++                }
++                h[static_cast<size_t>(r)] = a / (1 + std::exp(-a)) * b;
++            }
++            for (int r = 0; r < kq::kE; ++r) {
++                double a = 0;
++                for (int i = 0; i < kq::kFF; ++i) a += h[static_cast<size_t>(i)] * d[static_cast<size_t>(r * kq::kFF + i)];
++                ref[static_cast<size_t>((t * K + k) * kq::kE + r)] = static_cast<float>(a);
++            }
++        }
++    for (int n : {1, 2, 3, 4, 5, 6, 7, 8}) {
++        const kq::RowPlan full = kq::plan_rows(kq::layer_capacity(n), n, {.allow = false}), all = kq::plan_rows(40, n);
++        std::printf("%d board(s): %d layers without the CPU; all 40 layers with %.1f %% of the weights on the CPU (%d gate / up rows, %d of 512 down row pairs)\n", n, kq::layer_capacity(n),
++                    100 * all.cpu_share(), all.cpu_gu(), all.cpu_dn());
++        CHECK(full.cpu_gu() == 0 && full.cpu_dn() == 0 && full.cpu_share() == 0, "the capacity needs no CPU rows");
++        CHECK(all.cpu_gu() == 0 || all.cpu_dn() > 480, "down rows go to the CPU before gate / up rows");
++        for (const auto* p : {&full, &all})
++            for (int c = 0; c < n; ++c) {
++                const int g = p->gu[static_cast<size_t>(c) + 1] - p->gu[static_cast<size_t>(c)], d = p->dn[static_cast<size_t>(c) + 1] - p->dn[static_cast<size_t>(c)];
++                CHECK(g > 0 && d >= 0 && g % 4 == 0 && d % 4 == 0 &&
++                          static_cast<uint64_t>(p == &all ? 40 : kq::layer_capacity(n)) * 256 * static_cast<uint64_t>(16 * g + 8 * d) + 8 <= fpga::kDdrWordsPerCh, "rows fit the board");
++            }
++        // the same table comes from scripts/bantam_layers.py (capacity(n, share), 41 = 40 layers + the MTP layer)
++        static constexpr int kCap[3][8] = {{10, 21, 31, 41, 41, 41, 41, 41}, {21, 41, 41, 41, 41, 41, 41, 41}, {41, 41, 41, 41, 41, 41, 41, 41}};
++        static constexpr double kShare[3] = {0, 0.5, 0.75};
++        for (int i = 0; i < 3; ++i)
++            CHECK(kq::layer_capacity(n, kShare[i], 41) == kCap[i][n - 1], "%d boards, CPU share %.2f: %d layers", n, kShare[i], kq::layer_capacity(n, kShare[i], 41));
++    }
++    for (int n : {2, 3, 4}) {  // with a measured CPU speed, down rows move to the CPU only where that helps
++        const kq::RowPlan a = kq::plan_rows(40, n), slow = kq::plan_rows(40, n, {.speed = 1e6}), fast = kq::plan_rows(40, n, {.speed = 30e9});
++        const kq::RowPlan poor = kq::plan_rows(40, n, {.speed = 30e9, .extra_ram = size_t{1} << 30});
++        CHECK(poor.cpu_bytes(40) <= a.cpu_bytes(40) + (size_t{1} << 30) && poor.cpu_dn() >= a.cpu_dn() && poor.cpu_dn() <= fast.cpu_dn(), "%d boards: the RAM limit holds", n);
++        CHECK(fast.gu == a.gu && fast.cpu_dn() >= a.cpu_dn(), "only down rows move");
++        CHECK(n < 3 || (slow.dn == a.dn && fast.cpu_dn() > a.cpu_dn()), "%d boards: a slow CPU gets nothing more, a fast one does", n);
++        std::printf("%d board(s): down row pairs on the CPU: %d, with 30 GB/s %d\n", n, a.cpu_dn(), fast.cpu_dn());
++    }
++    CHECK(kq::layer_capacity(1) == 10 && kq::layer_capacity(2) == 21 && kq::layer_capacity(3) == 31 && kq::layer_capacity(4) == 40, "layer capacity");
++    std::vector<float> first, first_one;
++    // rounds 4 and 5 plan 40 layers (2 loaded), so the CPU computes its share of the rows; round 6 uses the arithmetic of the RTL
++    std::vector<int> shuffled(kq::kNExp);
++    std::iota(shuffled.begin(), shuffled.end(), 0);
++    std::shuffle(shuffled.begin(), shuffled.end(), std::mt19937(5));
++    std::vector<std::vector<int>> groups;
++    for (int e = 0; e < kq::kNExp; e += kq::kGroup) groups.emplace_back(shuffled.begin() + e, shuffled.begin() + e + kq::kGroup);
++    // 7: round 3 with down rows moved to the CPU; 8: round 4 with other experts sharing the down matrices
++    for (int round = 1; round <= 8; ++round) {
++        const int n = round <= 3 ? round : round == 5 ? 1 : 3;
++        const kq::CpuOptions cpu{.speed = round == 7 ? 1e12 : 0};
++        const bool dsp = round == 6;
++        std::vector<int> planned{3, 7};
++        if (round == 4 || round == 5 || round == 7 || round == 8)
++            for (int l = 0; l < 40; ++l)
++                if (l != 3 && l != 7) planned.push_back(l);
++        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
++        for (int i = 0; i < n; ++i) {
++            fpga::MockOptions mo;
++            mo.compute_threads = 2;
++            mo.unpack_cache_bytes = 0;
++            mo.numerics = dsp ? fpga::MockNumerics::kDsp : fpga::MockNumerics::kM3;
++            bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
++        }
++        kq::KquantExperts ex(std::move(bs), planned, 2, cpu);
++        CHECK((ex.rows().cpu_share() > 0) == (round == 4 || round == 5 || round == 7 || round == 8), "CPU rows only when the boards are full");
++        if (round == 8) {  // as scripts/expert_groups.py writes them; there is no layer 99
++            const auto file = std::filesystem::temp_directory_path() / "tritfabric_test_groups.json";
++            {
++                std::ofstream f(file);
++                std::string list;
++                for (const auto& g : groups) list += (list.empty() ? "[[" : ",[") + std::to_string(g[0]) + "," + std::to_string(g[1]) + "," + std::to_string(g[2]) + "," + std::to_string(g[3]) + "]";
++                f << "{\"group\": 4, \"layers\": {\"7\": " << list << "], \"99\": []}, \"touched\": {\"found\": 2.2}}\n";
++            }
++            CHECK(ex.order_from(file) == 1, "one planned layer is in the file");
++            std::filesystem::remove(file);
++        }
++        ex.load(7, kq::Part::Down, td, down.data());
++        CHECK(!ex.ready(7), "a layer without gate / up is not ready");
++        ex.load(7, kq::Part::Up, tg, up.data());
++        ex.load(7, kq::Part::Gate, tg, gate.data());
++        CHECK(ex.ready(7) && !ex.ready(3), "layer 7 is ready, layer 3 is not");
++        std::vector<float> out(ref.size());
++        ex.compute(7, T, x.data(), kq::kE, sel.data(), 256, K, out.data());
++        double e2 = 0, s2 = 0;
++        for (size_t i = 0; i < ref.size(); ++i) e2 += (out[i] - ref[i]) * (out[i] - ref[i]), s2 += ref[i] * ref[i];
++        const double rel = std::sqrt(e2 / s2);
++        std::printf("%d board(s), CPU share %.2f: expert outputs vs float FFN on the original weights: relative error %.4f\n", n, ex.rows().cpu_share(), rel);
++        CHECK(rel < (argc > 1 ? 0.12 : 0.04), "%d boards: outputs differ", n);
++        if (round == 1) first = out;
++        else if (round == 8) {  // the same results, up to the rounding of other down jobs
++            double far = 0;
++            for (size_t i = 0; i < out.size(); ++i) far = std::max(far, std::fabs(static_cast<double>(out[i]) - first[i]));
++            CHECK(far < 1e-2 * std::sqrt(s2 / static_cast<double>(ref.size())), "grouped experts: worst difference %.3g", far);
++            std::printf("  grouped experts: worst difference to experts 0-3, 4-7, ...: %.3g\n", far);
++        } else if (!dsp) CHECK(!std::memcmp(first.data(), out.data(), out.size() * sizeof(float)), "round %d differs from one board", round);
++        std::vector<float> one(static_cast<size_t>(K) * kq::kE);
++        ex.compute(7, 1, x.data() + 5 * kq::kE, kq::kE, sel.data() + 5 * 256, 256, K, one.data());
++        if (round == 1) first_one = one;
++        else if (!dsp && round != 8) CHECK(one == first_one, "round %d: one token differs from one board", round);
++        double w = 0;
++        for (size_t i = 0; i < one.size(); ++i) w = std::max(w, std::fabs(static_cast<double>(one[i]) - out[static_cast<size_t>(5 * K * kq::kE) + i]));
++        std::vector<int32_t> some(sel);  // cache misses only: the other slots are -1 and must come back as zero
++        for (size_t i = 0; i < some.size(); ++i)
++            if ((i * 7 + static_cast<size_t>(round)) % 5 != 0) some[i] = -1;
++        std::vector<float> part(out.size(), 1.0f);
++        ex.compute(7, T, x.data(), kq::kE, some.data(), 256, K, part.data());
++        const double tol = 1e-2 * std::sqrt(s2 / static_cast<double>(ref.size()));  // as below: other job sizes round differently
++        double worst = 0;
++        bool zero = true;
++        for (int t = 0; t < T; ++t)
++            for (int k = 0; k < K; ++k)
++                for (int i = 0; i < kq::kE; ++i) {
++                    const size_t at = static_cast<size_t>((t * K + k) * kq::kE + i);
++                    if (some[static_cast<size_t>(t * 256 + k)] < 0) zero = zero && part[at] == 0.0f;
++                    else worst = std::max(worst, std::fabs(static_cast<double>(part[at]) - out[at]));
++                }
++        CHECK(zero && worst < tol, "misses only: zero elsewhere %d, worst difference %.3g (tolerance %.3g)", zero, worst, tol);
++        std::printf("  misses only: worst difference %.3g, tolerance %.3g\n", worst, tol);
++        std::fill(some.begin(), some.end(), -1);
++        ex.compute(7, 1, x.data(), kq::kE, some.data(), 256, K, one.data());
++        CHECK(std::all_of(one.begin(), one.end(), [](float v) { return v == 0.0f; }), "no miss at all");
++        // experts of one group share a down job: all four, two, and single ones; each must come out as if it were alone
++        const int32_t mix[8] = {7, 4, 200, 6, 5, 201, 255, 0};
++        std::vector<float> together(one.size()), alone(one.size());
++        ex.compute(7, 1, x.data(), kq::kE, mix, 8, K, together.data());
++        double apart = 0;
++        for (int k = 0; k < K; ++k) {
++            std::vector<int32_t> s(static_cast<size_t>(K), -1);
++            s[static_cast<size_t>(k)] = mix[k];
++            ex.compute(7, 1, x.data(), kq::kE, s.data(), K, K, alone.data());
++            for (size_t i = static_cast<size_t>(k) * kq::kE; i < static_cast<size_t>(k + 1) * kq::kE; ++i) apart = std::max(apart, std::fabs(static_cast<double>(together[i]) - alone[i]));
++        }
++        CHECK(apart < tol, "experts that share a down job: worst difference %.3g (tolerance %.3g)", apart, tol);
++        std::printf("  shared down jobs: worst difference %.3g\n", apart);
++        CHECK(w < 1e-3 * std::sqrt(s2 / static_cast<double>(ref.size())) * 10, "decode and batch agree");
++    }
++    {   // groups that do not hold every expert once, or that come too late, are refused
++        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
++        bs.push_back(std::make_unique<fpga::MockFpgaTransport>(fpga::MockOptions{}));
++        kq::KquantExperts ex(std::move(bs), {3}, 1, {.speed = 0});
++        const auto refused = [&](const std::vector<std::vector<int>>& g) {
++            try {
++                ex.order(3, g);
++            } catch (const std::logic_error&) {  // std::invalid_argument is one
++                return true;
++            }
++            return false;
++        };
++        auto twice = groups, missing = groups, wide = groups;
++        twice[1][0] = twice[0][0];
++        missing.pop_back();
++        wide[0].push_back(wide[1].back());
++        wide[1].pop_back();
++        CHECK(refused(twice) && refused(missing) && refused(wide), "bad groups were taken");
++        ex.load(3, kq::Part::Gate, tg, gate.data());
++        CHECK(refused(groups), "groups after the weights were taken");
++    }
++    // one wrong bit in board memory must stop the upload, wherever it is
++    for (const int64_t word : {int64_t{8 + 24 * 512 * 77 + 3}, int64_t{8 + 24 * 512 * 77 + 4 * 16 * 512 + 5}}) {  // a gate / up row, a down row
++        fpga::MockOptions mo;
++        mo.flip_ch1_word = word;
++        std::vector<std::unique_ptr<fpga::FpgaTransport>> bs;
++        bs.push_back(std::make_unique<fpga::MockFpgaTransport>(mo));
++        kq::KquantExperts ex(std::move(bs), {3}, 2);
++        std::string what;
++        try {
++            ex.load(3, kq::Part::Down, td, down.data());
++            ex.load(3, kq::Part::Up, tg, up.data());
++            ex.load(3, kq::Part::Gate, tg, gate.data());
++        } catch (const std::runtime_error& e) {
++            what = e.what();
++        }
++        CHECK(what.find("read-back") != std::string::npos && !ex.ready(3), "a wrong bit at word %lld was not noticed (%s)", static_cast<long long>(word), what.c_str());
++    }
++    std::printf("%s kquant experts\n", g_fail ? "[FAIL]" : "[PASS]");
++    return g_fail != 0;
++}
+diff --git a/host/tools/tf_cpu_speed.cpp b/host/tools/tf_cpu_speed.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0a2282de558d93dff9440f5b1dfcad0d031ecaf
+--- /dev/null
++++ b/host/tools/tf_cpu_speed.cpp
+@@ -0,0 +1,12 @@
++// tf_cpu_speed [THREADS [TOKENS]]: how many GB/s of Q4_K weights this CPU works through (rows that are in no cache, TOKENS at a time)
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++
++#include "tritfabric/board_host.hpp"
++
++int main(int argc, char** argv) {
++    const auto arg = [&](int i, int dflt) { return argc > i ? std::max(1, std::atoi(argv[i])) : dflt; };
++    tritfabric::ThreadPool pool(tritfabric::host::pool_options(arg(1, 4)));
++    std::printf("%.1f\n", tritfabric::host::measure_q4k_speed(pool, arg(2, 1)) / 1e9);
++}

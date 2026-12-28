@@ -50,7 +50,7 @@ Gain shrinks with more boards (trunk already well served) and with PCIe latency.
 `--gpu` without `--fpga` runs host + GPU only (all experts on the host):
 
 ```
-cmake -S host -B build-linux -DBUN_ENGINE_CUDA=ON && ninja -C build-linux
+bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
 BACKEND=gpu scripts/start_server.sh fg                 # or: build-linux/bun-engine --gpu ... (share: auto)
 ```
 No FPGA image, hotness file or vfio setup is needed. Later add the boards: pack images with `--cards N --gpu-weight W`, then `GPU=1 CARDS=N scripts/start_server.sh` (`BACKEND=auto`).

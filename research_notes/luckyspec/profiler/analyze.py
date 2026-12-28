@@ -22,7 +22,7 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "benchmarks"))
 import cache_sim as cs  # noqa: E402
 
 FIELDS = ("request_id", "layer", "token_idx", "expert_id", "router_weight", "placement", "cache_hit", "load_ms", "compute_ms", "transfer_bytes")

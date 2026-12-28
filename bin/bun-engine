@@ -204,6 +204,7 @@ def tail(name, n):
 # Each of these ends the tool: it replaces itself with the program it starts, or exits with that program's code.
 
 BANTAM = ROOT + "/third_party/bantam"  # the git submodule with Bantam's planner (run.sh) and model download
+BOARDS = ROOT + "/runs/tritfabric"  # bun-engine's own engine and what drives the boards: third_party/tritfabric's commit with patches/tritfabric
 LLAMA = ROOT + "/runs/llama.cpp"  # the one llama.cpp: third_party/llama.cpp's commit with patches/llama.cpp (scripts/engines.py)
 BUILD = ROOT + "/build-bantam"
 RUNS = ROOT + "/runs/bantam"
@@ -223,7 +224,9 @@ def env(name, default=""):
 
 
 def script_path(name):
-    return "%s/scripts/%s" % (ROOT, name)
+    """a file of scripts/, or one of benchmarks/, where everything lies that measures or estimates"""
+    file = "%s/scripts/%s" % (ROOT, name)
+    return file if os.path.exists(file) else "%s/benchmarks/%s" % (ROOT, name)
 
 
 def executable(file):
@@ -345,9 +348,28 @@ def need_submodule():
         call(["git", "-C", ROOT, "submodule", "update", "--init", "third_party/bantam"])
 
 
+def engines():
+    sys.path.insert(0, ROOT + "/scripts")
+    import engines
+    return engines
+
+
+def boards_source(folder):
+    """the source of bun-engine's own engine, fetched and patched, to be built in that folder"""
+    e = engines()
+    e.ready("tritfabric")
+    e.checkout("tritfabric", BOARDS)
+    source, cache = BOARDS + "/host", folder + "/CMakeCache.txt"
+    if os.path.exists(cache):
+        with open(cache) as f:
+            if "CMAKE_HOME_DIRECTORY:INTERNAL=%s\n" % source not in f.read():  # from when the source was host/: cmake refuses the folder
+                shutil.rmtree(folder)
+    return source
+
+
 def build_host(folder, llama, *targets):
     """our side, built against that llama.cpp"""
-    call(["cmake", "-S", ROOT + "/host", "-B", folder, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++",
+    call(["cmake", "-S", boards_source(folder), "-B", folder, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++",
           "-DBUN_ENGINE_BANTAM_LLAMA=" + llama], stdout=subprocess.DEVNULL)
     call(["ninja", "-C", folder, "ggml-bun-engine", "tf_cpu_speed", *targets])
 
@@ -382,15 +404,13 @@ def check_plugin(quiet=False, binary=None, plugin=PLUGIN):
 
 def build(args):
     """the one llama.cpp and the boards' plugin; further words are cmake options (--rpc: always built now)"""
-    sys.path.insert(0, ROOT + "/scripts")
-    import engines
     args = [x for x in args if x != "--rpc"]
     cpu_only = "-DGGML_CUDA=OFF" in args
     if not cpu_only and not shutil.which("nvcc"):
         die("no nvcc (the CUDA toolkit): on NixOS run this inside nix-shell; without a GPU add -DGGML_CUDA=OFF")
     need_submodule()  # "run" is planned by Bantam's run.sh
-    engines.ready("llama.cpp")
-    engines.checkout("llama.cpp", LLAMA)
+    engines().ready("llama.cpp")
+    engines().checkout("llama.cpp", LLAMA)
     cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual"]  # for Turing
     call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda, *args])
     call(["cmake", "--build", LLAMA + "/build", "-j", cpus(), "--target",
@@ -815,8 +835,8 @@ def host_server(args):
 
 
 def build_engine(args):
-    """bun-engine's own engine, into build-linux/"""
-    call(["cmake", "-S", ROOT + "/host", "-B", ROOT + "/build-linux", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    """bun-engine's own engine (third_party/tritfabric with patches/tritfabric), into build-linux/"""
+    call(["cmake", "-S", boards_source(ROOT + "/build-linux"), "-B", ROOT + "/build-linux", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
           "-DCMAKE_CXX_COMPILER=clang++", *args])
     call(["ninja", "-C", ROOT + "/build-linux"])
 

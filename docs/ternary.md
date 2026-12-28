@@ -1,8 +1,7 @@
 # Ternary models from Hugging Face
 
-`bin/bun-engine ternary` ([`scripts/ternary.py`](../scripts/ternary.py)) runs ternary GGUF files with
-[PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp), pinned to `30256a29`, plus two small patches.
-It does not use the host engine `host/`, which still loads AitherZeal v2 only, and it does not use the FPGA boards.
+`bin/bun-engine ternary` ([`scripts/ternary.py`](../scripts/ternary.py)) runs ternary GGUF files with the llama.cpp of
+this repository. It does not use the host engine `third_party/tritfabric/host/`, which still loads AitherZeal v2 only, and it does not use the FPGA boards.
 
 ```bash
 bin/bun-engine ternary list
@@ -15,14 +14,7 @@ bin/bun-engine ternary run org/repo -- -ngl 99 -c 32768
 metadata keys into a `.fixed.gguf` copy (needs the file's size in free disk), and starts `llama-server`.
 It does not ask before downloading. `HF_TOKEN` is used if set.
 
-## The two patches ([`patches/prism/`](../patches/prism))
-
-| Patch | Why |
-|---|---|
-| `0001-hadamard-allow-qwen4exp` | The fork refuses Qwen4 files with Hadamard-rotated weights; `qwen4exp` is not on its list. |
-| `0002-vocab-qwen4-pre-tokenizer` | The fork does not know the `qwen4` tokenizer preset. |
-
-Both follow [MonkeyPuzzle's notes](https://gitlab.com/Lalaggi/MonkeyPuzzle/-/blob/main/docs/PRISM_PATCH.md).
+It is the one llama.cpp of `bin/bun-engine build`; PrismML's fork is not needed any more. Only the fork reads the types `PQ2_0`, `PQ1_0` and `PQ2_0M`.
 
 ## Models (from the model pages, 2026-12-25; none downloaded or run)
 
@@ -30,7 +22,7 @@ Both follow [MonkeyPuzzle's notes](https://gitlab.com/Lalaggi/MonkeyPuzzle/-/blo
 |---|---|
 | `prism-ml/Ternary-Bonsai-2-9B-gguf`, `-2.5-27B-GGUF` | the fork's own models |
 | `Tractorman/bitnet-b1.58-2B-4T-TQ2_0-GGUF` | small BitNet in `TQ2_0` |
-| `MonkeyPuzzle/MonkeyPuzzle-Qwen4-35B-PTQ1.0-Ternary` | its authors need the two patches above; add `-ot per_layer_token_embd=CPU` |
+| `MonkeyPuzzle/MonkeyPuzzle-Qwen4-35B-PTQ1.0-Ternary` | add `-ot per_layer_token_embd=CPU` |
 | `g023/Ternary-Muse-Glimmer-1.5-30B-PTQ1_0` | page names no engine; unknown whether the fork loads it |
 | `Aitherium/AitherZeal-35B-v2.1-PTQ1_0-MoTE` | authors use `awzeal-core`; unknown here |
 | `DogukanUrker/loyal-6gb-PTQ1_0-GGUF` | blocked: needs sign mode `explicit-post` (patch in that repo) |

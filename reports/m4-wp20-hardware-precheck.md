@@ -9,7 +9,7 @@
 
 ## 1. Live Board & Toolchain Verification (2026-12-07)
 
-Tool: `host/build/release/fpga_wp20_probe.exe` (0 warnings under `clang-cl 23.1.7 /W4`) +
+Tool: `third_party/tritfabric/host/build/release/fpga_wp20_probe.exe` (0 warnings under `clang-cl 23.1.7 /W4`) +
 `E:\Projects\MS-FPGA1768-Hardware-Lab\scripts\env.ps1`.
 
 | Item | Verified Status |

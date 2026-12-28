@@ -52,11 +52,12 @@ def gguf(path, layers=40, draft_block=True):
 
 def install(root):
     """the scripts of this repository with everything that they expect next to them"""
-    for d in ("bin", "scripts", "build-bantam", "runs/llama.cpp/build/bin"):
+    for d in ("bin", "scripts", "benchmarks", "build-bantam", "runs/llama.cpp/build/bin"):
         os.makedirs(root + "/" + d)
     shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
-    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "bench_tps.py"):
+    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
+    shutil.copy(SCRIPTS + "/../benchmarks/bench_tps.py", root + "/benchmarks/bench_tps.py")
     for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
         with open("%s/runs/llama.cpp/build/bin/%s" % (root, name), "w") as f:
             f.write(text)

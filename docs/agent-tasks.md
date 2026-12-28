@@ -6,7 +6,7 @@ Ziel: Qwen4-35B-A3B auf RTX 2060 + GTX 1660 + bis zu 4 FPGA 1768 so schnell wie 
 
 ## Wo ist noch Luft?
 
-Alle Werte sind Rechnungen aus `scripts/estimate_tps.py` und Bantams Profil einer GTX 1660 SUPER, keine Messungen auf diesem Aufbau.
+Alle Werte sind Rechnungen aus `benchmarks/estimate_tps.py` und Bantams Profil einer GTX 1660 SUPER, keine Messungen auf diesem Aufbau.
 
 | Grenze für eine RTX 2060, ein Token nach dem anderen | Token/s |
 |---|---:|
@@ -43,7 +43,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 ## A. Messen und Grundlagen
 
 - **001** Messprotokoll festlegen: Prompts, Kontextlängen (2K, 16K, 200K), Wiederholungen, Aufwärmen. Fertig, wenn `docs/benchmarking.md` steht und jeder Lauf mit einem Befehl wiederholbar ist. Nach: -
-- **002** `scripts/bench_tps.py`: JSON-Ausgabe mit Commit, Optionen, GPU, Treiber, Median und Streuung. Fertig, wenn `dual_check.py` und `tune_check.py` weiter bestehen. Nach: 001
+- **002** `benchmarks/bench_tps.py`: JSON-Ausgabe mit Commit, Optionen, GPU, Treiber, Median und Streuung. Fertig, wenn `dual_check.py` und `tune_check.py` weiter bestehen. Nach: 001
 - **003** `bench_tps.py`: Annahmequote und Token je Schritt beim Vorausraten je Textart ausgeben. Fertig, wenn ein Test mit Ersatzserver die Zahlen prüft. Nach: 002
 - **004** Zeit je Token zerlegen (GPU, Übergabe, Boards, Upload, Sampling), abschaltbar. Fertig, wenn die Summe höchstens 5 % von der Gesamtzeit abweicht. Nach: 002
 - **005** `ggml_bun_engine.cpp`: Zeitstempel je Schicht für Kopieren, Warten, Rechnen als CSV. Fertig, wenn der Aufwand ausgeschaltet null ist. Nach: -
@@ -129,7 +129,7 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 
 - **071** Rechnen, was 2-facher Q4_K-Durchsatz, höherer Takt oder ein 3-Bit-Rechenwerk für das ganze System bringt. Fertig mit Ja/Nein. Nach: 012, 030
 - **072** Engpass des Q4_K-Rechenwerks bestimmen (heute 1 Speicherwort je Takt). Nach: 071
-- **073** Entwurf: IQ3 direkt rechnen, dadurch rund 30 % weniger Speicherverkehr als mit Q4_K. Nach: 071. Für den neuen Kern erledigt, nur simuliert: `fpga/rtl/nc/nc_dec.sv`.
+- **073** Entwurf: IQ3 direkt rechnen, dadurch rund 30 % weniger Speicherverkehr als mit Q4_K. Nach: 071. Für den neuen Kern erledigt, nur simuliert: `third_party/tritfabric/fpga/rtl/nc/nc_dec.sv`.
 - **074** Platzbedarf für 072 und 073 gegen die freien Logikzellen abschätzen (66 % belegt). Nach: 072, 073
 - **075** Entwurf: SwiGLU und `down` auf dem Board verketten, spart einen Weg über PCIe. Nach: 071
 - **076** Entwurf: Regel der 32-Byte-Zeilen im Lader aufheben. Nach: 013

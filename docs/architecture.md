@@ -84,10 +84,10 @@ RTL complexity in half with negligible latency cost.
 | 32k / 64k cold prefill MACs | ~86 TMAC / ~175 TMAC |
 | 64k Q8 KV (full / QSA read) | ~0.70 GiB resident / **21.25 MiB/token** read |
 
-## 4. Dedicated Host inference engine (`host/`)
+## 4. Dedicated Host inference engine (`third_party/tritfabric/host/`)
 
 Per ADR 0006, bun-engine builds its own **model-specialized C++20 inference
-engine** in `host/`. `flufy3d/llama.cpp` (`feat/qsa-sparse-decode`) is kept
+engine** in `third_party/tritfabric/host/`. `flufy3d/llama.cpp` (`feat/qsa-sparse-decode`) is kept
 strictly as the **correctness verification oracle and baseline**.
 
 ### Toolchain & kernel hierarchy
@@ -125,7 +125,7 @@ strictly as the **correctness verification oracle and baseline**.
      greedy token-stream equivalence against `flufy3d/llama.cpp` at 2048, 8k,
      and 32k/64k.
 
-## 5. Specialized FPGA 1768 design (`fpga/`)
+## 5. Specialized FPGA 1768 design (`third_party/tritfabric/fpga/`)
 
 Target silicon: Altera Arria 10 `10AXF40GAA` (10AX115 class) — **427,200 ALMs,
 1,518 DSPs, 2,713 M20K (6.8 MiB) + 1.6 MiB MLAB = 8.4 MiB on-chip SRAM**.
@@ -170,7 +170,7 @@ unified descriptor-driven dual-format matrix core**:
 ### Image input (host-only, optional)
 
 Pictures never touch the FPGA map or the PCIe protocol. The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`, a
-27-layer ViT + 2 x 2 merger, 0.45 B parameters) is a separate host library (`host/src/vision/`, `bun_engine_vision`):
+27-layer ViT + 2 x 2 merger, 0.45 B parameters) is a separate host library (`third_party/tritfabric/host/src/vision/`, `tritfabric_vision`):
 image file -> `stb_image` -> Pillow bicubic resize to a multiple of 32 px -> tower -> one 2048-wide embedding row per
 32 x 32 pixels. The trunk then runs those rows as **image cells** (`Qwen4Engine::forward_image`): the same 40 layers,
 the same host / FPGA row split, the same KV / indexer / GDN state as text cells; only the input embedding (the tower's
@@ -203,5 +203,5 @@ tokens (reports/m7-image-input.md). A text-only run loads and executes none of i
 - No per-token weight streaming over PCIe (not even for MoE misses or prefill).
 - No GPU dependency in the deployment path (3070 optional for dev/measurement
   only).
-- No general-purpose multi-model compiler/graph framework in `host/` or `fpga/`
+- No general-purpose multi-model compiler/graph framework in `third_party/tritfabric/host/` or `third_party/tritfabric/fpga/`
   — everything is specialized exclusively for Qwen4-35B-A3B (`qwen4exp`).

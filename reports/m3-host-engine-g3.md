@@ -3,8 +3,8 @@
 > **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
 
 > Status: measured 2026-12-07 on the target host (i7-5820K, 6C/12T Haswell-E, 32 GB DDR4-2133
-> 4-channel). Engine: TritFabric `host/` at `94084cb` (WP-1.5) plus the WP-1.4 PGO build fix in
-> `host/CMakeLists.txt`. Logs, CSVs, profiles and snapshots are under `runs/wp14/`, `runs/pgo/`
+> 4-channel). Engine: TritFabric `third_party/tritfabric/host/` at `94084cb` (WP-1.5) plus the WP-1.4 PGO build fix in
+> `third_party/tritfabric/host/CMakeLists.txt`. Logs, CSVs, profiles and snapshots are under `runs/wp14/`, `runs/pgo/`
 > and `runs/snapshots/` (git-ignored).
 >
 > **Result: Gate G3 PASS.** 64k `B=1` decode is 14.42 tok/s with 12 threads and 12.93 tok/s with
@@ -42,7 +42,7 @@ cmake --preset release  && cmake --build --preset release  --clean-first        
 The 4 raw profiles cover tokenizer, prefill (`ubatch 512`), 2k/8k/64k decode, `B=4` verify and
 rollback, and snapshot load.
 
-**PGO build fix (`host/CMakeLists.txt`).** The first `pgo-use` build emitted 9 ×
+**PGO build fix (`third_party/tritfabric/host/CMakeLists.txt`).** The first `pgo-use` build emitted 9 ×
 `-Wprofile-instr-out-of-date` ("1 function has mismatched data"). The cause is that the merged
 profile holds two `main` records, one each from `bench_decode_profile` and `tritfabric`. Every
 untrained test or tool executable has its own `main`, and its hash matches neither record. No

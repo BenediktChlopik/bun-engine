@@ -79,7 +79,7 @@ check("it stays in VRAM, and VRAM is per layer", (an.tail_skip([first, second], 
 
 # ---- files ----
 def rtr(path, batches, n_layer=5, n_expert=16, k=4, seed=1):
-    """as scripts/router_trace.cpp --weights writes it: rows by batch, layer, token"""
+    """as benchmarks/router_trace.cpp --weights writes it: rows by batch, layer, token"""
     r, at = random.Random(seed), 0
     with open(path, "wb") as f:
         f.write(b"RTR1" + struct.pack("<4I", 1, n_layer, n_expert, k))

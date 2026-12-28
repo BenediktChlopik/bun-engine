@@ -15,9 +15,9 @@ The token time is dominated by the GPU, which is limited by kernel launch count,
 ### Cited Findings
 - Division of work: the GPU computes attention, delta-net layers, hyper-connections, router, shared expert, KV, lm_head and sampling; boards compute only routed experts - [docs/bantam.md](../../docs/bantam.md).
 - "GPU and boards take turns within a layer (the experts need the attention result), so their times add up." Per layer and token 8 KB go out and 64 KB come back - [docs/bantam.md](../../docs/bantam.md).
-- Speed model (repo): single RTX 2060/1660S + boards with ternary experts: GPU 20.0 ms + experts 7.1 / 6.6 / 5.3 / 4.7 ms (1-4 boards) + handoff 4-8 ms = 28-32 / 29-33 / 30-34 / 31-35 tok/s. Ordinary quant (IQ3 on Q4_K engine, 4 boards): experts 7.3 ms, 28-32 tok/s. GTX 1660: GPU 24.7 ms - [scripts/estimate_tps.py](../../scripts/estimate_tps.py) (output of running it).
-- The handoff (40 layers x 0.1-0.2 ms) and the other-GPU scaling are declared assumptions, "nobody has measured this combination" - [scripts/estimate_tps.py](../../scripts/estimate_tps.py).
-- Same model, 2 GPUs, UD-IQ3_XXS, 16K: cluster + 1 board 30-32 tok/s (GPUs 23.1 + board 6.7 ms); no board, shared expert cache 34-36; + MTP 37-46; newer engine 37-43 / 40-54; boards computing cache misses: Bantam engine 33-37 (38-47 with MTP), newer patched engine 38-45 (44-57) - [scripts/estimate_tps.py](../../scripts/estimate_tps.py).
+- Speed model (repo): single RTX 2060/1660S + boards with ternary experts: GPU 20.0 ms + experts 7.1 / 6.6 / 5.3 / 4.7 ms (1-4 boards) + handoff 4-8 ms = 28-32 / 29-33 / 30-34 / 31-35 tok/s. Ordinary quant (IQ3 on Q4_K engine, 4 boards): experts 7.3 ms, 28-32 tok/s. GTX 1660: GPU 24.7 ms - [benchmarks/estimate_tps.py](../../benchmarks/estimate_tps.py) (output of running it).
+- The handoff (40 layers x 0.1-0.2 ms) and the other-GPU scaling are declared assumptions, "nobody has measured this combination" - [benchmarks/estimate_tps.py](../../benchmarks/estimate_tps.py).
+- Same model, 2 GPUs, UD-IQ3_XXS, 16K: cluster + 1 board 30-32 tok/s (GPUs 23.1 + board 6.7 ms); no board, shared expert cache 34-36; + MTP 37-46; newer engine 37-43 / 40-54; boards computing cache misses: Bantam engine 33-37 (38-47 with MTP), newer patched engine 38-45 (44-57) - [benchmarks/estimate_tps.py](../../benchmarks/estimate_tps.py).
 - README table (256K window, fresh/full): 2 GPUs newer engine + MTP 37-47 / 30-38 without FPGA, 45-57 / 35-45 with FPGA; the FPGA path there needs a patch that "has never run"; 1-3 boards are estimated the same - [README](../../README.md).
 - GPU profile (1660 SUPER, UD-IQ2_XXS): wall 28.5 ms/token; kernels 19.0 ms in 2,552 launches (avg 7.4 us); expert uploads 6.55 ms (UD-Q3_K_XL: 39.5 / 19.5 / 17.8 ms); matvec total about 40 % of what the bandwidth would allow, i.e. launch-bound; output head 1.33 ms - [Bantam lab notebook 5.20](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md).
 - GPU ~90 % busy, memory utilisation ~35 %; hypothesis "per-layer host sync dominates" rejected (for GPU-only) - [Bantam lab notebook 5.18](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md).
@@ -39,13 +39,13 @@ The token time is dominated by the GPU, which is limited by kernel launch count,
 A board has a lot of memory bandwidth for its age (about 36 GB/s, 4.5 GiB) but roughly a tenth of an RTX 2060's bandwidth, and its engines are token-serial for BF16/F32. Moving trunk matmuls to the boards is unlikely to help a GPU system; it would add handoffs without removing many GPU launches.
 
 ### Cited Findings
-- Per board: 427,200 ALMs, 1,518 DSPs, 8.4 MiB SRAM, 4.50 GiB DDR4, 36.4 GB/s - [fpga/README.md](../../fpga/README.md).
+- Per board: 427,200 ALMs, 1,518 DSPs, 8.4 MiB SRAM, 4.50 GiB DDR4, 36.4 GB/s - [fpga/README.md](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/README.md).
 - Final fit: clk_core 175 MHz, 280,661 ALMs (66 %), 1,017 DSPs (67 %), 637 M20K (23 %). Doubling the FOR-32 / Q4_K engines was not included: estimated 76-85 % ALMs - [reports/m4-wp22-rtl-fit.md](../../reports/m4-wp22-rtl-fit.md).
 - Measured on silicon: DDR read 36.47 GB/s (Q6_K lm_head); Q4_K ~24 GB/s, BF16_RAW 23.6, FOR-32 11.7-14.5 (B=1), ~1 GB/s at B=16; fused ternary expert FFN 5,614 cycles (B=1), 9,647 (B=4), 34,989 (B=16); PCIe 7.1 GB/s; NOP round trip 2.7 us - [reports/m4-gate-g4-onboard.md](../../reports/m4-gate-g4-onboard.md).
 - B>4 on the integer engines scales about linearly in cycles (engine-bound, 4 tokens per weight pass) - [reports/m4-gate-g4-onboard.md](../../reports/m4-gate-g4-onboard.md).
 - Upstream prefill: K-quant device rate 0.164 TMAC/s vs host ~0.19; expert FFN ~0.25 vs ~0.25 TMAC/s; BF16/F32 engines token-serial, >=9x slower than the i7-5820K host - [reports/m5-prefill-adr0007-g5.md](../../reports/m5-prefill-adr0007-g5.md).
 - Capacity, ternary: one board holds 6,988 of 10,240 experts (68 %), two or more hold all. IQ3 quants run on the Q4_K engine (4.5 bit): 1/2/3/4 boards hold 10/21/31/40 of 40 layers; with a CPU share 2+ boards serve all 40 - [docs/bantam.md](../../docs/bantam.md).
-- The GPU reads about 2.1e9 bytes of trunk per token (script constant) - [scripts/estimate_tps.py](../../scripts/estimate_tps.py).
+- The GPU reads about 2.1e9 bytes of trunk per token (script constant) - [benchmarks/estimate_tps.py](../../benchmarks/estimate_tps.py).
 - Trunk composition (ternary release): 1.71 GB trunk + 0.417 GB lm_head + 0.220 GB routed experts per token - [configs/models/qwen4-35b-a3b-mote.yaml](../../configs/models/qwen4-35b-a3b-mote.yaml).
 
 ### Inferences (all ESTIMATES)
@@ -75,7 +75,7 @@ Single-stream decode cannot be raised drastically by any board-side change (ceil
 - Repo expectation: prompt processing with boards "slower than Bantam's GPU-only prefill numbers" - [docs/bantam.md](../../docs/bantam.md).
 - MTP: on a 6 GB card a net loss (-20..-30 %) with draft experts on CPU despite 74-93 % acceptance; +4..+15 % with draft experts on GPU at equal cache - [Bantam lab notebook 5.10](https://github.com/BenediktChlopik/bantam/blob/main/docs/lab-notebook.md). The repo can put the MTP layer's experts (blk.40) on boards; untested on hardware - [docs/bantam.md](../../docs/bantam.md).
 - DFlash2 draft model sits on the main GPU and takes VRAM from the expert cache; never run with the real model - [docs/bantam.md](../../docs/bantam.md).
-- The plugin's expert server handles batches (B up to 32 per expert job in the K-quant path) - [host/src/bantam/kquant_experts.cpp](../../host/src/bantam/kquant_experts.cpp).
+- The plugin's expert server handles batches (B up to 32 per expert job in the K-quant path) - [host/src/bantam/kquant_experts.cpp](../../patches/tritfabric).
 - A GPU plus 3 boards needs 4 PCIe slots - [README](../../README.md).
 
 ### Inferences (all ESTIMATES; assumptions stated)

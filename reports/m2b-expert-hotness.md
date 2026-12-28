@@ -3,7 +3,7 @@
 > **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
 
 > Status: 2026-12-06. Measured on `AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` via
-> `host/build/release/oracle_dumper.exe --mode hotness` linked against
+> `third_party/tritfabric/host/build/release/oracle_dumper.exe --mode hotness` linked against
 > `flufy3d/llama.cpp` (`master @ 104431274`, Q8_0 KV, `-fa on`, `-t 6 -tb 8`,
 > deterministic greedy `--temp 0`, full-prefill last-layer routing enabled).
 

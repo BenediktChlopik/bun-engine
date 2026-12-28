@@ -4,13 +4,16 @@ import json
 import os
 import re
 import shlex
+import sys
 import urllib.request
 
 import strata as S
-from bench_tps import ask, lines
-from strata import die, say
-from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn
-from tune import free_port, run_once
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks")
+from bench_tps import ask, lines  # noqa: E402
+from strata import die, say  # noqa: E402
+from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn  # noqa: E402
+from tune import free_port, run_once  # noqa: E402
 
 LAUNCH = shlex.split(os.environ.get("STRATA_LAUNCH", "")) or [S.ROOT + "/bin/bun-engine", "strata", "run"]  # the tests replace it
 SMALL_CARD = S.SMALL_CARD

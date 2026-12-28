@@ -13,7 +13,7 @@ made it. This page fixes that command (work package 001 of [agent-tasks.md](agen
 
 | Part | How |
 |---|---|
-| Texts | the three tasks of `scripts/bench_tps.py`: a story, a program, an edit of repeated code; temperature 0, 512 tokens each |
+| Texts | the three tasks of `benchmarks/bench_tps.py`: a story, a program, an edit of repeated code; temperature 0, 512 tokens each |
 | Warm-up | the first round of the three is not counted (it also fills the expert cache) |
 | Repetitions | 3 counted rounds (`--runs 3`): median, lowest, highest and spread |
 | Window | then behind long prompts of 2K, 16K and 200K tokens (`--fill`), 256 tokens each; the server needs a window that holds them |

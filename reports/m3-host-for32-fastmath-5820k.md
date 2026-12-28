@@ -3,7 +3,7 @@
 > **Note (2026-12-25):** the priority is now [3-bit models](../docs/decisions/0008-three-bit-first.md). This is an earlier record; its findings and numbers are unchanged and apply to the setup it names.
 
 > **Date:** 2026-12-08  
-> **Commits verified:** `ea004f4` + `f08caad` (fast-forward merged onto `b59c026` as `main @ f08caad`, zero `fpga/` / ABI 1.0 changes)  
+> **Commits verified:** `ea004f4` + `f08caad` (fast-forward merged onto `b59c026` as `main @ f08caad`, zero `third_party/tritfabric/fpga/` / ABI 1.0 changes)  
 > **Hardware:** Intel Core i7-5820K (6C/12T Haswell-E AVX2/FMA/F16C/BMI2), 32 GiB DDR4-2133 4-channel (42.8 GB/s STREAM)  
 > **Toolchain:** `clang-cl` 23.1.7, `lld-link` 23.1.7, `llvm-profdata` 23.1.7, ThinLTO + refreshed PGO (`pgo-use`), idle host (0 Quartus processes)  
 > **Raw logs & CSVs:** `runs/for32-fastmath-5820k/` (git-ignored)

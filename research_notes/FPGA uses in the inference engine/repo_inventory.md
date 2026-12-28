@@ -10,7 +10,7 @@ Labels used below: **[M-up]** measured on one real board by the upstream project
 Each board has 4.5 GiB of DDR4 at 36.47 GB/s, 427K ALMs, 1,518 DSPs and a PCIe Gen3 x8 link at about 7.1 GB/s with a 2.7 us doorbell round trip. No board-to-board link is in use; the planned exchange goes over PCIe and has not been measured.
 
 ### Cited Findings
-- Card: Microsoft 1768 / Catapult v3, Arria 10 10AXF40GAA (10AX115 class): 427,200 ALMs, 1,518 DSPs, 8.4 MiB on-chip SRAM, 4.50 GiB DDR4 (72-bit raw), 36.4 GB/s [DOC] — [fpga/README](../../fpga/README.md)
+- Card: Microsoft 1768 / Catapult v3, Arria 10 10AXF40GAA (10AX115 class): 427,200 ALMs, 1,518 DSPs, 8.4 MiB on-chip SRAM, 4.50 GiB DDR4 (72-bit raw), 36.4 GB/s [DOC] — [fpga/README](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/README.md)
 - On-chip SRAM = 2,713 M20K (6.8 MiB) + 1.6 MiB MLAB; 48 transceivers [DOC] — [g0-hardware](../../reports/g0-hardware.md)
 - DDR4: 2 channels of DDR4-2133; 5 GiB physical, 4.5 GiB reachable, 4 GiB of it data if ECC is on [DOC] — [g0-hardware](../../reports/g0-hardware.md)
 - Sustained DDR4 read 36.47 GB/s (95 % of the 38.4 GB/s EMIF peak); gated reads 33.6-36.5 GB/s [M-up] — [m4-gate-g4](../../reports/m4-gate-g4-onboard.md)
@@ -36,7 +36,7 @@ Each board has 4.5 GiB of DDR4 at 36.47 GB/s, 427K ALMs, 1,518 DSPs and a PCIe G
 One descriptor-driven matrix core does the streaming matmuls (ternary PTQ1 with a fused expert FFN, Q4_K, Q6_K, BF16, F32 router, lm_head Top-K) with no attention, GDN or KV logic. With GPUs, this fork gives the boards only routed experts (or Muse's dense FFN), so per-token they take turns with the GPU.
 
 ### Cited Findings
-- Core: matrix core only, no GDN, QSA indexer, KV cache or FlashAttention RTL; batch B = 1..64; frozen ABI — [fpga/README](../../fpga/README.md), [architecture](../../docs/architecture.md)
+- Core: matrix core only, no GDN, QSA indexer, KV cache or FlashAttention RTL; batch B = 1..64; frozen ABI — [fpga/README](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/README.md), [architecture](../../docs/architecture.md)
 - Measured rates [M-up]: fused ternary expert FFN 5,614 cycles (B=1), 9,647 (B=4), 34,989 (B=16); Q4_K about 24 GB/s, BF16_RAW 23.6, FOR-32 11.7-14.5 (about 1 GB/s at B=16) — [m4-gate-g4](../../reports/m4-gate-g4-onboard.md), [repo_bottleneck note](<../Mehr Nutzen für die FPGAs/repo_bottleneck.md>)
 - Core limit used by the host: Q4_K at most 4,096 columns, activation rows in whole 32-byte beats (columns in steps of 2,048) — [muse.md](../../docs/muse.md)
 - Upstream (no GPU, FPGA + i7-5820K, AitherZeal): 20.87 tok/s decode against 15.30 host-only [M-up] — [faq](../../docs/faq.md); 20.85 at 64K and 20.44 at 128K — [m6 report](../../reports/m6-128k-and-hardening.md)
@@ -60,16 +60,16 @@ One descriptor-driven matrix core does the streaming matmuls (ternary PTQ1 with 
 An in-work, simulation-only design that runs the whole 40-layer model on 2-4 boards, directly on the 3-bit file formats, verifying 8 tokens per weight pass with a GPU as drafter. By estimate it beats Strata only with 3-4 boards and only on code and math; sparse attention, output unit, sequencer/compiler, shell changes and the GPU helper program do not exist.
 
 ### Cited Findings
-- State: "in work, simulated only. No Quartus run, no board, no real model." Today's bitstream stays — [nc README](../../fpga/rtl/nc/README.md)
-- Per step 2.3 GB of weights outside experts plus chosen experts; 8 tokens per pass = last one + 7 DFlash2 guesses; boards exchange results over PCIe without the host — [nc README](../../fpga/rtl/nc/README.md)
-- Simulated blocks: matrix unit and weight decoder (IQ3_XXS, IQ3_S, IQ4_XS, Q4_K, Q6_K, Q8_0, bit-exact), DDR4 interface, router + experts, linear attention (GDN), hyper-connections, activation functions, 8-bit quantizer, board/GPU exchange, probe core. Open: sparse attention, output, sequencer + compiler + weight packer, second PCIe window and DMA descriptors in the shell — [nc README](../../fpga/rtl/nc/README.md)
-- DSPs: matrix 1,104 + GDN 150 + HC 132 + quantizer 22 + experts 19 = about 1,427 of 1,518 ("tight"); about 1,050 of 2,713 M20K; matrix unit 90-100K ALMs before the x2 mode (yosys/hand, not Quartus) — [nc README](../../fpga/rtl/nc/README.md)
-- Simulated at 200 MHz, DDR4 model matched to 36.47 GB/s; per 8-token step on 4 / 2 boards: experts 17.6 / 35.2 ms, rest of 40 layers 13.6 / 26.9 ms; output 3.0 / 5.9 ms and sparse attention 1.2 / 2.3 ms calculated; guessing 3-5 ms assumed — [nc README](../../fpga/rtl/nc/README.md)
-- Exchange: 4 boards, 4 KiB each, 4.1 us if the PCIe switch needs 0.5-1 us (assumption); with 2 GPUs round trip 12 us with assumed delays [SIM] — [nc README](../../fpga/rtl/nc/README.md)
-- tok/s [EST], 16K, prose / code / math: 4 boards 45-57 / 82-101 / 121-150; non-expert weights at 4 bit 54-69 / 93-117 / 138-173; GPUs also computing hot experts: 4 boards 56-73 / 112-146 / 166-217, 3 boards 46-60 / 93-121 / 138-179, 2 boards 35-44 / 71-90 / 105-134. Without guesses: 4 boards 39-48; with GPU experts 2/3/4 boards 25-30 / 35-44 / 45-56 — [estimate_newcore.py](../../scripts/estimate_newcore.py) (run 2026-12-25)
-- Acceptance per step of 8 used by the model: prose 1.8, code 3.91, math 5.8, measured by others — [estimate_newcore.py](../../scripts/estimate_newcore.py)
-- What-ifs, 4 boards, code, base 94 tok/s: 256K window 90; exchange +10 us 89; 60 % DDR4 speed 62; ternary experts 121 (no decoder in core) — [estimate_newcore.py](../../scripts/estimate_newcore.py)
-- Memory per board (16K/256K, UD-IQ3): 2 boards 7.9/9.3 GiB, 3: 5.3/6.2, 4: 4.0/4.7, against 4.5 available; with hot experts on GPUs 3.8/5.1, 2.5/3.4, 1.9/2.6 — [estimate_newcore.py](../../scripts/estimate_newcore.py)
+- State: "in work, simulated only. No Quartus run, no board, no real model." Today's bitstream stays — [nc README](../../docs/new-fpga-core.md)
+- Per step 2.3 GB of weights outside experts plus chosen experts; 8 tokens per pass = last one + 7 DFlash2 guesses; boards exchange results over PCIe without the host — [nc README](../../docs/new-fpga-core.md)
+- Simulated blocks: matrix unit and weight decoder (IQ3_XXS, IQ3_S, IQ4_XS, Q4_K, Q6_K, Q8_0, bit-exact), DDR4 interface, router + experts, linear attention (GDN), hyper-connections, activation functions, 8-bit quantizer, board/GPU exchange, probe core. Open: sparse attention, output, sequencer + compiler + weight packer, second PCIe window and DMA descriptors in the shell — [nc README](../../docs/new-fpga-core.md)
+- DSPs: matrix 1,104 + GDN 150 + HC 132 + quantizer 22 + experts 19 = about 1,427 of 1,518 ("tight"); about 1,050 of 2,713 M20K; matrix unit 90-100K ALMs before the x2 mode (yosys/hand, not Quartus) — [nc README](../../docs/new-fpga-core.md)
+- Simulated at 200 MHz, DDR4 model matched to 36.47 GB/s; per 8-token step on 4 / 2 boards: experts 17.6 / 35.2 ms, rest of 40 layers 13.6 / 26.9 ms; output 3.0 / 5.9 ms and sparse attention 1.2 / 2.3 ms calculated; guessing 3-5 ms assumed — [nc README](../../docs/new-fpga-core.md)
+- Exchange: 4 boards, 4 KiB each, 4.1 us if the PCIe switch needs 0.5-1 us (assumption); with 2 GPUs round trip 12 us with assumed delays [SIM] — [nc README](../../docs/new-fpga-core.md)
+- tok/s [EST], 16K, prose / code / math: 4 boards 45-57 / 82-101 / 121-150; non-expert weights at 4 bit 54-69 / 93-117 / 138-173; GPUs also computing hot experts: 4 boards 56-73 / 112-146 / 166-217, 3 boards 46-60 / 93-121 / 138-179, 2 boards 35-44 / 71-90 / 105-134. Without guesses: 4 boards 39-48; with GPU experts 2/3/4 boards 25-30 / 35-44 / 45-56 — [estimate_newcore.py](../../benchmarks/estimate_newcore.py) (run 2026-12-25)
+- Acceptance per step of 8 used by the model: prose 1.8, code 3.91, math 5.8, measured by others — [estimate_newcore.py](../../benchmarks/estimate_newcore.py)
+- What-ifs, 4 boards, code, base 94 tok/s: 256K window 90; exchange +10 us 89; 60 % DDR4 speed 62; ternary experts 121 (no decoder in core) — [estimate_newcore.py](../../benchmarks/estimate_newcore.py)
+- Memory per board (16K/256K, UD-IQ3): 2 boards 7.9/9.3 GiB, 3: 5.3/6.2, 4: 4.0/4.7, against 4.5 available; with hot experts on GPUs 3.8/5.1, 2.5/3.4, 1.9/2.6 — [estimate_newcore.py](../../benchmarks/estimate_newcore.py)
 - Gates before continuing: (0) measure Strata first; (2) probe bitstream reaches at least 30 GB/s on a real board (37 GB/s simulated); (3) board-to-board under 10 us (`nc_probe --p2p`, works with today's bitstream and two boards). Needs paid Quartus Prime Pro and a board — [README](../../README.md)
 
 ### Inferences
@@ -112,10 +112,10 @@ Built-but-unrun uses are experts (several variants), Muse FFN, dual second serve
 ### Cited Findings
 | Use | Status | Gain | Source |
 |---|---|---|---|
-| Ternary experts on boards, one GPU | built, mock-tested | 2060: 28-32 / 29-33 / 30-34 / 31-35 tok/s for 1-4 boards [EST] | [estimate_tps.py](../../scripts/estimate_tps.py) |
-| UD-IQ3 experts on Q4_K engine (row split + CPU) | built, simulated | 2060: 24-27 (1), 27-30 (2), 26-29 (3), 25-27 (4) [EST] | [estimate_tps.py](../../scripts/estimate_tps.py) |
-| Cluster 2 GPUs + board, fixed layers | built, simulated | 30-31 vs 34-36 with no board (worse) [EST] | [estimate_tps.py](../../scripts/estimate_tps.py) |
-| Boards compute GPU cache misses (`--experts misses`) | built; newer-engine patch compiled, never run | 16K: 33-37 (Bantam) / 38-45 (patched) vs 34-36 / 37-43 without board; 256K + MTP 45-57 vs 37-47 fresh [EST] | [estimate_tps.py](../../scripts/estimate_tps.py), [README](../../README.md) |
+| Ternary experts on boards, one GPU | built, mock-tested | 2060: 28-32 / 29-33 / 30-34 / 31-35 tok/s for 1-4 boards [EST] | [estimate_tps.py](../../benchmarks/estimate_tps.py) |
+| UD-IQ3 experts on Q4_K engine (row split + CPU) | built, simulated | 2060: 24-27 (1), 27-30 (2), 26-29 (3), 25-27 (4) [EST] | [estimate_tps.py](../../benchmarks/estimate_tps.py) |
+| Cluster 2 GPUs + board, fixed layers | built, simulated | 30-31 vs 34-36 with no board (worse) [EST] | [estimate_tps.py](../../benchmarks/estimate_tps.py) |
+| Boards compute GPU cache misses (`--experts misses`) | built; newer-engine patch compiled, never run | 16K: 33-37 (Bantam) / 38-45 (patched) vs 34-36 / 37-43 without board; 256K + MTP 45-57 vs 37-47 fresh [EST] | [estimate_tps.py](../../benchmarks/estimate_tps.py), [README](../../README.md) |
 | MTP draft layer experts on boards | built, simulated (no draft accepted with random weights) | only inside the "+ boards" rows | [bantam.md](../../docs/bantam.md) |
 | Second independent server (`dual`, `dual --strata`) | built, stand-in tested | +20 tok/s for a second request, 0 for the first (1 board) [EST] | [README](../../README.md) |
 | Boards only, no GPU (Dell R630) | upstream works with 1 board; multi-card untested | 20.87 [M-up]; 2/3 boards 26-30 / 33-38 [EST] | [faq](../../docs/faq.md), [multicard.md](../../docs/multicard.md) |

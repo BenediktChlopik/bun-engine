@@ -13,7 +13,7 @@ FILE = os.environ.get("BUN_ENGINE_ENGINES") or ROOT + "/runs/engines.json"
 TURN = (4000, 500)
 FAST_MODEL = "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
 WINDOW = ["--ctx", "262144"]  # Strata's own default; llama.cpp has to be told
-# what is started: {setting of scripts/measure.py: (short name, words for bin/bun-engine, variables)}; the first one is the usual engine
+# what is started: {setting of benchmarks/measure.py: (short name, words for bin/bun-engine, variables)}; the first one is the usual engine
 ENGINES = {
     "qwen": {"strata": ("strata", ["strata", "run"], {}),
              "strata, our build": ("strata-own", ["strata", "run", "--own"], {}),

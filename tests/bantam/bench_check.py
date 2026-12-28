@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/bench_tps.py against a stand-in server that plays speculative decoding pass by pass and counts the passes. No model needed."""
+"""benchmarks/bench_tps.py against a stand-in server that plays speculative decoding pass by pass and counts the passes. No model needed."""
 import json
 import os
 import subprocess
@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BENCH = HERE + "/../../scripts/bench_tps.py"
+BENCH = HERE + "/../../benchmarks/bench_tps.py"
 # per text: speed of the warm-up, then of the counted runs; passes as (drafted, accepted), repeated until the answer is full
 SPEED = {"prose": [5, 20, 26, 21], "code": [6, 40, 41, 45], "edit": [7, 60, 90, 61], "german": [8, 10, 12, 17]}
 PASSES = {"prose": [(4, 1), (0, 0), (4, 0)], "code": [(4, 2), (4, 3)], "edit": [(7, 7), (7, 3, "again")], "german": [(3, 0), (3, 1)]}

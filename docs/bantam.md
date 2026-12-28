@@ -46,7 +46,7 @@ No `model` or `pack` step: the original file is used, and the experts are conver
   hold all layers, those that convert without this loss go first. The effect on answers has not been measured.
 - **Two trips** per layer (gate + up, then down) instead of one with the ternary experts. They overlap: the second trip of an expert starts
   as soon as its first one is back, while the boards work on the next expert.
-- **Speed model:** `python3 scripts/estimate_tps.py`, based on measured board cycles and Bantam's measured GPU profile. Not a measurement.
+- **Speed model:** `python3 benchmarks/estimate_tps.py`, based on measured board cycles and Bantam's measured GPU profile. Not a measurement.
 
 ## AitherZeal (ternary, secondary path)
 
@@ -64,14 +64,11 @@ CARDS=3 bin/bun-engine run --ctx 262144       # GPU + 3 boards
 `run` takes the options of Bantam's `run.sh` (`--ctx`, `--port`, `--cli`, `--dry-run`, `-- llama.cpp options`). Set `MODEL`
 for `pack` and `run` too if the file is not in `models/qwen4-ternary/`.
 
-## Why it cannot conflict with Bantam
-Nothing in Bantam or its llama.cpp is patched. `third_party/bantam` is a plain git submodule, and the connection is
-`libggml-bun-engine.so`, an external ggml backend that llama.cpp loads through its own `GGML_BACKEND_PATH` hook. So a merge or
-update of Bantam never touches a file of ours. What *can* change is llama.cpp's backend ABI or its MoE graph:
-
-- `bin/bun-engine update` moves the submodule to Bantam's newest `main`, rebuilds both, asks the new build whether it accepts
-  the backend, and returns to the old commit if any step fails.
-- That check does not run a model. After an update, run the end-to-end test below.
+## Where Bantam is
+What Bantam changes in the engine are [patches on our llama.cpp](../patches/llama.cpp/README.md) (07 - 10, 15, 16). Of `third_party/bantam` only the
+launcher `run.sh` and the model download are used. The boards come in through `libggml-bun-engine.so`, an external ggml backend that llama.cpp
+loads through its own `GGML_BACKEND_PATH` hook. An update of llama.cpp can change its backend ABI or its MoE graph: the build then asks it whether
+it accepts the backend. That does not run a model, so run the end-to-end test below after an update.
 
 ## How it works
 - **Model:** stock llama.cpp cannot read the experts' PTQ1_0 type. `scripts/make_trunk_gguf.py` writes a second GGUF with
@@ -188,7 +185,7 @@ over RPC and a real network are untested.
 
 ### Boards compute the cache misses (`--experts misses`)
 The default with boards when all experts fit pinned in RAM. The other GPUs hold whole layers, the main GPU caches the experts of the rest
-(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8; [`tune`](#tuning-scriptsbantamsh-tune) picks
+(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8; [`tune`](#tuning-binbun-engine-tune) picks
 it by measuring) marks the misses that are not uploaded. The
 plugin (`BUN_ENGINE_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
 miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
@@ -202,7 +199,7 @@ newer engine needs for its lookup inside the graph. `--cache-cpu-share F` lets t
 
 ## Two servers (`bin/bun-engine dual`)
 Within one token the boards can only save expert time: GPU and boards take turns, and the GPU's part is bound by kernel launches.
-`scripts/estimate_tps.py` prints that ceiling. `dual` (`scripts/dual.py`) avoids the turns by running two models side by side:
+`benchmarks/estimate_tps.py` prints that ceiling. `dual` (`scripts/dual.py`) avoids the turns by running two models side by side:
 
 - **GPUs:** `cluster` with `CARDS=0`, port 8080. All other options go to it (`--ctx`, `--mtp`, `--dflash`, ...).
 - **Boards:** `scripts/start_server.sh` with `BACKEND=fpga` and AitherZeal, port 8081 (`--board-port`). Its variables (`CTX`, `FPGA_IMAGES`,
@@ -272,19 +269,19 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 **2. From a text file**, with every token of the prompt, all layers and optionally the router weights (format RTR1, 24 bytes per token and layer):
 
     LC=$PWD/runs/llama.cpp                      # after bin/bun-engine build
-    g++ -std=c++17 -O2 scripts/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
+    g++ -std=c++17 -O2 benchmarks/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
         -L$LC/build/bin -lllama-common -lllama -lggml -lggml-base -Wl,-rpath,$LC/build/bin
     runs/router_trace runs/traces/code.rtr -m MODEL.gguf -f code.txt -n 2000 -c 16384 -ngl 99 -cmoe -lm none --moe-cache-mib 1000 --fit off
     # without a GPU: leave out everything from -ngl on. --weights after the output file adds the router weights.
 
 **Read them:**
 
-    python3 scripts/cache_sim.py sim runs/traces/chat.mct --cache 1000MiB,1967MiB   # MiB only with MCT1; else 11%,22% or a number of experts
-    python3 scripts/cache_sim.py sim runs/traces/code.rtr --max-batch 32 --step 1   # the prompt's tokens too, as if generated one by one
-    python3 scripts/cache_sim.py sim runs/traces/chat.mct --train runs/traces/code.mct --policies static,engine,belady   # ranking from another topic
-    python3 scripts/cache_sim.py sim runs/traces/chat.mct --cpu-share 0.8           # --experts misses: how many misses go to the boards
-    python3 scripts/cache_sim.py steps runs/traces/chat.mct                         # steps of 1, 2, 4, 8 tokens
-    python3 scripts/cache_sim.py predict runs/traces/chat.mct --cache 22%           # next-layer guesses
+    python3 benchmarks/cache_sim.py sim runs/traces/chat.mct --cache 1000MiB,1967MiB   # MiB only with MCT1; else 11%,22% or a number of experts
+    python3 benchmarks/cache_sim.py sim runs/traces/code.rtr --max-batch 32 --step 1   # the prompt's tokens too, as if generated one by one
+    python3 benchmarks/cache_sim.py sim runs/traces/chat.mct --train runs/traces/code.mct --policies static,engine,belady   # ranking from another topic
+    python3 benchmarks/cache_sim.py sim runs/traces/chat.mct --cpu-share 0.8           # --experts misses: how many misses go to the boards
+    python3 benchmarks/cache_sim.py steps runs/traces/chat.mct                         # steps of 1, 2, 4, 8 tokens
+    python3 benchmarks/cache_sim.py predict runs/traces/chat.mct --cache 22%           # next-layer guesses
 
 Check first: `sim FILE --cache <the server's --moe-cache-mib>MiB --policies engine --skip 0` should give the hit rate that the server logs when it
 stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent layers to the compute buffer (log: `moved N layers`); the trace does not say so.
@@ -293,7 +290,7 @@ At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py
 **Groups of four for the boards:** a board job computes the down matrix of a whole group of four experts, by default experts 0-3, 4-7, ...
 Experts that are chosen together can share a group instead:
 
-    python3 scripts/expert_groups.py runs/traces/*.mct --out runs/groups.json
+    python3 benchmarks/expert_groups.py runs/traces/*.mct --out runs/groups.json
     BUN_ENGINE_EXPERT_GROUPS=$PWD/runs/groups.json bin/bun-engine cluster       # or any other Qwen run with boards
 
 The script reports, on tokens it held out, how many groups a token touches compared with today's layout and with random groups; the fewer,
@@ -314,7 +311,7 @@ real traces has not been measured. Outputs stay the same up to rounding (`test_k
   two answers and one prompt; two thirds would be ideal). `cluster_check.py --users 2`. Not on a GPU.
 
 ## The host's part of the time
-`bench_board_host` (target in `host/CMakeLists.txt`) replaces the boards by ones that answer at once, so only our own work on the CPU is left. **Measured** on
+`bench_board_host` (target in `third_party/tritfabric/host/CMakeLists.txt`) replaces the boards by ones that answer at once, so only our own work on the CPU is left. **Measured** on
 the test machine (2 cores of a cloud Xeon, 2.1 GHz, 0.4 ms pause between two layers), ms per token over all layers; before = commit ea75fda:
 
 | | before | now | now, threads awake |

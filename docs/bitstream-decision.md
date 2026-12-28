@@ -9,7 +9,7 @@
 **Decision: no, not now.** Calculated, nothing measured. No option gives the whole system 10 % more tok/s in the Qwen4 setups once the
 software uses the CPU well. One exception: a double-rate Q4_K engine is worth about 13 % for Muse, and only for Muse.
 
-Command: `python3 scripts/estimate_bitstream.py` (constants from `scripts/estimate_tps.py`). Every tok/s figure below comes from it.
+Command: `python3 benchmarks/estimate_bitstream.py` (constants from `benchmarks/estimate_tps.py`). Every tok/s figure below comes from it.
 Inputs that were measured on one real board: cycles, 36.47 GB/s of DDR4, 2.7 us round trip
 ([G4 report](../reports/m4-gate-g4-onboard.md)), boards-only times ([M5 report](../reports/m5-live-heterogeneous.md)).
 

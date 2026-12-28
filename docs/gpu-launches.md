@@ -8,7 +8,7 @@ measured = Bantam's profile; estimated = everything in milliseconds or tok/s bel
 
 ## Method
 ```bash
-python3 scripts/count_launches.py LLAMA_DIR --layers 0,3     # needs a CPU build of llama.cpp with shared libraries, no model, no CUDA
+python3 benchmarks/count_launches.py LLAMA_DIR --layers 0,3     # needs a CPU build of llama.cpp with shared libraries, no model, no CUDA
 ```
 - **Graph:** libllama builds it for one token from a GGUF header without weights (`no_alloc`, 16K context). Bantam's commit (`7a7142b20`) gives
   5,390 nodes and 516 `MUL_MAT`, exactly the numbers in notebook 5.18. About 40 % of the nodes are views and launch nothing.
@@ -86,7 +86,7 @@ Newer engine, `--types ud`, launches that do not overlap. Milliseconds at 1.8 to
 (80, changes the answers).
 
 ## Effect on speed (estimated)
-RTX 2060, `GPU time = 20 ms - launches saved x 1.8 to 3.9 us`, other terms from `scripts/estimate_tps.py`:
+RTX 2060, `GPU time = 20 ms - launches saved x 1.8 to 3.9 us`, other terms from `benchmarks/estimate_tps.py`:
 
 | | GPU ms | boards, experts free (handoff 4-8 ms) | 3 boards, UD-IQ3 | no handoffs |
 |---|---:|---:|---:|---:|
