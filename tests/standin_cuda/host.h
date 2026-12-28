@@ -36,6 +36,7 @@ FKV2(signed char, char) FKV2(unsigned char, uchar) FKV4(signed char, char) FKV4(
 namespace fk {
 struct Dim { unsigned x, y, z; };
 struct Warp { int alive = 0, count = 0; unsigned gen = 0; unsigned who[2] = {0, 0}; alignas(16) unsigned char v[2][32][16]; };
+struct Part { unsigned gen, who[2]; alignas(16) unsigned char v[2][32][16]; };  // some lanes of a warp among themselves (a mask with zeros)
 struct Fiber { void* sp; bool done; unsigned id; };
 struct Block { int n = 0, alive = 0, count = 0; unsigned gen = 0; Fiber f[1024]; Warp w[32]; void (*body)(void**); void** args; void* main_sp; int cur; };
 extern Block B; extern Dim grid, blk, bidx; extern char* stacks; alignas(64) extern char dynmem[1 << 18];
@@ -64,9 +65,20 @@ inline unsigned sync_warp() {  // returns the parity whose slots hold this opera
     while (*(volatile unsigned*)&w.gen == g) yield();
     return p;
 }
-template <class T> inline T shfl(T v, unsigned src) {
+inline Part parts[32];
+template <class T> inline T shfl_part(unsigned mask, T v, unsigned src) {  // the lanes of the mask must all come, the others are not waited for
+    Part& w = parts[B.cur / 32];
+    unsigned g = w.gen, p = g & 1;
+    memcpy(w.v[p][lane()], &v, sizeof(T));
+    if ((w.who[p] |= 1u << lane()) == mask) { w.who[p ^ 1] = 0; w.gen++; }
+    else while (*(volatile unsigned*)&w.gen == g) yield();
+    if (!(mask >> src & 1)) return v;
+    T r; memcpy(&r, w.v[p][src], sizeof(T)); return r;
+}
+template <class T> inline T shfl(T v, unsigned src, unsigned mask = ~0u) {
     Warp& w = warp();
     static_assert(sizeof(T) <= 16);
+    if (mask != ~0u) return shfl_part(mask, v, src);
     memcpy(w.v[w.gen & 1][lane()], &v, sizeof(T));
     unsigned p = sync_warp();
     if (!(w.who[p] >> src & 1)) return v;
@@ -92,10 +104,10 @@ template <class F> struct Reg { Kernel k; Reg(const char* name, void (*b)(void**
 #define gridDim (fk::grid)
 #define __syncthreads() fk::sync_block()
 #define __syncwarp() ((void)fk::sync_warp())
-template <class T> inline T __shfl_sync(unsigned, T v, int src) { return fk::shfl(v, src & 31); }
-template <class T> inline T __shfl_xor_sync(unsigned, T v, int o) { return fk::shfl(v, (fk::lane() ^ o) & 31); }
-template <class T> inline T __shfl_up_sync(unsigned, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l >= (unsigned)o ? l - o : l); }
-template <class T> inline T __shfl_down_sync(unsigned, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l + o < 32 ? l + o : l); }
+template <class T> inline T __shfl_sync(unsigned m, T v, int src) { return fk::shfl(v, src & 31, m); }
+template <class T> inline T __shfl_xor_sync(unsigned m, T v, int o) { return fk::shfl(v, (fk::lane() ^ o) & 31, m); }
+template <class T> inline T __shfl_up_sync(unsigned m, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l >= (unsigned)o ? l - o : l, m); }
+template <class T> inline T __shfl_down_sync(unsigned m, T v, int o) { unsigned l = fk::lane(); return fk::shfl(v, l + o < 32 ? l + o : l, m); }
 template <class T> inline T __shfl_sync(unsigned m, T v, int s, int w) { return __shfl_sync(m, v, (int)(fk::lane() & ~(w - 1)) | (s & (w - 1))); }
 template <class T> inline T __shfl_xor_sync(unsigned m, T v, int o, int) { return __shfl_xor_sync(m, v, o); }
 template <class T> inline T __reduce_max_sync(unsigned, T v) { for (int o = 16; o; o >>= 1) { T w = __shfl_xor_sync(~0u, v, o); if (w > v) v = w; } return v; }
