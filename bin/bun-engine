@@ -1053,7 +1053,11 @@ PICKED = {}  # {server: (words, engine)} where "start" does not take the usual e
 def launch_command(name, options, port):
     words = PICKED.get(name, (SERVERS[name]["run"],))[0]
     base = LAUNCH + words
-    tuned = (STRATA if words[:1] == ["strata"] else RUSTING) + "/start-tuned.sh"
+    folder = STRATA if words[:1] == ["strata"] else RUSTING
+    tuned = folder + "/start-tuned.sh"
+    users = next((options[i + 1] if x == "--parallel" else x[11:] for i, x in enumerate(options) if x == "--parallel" and i + 1 < len(options) or x.startswith("--parallel=")), "1")
+    if name == "rusting" and users not in ("0", "1"):  # the settings for one user have drafts, which several do not get
+        tuned = folder + "/start-tuned-users.sh"
     if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]) and os.path.isfile(tuned):
         with open(tuned) as f:
             line = next((x for x in f if " exec " in x or x.startswith("exec ")), "")
