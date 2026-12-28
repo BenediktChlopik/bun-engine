@@ -7,10 +7,12 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engi
        run.py sessions PROGRAM [CTX CHUNK DRAFTS SLOTS]
            several chats, one after the other and two at once, on a tiny random model. PROGRAM is the engine's example "session_check"
            (cargo build --example session_check). Same lines as with other settings = same results. Takes minutes
-STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp.
+STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
+FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
+import glob
 import json
 import os
 import random
@@ -34,6 +36,9 @@ def prepare(hole):
     for source, lib, more in (("cuda.cpp", "libcuda.so.1", ["-lpthread"]), ("nvrtc.cpp", "libnvrtc.so", [])):
         if not newer(OUT + "/" + lib, HERE + "/" + source):
             subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)
+    for so in glob.glob(OUT + "/cache/*.so"):  # kernels that an older version of these files made
+        if not newer(so, *(HERE + "/" + f for f in ("cc.sh", "gen.py", "host.h", "runtime.inc"))):
+            os.remove(so)
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
         subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bun-engine/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)

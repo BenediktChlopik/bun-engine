@@ -63,7 +63,8 @@ def stmt(body):
     if ins == "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32":
         return "{ float t_[4] = {%s}; unsigned a_[4] = {%s}, b_[2] = {%s}; fk_mma16816(t_, a_, b_); %s }" % (", ".join(o[:4]), ", ".join(o[4:8]), ", ".join(o[8:10]), " ".join(f"{o[i]} = t_[{i}];" for i in range(4)))
     if ins == "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32":
-        return "{ int t_[2] = {%s}; fk_mma8816i(t_, %s, %s); %s }" % (", ".join(o[:2]), o[2], o[3], " ".join(f"{o[i]} = t_[{i}];" for i in range(2)))
+        # the sums to add to: operands of their own, or the results themselves ("+r")
+        return "{ int t_[2] = {%s}; fk_mma8816i(t_, %s, %s); %s }" % (", ".join(o[4:6] if len(o) > 5 else o[:2]), o[2], o[3], " ".join(f"{o[i]} = t_[{i}];" for i in range(2)))
     return 'fk_missing("%s");' % ins
 
 
