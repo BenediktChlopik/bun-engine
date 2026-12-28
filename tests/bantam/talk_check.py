@@ -28,9 +28,16 @@ def words_to_vector(text, dim=256):
     return v if any(v) else [1.0] * dim
 
 
+def words_of(content):
+    """the text of a message, also of one that came as vectors (the stand-in hides it in them)"""
+    return content if isinstance(content, str) else "\n".join(p["latent"]["data"] if p["type"] == "latent" else p["text"] for p in content)
+
+
 class Models(BaseHTTPRequestHandler):
     """chat and embeddings; say(messages, number of the request) gives the next answer"""
     seen, vectors, say = [], [], staticmethod(lambda messages, n: "message %d" % n)
+    gives = True   # vectors for who asks; takes: which models read them
+    takes = ("qwen", "qwen2")
 
     def log_message(self, *a):
         pass
@@ -48,6 +55,10 @@ class Models(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(json.dumps({"data": [{"embedding": words_to_vector(t)} for t in body["input"]]}).encode())
         self.seen.append(body)
+        if any(isinstance(m["content"], list) and any(p["type"] == "latent" for p in m["content"]) for m in body["messages"]) and body["model"] not in self.takes:
+            self.send_response(400)
+            self.end_headers()
+            return self.wfile.write(b'{"error": {"message": "latent: made by another model"}}')
         text = self.say(body["messages"], len(self.seen))
         self.send_response(500 if text is None else 200)
         self.end_headers()
@@ -55,6 +66,9 @@ class Models(BaseHTTPRequestHandler):
             return self.wfile.write(b"out of memory")
         for piece in [text[:5], text[5:]]:
             self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": piece}}]}).encode() + b"\n\n")
+        if body.get("latent") and self.gives:
+            latent = {"dim": 4, "dtype": "f16", "space": "s", "mix": body["latent"]["mix"], "tokens": list(range(len(text.split()))), "data": text}  # the stand-in reads it back
+            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"latent": latent}, "finish_reason": "stop"}]}).encode() + b"\n\n")
         self.wfile.write(b": keep-alive\n\ndata: [DONE]\n\n")
 
 
@@ -62,7 +76,7 @@ if "--serve" in sys.argv:  # an engine of the pool
     words = sys.argv[sys.argv.index("--serve") + 1:]
     with open(os.environ["STARTS"], "a") as f:
         f.write(json.dumps(words) + "\n")
-    Models.say = staticmethod(lambda messages, n: "OUTCOME" if "The talk is over" in messages[-1]["content"] else "point %s number %d" % ("abcdefghij"[n], n))
+    Models.say = staticmethod(lambda messages, n: "OUTCOME" if "The talk is over" in words_of(messages[-1]["content"]) else "point %s number %d" % (chr(97 + n), n))
     ThreadingHTTPServer(("127.0.0.1", int(words[words.index("--port") + 1])), Models).serve_forever()
 
 import talk as T  # noqa: E402
@@ -83,9 +97,9 @@ SIDES = [{"name": "a", "url": URL, "model": "qwen", "role": "ROLE A"}, {"name": 
 shown = []
 
 
-def run(say, turns=6, listener=None):
+def run(say, turns=6, listener=None, mix=None):
     Models.say, Models.seen[:], shown[:] = staticmethod(say), [], []
-    return T.talk("tea or coffee", SIDES, turns, 50, listener, lambda text, end="\n": shown.append(text + end))
+    return T.talk("tea or coffee", SIDES, turns, 50, listener, lambda text, end="\n": shown.append(text + end), mix=mix)
 
 
 # ---- the talk
@@ -114,6 +128,35 @@ for name, say in (("an error of the server", lambda m, n: None), ("an empty answ
     except T.TalkError as e:
         said = str(e)
     check("%s ends the talk with a reason" % name, said, said)
+
+# ---- messages as vectors
+
+messages, outcome, _ = run(lambda m, n: "message %d" % n, 4, mix=.5)
+seen = Models.seen
+check("vectors: what one says reaches the other as its vectors, untouched", [p["type"] for p in seen[1]["messages"][1]["content"]] == ["latent"]
+      and seen[1]["messages"][1]["content"][0]["latent"]["data"] == "message 1" and seen[2]["messages"][3]["content"][0]["latent"]["data"] == "message 2", seen[2]["messages"])
+check("... its own words stay text, the text is still there to read", seen[2]["messages"][2] == {"role": "assistant", "content": "message 1"}
+      and [m["text"] for m in messages] == ["message 1", "message 2", "message 3", "message 4"] and [m["vectors"] for m in messages] == [2] * 4, messages)
+check("... the outcome is asked behind the last vectors, without vectors of its own", [p["type"] for p in seen[4]["messages"][-1]["content"]] == ["latent", "text"]
+      and "latent" not in seen[4] and seen[3]["latent"] == {"mix": .5} and outcome == "message 5", seen[4])
+check("... shown", "".join(shown).count("[as 2 vectors of 4 numbers]") == 4, "".join(shown))
+Models.gives = False
+run(lambda m, n: "message %d" % n, 4, mix=.5)
+check("an engine without vectors: text, and it is said once", all(isinstance(m["content"], str) for s in Models.seen for m in s["messages"]) and "".join(shown).count("rusting build") == 1, "".join(shown))
+Models.gives, Models.takes = True, ("qwen",)
+messages, _, _ = run(lambda m, n: "message %d" % n, 4, mix=.5)
+seen = [s for s in Models.seen if s["model"] == "qwen2"][1:]  # without the one it refused
+check("the other model does not take them: the same message again as text, and no more vectors to it", len(messages) == 4 and "another model" in "".join(shown)
+      and [m["vectors"] for m in messages] == [2, 0, 0, 0] and all(isinstance(m["content"], str) for s in seen for m in s["messages"]) and seen[-1]["messages"][1]["content"] == "message 1", (messages, seen[-1]))
+Models.takes = ("qwen", "qwen2")
+
+repeat = lambda m, n: words_of(m[-1]["content"]).split("---")[1].strip() if "Repeat" in words_of(m[-1]["content"]) else "Ada Miller is 42 and lives in Bonn number %d" % n
+Models.say = staticmethod(repeat)
+result, good = T.check(SIDES, lambda *a, **k: None)
+check("--check: a model that reads the vectors passes", good and min(result.values()) == 1, result)
+Models.say = staticmethod(lambda m, n: "I see only noise" if "Repeat" in words_of(m[-1]["content"]) and any(isinstance(p, dict) and p["type"] == "latent" for p in m[-1]["content"]) else repeat(m, n))
+result, good = T.check(SIDES, lambda *a, **k: None)
+check("--check: one that reads only text does not", not good and result["as text"] == 1 and result["vectors, half prediction"] < .3, result)
 
 if T.np is None:
     print("[PASS] JEPA (skipped: no numpy)")
@@ -211,7 +254,7 @@ try:
     pool = json.load(open(D + "/pools.json"))["pools"]
     two = "embed" in pool  # with one CPU core there is no room for the encoder
     check("talk: an empty pool gets one Qwen4 on RustingStrata with two names", pool["qwen"] == {"engine": "rusting", "gpus": [0]} and pool["qwen2"] == {"like": "qwen"}, (pool, r.stderr))
-    check("... and they talk", r.returncode == 0 and "\nqwen: point" in r.stdout and "\nqwen2: point" in r.stdout and "outcome (qwen, 4 messages): OUTCOME" in r.stdout
+    check("... and they talk in vectors", r.returncode == 0 and r.stdout.count("vectors of 4 numbers") == 4 and "\nqwen: point" in r.stdout and "\nqwen2: point" in r.stdout and "outcome (qwen, 4 messages): OUTCOME" in r.stdout
           and (not two or "jepa    : learning" in r.stdout), r.stdout + r.stderr)
     files = os.listdir(D + "/talk")
     saved = json.load(open(D + "/talk/" + files[0]))
@@ -219,9 +262,12 @@ try:
     starts = [json.loads(x) for x in open(D + "/starts")]
     engine = [s for s in starts if s[0] == "rusting"]
     check("... by one server, not two", len(engine) == 1 and engine[0][:4] == ["rusting", "run", "--main", "0"] and "--parallel" not in engine[0], starts)
-    r = cli("pool", "talk", "again", "--turns", "2", "--with", "qwen2,qwen", "--no-jepa")
-    check("talk: again, with the running pool, the other one first", r.returncode == 0 and "talk    : qwen2 and qwen" in r.stdout and "jepa    : off" in r.stdout
+    r = cli("pool", "talk", "again", "--turns", "2", "--with", "qwen2,qwen", "--no-jepa", "--text")
+    check("talk: again, with the running pool, the other one first, as text", r.returncode == 0 and "vectors" not in r.stdout and "talk    : qwen2 and qwen" in r.stdout and "jepa    : off" in r.stdout
           and len([1 for x in open(D + "/starts")]) == len(starts), r.stdout + r.stderr)
+    r = cli("pool", "talk", "--check")
+    check("talk --check: runs without a topic", "came back" in r.stdout and "result  :" in r.stdout, r.stdout + r.stderr)
+    check("talk: a topic or --check, not both and not neither", all(cli("pool", "talk", *x).returncode and "a topic is needed" in cli("pool", "talk", *x).stderr for x in ([], ["x", "--check"])))
     r = cli("pool", "talk", "x", "--with", "qwen,nobody")
     check("talk: an unknown model is named", r.returncode and "nobody" in r.stderr, r.stderr)
 finally:

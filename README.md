@@ -1966,17 +1966,28 @@ bun-engine pool talk "Tea or coffee for the office?"
 An empty pool is set up by itself: one loaded Qwen4 on [RustingStrata](#rustingstrata-the-third-engine) with two names, `qwen` and `qwen2`, and `embed` on one CPU core.
 The first one brings ideas, the second one examines them (`--role-a`, `--role-b`), and the first one writes the outcome. `--turns 8`, `--words 120`, `--with A,B`.
 
-**JEPA listens in between.** Each message also becomes a latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
+**Messages travel as vectors, not as text** ([patch 17](patches/rustingstrata/README.md) for RustingStrata). The engine gives one vector per token and takes them back in place of
+token embeddings. A vector is half what was said and half the model's prediction of its own next input vector: JEPA's principle, predict the vector and not the word. You see
+the text all the same. `--mix 0` to `100` sets the share of the prediction, `--text` sends text instead.
+
+```bash
+bun-engine pool talk --check                  # first: do the models understand the vectors? One repeats what the other sent
+```
+
+- **Expect no better answers.** In a [benchmark of December 2026](https://arxiv.org/abs/2612.03355) no way of passing latents came up to text. An older paper with vectors much like
+  these ([CIPHER](https://arxiv.org/abs/2310.06272)) found 0.5 to 5 % more in debates.
+- **It costs speed:** replies as vectors are written without MTP drafts, and each message is about 1 MB. Not with `--parallel`.
+- **Only between copies of the same model.** Strata, Muse or an engine without the patch get text, and the talk says so.
+
+**A second, small JEPA listens in between.** Each whole message also becomes one latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
 
 - **Before a message:** if the expected answer was given already, the model is told to say something else, before it spends tokens on it.
 - **After a message:** `[jepa: new, 55 % like an earlier one, 70 % as expected]`. Two messages without news get a push, one more ends the talk.
 - **It learns from your talks** (`runs/talk/`, on this PC only) at every start, without a GPU. It speaks up after five talks, and only if it beats simple guesses on talks
   it did not learn from. Until then only repetition counts.
 
-**The words stay text.** In a [benchmark of December 2026](https://arxiv.org/abs/2612.03355) no way of passing latents instead of text between models came up to text.
-
 Two cards, a Qwen4 on each: `pool add qwen --engine rusting --card 0`, then `pool add qwen2 --engine rusting --card 1`. They take turns, so this is not faster.
-**Tried with stand-ins only,** not with a real Qwen4 or `embed`; when a message counts as a repetition (0.9) is a guess.
+**Tried with stand-ins only,** not with a real Qwen4 or `embed`. The patch is compiled, and its own code passes its tests, but **the engine never ran with it**; when a message counts as a repetition (0.9) is a guess.
 
 The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
 
@@ -3322,7 +3333,8 @@ Offen:
 - [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
       **kein Vorteil**: ein untrainierter Encoder war genauso gut.
 - [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
-- [ ] Zwei Qwen4 unterhalten sich, JEPA hört zu ([`pool talk`](#two-qwen4-talk-with-each-other)): gebaut, nur mit Ersatz-Servern getestet. Auf dem PC prüfen: ob JEPA nach
+- [ ] Zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu ([`pool talk`](#two-qwen4-talk-with-each-other)): gebaut, nur mit Ersatz-Servern getestet. Auf dem PC prüfen: zuerst
+      `pool talk --check` (versteht Qwen4 die Vektoren?), dann ob JEPA nach
       fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
 - [ ] Qwen4 auf RustingStrata als Planer (`start rusting`, dann `agents --order "..."`): gebaut, nur mit einem Ersatz-Server getestet.
 
@@ -3394,14 +3406,15 @@ auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-W
 
 #### Papers: gemeinsame Repräsentationen (Platonic Representation Hypothesis)
 
-- [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024): Repräsentationen verschiedener Modelle nähern sich einander an.
-- [Proving and Improving the Platonic Representation Hypothesis with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun): laut den
-  Autoren bewiesen, dass getrennt trainierte JEPAs bis auf eine Rotation zur selben Repräsentation kommen, wenn die positiven Paare gute
-  Ansichten derselben Szene sind.
-- [LeJEPA](https://arxiv.org/abs/2511.08544): JEPA-Training mit theoretischer Begründung statt Heuristiken.
-- [DINOv2](https://arxiv.org/abs/2304.07193): selbstüberwacht gelernte, robuste Bildmerkmale.
-- [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 25. November 2026): eine Rotation plus
-  eine Skalierung lässt ein LLM die Hidden States eines anderen für Faktenwissen nutzen; im Median 40,3 % Transfer-Genauigkeit über 132 Modellpaare.
+Ausgewertet am 28. Dezember 2026: Plato's Key, und von den vier PDFs jeweils die ersten 100.000 Zeichen. **Gebaut ist aus der rechten Spalte nur, was dort steht.**
+
+| Paper | Was es zeigt | Was wir daraus lernen |
+|---|---|---|
+| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | Je besser die Modelle, desto ähnlicher ihre Repräsentationen. Zwischen Bild und Sprache aber nur 0,16 von 1; für Robotik noch keine Angleichung | Vektoren eines fremden Modells passen nicht von selbst. [Patch 17](patches/rustingstrata/README.md) lehnt sie deshalb ab (Fingerabdruck der Embedding-Tabelle) |
+| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | Getrennt trainierte JEPAs kommen bis auf eine Rotation zum selben Ergebnis, wenn die Paare **gute Ansichten** sind: zwei Aufnahmen derselben Szene mit unabhängigen Störungen. Ausschnitte oder Masken **einer** Aufnahme sind schlechte Ansichten: Störungen werden mitgelernt. Gilt ohne Prädiktor, also nicht für Weltmodelle mit Aktionen | Unser kleines JEPA lernte nur mit Masken einer Aufnahme. Das kann erklären, warum es [keinen Vorteil](research_notes/jepa_vla/README.md#first-run) brachte. **Nächster Versuch:** dieselbe Armstellung mit anderem Licht, Hintergrund und Kamerawinkel als Paar; am echten Roboter zwei Kameras zur selben Zeit |
+| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg ersetzt Lehrer-Netz und Stop-Gradient. Empfohlen: Gewicht 0,05, ab 128 Beispiele pro Schritt, angewandt auf das Embedding jeder Ansicht. Der Trainings-Loss sagt die spätere Qualität gut voraus | Unser Versuch mit SIGReg war **nicht** das LeJEPA-Rezept (auf jedem Bildteil, 32 Beispiele, mit Lehrer). Dass es schadete, sagt also nichts über LeJEPA |
+| [DINOv2](https://arxiv.org/abs/2304.07193) | Eingefrorene Merkmale reichen oft: ViT-S/14 erreicht 81,1 % auf ImageNet nur mit linearer Schicht, Feintuning bringt beim größten Modell etwa 2 Punkte. Gute Merkmale auch pro Bildteil. Kennt keine Sprache | Ein kleiner Kandidat für die GTX 1660, falls V-JEPA 2 (304 Mio. Parameter) zu langsam ist. Sieht nur Einzelbilder, keine Bewegung |
+| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Mittelwert abziehen, drehen, skalieren: So nutzt ein LLM einen Zustand aus der Mitte eines anderen. Im Median 40,3 % richtige Fakten über 132 Modellpaare (eigener Zustand: 56,5 %; Zufallsdrehung: höchstens 1,7 %), mit weniger als 5.000 Beispielen. Geometrische Ähnlichkeit wählt die falschen Schichten | **1.** Zwei Qwen4 mit denselben Gewichten brauchen keine Drehung. **2.** Muse und Qwen4 könnten mit so einer Drehung Vektoren austauschen; das wäre ein neuer Patch, denn unsere Vektoren gehen am Eingang hinein, nicht in der Mitte. **3.** Erst abziehen, dann anpassen: denselben Schritt brauchte unser `z_vis`. **4.** Prüfen, ob es wirkt, nicht ob es ähnlich aussieht: genau das macht `pool talk --check` |
 
 #### Referenzen (YouTube, EN)
 
@@ -4047,6 +4060,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **[Two Qwen4 talk with each other](#two-qwen4-talk-with-each-other):** `bun-engine pool talk "TOPIC"`, one command, also from an empty pool. JEPA predicts in latents what comes next and
   keeps them from going round in circles. RustingStrata is now an engine of the pool. **Tried with stand-ins only.**
+- **They pass vectors instead of text:** RustingStrata patch 17, checked by `pool talk --check`. Compiled, **never run.** After an update: `bun-engine rusting build`.
+- **[Five papers on shared representations read](#papers-gemeinsame-repräsentationen-platonic-representation-hypothesis)**, with what follows from them for our JEPA parts.
 - **Correction: 300 tok/s reading is not reached.** gredo11dev's [new measurements](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) show 154 tok/s for a new prompt of 16,000 tokens on a GTX 1660. The 368 that this page
   reported on 27 December do not hold for long prompts. **Writing holds: 33-34 tok/s**, also in chats of 168,000 tokens. 8,192 tokens of the window on the card stay the default, because that writes fastest.
 - **This README checked from top to bottom:** what a user's GTX 1660 has shown by now is no longer called "never run", with the whole table of `tune`, plan and issue list up to date.

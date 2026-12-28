@@ -1,0 +1,520 @@
+bun-engine: chat messages as vectors, from one Qwen4 to another (bin/bun-engine pool talk). A request with "latent": true (or {"mix": 0..1},
+0.5) gets, beside the text, one vector per token in the space of the model's input embeddings: what was said, mixed with the model's
+prediction of its next input vector (the mean over the 64 likeliest tokens). A content part {"type": "latent", "latent": {...}} gives them
+back; they enter in place of the token embeddings, at the positions of text. Checked on the way in: same model (a fingerprint of the
+embedding table), size, finite numbers. Such a reply is written without drafts, and a prompt with vectors sets the drafters aside, as an
+image does. Not with --parallel, together with images, or in the Messages API. Off unless a request asks.
+Sending the expected embedding instead of a token is CIPHER's idea (arXiv:2310.06272); predicting the embedding instead of the word is
+JEPA's. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence). src/latent.rs is tested by itself; the engine with it was compiled, never run.
+
+diff --git a/src/chat.rs b/src/chat.rs
+index 4aeb53f..7cb60f2 100644
+--- a/src/chat.rs
++++ b/src/chat.rs
+@@ -189,6 +189,11 @@ impl Msg {
+                             images.push(entry);
+                             IMAGE_MARK.to_string()
+                         }
++                        // bun-engine: a message as vectors, made by a reply with `"latent": true` (`latent`).
++                        "latent" => {
++                            images.push(format!("{}{}", crate::latent::TAG, p.get("latent").dump()));
++                            IMAGE_MARK.to_string()
++                        }
+                         "image" => {
+                             let src = p.get("source");
+                             let url = src.get("url").as_str().map(str::to_owned).or_else(|| {
+@@ -213,7 +218,7 @@ impl Msg {
+             _ => bail!("bad content"),
+         };
+         // Messages come from the network: a plain path would make the server read a local file.
+-        if let Some(u) = images.iter().map(|u| video_source(u).unwrap_or(u)).find(|u| !["data:", "http://", "https://"].iter().any(|p| u.starts_with(p))) {
++        if let Some(u) = images.iter().filter(|u| !crate::latent::is_latent(u)).map(|u| video_source(u).unwrap_or(u)).find(|u| !["data:", "http://", "https://"].iter().any(|p| u.starts_with(p))) {
+             bail!("image source {u:?} is not a data: or http(s) URL");
+         }
+         let calls = match m.get("tool_calls") {
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 59f646b..cdf86e8 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -5083,6 +5083,8 @@ impl<'a> GpuModel<'a> {
+     }
+ 
+     /// Last hidden state (before output_norm; the stack with hyper-connections) of the last `step`.
++    /// bun-engine: the weights, for the embeddings of a latent message (`latent`).
++    pub fn model(&self) -> &'a Model<'a> { self.m }
+     pub fn hidden(&self) -> anyhow::Result<Vec<f32>> { let t = self.tail(); t.gpu.get::<f32>(&t.x, 0, self.row_width()) }
+ 
+     /// MTP draft: logits for the token after `token`, from hidden state `row` of the last `step` or `verify` (the
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 9365cd8..ac7a6e9 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -533,11 +533,13 @@ impl GpuModel<'_> {
+     pub(super) fn prefill_image_rows(&mut self, embs: &[Vec<f32>], pos: &[[i32; 4]], ids: &[u32]) -> anyhow::Result<usize> {
+         let c = &self.m.cfg;
+         let Some(chunk) = self.pf.as_ref().map(|p| p.chunk) else { return Ok(0) };
+-        if c.mrope_sections.is_none() { return Ok(0); }
+         let min = self.pf_chunk_min();
+         let chunk = if min == 0 { chunk } else { min.min(chunk) }.max(1);
+         let n = embs.len().min(chunk).min(pos.len().saturating_sub(1));
+         if n < 2 { return Ok(0); }
++        // bun-engine: the rows of a latent message (`latent`) turn like text, also in a model without M-RoPE.
++        let text = crate::latent::as_text(&pos[..n]);
++        if c.mrope_sections.is_none() && !text { return Ok(0); }
+         let segs = crate::backend::mrope_segments(&pos[..n]);
+         let first = segs.iter().flat_map(|&(a, ..)| pos[a].map(|p| [p, 0]).concat()).collect();
+         anyhow::ensure!(self.pos + n <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
+@@ -548,7 +550,7 @@ impl GpuModel<'_> {
+         } else {
+             vec![]
+         };
+-        self.pf_mrope = Some((segs, first));
++        if text { self.rope_offset = pos[0][0] - self.pos as i32; } else { self.pf_mrope = Some((segs, first)); }
+         let r = self.prefill_chunk(&ids[..n], Some((&emb, &pe)), None);
+         self.pf_mrope = None;
+         r?;
+diff --git a/src/latent.rs b/src/latent.rs
+new file mode 100644
+index 0000000..c19eae2
+--- /dev/null
++++ b/src/latent.rs
+@@ -0,0 +1,254 @@
++//! bun-engine: a chat message as vectors instead of text, from one Qwen4 to another.
++//!
++//! A reply asked for with `"latent": true` comes with one vector per token, in the space of the model's own input
++//! embeddings: `(1 - mix) * e(token said) + mix * sum p_i * e(token i)` over the likeliest tokens of that step. The
++//! sum is the model's prediction of its next input vector (the mean of that vector under the model's distribution, so
++//! the guess with the least squared error): a prediction in the joint embedding space, not in the space of words. The
++//! first part keeps names and numbers apart that the prediction blurs. A later request gives the vectors back as a
++//! content part `{"type": "latent", "latent": {...}}`; they enter the model in place of the token embeddings.
++//! The tokens travel along because Qwen4 has a second input, the per-layer embeddings, which it looks up by token.
++
++use anyhow::{Context, bail, ensure};
++use crate::vision::{ImageSpan, Prompt};
++use base64::{Engine as _, engine::general_purpose::STANDARD};
++
++/// Prefix of an entry of `Msg::images` that is a latent; the rest is its JSON.
++pub const TAG: &str = "latent\u{1}";
++/// Tokens of a step that count for the prediction.
++const TOP: usize = 64;
++/// How much of the prediction a vector holds when the request does not say.
++pub const MIX: f32 = 0.5;
++
++/// Whether an entry of `Msg::images` is a latent.
++pub fn is_latent(entry: &str) -> bool { entry.starts_with(TAG) }
++
++/// What the model thought at each token it picked.
++#[derive(Clone, Debug)]
++pub struct Trace { mix: f32, picks: Vec<(u32, Vec<(u32, f32)>)> }
++
++impl Trace {
++    pub fn new(mix: f32) -> Trace { Trace { mix, picks: vec![] } }
++
++    /// The token picked from `logits`.
++    pub fn take(&mut self, token: u32, logits: &[f32]) {
++        self.picks.push((token, if self.mix > 0.0 { likely(logits) } else { vec![] }));
++    }
++
++    /// One row per token of the reply `ids`; `embed` writes a token's input embedding.
++    fn rows(&self, ids: &[u32], dim: usize, embed: &dyn Fn(u32, &mut [f32])) -> anyhow::Result<Vec<f32>> {
++        ensure!(self.picks.len() >= ids.len() && self.picks.iter().zip(ids).all(|(p, &t)| p.0 == t), "latent: the reply is not what was picked");
++        let mut out = vec![0f32; ids.len() * dim];
++        let mut e = vec![0f32; dim];
++        for ((t, near), row) in self.picks.iter().zip(out.chunks_mut(dim)) {
++            embed(*t, row);
++            if near.is_empty() { continue; }
++            for x in row.iter_mut() { *x *= 1.0 - self.mix; }
++            for &(i, p) in near {
++                embed(i, &mut e);
++                for (x, y) in row.iter_mut().zip(&e) { *x += self.mix * p * y; }
++            }
++        }
++        Ok(out)
++    }
++
++    /// The reply `ids` as it goes to the client, who sends it on as it is.
++    pub fn wire(&self, ids: &[u32], dim: usize, space: &str, embed: &dyn Fn(u32, &mut [f32])) -> anyhow::Result<serde_json::Value> {
++        let rows = self.rows(ids, dim, embed)?;
++        ensure!(rows.iter().all(|x| x.is_finite() && x.abs() < 65504.0), "latent: a value that a half cannot hold");
++        let data: Vec<u8> = rows.iter().flat_map(|&x| to_half(x).to_le_bytes()).collect();
++        Ok(serde_json::json!({"dim": dim, "dtype": "f16", "space": space, "mix": self.mix, "tokens": ids, "data": STANDARD.encode(data)}))
++    }
++}
++
++/// The `TOP` likeliest tokens and their probabilities among themselves.
++fn likely(logits: &[f32]) -> Vec<(u32, f32)> {
++    let mut v: Vec<(u32, f32)> = logits.iter().enumerate().filter(|x| x.1.is_finite()).map(|(i, &l)| (i as u32, l)).collect();
++    if v.len() > TOP {
++        v.select_nth_unstable_by(TOP - 1, |a, b| b.1.total_cmp(&a.1));
++        v.truncate(TOP);
++    }
++    let max = v.iter().fold(f32::NEG_INFINITY, |m, x| m.max(x.1));
++    let sum: f32 = v.iter_mut().map(|x| { x.1 = (x.1 - max).exp(); x.1 }).sum();
++    for x in &mut v { x.1 /= sum; }
++    v
++}
++
++/// Names the space the vectors live in: the width and some rows of the embedding table. Vectors of another model with
++/// the same width would be noise here.
++pub fn space(dim: usize, vocab: usize, embed: &dyn Fn(u32, &mut [f32])) -> String {
++    let mut h = 0xcbf2_9ce4_8422_2325u64;
++    let mut eat = |b: &[u8]| for &x in b { h = (h ^ x as u64).wrapping_mul(0x100_0000_01b3); };
++    eat(&(dim as u64).to_le_bytes());
++    eat(&(vocab as u64).to_le_bytes());
++    let mut e = vec![0f32; dim];
++    for i in 0..16 {
++        embed((i * (vocab / 16).max(1)).min(vocab.saturating_sub(1)) as u32, &mut e);
++        for x in &e { eat(&x.to_le_bytes()); }
++    }
++    format!("{h:016x}")
++}
++
++#[derive(serde::Deserialize)]
++struct Wire { dim: usize, dtype: String, space: String, tokens: Vec<u32>, data: String }
++
++/// A message that arrived as vectors.
++#[derive(Clone, Debug)]
++pub struct Latent { pub tokens: Vec<u32>, pub rows: Vec<Vec<f32>>, pub hash: u64 }
++
++/// An entry of `Msg::images` checked against this model. Everything in it comes from the network.
++pub fn parse(entry: &str, dim: usize, vocab: usize, space: &str) -> anyhow::Result<Latent> {
++    let w: Wire = serde_json::from_str(entry.strip_prefix(TAG).context("not a latent")?).context("latent: dim, dtype, space, tokens and data are needed")?;
++    if w.space != space { bail!("latent: made by another model (space {}, this one is {space})", w.space); }
++    ensure!(w.dim == dim, "latent: {} numbers per vector, this model takes {dim}", w.dim);
++    ensure!(w.dtype == "f16", "latent: dtype {:?}, only f16 is known", w.dtype);
++    ensure!(!w.tokens.is_empty() && w.tokens.iter().all(|&t| (t as usize) < vocab), "latent: no tokens, or one that this model does not have");
++    let data = STANDARD.decode(&w.data).context("latent: data is not base64")?;
++    ensure!(Some(data.len()) == w.tokens.len().checked_mul(2 * dim), "latent: {} bytes for {} vectors of {dim} halves", data.len(), w.tokens.len());
++    let rows: Vec<Vec<f32>> = data.chunks(2 * dim).map(|r| r.chunks(2).map(|b| from_half(u16::from_le_bytes([b[0], b[1]]))).collect()).collect();
++    ensure!(rows.iter().flatten().all(|x| x.is_finite()), "latent: NaN or infinity");
++    let mut h = 0xcbf2_9ce4_8422_2325u64;
++    for b in w.tokens.iter().flat_map(|t| t.to_le_bytes()).chain(data) { h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3); }
++    Ok(Latent { tokens: w.tokens, rows, hash: h })
++}
++
++/// `text` with one `mark` per latent -> the prompt: the latents' rows stand where the marks were, and count as text for
++/// the positions. The text around a mark is tokenized apart from it.
++pub fn prompt(text: &str, mark: &str, latents: &[Latent], encode: &dyn Fn(&str) -> anyhow::Result<Vec<u32>>) -> anyhow::Result<Prompt> {
++    let marks = text.matches(mark).count();
++    ensure!(marks == latents.len(), "the prompt has {marks} place(s) for {} latent(s)", latents.len());
++    let mut p = Prompt::default();
++    for (i, part) in text.split(mark).enumerate() {
++        if i > 0 {
++            let l = &latents[i - 1];
++            p.images.push(ImageSpan { start: p.ids.len(), width: l.tokens.len(), height: 1 });
++            p.ids.extend(&l.tokens);
++        }
++        if !part.is_empty() { p.ids.extend(encode(part)?); }
++    }
++    p.positions = (0..p.ids.len() as i32).map(|i| [i; 4]).collect();
++    p.next_position = p.ids.len() as i32;
++    Ok(p)
++}
++
++/// Whether rows at these positions turn like text: all four alike, one step a row.
++pub fn as_text(pos: &[[i32; 4]]) -> bool { pos.iter().enumerate().all(|(i, p)| *p == [pos[0][0] + i as i32; 4]) }
++
++/// f32 -> IEEE half, rounded to even.
++fn to_half(x: f32) -> u16 {
++    let b = x.to_bits();
++    let (sign, e, m) = ((b >> 16 & 0x8000) as u16, (b >> 23 & 255) as i32, b & 0x7f_ffff);
++    if e == 255 { return sign | 0x7c00 | (m != 0) as u16 * 0x200; }
++    let e = e - 112;
++    if e >= 31 { return sign | 0x7c00; }
++    let (v, cut) = if e > 0 { ((e as u32) << 23 | m, 13) } else if e > -11 { (m | 0x80_0000, (14 - e) as u32) } else { return sign; };
++    let (half, rest, tie) = (v >> cut, v & ((1 << cut) - 1), 1 << (cut - 1));
++    sign | (half + (rest > tie || rest == tie && half & 1 == 1) as u32) as u16
++}
++
++fn from_half(h: u16) -> f32 {
++    let (s, e, m) = ((h as u32 & 0x8000) << 16, h as u32 >> 10 & 31, h as u32 & 1023);
++    match e {
++        0 => { let v = m as f32 * 2f32.powi(-24); if s != 0 { -v } else { v } }
++        31 => f32::from_bits(s | 0x7f80_0000 | m << 13),
++        _ => f32::from_bits(s | (e + 112) << 23 | m << 13),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const DIM: usize = 4;
++    const VOCAB: usize = 200;
++    fn embed(t: u32, out: &mut [f32]) { for (i, x) in out.iter_mut().enumerate() { *x = ((t as f32 + 1.0) * (i as f32 + 1.7)).sin(); } }
++    fn row(t: u32) -> Vec<f32> { let mut v = vec![0.0; DIM]; embed(t, &mut v); v }
++    fn near(a: &[f32], b: &[f32], by: f32) -> bool { a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= by) }
++    /// logits with these probabilities and nothing else
++    fn logits(p: &[(usize, f32)]) -> Vec<f32> { let mut l = vec![-1e9; VOCAB]; for &(i, p) in p { l[i] = p.ln(); } l }
++    fn entry(v: &serde_json::Value) -> String { format!("{TAG}{v}") }
++
++    #[test]
++    fn halves_hold_what_they_can() {
++        for h in 0..=u16::MAX { let x = from_half(h); if !x.is_nan() { assert_eq!(to_half(x), h, "{h:#x} {x}"); } }
++        for (x, h) in [(1.0, 0x3c00), (-2.0, 0xc000), (65504.0, 0x7bff), (65520.0, 0x7c00), (0.1, 0x2e66), (1e-9, 0), (5.96e-8, 1), (1.0 + 1.0 / 2048.0, 0x3c00), (1.0 + 3.0 / 2048.0, 0x3c02)] {
++            assert_eq!(to_half(x), h, "{x}");
++        }
++    }
++
++    #[test]
++    fn a_vector_is_what_was_said_and_what_was_expected() {
++        let l = logits(&[(7, 0.75), (9, 0.25)]);
++        for (mix, want) in [(0.0, [1.0, 0.0]), (1.0, [0.75, 0.25]), (0.5, [0.875, 0.125])] {
++            let mut t = Trace::new(mix);
++            t.take(7, &l);
++            let got = t.rows(&[7], DIM, &embed).unwrap();
++            let want: Vec<f32> = row(7).iter().zip(row(9)).map(|(a, b)| want[0] * a + want[1] * b).collect();
++            assert!(near(&got, &want, 1e-6), "mix {mix}: {got:?} {want:?}");
++        }
++    }
++
++    #[test]
++    fn the_likeliest_64_count_and_infinities_do_not() {
++        let mut l: Vec<f32> = (0..VOCAB).map(|i| i as f32 * 0.01).collect();
++        l[3] = f32::NEG_INFINITY;
++        let v = likely(&l);
++        assert!(v.len() == TOP && v.iter().all(|x| x.0 as usize >= VOCAB - TOP) && (v.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-5);
++    }
++
++    #[test]
++    fn rows_belong_to_the_reply() {
++        let mut t = Trace::new(0.5);
++        for i in [7, 9, 2] { t.take(i, &logits(&[(i as usize, 1.0)])); }
++        assert_eq!(t.rows(&[7, 9], DIM, &embed).unwrap().len(), 2 * DIM, "the end token has no row");
++        assert!(t.rows(&[7, 8], DIM, &embed).is_err() && t.rows(&[7, 9, 2, 1], DIM, &embed).is_err());
++    }
++
++    #[test]
++    fn a_message_arrives_as_it_was_sent() {
++        let space = space(DIM, VOCAB, &embed);
++        let mut t = Trace::new(0.5);
++        t.take(7, &logits(&[(7, 0.6), (9, 0.4)]));
++        t.take(9, &logits(&[(9, 1.0)]));
++        let w = t.wire(&[7, 9], DIM, &space, &embed).unwrap();
++        let l = parse(&entry(&w), DIM, VOCAB, &space).unwrap();
++        assert_eq!(l.tokens, [7, 9]);
++        assert!(near(&l.rows.concat(), &t.rows(&[7, 9], DIM, &embed).unwrap(), 1e-3));
++        let mut other = Trace::new(0.5);
++        other.take(7, &logits(&[(7, 0.5), (9, 0.5)]));
++        other.take(9, &logits(&[(9, 1.0)]));
++        let o = parse(&entry(&other.wire(&[7, 9], DIM, &space, &embed).unwrap()), DIM, VOCAB, &space).unwrap();
++        assert_ne!(l.hash, o.hash, "the same words, another thought: another cache key");
++    }
++
++    #[test]
++    fn what_does_not_fit_is_refused() {
++        let space = space(DIM, VOCAB, &embed);
++        let mut t = Trace::new(0.5);
++        t.take(7, &logits(&[(7, 1.0)]));
++        let good = t.wire(&[7], DIM, &space, &embed).unwrap();
++        assert!(parse(&entry(&good), DIM, VOCAB, &space).is_ok());
++        let nan = STANDARD.encode([0u8, 0x7e, 0, 0, 0, 0, 0, 0]);
++        for (k, v, word) in [("space", serde_json::json!("x"), "another model"), ("dim", serde_json::json!(5), "per vector"), ("dtype", serde_json::json!("f32"), "dtype"),
++            ("tokens", serde_json::json!([]), "no tokens"), ("tokens", serde_json::json!([200]), "does not have"), ("tokens", serde_json::json!([1, 2]), "bytes for 2"),
++            ("data", serde_json::json!("%"), "base64"), ("data", serde_json::json!(nan), "NaN"), ("data", serde_json::json!(7), "are needed")] {
++            let mut w = good.clone();
++            w[k] = v;
++            let e = format!("{:#}", parse(&entry(&w), DIM, VOCAB, &space).unwrap_err());
++            assert!(e.contains(word), "{k}: {e}");
++        }
++        let other = |t: u32, o: &mut [f32]| { embed(t, o); if t == 0 { o[0] += 1.0; } };
++        assert_ne!(space, super::space(DIM, VOCAB, &other), "another table, another space");
++    }
++
++    #[test]
++    fn latents_stand_where_the_marks_are() {
++        let l = |t: &[u32]| Latent { tokens: t.to_vec(), rows: vec![vec![0.0; DIM]; t.len()], hash: 0 };
++        let bytes = |s: &str| anyhow::Ok(s.bytes().map(u32::from).collect::<Vec<_>>());
++        let p = prompt("ab#c##", "#", &[l(&[1, 2, 3]), l(&[4]), l(&[5, 6])], &bytes).unwrap();
++        assert_eq!(p.ids, [97, 98, 1, 2, 3, 99, 4, 5, 6]);
++        assert_eq!(p.images.iter().map(|s| (s.start, s.width, s.height)).collect::<Vec<_>>(), [(2, 3, 1), (6, 1, 1), (7, 2, 1)]);
++        assert!(as_text(&p.positions) && p.next_position == 9 && p.positions[4] == [4; 4]);
++        assert!(prompt("ab", "#", &[l(&[1])], &bytes).is_err() && prompt("a#b#", "#", &[l(&[1])], &bytes).is_err());
++        assert!(!as_text(&[[3, 3, 3, 0], [3, 3, 4, 0]]) && !as_text(&[[1; 4], [3; 4]]));
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 25bd8a8..0a104a4 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -51,6 +51,7 @@ pub mod inkling2;
+ pub mod ngram;
+ pub mod specfit;
+ pub mod draftbridge;
++pub mod latent;
+ pub mod raon;
+ pub mod muse_glimmer;
+ pub mod kv_turbo;
+diff --git a/src/main.rs b/src/main.rs
+index 5b7f83d..0354586 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -651,6 +651,10 @@ impl Runner<'_> {
+             _ => f(),
+         }
+     }
++    /// bun-engine: the weights behind a runner that takes and gives latent messages (`latent`).
++    fn model(&self) -> Option<&Model<'_>> {
++        match self { Runner::Cpu(m, _) => Some(m), Runner::Gpu(g) => Some(g.model()), _ => None }
++    }
+     /// Forget the sequence so far.
+     fn reset(&mut self) -> anyhow::Result<()> {
+         match self { Runner::Spark(m) => { m.reset(); Ok(()) } Runner::Cpu(m, st) => { *st = State::new(&m.cfg); Ok(()) } Runner::Gpu(g) => g.reset(), Runner::Slot(_) | Runner::Own(_) => Ok(()) }
+@@ -5859,7 +5863,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+     let track_think = budget > 0 || smp.think_temp.is_some() || smp.answer_temp.is_some();
+     smp.temp = smp.phase_temp(in_think, base_temp);
+     // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
+-    let free = smp.limit.is_none();
++    // bun-engine: the same when the reply goes out as vectors, which are made from the logits.
++    let free = smp.limit.is_none() && smp.latent.is_none();
+     // A token's text out (once it ends on a whole character), tracking the think block for the budget; true: stop.
+     macro_rules! out_text { () => {{
+         let s = tok.decode(&out[start..])?;
+@@ -5882,7 +5887,14 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+         stop
+     }} }
+     'outer: while out.len() < n {
+-        let next = match ahead.take() { Some(t) => t, None => smp.pick(&logits)? as u32 };
++        let next = match ahead.take() {
++            Some(t) => t,
++            None => {
++                let t = smp.pick(&logits)? as u32;
++                if let Some(l) = smp.latent.as_mut() { l.take(t, &logits); }
++                t
++            }
++        };
+         if eos.contains(&next) { stopped = true; break; }
+         let mut feed = false;
+         // The first token goes out before the forward that feeds it (time to first token); each step below returns
+@@ -7648,6 +7660,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 }
+                 _ => {}
+             }
++            // bun-engine: messages as vectors (`latent`) need the main engine, and one request at a time.
++            let latents = req.messages.iter().flat_map(|m| &m.images).any(|u| rusting_strata::latent::is_latent(u));
++            if (latents || req.latent.is_some()) && (anth || r.model().is_none()) {
++                return send(&mut w, "400 Bad Request", json!({"error": {"message": "latent messages work on /v1/chat/completions, with a model of the main engine and without --parallel", "type": "invalid_request_error"}}));
++            }
+             let key_name = if who.name.is_empty() { "open" } else { who.name.as_str() };
+             // The `done:` line of a chat request, and its line in the usage log.
+             let log = |last: &serve::Last, experts: &str, drafts: &str| {
+@@ -7720,6 +7737,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     hist_ids = h?;
+                     return Ok((None, None, ids?));
+                 }
++                if latents {
++                    use rusting_strata::{chat::IMAGE_MARK, latent};
++                    anyhow::ensure!(images.iter().all(|u| latent::is_latent(u)), "latent messages and images do not go together");
++                    let m = r.model().context("no model for latent messages")?;
++                    let (dim, vocab) = (m.cfg.n_embd, m.cfg.n_vocab);
++                    let space = latent::space(dim, vocab, &|t, o| m.embed_into(t, o));
++                    let read = images.iter().map(|u| latent::parse(u, dim, vocab, &space)).collect::<anyhow::Result<Vec<_>>>()?;
++                    let encode = |s: &str| tok.encode(s);
++                    let p = latent::prompt(&prompt, IMAGE_MARK, &read, &encode)?;
++                    let history = tpl.prompt(jinja, &req.messages[..n_hist], &req.tools, think, preserve, false).unwrap_or_default();
++                    let n: usize = req.messages[..n_hist].iter().map(|m| m.images.len()).sum();
++                    let keep = latent::prompt(&history, IMAGE_MARK, &read[..n], &encode).ok().filter(|h| p.ids.starts_with(&h.ids)).map_or(0, |h| h.ids.len());
++                    let ids = p.ids.clone();
++                    let hashes = read.iter().map(|l| l.hash).collect();
++                    let embeddings = read.into_iter().map(|l| l.rows).collect();
++                    return Ok((Some(ImageInput { grids: vec![], embeddings, hashes }), Some((p, keep)), ids));
++                }
+                 let mmproj = e.mmproj_for(&l.target.path);
+                 let mmproj = mmproj.as_deref().context("image input needs --mmproj")?;
+                 let media = media_grids(mmproj, &images, true)?;
+@@ -7800,6 +7834,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     Some(0)
+                 }
+             };
++            if let Some(mix) = req.latent {
++                if think_open { return send(&mut w, "400 Bad Request", json!({"error": {"message": "a latent reply needs thinking off (reasoning_effort none)", "type": "invalid_request_error"}})); }
++                smp.latent = Some(rusting_strata::latent::Trace::new(mix));
++            }
+             if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
+             let mut think = Think::new(think_open);
+             let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
+@@ -7945,6 +7983,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     return Err(err);
+                 }
+             };
++            // bun-engine: the reply as vectors. Without them the text still goes out, and the client sees that they are missing.
++            let latent = smp.latent.take().zip(r.model()).and_then(|(t, m)| {
++                let (dim, embed) = (m.cfg.n_embd, |t: u32, o: &mut [f32]| m.embed_into(t, o));
++                t.wire(&out, dim, &rusting_strata::latent::space(dim, m.cfg.n_vocab, &embed), &embed).map_err(|e| say!("request {i}: {e:#}")).ok()
++            });
+             // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
+             // goes out as plain text. An incomplete reply can still finish with "length".
+             let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
+@@ -8030,12 +8073,14 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 let mut last = chunk(json!({}), Some(finish));
+                 last["usage"] = usage;
+                 last["timings"] = timings;
++                if let Some(l) = latent { last["choices"][0]["delta"]["latent"] = l; }
+                 Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
+             } else {
+-                let message = match &calls { Some(c) => calls_json(c, false), None => {
++                let mut message = match &calls { Some(c) => calls_json(c, false), None => {
+                     let (r, a) = split_think(think_open, &hold.text);
+                     if r.is_empty() { json!({"role": "assistant", "content": a}) } else { json!({"role": "assistant", "content": a, "reasoning_content": r}) }
+                 } };
++                if let Some(l) = latent { message["latent"] = l; }
+                 send(&mut w, "200 OK", json!({"id": id, "object": "chat.completion", "created": created, "model": name,
+                     "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings}))
+             }
+diff --git a/src/ops.rs b/src/ops.rs
+index 19dd1c4..5932841 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -338,6 +338,8 @@ pub struct Sampler {
+     pub in_tool: bool,
+     /// The request's `logit_bias` and grammar, applied after the penalties.
+     pub limit: Option<crate::grammar::Constraint>,
++    /// bun-engine: the request wants its reply as vectors too (`latent`).
++    pub latent: Option<crate::latent::Trace>,
+     /// Temperature while inside `<think>` and after `</think>`; `None` keeps `temp` for that phase.
+     #[doc(hidden)]
+     pub think_temp: Option<f32>,
+@@ -372,7 +374,7 @@ impl Sampler {
+     pub fn greedy() -> Self {
+         Sampler { temp: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, rng: 1, presence: 0.0, frequency: 0.0, repeat: 1.0, last_n: 64,
+             dry_mult: 0.0, dry_base: 1.75, dry_allowed: 2, dry_breakers: Default::default(), tool_tags: None,
+-            hist: Vec::new(), in_tool: false, limit: None, think_temp: None, answer_temp: None }
++            hist: Vec::new(), in_tool: false, limit: None, latent: None, think_temp: None, answer_temp: None }
+     }
+ 
+     /// True when any sampling penalty is active, so raw unpenalized GPU argmax is NOT equivalent to `pick`.
+diff --git a/src/serve.rs b/src/serve.rs
+index 3ed64d4..52e0893 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -913,6 +913,8 @@ pub struct ChatRequest {
+     /// `logit_bias`, and a GBNF `grammar` the reply must follow (see `crate::grammar`).
+     pub logit_bias: Vec<(crate::grammar::BiasKey, f32)>,
+     pub grammar: Option<std::sync::Arc<crate::grammar::Grammar>>,
++    /// bun-engine: the reply as vectors too, with this much of the prediction in them (`latent`).
++    pub latent: Option<f32>,
+     /// Per-request control vector toggle (`cvec` or `chat_template_kwargs.cvec`).
+     #[cfg(feature = "cvec")]
+     pub cvec: Option<bool>,
+@@ -1005,6 +1007,11 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+             x => Some(x.as_u64().context("chat_template_kwargs.thinking_budget must be an integer >= 0")? as usize),
+         },
+     };
++    let latent = match &v["latent"] {
++        Value::Null | Value::Bool(false) => None,
++        Value::Bool(true) => Some(crate::latent::MIX),
++        x => Some(x["mix"].as_f64().filter(|m| (0.0..=1.0).contains(m)).context("latent must be true, or {\"mix\": a number in [0, 1]}")? as f32),
++    };
+     #[cfg(feature = "cvec")]
+     let cvec = v["cvec"].as_bool()
+         .or_else(|| v["chat_template_kwargs"]["cvec"].as_bool());
+@@ -1024,7 +1031,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+         dry_multiplier: num("dry_multiplier", |f| (0.0..=5.0).contains(&f), "a number in [0, 5]")?,
+         dry_base: num("dry_base", |f| f > 1.0 && f <= 4.0, "a number in (1, 4]")?,
+         dry_allowed_length: int("dry_allowed_length", 1)?.map(|n| n as usize), seed: int("seed", 0)?, stop,
+-        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
++        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, latent, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
+ }
+ 
+ impl ChatRequest {

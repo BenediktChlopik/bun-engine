@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """bin/bun-engine pool talk TOPIC       two models of the pool talk with each other, and JEPA listens in between
 
-Every message goes to the other model as text. Beside it goes its latent: the vector that a frozen encoder (the pool's "embed" model) gives
-it. A JEPA predictor (a joint-embedding predictive architecture: it predicts vectors, not words) guesses the latent of the next message from
-those before it. That guess is used twice:
+Every message goes to the other model as vectors, one for each token, not as text (RustingStrata with our patch 17; --text: as text). A vector
+is half what was said and half what the model expected: its prediction of its own next input vector. That is JEPA's principle (a
+joint-embedding predictive architecture predicts vectors, not words), with Qwen4 as predictor and its embedding table as target. The text
+is only shown and saved. An engine that knows no such vectors gets the text, and you are told. --check: does the model understand them?
+
+Between the messages a second, small JEPA listens. A frozen encoder (the pool's "embed" model) gives each whole message one vector, its latent,
+and a predictor guesses the latent of the next message from those before it. That guess is used twice:
 
   before a message   if the expected answer is one that was given already, the speaker is told so before it spends tokens on it
   after a message    how far it is from what was expected and from all that was said: two messages in a row without news get a push, and the
@@ -13,10 +17,12 @@ The predictor learns from the talks in runs/talk/ at every start, in a moment an
 did not learn from, and stays silent until it beats simple guesses there. Until then only what was said counts. Without "embed" the models
 talk all the same, without JEPA.
 
-Why the words stay text: in a benchmark of December 2026 no way of passing latents instead of text came up to text (arXiv:2612.03355).
+Do not expect better answers from the vectors: in a benchmark of December 2026 no way of passing latents came up to text (arXiv:2612.03355). An
+older paper with vectors much like these found 0.5 to 5 % more right answers in debates (CIPHER, arXiv:2310.06272).
 """
 import argparse
 import base64
+import difflib
 import json
 import os
 import re
@@ -39,6 +45,8 @@ FOLDER = os.environ.get("TALK_DIR") or ROOT + "/runs/talk"
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SAME = 0.9          # so close (cosine) to an earlier message, or to the expected one, is "nothing new". A guess, not measured with real talks
 TALKS, PAIRS = 5, 20  # the predictor is not tried with fewer
+MIX = 0.5           # how much of a vector is prediction; 0: only what was said
+READS = 0.9         # --check: so much of a message must come back word for word
 BETTER = 0.01       # by so much it has to beat the simple guesses (cosine)
 KEEP = 2000         # newest messages it learns from
 PIECE = 1500        # characters the encoder gets at once; longer messages: the mean of their pieces
@@ -199,21 +207,24 @@ class Listener:
 
 # ---- the talk
 
-def answer(url, model, messages, words, show=lambda text: None):
-    """one message of a model, shown while it is written"""
-    body = {"model": model, "messages": messages, "stream": True, "temperature": 0.7, "max_tokens": 4 * words, "reasoning_effort": "none",
+def answer(url, model, messages, words, show=lambda text: None, mix=None, warm=0.7):
+    """one message of a model, shown while it is written -> (text, the same as vectors: None without `mix` or from an engine that has none)"""
+    body = {"model": model, "messages": messages, "stream": True, "temperature": warm, "max_tokens": 4 * words, "reasoning_effort": "none",
             "chat_template_kwargs": {"enable_thinking": False}}
-    text = ""
+    if mix is not None:
+        body["latent"] = {"mix": mix}
+    text, latent = "", None
     with post(url.rstrip("/") + "/chat/completions", body) as r:
         try:
             for line in r:
                 line = line.decode(errors="replace").strip()
                 if not line.startswith("data:") or line == "data: [DONE]":
                     continue
-                part = json.loads(line[5:])
-                if part.get("error"):
-                    raise TalkError("%s: %s" % (model, part["error"].get("message", part["error"])))
-                piece = ((part.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                got = json.loads(line[5:])
+                if got.get("error"):
+                    raise TalkError("%s: %s" % (model, got["error"].get("message", got["error"])))
+                delta = (got.get("choices") or [{}])[0].get("delta") or {}
+                piece, latent = delta.get("content") or "", delta.get("latent") or latent
                 text += piece
                 show(piece)
         except (OSError, ValueError, AttributeError) as e:
@@ -221,32 +232,85 @@ def answer(url, model, messages, words, show=lambda text: None):
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
     if not text:
         raise TalkError("%s gave an empty answer" % model)
-    return text
+    return text, latent
+
+
+def part(latent):
+    return {"type": "latent", "latent": latent}
+
+
+def add(message, text):
+    """more text behind a message that is text or vectors"""
+    if isinstance(message["content"], str):
+        message["content"] += "\n\n" + text
+    else:
+        message["content"].append({"type": "text", "text": text})
+
+
+class Side:
+    """one of the two: what it is, and what it has read"""
+
+    def __init__(self, about, other, topic, words, mix, show):
+        self.name, self.url, self.model, self.words, self.mix, self.show = about["name"], about["url"], about["model"], words, mix, show
+        self.read = [{"role": "system", "content": RULES % (self.name, other["name"], topic, about["role"], words)}]
+        self.texts = {}  # {place in read: the text of the vectors there}
+
+    def hear(self, text, latent):
+        if latent:
+            self.texts[len(self.read)] = text
+        self.read.append({"role": "user", "content": [part(latent)] if latent else text})
+
+    def push(self, text):
+        if self.read[-1]["role"] == "user":
+            add(self.read[-1], text)
+        else:
+            self.read.append({"role": "user", "content": text})
+
+    def speak(self):
+        shown = lambda piece: self.show(piece, end="")
+        try:
+            return answer(self.url, self.model, self.read, self.words, shown, self.mix)
+        except TalkError as e:
+            if "latent" not in str(e):
+                raise
+            why = str(e).partition(": ")[2][:200]
+        # the engine does not take the vectors (of another model, or with --parallel): the same again as text
+        self.show("(%s takes no vectors: %s) " % (self.name, why), end="")
+        for i, text in self.texts.items():
+            self.read[i]["content"] = "\n\n".join([text, *(p["text"] for p in self.read[i]["content"] if p["type"] == "text")])
+        self.texts, self.mix = {}, None
+        return answer(self.url, self.model, self.read, self.words, shown)
 
 
 def ended(text):
     return re.sub(r"\W", "", text.strip().split("\n")[-1]) == "END"
 
 
-def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messages, outcome: None):
-    """sides: two of {"name", "url", "model", "role"}. -> (messages, outcome, why it ended)"""
-    heard = [[{"role": "system", "content": RULES % (s["name"], o["name"], topic, s["role"], words)}] for s, o in (sides, sides[::-1])]
-    heard[0].append({"role": "user", "content": "Begin."})
-    messages, dull, why = [], 0, "%d messages" % turns
+def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messages, outcome: None, mix=None):
+    """sides: two of {"name", "url", "model", "role"}; mix: vectors with this much prediction, None: text. -> (messages, outcome, why it ended)"""
+    pair = [Side(s, o, topic, words, mix, show) for s, o in (sides, sides[::-1])]
+    pair[0].hear("Begin.", None)
+    messages, dull, why, told = [], 0, "%d messages" % turns, mix is None
     for i in range(turns):
-        me, mine = sides[i % 2], heard[i % 2]
+        me, other = pair[i % 2], pair[1 - i % 2]
         push = CIRCLES if dull >= 2 else AHEAD if listener and listener.ahead() else ""
         if push:  # it stays in what the model has read, so that the engine can keep its cache
-            mine[-1]["content"] += "\n\n" + push
-        show("\n%s:" % me["name"], end=" ")
-        text = answer(me["url"], me["model"], mine, words, lambda piece: show(piece, end=""))
+            me.push(push)
+        show("\n%s:" % me.name, end=" ")
+        text, latent = me.speak()
         show("")
+        if latent and other.mix is not None:
+            show("  [as %d vectors of %d numbers]" % (len(latent["tokens"]), latent["dim"]))
+        elif not told:
+            told = True
+            show("  [as text: %s]" % ("the engine gives no vectors; RustingStrata does after \"bun-engine rusting build\"" if not latent else "%s takes no vectors" % other.name))
+        latent = latent if other.mix is not None else None
         end = ended(text)
         text = text.rpartition("\n")[0].strip() if end else text
         if not text:
-            why = "%s wrote END" % me["name"]
+            why = "%s wrote END" % me.name
             break
-        m = {"from": me["name"], "text": text, "pushed": bool(push)}
+        m = {"from": me.name, "text": text, "pushed": bool(push), "vectors": len(latent["tokens"]) if latent else 0}
         if listener:
             m.update(listener.hear(text))
             dull = 0 if m["news"] else dull + 1
@@ -254,46 +318,74 @@ def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messag
                                        "" if m["again"] is None else ", %.0f %% like an earlier one" % (100 * max(0, m["again"])),
                                        "" if m["expected"] is None else ", %.0f %% as expected" % (100 * max(0, m["expected"]))))
         messages.append(m)
-        mine.append({"role": "assistant", "content": text})
-        heard[1 - i % 2].append({"role": "user", "content": text})
+        me.read.append({"role": "assistant", "content": text})
+        other.hear(text, latent)
         save(messages, None)
         if end:
-            why = "%s wrote END" % me["name"]
+            why = "%s wrote END" % me.name
             break
         if dull >= 3:
             why = "nothing new three times, in spite of a push"
             break
     if not messages:
         raise TalkError("%s ended the talk before it began" % sides[0]["name"])
-    last = heard[0]
-    if last[-1]["role"] == "user":
-        last[-1]["content"] += "\n\n" + OUTCOME % words
-    else:
-        last.append({"role": "user", "content": OUTCOME % words})
-    show("\noutcome (%s, %s):" % (sides[0]["name"], why), end=" ")
-    outcome = answer(sides[0]["url"], sides[0]["model"], last, words, lambda piece: show(piece, end=""))
+    pair[0].push(OUTCOME % words)
+    show("\noutcome (%s, %s):" % (pair[0].name, why), end=" ")
+    pair[0].mix = None  # nobody reads the outcome as vectors
+    outcome = pair[0].speak()[0]
     show("")
     save(messages, outcome)
     return messages, outcome, why
 
 
+ASKS = ("Write one sentence about a person: a full name, an age and a town.", "Write one sentence with a price, a product and a date.",
+        "Write one sentence of about 25 words that contradicts a common opinion.", "Write a line of Python that uses three variables.")
+
+
+def check(sides, show=say):
+    """does the second model read what the first one sends as vectors? It repeats the message word for word -> how much of it came back"""
+    a, b = sides
+    show("check   : %s sends %d messages as vectors, %s repeats them" % (a["name"], len(ASKS), b["name"]))
+    result = {}
+    for mix, what in ((None, "as text"), (0.0, "vectors, only what was said"), (MIX, "vectors, half prediction")):
+        same = []
+        for ask in ASKS:
+            text, latent = answer(a["url"], a["model"], [{"role": "user", "content": ask}], 60, mix=mix, warm=0)
+            if mix is not None and not latent:
+                raise TalkError("the engine gives no vectors: bun-engine rusting build, then start it again")
+            message = [{"type": "text", "text": "Repeat the message between the lines word for word, and nothing else.\n---"}, part(latent) if latent else {"type": "text", "text": text},
+                       {"type": "text", "text": "---"}]
+            back, _ = answer(b["url"], b["model"], [{"role": "user", "content": message}], 60, warm=0)
+            same.append(difflib.SequenceMatcher(None, text.split(), back.strip("-\n ").split(), autojunk=False).ratio())
+        result[what] = sum(same) / len(same)
+        show("%-28s: %3.0f %% came back" % (what, 100 * result[what]))
+    good = min(result.values()) >= READS * result["as text"]
+    show("result  : %s" % ("the vectors are understood" if good else "the vectors are NOT understood well enough: use --text, and please report these numbers"))
+    return result, good
+
+
 def main():
     ap = argparse.ArgumentParser(prog="bin/bun-engine pool talk", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("topic")
+    ap.add_argument("topic", nargs="?", default="")
     ap.add_argument("--side", action="append", nargs=3, metavar=("NAME", "URL", "MODEL"), required=True, help="twice")
     ap.add_argument("--role", action="append", default=[], help="what the first model does, then the second")
     ap.add_argument("--encoder", nargs=2, metavar=("URL", "MODEL"))
     ap.add_argument("--turns", type=int, default=8)
     ap.add_argument("--words", type=int, default=120)
     ap.add_argument("--same", type=float, default=SAME)
+    ap.add_argument("--text", action="store_true", help="pass the messages on as text")
+    ap.add_argument("--mix", type=float, default=MIX, help="how much of a vector is prediction, 0 to 1")
+    ap.add_argument("--check", action="store_true", help="do the models understand the vectors?")
     a = ap.parse_args()
-    if len(a.side) != 2 or not a.topic.strip() or len(a.role) > 2:
+    if len(a.side) != 2 or not (a.topic.strip() or a.check) or len(a.role) > 2:
         ap.error("a topic and two sides are needed")
-    if a.turns < 2 or a.words < 10 or not 0 < a.same <= 1:
-        ap.error("--turns from 2, --words from 10, --same above 0 up to 1")
+    if a.turns < 2 or a.words < 10 or not 0 < a.same <= 1 or not 0 <= a.mix <= 1:
+        ap.error("--turns from 2, --words from 10, --same above 0 up to 1, --mix from 0 to 1")
     sides = [{"name": n, "url": u, "model": m, "role": (a.role[i:i + 1] or [""])[0] or ROLES[i]} for i, (n, u, m) in enumerate(a.side)]
     listener = None
     try:
+        if a.check:
+            sys.exit(0 if check(sides)[1] else 1)
         if a.encoder and np is None:
             say("jepa    : off, it needs numpy (python3-numpy)")
         elif a.encoder:
@@ -309,7 +401,7 @@ def main():
             with open(file + ".tmp", "w") as f:
                 json.dump(value, f, indent=1, ensure_ascii=False)
             os.replace(file + ".tmp", file)
-        talk(a.topic, sides, a.turns, a.words, listener, say, save)
+        talk(a.topic, sides, a.turns, a.words, listener, say, save, None if a.text else a.mix)
         say("\nsaved   : %s" % os.path.relpath(file, ROOT))
     except TalkError as e:
         raise SystemExit("\ntalk: %s" % e)

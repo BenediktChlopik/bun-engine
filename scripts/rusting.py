@@ -193,6 +193,8 @@ def start(argv, what):
     shared = ["--backend", "cuda", "--device", "0", "--model", model(), "--ctx", str(a.ctx)]
     if what == "run":
         cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "qwen4"]
+        if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
+            cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
             if value is not None:
                 cmd += [flag, str(value)]
