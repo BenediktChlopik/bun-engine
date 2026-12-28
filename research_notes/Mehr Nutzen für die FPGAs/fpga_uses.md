@@ -35,8 +35,8 @@ A small ternary LLM is feasible and could be a separate "second assistant" at te
 ### Cited Findings
 - On-chip memory 8.4 MiB, 1,518 DSPs, 427K ALMs; DDR4 36.47 GB/s; PCIe Gen3 x8 7.1 GB/s. — [TritFabric](https://github.com/flufy3d/TritFabric)
 - DFlash2 drafter for Qwen4-35B-A3B has about 395M parameters (81 BF16 tensors); reported mean acceptance length 4.35 (temp 1.0) / 4.66 (greedy) on a GB300 with an NVFP4 target; no throughput number. (Secondary source, blog.) — [MindStudio](https://www.mindstudio.ai/blog/qwen4-35b-dflash2-speculative-decoding/)
-- In this user's fork, DFlash2 currently sits on the main GPU and takes VRAM from the expert cache; never run with the real file. — local file docs/bantam.md
-- MTP draft head: the fork already puts the draft layer's experts (blk.40) on the boards; 74-93 % of guesses right as measured by Bantam; untested on hardware. — local files docs/bantam.md and README.md
+- In this user's fork, DFlash2 currently sits on the main GPU and takes VRAM from the expert cache; never run with the real file. — local file docs/bun-engine.md
+- MTP draft head: the fork already puts the draft layer's experts (blk.40) on the boards; 74-93 % of guesses right as measured by Bantam; untested on hardware. — local files docs/bun-engine.md and README.md
 
 ### Inferences (all ESTIMATES)
 - BitNet-2B-class (2.4B weights, 2 bit packed ≈ 0.6 GB): ceiling 36.47/0.6 ≈ 60 tok/s on one board; realistic 30-40. Effort: high (new attention + KV + tokenizer host path, weeks to months).

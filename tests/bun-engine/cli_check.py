@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bin/bun-engine against stand-in servers: start, status, logs, stop, the pool with several models, and what it must not do.
-No model, GPU or board needed. python3 tests/bantam/cli_check.py"""
+No model, GPU or board needed. python3 tests/bun-engine/cli_check.py"""
 import http.client
 import json
 import os
@@ -127,7 +127,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bun-engine", "cluster", "ternary", "host", "embed", "speak", "pool", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -445,7 +445,7 @@ def terminal_checks(d, env, cli, started):
     r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
     check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bun-engine", ["run"]), ("bantam", ["run"]), ("cluster", ["cluster"]), ("host", ["host"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -459,6 +459,21 @@ def terminal_checks(d, env, cli, started):
     with open(d + "/old/start-tuned.sh") as f:
         text = f.read()
     check("a start-tuned.sh that calls the old script now calls this tool", "exec /some/where/bin/bun-engine strata run" in text and "note" in r.stderr, text + r.stderr)
+
+    root = d + "/before"  # a copy of the repository in which everything still has its name from before
+    os.makedirs(root + "/bin")
+    os.makedirs(root + "/runs/bantam")
+    os.makedirs(root + "/runs/cli")
+    shutil.copy(ROOT + "/bin/bun-engine", root + "/bin/bun-engine")
+    os.symlink(ROOT + "/scripts", root + "/scripts")
+    for name in ("/runs/bantam/users.txt", "/runs/cli/bantam.log"):
+        with open(root + name, "w") as f:
+            f.write("kept")
+    old = {k: v for k, v in env.items() if k not in ("BUN_ENGINE_STATE", "USERS_FILE")}
+    runs = [subprocess.run([sys.executable, root + "/bin/bun-engine", "status"], env=old, capture_output=True, text=True) for _ in range(2)]
+    check("runs/bantam becomes runs/bun-engine, once; the old name still leads there", os.path.isfile(root + "/runs/bun-engine/users.txt") and os.path.islink(root + "/runs/bantam")
+          and os.path.isfile(root + "/runs/bantam/users.txt") and ["runs/bun-engine now" in r.stderr for r in runs] == [True, False], [r.stderr for r in runs])
+    check("... and the state of its server", os.path.isfile(root + "/runs/cli/bun-engine.log") and not os.path.exists(root + "/runs/cli/bantam.log"), os.listdir(root + "/runs/cli"))
 
 
 def six_checks(d, env, cli):
@@ -481,9 +496,9 @@ def six_checks(d, env, cli):
     cli("stop")
     port = free_port()
     r = cli("start", "aitherzeal", "--port", port)
-    check("six: aitherzeal is the server bantam", r.returncode == 0 and os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    check("six: aitherzeal is the server bun-engine", r.returncode == 0 and os.path.exists(d + "/state/bun-engine.json"), r.stdout + r.stderr)
     r = cli("stop", "aitherzeal")
-    check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bantam.json"), r.stdout + r.stderr)
+    check("six: ... and stops by that name", r.returncode == 0 and not os.path.exists(d + "/state/bun-engine.json"), r.stdout + r.stderr)
     engine_checks(d, env, cli)
 
 

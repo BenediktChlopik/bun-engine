@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Which expert layers of a Bantam model can the FPGA boards take?
+"""Which expert layers of a model can the FPGA boards take?
 
-usage: bantam_layers.py [--mtp] MODEL.gguf CARDS [CPU_SHARE]   prints the layer list ("0,1,...") on stdout, a summary on stderr
-A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S, IQ4_XS or Q4_K (docs/bantam.md); every
+usage: bun_engine_layers.py [--mtp] MODEL.gguf CARDS [CPU_SHARE]   prints the layer list ("0,1,...") on stdout, a summary on stderr
+A layer qualifies when its three expert tensors are IQ3_XXS, IQ3_S, IQ4_XS or Q4_K (docs/bun-engine.md); every
 expert is split by rows over the boards and, when they are full, the CPU. CPU_SHARE (default 0.5) limits the CPU's part of the weights.
 With --mtp the draft head's layer (MTP) goes to the boards first: on the CPU it would eat the speculation gain.
 Exit code 3: no layer qualifies. Exit code 4: --mtp, but the file has no MTP layer the boards can take.
@@ -74,7 +74,7 @@ def main():
     take = sorted((exact + [il for il in good if il not in exact])[:cap - len(draft)]) + draft
     twice = [il for il in take if 23 in layers[il].values()]
     if twice:
-        print("  %d of them have IQ4_XS experts (%s): quantized a second time for the boards, error on bell-shaped weights 7.7 -> 10.1 %%; IQ4XS=0 leaves these layers to Bantam"
+        print("  %d of them have IQ4_XS experts (%s): quantized a second time for the boards, error on bell-shaped weights 7.7 -> 10.1 %%; IQ4XS=0 leaves these layers to the GPU / CPU"
               % (len(twice), ",".join(map(str, twice))), file=sys.stderr)
     print("  %d of %d layers fit the boards' Q4_K engine, %d board(s) can serve %d (CPU: at most %.0f %% of the weights): %d layers go to the boards%s"
           % (len(good), len(trunk), cards, cap, 100 * share, len(take), ", %d of them the MTP draft layer" % len(draft) if draft else ""), file=sys.stderr)

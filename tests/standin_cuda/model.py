@@ -1,5 +1,5 @@
 """A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
-model.py MAKER OUT.gguf [--hole]: MAKER is tests/bantam/make_synthetic_model.py, whose functions are reused."""
+model.py MAKER OUT.gguf [--hole]: MAKER is tests/bun-engine/make_synthetic_model.py, whose functions are reused."""
 import struct, sys, types
 import numpy as np
 

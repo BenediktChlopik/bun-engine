@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of scripts/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/bantam/pools_check.py"""
+"""Check of scripts/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/bun-engine/pools_check.py"""
 import json
 import os
 import signal

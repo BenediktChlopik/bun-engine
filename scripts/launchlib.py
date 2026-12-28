@@ -1,4 +1,4 @@
-"""What cluster.py, muse.py, bantam_layers.py and draft_layer.py share: GGUF headers, the GPUs, llama.cpp's memory estimate, the CPU's speed."""
+"""What cluster.py, muse.py, bun_engine_layers.py and draft_layer.py share: GGUF headers, the GPUs, llama.cpp's memory estimate, the CPU's speed."""
 import functools
 import glob
 import os

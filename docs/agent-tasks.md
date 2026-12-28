@@ -18,7 +18,7 @@ Der Abstand zwischen 50 und 160 kommt vor allem von rund 2.550 einzelnen Kernel-
 
 ## Regeln für jeden Agenten
 
-1. Zuerst `AGENTS.md`, `docs/bantam.md` und `docs/muse.md` lesen. Eine Aufgabe, ein Branch `task/NNN-kurzname`. Nicht nach `main` pushen.
+1. Zuerst `AGENTS.md`, `docs/bun-engine.md` und `docs/muse.md` lesen. Eine Aufgabe, ein Branch `task/NNN-kurzname`. Nicht nach `main` pushen.
 2. Nur die genannten Dateien ändern. Braucht es mehr, melden statt ausweiten.
 3. „Gemessen“, „simuliert“ und „geschätzt“ immer trennen. Keine Zahl ohne Befehl oder Quelle, der oder die sie erzeugt.
 4. Gleiche Token wie llama.cpp allein, bis auf fast gleich wahrscheinliche. Tempo durch schlechtere Antworten zählt nicht.
@@ -59,14 +59,14 @@ Höchstens 8 bis 10 Agenten gleichzeitig: Viele Aufgaben berühren dieselben Dat
 
 - **013** Unabhängig prüfen, ob der Bitstream Zeilen mit 512 Spalten ablehnt (`tf_matrix_core.sv`, `row_bytes`). Fertig, wenn mit Zeilennummern bestätigt oder widerlegt. Nach: -
 - **014** Drei Lösungen rechnen: vier Experten je Matrix, Auffüllen mit Nullen, `down` auf der CPU. Fertig, wenn Zeit und Speicher für 1-4 Boards verglichen sind. Nach: 013
-- **015** Neues Speicherlayout festlegen: vier `down`-Matrizen nebeneinander zu 2048 Spalten. Fertig, wenn Adressformel und Beispiel in `docs/bantam.md` stehen. Nach: 014
+- **015** Neues Speicherlayout festlegen: vier `down`-Matrizen nebeneinander zu 2048 Spalten. Fertig, wenn Adressformel und Beispiel in `docs/bun-engine.md` stehen. Nach: 014
 - **016** `kquant_experts.cpp`: Upload auf das Layout aus 015 umbauen, mit Rücklesen. Nach: 015
 - **017** `kquant_experts.cpp`: Rechnen auf das Layout umbauen; gewählte Experten derselben Vierergruppe in einen Auftrag mit bis zu 4 Zeilen legen. Nach: 016
 - **018** Gruppen so bilden, dass oft gemeinsam gewählte Experten zusammenliegen. Fertig, wenn der Gewinn gegen zufällige Gruppen aus Router-Statistiken berechnet ist. Nach: 017
 - **019** CPU-Anteil der Zeilen (`cpu_rows`) an das Layout anpassen. Fertig, wenn alle Aufteilungen bitgleich sind. Nach: 017
 - **020** `strict_act_rows` überall einschalten und den Schalter entfernen. Fertig, wenn `test_kquant_experts` grün ist. Nach: 019
 - **021** Alle übrigen Regeln aus `S_DEC4` mit dem Simulator vergleichen und fehlende ergänzen. Fertig, wenn jede Regel einen Test hat, der abgelehnt wird. Nach: 013
-- **022** `bantam_layers.py`, `cluster.py`: Kapazität prüfen und an das Layout anpassen. Fertig, wenn Python- und C++-Formel für 1-8 Boards gleich sind. Nach: 017
+- **022** `bun_engine_layers.py`, `cluster.py`: Kapazität prüfen und an das Layout anpassen. Fertig, wenn Python- und C++-Formel für 1-8 Boards gleich sind. Nach: 017
 - **023** Warnungen und „Known issue“ aus Code und Doku entfernen, neue Schätzwerte eintragen. Nach: 020, 022
 - **024** `cluster_check.py` in allen Modi laufen lassen. Fertig, wenn alle bestehen und die Logs abgelegt sind. Nach: 020, 022
 

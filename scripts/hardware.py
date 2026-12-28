@@ -13,7 +13,7 @@ import shutil
 import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SYS = os.environ.get("BUN_ENGINE_SYS", "/sys")  # other trees: tests/bantam/hardware_check.py
+SYS = os.environ.get("BUN_ENGINE_SYS", "/sys")  # other trees: tests/bun-engine/hardware_check.py
 PROC = os.environ.get("BUN_ENGINE_PROC", "/proc")
 GIB = 1 << 30
 LANE = {2.5: 0.25, 5.0: 0.5, 8.0: 0.985, 16.0: 1.969, 32.0: 3.938}  # GB/s of one lane and direction

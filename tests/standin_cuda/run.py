@@ -36,7 +36,7 @@ def prepare(hole):
             subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)
     model = OUT + ("/shapes.gguf" if hole else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
-        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
+        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bun-engine/make_synthetic_model.py", model] + ["--hole"] * hole, check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=OUT, STRATA_NVRTC=OUT + "/libnvrtc.so", XDG_CACHE_HOME=OUT + "/cache", FK_SRC=HERE, FK_CACHE=OUT + "/cache")
     return model, env
 
