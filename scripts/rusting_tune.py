@@ -306,8 +306,8 @@ class Tries:
 
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
-    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards"}
+    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "not tried here")
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 27: "only with --loops"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
@@ -729,7 +729,7 @@ def check(argv):
     tuned = tuned_options() or die("no start-tuned.sh yet: bin/bun-engine rusting tune")
     a, c = start_config(joined(tuned, argv))
     opening(a, c)
-    same = ("--ctx", "--main", "--cards", "--split", "--boards", "--kv", "--kv-host")
+    same = ("--ctx", "--main", "--cards", "--split", "--boards", "--loops", "--kv", "--kv-host")
     drafts = any(k in c["args"] for k in DRAFTS) or "STRATA_CACHE_DRAFT" in c["set"]
     always = dict({"--mtp": 0}, **({"--kv": "q4"} if a.fast and not a.kv else {}))  # --fast also means the window in 4 bits
     env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT")}

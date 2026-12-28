@@ -345,6 +345,7 @@ The commands below fetch the files from these Hugging Face pages. Read a model's
 | Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
 | Muse Glimmer IQ3_XXS, 3 bit (11.1 GB), for one 12 GB card | [AtomicChat/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF) | `download muse-iq3` |
 | Muse Glimmer for `--fast` on one 12 GB card: 3 bit (12.6 GB) and a small draft model (0.9 GB) | [ISTA-DASLab](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF), [ARRANCORE](https://huggingface.co/ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM) | `download muse-fast` |
+| two loop adapters for Qwen4 (47 MB, MIT) | [sliderforthewin/Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) | `download loops`, for [`--loops`](#rusting-loops) |
 | Muse Glimmer Q4_K (15.7 GB) and its draft model | [meta-models/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) | `download muse-q4k`, `download muse-dflash` |
 | AitherZeal, ternary Qwen4 (23.5 GB) | [Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE](https://huggingface.co/Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE) | `hf download`, section 4 |
 
@@ -930,6 +931,28 @@ bin/bun-engine measure qwen --only =strata --fill 22500
     than a good CPU that has it in RAM, but faster than the SSD. **Prompts do not get faster**, there the graphics card computes the experts.
   - If a board fails, the CPU goes on by itself. In the pool: `pool add qwen --engine rusting --gpus 0 --boards 1`.
   - Tried with simulated boards and a simulated card (`BUN_ENGINE_FPGA="--fpga-mock"`), **never on real ones.**
+- <a id="rusting-loops"></a>**Middle layers in loops (`--loops 2` or `3`).** Every token goes two or three times through layers 12 to 27, with a small trained adapter in between, so the model thinks a little in its layers
+  instead of in words ([patch 27](patches/rustingstrata/README.md), from [pull request 268](https://github.com/RustingStudio/RustingStrata/pull/268) of RustingStrata, rebuilt). Off without the option.
+
+  ```bash
+  bin/bun-engine download loops                # two adapters, 47 MB, MIT. Check: "checksum ok" twice
+  bin/bun-engine rusting build                 # the engine, with patch 27
+  bin/bun-engine start rusting --loops 3       # check in "logs rusting": "layers 12..28 run 3 times"
+  ```
+
+  | | normal | `--loops 2` | `--loops 3` |
+  |---|---:|---:|---:|
+  | tok/s writing / reading, measured by [the pull request](https://github.com/RustingStudio/RustingStrata/pull/268) on an RTX 4070 Ti (Q4_K_M) | 99 / 959 | 76 / 882 | 59 / 673 |
+  | RAM for the window at 256K, once a chat is that long | 2.7 GB | 3.8 GB | 4.9 GB |
+  | experts on a 6 GB card at 256K (simulated) | 1,871 | 1,687 | 1,530 |
+
+  - **What to hope for,** by the adapter's [makers](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) (version 2.2, three loops): about half the thinking tokens in planning and in repairing code, none saved in hard maths and contest coding.
+    **Answers do not get better:** 82.6 against 82.0 % right, which is chance. Two loops were a little worse than three (81.0 %).
+  - An [independent test](https://huggingface.co/datasets/akhilaaa3/qwen4-35b-looped-vs-stock-eval) of version 1.0, on maths and contest coding, found as many right answers (368 of 475 each), no shorter thinking and half the speed. The pull request
+    also used 1.0; there three loops missed 14 of 21 repeated tool calls behind 128K tokens. Whether 2.2 does better is not known: **be careful with agents and long chats.**
+  - It works with the window in RAM, drafts, several chats, two cards (the looped layers stay on one) and FPGA boards. Patches 20 and 24 pause with it. `tune` does not try it, because it only costs tok/s;
+    `rusting tune --loops 3` finds the best settings for it. In the pool: `pool add qwen --engine rusting --gpus 0 -- --loops 3`.
+  - Checked on a simulated card with drawn adapters, **never with the real adapter or on a real card.**
 - <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
 
   | | One model on each card | One model on both cards |
@@ -4297,6 +4320,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **Middle layers in loops** ([`start rusting --loops 2` or `3`](#rusting-loops), patch 27): RustingStrata's pull request 268, rebuilt so that nothing changes without the option, and with the newer adapter. By its makers half the
+  thinking in planning and bug fixing, at 24 to 40 % less tok/s and with no better answers. Tried on a simulated card only.
 - **[An RTX 3060 in a gaming PC joins the pool while nobody plays](#the-gaming-pc-helps-while-nobody-plays):** `start share` there, `pool remote qwen ADDRESS` here. When a game starts, the model leaves the
   card and the GTX 1660 or RTX 2060 goes on, also in the middle of an answer; after the game the 3060 comes back by itself. **Tested with stand-ins only, not with a real card or game.**
 - **RustingStrata can use the FPGA boards** ([`--boards N`](#rusting-boards), patch 25): they compute whole expert layers in place of the CPU. `rusting tune` tries them and warns that answers can get worse.

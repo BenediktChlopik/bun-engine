@@ -18,6 +18,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
                      "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
                      answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
+       --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
+                     47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
+                     and 40 % (3) less tok/s on an RTX 4070 Ti. The window takes up to 40 % (2) or 80 % (3) more RAM. Changes the answers
        --mtp N       draft N tokens a step (without it the engine decides)
        --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
        --dry-run     only show the command
@@ -77,6 +80,7 @@ SRC = os.environ.get("RUSTING_SRC") or STATE + "/src"  # RUSTING_SRC: a source f
 BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
 BOARDS_BUILD = STATE + "/boards"
 BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-experts.so"  # patches/tritfabric/05
+LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders 2 and 3: a loop adapter each (patch 27)
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
@@ -192,6 +196,7 @@ def run_parser(what):
         ap.add_argument("--deepseek", action="store_true")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
+    ap.add_argument("--loops", type=int, choices=(2, 3))
     ap.add_argument("--mtp", type=int)
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--bridge", action="store_true")
@@ -267,8 +272,8 @@ def start(argv, what):
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
-    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.mtp or (a.parallel or 1) > 1):
-        die("--fast, --bridge, --specfit, --boards, --mtp and --parallel are for Qwen4, not for --deepseek")
+    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.mtp or (a.parallel or 1) > 1):
+        die("--fast, --bridge, --specfit, --boards, --loops, --mtp and --parallel are for Qwen4, not for --deepseek")
     found = cards()
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
@@ -305,6 +310,8 @@ def start(argv, what):
                 want[name] = str(value)
         if want.get("--kv-host") == "none":  # the window on the card, also where it usually goes to the RAM
             del want["--kv-host"]
+        if a.loops:
+            cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
     for flag, value in want.items():
         if not any(x == flag or x.startswith(flag + "=") for x in extra):
@@ -334,6 +341,8 @@ def start(argv, what):
     if not env.get("STRATA_NVRTC") and os.path.exists(cuda + "/lib/libnvrtc.so"):  # the engine compiles its kernels with NVRTC
         env["STRATA_NVRTC"] = cuda + "/lib/libnvrtc.so"
         env["LD_LIBRARY_PATH"] = ":".join(x for x in (cuda + "/lib", env.get("LD_LIBRARY_PATH")) if x)
+    if what == "run" and a.loops:
+        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
     if mine:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
     print("command : %s" % " ".join(cmd), flush=True)
@@ -342,6 +351,8 @@ def start(argv, what):
     ready_to_run(ds)
     if what == "run" and a.boards and not os.path.isfile(BOARDS):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
+    if what == "run" and a.loops and not os.path.isfile("%s/%d/loop_adapter_mlx.safetensors" % (LOOPS, a.loops)):
+        die("no loop adapter in %s/%d: bin/bun-engine download loops" % (LOOPS, a.loops))
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)
     os.chdir(folder)  # whatever the server writes lands here

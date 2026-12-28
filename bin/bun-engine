@@ -716,11 +716,15 @@ def worker(args):
     become([binary + "/ggml-rpc-server", "-H", address, "-p", port, "-c"])
 
 
-def fetch(repo, file, folder):
-    """one file from Hugging Face"""
+def fetch(repo, file, folder, version=None):
+    """one file from Hugging Face; version: the commit there, for a repository that still changes"""
     if not shutil.which("aria2c"):
         die("install aria2c")
     os.makedirs(folder, exist_ok=True)
+    if version:
+        call(["aria2c", "-x4", "--console-log-level=error", "--summary-interval=0", "--auto-file-renaming=false", "--allow-overwrite=true",
+              "-d", folder, "-o", os.path.basename(file), "https://huggingface.co/%s/resolve/%s/%s" % (repo, version, file)])
+        return
     call(["bash", BANTAM + "/scripts/dl.sh", repo, file, folder])  # not executed directly: its #!/bin/bash does not exist on NixOS
 
 
@@ -798,6 +802,16 @@ def download(args):
         folder = ROOT + "/models/qwen4-ternary"
         get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)
         check_sha256(folder + "/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", "100ba4d5f1bcc919d419416a03ae137d26d902785e11f52207d28cbfbf97c637")
+    elif name == "loops":  # Looped-Qwen4 2.2 (MIT), for "rusting run --loops 2|3"
+        for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
+            folder = "%s/models/loops/%s" % (ROOT, n)
+            for file in ("loop_adapter_mlx.json", "loop_adapter_mlx.safetensors"):
+                if not verify_only and not os.path.isfile(folder + "/" + file):
+                    fetch("sliderforthewin/Looped-Qwen4-35B-A3B", "sushi/default_t%s/%s" % (n, file), folder, "1574631bdf25566d969a65292cc41234da4228c8")
+            check_sha256(folder + "/loop_adapter_mlx.safetensors", wanted)
+            with open(folder + "/loop_adapter_mlx.json") as f:
+                if json.load(f).get("sha256") != wanted:
+                    die("the two files in %s do not belong together: delete them and download them again" % folder)
     elif name == "dflash2":  # small draft model for --dflash
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
     else:
@@ -880,6 +894,7 @@ bun-engine run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (
 bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned by "cluster" (--ctx default 16384)""",
     "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
 dflash2          a small draft model for "cluster --dflash" (instead of --mtp)
+loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
@@ -906,6 +921,7 @@ model: usually the fastest way with GPUs only; the slower cards hold experts (bu
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """bun-engine rusting build | run | tune | check | calibrate   Qwen4 on RustingStrata, the third engine, for the GTX 1660 / RTX 2060
 (run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
+run --loops 2: every token twice through the middle layers, shorter thinking for less tok/s; "download loops" first;
 run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting")""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
