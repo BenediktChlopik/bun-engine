@@ -18,6 +18,11 @@ Our changes to [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT), applied
 
 With 07 - 10, 15 and 16 all of Bantam's engine changes are in. Its launcher `run.sh` plans the memory for `bin/bun-engine run`.
 
+Moved to `fb89eb95f8` on 29 December 2026. Upstream now keeps the settings of the matrix-vector kernels in one table per card generation
+(`mmvq-config-*.cuh`). 03 still brings its own kernel for one token at a time on RTX 30 and newer; for more tokens at once the new table decides.
+12 enters tandem's file type in all 19 tables with the values it had before, and the new two-stage prompt kernel is not used for
+tandem's split expert batches. 15 also waits for guessed experts before the new RAM tier (`--moe-cache-host-mib`) is filled.
+
 **Not measured by us, and 15 and 16 never ran on an NVIDIA card.** Checked on a software Vulkan device with a random model of Qwen4's shape: the same
 tokens with and without them, also when the cache is so small that guessed experts throw others out. Which way is faster on a GTX 1660:
 

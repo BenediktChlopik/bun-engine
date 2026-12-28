@@ -5,7 +5,7 @@ Off unless switched on: the program tandem-server, or LLAMA_TANDEM=1. The patche
 Compile checked, never run on a GPU.
 
 diff --git a/common/arg.cpp b/common/arg.cpp
-index d6186dde..3d28c434 100644
+index 03369b45cc89df098c1725db1b80f70460e28c92..3e3c6e34db77e4f74f9651554a8c6465948137bd 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
 @@ -1021,6 +1021,18 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
@@ -27,8 +27,8 @@ index d6186dde..3d28c434 100644
      if (!params.speculative.draft.tensor_buft_overrides.empty()) {
          params.speculative.draft.tensor_buft_overrides.push_back({nullptr, nullptr});
      }
-@@ -1345,6 +1357,40 @@ bool common_params_parse(int argc, char ** argv, common_params & params, llama_e
-             exit(0);
+@@ -1348,6 +1360,40 @@ bool common_params_parse(int argc, char ** argv, common_params & params, llama_e
+             throw std::invalid_argument("--moe-cache-host-mib requires --moe-cache-mib or --moe-cache-fit");
          }
          params.lr.init();
 +        // MoE cache: prompts in 4096-token ubatches (LLAMA_MOE_UBATCH=N, 0: keep -ub) when -b/-ub are left at their defaults.
@@ -68,7 +68,7 @@ index d6186dde..3d28c434 100644
      } catch (const std::invalid_argument & ex) {
          fprintf(stderr, "%s\n", ex.what());
          ctx_arg.params = params_org;
-@@ -2886,15 +2932,32 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -2907,15 +2953,32 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
          }
      ).set_env("LLAMA_ARG_N_CPU_MOE"));
      add_opt(common_arg(
@@ -94,7 +94,7 @@ index d6186dde..3d28c434 100644
 +        {"--moe-cache-margin-mib"}, "N",
 +        "with --moe-cache-mib auto: device memory in MiB left free (default: 512 on CUDA, 1024 on ROCm; a draft model's GPU bytes are added)",
          [](common_params & params, int value) {
-             if (value < 0) {
+             if (value < 0 || (size_t) value > SIZE_MAX/1024/1024) {
                  throw std::invalid_argument("invalid value");
              }
 -            params.moe_cache_size = (size_t) value*1024*1024;
@@ -103,10 +103,10 @@ index d6186dde..3d28c434 100644
 -    ).set_env("LLAMA_ARG_MOE_CACHE_MIB"));
 +    ).set_env("LLAMA_ARG_MOE_CACHE_MARGIN_MIB"));
      add_opt(common_arg(
-         {"--moe-cache-cpu-share"}, "F",
-         string_format("share of the MoE cache misses that the CPU computes from the host experts instead of uploading them to the GPU once the cache is full, from 0 to 1 (default: %.2f)", (double) params.moe_cache_cpu_share),
+         {"--moe-cache-host-mib"}, "N",
+         "host RAM tier in MiB between the MoE cache and the model files, for models that do not fit in RAM. use with --moe-cache-mib or --moe-cache-fit, which picks it if not given. split among the GPUs like the cache (default: 0, disabled)",
 diff --git a/common/common.cpp b/common/common.cpp
-index 3e6043ea..59cf5c85 100644
+index de7e7b629a5ba3d0ce1420187d50bdf2ee9cf1ba..1f111f3f6a2378904834f03e39b29903f5cc3eda 100644
 --- a/common/common.cpp
 +++ b/common/common.cpp
 @@ -4,6 +4,7 @@
@@ -188,7 +188,7 @@ index 3e6043ea..59cf5c85 100644
  #if defined(_WIN32)
      SetConsoleOutputCP(CP_UTF8);
      SetConsoleCP(CP_UTF8);
-@@ -1768,6 +1825,7 @@ void common_fit_apply(common_params & params, llama_model_params & mparams, llam
+@@ -1844,6 +1901,7 @@ void common_fit_apply(common_params & params, llama_model_params & mparams, llam
      common_params params_dft = common_base_params_to_speculative(params);
  
      auto mparams_dft = common_model_params_to_llama(params_dft);
@@ -196,7 +196,7 @@ index 3e6043ea..59cf5c85 100644
      auto cparams_dft = common_context_params_to_llama(params_dft);
      if (spec_mtp) {
          cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
-@@ -1796,6 +1854,13 @@ common_init_result::common_init_result(common_params & params, bool model_only)
+@@ -1872,6 +1930,13 @@ common_init_result::common_init_result(common_params & params, bool model_only)
      common_moe_cache_fit(params);
  
      auto mparams = common_model_params_to_llama(params);
@@ -210,7 +210,7 @@ index 3e6043ea..59cf5c85 100644
      auto cparams = common_context_params_to_llama(params);
  
      common_fit_apply(params, mparams, cparams);
-@@ -2248,6 +2313,31 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
+@@ -2324,6 +2389,31 @@ struct llama_model_params common_model_params_to_llama(common_params & params) {
      return mparams;
  }
  
@@ -242,7 +242,7 @@ index 3e6043ea..59cf5c85 100644
  struct llama_model * common_model_load(const std::vector<std::string> & paths, const struct llama_model_params & mparams) {
      if (paths.size() == 1) {
          return llama_model_load_from_file(paths[0].c_str(), mparams);
-@@ -2300,7 +2390,96 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+@@ -2377,7 +2467,96 @@ struct llama_context_params common_context_params_to_llama(const common_params &
      cparams.type_v_swa   = params.cache_type_v_swa;
      cparams.kv_full_host = params.kv_full_host;
  
@@ -338,9 +338,9 @@ index 3e6043ea..59cf5c85 100644
 +        cparams.moe_cache_margin_draft = cparams.moe_cache_margin - common_moe_cache_margin(params.moe_cache_margin);
 +    }
      cparams.moe_cache_cpu_share = params.moe_cache_cpu_share;
+     cparams.moe_cache_host_size = params.moe_cache_host_size;
  
-     cparams.kv_offload_dir = params.kv_offload_dir.empty() ? nullptr : params.kv_offload_dir.c_str();
-@@ -2998,6 +3177,39 @@ void common_prompt_checkpoint::update_pos(
+@@ -3076,6 +3255,39 @@ void common_prompt_checkpoint::update_pos(
      this->pos_max  = pos_max;
  }
  
@@ -380,7 +380,7 @@ index 3e6043ea..59cf5c85 100644
  void common_prompt_checkpoint::update_tgt(
          llama_context * ctx,
          llama_seq_id seq_id,
-@@ -3008,8 +3220,13 @@ void common_prompt_checkpoint::update_tgt(
+@@ -3086,8 +3298,13 @@ void common_prompt_checkpoint::update_tgt(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -394,7 +394,7 @@ index 3e6043ea..59cf5c85 100644
      const size_t n = llama_state_seq_get_data_ext(ctx, data_tgt.data(), ckpt_size, seq_id, flags);
      if (n != ckpt_size) {
          GGML_ABORT("checkpoint size mismatch: expected %zu, got %zu\n", ckpt_size, n);
-@@ -3026,8 +3243,13 @@ void common_prompt_checkpoint::update_dft(
+@@ -3104,8 +3321,13 @@ void common_prompt_checkpoint::update_dft(
  
      const size_t ckpt_size = llama_state_seq_get_size_ext(ctx, seq_id, flags);
  
@@ -409,20 +409,20 @@ index 3e6043ea..59cf5c85 100644
      if (n != ckpt_size) {
          GGML_ABORT("checkpoint size mismatch: expected %zu, got %zu\n", ckpt_size, n);
 diff --git a/common/common.h b/common/common.h
-index df7a2545..71e33aeb 100644
+index 246cdaefd5c1677fe5c567e6762991b502f1ab0d..8ecc694af03c98af1310cf789f12932f5ae132b2 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -642,7 +642,8 @@ struct common_params {
+@@ -643,7 +643,8 @@ struct common_params {
      ggml_type cache_type_v_swa = GGML_TYPE_COUNT; // sliding-window layers; GGML_TYPE_COUNT: cache_type_v
      bool      kv_full_host     = false;           // full-attention K/V cache in RAM
  
 -    size_t moe_cache_size      = 0;     // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers
 +    size_t moe_cache_size      = 0;     // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers; --moe-cache-mib auto: SIZE_MAX (tandem only)
 +    size_t moe_cache_margin = SIZE_MAX; // auto size: device memory left free (+ the draft's GPU bytes); SIZE_MAX: by backend (common_moe_cache_margin)
+     size_t moe_cache_host_size = 0;     // host cache size in bytes for routed MoE experts read from the model files
      float  moe_cache_cpu_share = 0.0f;  // share of the MoE cache misses computed on the CPU instead of uploaded
      bool   moe_cache_fit       = false; // pick the MoE cache parameters that are not set, see common_moe_cache_fit
- 
-@@ -1099,6 +1100,7 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
+@@ -1103,6 +1104,7 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
  
  struct llama_model_params   common_model_params_to_llama  (      common_params & params);
  struct llama_context_params common_context_params_to_llama(const common_params & params);
@@ -430,7 +430,7 @@ index df7a2545..71e33aeb 100644
  
  // --moe-cache-fit: pick the MoE cache params that the user did not set (experts in the CPU, cache size, load mode, threads, ubatch)
  // from the free memory and the CPUs, no-op if params.moe_cache_fit is false
-@@ -1473,3 +1475,7 @@ struct common_prompt_checkpoint {
+@@ -1477,3 +1479,7 @@ struct common_prompt_checkpoint {
      void clear_tgt();
      void clear_dft();
  };
@@ -439,7 +439,7 @@ index df7a2545..71e33aeb 100644
 +// same size instead of a fresh one, which costs ~44 ms per 112 MiB to fault in and zero (asrok)
 +void common_prompt_checkpoint_recycle(common_prompt_checkpoint & cur);
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index f0d0d459..64619341 100644
+index e5cf6111052388feee6dec9cfb50b06bccb37a7b..daa8bf8bdd82ce3c5e9cdc1487f23850706adcde 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -1,4 +1,5 @@
@@ -904,7 +904,7 @@ index f0d0d459..64619341 100644
      }
  
      bool get_state(llama_seq_id seq_id, std::vector<uint8_t> & data) const override {
-@@ -3481,6 +3770,13 @@ common_speculative_init_result::common_speculative_init_result(
+@@ -3482,6 +3771,13 @@ common_speculative_init_result::common_speculative_init_result(
  
      // the draft context holds as many tokens per sequence as the target context
      cparams.n_ctx = llama_n_ctx(ctx_tgt);
@@ -919,7 +919,7 @@ index f0d0d459..64619341 100644
      // note: for small models maybe we can set this to the maximum possible draft from all speculative types
      //       the extra memory for small models is likely negligible?
 diff --git a/tests/test-backend-ops/common.h b/tests/test-backend-ops/common.h
-index 7f42200b..e0389cfd 100644
+index 7f42200bcf7d40304a160a91d34aa409ceb7fe2b..e0389cfd79812ae60c67b0ec79b8b871f9ee0030 100644
 --- a/tests/test-backend-ops/common.h
 +++ b/tests/test-backend-ops/common.h
 @@ -293,7 +293,7 @@ const char * test_group_name(test_group group);
@@ -932,7 +932,7 @@ index 7f42200b..e0389cfd 100644
  test_group test_op_group(ggml_op op);
  
 diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
-index 631ef6c3..6aa3e67c 100644
+index 631ef6c3dbe593cbe22d9ba11933f48b4b3c0b24..6aa3e67cdd60f782ab1619acd1c2bcf98f693974 100644
 --- a/tools/server/CMakeLists.txt
 +++ b/tools/server/CMakeLists.txt
 @@ -84,3 +84,13 @@ install(TARGETS ${TARGET} RUNTIME)
@@ -950,7 +950,7 @@ index 631ef6c3..6aa3e67c 100644
 +target_link_libraries(${TARGET} PRIVATE llama-server-impl)
 +target_compile_features(${TARGET} PRIVATE cxx_std_17)
 diff --git a/tools/server/main.cpp b/tools/server/main.cpp
-index 7f17c56a..d04c7068 100644
+index 7f17c56a8c2989ba4071a50aa7828cfdcb50a08b..d04c70684753b718e13afcb908194371e2f14844 100644
 --- a/tools/server/main.cpp
 +++ b/tools/server/main.cpp
 @@ -1,5 +1,20 @@
@@ -975,7 +975,7 @@ index 7f17c56a..d04c7068 100644
      return llama_server(argc, argv);
  }
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index f6cd0f54..4025c624 100644
+index 3fceab13f84a4e64528bc6f700776f8fe73eb082..d440e5f38d9f3a6918765f8f798117b7de249873 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -2,6 +2,9 @@
@@ -1202,7 +1202,7 @@ index f6cd0f54..4025c624 100644
  
      bool add_bos_token = true;
  
-@@ -1638,6 +1837,12 @@ private:
+@@ -1645,6 +1844,12 @@ private:
              try {
                  params_base.speculative.store.vocab = llama_model_get_vocab(model_tgt);
                  spec.reset(common_speculative_init(params_base.speculative, params_base.n_parallel));
@@ -1215,7 +1215,7 @@ index f6cd0f54..4025c624 100644
              } catch (const std::exception & e) {
                  SRV_ERR("failed to initialize speculative decoding context: %s\n", e.what());
                  if (params_base.speculative.has_synth()) {
-@@ -1788,6 +1993,23 @@ private:
+@@ -1795,6 +2000,23 @@ private:
              params_base.cache_idle_slots = false;
          }
  
@@ -1239,7 +1239,7 @@ index f6cd0f54..4025c624 100644
          if (params_base.cache_ram_mib != 0) {
              if (params_base.cache_ram_mib < 0) {
                  SRV_TRC("prompt cache is enabled, size limit: %s\n", "no limit");
-@@ -2406,6 +2628,7 @@ private:
+@@ -2414,6 +2636,7 @@ private:
          n_empty_consecutive = 0;
  
          SLT_INF(slot, "processing task, is_child = %d\n", slot.task->is_child());
@@ -1247,7 +1247,7 @@ index f6cd0f54..4025c624 100644
          return true;
      }
  
-@@ -3053,6 +3276,7 @@ private:
+@@ -3061,6 +3284,7 @@ private:
                      SLT_TRC(slot, "erasing context checkpoint too close to a later one (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                              cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
  
@@ -1255,7 +1255,7 @@ index f6cd0f54..4025c624 100644
                      it = slot.prompt.checkpoints.erase(it);
                      continue;
                  }
-@@ -3068,15 +3292,34 @@ private:
+@@ -3076,15 +3300,34 @@ private:
              SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                      cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
  
@@ -1290,7 +1290,7 @@ index f6cd0f54..4025c624 100644
                      it = slot.prompt.checkpoints.erase(it);
                  } else {
                      ++it;
-@@ -3886,6 +4129,8 @@ private:
+@@ -3894,6 +4137,8 @@ private:
      }
  
      void update_slots() {
@@ -1299,7 +1299,7 @@ index f6cd0f54..4025c624 100644
  #ifdef DEBUG_TIMINGS
          static int64_t t_prev = 0;
          int64_t t_start = ggml_time_us();
-@@ -3929,6 +4174,7 @@ private:
+@@ -3937,6 +4182,7 @@ private:
  
          try {
              scoped_timer t(t_pre_decode, n_pre_decode);
@@ -1307,7 +1307,7 @@ index f6cd0f54..4025c624 100644
              pre_decode();
          } catch (const std::exception & e) {
              SRV_ERR("pre_decode() failed: %s\n", e.what());
-@@ -3984,7 +4230,12 @@ private:
+@@ -3992,7 +4238,12 @@ private:
                  // TODO @ngxson : maybe handle n_batch == 1 here instead of inside decode()
  
                  batch.render(off, n_tokens);
@@ -1321,7 +1321,7 @@ index f6cd0f54..4025c624 100644
  #ifdef DEBUG_TIMINGS
                  llama_synchronize(ctx_tgt);
  #endif
-@@ -4007,7 +4258,9 @@ private:
+@@ -4015,7 +4266,9 @@ private:
  
              try {
                  scoped_timer t(t_post_decode, n_post_decode);
@@ -1331,7 +1331,7 @@ index f6cd0f54..4025c624 100644
              } catch (const std::exception & e) {
                  SRV_ERR("post_decode() failed: %s\n", e.what());
                  abort_all_slots("post_decode() failed: " + std::string(e.what()));
-@@ -4202,6 +4455,21 @@ private:
+@@ -4210,6 +4463,21 @@ private:
          std::vector<server_slot *> generating;
          std::vector<server_slot *> drafting;
  
@@ -1353,7 +1353,7 @@ index f6cd0f54..4025c624 100644
          // determine which slots are generating and drafting
          iterate(slots, [&](server_slot & slot) {
              if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
-@@ -4227,7 +4495,16 @@ private:
+@@ -4235,7 +4503,16 @@ private:
                  const bool use_ckpt_tgt = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
                  const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
  
@@ -1371,7 +1371,7 @@ index f6cd0f54..4025c624 100644
  
                  if (n_draft_max > 0) {
                      GGML_ASSERT(slot.can_speculate());
-@@ -4276,12 +4553,15 @@ private:
+@@ -4284,12 +4561,15 @@ private:
  
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
@@ -1387,7 +1387,7 @@ index f6cd0f54..4025c624 100644
          iterate(drafting, [&](server_slot & slot) {
              auto & draft = slot.spec_draft;
              auto & ckpt  = slot.spec_ckpt;
-@@ -4329,10 +4609,12 @@ private:
+@@ -4337,10 +4617,12 @@ private:
              }
          });
  
@@ -1400,7 +1400,7 @@ index f6cd0f54..4025c624 100644
  
          // process in chunks of params.n_batch
          int32_t n_batch  = llama_n_batch(ctx_tgt);
-@@ -4695,6 +4977,7 @@ private:
+@@ -4703,6 +4985,7 @@ private:
                                      const auto & cur = **it;
                                      if (cur.pos_max > pos_next || cur.n_tokens > n_prefix) {
                                          SLT_TRC(slot, "erased invalidated context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_swa = %d, pos_next = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, n_swa, pos_next, (float) cur.size() / 1024 / 1024);
@@ -1408,7 +1408,7 @@ index f6cd0f54..4025c624 100644
                                          it = slot.prompt.checkpoints.erase(it);
                                      } else {
                                          ++it;
-@@ -4909,7 +5192,10 @@ private:
+@@ -4917,7 +5200,10 @@ private:
                          slot.prompt.tokens.push_back(cur_tok);
  
                          // break at the last user message, or at user messages at least min step past the last checkpoint
@@ -1420,7 +1420,7 @@ index f6cd0f54..4025c624 100644
                              const auto pos = slot.prompt.n_tokens();
                              const auto & checkpoints = slot.prompt.checkpoints;
  
-@@ -4924,7 +5210,12 @@ private:
+@@ -4932,7 +5218,12 @@ private:
                          //  - 4
                          // ref: https://github.com/ggml-org/llama.cpp/pull/20288
                          if (do_checkpoint) {
@@ -1434,7 +1434,7 @@ index f6cd0f54..4025c624 100644
  
                              bool should_break = false;
                              for (int offset : checkpoint_offsets) {
-@@ -5174,6 +5465,45 @@ private:
+@@ -5182,6 +5473,45 @@ private:
              has_output |= batch.tokens[i].output;
          }
  
@@ -1480,7 +1480,7 @@ index f6cd0f54..4025c624 100644
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
          int ret = 0;
-@@ -5183,6 +5513,15 @@ private:
+@@ -5191,6 +5521,15 @@ private:
                  llama_synchronize(ctx_tgt);
              }
          });
@@ -1496,7 +1496,7 @@ index f6cd0f54..4025c624 100644
  
          if (ret != 0) {
              // a failing batch is retried in halves, so with a single token the one at `off` is the one that cannot
-@@ -5254,9 +5593,12 @@ private:
+@@ -5262,9 +5601,12 @@ private:
          //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
          if (spec) {
              bool ok = true;
@@ -1509,7 +1509,7 @@ index f6cd0f54..4025c624 100644
  
              if (!ok) {
                  SRV_ERR("%s", "failed to process speculative batch\n");
-@@ -5295,6 +5637,7 @@ private:
+@@ -5303,6 +5645,7 @@ private:
      }
  
      void post_decode(int32_t n_batch_tokens, int32_t off) {
@@ -1517,7 +1517,7 @@ index f6cd0f54..4025c624 100644
          // for checking if a given batch index is inside the current sub-batch
          auto is_inside_view = [&](int32_t idx) {
              return idx >= off && idx < off + n_batch_tokens;
-@@ -5431,6 +5774,7 @@ private:
+@@ -5439,6 +5782,7 @@ private:
  
              // verify and try to accept the draft
              {
@@ -1525,7 +1525,7 @@ index f6cd0f54..4025c624 100644
                  common_sampler_ptr smpl_save(common_sampler_clone(slot.smpl.get()));
  
                  GGML_ASSERT(spec_i_batch.size() == n_draft + 1);
-@@ -5515,6 +5859,7 @@ private:
+@@ -5523,6 +5867,7 @@ private:
              // update how many tokens out of those tested were accepted
              slot.stats.n_draft_accepted += n_accepted;
              slot.stats.n_draft_verif_steps += 1;
@@ -1533,7 +1533,7 @@ index f6cd0f54..4025c624 100644
  
              auto & n_accepted_per_pos = slot.n_accepted_per_pos;
              if (n_accepted_per_pos.empty()) {
-@@ -5531,8 +5876,12 @@ private:
+@@ -5539,8 +5884,12 @@ private:
              slot.sampled = ids.back(); // last accepted token
              SLT_DBG(slot, "add accepted tokens: sampled=%d, ids.size=%zu, n_draft=%zu\n", slot.sampled, ids.size(), n_draft);
  
@@ -1549,7 +1549,7 @@ index f6cd0f54..4025c624 100644
  
 diff --git a/tools/server/tandem-main.cpp b/tools/server/tandem-main.cpp
 new file mode 100644
-index 00000000..d5c8938c
+index 0000000000000000000000000000000000000000..d5c8938c3b90e683698b35f409fda1bcb37e39fd
 --- /dev/null
 +++ b/tools/server/tandem-main.cpp
 @@ -0,0 +1,640 @@
@@ -2194,7 +2194,7 @@ index 00000000..d5c8938c
 +    return llama_server((int) all.size(), av.data());
 +}
 diff --git a/ui/apps/chat/CMakeLists.txt b/ui/apps/chat/CMakeLists.txt
-index 7fdb0a2a..9094bc40 100644
+index 7fdb0a2a9e727f6a1b66ffb6a3fb73b7a5921e38..9094bc40436f0efde48822aa48d6a4e0d807d5f4 100644
 --- a/ui/apps/chat/CMakeLists.txt
 +++ b/ui/apps/chat/CMakeLists.txt
 @@ -18,12 +18,18 @@ if(DEFINED LLAMA_WEBUI_HF_BUCKET)

@@ -488,15 +488,20 @@ git log --oneline | head -3
 Check: `ls "$ROOT/bin/bun-engine" "$ROOT/scripts/start_server.sh"` both exist. The engines are not in the repository, only our patches: every build
 fetches the recorded version and patches it.
 
-#### Recorded versions (27 December 2026)
+#### Recorded versions (29 December 2026)
 
 | Engine | Upstream version | Commit |
 |---|---|---|
-| llama.cpp | b13729 | `a7309679fed956cbe27856a5e013835b8c658db5` |
+| llama.cpp | main, 29 December 2026; before: b13729 `a7309679fed956cbe27856a5e013835b8c658db5` | `fb89eb95f8936e56d5ca22241a37f5cb1075dadb` |
 | Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
 | RustingStrata | v1.9.1 with [our patches](patches/rustingstrata/README.md), held on purpose ([why](#rustingstrata-the-third-engine)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
 | TritFabric (own engine and boards) | main, 16 December 2026 | `226e6ebb3290f54bfbf67be2c54cd452e4ab20bf` |
 | Bantam | your fork: its launcher `run.sh` and the model download; its engine changes are llama.cpp patches 07-10, 15 and 16 | `5e0d78bb08b51de05227965706634ca16803224d` |
+
+**llama.cpp moved on 29 December** ([#42](https://github.com/BenediktChlopik/bun-engine/issues/42)). Upstream had rewritten the CUDA kernels that seven of
+our 16 patches touch, so those were carried over by hand (03, 04, 12-15) or merged anew (16). New from upstream: a table of kernel settings for each
+card generation, a RAM tier between the expert cache and the model file (`--moe-cache-host-mib`), 16-bit activations (`--act-type bf16`). With
+tandem.cpp's way (`LLAMA_TANDEM=1`) the RAM tier is ignored with a warning. Speed on a card: not measured.
 
 A new release upstream changes nothing here: an engine moves only when this repository records another commit. `strata setup` takes the
 ready-made engine of exactly that release, or compiles the recorded source (then it needs the CUDA toolkit and CMake).
