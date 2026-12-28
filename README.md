@@ -4754,6 +4754,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[HANDOFF.md](HANDOFF.md)** (German): what is measured, what has never run, the next steps and the traps, for whoever goes on here.
 - **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
 - **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
   It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
