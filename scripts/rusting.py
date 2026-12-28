@@ -20,7 +20,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
                      answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
        --mtp N       draft N tokens a step (1 below 24 GB of video memory, else the engine decides; 0: none)
-       --parallel N  chats answered at once, each with the whole window; their RAM grows with their length (no MTP drafts then)
+       --parallel N  chats answered at once, each with the whole window; their RAM grows with their length. MTP drafts then only help
+                     while a single chat writes: set by itself between 8 and 24 GB, elsewhere with --mtp 1 (patch 29)
        --dry-run     only show the command
        --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod), up to 8
                      tokens long (STRATA_SNAP_DRAFTS=8, costs some VRAM); what you give yourself wins. Answers can differ
@@ -87,8 +88,10 @@ PLAIN_SMALL = LONG_SMALL[:2] + (("--chunk", "512"),)  # what starts without our 
 LONG_MIDDLE = (("--kv", "q8"), ("--chunk", "dynamic"))
 FEW_RAM = 24  # GiB: below it the window of a small card is in 4 bits, because the RAM runs out before the card does
 # patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
-# the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12)
-SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568"}
+# the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12); a step of writing in fewer launches (26);
+# a reply and the last turn's start stay read, also with --parallel (27)
+SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1"}
+SLOT_DRAFTS = {"STRATA_PARALLEL_DRAFTS": "1", "STRATA_MTP_WINDOW": "32768"}  # with --parallel: a chat that writes alone drafts (29)
 # with a window that lies in RAM: its RAM grows with the chat (14), the draft head keeps 32768 tokens (15), prompts borrow the experts' room (16)
 LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "4096"}
 GTX16_CHUNK = "2048"  # its own computing is the limit there: more tokens at once would only take more room
@@ -254,6 +257,11 @@ def our_switches(size, names, window, host):
     return out
 
 
+def slot_drafts(size, many, window, plain=False):
+    """several chats: does one that writes alone draft by itself? The draft layer takes about 250 MB, which a 6 GB card needs more for experts"""
+    return many > 1 and bool(window) and SMALL < size < LARGE and not plain
+
+
 def ready_to_run():
     if not os.path.isfile(BIN):
         die("not built yet: bin/bun-engine rusting build")
@@ -300,7 +308,8 @@ def start(argv, what):
         if a.fast or bridge:
             want["--spec-type"] = "ngram-mod"
         own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
-        if a.mtp is None and (a.fast or bridge or specfit or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
+        slots = slot_drafts(size, many, usual, a.plain)
+        if a.mtp is None and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
             want["--mtp"] = "4" if specfit else "1"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
@@ -327,6 +336,8 @@ def start(argv, what):
         given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
         if not a.plain:
             mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
+        if many > 1 and not a.plain and (a.mtp or slots and a.mtp is None):
+            mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
         if not a.plain and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         if a.boards:

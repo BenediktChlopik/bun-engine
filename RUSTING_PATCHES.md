@@ -1,11 +1,12 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 25 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 29 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch) and 16; with the window in RAM, as on both 6 GB cards, also 14. Always on: 13 and 18, two fixes.
-- **Off until you ask:** 01, 03 to 11 and 19 to 24. `rusting tune` tries every one that fits the card and keeps what is faster.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 26 (its first switch) and 27; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 29.
+  Always on: 13, 18 and the first half of 27.
+- **Off until you ask:** 01, 03 to 11, 19 to 24 and 28. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
@@ -13,7 +14,7 @@ without one is [below](#what-was-checked).
 ```bash
 bin/bun-engine rusting build                                      # compiles with all patches; needed again after every update of them
 bin/bun-engine rusting run --set STRATA_EXPERT_TIERING=1          # one more switch
-bin/bun-engine rusting run --plain                                # without the switches of 02, 12 and 14 to 16
+bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 26, 27 and 29
 bin/bun-engine rusting tune                                       # tries them all, check: the line "patches :" at the end
 ```
 
@@ -38,6 +39,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 16 | `STRATA_PF_LEND=1` and `STRATA_PF_PARK_MB=0`, set | a prompt borrows the experts' room, so 2,048 instead of 512 tokens are read at once | same |
+| 28 | `STRATA_QSA_TC=1`, **RTX 2060 only** | from token 8,192 on, a prompt searches the window on the tensor cores and reads only the blocks it has chosen. In its author's fork, with other changes, an RTX 2080 SUPER read 262,000 tokens at 2,071 instead of 940 tok/s | round a little differently |
 | 06 | `STRATA_TURING_I8=1`, **RTX 2060 only** | prompts as 8-bit integers on the tensor cores. 1.9.1 does that from RTX 30 on, and a GTX 1660 computes the same integers without tensor cores | rounded as on those cards |
 
 **Experts that are not on the card: CPU, RAM, SSD**
@@ -52,10 +54,18 @@ bin/bun-engine rusting tune                                       # tries them a
 | 11 | `STRATA_SWAP_DEFER=1` | experts change places beside the next token, not before it | same |
 | 11 | `STRATA_PLE_WILLNEED=1` | a token's rows of the n-gram table are asked from the SSD together | same |
 
+**Writing on the card**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 26 | `STRATA_HC_FUSE=1`, set | 3 instead of 5 kernel starts before every half layer. 1.9.1 does that on AMD cards only | same bits |
+| 26 | `STRATA_QSA_PAR=1` | the blocks of the window are picked by the whole card instead of one of its core clusters. Counts in long chats | same bits |
+
 **Drafts**
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
+| 29 | `STRATA_PARALLEL_DRAFTS=1`, set with `--parallel` between 8 and 24 GB | a chat that writes alone drafts, which 1.9.1 never does with `--parallel`. As soon as a second one writes, they share plain steps. Elsewhere: `--parallel 4 --mtp 1` | same |
 | 01 | `--bridge` | MTP drafts merged with what followed the same words earlier | same |
 | 01, 08 | `--specfit` | checks only as many drafts as pay off | same |
 | 08 | `STRATA_CACHE_DRAFT=2` | without the draft head: the model drafts with the experts on the card alone. One card only | same |
@@ -70,6 +80,13 @@ bin/bun-engine rusting tune                                       # tries them a
 | 22 | `STRATA_RIGHT_SIZE=1` | with `--parallel`: finds while running how many chats should share a step | same |
 | 23 | `STRATA_SHORT_CPU=1` | messages below 256 tokens: the CPU computes the experts that are not on the card, none is copied | round differently |
 | 24 | `STRATA_RUN_AHEAD=1` | with `--parallel`: chats go through the layers each at its own pace, so nobody waits for another chat's experts | same bits |
+
+**What was read stays read**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 27 | none, always on | a chat put aside with its reply held the window's rows twice in `--cache-ram`; now once, so twice as many tokens fit | same |
+| 27 | `STRATA_KEEP_TURNS=1`, set | with `--parallel` the next turn does not read the last reply again (up to now only without `--parallel`). A last message that you change or send again starts where its turn began: two such points a chat, 66 MB each | same bits |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -94,8 +111,8 @@ bin/bun-engine rusting tune                                       # tries them a
 
 | | GTX 1660 | RTX 2060 |
 |---|---|---|
-| 02, 12, 14, 15, 16 set by `rusting run` | yes | yes |
-| 06 | does nothing, the card has no tensor cores | tried by `rusting tune` and kept if faster |
+| 02, 12, 14, 15, 16, 26, 27 set by `rusting run` | yes | yes |
+| 06, 28 | do nothing, the card has no tensor cores | tried by `rusting tune` and kept if faster |
 | all others | yes | yes |
 | chosen by itself with both in the PC | yes | no: `--main N`, the number of `nvidia-smi -L` |
 
@@ -114,6 +131,9 @@ bin/bun-engine rusting tune                                       # tries them a
 | 16 and 20 | what a prompt borrows | 20 needs 16 (`--chunk dynamic`) and borrows about 0.6 GB more while a prompt is read |
 | 05 and 24 | experts that come from the SSD | 24 orders the reading by chat and layer itself; 05 then only counts for a single chat |
 | 21 and 20 | points in a long prompt | with 20 they lie every 8,192 tokens instead of 4,096 |
+| 21 and 27 | points from which a chat goes on | 21 sets them inside a long prompt, 27 behind each turn |
+| 24 and 29 | several chats that write | 29 only counts while one chat writes, 24 from two on |
+| 28 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 28 it is 8,192 unless you set it |
 | 06 and `STRATA_GEMM_FMA=1` | integers for prompts on an RTX 2060 | either one; the second is the engine's own switch |
 
 A second patch for the RTX 2060's integers was left out, because 06 does the same.
@@ -169,7 +189,7 @@ What the stand-in cannot show: speed, faults of a real driver, and two things th
 ## Where they come from
 
 Code or ideas of [helton-godoy](https://github.com/helton-godoy/RustingStrata) (04, 09), [eiselems](https://github.com/eiselems/RustingStrata) (03, 11) and
-[st0rer](https://github.com/st0rer/RustingStrata) (06), ideas of [Strata](https://github.com/Niko1221/Strata) (MIT: 12, 14, 15, 16) and of papers (01, 05, 07, 08, 09, 19 to 24). The commits and papers are named in
+[st0rer](https://github.com/st0rer/RustingStrata) (06), [Marco Martini](https://github.com/marcomartini97/RustingStrata) (28) and [initialed85](https://github.com/initialed85/RustingStrata) (29), kernels of 1.9.1 for AMD (26), ideas of [Strata](https://github.com/Niko1221/Strata) (MIT: 12, 14, 15, 16) and of papers (01, 05, 07, 08, 09, 19 to 24). The commits and papers are named in
 each patch file and in [the table there](patches/rustingstrata/README.md); what their authors measured is in the [README](README.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found).
 All patches are under the RustingStrata License 1.0 (`patches/rustingstrata/LICENSE-RustingStrata`).
 

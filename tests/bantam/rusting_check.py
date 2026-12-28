@@ -81,6 +81,7 @@ def serve(args):
             speed = gen
             if chats > 1:  # 2 / 4 / 8 chats write 40 / 52 / 48 tok/s together
                 speed = ({2: 40, 4: 52}.get(chats, 48) + 5 * ("STRATA_RIGHT_SIZE" in env) - 9 * (env.get("STRATA_STEP_ROWS") == "2")) / chats
+                speed *= 1.3 if drafts and env.get("STRATA_PARALLEL_DRAFTS") == "1" and not text.startswith("Chat ") else 1  # a chat that writes alone (patch 29)
                 asks_again = text.endswith("the last one?")
                 time.sleep(0.4 if long and not asks_again else 0.2 * ("STRATA_CKPT" not in env) if asks_again else 0.15 * ("STRATA_QUEUE" not in env) if text == "Say OK." else 0)
             pp = reads * (1.3 if long and env.get("STRATA_CUDA_QSA_GATHER", "0") != "0" else 1)
@@ -118,8 +119,8 @@ with tempfile.TemporaryDirectory() as d:
     check("the GTX 16 is taken by itself", code == 0 and "cards=1 order=PCI_BUS_ID" in out, out)
     check("local address, no web page, CUDA", "--addr 127.0.0.1:8080 --no-webui" in out and "--backend cuda --device 0" in out, out)
     check("256K on a 6 GB card: the window in RAM, prompts borrow the experts' room", "--ctx 262144" in out and "--kv q8 --kv-host all --chunk dynamic" in out, out)
-    check("6 GB card: the switches of our patches", all(x in out for x in ("STRATA_SAVED_HOST=1", "STRATA_IQ3_FAST=1", "STRATA_ROW_PF=1568", "STRATA_KV_STEPS=1",
-          "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and "QSA_F16" not in out and "TURING_I8" not in out, out)
+    check("6 GB card: the switches of our patches", all(x in out for x in ("STRATA_SAVED_HOST=1", "STRATA_IQ3_FAST=1", "STRATA_ROW_PF=1568", "STRATA_HC_FUSE=1", "STRATA_KEEP_TURNS=1", "STRATA_KV_STEPS=1",
+          "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and not any(x in out for x in ("QSA_F16", "TURING_I8", "QSA_TC", "QSA_PAR", "PARALLEL_DRAFTS")), out)
     check("6 GB card: one draft; with much RAM the engine's own limit for chats put aside", "--mtp 1" in out and "--cache-ram" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="15.5")
     check("16 GB of RAM: the window in 4 bits, 2 GB for chats put aside", "--kv q4 --kv-host all" in out and "--cache-ram 2048" in out, out)
@@ -142,7 +143,15 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--main", "2", "--kv-host", "all")
     check("RTX 3060 with the window in RAM: the switches for that", "--kv q8 --chunk dynamic" in out and "--kv-host all" in out and "STRATA_KV_STEPS=1" in out and "QSA_GATHER" not in out, out)
     code, out = rusting("run", "--main", "2", "--parallel", "4", "--ctx", "65536")
-    check("RTX 3060, four chats of 64K: together a long window, no drafts", "--kv q8 --chunk dynamic" in out and "--mtp" not in out, out)
+    check("RTX 3060, four chats of 64K: together a long window, drafts while one of them writes", "--kv q8 --chunk dynamic --mtp 1" in out and "STRATA_PARALLEL_DRAFTS=1" in out, out)
+    code, out = rusting("run", "--main", "2", "--parallel", "4", "--mtp", "0")
+    check("... not with --mtp 0", "--mtp 0" in out and "PARALLEL_DRAFTS" not in out, out)
+    code, out = rusting("run", "--parallel", "4")
+    check("6 GB, four chats: their experts need the room of the draft layer", "--parallel 4" in out and "--mtp" not in out and "PARALLEL_DRAFTS" not in out, out)
+    code, out = rusting("run", "--parallel", "4", "--mtp", "1", "--ctx", "8192")
+    check("... --mtp 1 turns them on", "--mtp 1" in out and "STRATA_PARALLEL_DRAFTS=1" in out and "STRATA_MTP_WINDOW=32768" in out, out)
+    code, out = rusting("run", "--parallel", "4", "--mtp", "1", "--plain")
+    check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides", not any(x in out for x in ("--kv", "--chunk", "--mtp", "STRATA_")), out)
     code, out = rusting("run", "--ctx", "16384")
@@ -249,15 +258,17 @@ with tempfile.TemporaryDirectory() as d:
     check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=16384")), line + "\n" + out)
     check("tune: the window search also far into a long prompt; several chats at once against a queue", "now behind a prompt of about 120000 tokens" in out and "window search: all cells, also far into a prompt" in out and "in a line : " in out, out)
     check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",
-          "without the saved copy of the state in RAM", "without a window that takes its RAM bit by bit", "without a draft head that keeps 32768",
+          "without the saved copy of the state in RAM", "without the kernels with fewer launches", "with the whole card while writing", "drafts for a chat that writes alone",
+          "without a window that takes its RAM bit by bit", "without a draft head that keeps 32768",
           "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
-          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16")] == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on"], str(ends) + out)
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29")]
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "stays on", "always on", "not tried here", "turned on"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
-    check("tune: then with several chats at once, without drafts, into a file of its own", all(x in users for x in ("--parallel 4", "STRATA_QUEUE=1", "STRATA_CKPT=1", "STRATA_RIGHT_SIZE=1"))
-          and not any(x in users for x in ("--mtp", "--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
+    check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
+          "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
     check("tune: what is for several chats is not in the file for one", "--parallel" not in line and "STRATA_QUEUE" not in line, line)
     r = subprocess.run(["bash", d + "/state/start-tuned-users.sh", "--dry-run", "--parallel", "3"], capture_output=True, text=True, env=dict(base, **fast))
     check("the file for several users starts, a number of your own wins", r.returncode == 0 and "--parallel 3" in r.stdout and "STRATA_QUEUE=1" in r.stdout, r.stdout + r.stderr)
@@ -322,7 +333,7 @@ with tempfile.TemporaryDirectory() as d:
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "only the chosen cells", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
     measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)

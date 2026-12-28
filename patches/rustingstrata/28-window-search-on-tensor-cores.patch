@@ -1,0 +1,622 @@
+bun-engine: STRATA_QSA_TC=1, RTX 20 only: while a prompt is read, the search in a long window is scored on the tensor cores, and the
+attention goes over the blocks it has chosen on them too, from token 8192 on (STRATA_CUDA_QSA_GATHER=N: from N on). Kernels and the
+idea by Marco Martini, written for an RTX 2080 SUPER in his fork (marcomartini97/RustingStrata, commits 33c50a62, 6e4b2fe8, 2790d219 and
+edbeab0e, under the RustingStrata License), here taken over to 1.9.1 and to --kv q8 and q4 with our half-size index (patch 15). Half
+precision: rounds a little differently. Off unless asked.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Never run on a card.
+
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 07c3a33..4d2c070 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ use std::time::{Duration, SystemTime};
+ 
++#[cfg(test)]
++mod qsa_tests;
+ mod host_share;
+ mod nvrtc;
+ 
+@@ -171,6 +173,8 @@ pub struct Gpu {
+     skc: Lazy,
+     /// Streaming multiprocessors.
+     sms: usize,
++    /// bun-engine: `STRATA_QSA_TC=1` on an RTX 20: the window search and the attention over its cells on tensor cores (`qsa_turing.cu`).
++    qsa_tc: bool,
+     /// bun-engine: `STRATA_HC_FUSE=1` (`hc_fuse_asked`): the hyper-connection read in 3 launches instead of 5.
+     hc_fuse: bool,
+     /// bun-engine: scratch of the index search on the whole card (`qsa_sel_*`, `STRATA_QSA_PAR`), zeroed: the kernels leave it so.
+@@ -931,6 +935,8 @@ static QSA_SCORE_ROWS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
+ static QSA_PAR: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+     std::env::var("STRATA_QSA_PAR").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(usize::MAX)
+ });
++/// bun-engine: the prompt position from which `STRATA_QSA_TC` loads only the picked cells (its author's choice on an RTX 2080 SUPER).
++const QSA_TC_GATHER: usize = 8192;
+ /// kernels.cu's `QSEL_G` and `QSEL_ROW`, and the rows a call of `qsa_sel_*` may have.
+ const QSEL_G: usize = 256;
+ const QSEL_ROW: usize = 3 * 2048 + 8 + 2 * QSEL_G;
+@@ -1066,6 +1072,8 @@ impl Gpu {
+         let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
+         let block_cache = crate::gpu_model::kv_block_cache() > 0;
+         let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
++        let qsa_tc = (maj, min) == (7, 5) && !mma_fma && !llama_numerics() && kv_k_mode < 4 && kv_v_mode < 4 && std::env::var("STRATA_QSA_TC").is_ok_and(|v| v == "1");
++        let src = if qsa_tc { format!("{src}\n{}", include_str!("qsa_turing.cu")) } else { src };
+         let (hc_fuse, qsa_chain) = (hc_fuse_asked(), *QSA_PAR != usize::MAX);
+         let src = if hc_fuse { format!("#define STRATA_HC_FUSE 1\n{src}") } else { src };
+         let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
+@@ -1079,6 +1087,7 @@ impl Gpu {
+             crate::detail!("cuda device {device}: {} native __dp4a prefill GEMM + {attn} prefill attention enabled", if pascal { "Pascal" } else { "TU11x" });
+         }
+         if turing_i8 { crate::say!("cuda device {device}: prompts on int8 tensor cores (STRATA_TURING_I8)"); }
++        if qsa_tc { crate::say!("cuda device {device}: the window is searched on tensor cores (STRATA_QSA_TC)"); }
+         let turing = !int8_mma && (maj, min) >= (7, 5);
+         // The per-block dynamic shared memory ceiling the driver reports: 96 KiB on Volta per the roadmap, but
+         // possibly less (reserve), and shared with the function's static part. Never a constant.
+@@ -1091,6 +1100,7 @@ impl Gpu {
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
+             .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from))
+             .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
++            .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
+             .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
+             let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
+             let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
+@@ -1139,7 +1149,7 @@ impl Gpu {
+         let done = ctx.new_event(wait_policy.event_flags())?;
+         let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
+         let qsel = if qsa_chain { Some(stream.alloc_zeros::<i32>(QSEL_ROWS * QSEL_ROW)?) } else { None };
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+         LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+         Ok(g)
+     }
+@@ -1763,11 +1773,15 @@ impl Gpu {
+     }
+ 
+     fn qsa_score_launch(&self, s: bool, q: u64, pool: u64, score: u64, step: u64, r0: usize, rows: usize, nbs: usize, top: usize) -> anyhow::Result<()> {
+-        if s {
++        if s && self.qsa_tc {
++            launch!(self, "qsa_score_tc", cfg((nbs.div_ceil(64) as u32, rows.div_ceil(16) as u32), 128, 0), q, pool, score, step, r0 as i32, rows as i32, nbs as i32, top as i32);
++        } else if s {
+             let r = *QSA_SCORE_ROWS;
+             launch!(self, "qsa_score_s", cfg((64, rows.div_ceil(r) as u32), 256, (r * 4 * 128 * 4) as u32), q, pool, score, step, r0 as i32, rows as i32, nbs as i32, top as i32, r as i32);
+         } else {
+-            launch!(self, "qsa_score", cfg((64, rows.div_ceil(8) as u32), 256, 0), q, pool, score, step, r0 as i32, rows as i32, nbs as i32, top as i32);
++            // bun-engine: a step's few rows on the whole card (four blocks a multiprocessor); the warps stride by the grid, the scores are the same.
++            let gx = if rows < 16 && self.qsel.is_some() { (4 * self.sms).max(64) } else { 64 };
++            launch!(self, "qsa_score", cfg((gx as u32, rows.div_ceil(8) as u32), 256, 0), q, pool, score, step, r0 as i32, rows as i32, nbs as i32, top as i32);
+         }
+         Ok(())
+     }
+@@ -1856,6 +1870,7 @@ impl Backend for Gpu {
+             xk: Default::default(),
+             skc: Default::default(),
+             sms: self.sms,
++            qsa_tc: self.qsa_tc,
+             hc_fuse: self.hc_fuse,
+             qsel: None,
+             kv_mode: self.kv_mode,
+@@ -2848,6 +2863,10 @@ impl Backend for Gpu {
+                            hd: usize, scale: f32, sel: u64, sst: usize) -> anyhow::Result<()> {
+         anyhow::ensure!(attn_prefill_gather_fits(nh, nkv, hd),
+                         "attn_prefill_gather: head_dim {hd} with {nh} heads on {nkv} KV heads unsupported (256, group 1/2/4/8/12/16)");
++        if self.qsa_tc && nh == 8 * nkv {
++            launch!(self, "attn_gather_tc", cfg((t as u32, nkv as u32), 32, 0), q, kc, vc, qg, out, step, nh as i32, nkv as i32, scale, sel, sst as i32);
++            return Ok(());
++        }
+         let smem = attn_prefill_gather_smem(nh / nkv, hd);
+         anyhow::ensure!(smem <= self.max_smem as usize,
+                         "attn_prefill_gather: {smem} B of shared memory, {} allowed", self.max_smem);
+@@ -2865,6 +2884,8 @@ impl Backend for Gpu {
+     /// threshold, `auto` resolves `idx_top_k * factor` with checked arithmetic and logs the result once (or its
+     /// reason). Unset or `0` keeps gather disabled; the factor is a heuristic, not a cross-GPU law.
+     fn qsa_gather_min(&self, idx_top_k: usize) -> Option<usize> {
++        // bun-engine: on tensor cores the gather pays earlier; a threshold of one's own wins, also 0 (never).
++        if self.qsa_tc && std::env::var_os("STRATA_CUDA_QSA_GATHER").is_none() { return Some(QSA_TC_GATHER); }
+         let resolved = resolve_qsa_gather(self.qsa_policy, idx_top_k, self.has_qsa_gather());
+         if let QsaGatherPolicy::Auto { .. } = self.qsa_policy {
+             let line = match resolved {
+@@ -2988,6 +3009,10 @@ impl Backend for Gpu {
+             launch!(self, "qsa_sel_write", c, score, sel, scr, step, r0 as i32, nbs as i32, top as i32, sst as i32, win as i32);
+             return Ok(());
+         }
++        if self.qsa_tc && mw == 0 && win == 0 && sst > 0 && top > 0 && nbs <= 65536 {
++            launch!(self, "qsa_select_list", cfg((rows as u32, 1), 1024, 0), score, sel, step, r0 as i32, nbs as i32, top as i32, sst as i32);
++            return Ok(());
++        }
+         launch!(self, "qsa_select", cfg((rows as u32, 1), 1024, 0), score, sel, mask, step, r0 as i32, nbs as i32, top as i32, sst as i32, mw as i32, win as i32);
+         Ok(())
+     }
+diff --git a/src/cuda/qsa_tests.rs b/src/cuda/qsa_tests.rs
+new file mode 100644
+index 0000000..1eafba7
+--- /dev/null
++++ b/src/cuda/qsa_tests.rs
+@@ -0,0 +1,153 @@
++//! Marco Martini's checks of `qsa_turing.cu` against plain references. On an RTX 20:
++//! STRATA_QSA_TC=1 STRATA_KV=q8 cargo test --lib cuda::qsa_tests -- --ignored --nocapture
++use super::*;
++use crate::backend::{Backend, Buf};
++
++const HD: usize = 256;
++const NH: usize = 16;
++const NKV: usize = 2;
++const TOP: usize = 512;
++const STRIDE: usize = 1 + 4 * TOP + 4;
++
++fn floats(g: &dyn Backend, x: &[f32]) -> anyhow::Result<Buf> {
++    let b = g.zeros::<f32>(x.len())?;
++    g.put(x, &b, 0)?;
++    Ok(b)
++}
++
++/// Pooled keys as the kernels read them: fp16 where the cubin has QSA_HALF.
++fn pool_buf(g: &dyn Backend, x: &[f32]) -> anyhow::Result<Buf> {
++    if g.qsa_key_bytes() == 4 { return floats(g, x); }
++    let h: Vec<u16> = x.iter().map(|&v| half::f16::from_f32(v).to_bits()).collect();
++    let b = g.zeros::<u16>(h.len())?;
++    g.put(&h, &b, 0)?;
++    Ok(b)
++}
++
++fn random(n: usize, mut state: u32) -> Vec<f32> {
++    (0..n).map(|_| {
++        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
++        (state >> 8) as f32 * (1.0 / 8388608.0) - 1.0
++    }).collect()
++}
++
++// ±max in each 32-value block gives an exactly representable scale in every supported cache.
++fn kv(n: usize, seed: u32, mode: u32) -> Vec<f32> {
++    let max: f32 = match mode { 1 => 127.0 / 128.0, 2 => 7.0 / 8.0, _ => 0.75 };
++    let mut x = random(n, seed);
++    for b in x.chunks_exact_mut(32) {
++        for v in b.iter_mut() { *v = max.copysign(*v); }
++        b[0] = max;
++        b[1] = -max;
++    }
++    x
++}
++
++#[test]
++#[ignore = "CUDA device"]
++fn gather_matches_causal_reference() -> anyhow::Result<()> {
++    let gpu = Gpu::new(0)?;
++    assert!(gpu.qsa_tc, "not an RTX 20, or without STRATA_QSA_TC=1");
++    let g: &dyn Backend = &gpu;
++    for (pos, t) in [(0usize, 3usize), (2046, 9), (4093, 5)] {
++        let q = random(t * NH * HD, 17);
++        let gate = random(2 * q.len(), 23);
++        let nq = floats(g, &q)?;
++        let ng = floats(g, &gate)?;
++        let n = (pos + t) * NKV * HD;
++        let k = kv(n, 29, gpu.kv_k_mode);
++        let v = kv(n, 39, gpu.kv_v_mode);
++        let dk = floats(g, &k)?;
++        let dv = floats(g, &v)?;
++        let kc = g.zeros::<u16>(g.kv_words(n, HD))?;
++        let vc = g.zeros::<u16>(g.kv_words_v(n, HD))?;
++        let step = g.zeros::<i32>(2)?;
++        g.kv_store(dk.addr(), dv.addr(), kc.addr(), vc.addr(), NKV * HD, pos + t, step.addr(), HD)?;
++        g.put(&[pos as i32], &step, 0)?;
++        let mut sel = vec![0i32; t * STRIDE];
++        for (r, s) in sel.chunks_exact_mut(STRIDE).enumerate() {
++            let nb = (pos + r + 1) / 4;
++            if nb <= TOP { s[0] = -1; continue; }
++            let cells = (0..TOP).flat_map(|i| (0..4).map(move |d| 4 * (i * nb / TOP) + d))
++                .chain(4 * nb..=pos + r);
++            for (i, p) in cells.enumerate() { s[0] += 1; s[i + 1] = p as i32; }
++        }
++        let list = g.zeros::<i32>(sel.len())?;
++        g.put(&sel, &list, 0)?;
++        let out = g.zeros::<f32>(q.len())?;
++        let scale = 1.0 / (HD as f32).sqrt();
++        g.attn_prefill_gather(nq.addr(), kc.addr(), vc.addr(), ng.addr(), out.addr(), step.addr(), t, NH, NKV,
++                              HD, scale, list.addr(), STRIDE)?;
++        let got = g.get::<f32>(&out, 0, q.len())?;
++        let mut max_err = 0.0f64;
++        for (r, s) in sel.chunks_exact(STRIDE).enumerate() {
++            let len = if s[0] < 0 { pos + r + 1 } else { s[0] as usize };
++            for h in 0..NH {
++                let b = (r * NH + h) * HD;
++                let mut sum = [0.0f64; HD];
++                let mut norm = 0.0f64;
++                for i in 0..len {
++                    let p = if s[0] < 0 { i } else { s[i + 1] as usize };
++                    let j = (p * NKV + h / (NH / NKV)) * HD;
++                    let dot: f64 = (0..HD).map(|d| q[b + d] as f64 * k[j + d] as f64).sum();
++                    let weight = (dot * scale as f64).exp();
++                    norm += weight;
++                    for d in 0..HD { sum[d] += weight * v[j + d] as f64; }
++                }
++                for d in 0..HD {
++                    let want = sum[d] / norm / (1.0 + (-gate[2 * b + HD + d] as f64).exp());
++                    assert!(got[b + d].is_finite());
++                    max_err = max_err.max((got[b + d] as f64 - want).abs());
++                }
++            }
++        }
++        eprintln!("gather pos {pos}, {t} rows, max absolute error {max_err:e}");
++        assert!(max_err < 1e-5);
++    }
++    Ok(())
++}
++
++#[test]
++#[ignore = "CUDA device"]
++fn selection_matches_sorted_scores() -> anyhow::Result<()> {
++    let gpu = Gpu::new(0)?;
++    assert!(gpu.qsa_tc, "not an RTX 20, or without STRATA_QSA_TC=1");
++    let g: &dyn Backend = &gpu;
++    let (nbs, rows) = (65536usize, 64usize);
++    let pool = pool_buf(g, &random(nbs * 128, 19))?;
++    let score = g.zeros::<f32>(rows * nbs)?;
++    let list = g.zeros::<i32>(rows * STRIDE)?;
++    let step = g.zeros::<i32>(2)?;
++    for (pos, count, ties, offset) in [(2046usize, 17usize, false, 64usize), (262144 - rows, rows, false, 128),
++                                        (262144 - 3, 3, true, 0), (262143, 1, false, 0)] {
++        let queries = if ties { vec![0.0; count * 512] } else { random(count * 512, 97) };
++        let q = floats(g, &queries)?;
++        g.put(&[(pos - offset) as i32], &step, 0)?;
++        g.qsa_select(q.addr(), pool.addr(), score.addr(), list.addr(), 0, step.addr(), offset, count, nbs, TOP, STRIDE, 0, 0, false)?;
++        let scores = g.get::<f32>(&score, 0, count * nbs)?;
++        let got = g.get::<i32>(&list, 0, count * STRIDE)?;
++        gpu.qsa_score_launch(false, q.addr(), pool.addr(), score.addr(), step.addr(), offset, count, nbs, TOP)?;
++        let reference = g.get::<f32>(&score, 0, count * nbs)?;
++        let mut max_err = 0.0f32;
++        for r in 0..count {
++            let nb = (pos + r + 1) / 4;
++            let s = &got[r * STRIDE..][..STRIDE];
++            if nb <= TOP { assert_eq!(s[0], -1); continue; }
++            for i in r * nbs..r * nbs + nb {
++                assert!(scores[i].is_finite());
++                max_err = max_err.max((scores[i] - reference[i]).abs());
++            }
++            let mut ids: Vec<_> = (0..nb).collect();
++            ids.select_nth_unstable_by_key(TOP, |&i| (std::cmp::Reverse(scores[r * nbs + i].to_bits()), i));
++            ids.truncate(TOP);
++            ids.sort_unstable();
++            let want: Vec<_> = ids.iter().flat_map(|&i| 4 * i..4 * i + 4)
++                .chain(4 * nb..=pos + r).map(|i| i as i32).collect();
++            assert_eq!(s[0] as usize, want.len());
++            assert_eq!(&s[1..=want.len()], want.as_slice(), "row {r} at {pos}");
++        }
++        eprintln!("scores pos {pos}, {count} rows, max absolute error {max_err:e}");
++        assert!(max_err < 1e-5);
++    }
++    Ok(())
++}
+diff --git a/src/cuda/qsa_turing.cu b/src/cuda/qsa_turing.cu
+new file mode 100644
+index 0000000..9bba5ce
+--- /dev/null
++++ b/src/cuda/qsa_turing.cu
+@@ -0,0 +1,327 @@
++// Qwen4 sparse attention for Turing RTX. Appended after kernels.cu by NVRTC.
++// The generic kernels remain available for other layouts and comparisons.
++// By Marco Martini (marcomartini97/RustingStrata, branch qwen4-2080s-256k); bun-engine: QSA_HALF follows STRATA_QSA_F16.
++#if __CUDA_ARCH__ == 750 && !MMA_FMA
++#if QSA_F16
++#define QSA_HALF 1
++typedef u16 qpool_t;
++#else
++#define QSA_HALF 0
++typedef float qpool_t;
++#endif
++
++__device__ __forceinline__ unsigned qsa_half2(float a, float b) { return (unsigned)f2h(a) | ((unsigned)f2h(b) << 16); }
++
++// Four warps per CTA score 16 queries (4 index heads each) against 64 pooled keys.
++// Keep the leading fp16 and the rounded residual of every fp32 operand. Three tensor
++// products recover the cross terms, dropping only the product of the two residuals.
++// Reduction order and tensor core rounding can still change a close top-k decision.
++extern "C" __global__ void qsa_score_tc(const float* q, const qpool_t* pool, float* score, const int* step, int r0, int rows,
++                                        int nbs, int top) {
++    constexpr int K = 32, M = 64, N = 64, WM = 2, WN = 2;
++    constexpr int P = K + 8, WK = WM * 16, WQ = WN * 16, T = 32 * (M / WK) * (N / WQ), D = 128;
++    int tid = threadIdx.x, w = tid / 32, lane = tid % 32, r1 = blockIdx.y * (N / 4), b0 = blockIdx.x * M;
++    int p0 = step[0] + r0 + r1, n = min(rows - r1, N / 4), nbm = (p0 + n) / 4;
++    if (b0 >= nbm || nbm <= top) return;
++    int wb = w % (M / WK) * WK, wq = w / (M / WK) * WQ;
++    __shared__ __align__(16) u16 tmp[2 * (M + N) * P];
++    constexpr int SEP = (M + N) * P;
++    float c[WM][WN][2][4] = {};
++#pragma unroll
++    for (int k = 0; k < D; k += K) {
++        if (k) __syncthreads();
++#if QSA_HALF
++        // fp16 keys are exact operands: copied as stored, no residual (the key-residual product below goes too).
++#pragma unroll
++        for (int j = 0; j < M * K / 8 / T; j++) {
++            int i = tid + j * T, r = i / (K / 8), d = i % (K / 8) * 8, idx = b0 + r;
++            *(uint4*)(tmp + r * P + d) = idx < nbm ? *(const uint4*)(pool + (size_t)idx * D + k + d) : make_uint4(0, 0, 0, 0);
++        }
++#pragma unroll
++        for (int j = 0; j < N * K / 4 / T; j++) {
++            int i = tid + j * T, r = M + i / (K / 4), d = i % (K / 4) * 4, idx = r1 * 4 + r - M;
++            float4 a = idx < rows * 4 ? *(const float4*)(q + idx * D + k + d) : make_float4(0, 0, 0, 0);
++            uint2 h = make_uint2(qsa_half2(a.x, a.y), qsa_half2(a.z, a.w));
++            *(uint2*)(tmp + r * P + d) = h;
++            *(uint2*)(tmp + SEP + r * P + d) =
++                make_uint2(qsa_half2(a.x - h2f(h.x), a.y - h2f(h.x >> 16)), qsa_half2(a.z - h2f(h.y), a.w - h2f(h.y >> 16)));
++        }
++#else
++#pragma unroll
++        for (int j = 0; j < (M + N) * K / 4 / T; j++) {
++            int i = tid + j * T, r = i / (K / 4), d = i % (K / 4) * 4;
++            int idx = r < M ? b0 + r : r1 * 4 + r - M;
++            const float* src = r < M ? pool : q;
++            float4 a = idx < (r < M ? nbm : rows * 4) ? *(const float4*)(src + idx * D + k + d) : make_float4(0, 0, 0, 0);
++            uint2 h = make_uint2(qsa_half2(a.x, a.y), qsa_half2(a.z, a.w));
++            *(uint2*)(tmp + r * P + d) = h;
++            *(uint2*)(tmp + SEP + r * P + d) =
++                make_uint2(qsa_half2(a.x - h2f(h.x), a.y - h2f(h.x >> 16)), qsa_half2(a.z - h2f(h.y), a.w - h2f(h.y >> 16)));
++        }
++#endif
++        __syncthreads();
++#pragma unroll
++        for (int j = 0; j < K; j += 16) {
++            unsigned a[WM][4], b[WN][4], ad[WM][4], bd[WN][4];
++#pragma unroll
++            for (int i = 0; i < WM; i++) {
++                int o = (wb + i * 16 + lane % 16) * P + j + lane / 16 * 8;
++                ldsm4<P, true>(a[i], tmp + o);
++                if (!QSA_HALF) ldsm4<P, true>(ad[i], tmp + SEP + o);
++            }
++#pragma unroll
++            for (int i = 0; i < WN; i++) {
++                int o = (M + wq + i * 16 + lane % 16) * P + j + lane / 16 * 8;
++                ldsm4<P, true>(b[i], tmp + o);
++                ldsm4<P, true>(bd[i], tmp + SEP + o);
++            }
++#pragma unroll
++            for (int i = 0; i < WM; i++)
++#pragma unroll
++                for (int l = 0; l < WN; l++)
++#pragma unroll
++                    for (int t = 0; t < 2; t++) {
++                        mma16816(c[i][l][t], a[i][0], a[i][1], a[i][2], a[i][3], b[l][t], b[l][t + 2]);
++                        if (!QSA_HALF) mma16816(c[i][l][t], ad[i][0], ad[i][1], ad[i][2], ad[i][3], b[l][t], b[l][t + 2]);
++                        mma16816(c[i][l][t], a[i][0], a[i][1], a[i][2], a[i][3], bd[l][t], bd[l][t + 2]);
++                    }
++        }
++    }
++    // Four consecutive lanes hold scores for two queries against two keys. Each pair of
++    // adjacent lanes owns one query and stores a different key from the pair.
++    __syncthreads();
++    float* tile = (float*)tmp;
++#pragma unroll
++    for (int i = 0; i < WM; i++)
++#pragma unroll
++        for (int l = 0; l < WN; l++)
++#pragma unroll
++            for (int t = 0; t < 2; t++) {
++                int r = wq / 4 + l * 4 + t * 2 + ((lane >> 1) & 1);
++                int ki = wb + i * 16 + lane / 4 + (lane & 1) * 8;
++                float lo = fmaxf(c[i][l][t][0], 0.f) + fmaxf(c[i][l][t][1], 0.f);
++                float hi = fmaxf(c[i][l][t][2], 0.f) + fmaxf(c[i][l][t][3], 0.f);
++                float v = (lane & 1) ? hi : lo;
++                v += __shfl_xor_sync(0xffffffff, (lane & 1) ? lo : hi, 1);
++                tile[r * (M + 16) + ki] = v * 0.08838834764831845f;
++            }
++    __syncthreads();
++    for (int i = tid; i < n * M; i += T) {
++        int r = i / M, b = b0 + i % M;
++        int nb = (p0 + r + 1) / 4;
++        if (nb > top && b < nb) score[(size_t)(r1 + r) * nbs + b] = tile[r * (M + 16) + i % M];
++    }
++}
++
++// One CTA per row. Split each histogram bin eight ways to relieve contention
++// near the exponent of the most frequent scores. Suffix sums count scores strictly
++// above each bin. The last pass gives an exact cutoff and the number of ties to take.
++extern "C" __global__ void __launch_bounds__(1024)
++    qsa_select_list(const float* score, int* sel, const int* step, int r0, int nbs, int top, int sst) {
++    constexpr int H = 8;
++    const int r = blockIdx.x, pos = step[0] + r0 + r, nb = (pos + 1) / 4;
++    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
++    const unsigned* u = (const unsigned*)score + (size_t)r * nbs;
++    sel += (size_t)r * sst;
++    if (nb <= top) {
++        if (tid == 0) sel[0] = -1;
++        return;
++    }
++    __shared__ int hist[H * 256], sums[8], keep;
++    __shared__ unsigned cutoff;
++    unsigned thr = 0, hi = 0;
++    int kk = top;
++    for (int sh = 24; sh >= 0; sh -= 8) {
++        for (int i = tid; i < H * 256; i += 1024) hist[i] = 0;
++        __syncthreads();
++        for (int i = tid; i < nb; i += 1024) {
++            unsigned v = u[i];
++            if ((v & hi) == thr) atomicAdd(&hist[((v >> sh) & 255u) * H + tid % H], 1);
++        }
++        __syncthreads();
++        int freq = 0, above = 0;
++        if (tid < 256) {
++#pragma unroll
++            for (int i = 0; i < H; ++i) freq += hist[tid * H + i];
++            int x = freq;
++#pragma unroll
++            for (int i = 1; i < 32; i *= 2) {
++                int y = __shfl_down_sync(0xffffffff, x, i);
++                if (lane + i < 32) x += y;
++            }
++            above = x - freq;
++            if (lane == 0) sums[warp] = x;
++        }
++        __syncthreads();
++        if (tid < 8) {
++            int v = sums[tid], x = v;
++#pragma unroll
++            for (int i = 1; i < 8; i *= 2) {
++                int y = __shfl_down_sync(255, x, i);
++                if (lane + i < 8) x += y;
++            }
++            sums[tid] = x - v;
++        }
++        __syncthreads();
++        if (tid < 256) {
++            above += sums[warp];
++            if (above < kk && kk <= above + freq) {
++                cutoff = thr | ((unsigned)tid << sh);
++                keep = kk - above;
++            }
++        }
++        __syncthreads();
++        thr = cutoff;
++        kk = keep;
++        hi |= 255u << sh;
++    }
++    // Read scores coalesced, then compact the ballots in increasing block order.
++    // 65536 scores at most. Each thread scans zero, one or two groups of 32.
++    __shared__ unsigned greater[2048], equal[2048];
++    const int groups = (nb + 31) >> 5;
++    for (int i = tid; i < groups * 32; i += 1024) {
++        unsigned v = i < nb ? u[i] : 0;
++        unsigned gt = __ballot_sync(0xffffffff, v > thr);
++        unsigned eq = __ballot_sync(0xffffffff, i < nb && v == thr);
++        if (!lane) {
++            greater[i >> 5] = gt;
++            equal[i >> 5] = eq;
++        }
++    }
++    __syncthreads();
++    unsigned gt0 = tid * 2 < groups ? greater[tid * 2] : 0;
++    unsigned eq0 = tid * 2 < groups ? equal[tid * 2] : 0;
++    unsigned gt1 = tid * 2 + 1 < groups ? greater[tid * 2 + 1] : 0;
++    unsigned eq1 = tid * 2 + 1 < groups ? equal[tid * 2 + 1] : 0;
++    int unused;
++    unsigned gt = block_scan(__popc(gt0) + __popc(gt1), &unused);
++    unsigned eq = block_scan(__popc(eq0) + __popc(eq1), &unused);
++    for (int j = 0; j < 2; j++) {
++        unsigned a = j ? gt1 : gt0, b = j ? eq1 : eq0;
++        for (unsigned v = a | b; v; v &= v - 1) {
++            int i = __ffs(v) - 1;
++            int o = gt + min(eq, (unsigned)kk);
++            if ((a >> i) & 1u) gt++;
++            else if (eq++ >= kk) continue;
++            int base = 4 * (64 * tid + 32 * j + i);
++            for (int m = 0; m < 4; m++) sel[1 + 4 * o + m] = base + m;
++        }
++    }
++    if (4 * nb + tid <= pos) sel[1 + 4 * top + tid] = 4 * nb + tid;
++    if (tid == 0) sel[0] = 4 * top + pos + 1 - 4 * nb;
++}
++
++// Convert the 16 keys x 8 heads score fragment into the right operand of V^T P.
++__device__ __forceinline__ unsigned qsa_transpose(u32 p, int lane) {
++    int a = (lane % 4) * 8 + lane / 8;
++    unsigned lo = __shfl_sync(0xffffffff, p, a), hi = __shfl_sync(0xffffffff, p, a + 4);
++    return __byte_perm(lo, hi, (lane & 4) ? 0x7632 : 0x5410);
++}
++// One warp per query row and KV head. Reuse each selected K and V over all
++// eight query heads. A lane owns two heads and 32 output features. The entire
++// online softmax, including the output accumulators, stays in registers.
++extern "C" __global__ void attn_gather_tc(const float* q, const u16* kc, const u16* vc, const float* qg, float* out,
++                                          const int* step, int nh, int nkv, float scale, const int* sel, int sst) {
++    int row = blockIdx.x, kvh = blockIdx.y;
++    int lane = threadIdx.x & 31, g = lane / 4, t = lane % 4;
++    int h0 = row * nh + kvh * 8;
++    const int* list = sel + (size_t)row * sst;
++    bool dense = list[0] < 0;
++    int n = dense ? step[0] + row + 1 : list[0];
++    // Permute the contracting dimension identically in K and Q so each load
++    // dequantizes eight neighboring elements in one KV quantization block.
++    // Use a second MMA for the low half of Q and of the softmax probabilities.
++    unsigned b[32], br[32];
++#pragma unroll
++    for (int j = 0; j < 32; j++) {
++        float2 x = *(const float2*)(q + (h0 + g) * 256 + j / 4 * 32 + 8 * t + (j % 4) * 2);
++        b[j] = qsa_half2(x.x, x.y);
++        br[j] = qsa_half2(x.x - h2f(b[j]), x.y - h2f(b[j] >> 16));
++    }
++    float acc[16][4] = {};
++    float mx[2] = {-INFINITY, -INFINITY}, sum[2] = {0, 0};
++    for (int start = 0; start < n; start += 16) {
++        int p0 = start + g < n ? (dense ? start + g : list[start + g + 1]) : 0;
++        int p1 = start + g + 8 < n ? (dense ? start + g + 8 : list[start + g + 9]) : 0;
++        float s[4] = {};
++#pragma unroll
++        for (int j = 0; j < 8; j++) {
++            unsigned k0[4], k1[4];
++            ldkv<K_MODE, 8, TQ_KBITS>(kc, ((size_t)p0 * nkv + kvh) * 256 + j * 32 + t * 8, 256, k0);
++            ldkv<K_MODE, 8, TQ_KBITS>(kc, ((size_t)p1 * nkv + kvh) * 256 + j * 32 + t * 8, 256, k1);
++#pragma unroll
++            for (int a = 0; a < 4; a += 2) {
++                mma16816(s, k0[a], k1[a], k0[a + 1], k1[a + 1], b[4 * j + a], b[4 * j + a + 1]);
++                mma16816(s, k0[a], k1[a], k0[a + 1], k1[a + 1], br[4 * j + a], br[4 * j + a + 1]);
++            }
++        }
++        // The V operand needs pairs of keys per lane. Load natural rows then
++        // interleave their halves, avoiding a shared memory transpose.
++        int pv[4];
++#pragma unroll
++        for (int i = 0; i < 4; i++) {
++            int u = start + t * 2 + i % 2 + i / 2 * 8;
++            pv[i] = u < n ? (dense ? u : list[1 + u]) : 0;
++        }
++        // Mask padded keys before reducing the maximum. Sum across the
++        // eight lanes for each head just once, after processing all tiles.
++        float resc[2];
++#pragma unroll
++        for (int i = 0; i < 2; i++) {
++            float a = start + g < n ? s[i] * scale : -INFINITY;
++            float b0 = start + g + 8 < n ? s[i + 2] * scale : -INFINITY;
++            float m = fmaxf(mx[i], fmaxf(a, b0));
++#pragma unroll
++            for (int j = 16; j >= 4; j /= 2) m = fmaxf(m, __shfl_xor_sync(0xffffffff, m, j));
++            resc[i] = __expf(mx[i] - m);
++            s[i] = __expf(a - m);
++            s[i + 2] = __expf(b0 - m);
++            sum[i] = sum[i] * resc[i] + (s[i] + s[i + 2]);
++            mx[i] = m;
++        }
++        unsigned pr0 = qsa_half2(s[0], s[1]), pr1 = qsa_half2(s[2], s[3]);
++        unsigned lo = qsa_transpose(pr0, lane), hi = qsa_transpose(pr1, lane);
++        unsigned lo2, hi2;
++        lo2 = qsa_transpose(qsa_half2(s[0] - h2f(pr0), s[1] - h2f(pr0 >> 16)), lane);
++        hi2 = qsa_transpose(qsa_half2(s[2] - h2f(pr1), s[3] - h2f(pr1 >> 16)), lane);
++
++#pragma unroll
++        for (int j = 0; j < 4; j++) {
++            unsigned v[4][4];
++#pragma unroll
++            for (int i = 0; i < 4; i++)
++                ldkv<V_MODE, 8, TQ_VBITS>(vc, ((size_t)pv[i] * nkv + kvh) * 256 + j * 64 + g * 8, 256, v[i]);
++#pragma unroll
++            for (int a = 0; a < 4; a++) {
++                unsigned v0 = __byte_perm(v[0][a], v[1][a], 0x5410);
++                unsigned v1 = __byte_perm(v[0][a], v[1][a], 0x7632);
++                unsigned v2 = __byte_perm(v[2][a], v[3][a], 0x5410);
++                unsigned v3 = __byte_perm(v[2][a], v[3][a], 0x7632);
++                // Accumulating into a large running sum inside MMA truncates small
++                // updates. Compute a tile locally and fold it in with fp32 FMA.
++                float tile[4] = {};
++                mma16816(tile, v0, v1, v2, v3, lo, hi);
++                mma16816(tile, v0, v1, v2, v3, lo2, hi2);
++                for (int i = 0; i < 4; i++) acc[j * 4 + a][i] = fmaf(acc[j * 4 + a][i], resc[i & 1], tile[i]);
++            }
++        }
++    }
++#pragma unroll
++    for (int j = 16; j >= 4; j /= 2)
++        for (int i = 0; i < 2; i++) sum[i] += __shfl_xor_sync(0xffffffff, sum[i], j);
++#pragma unroll
++    for (int h = 0; h < 2; h++) {
++        int hh = h0 + 2 * t + h;
++        float inv = 1.0f / sum[h];
++#pragma unroll
++        for (int j = 0; j < 4; j++) {
++            int d = j * 64 + g * 8;
++            for (int i = 0; i < 8; i++) {
++                float gate = qg ? sigmoid(qg[hh * 512 + 256 + d + i]) : 1.f;
++                out[hh * 256 + d + i] = gate * acc[j * 4 + i / 2][(i % 2) * 2 + h] * inv;
++            }
++        }
++    }
++}
++
++#endif
