@@ -9,7 +9,7 @@ fixed part of its memory ("vram"): then both models compute on it in turns. All 
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
-  --llama   this time every Qwen4 of the file (rusting, strata) runs on llama.cpp instead, with the settings of "start qwen --engine llama.cpp"
+  --llama   this time every Qwen4 and Muse of the file runs on llama.cpp instead, Qwen4 with the settings of "start qwen --llama"
             and the window of the file; options that only the other engine knows are left out. The file stays as it is
 In the background, and with single models loaded and unloaded while it runs: bin/bun-engine (start pool, pool load|unload|swap).
 
@@ -17,7 +17,8 @@ FILE (default runs/pools.json):
   {"port": 8000,
    "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
    "pools": {"NAME": {"engine": "rusting | strata | cluster | muse | ternary | fpga | embed | speak",
-                                          (Qwen4: rusting = RustingStrata, the standard; strata; cluster = llama.cpp. muse: llama.cpp too;
+                                          (rusting = RustingStrata, the standard: Qwen4, or Muse with "args": ["--muse"]; strata: Qwen4;
+                                          on llama.cpp: cluster = Qwen4, muse = Muse;
                                           fpga: bun-engine's own engine, the ternary AitherZeal, on "boards", or without them on the CPU;
                                           board: the same, only with boards)
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
@@ -26,7 +27,7 @@ FILE (default runs/pools.json):
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
-                      "model": "",        muse, fpga: a GGUF file; ternary: a file or org/repo
+                      "model": "",        Muse, fpga: a GGUF file; ternary: a file or org/repo
                       "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
                                           share). Requests go there first; this PC's model answers when it is busy, off or already has one
                       "env": {}},
@@ -100,11 +101,16 @@ def rusting_tuned(cards):
 
 
 def llama_args(words=()):
-    """the options of Qwen4 on llama.cpp ("cluster"): those of "start qwen --engine llama.cpp", then these"""
+    """the options of Qwen4 on llama.cpp ("cluster"): those of "start qwen --llama", then these"""
     usual = list(engine_choice.ENGINES["qwen"]["llama.cpp"][1][1:])
     if any(w.split("=")[0] == "--ctx" for w in words):
         del usual[usual.index("--ctx"):usual.index("--ctx") + 2]
     return usual + list(words)
+
+
+def is_muse(p):
+    """is this entry of the file Muse, on whatever engine?"""
+    return p.get("engine") == "muse" or p.get("engine") == "rusting" and "--muse" in p.get("args", [])
 
 
 def on_llama(cfg):
@@ -121,8 +127,9 @@ def on_llama(cfg):
                 window += words[i:i + n]
                 i += n or 1
             quant = {k: v for k, v in p.get("env", {}).items() if k == "QUANT_NAME"}
-            left = [a for a in args if a not in window] + ["%s=%s" % x for x in p.get("env", {}).items() if x[0] not in quant]
-            models[name] = dict({k: v for k, v in p.items() if k not in ("args", "env")}, engine="cluster", args=llama_args(window), **({"env": quant} if quant else {}))
+            muse = is_muse(p)
+            left = [a for a in args if a not in window and a != "--muse"] + ["%s=%s" % x for x in p.get("env", {}).items() if x[0] not in quant]
+            models[name] = dict({k: v for k, v in p.items() if k not in ("args", "env")}, engine="muse" if muse else "cluster", args=window if muse else llama_args(window), **({"env": quant} if quant else {}))
             if left and not p.get("off"):
                 notes.append("%s: on llama.cpp now, without %s" % (name, " ".join(left)))
     return dict(cfg, pools=models), notes
@@ -268,7 +275,7 @@ def plan(cfg, gpus, boards, phys):
         if engine == "embed" and len(p.get("gpus", [])) > 1:
             die("%s: the embed engine takes one GPU or none" % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
-            die('%s: "vram" is a number of MiB (at least 500), for cluster (Qwen4 on llama.cpp: pool add --llama) and muse, and not together with "--vram"' % name)
+            die('%s: "vram" is a number of MiB (at least 500), for llama.cpp (cluster, muse; pool add --llama), and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
             die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
         for g in p.get("gpus", []):
@@ -335,6 +342,8 @@ def plan(cfg, gpus, boards, phys):
             env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
             del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
             few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
+            if is_muse(p) and p.get("model"):
+                env["MUSE_MODEL"] = p["model"]
             cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail

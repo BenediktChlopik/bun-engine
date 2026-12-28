@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Which engine "bun-engine start qwen" and "start muse --fast" use: the one that was faster in "bun-engine bench qwen --report" (muse) on
-these cards. Without a measurement, or with other cards than then, it is the usual engine. The file: runs/engines.json.
+"""The engines behind "bun-engine start qwen" and "start muse", the usual one first: RustingStrata. What "bun-engine bench qwen --report" measured is
+kept in runs/engines.json; if another engine was faster on these cards, "start qwen" says so, and "start muse --fast" takes the faster of its two.
 
 Only settings that give the same model and window compete. The score is the speed over one turn of an agent, TURN = tokens read and written,
 because an engine that writes fast but reads slowly keeps you waiting too.
@@ -15,11 +15,13 @@ FAST_MODEL = "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf"
 WINDOW = ["--ctx", "262144"]  # Strata's own default; llama.cpp has to be told
 # what is started: {setting of benchmarks/measure.py: (short name, words for bin/bun-engine, variables)}; the first one is the usual engine
 ENGINES = {
-    "qwen": {"strata": ("strata", ["strata", "run"], {}),
+    "qwen": {"rustingstrata": ("rusting", ["rusting", "run"], {}),  # its own default is the same window
+             "strata": ("strata", ["strata", "run"], {}),
              "strata, our build": ("strata-own", ["strata", "run", "--own"], {}),
              "llama.cpp": ("llama.cpp", ["cluster", "--mtp", *WINDOW], {}),
-             "llama.cpp, tandem": ("tandem", ["cluster", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"}),
-             "rustingstrata": ("rusting", ["rusting", "run"], {})},  # its own default is the same window
+             "llama.cpp, tandem": ("tandem", ["cluster", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"})},
+    "muse": {"rustingstrata": ("rusting", ["rusting", "run", "--muse"], {}),
+             "llama.cpp": ("llama.cpp", ["muse"], {})},
     "muse --fast": {"3-bit fast": ("llama.cpp", ["muse", "--fast"], {}),
                     "3-bit in Strata": ("strata", ["muse", "--strata"], {"MUSE_MODEL": ROOT + "/models/muse-glimmer-1.5/" + FAST_MODEL})},
 }
@@ -83,6 +85,19 @@ def for_rusting(extra):
     if gpu is None:
         return extra
     return [w for i in range(0, len(extra), 2) if extra[i] not in ("--main", "--helpers") for w in extra[i:i + 2]] + ["--main", gpu]
+
+
+def foreign(words, muse=False):
+    """those options (before "--") that RustingStrata's launcher does not know: they are meant for the engine that this model had before"""
+    import rusting
+    known = {s for a in rusting.run_parser("run")._actions for s in a.option_strings} | {"--no-wait", "--foreground"}
+    known -= set(rusting.QWEN_ONLY) if muse else set()
+    out = []
+    for i, w in enumerate(words):
+        flag, _, value = w.partition("=")
+        if flag.startswith("-") and (flag not in known or flag == "--kv" and "_" in (value or "".join(words[i + 1:i + 2]))):  # q4_0 and q8_0: Strata's and llama.cpp's names
+            out.append(flag)
+    return out
 
 
 def by_engine(what, engine):

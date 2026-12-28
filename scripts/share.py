@@ -5,7 +5,8 @@ as long as nobody here needs it. Linux, NVIDIA.
   run      loads the model while the card is free and gives the card back as soon as a game (or another program) wants it: the model is ended, its
            video memory, RAM and CPU threads are free again. When the game is over the model comes back by itself.
            In the background: bin/bun-engine start share. Options:
-             --engine E     strata (default, Qwen4), rusting (Qwen4) or muse;  the engine's own options go behind "--"
+             --engine E     rusting (default: Qwen4; Muse with "-- --muse"), strata (Qwen4) or muse (Muse on llama.cpp);  the engine's own options
+                            go behind "--"
              --gpu N        the card as nvidia-smi counts (default: the one with the most memory)
              --port N       8100. The address of this PC in the network goes into Q4_HOST, and then a key is needed (bin/bun-engine users add NAME)
              --after MIN    so many minutes without a game before the model is loaded again (2)
@@ -204,7 +205,7 @@ class Watch(threading.Thread):
 def options(argv):
     cut = argv.index("--") if "--" in argv else len(argv)
     ap = argparse.ArgumentParser(prog="bin/bun-engine share run", add_help=False, allow_abbrev=False)
-    ap.add_argument("--engine", choices=sorted(ENGINES), default="strata")
+    ap.add_argument("--engine", choices=sorted(ENGINES), default=pools.STANDARD)
     ap.add_argument("--gpu", type=int)
     ap.add_argument("--port", type=int, default=8100)
     ap.add_argument("--after", type=float, default=2)
@@ -245,7 +246,7 @@ def current():
 
 def run(argv):
     o = options(argv)
-    name, host = ENGINES[o.engine], os.environ.get("Q4_HOST") or "127.0.0.1"
+    name, host = "muse" if "--muse" in o.args else ENGINES[o.engine], os.environ.get("Q4_HOST") or "127.0.0.1"
     model = {"engine": o.engine, "gpus": [o.gpu], **({"args": o.args} if o.args else {})}
     (job,), warnings = pools.plan({"pools": {name: model}}, *pools.this_pc())
     pools.show([job], warnings)

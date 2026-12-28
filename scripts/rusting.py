@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qwen4-35B-A3B on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), the third engine, for the GTX 1660, RTX 2060 and RTX 3060.
+"""Qwen4-35B-A3B and Muse on RustingStrata (third_party/rustingstrata, by Vasyl Trefilov), the standard engine, for the GTX 1660, RTX 2060 and RTX 3060.
 
 usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
        bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
@@ -19,6 +19,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      for another disk, DEEPSEEK_MODEL=/path for the first file of another build). Every card is used (--main N: one). Greedy decoding only, and none of
                      the switches below that are about Qwen4. Never run with the real model
                      On two PCs: "bin/bun-engine cluster --deepseek [USER@]OTHER_PC"
+       --muse        Muse Glimmer 1.5 30B instead of Qwen4 (first "bin/bun-engine download muse", 11.7 GB; MUSE_MODEL = another file). Every card is
+                     used, the largest first (--main N: one); what does not fit is computed by the CPU. The window lies in RAM without compression
+                     (about 27 KB a token) and its attention is computed by the CPU: slower the longer the chat. Without --ctx it is 65536 tokens
+                     below 24 GB of RAM, else 262144. One request at a time, no temperature, and an answer appears when it is complete. None
+                     of the options for Qwen4 below. Never run with the real model. On llama.cpp: "bin/bun-engine start muse --llama"
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
                      "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
@@ -95,6 +100,11 @@ BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-
 LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders 2 and 3: a loop adapter each (patch 27)
 # Qwen4's image reader, a file of its own: from "download vision", or the one of the AitherZeal model (the same file)
 VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for folder in ("vision", "qwen4-ternary")]
+MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
+MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
+MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--keep-thinking", "--kv", "--kv-host", "--chunk", "--spec",
+             "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
@@ -150,6 +160,25 @@ def deepseek():
     """(first file of DeepSeek, its Engram table)"""
     first = os.environ.get("DEEPSEEK_MODEL") or DEEPSEEK_DIR + "/" + DEEPSEEK_FILES[0][0]  # RUSTING_MODEL is Qwen4's
     return first, os.path.join(os.path.dirname(first), DEEPSEEK_ENGRAM)
+
+
+def muse():
+    return os.environ.get("MUSE_MODEL") or MUSE
+
+
+def muse_env(a, use, env):
+    """what the engine reads about Muse: the threads, and with several cards how much of its weights each one takes before the next has its turn"""
+    import dual
+    out = {"RAYON_NUM_THREADS": str(a.threads or len(dual.cores()))}
+    if len(use) > 1:  # below what the margin leaves, or the engine would never go on to the next card
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+            free = {int(x.split(",")[0]): int(x.split(",")[1]) for x in r.stdout.splitlines() if x.strip()}
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            free = {}
+        room = min(free.get(n, size) for n, _, size in use[:-1]) - (a.vram_margin or MUSE_MARGIN) - 300
+        out["STRATA_DS_ROOM_GB"] = "%.2f" % (max(room, 0) * 2**20 / 1e9)
+    return {k: v for k, v in out.items() if k not in env}
 
 
 def cards():
@@ -225,6 +254,7 @@ def run_parser(what):
         return ap
     if what == "run":
         ap.add_argument("--deepseek", action="store_true")
+        ap.add_argument("--muse", action="store_true")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))
@@ -297,12 +327,14 @@ def slot_drafts(size, many, window, plain=False):
     return many > 1 and bool(window) and SMALL < size < LARGE and not plain
 
 
-def ready_to_run(ds=False):
+def ready_to_run(ds=False, muses=False):
     if not os.path.isfile(BIN):
         die("not built yet: bin/bun-engine rusting build")
     if ds:
         for file in deepseek():
             os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)
+    elif muses:
+        os.path.isfile(muse()) or die("no model at %s: bin/bun-engine download muse" % muse())
     elif not os.path.isfile(model()):
         die("no model at %s: bin/bun-engine download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
 
@@ -336,15 +368,24 @@ def start(argv, what):
     ds = getattr(a, "deepseek", False)
     if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or (a.parallel or 1) > 1):
         die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp and --parallel are for Qwen4, not for --deepseek")
+    muses = getattr(a, "muse", False)
+    if muses:
+        wrong = [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
+        if ds or wrong or (a.parallel or 1) > 1:
+            die("not together with --muse: %s" % ", ".join((["--deepseek"] if ds else []) + wrong + (["--parallel"] if (a.parallel or 1) > 1 else [])))
+        if not any(x.split("=")[0] == "--ctx" for x in argv[:cut]) and ram_gib() < FEW_RAM:
+            a.ctx = MUSE_WINDOW
     found = cards()
+    if muses and a.main is None and a.cards in (None, "all") and found:  # its weights fill the cards in this order, and the fast card should hold the most
+        a.cards = ",".join(str(c[0]) for c in sorted(found, key=lambda c: ("GTX 16" in c[1].upper(), -c[2])))
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
     use = picked(a, found)
     if what == "run" and a.split and len(use) < 2:
         die("--split is for a model on several cards: --cards 0,1")
-    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else model(), "--ctx", str(a.ctx)]
+    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else muse() if muses else model(), "--ctx", str(a.ctx)]
     if what == "run":
-        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "deepseek" if ds else "qwen4"]
+        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "deepseek" if ds else "muse" if muses else "qwen4"]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
@@ -358,7 +399,10 @@ def start(argv, what):
     want = {"--kv": "q4"} if a.fast else {}
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
     many = max(a.parallel or 1, 1) if what == "run" else 1
-    usual = () if ds else long_window(a.ctx * many, size, a.plain or what == "calibrate" and size <= SMALL)
+    qwen = not ds and not muses  # our switches and the drafts are made for it
+    if muses:
+        want["--vram-margin"] = str(MUSE_MARGIN)
+    usual = () if not qwen else long_window(a.ctx * many, size, a.plain or what == "calibrate" and size <= SMALL)
     for flag, value in usual:
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
@@ -368,7 +412,7 @@ def start(argv, what):
             want["--spec-type"] = "ngram-mod"
         own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
         slots = slot_drafts(size, many, usual, a.plain)
-        if a.mtp is None and not ds and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
+        if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
             want["--mtp"] = "4" if specfit else "1"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
@@ -379,7 +423,7 @@ def start(argv, what):
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
         theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), None)
-        reader = None if ds or theirs else image_reader(a.vision)
+        reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
             cmd += ["--mmproj", reader]
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
@@ -399,15 +443,17 @@ def start(argv, what):
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
         given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
-        if not a.plain and not ds:
+        if muses:
+            mine.update(muse_env(a, use, env))
+        if not a.plain and qwen:
             mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
-        if many > 1 and not a.plain and not ds and (a.mtp or slots and a.mtp is None):
+        if many > 1 and not a.plain and qwen and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
-        if not a.plain and not ds and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
+        if not a.plain and qwen and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
             cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
         # Earlier replies keep the model's own tokens, so their thinking is not read again; 2: also where the program leaves it out. Not with a
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
-        if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and not ds and "STRATA_KEEP_THINKING" not in env:
+        if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
@@ -416,7 +462,9 @@ def start(argv, what):
     env = card_env(use, env)
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
-    if what == "run" and not ds:
+    if what == "run" and muses:
+        print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
+    if what == "run" and qwen:
         print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if mine:
@@ -424,12 +472,12 @@ def start(argv, what):
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return
-    ready_to_run(ds)
+    ready_to_run(ds, muses)
     if what == "run" and a.boards and not os.path.isfile(BOARDS):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     if what == "run" and a.loops and not os.path.isfile("%s/%d/loop_adapter_mlx.safetensors" % (LOOPS, a.loops)):
         die("no loop adapter in %s/%d: bin/bun-engine download loops" % (LOOPS, a.loops))
-    if what == "run" and not ds and reader not in (None, "none") and not os.path.isfile(reader):
+    if what == "run" and qwen and reader not in (None, "none") and not os.path.isfile(reader):
         die("no image reader at %s: bin/bun-engine download vision" % reader)
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)

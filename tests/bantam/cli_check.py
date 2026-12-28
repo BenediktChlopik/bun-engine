@@ -276,7 +276,7 @@ def pool_checks(d, env, cli):
     check("pool add: a card this PC does not have is refused", r.returncode != 0 and "no GPU 5" in r.stderr and "gone" not in cfg()["gpu_pools"], out(r))
     r = cli("model", "add", "muse", "--pool", "big", "--", "--ctx", "4096")
     check("model add: saved for the next start", r.returncode == 0 and "bun-engine start pool" in r.stdout
-          and cfg()["pools"]["muse"] == {"engine": "muse", "gpus": "big", "args": ["--ctx", "4096"]}, out(r))
+          and cfg()["pools"]["muse"] == {"engine": "rusting", "gpus": "big", "args": ["--muse", "--ctx", "4096"]}, out(r))
     r = cli("model", "add", "qwen", "--pool", "big")
     check("model add: two models on one card are refused, with the way out", r.returncode != 0 and "GPU 0 is in" in r.stderr
           and "--off" in r.stderr and "qwen" not in cfg()["pools"], out(r))
@@ -287,7 +287,7 @@ def pool_checks(d, env, cli):
     r = cli("start", "pool")
     check("start pool: ready behind one address", r.returncode == 0 and "ready   : muse" in r.stdout and url + "/v1" in r.stdout, out(r))
     code, muse = ask("muse")
-    check("a request reaches the model it names", code == 200 and muse["args"][:3] == ["muse", "--ctx", "4096"] and "--port" in muse["args"] and muse["gpus"] == "0", muse)
+    check("a request reaches the model it names", code == 200 and muse["args"][:4] == ["rusting", "run", "--main", "0"] and " --muse --ctx 4096 --port " in " ".join(muse["args"]), muse)
     code, got = ask("qwen")
     check("a model that is not loaded: 503 that says so", code == 503 and "not loaded" in got["error"]["message"], got)
     r = cli("status")
@@ -372,9 +372,9 @@ def pool_checks(d, env, cli):
     r = cli("pool", "add", "qwen4", "--llama", "--gpus", "1", "--vram", "4000", "--cores", "1", "--off", "--", "--ctx", "8192", "--no-ngram")
     check("... own options win, and it can share a card", r.returncode == 0 and cfg()["pools"]["qwen4"]["args"] == ["--mtp", "--ctx", "8192", "--no-ngram"] and cfg()["pools"]["qwen4"]["vram"] == 4000, out(r))
     cli("model", "remove", "qwen4")
-    r = [cli("pool", "add", "q5", "--llama", "--engine", "strata", "--gpus", "1"), cli("pool", "add", "embed", "--llama", "--off"), cli("start", "qwen", "--llama"), cli("pool", "add", "q5", "--gpus", "1", "--engine", "rusting", "--vram", "4000")]
-    check("... not with another engine or model; start qwen names its own word; a shared card names --llama", all(x.returncode for x in r) and "no --engine" in r[0].stderr
-          and "the name embed" in r[1].stderr and "--engine llama.cpp" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
+    r = [cli("pool", "add", "q5", "--llama", "--engine", "strata", "--gpus", "1"), cli("pool", "add", "embed", "--llama", "--off"), cli("start", "embed", "--llama"), cli("pool", "add", "q5", "--gpus", "1", "--engine", "rusting", "--vram", "4000")]
+    check("... not with another engine or model; a shared card names --llama", all(x.returncode for x in r) and "no --engine" in r[0].stderr
+          and "the name embed" in r[1].stderr and "qwen, muse and pool" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
     r = cli("pool", "add", "qwen-own", "--label", "mine", "--gpus", "1", "--cores", "1", "--off")
     check("... files of one's own (--label) stay with Strata", r.returncode == 0 and cfg()["pools"]["qwen-own"]["engine"] == "strata", out(r))
     cli("model", "remove", "qwen-own")
@@ -431,7 +431,8 @@ def pool_checks(d, env, cli):
     check("pool mode per-card: Muse on the fastest card, Qwen4 on the next, the old file kept", r.returncode == 0 and got["muse"]["gpus"] == [2]
           and got["qwen"] == {"engine": "rusting", "gpus": [0]} and "off" not in got["muse"] and os.path.exists(file + ".bak") and "RustingStrata" in r.stdout, out(r))
     r = cli("pool", "mode", "per-card", "--llama")
-    check("... --llama: Qwen4 on llama.cpp", r.returncode == 0 and cfg()["pools"]["qwen"] == {"engine": "cluster", "gpus": [0], "args": llama} and "qwen    : llama.cpp" in r.stdout, out(r))
+    check("... --llama: Qwen4 on llama.cpp", r.returncode == 0 and cfg()["pools"]["qwen"] == {"engine": "cluster", "gpus": [0], "args": llama} and "engine  : llama.cpp" in r.stdout
+          and cfg()["pools"]["muse"] == {"engine": "muse", "gpus": [2], "args": ["--ctx", "16384"]}, out(r))
     r = cli("pool", "mode", "bundled", "--llama")
     check("... also with all cards, the fastest first; not together with --engine rusting", r.returncode == 0 and cfg()["pools"]["qwen"]["gpus"] == [2, 0, 1]
           and "not both" in cli("pool", "mode", "bundled", "--llama", "--engine", "rusting").stderr, out(r))
@@ -547,13 +548,15 @@ def engine_checks(d, env, cli):
         return r, " ".join(words).replace("--port " + port, "--port P"), shown
 
     r, words, _ = begun("qwen")
-    check("engine: without a measurement qwen is Strata", r.returncode == 0 and words == "strata run --port P", r.stdout + r.stderr + words)
+    check("engine: qwen is RustingStrata", r.returncode == 0 and words == "rusting run --port P", r.stdout + r.stderr + words)
+    check("engine: muse too; --llama and options of its launcher mean llama.cpp", begun("muse")[1] == "rusting run --muse --port P" and begun("muse", "--llama")[1] == "muse --port P"
+          and begun("muse", "--fast")[1] == "muse --fast --port P" and begun("muse", "--ctx", "8192", "--glimmer15")[1] == "muse --port P --ctx 8192 --glimmer15")
     note("tandem", "llama.cpp, tandem")
     r, words, shown = begun("qwen")
-    check("engine: the faster one of the measurement is taken, and said", words == "cluster --mtp --ctx 262144 --port P" and "tandem, the fastest here" in r.stdout
-          and "engine tandem" in shown and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
-    check("... with another window", begun("qwen", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
-    check("... --engine strata is the usual one", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
+    check("engine: another one that was measured to be faster is named, not taken", words == "rusting run --port P" and "tandem was faster on this PC" in r.stdout
+          and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
+    check("... --llama, with another window", begun("qwen", "--llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
+    check("... --engine strata", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
           and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1"
@@ -561,8 +564,8 @@ def engine_checks(d, env, cli):
     check("... an option only Strata knows means Strata", begun("qwen", "--kv", "q4_0")[1] == "strata run --port P --kv q4_0")
     note("tandem", "llama.cpp, tandem", ["0, another card"])
     r, words, shown = begun("qwen")
-    check("... measured with other cards: the usual one", words == "strata run --port P" and "measured with other cards" in shown, words + shown)
-    check("--users: each engine's own word", begun("qwen", "--users", "2")[1] == "strata run --port P --parallel 2"
+    check("... measured with other cards: said in the status", words == "rusting run --port P" and "measured with other cards" in shown, words + shown)
+    check("--users: each engine's own word", begun("qwen", "--users", "2")[1] == "rusting run --port P --parallel 2"
           and begun("muse", "--users", "3")[1] == "muse --port P --users 3" and begun("rusting", "--users", "2")[1] == "rusting run --port P --parallel 2")
     adapter = d + "/adapter.gguf"
     open(adapter, "w").close()
@@ -632,7 +635,7 @@ def main():
         try:
             r = cli("start", "muse", "--port", port, "--ctx", "4096")
             check("start returns when the server answers", r.returncode == 0 and "ready   : http://127.0.0.1:%s/v1" % port in r.stdout, r.stdout + r.stderr)
-            check("the server got its options and the port", started() == ["muse", "--port", port, "--ctx", "4096"], started())
+            check("the server got its options and the port", started() == ["rusting", "run", "--muse", "--port", port, "--ctx", "4096"], started())
             r = cli("status")
             check("status: ready, with address and process", "muse   ready" in r.stdout and port in r.stdout and "process %d" % pids("muse")[0] in r.stdout, r.stdout)
             r = cli("start", "muse", "--port", free_port())
@@ -685,19 +688,19 @@ def main():
             bystander.kill()
             bystander.wait()
 
-            os.makedirs(d + "/strata")
-            tuned = d + "/strata/start-tuned.sh"
+            os.makedirs(d + "/rusting")
+            tuned = d + "/rusting/start-tuned.sh"
             with open(tuned, "w") as f:
-                f.write("#!/usr/bin/env bash\n# tuned\n exec %s strata run --kv q4_0 \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
+                f.write("#!/usr/bin/env bash\n# tuned\n exec %s rusting run --kv q4 \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
             port = free_port()
             r = cli("start", "qwen", "--port", port, "--ctx", "8192")
-            check("qwen: with the settings of strata tune", r.returncode == 0 and started() == ["strata", "run", "--kv", "q4_0", "--port", port, "--ctx", "8192"], r.stdout + r.stderr)
+            check("qwen: with the settings of rusting tune", r.returncode == 0 and started() == ["rusting", "run", "--kv", "q4", "--port", port, "--ctx", "8192"], r.stdout + r.stderr)
             cli("stop")
             with open(tuned, "w") as f:
-                f.write("#!/usr/bin/env bash\n# tuned\n exec %s strata run -- --stats \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
+                f.write("#!/usr/bin/env bash\n# tuned\n exec %s rusting run -- --stats \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
             r = cli("start", "qwen", "--port", port)
             check("qwen: a tuned start with engine options is left out, so that --port arrives", r.returncode == 0 and "not used here" in r.stdout
-                  and started() == ["strata", "run", "--port", port], r.stdout + r.stderr)
+                  and started() == ["rusting", "run", "--port", port], r.stdout + r.stderr)
             cli("stop")
 
             r = cli("start", "muse", "--dry-run", STANDIN="fail")
