@@ -7,6 +7,7 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [-- engi
        run.py sessions PROGRAM [CTX CHUNK DRAFTS SLOTS]
            several chats, one after the other and two at once, on a tiny random model. PROGRAM is the engine's example "session_check"
            (cargo build --example session_check). Same lines as with other settings = same results. Takes minutes
+           LOOPS=FOLDER: with a loop adapter (patch 27) that loops.py made
        run.py users ENGINE [-- engine options]
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end. Prints the answers, then who was answered when. Same answers = same results

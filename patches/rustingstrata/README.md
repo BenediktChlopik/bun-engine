@@ -30,11 +30,12 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 24 | `STRATA_RUN_AHEAD=1`, with `--parallel`: the chats of a step go through the layers each at its own pace. One whose experts are there runs ahead, chats that are ready at the same layer are computed together, and the SSD is read in the order in which experts are needed | ours; [Bevy](https://arxiv.org/abs/2611.04794). There a missing expert goes to the card, here into the RAM and the CPU computes it |
 | 25 | `STRATA_BOARDS=LIBRARY` (`rusting run --boards N`), `STRATA_BOARD_LAYERS=0,1,...`, **changes answers**: FPGA 1768 boards compute whole expert layers in place of the CPU. Only simulated boards so far | ours; the board code is [TritFabric patch 05](../tritfabric/README.md) |
 | 26 | no switch: CUDA kernels for Q1_0, the 1-bit type. 1.9.1 loads ISTA-DASLab's DeepSeek V4.1 Flash IQ1_S but had no CUDA kernel for 52 of its 120 expert matrices. Only DeepSeek reaches them ([`rusting run --deepseek`](../../README.md#deepseek-v41-flash-with-rustingstrata)) | ours |
+| 27 | `--loop-adapter DIR` (`rusting run --loops 2` or `3`), **changes answers**: every token goes several times through the middle layers, with a trained adapter in between ([Looped-Qwen4](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B), MIT). Never run with the real adapter | after [upstream pull request 268](https://github.com/RustingStudio/RustingStrata/pull/268) by rislanov, rebuilt: the adapter's arithmetic is from there, the way it is built in is ours |
 
 \* `rusting run` sets it on a card of 8 GB or less, \*\* there and with a window of 65,536 tokens or more; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
-**Checked without a card:** the engine's own tests (694 and 127 passed, with all 25 patches), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
+**Checked without a card:** the engine's own tests (699 and 127 passed, with all 27 patches), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21 and 24 as without, as long as the same experts are on the card. That says nothing about speed.
 

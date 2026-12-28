@@ -1,0 +1,1562 @@
+bun-engine: --loop-adapter DIR (set by "rusting run --loops 2|3"): every token goes two or three times through the middle layers of
+Qwen4-35B-A3B, with a trained adapter in between ("Looped-Qwen4", sliderforthewin/Looped-Qwen4-35B-A3B, MIT; "download loops" fetches its version
+2.2, 47 MB). Slower, more RAM for the window and other answers; by its makers shorter thinking in planning and in repairing code. Off without the
+switch: then no step of the forward, no size and no number differs.
+After RustingStrata pull request #268 by rislanov (https://github.com/RustingStudio/RustingStrata/pull/268): the files it reads, the adapter's
+arithmetic and its kernel come from there. How it is built in is ours, after the maintainer's review of 7 to 20 December: src/loops.rs makes one
+longer model of it, 56 or 72 layers of which some share weights and experts, through the map that the engine has for SenseNova-Loop. So the code of
+a layer stays as it is, each pass has a window, a state and a mailbox of its own, and drafts, --parallel, stored chats, a window in RAM, two cards
+(the looped layers stay on one) and FPGA boards work with it. Which layers, how wide and how often come from the adapter's manifest. With two passes
+a prompt keeps one row more per token instead of two. Patches 20 (layer by layer) and 24 (chats run ahead) pause with it. Not with --rpc, LoRA, control
+vectors, EAGLE3 or DFlash.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Tried on a simulated card with drawn adapters, never with the real one and never on a real card.
+
+diff --git a/examples/session_check.rs b/examples/session_check.rs
+index 1915dc4f..724ec22c 100644
+--- a/examples/session_check.rs
++++ b/examples/session_check.rs
+@@ -11,11 +11,15 @@ fn main() -> anyhow::Result<()> {
+     // DYNAMIC=CAP: the prompt buffer takes room from the experts, up to CAP tokens a pass (`--chunk dynamic`).
+     let auto = std::env::var("DYNAMIC").ok().and_then(|v| v.parse::<usize>().ok()).map(|cap| (chunk, cap));
+     let g = Gguf::open(a[1].as_ref())?;
+-    let m = Model::load(&g)?;
++    let mut m = Model::load(&g)?;
++    // LOOPS=DIR: with that loop adapter (`--loop-adapter`).
++    if let Some(d) = std::env::var_os("LOOPS") { m.set_loops(rusting_strata::loops::LoopAdapter::load(d.as_ref(), m.cfg.n_layer)?)?; }
+     // DEVICES=N: one model on the first N cards, its layers divided (`--device 0,1`).
+     let cards = std::env::var("DEVICES").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
++    // SPLIT=6,2: the share of the layers for each of them (`--split`).
++    let split = std::env::var("SPLIT").ok().map(|v| v.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<Vec<_>, _>>()).transpose()?;
+     let gpus = (0..cards).map(|i| backend::open(Some("cuda"), i)).collect::<anyhow::Result<Vec<_>>>()?;
+-    let mut gm = GpuModel::load_split_auto(&m, gpus, ctx, chunk, &vec![margin; cards], None, k, ns, auto)?;
++    let mut gm = GpuModel::load_split_auto(&m, gpus, ctx, chunk, &vec![margin; cards], split.as_deref(), k, ns, auto)?;
+     gm.cache_ram = 1 << 30;
+     let mut seed = 0x9E3779B97F4A7C15u64;
+     let mut text = |n: usize| -> Vec<u32> { (0..n).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; 33 + (seed % 3000) as u32 }).collect() };
+diff --git a/src/backend.rs b/src/backend.rs
+index 2eb542f5..12eb837b 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1067,6 +1067,12 @@ pub trait Backend: Send {
+         anyhow::bail!("{}: sigmoid-gated norm not implemented", self.name())
+     }
+     // qwen4exp hyper-connections (see `Model::hc_read`); the residual of a token is hc rows of n.
++    /// bun-engine, the end of a loop adapter's step on `nt` stacks of `hc` streams of `n` values (`loops::LoopAdapter::update`):
++    /// `out` = `base` gated with the normed `state` (the first half of each row of 2 hc n; 0: none) plus the gated `delta`,
++    /// both at the size of `base`. `keep` (0: none) gets what `out` held; without `delta` that is all.
++    fn loop_update(&self, _base: u64, _state: u64, _delta: u64, _gb: u64, _gd: u64, _out: u64, _keep: u64, _n: usize, _hc: usize, _nt: usize) -> anyhow::Result<()> {
++        anyhow::bail!("{}: loop adapters need CUDA", self.name())
++    }
+     /// x = silu(x * sc) over n values.
+     fn hc_silu(&self, _x: u64, _sc: f32, _n: usize) -> anyhow::Result<()> { anyhow::bail!("{}: hyper-connections not implemented", self.name()) }
+     /// out[t] = sum over streams c of xn[t][c] * sigmoid(g[t][c]) / hc, for t < nt.
+diff --git a/src/boards.rs b/src/boards.rs
+index b333966c..9a92c412 100644
+--- a/src/boards.rs
++++ b/src/boards.rs
+@@ -26,6 +26,8 @@ type Stats = unsafe extern "C" fn(*mut c_void, *mut u64, *mut u64, *mut f64, *mu
+ pub struct Boards {
+     h: *mut c_void,
+     on: Vec<bool>,
++    /// The file's layer of each layer the engine runs, if some run several times.
++    file: Vec<usize>,
+     fault: bool,
+     compute: Compute,
+     stats: Stats,
+@@ -83,7 +85,9 @@ impl Boards {
+     }
+ 
+     fn open(m: &Model, path: &std::ffi::OsStr) -> anyhow::Result<Boards> {
+-        let c = &m.cfg;
++        // A layer that runs several times (`Model::set_loops`) is one layer on the boards.
++        let (c, nl) = (&m.cfg, m.file_layers());
++        let mat = |il: usize, s: &str| m.w.layer(m.first_layer(il), s);
+         ensure!(c.n_embd == E && c.n_expert == N_EXPERT && c.hadamard.is_none(), "only models with 256 experts of 2048 x 512, such as Qwen4-35B-A3B");
+         ensure!(m.loras.is_empty(), "not together with a LoRA adapter");
+         // SAFETY: the user names the library; its interface is checked by the version it returns.
+@@ -92,10 +96,10 @@ impl Boards {
+             let abi = lib.get::<unsafe extern "C" fn() -> c_int>(b"bun_engine_experts_abi\0")?();
+             ensure!(abi == 1, "the library has interface {abi}, this engine needs 1: build both anew");
+             let mut err = [0 as c_char; 512];
+-            let room = lib.get::<unsafe extern "C" fn(c_int, *mut c_char, usize) -> c_int>(b"bun_engine_experts_capacity\0")?(c.n_layer as c_int, err.as_mut_ptr(), err.len());
++            let room = lib.get::<unsafe extern "C" fn(c_int, *mut c_char, usize) -> c_int>(b"bun_engine_experts_capacity\0")?(nl as c_int, err.as_mut_ptr(), err.len());
+             ensure!(room >= 0, "{}", failed(&err));
+             let rate = lib.get::<unsafe extern "C" fn(c_int) -> c_int>(b"bun_engine_experts_type\0")?;
+-            let fit: Vec<c_int> = (0..c.n_layer).map(|il| MATS.iter().map(|s| match m.w.layer(il, s) {
++            let fit: Vec<c_int> = (0..nl).map(|il| MATS.iter().map(|s| match mat(il, s) {
+                 Ok(t) if t.cols * t.rows == E * FF * N_EXPERT && t.cols == if *s == MATS[2] { FF } else { E } && id(t.ty) >= 0 => rate(id(t.ty)),
+                 _ => 0,
+             }).min().unwrap()).collect();
+@@ -110,28 +114,31 @@ impl Boards {
+         let ids: Vec<c_int> = layers.iter().map(|&il| il as c_int).collect();
+         let h = unsafe { open(ids.as_ptr(), ids.len() as c_int, err.as_mut_ptr(), err.len()) };
+         ensure!(!h.is_null(), "{}", failed(&err));
+-        let mut on = vec![false; c.n_layer];
++        let mut on = vec![false; nl];
+         for &il in &layers { on[il] = true; }
+         // From here on dropping `b` closes the boards.
+-        let b = Boards { h, on, fault: false, compute, stats, close, x: vec![], sel: vec![], out: vec![], y: vec![], _lib: lib };
++        let b = Boards { h, on, file: if m.loops.is_some() { c.phys_layer.clone() } else { vec![] }, fault: false, compute, stats, close, x: vec![], sel: vec![], out: vec![], y: vec![], _lib: lib };
+         for &il in &layers {
+             for (part, s) in MATS.iter().enumerate() {
+-                let t = m.w.layer(il, s)?;
++                let t = mat(il, s)?;
+                 let bad = unsafe { load(b.h, il as c_int, part as c_int, id(t.ty), t.data.as_ptr(), err.as_mut_ptr(), err.len()) };
+                 ensure!(bad == 0, "layer {il}: {}", failed(&err));
+             }
+         }
+         let again = layers.iter().filter(|&&il| fit[il] == 1).count();
+-        crate::say!("FPGA boards: the experts of {} of {} layers ({}), loaded in {:.0} s{}", layers.len(), c.n_layer, spans(&layers), t0.elapsed().as_secs_f32(),
++        crate::say!("FPGA boards: the experts of {} of {} layers ({}), loaded in {:.0} s{}", layers.len(), nl, spans(&layers), t0.elapsed().as_secs_f32(),
+             if again > 0 { format!("; {again} of them rounded once more (IQ4_XS)") } else { String::new() });
+         Ok(b)
+     }
+ 
+-    pub fn has(&self, il: usize) -> bool { !self.fault && self.on.get(il).copied().unwrap_or(false) }
++    fn at(&self, il: usize) -> usize { self.file.get(il).copied().unwrap_or(il) }
++
++    pub fn has(&self, il: usize) -> bool { !self.fault && self.on.get(self.at(il)).copied().unwrap_or(false) }
+ 
+     /// For each token the weighted sum of its picks (flat, a row of `E` each). None: a board failed. The boards are not
+     /// used again then, and the caller computes this and every later request from the model file.
+     pub fn run<'a>(&mut self, il: usize, hs: impl ExactSizeIterator<Item = &'a [f32]>, sels: &[&[(usize, f32)]]) -> Option<&[f32]> {
++        let il = self.at(il);
+         let (nt, k) = (hs.len(), sels.iter().map(|s| s.len()).max().unwrap_or(0).max(1));
+         self.x.clear();
+         for h in hs { self.x.extend_from_slice(h); }
+diff --git a/src/config.rs b/src/config.rs
+index 14d0f232..2794937c 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -554,6 +554,9 @@ impl ModelConfig {
+         Ok(c)
+     }
+ 
++    /// The number in the file of the layer whose weights layer `il` reads.
++    pub fn file_layer(&self, il: usize) -> usize { self.phys_layer.get(il).copied().unwrap_or(il) }
++
+     pub fn is_moe(&self) -> bool { self.n_expert > 0 }
+     /// Layer `il` uses the MoE FFN (dense-lead architectures start with `n_dense` dense layers).
+     pub fn is_moe_layer(&self, il: usize) -> bool { self.n_expert > 0 && il >= self.n_dense }
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 7d973f17..e97e0fdc 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -5187,6 +5187,39 @@ extern "C" __global__ void hc_silu(float* x, float sc, int n) {
+     if (i < n) x[i] = silu(x[i] * sc);
+ }
+ 
++// bun-engine, loop adapters (`LoopAdapter::update` in src/loops.rs): grid = (hc, tokens), a block per stream of n values.
++// `state` (rows of 2 hc n, or null) and `delta` are brought to the size of `base`; the gates `gb` and `gd` hold a value per
++// stream and channel. `keep` (or null) gets what `out` held before, and nothing else happens without `delta`. `base` may be
++// `out` or `keep`: a thread reads its values before it writes them.
++extern "C" __global__ void loop_update(const float* base, const float* state, const float* delta, const float* gb, const float* gd,
++                                       float* out, float* keep, int n, int hc) {
++    size_t row = ((size_t)blockIdx.y * hc + blockIdx.x) * n;
++    out += row;
++    if (keep) keep += row;
++    if (!delta) {
++        for (int i = threadIdx.x; i < n; i += blockDim.x) keep[i] = out[i];
++        return;
++    }
++    base += row; delta += row;
++    if (state) state += ((size_t)blockIdx.y * 2 * hc + blockIdx.x) * n;
++    gb += (size_t)blockIdx.x * n; gd += (size_t)blockIdx.x * n;
++    float b2 = 0.0f, d2 = 0.0f, s2 = 0.0f;
++    for (int i = threadIdx.x; i < n; i += blockDim.x) {
++        b2 += base[i] * base[i];
++        d2 += delta[i] * delta[i];
++        if (state) s2 += state[i] * state[i];
++    }
++    const float size = sqrtf(block_sum(b2) / (float)n + 1e-6f);
++    const float ds = size / sqrtf(block_sum(d2) / (float)n + 1e-6f);
++    const float ss = state ? size / sqrtf(block_sum(s2) / (float)n + 1e-6f) : 0.0f;
++    for (int i = threadIdx.x; i < n; i += blockDim.x) {
++        const float b = base[i], was = out[i];
++        const float v = (state ? b + gb[i] * (state[i] * ss - b) : gb[i] * b) + gd[i] * (delta[i] * ds);
++        if (keep) keep[i] = was;
++        out[i] = v;
++    }
++}
++
+ // Fold hc_mix and the scatter into one launch per target layer. The gate is constant across tokens.
+ extern "C" __global__ void dflash_capture(const float* x, float* dst, const float* gate, int n, int hc, int nt, int layers) {
+     size_t j = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 4cd739f4..e8546e18 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -20,11 +20,11 @@ pub(crate) const QTYPES: [GgmlType; 32] = {
+     use GgmlType::*;
+     [F32, BF16, F8E4M3, Q8_0, Q2K, Q3K, Q4K, Q5K, Q6K, IQ1S, IQ1M, IQ2XXS, IQ2XS, IQ2S, IQ3XXS, IQ3S, IQ4XS, IQ4NL, Q2_0, TQ1_0, PTQ1_0, TQ2_0, TQ2T, TQK6, TQK7, Q4_1, Q5_1, Q4_0, Q5_0, NVFP4, MXFP4, Q1_0]
+ };
+-pub(crate) const KERNELS: [&str; 105] = [
++pub(crate) const KERNELS: [&str; 106] = [
+     "lora_a", "lora_b", "ds_rope", "rope_freq", "rope_cs", "qsa_pool", "qsa_score", "qsa_score_s", "qsa_select", "rms_norm", "quant_xq", "argmax_part", "argmax_rows", "topk_part", "topk_rows", "l2_norm", "rope_neox", "rms_norm_rope", "add", "swiglu", "geglu", "gather_mul", "wsum", "add_scale", "hy4_attn", "swiglu_clamp", "situ", "situ_q", "softcap", "swiglu_q", "ssm_gates", "conv_silu", "deltanet_seq", "norm_gate",
+     "hc_mix_q", "hc_write_norm", "kv_store", "kv_store_turbo", "attn_merge", "ha_post", "ha_wait", "router_topk", "moe_combine", "moe_route", "conv_seq", "conv_state",
+     "moe_combine_seq", "moe_prefetch", "attn_prefill_64", "attn_prefill_128", "attn_prefill_256", "attn_prefill_gather", "quant_q8", "gemm_splitk_sum", "x_to_f16",
+-    "hc_silu", "hc_mix", "hc_write", "ple_gate", "ple_conv", "dflash_capture", "dflash2_conv", "hadamard",
++    "hc_silu", "hc_mix", "hc_write", "ple_gate", "ple_conv", "dflash_capture", "dflash2_conv", "hadamard", "loop_update",
+     "ink_mix", "ink_ctrl_gate", "ink_ctrl_out", "ink_ctrl_gate_b", "ink_ctrl_out_b", "ink_conv", "ink_conv_batch", "ink_clip", "ink_attn", "ink_attn_128", "ink_attn_128_g3", "ink_attn_128_q4", "ink_attn_128_q5", "ink_attn_merge", "ink_attn_merge_ws",
+     "ink_attn_prefill_32", "ink_attn_prefill_64", "ink_attn_prefill_128", "ink_attn_prefill_128_old", "ink_attn_prefill_128_kp", "ink_attn_prefill_128_kp16", "ink_attn_prefill_128_tc", "ink_attn_prefill_128_wm", "ink_attn_prefill_sh_32", "ink_attn_prefill_sh_64", "ink_attn_prefill_sh_128", "ink_ffn_sum", "ink_ffn_sum_mb", "ink_slots", "ink_route", "attn_sel", "mla_attn", "mla_attn_tc", "mla_combine", "idx_score", "idx_score_dec", "vit_attn", "vit_norm", "vit_bias", "vit_rope", "vit_attn_tc_80", "vit_attn_tc_128",
+ ];
+@@ -3000,6 +3000,11 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
++    fn loop_update(&self, base: u64, state: u64, delta: u64, gb: u64, gd: u64, out: u64, keep: u64, n: usize, hc: usize, nt: usize) -> anyhow::Result<()> {
++        launch!(self, "loop_update", cfg((hc as u32, nt as u32), 256, 0), base, state, delta, gb, gd, out, keep, n as i32, hc as i32);
++        Ok(())
++    }
++
+     #[cfg(feature = "cvec")]
+     fn cvec_apply(&self, r: u64, dir: u64, s: u64, on: u64, mode: i32, layer: i32, n: usize, hc: usize, nt: usize, on_stride: i32) -> anyhow::Result<()> {
+         launch!(self, "cvec_apply", cfg((hc as u32, nt as u32), 256, 0), r, dir, s, on, mode, layer, n as i32, hc as i32, on_stride);
+@@ -3840,8 +3845,8 @@ mod tests {
+     fn kernel_names() {
+         let extra = usize::from(cfg!(feature = "cvec"));
+         let (sm70, sm80) = (super::kernel_names_with(false, false), super::kernel_names_with(true, false));
+-        assert_eq!(sm80.len(), 637 + extra);
+-        assert_eq!(sm70.len(), 559 + extra);
++        assert_eq!(sm80.len(), 638 + extra);
++        assert_eq!(sm70.len(), 560 + extra);
+         assert!(sm70.contains(&"moe_gemv_mxfp4".to_string()));
+         assert!(sm80.contains(&"gemmd_mxfp4".to_string()));
+         assert!(sm70.iter().any(|n| n == "ink_attn_128_q5"));
+@@ -3859,7 +3864,7 @@ mod tests {
+     fn kernel_names_tu11x_dp4a() {
+         let extra = usize::from(cfg!(feature = "cvec"));
+         let tu11x = super::kernel_names_with(false, true);
+-        assert_eq!(tu11x.len(), 611 + extra);
++        assert_eq!(tu11x.len(), 612 + extra);
+         assert!(tu11x.contains(&"gemmi_q4_k".to_string()));
+         assert!(tu11x.contains(&"gemmis_q8_0".to_string()));
+         assert!(tu11x.iter().all(|n| !n.starts_with("gemmd")),
+diff --git a/src/expert_cache.rs b/src/expert_cache.rs
+index 81c9bf79..86c96d92 100644
+--- a/src/expert_cache.rs
++++ b/src/expert_cache.rs
+@@ -24,20 +24,24 @@ pub trait ExpertSource {
+     /// Expert `e` of layer `il`: its gate, up and down matrices.
+     fn expert(&self, il: usize, e: usize) -> anyhow::Result<[Tensor<'_>; 3]>;
+     fn profile_path(&self) -> PathBuf;
++    /// bun-engine: with layers that run several times (`Model::set_loops`) the layer above of each layer the engine runs.
++    fn repeats(&self) -> &[usize] { &[] }
+     /// `STRATA_MAP_EXPERTS` (see `map_experts`): the device address of each layer's three tensors, or None for pools.
+     fn map(&self, _gpu: &dyn Backend, _layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<Vec<[u64; 3]>>> { Ok(None) }
+ }
+ 
++/// The layers here are the model file's: with `Model::set_loops` the engine runs more, which share these experts.
+ impl ExpertSource for Model<'_> {
+-    fn n_layer(&self) -> usize { self.cfg.n_layer }
++    fn n_layer(&self) -> usize { self.file_layers() }
+     fn n_expert(&self) -> usize { self.cfg.n_expert }
+     fn n_used(&self) -> usize { self.cfg.n_expert_used }
+     fn is_moe(&self, il: usize) -> bool { self.cfg.is_moe_layer(il) }
+     fn expert(&self, il: usize, e: usize) -> anyhow::Result<[Tensor<'_>; 3]> {
+-        let n = self.cfg.n_expert;
++        let (n, il) = (self.cfg.n_expert, self.first_layer(il));
+         Ok([self.w.layer(il, MATS[0])?.expert(e, n), self.w.layer(il, MATS[1])?.expert(e, n), self.w.layer(il, MATS[2])?.expert(e, n)])
+     }
+     fn profile_path(&self) -> PathBuf { profile_path(self) }
++    fn repeats(&self) -> &[usize] { if self.loops.is_some() { &self.cfg.phys_layer } else { &[] } }
+     fn map(&self, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<Vec<[u64; 3]>>> {
+         if map_wanted(self) { map_experts(self, gpu, layers, crate::weights::fits_ram()) } else { Ok(None) }
+     }
+@@ -165,7 +169,12 @@ pub struct ExpertCache {
+     margin: usize,
+     /// Bytes and slots of the pools at the load: `resize` never grows past them.
+     full: (usize, usize),
++    /// One entry per layer of the model file. The callers count the layers the engine runs (`at`).
+     layers: Vec<Option<LayerExperts>>,
++    /// bun-engine: the entry of each layer the engine runs, and how many of them share an entry; both empty as long as
++    /// every layer runs once (`ExpertSource::repeats`).
++    repeats: Vec<usize>,
++    runs: Vec<f32>,
+     n_expert: usize,
+     evict: Option<Evicted>,
+     /// See `allow_drop`.
+@@ -258,7 +267,7 @@ fn map_experts(m: &Model, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>
+     for (il, l) in layers.iter().enumerate() {
+         let Some((_, mats)) = l else { continue };
+         for (i, name) in MATS.iter().enumerate() {
+-            let Ok(w) = m.w.layer(il, name) else {
++            let Ok(w) = m.w.layer(m.first_layer(il), name) else {
+                 give_back();
+                 crate::say!("expert pages: layer {il} has no {name} tensor to read in place, the experts go to device memory (STRATA_MAP_EXPERTS)");
+                 return Ok(None);
+@@ -342,7 +351,12 @@ impl ExpertCache {
+         // `counts` start from the profile at the size routing gives them in steady state (k experts per token, an
+         // adapt every 8 tokens), so the first tokens of a run do not move the placement more than later ones.
+         let steady = (m.n_used() * 8) as f32 / (1.0 - KEEP);
+-        let counts: Vec<f32> = long.chunks(n.max(1)).flat_map(|l| { let s = l.iter().sum::<f32>(); l.iter().map(move |x| if s > 0.0 { x * steady / s } else { 0.0 }) }).collect();
++        let repeats = m.repeats().to_vec();
++        let runs: Vec<f32> = if repeats.is_empty() { vec![] } else { (0..n_layers).map(|il| repeats.iter().filter(|&&p| p == il).count() as f32).collect() };
++        let counts: Vec<f32> = long.chunks(n.max(1)).enumerate().flat_map(|(il, l)| {
++            let (s, steady) = (l.iter().sum::<f32>(), steady * runs.get(il).copied().unwrap_or(1.0));
++            l.iter().map(move |x| if s > 0.0 { x * steady / s } else { 0.0 })
++        }).collect();
+ 
+         let host = m.map(gpu, &layers)?;
+         let mapped = host.is_some();
+@@ -379,7 +393,7 @@ impl ExpertCache {
+             });
+         }
+         let prompt = vec![0.0; counts.len()];
+-        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
++        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, repeats, runs, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
+             arena: arena.is_some() && !mapped, lend: None,
+             defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
+         if mapped { return Ok(cache); }
+@@ -792,8 +806,11 @@ impl ExpertCache {
+         Ok(())
+     }
+ 
++    /// The entry of the engine's layer `il`: its own, unless the layer runs several times.
++    fn at(&self, il: usize) -> usize { self.repeats.get(il).copied().unwrap_or(il) }
++
+     // A part of a --device split holds layers up to the end of its range only; later layers have no experts here.
+-    pub fn layer(&self, il: usize) -> Option<&LayerExperts> { self.layers.get(il)?.as_ref() }
++    pub fn layer(&self, il: usize) -> Option<&LayerExperts> { self.layers.get(self.at(il))?.as_ref() }
+     /// (address of slot 0, bytes from one slot to the next) of the gate, up and down matrices of a layer. In a pool
+     /// the three share the slot stride. Mapped, each is its tensor in the model file with that tensor's own stride.
+     pub fn mat_addrs(&self, lx: &LayerExperts) -> [(u64, usize); 3] {
+@@ -930,8 +947,8 @@ impl ExpertCache {
+     /// Extra slots the lent slab gives the pools (0 without lending).
+     pub fn lent_slots(&self) -> usize { if self.lend.is_some() { self.pools.iter().map(|p| p.extra.len()).sum() } else { 0 } }
+     /// Cache slot of expert `e` in layer `il`, or -1.
+-    pub fn slot(&self, il: usize, e: usize) -> i32 { self.layers[il].as_ref().map_or(-1, |l| l.table[e]) }
+-    pub fn resident(&self, il: usize, e: usize) -> bool { self.layers[il].as_ref().is_some_and(|l| l.table[e] >= 0) }
++    pub fn slot(&self, il: usize, e: usize) -> i32 { self.layers[self.at(il)].as_ref().map_or(-1, |l| l.table[e]) }
++    pub fn resident(&self, il: usize, e: usize) -> bool { self.layers[self.at(il)].as_ref().is_some_and(|l| l.table[e] >= 0) }
+     pub fn resident_count(&self) -> usize {
+         if self.mapped { self.total_experts() } else { self.pools.iter().map(|p| p.owner.len()).sum() }
+     }
+@@ -943,16 +960,16 @@ impl ExpertCache {
+     pub fn fully_resident(&self) -> bool { self.total_experts() > 0 && self.resident_count() == self.total_experts() }
+ 
+     /// Layers this cache holds (the model's, up to the MTP layer with a draft head).
+-    pub fn layers_len(&self) -> usize { self.layers.len() }
++    pub fn layers_len(&self) -> usize { self.layers.len().max(self.repeats.len()) }
+ 
+     /// Bytes the active experts of layer `il` read per token (`k` slots of the layer's pool): the layer's working
+     /// set, logged at load and against `L2` in the prefetch decision.
+     pub fn active_set_bytes(&self, il: usize, k: usize) -> usize {
+-        self.layers.get(il).and_then(|l| l.as_ref()).map_or(0, |l| k * if self.mapped { l.mats.iter().map(|m| m.bytes).sum() } else { self.pools[l.pool].slot_bytes })
++        self.layer(il).map_or(0, |l| k * if self.mapped { l.mats.iter().map(|m| m.bytes).sum() } else { self.pools[l.pool].slot_bytes })
+     }
+ 
+     /// Bytes one token reads from its routed experts: `active_set_bytes` over the layers of this cache.
+-    pub fn token_bytes(&self, k: usize) -> usize { (0..self.layers.len()).map(|il| self.active_set_bytes(il, k)).sum() }
++    pub fn token_bytes(&self, k: usize) -> usize { (0..self.layers_len()).map(|il| self.active_set_bytes(il, k)).sum() }
+ 
+     /// (expert table, slot base, slot stride, slot bytes) of layer `il`, for the prefetch kernel.
+     pub fn prefetch_geom(&self, il: usize) -> Option<(u64, u64, usize, usize)> {
+@@ -963,6 +980,7 @@ impl ExpertCache {
+     }
+ 
+     pub fn record(&mut self, il: usize, ids: &[i32]) {
++        let il = self.at(il);
+         self.recorded = true;
+         for &e in ids {
+             self.counts[il * self.n_expert + e as usize] += 1.0;
+@@ -972,6 +990,7 @@ impl ExpertCache {
+ 
+     /// Routing of a prefill chunk, for `settle`.
+     pub fn record_prompt(&mut self, il: usize, ids: &[i32]) {
++        let il = self.at(il);
+         for &e in ids { self.prompt[il * self.n_expert + e as usize] += 1.0; }
+     }
+ 
+@@ -1007,20 +1026,21 @@ impl ExpertCache {
+     /// `counts` and scale the layer back to steady-state size.
+     fn blend_prompt(&mut self, protect: bool) {
+         let n = self.n_expert;
+-        let prompt_cap = if protect { 0.25 * self.steady } else { f32::INFINITY };
+         for il in 0..self.layers.len() {
++            let steady = self.steady * self.runs.get(il).copied().unwrap_or(1.0);
++            let prompt_cap = if protect { 0.25 * steady } else { f32::INFINITY };
+             let r = il * n..(il + 1) * n;
+             let psum: f32 = self.prompt[r.clone()].iter().sum();
+             let pscale = if psum > prompt_cap { prompt_cap / psum } else { 1.0 };
+             for i in r.clone() { self.counts[i] += self.prompt[i] * pscale; }
+             let sum = self.counts[r.clone()].iter().sum::<f32>();
+-            if sum > self.steady { for i in r { self.counts[i] *= self.steady / sum; } }
++            if sum > steady { for i in r { self.counts[i] *= steady / sum; } }
+         }
+     }
+ 
+     pub fn cold_experts(&self, il: usize) -> Vec<usize> {
+         let Some(lx) = self.layer(il) else { return Vec::new(); };
+-        let base = il * self.n_expert;
++        let base = self.at(il) * self.n_expert;
+         let score = |e: usize| self.counts[base + e] + 0.01 * self.long[base + e];
+         let mut ids: Vec<_> = (0..self.n_expert).filter(|&e| lx.table[e] < 0).collect();
+         ids.sort_unstable_by(|&a, &b| score(b).total_cmp(&score(a)).then(a.cmp(&b)));
+@@ -1031,6 +1051,7 @@ impl ExpertCache {
+     /// returned as `(ptr, len)` mmap byte ranges for asynchronous NVMe read-ahead (`Prefetch::send`) while layer
+     /// `il` computes on the GPU.
+     pub fn cold_ranges_for_next(&self, m: &dyn ExpertSource, next_il: usize, top_k: usize) -> Vec<(usize, usize)> {
++        let next_il = self.at(next_il);
+         let Some(lx) = self.layers.get(next_il).and_then(|l| l.as_ref()) else { return Vec::new() };
+         let n = self.n_expert;
+         let base = next_il * n;
+@@ -1497,7 +1518,7 @@ pub(crate) mod tests {
+             at += (k * stride) as u64;
+         }
+         let nl = m.cfg.n_layer;
+-        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None, drop_ok: false,
++        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false,
+             counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
+             recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
+     }
+@@ -1637,7 +1658,7 @@ pub(crate) mod tests {
+             table_dev: Buf::new(0, 4 * n, ()),
+             host: None,
+         })).collect();
+-        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
++        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
+             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
+         for il in 0..layers {
+             for e in 0..resident {
+@@ -1671,7 +1692,7 @@ pub(crate) mod tests {
+             host: Some(*h),
+         })).collect();
+         let mut c = ExpertCache {
+-            pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
++            pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, repeats: vec![], runs: vec![], n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
+             prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+         };
+         assert!(c.mapped());
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 0a32791a..7db3c225 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -154,6 +154,7 @@ use crate::gpu_arena::weights as arena;
+ mod host_share;
+ mod prefill;
+ mod ahead;
++mod loops;
+ pub mod pf_prof;
+ pub mod rpc;
+ 
+@@ -1187,6 +1188,8 @@ pub struct GpuModel<'a> {
+     pub mailbox_reads: std::cell::Cell<usize>,
+     /// Last token's routing ids of each layer, the next token's prefetch prediction (`STRATA_MOE_PREFETCH=1`).
+     pids: Option<Buf>,
++    /// bun-engine: the loop adapter, on the card that runs the layers in its core.
++    loops: Option<loops::Loops>,
+     /// `STRATA_DENSE_PREFETCH`: the dense weights of each layer to read while the combine waits for the CPU worker.
+     dense_pf: Option<DensePf>,
+     /// The GPU's share of the missed experts, read from pinned host memory (see `HostShare`).
+@@ -1479,7 +1482,8 @@ impl<'a> GpuModel<'a> {
+         let k = if gpus.len() > 1 && m.cfg.eagle3.is_some() { crate::say!("EAGLE3 draft head: not available with a multi-GPU layer split, decoding without drafts"); 0 }
+             else if gpus.len() > 1 && m.cfg.dflash.is_some() { crate::say!("DFlash draft model: not available with a multi-GPU layer split, decoding without drafts"); 0 }
+             else { k };
+-        let ends: Vec<usize> = split_ends(&share, n - start).into_iter().map(|e| e + start).collect();
++        let mut ends: Vec<usize> = split_ends(&share, n - start).into_iter().map(|e| e + start).collect();
++        if let Some(l) = &m.loops && l.plan.whole_core(&mut ends) { crate::say!("loop adapter: the layers that run several times ({:?}) stay on one card", l.plan.core()); }
+         // The PLE layers share one history ring, which lives on one device.
+         let ple: Vec<usize> = (0..n).filter(|&il| m.w.layer(il, "ple_key.weight").is_ok()).collect();
+         let mut parts = vec![];
+@@ -1560,8 +1564,8 @@ impl<'a> GpuModel<'a> {
+         };
+         let lt_cache = std::cell::RefCell::new(HashMap::<(usize, String), GpuTensor>::new());
+         let lt = |il: usize, s: &str| -> anyhow::Result<GpuTensor> {
+-            let p = c.phys_layer.get(il).copied().unwrap_or(il);
+-            if p != il && !m.w.g.tensors.contains_key(&format!("blk.{il}.{s}")) {
++            let p = c.file_layer(il);
++            if m.w.shared(il, s) {
+                 if let Some(cached) = lt_cache.borrow().get(&(p, s.to_string())) {
+                     return Ok(cached.clone());
+                 }
+@@ -1573,8 +1577,8 @@ impl<'a> GpuModel<'a> {
+         let mhc_rows = chunk.min(ctx).max(TMAX);
+         let mhc_cache = std::cell::RefCell::new(HashMap::<(usize, String), MhcRouter>::new());
+         let mhc_load = |il: usize, prefix: &str| -> anyhow::Result<MhcRouter> {
+-            let p = c.phys_layer.get(il).copied().unwrap_or(il);
+-            if p != il && !m.w.g.tensors.contains_key(&format!("blk.{il}.{prefix}.weight")) {
++            let p = c.file_layer(il);
++            if m.w.shared(il, &format!("{prefix}.weight")) {
+                 if let Some(cached) = mhc_cache.borrow().get(&(p, prefix.to_string())) {
+                     return Ok(cached.clone());
+                 }
+@@ -1589,7 +1593,15 @@ impl<'a> GpuModel<'a> {
+             Ok(router)
+         };
+         let hc_read = |p: &str| -> anyhow::Result<HcRead> {
+-            let t = |s: &str| up(&format!("{p}{s}.weight"));
++            let t = |s: &str| -> anyhow::Result<GpuTensor> {
++                let name = format!("{p}{s}.weight");
++                if m.loops.is_none() { return up(&name); }
++                // Layers that run several times ask for the same tensor once per pass.
++                if let Some(t) = lt_cache.borrow().get(&(usize::MAX, name.clone())) { return Ok(t.clone()); }
++                let t = up(&name)?;
++                lt_cache.borrow_mut().insert((usize::MAX, name), t.clone());
++                Ok(t)
++            };
+             Ok(HcRead { norm: t("norm")?, down: t("down")?, up: t("up")?, inject: t("inject").ok() })
+         };
+         let hcn = c.hc_n.max(1);
+@@ -1710,7 +1722,7 @@ impl<'a> GpuModel<'a> {
+             } else {
+                 Ffn::Dense { gate: lt(il, "ffn_gate.weight")?, up: lt(il, "ffn_up.weight")?, down: lt(il, "ffn_down.weight")? }
+             };
+-            let hc = if c.hc_n > 0 { Some([hc_read(&format!("blk.{il}.hc_attn_"))?, hc_read(&format!("blk.{il}.hc_ffn_"))?]) } else { None };
++            let hc = if c.hc_n > 0 { Some([hc_read(&format!("blk.{}.hc_attn_", c.file_layer(il)))?, hc_read(&format!("blk.{}.hc_ffn_", c.file_layer(il)))?]) } else { None };
+             let mk = c.mhc_layer_kinds.get(il).copied().unwrap_or(0);
+             let mhc = if c.mhc_streams > 0 && mk != 0 {
+                 Some((mk, mhc_load(il, "mhc_attn")?, mhc_load(il, "mhc_ffn")?))
+@@ -1730,6 +1742,7 @@ impl<'a> GpuModel<'a> {
+             let (attn_norm, post_norm) = if hc.is_some() { (None, None) } else { (Some(lt(il, "attn_norm.weight")?), Some(lt(il, "post_attention_norm.weight")?)) };
+             Ok(Layer { attn_norm, post_norm, hc, mhc, ple, mixer, ffn })
+         };
++        let loops = m.loops.as_ref().filter(|l| range.contains(&l.plan.start)).map(|l| loops::Loops::new(l, &*gpu)).transpose()?;
+         let layers = range.clone().map(|il| load_layer(il, c.layers[il])).collect::<anyhow::Result<Vec<_>>>()?;
+         let (output_norm, output_hc) = if !last { (None, None) } else if c.hc_n > 0 { (None, Some(hc_read("output_hc_")?)) } else { (Some(up("output_norm.weight")?), None) };
+         let ple_ring = if c.n_embd_ple > 0 {
+@@ -1963,7 +1976,7 @@ impl<'a> GpuModel<'a> {
+                     enorm: lt(il, "nextn.enorm.weight")?,
+                     hnorm: lt(il, "nextn.hnorm.weight")?,
+                     head_norm: if c.hc_n > 0 { None } else { Some(lt(il, "nextn.shared_head_norm.weight")?) },
+-                    hc_head: if c.hc_n > 0 { Some(hc_read(&format!("blk.{il}.nextn.hc_head_"))?) } else { None },
++                    hc_head: if c.hc_n > 0 { Some(hc_read(&format!("blk.{}.nextn.hc_head_", c.file_layer(il)))?) } else { None },
+                     // A dense head never raises the worker's mailbox: a worker there would wait on it forever (#141).
+                     worker: if c.is_moe_layer(c.n_layer) { Some(CpuWorker::new(m, &*gpu, vec![c.n_layer])?) } else { None },
+                     step_buf: gpu.zeros::<i32>(2 * TMAX)?,
+@@ -2143,7 +2156,7 @@ impl<'a> GpuModel<'a> {
+         }
+         if arena_bytes > pf_slab_rest + (64 << 20) && (want == 0 || evict > 0 || drop_ok) {
+             match { let _strict = crate::backend::strict_margin(); gpu.zeros::<u8>(arena_bytes) } {
+-                Ok(a) => match ExpertCache::new_in(m, &*gpu, 0, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize, Some((&a, ((a.addr() + a.len() as u64 - pf_slab_rest as u64) & !15).saturating_sub(a.addr()) as usize))) {
++                Ok(a) => match ExpertCache::new_in(m, &*gpu, 0, vram_margin, m.file_range(range.start..range.end + (mtp && c.eagle3.is_none()) as usize), Some((&a, ((a.addr() + a.len() as u64 - pf_slab_rest as u64) & !15).saturating_sub(a.addr()) as usize))) {
+                     Ok(mut c) => {
+                         c.uncap();
+                         if evict > 0 && evict < want {
+@@ -2413,7 +2426,7 @@ impl<'a> GpuModel<'a> {
+                 }
+             }
+             let _strict = crate::backend::strict_margin();
+-            Some(ExpertCache::new(m, &*gpu, budget, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize)?)
++            Some(ExpertCache::new(m, &*gpu, budget, vram_margin, m.file_range(range.start..range.end + (mtp && c.eagle3.is_none()) as usize))?)
+         } else { None };
+         if let Some(ca) = &cache {
+             let res = ca.budget_reservation(0)?;
+@@ -2446,7 +2459,7 @@ impl<'a> GpuModel<'a> {
+         if !skip.is_empty() { crate::say!("expert pages: not registered with the device ({skip}); staging copies go through the ring"); }
+         if let Some(cache) = cache.as_ref().filter(|_| asked && skip.is_empty()) {
+             let cold = |il: usize| cache.layer(il).is_some() && !(0..c.n_expert).all(|e| cache.resident(il, e));
+-            let pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (!gpu.pin_cold_only() || cold(il)))
++            let pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (m.loops.is_none() || m.first_layer(c.file_layer(il)) == il) && (!gpu.pin_cold_only() || cold(il)))
+                 .flat_map(|il| crate::expert_cache::MATS.iter().filter_map(move |name| m.w.layer(il, name).ok().map(|w| (il, w.data))))
+                 .collect();
+             match std::env::var("STRATA_REGISTER_EXPERTS").ok().as_deref() {
+@@ -2542,7 +2555,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+@@ -4520,6 +4533,7 @@ impl<'a> GpuModel<'a> {
+         self.m.cfg.ssm_d_inner.hash(&mut h);
+         self.m.cfg.ssm_d_state.hash(&mut h);
+         if let Some(q) = &self.qsa { q.ring[0].len().hash(&mut h); }
++        if let Some(l) = &self.m.loops { l.id.hash(&mut h); }
+         #[cfg(feature = "cvec")]
+         if let Some(cv) = &self.cvec { cv.digest.hash(&mut h); }
+         let mut p = Some(self);
+@@ -5047,6 +5061,11 @@ impl<'a> GpuModel<'a> {
+         };
+         for (i, l) in self.layers.iter().enumerate().skip(from.map_or(0, |il| il - self.first)) {
+             let il = self.first + i;
++            if let Some(lp) = self.loops.as_ref().filter(|lp| from != Some(il) && lp.at(il)) {
++                let pend = self.hc_pend.take();
++                if pend != 0 { g.hc_write(x, pend, p("inj"), ne, c.hc_n, nt, true)?; }
++                lp.before(&**g, il, x, lp.stores(), nt)?;
++            }
+             if from != Some(il) {
+                 if let Some(eg) = self.mtp.as_ref().and_then(|h| h.eagle.as_ref()) {
+                     if let Some(idx) = eg.cfg.extract_layers.iter().position(|&el| el == il) {
+diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
+index a50ac982..88c5b669 100644
+--- a/src/gpu_model/ahead.rs
++++ b/src/gpu_model/ahead.rs
+@@ -86,7 +86,7 @@ impl GpuModel<'_> {
+         let c = &self.m.cfg;
+         *ASKED && (2..=ROWS).contains(&nt) && self.next.is_none() && self.rpc.is_empty() && self.worker.is_some() && !self.expert_fast_path()
+             && !self.gpu.moe_explicit_handoff() && self.m.loras.is_empty() && self.dflash.is_none() && self.mtp.is_none() && c.hadamard.is_none()
+-            && c.mhc_streams == 0 && self.host_exp.is_none() && self.dense_pf.is_none() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
++            && c.mhc_streams == 0 && self.host_exp.is_none() && self.loops.is_none() && self.dense_pf.is_none() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
+             && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
+     }
+ 
+diff --git a/src/gpu_model/loops.rs b/src/gpu_model/loops.rs
+new file mode 100644
+index 00000000..9e478543
+--- /dev/null
++++ b/src/gpu_model/loops.rs
+@@ -0,0 +1,145 @@
++//! bun-engine: the card's side of a loop adapter (`crate::loops`): what happens to the rows between two layers.
++
++use super::*;
++use crate::loops::{EPS, Gate, LoopAdapter, LowRank, Schedule, Step};
++
++/// Rows the matrices take at once.
++const TILE: usize = 32;
++
++struct Proj { down: GpuTensor, up: GpuTensor }
++struct Gates { base: Buf, delta: Buf }
++struct Mixer { norm: Buf, proj: Proj, gates: Vec<Gates> }
++
++pub(super) struct Loops {
++    plan: Schedule,
++    hc: usize,
++    n: usize,
++    norm_anchor: Buf,
++    norm_exit: Buf,
++    enter: Proj,
++    enter_gates: Vec<Gates>,
++    mixers: Vec<Mixer>,
++    input: Buf,
++    rank: Buf,
++    delta: Buf,
++    /// The rows `TMAX` tokens keep (`Schedule::stores` of them). A prompt's lie in its scratch.
++    rows: Buf,
++}
++
++fn vector(g: &dyn Backend, v: &[f32]) -> anyhow::Result<Buf> {
++    let b = g.zeros::<f32>(v.len())?;
++    g.put(v, &b, 0)?;
++    Ok(b)
++}
++
++/// The adapter keeps a row of outputs per input, the kernels read a row of inputs per output.
++fn matrix(g: &dyn Backend, m: &[f32], inputs: usize, outputs: usize) -> anyhow::Result<GpuTensor> {
++    ensure!(inputs.is_multiple_of(32), "loop adapter: a matrix with {inputs} inputs, the kernels need a multiple of 32");
++    let mut w = vec![0u16; m.len()];
++    for (i, row) in m.chunks_exact(outputs).enumerate() {
++        for (o, &v) in row.iter().enumerate() { w[o * inputs + i] = half::bf16::from_f32(v).to_bits(); }
++    }
++    let b = g.zeros::<u16>(w.len())?;
++    g.put(&w, &b, 0)?;
++    Ok(GpuTensor::new(GgmlType::BF16, outputs, inputs, b))
++}
++
++impl Loops {
++    pub fn new(a: &LoopAdapter, g: &dyn Backend) -> anyhow::Result<Loops> {
++        ensure!(g.name() == "cuda", "--loop-adapter needs an NVIDIA card (CUDA), this device is {}", g.name());
++        let proj = |l: &LowRank| -> anyhow::Result<Proj> { Ok(Proj { down: matrix(g, &l.a, l.inputs, l.rank)?, up: matrix(g, &l.b, l.rank, l.outputs)? }) };
++        let gates = |v: &[Gate]| v.iter().map(|x| Ok(Gates { base: vector(g, &x.base)?, delta: vector(g, &x.delta)? })).collect::<anyhow::Result<Vec<_>>>();
++        let d = a.hc * a.n;
++        let rank = a.mixers.iter().map(|m| m.proj.rank).chain([a.enter.rank]).max().unwrap();
++        Ok(Loops {
++            plan: a.plan.clone(), hc: a.hc, n: a.n,
++            norm_anchor: vector(g, &a.norm_anchor)?, norm_exit: vector(g, &a.norm_exit)?,
++            enter: proj(&a.enter)?, enter_gates: gates(&a.enter_gates)?,
++            mixers: a.mixers.iter().map(|m| Ok(Mixer { norm: vector(g, &m.norm)?, proj: proj(&m.proj)?, gates: gates(&m.gates)? })).collect::<anyhow::Result<_>>()?,
++            input: g.zeros::<f32>(2 * TILE * d)?, rank: g.zeros::<f32>(TILE * rank)?, delta: g.zeros::<f32>(TILE * d)?,
++            rows: g.zeros::<f32>(a.plan.stores() * TMAX * d)?,
++        })
++    }
++
++    /// Whether something is due before the engine's layer `il`.
++    pub fn at(&self, il: usize) -> bool { self.plan.steps(il).iter().any(Option::is_some) }
++
++    /// Where a step of the decoder keeps its anchor and the exit.
++    pub fn stores(&self) -> [u64; 2] {
++        let d = self.hc * self.n;
++        [self.rows.addr(), self.rows.addr() + (4 * (self.plan.stores() - 1) * TMAX * d) as u64]
++    }
++
++    /// What is due before layer `il`, on the `nt` residual stacks at `x`, whose pending writes are done. `kept`: room for
++    /// as many stacks each for the anchor and the exit. With two passes both are one place: the last pass reads the
++    /// anchor when it starts and the exit from then on.
++    pub fn before(&self, g: &dyn Backend, il: usize, x: u64, kept: [u64; 2], nt: usize) -> anyhow::Result<()> {
++        let (hc, n, d) = (self.hc, self.n, self.hc * self.n);
++        let (anchor, exit) = (kept[0], kept[1]);
++        for step in self.plan.steps(il).into_iter().flatten() {
++            for from in (0..nt).step_by(TILE) {
++                let t = TILE.min(nt - from);
++                let at = |p: u64| p + (4 * from * d) as u64;
++                let (h, r, delta) = (self.input.addr(), self.rank.addr(), self.delta.addr());
++                let run = |p: &Proj| g.gemvn(&p.down, h, p.down.cols, r, p.down.rows, t).and_then(|_| g.gemvn(&p.up, r, p.up.cols, delta, d, t));
++                match step {
++                    Step::Keep => g.loop_update(0, 0, 0, 0, 0, at(x), at(anchor), n, hc, t)?,
++                    Step::Enter { pass } => {
++                        for s in 0..hc {
++                            let so = (4 * s * n) as u64;
++                            g.rms_norm(at(x) + so, d, self.norm_exit.addr() + so, h + so, 2 * d, n, t, EPS)?;
++                            g.rms_norm(at(anchor) + so, d, self.norm_anchor.addr() + so, h + (4 * d) as u64 + so, 2 * d, n, t, EPS)?;
++                        }
++                        run(&self.enter)?;
++                        let v = &self.enter_gates[pass - 1];
++                        g.loop_update(at(anchor), h, delta, v.base.addr(), v.delta.addr(), at(x), at(exit), n, hc, t)?;
++                    }
++                    Step::Mix { pass, mixer } => {
++                        let m = &self.mixers[mixer];
++                        g.rms_norm_streams(at(exit), m.norm.addr(), h, n, hc, t, EPS, 0)?;
++                        run(&m.proj)?;
++                        let v = &m.gates[pass - 1];
++                        g.loop_update(at(x), 0, delta, v.base.addr(), v.delta.addr(), at(x), 0, n, hc, t)?;
++                    }
++                }
++            }
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::loops::{Kept, testkit};
++
++    /// The card's steps against the plain loops of `LoopAdapter::before`, for two and three passes. Needs a CUDA device:
++    /// `cargo test --lib loops_on_the_card -- --ignored`.
++    #[test]
++    #[ignore = "needs a CUDA device"]
++    fn loops_on_the_card() {
++        let gpu = crate::backend::open(Some("cuda"), 0).unwrap();
++        let g = &*gpu;
++        for (passes, nt) in [(2, 1), (2, 45), (3, 1), (3, 45)] {
++            let p = Schedule { start: 1, end: 5, passes, layers: 6, mixers: vec![1, 3, 4] };
++            let a = testkit::adapter(&p, 4, 512, 0.3);
++            let lp = Loops::new(&a, g).unwrap();
++            let d = 4 * 512;
++            let mut seed = 7u32;
++            let mut draw = || -> Vec<Vec<f32>> { (0..nt).map(|_| (0..d).map(|_| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / (1u32 << 22) as f32 - 2.0 }).collect()).collect() };
++            let (x, rows) = (g.zeros::<f32>(nt * d).unwrap(), g.zeros::<f32>(p.stores() * nt * d).unwrap());
++            let kept = [rows.addr(), rows.addr() + (4 * (p.stores() - 1) * nt * d) as u64];
++            let (mut host, mut state) = (draw(), Kept::default());
++            for il in 0..p.total() {
++                assert_eq!(lp.at(il), p.steps(il).iter().any(|s| s.is_some()));
++                g.put(&host.concat(), &x, 0).unwrap();
++                lp.before(g, il, x.addr(), kept, nt).unwrap();
++                a.before(il, &mut host, &mut state);
++                let off = g.get::<f32>(&x, 0, nt * d).unwrap().iter().zip(host.concat()).fold(0f32, |m, (a, b)| m.max((a - b).abs() / (1.0 + b.abs())));
++                assert!(off < 2e-5, "{passes} passes, {nt} rows, layer {il}: {off}");
++                // What the layer would do to them.
++                for (h, r) in host.iter_mut().zip(draw()) { for (h, r) in h.iter_mut().zip(r) { *h = 0.7 * *h + r; } }
++            }
++        }
++    }
++}
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index c8bb35b1..5748955b 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -181,7 +181,9 @@ fn adjust_cpu_frac(frac: f64, cpu: std::time::Duration, gpu: std::time::Duration
+ /// Float offsets into the scratch slab (each region holds `chunk` rows). Mixer and FFN regions alias, and so do the
+ /// hyper-connection read and PLE temporaries (`xn` .. `pv`), which run outside both.
+ struct Lay { h: usize, a: usize, b: usize, c: usize, d: usize, e: usize, rl: usize, wts: usize, ge: usize, ye: usize, shg: usize, shy: usize, sg: usize, hr: usize,
+-             xn: usize, lo: usize, hg: usize, pk: usize, pq: usize, pg: usize, pn: usize, pv: usize, inj: usize, mix: usize, mo: usize, emb: usize }
++             xn: usize, lo: usize, hg: usize, pk: usize, pq: usize, pg: usize, pn: usize, pv: usize, inj: usize, mix: usize, mo: usize, emb: usize,
++             /// bun-engine: what a loop adapter keeps of each token (`Loops::before`).
++             kept: [usize; 2] }
+ 
+ pub(super) struct Scratch {
+     pub chunk: usize,
+@@ -275,6 +277,11 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
+         (hg, mix, mo) = (take(md), take(ne), take(ne));
+         total = at;
+     }
++    let kept = m.loops.as_ref().map_or([0; 2], |l| {
++        let from = total;
++        total += l.plan.stores() * hd * chunk;
++        [from, total - hd * chunk]
++    });
+     let n_tiles = 3 * (chunk * k / GEMM_BM + 2 * c.n_expert);
+     let sec = STAGE * stage_bytes;
+     let groups = if c.is_moe() { stage_groups(chunk) } else { STAGE_GROUPS };
+@@ -289,7 +296,7 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
+         total = (keep_off + keep * sec).div_ceil(4);
+     }
+     Plan {
+-        lay: Lay { h, a, b, c: c2, d, e, rl, wts, ge, ye, shg, shy, sg, hr, xn, lo, hg, pk, pq, pg, pn, pv, inj, mix, mo, emb },
++        lay: Lay { h, a, b, c: c2, d, e, rl, wts, ge, ye, shg, shy, sg, hr, xn, lo, hg, pk, pq, pg, pn, pv, inj, mix, mo, emb, kept },
+         total, ple_rows,
+         feat: if c.eagle3.is_some() { 3 * ne * chunk } else { 0 },
+         dflash_feat: c.dflash.as_ref().map_or(0, |dc| dc.target_layer_ids.len() * ne * chunk),
+@@ -498,7 +505,7 @@ impl GpuModel<'_> {
+         let c = &self.m.cfg;
+         (*WAVE_ASKED).filter(|_| self.pf_auto.is_some() && self.cache.is_some() && self.next.is_none() && self.rpc.is_empty() && self.first == 0
+             && self.pf_mrope.is_none() && self.dflash.is_none() && !self.mtp.as_ref().is_some_and(|h| h.eagle.is_some())
+-            && c.mhc_streams == 0 && c.hadamard.is_none() && !*ZERO_COPY && !self.windowed(self.cur)
++            && c.mhc_streams == 0 && c.hadamard.is_none() && self.loops.is_none() && !*ZERO_COPY && !self.windowed(self.cur)
+             && !std::env::var("STRATA_MTP_FILL_STEP").is_ok_and(|v| v == "1"))
+     }
+ 
+@@ -1156,6 +1163,7 @@ impl GpuModel<'_> {
+         };
+         for (il, ly) in self.layers.iter().enumerate().map(|(i, ly)| (self.first + i, ly)).chain(mtp.map(|mh| (c.n_layer, &mh.layer)))
+             .filter(|(il, _)| only.is_none_or(|o| o == *il)) {
++            if let Some(lp) = self.loops.as_ref().filter(|lp| il < c.n_layer && lp.at(il)) { lp.before(&**g, il, x, l.kept.map(at), t)?; }
+             let dense = file_dense.filter(|_| il < c.n_layer);
+             let hm = if dense.is_some() { at(l.hr) } else { h };
+             let rot = |src: u64, n: usize, perm: u64, t: usize| -> anyhow::Result<u64> {
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index f7577a61..a0c3eaed 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -456,6 +456,7 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+ /// The models `--rpc` cannot split: a draft head that reads hidden states of several layers, a second draft model,
+ /// and the PLE layers' shared history ring.
+ pub fn refuse(m: &Model<'_>) -> anyhow::Result<()> {
++    ensure!(m.loops.is_none(), "a loop adapter does not work with --rpc");
+     ensure!(m.cfg.eagle3.is_none(), "the EAGLE3 draft head does not work with --rpc");
+     ensure!(m.cfg.dflash.is_none() && m.draft_model.is_none(), "draft models do not work with --rpc");
+     ensure!((0..m.cfg.n_layer).all(|il| m.w.layer(il, "ple_key.weight").is_err()), "models with PLE layers do not work with --rpc");
+diff --git a/src/lib.rs b/src/lib.rs
+index 8958a2d7..6fe70f12 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -29,6 +29,7 @@ pub mod vulkan;
+ pub mod hip;
+ pub mod gpu_model;
+ pub mod boards;
++pub mod loops;
+ pub mod cpu_moe;
+ pub mod expert_cache;
+ pub mod cpu_worker;
+diff --git a/src/loops.rs b/src/loops.rs
+new file mode 100644
+index 00000000..4d2f689f
+--- /dev/null
++++ b/src/loops.rs
+@@ -0,0 +1,429 @@
++//! bun-engine, `--loop-adapter DIR`: a trained adapter that sends every token through the middle layers of a Qwen4 two or
++//! three times ("Looped-Qwen4"). After RustingStrata pull request #268 by rislanov; the adapters are sliderforthewin's.
++//!
++//! The engine gets a longer model, not another forward. `Model::set_loops` turns 40 layers whose core 12..28 runs twice
++//! into 56 layers, of which 28..44 read the weights of 12..28. What belongs to a layer (window, recurrent state, search
++//! index, the CPU's mailbox, its copy when a chat is parked) is there once per pass by that, and no kernel, cache or
++//! worker has to know of loops. What the adapter adds happens between two layers (`Step`): the rows that enter the core
++//! are kept (the anchor); each further pass starts from the anchor mixed with what the pass before left (its exit), and
++//! before some layers (the mixers) a part of that exit is added once more.
++//!
++//! Which layers those are, how wide the rows are and how often the core runs comes from the adapter's manifest. Without
++//! the switch nothing here is called.
++
++use crate::config::LayerKind;
++use crate::model::Model;
++use crate::ops;
++use anyhow::{Context, bail, ensure};
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::Path;
++
++/// Added to a mean square before its root, here as in the training code.
++pub const EPS: f32 = 1e-6;
++
++/// Which layers run how often. The file's layers are counted as in the model file, the engine's in the order they run.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Schedule {
++    /// The core: the file's layers `start..end`.
++    pub start: usize,
++    pub end: usize,
++    pub passes: usize,
++    /// Layers of the file, without the draft head.
++    pub layers: usize,
++    /// The file's layers before which a further pass takes from the exit of the pass before it.
++    pub mixers: Vec<usize>,
++}
++
++/// What happens to the rows before a layer runs. `pass` counts from 1, `mixer` is an index into `Schedule::mixers`.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Step { Keep, Enter { pass: usize }, Mix { pass: usize, mixer: usize } }
++
++impl Schedule {
++    fn span(&self) -> usize { self.end - self.start }
++
++    /// Layers the engine runs.
++    pub fn total(&self) -> usize { self.layers + (self.passes - 1) * self.span() }
++
++    /// The engine's core: every pass.
++    pub fn core(&self) -> std::ops::Range<usize> { self.start..self.start + self.passes * self.span() }
++
++    /// The file's layer behind the engine's layer `il`, and its pass (0 outside the core).
++    pub fn file(&self, il: usize) -> (usize, usize) {
++        let core = self.core();
++        if il < core.start { (il, 0) }
++        else if core.contains(&il) { (core.start + (il - core.start) % self.span(), (il - core.start) / self.span()) }
++        else { (il - (self.passes - 1) * self.span(), 0) }
++    }
++
++    /// The first of the engine's layers with the weights of the file's layer `il`.
++    pub fn first(&self, il: usize) -> usize { if il < self.end { il } else { il + (self.passes - 1) * self.span() } }
++
++    /// What is due before the engine's layer `il`, in this order.
++    pub fn steps(&self, il: usize) -> [Option<Step>; 2] {
++        if !self.core().contains(&il) { return [None; 2]; }
++        let (at, pass) = self.file(il);
++        [(at == self.start).then_some(if pass == 0 { Step::Keep } else { Step::Enter { pass } }),
++         self.mixers.iter().position(|&m| m == at && pass > 0).map(|mixer| Step::Mix { pass, mixer })]
++    }
++
++    /// Row stores a forward needs: the anchor, and the exit when a later pass still wants the anchor.
++    pub fn stores(&self) -> usize { (self.passes - 1).min(2) }
++
++    /// A layer split (`ends`) with every cut that falls inside the core moved to its nearer end: the anchor and the exit
++    /// stay on one card.
++    pub fn whole_core(&self, ends: &mut [usize]) -> bool {
++        let core = self.core();
++        let mut moved = false;
++        for e in ends.iter_mut().filter(|e| **e > core.start && **e < core.end) {
++            *e = if *e - core.start < core.end - *e { core.start } else { core.end };
++            moved = true;
++        }
++        moved
++    }
++}
++
++/// `inputs` -> rank -> `outputs`: `a` as rows of rank values per input, `b` as rows of outputs per rank value.
++pub struct LowRank { pub inputs: usize, pub rank: usize, pub outputs: usize, pub a: Vec<f32>, pub b: Vec<f32> }
++
++/// One value per stream and channel: how much of the base, and how much of the adapter's own proposal.
++pub struct Gate { pub base: Vec<f32>, pub delta: Vec<f32> }
++
++pub struct Mixer { pub norm: Vec<f32>, pub proj: LowRank, pub gates: Vec<Gate> }
++
++pub struct LoopAdapter {
++    pub plan: Schedule,
++    /// Residual streams of a token and the width of one.
++    pub hc: usize,
++    pub n: usize,
++    pub norm_anchor: Vec<f32>,
++    pub norm_exit: Vec<f32>,
++    pub enter: LowRank,
++    pub enter_gates: Vec<Gate>,
++    pub mixers: Vec<Mixer>,
++    /// Hash of the manifest and the weights, for states saved to disk.
++    pub id: u64,
++}
++
++struct Tensors { t: BTreeMap<String, (Vec<usize>, Vec<f32>)>, used: BTreeSet<String> }
++
++impl Tensors {
++    fn take(&mut self, name: &str, shape: &[usize]) -> anyhow::Result<Vec<f32>> {
++        let (s, v) = self.t.get(name).with_context(|| format!("the loop adapter has no tensor {name}"))?;
++        ensure!(s == shape, "loop adapter: {name} is {s:?}, expected {shape:?}");
++        self.used.insert(name.to_string());
++        Ok(v.clone())
++    }
++    /// A norm's weights, stored as their distance from 1.
++    fn norm(&mut self, name: &str, shape: &[usize]) -> anyhow::Result<Vec<f32>> {
++        Ok(self.take(name, shape)?.into_iter().map(|v| 1.0 + v).collect())
++    }
++    fn low(&mut self, a: &str, b: &str, inputs: usize, outputs: usize) -> anyhow::Result<LowRank> {
++        let rank = self.t.get(a).and_then(|t| t.0.get(1).copied()).with_context(|| format!("the loop adapter has no matrix {a}"))?;
++        ensure!(rank > 0, "loop adapter: {a} is empty");
++        Ok(LowRank { inputs, rank, outputs, a: self.take(a, &[inputs, rank])?, b: self.take(b, &[rank, outputs])? })
++    }
++}
++
++/// The tensors of a safetensors file, as f32.
++fn tensors(bytes: &[u8]) -> anyhow::Result<BTreeMap<String, (Vec<usize>, Vec<f32>)>> {
++    let n = u64::from_le_bytes(bytes.get(..8).context("no safetensors file")?.try_into()?) as usize;
++    let end = n.checked_add(8).filter(|&e| n <= 1 << 20 && e <= bytes.len()).context("no safetensors file: bad header length")?;
++    let head: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&bytes[8..end]).context("safetensors header")?;
++    let mut out = BTreeMap::new();
++    for (name, h) in head {
++        if name == "__metadata__" { continue; }
++        let list = |k: &str| h[k].as_array().and_then(|a| a.iter().map(|v| v.as_u64().map(|v| v as usize)).collect::<Option<Vec<_>>>())
++            .with_context(|| format!("{name}: no {k} in the header"));
++        let (shape, at) = (list("shape")?, list("data_offsets")?);
++        let ty = h["dtype"].as_str().unwrap_or_default();
++        let width = match ty { "BF16" => 2, "F32" => 4, _ => bail!("{name}: type {ty:?}, expected BF16 or F32") };
++        ensure!(at.len() == 2, "{name}: bad data_offsets");
++        let data = bytes[end..].get(at[0]..at[1]).with_context(|| format!("{name}: the file is too short"))?;
++        ensure!(shape.iter().try_fold(width, |n: usize, &d| n.checked_mul(d)) == Some(data.len()), "{name}: {} bytes for {shape:?} {ty}", data.len());
++        let v: Vec<f32> = if width == 2 { data.chunks_exact(2).map(|b| half::bf16::from_le_bytes([b[0], b[1]]).to_f32()).collect() }
++            else { data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
++        ensure!(v.iter().all(|x| x.is_finite()), "{name}: a value is not a finite number");
++        out.insert(name, (shape, v));
++    }
++    Ok(out)
++}
++
++impl LoopAdapter {
++    /// `loop_adapter_mlx.json` and `loop_adapter_mlx.safetensors` in `dir`, for a model file of `layers` layers.
++    pub fn load(dir: &Path, layers: usize) -> anyhow::Result<LoopAdapter> {
++        let read = |f: &str| std::fs::read(dir.join(f)).with_context(|| format!("loop adapter {}: {f}", dir.display()));
++        Self::parse(&read("loop_adapter_mlx.json")?, &read("loop_adapter_mlx.safetensors")?, layers).with_context(|| format!("loop adapter {}", dir.display()))
++    }
++
++    fn parse(manifest: &[u8], weights: &[u8], layers: usize) -> anyhow::Result<LoopAdapter> {
++        let m: serde_json::Value = serde_json::from_slice(manifest).context("loop_adapter_mlx.json")?;
++        let int = |k: &str| m[k].as_u64().map(|v| v as usize).with_context(|| format!("the manifest has no {k}"));
++        // What this forward does. An adapter trained for another one loads and answers nonsense, so it is refused.
++        for (k, want) in [("mixer_source", serde_json::json!("core_exit")), ("s_hat_mode", serde_json::json!("rms_match")), ("delta_rms_match", serde_json::json!(true))] {
++            ensure!(m[k].is_null() || m[k] == want, "{k} is {}, this engine computes {want}", m[k]);
++        }
++        // Version 1.0 names a rank for LoRA pairs that were all zero, and says that they were left out.
++        let gone = m["strip_zero_loras"].as_bool().unwrap_or(false);
++        for k in ["coda_lora_layers", "gate_lora_rank", "coda_gate_lora_rank", "loop_cd_omega"] {
++            ensure!(m[k].as_f64().unwrap_or(0.0) == 0.0 || gone && k.contains("rank"), "{k} is {}, this engine takes adapters without it only", m[k]);
++        }
++        let mixers = m["mixer_layers"].as_array().context("the manifest has no mixer_layers")?.iter()
++            .map(|v| v.as_u64().map(|v| v as usize)).collect::<Option<Vec<_>>>().context("mixer_layers")?;
++        let plan = Schedule { start: int("core_start")?, end: int("core_end")?, passes: int("num_passes")?, layers, mixers };
++        ensure!(plan.start < plan.end && plan.end <= layers, "its core is layers {}..{}, the model has {layers}", plan.start, plan.end);
++        ensure!((2..=8).contains(&plan.passes), "{} passes (2 to 8)", plan.passes);
++        ensure!(plan.mixers.iter().all(|l| (plan.start..plan.end).contains(l)), "mixer layers {:?} outside its core {}..{}", plan.mixers, plan.start, plan.end);
++        let (hc, n) = (int("hc_count")?, int("hidden_size")?);
++        let mut t = Tensors { t: tensors(weights)?, used: BTreeSet::new() };
++        ensure!(m["tensor_count"].is_null() || int("tensor_count")? == t.t.len(), "{} tensors, the manifest says {}", t.t.len(), m["tensor_count"]);
++        // The small export folds tanh into a gate and keeps its name; the other one has both, the folded one as *_tanh.
++        let tanh = if m["sushi_compat"].as_bool().unwrap_or(false) { "" } else { "_tanh" };
++        let (d, row) = (hc * n, [hc, n]);
++        let further = 1..plan.passes;
++        let enter_gates = further.clone().map(|p| Ok(Gate {
++            base: t.take(&format!("pass.{p}.workspace_entry.gs_tanh"), &row)?,
++            delta: t.take(&format!("pass.{p}.workspace_entry.gm{tanh}"), &row)?,
++        })).collect::<anyhow::Result<Vec<_>>>()?;
++        let mixers = plan.mixers.iter().map(|l| Ok(Mixer {
++            norm: t.norm(&format!("mixer.{l}.norm.weight"), &row)?,
++            proj: t.low(&format!("mixer.{l}.mix_a_t"), &format!("mixer.{l}.mix_b_t"), d, d)?,
++            gates: further.clone().map(|p| Ok(Gate {
++                base: t.take(&format!("pass.{p}.mixer.{l}.one_plus_dkappa{tanh}"), &row)?,
++                delta: t.take(&format!("pass.{p}.mixer.{l}.gamma{tanh}"), &row)?,
++            })).collect::<anyhow::Result<Vec<_>>>()?,
++        })).collect::<anyhow::Result<Vec<_>>>()?;
++        let a = LoopAdapter {
++            hc, n, enter_gates, mixers,
++            norm_anchor: t.norm("workspace_entry.norm_a.weight", &row)?,
++            norm_exit: t.norm("workspace_entry.norm_s.weight", &row)?,
++            enter: t.low("workspace_entry.entry_a_t", "workspace_entry.entry_b_t", 2 * d, d)?,
++            id: [manifest, weights].iter().flat_map(|b| b.iter()).fold(0xcbf29ce484222325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3)),
++            plan,
++        };
++        if let Some(n) = t.t.keys().find(|n| !t.used.contains(*n) && n.contains("lora")) { bail!("it has a LoRA ({n}), this engine takes adapters without one only"); }
++        let rest = t.t.len() - t.used.len();
++        if rest > 0 { crate::detail!("loop adapter: {rest} tensors are not used"); }
++        Ok(a)
++    }
++
++    /// Values of all matrices, norms and gates.
++    pub fn values(&self) -> usize {
++        let low = |l: &LowRank| l.a.len() + l.b.len();
++        let gates = |g: &[Gate]| g.iter().map(|g| g.base.len() + g.delta.len()).sum::<usize>();
++        self.norm_anchor.len() + self.norm_exit.len() + low(&self.enter) + gates(&self.enter_gates)
++            + self.mixers.iter().map(|m| m.norm.len() + low(&m.proj) + gates(&m.gates)).sum::<usize>()
++    }
++
++    /// The part of the forward the CPU's `Model::step` and `Model::prefill` need, in plain loops: the reference for the
++    /// card's (`gpu_model/loops.rs`). `rows`: the residual stacks before the engine's layer `il`.
++    pub(crate) fn before(&self, il: usize, rows: &mut [Vec<f32>], kept: &mut Kept) {
++        for step in self.plan.steps(il).into_iter().flatten() {
++            match step {
++                Step::Keep => kept.anchor = rows.to_vec(),
++                Step::Enter { pass } => {
++                    kept.exit = rows.to_vec();
++                    for (x, a) in rows.iter_mut().zip(&kept.anchor) {
++                        let mut h = self.norm(x, &self.norm_exit);
++                        h.extend(self.norm(a, &self.norm_anchor));
++                        let delta = self.enter.run(&h);
++                        *x = self.update(a, Some(&h[..a.len()]), &delta, &self.enter_gates[pass - 1]);
++                    }
++                }
++                Step::Mix { pass, mixer } => {
++                    let m = &self.mixers[mixer];
++                    for (x, e) in rows.iter_mut().zip(&kept.exit) {
++                        let delta = m.proj.run(&self.norm(e, &m.norm));
++                        *x = self.update(x, None, &delta, &m.gates[pass - 1]);
++                    }
++                }
++            }
++        }
++    }
++
++    fn norm(&self, x: &[f32], w: &[f32]) -> Vec<f32> {
++        let mut o = vec![0.0; x.len()];
++        for ((x, w), o) in x.chunks(self.n).zip(w.chunks(self.n)).zip(o.chunks_mut(self.n)) { ops::rms_norm(x, w, EPS, o); }
++        o
++    }
++
++    /// Per stream: `state` and `delta` get the size (root mean square) of `base`. With a state, `base` moves towards it by
++    /// the first gate, else the gate scales `base`; the second gate says how much of `delta` is added.
++    fn update(&self, base: &[f32], state: Option<&[f32]>, delta: &[f32], g: &Gate) -> Vec<f32> {
++        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32 + EPS).sqrt();
++        let mut out = Vec::with_capacity(base.len());
++        for s in (0..base.len()).step_by(self.n) {
++            let r = s..s + self.n;
++            let size = rms(&base[r.clone()]);
++            let (ds, ss) = (size / rms(&delta[r.clone()]), state.map_or(0.0, |v| size / rms(&v[r.clone()])));
++            out.extend(r.map(|i| {
++                let b = base[i];
++                state.map_or(g.base[i] * b, |v| b + g.base[i] * (v[i] * ss - b)) + g.delta[i] * (delta[i] * ds)
++            }));
++        }
++        out
++    }
++}
++
++impl LowRank {
++    fn run(&self, x: &[f32]) -> Vec<f32> {
++        let sum = |x: &[f32], m: &[f32], n: usize| {
++            let mut y = vec![0.0f32; n];
++            for (x, row) in x.iter().zip(m.chunks(n)) { for (y, w) in y.iter_mut().zip(row) { *y += x * w; } }
++            y
++        };
++        sum(&sum(x, &self.a, self.rank), &self.b, self.outputs)
++    }
++}
++
++/// The rows a forward on the CPU keeps for `LoopAdapter::before`.
++#[derive(Default)]
++pub(crate) struct Kept { anchor: Vec<Vec<f32>>, exit: Vec<Vec<f32>> }
++
++impl Model<'_> {
++    /// Run the core of this model as often as `a` says. Before anything is built from the model.
++    pub fn set_loops(&mut self, a: LoopAdapter) -> anyhow::Result<()> {
++        let (p, c) = (&a.plan, &self.cfg);
++        ensure!(self.loops.is_none() && p.layers == c.n_layer, "a loop adapter for {} layers, the model has {}", p.layers, c.n_layer);
++        ensure!(c.hc_n == a.hc && c.n_embd == a.n, "the loop adapter was trained for a model with {} streams of {}, such as Qwen4-35B-A3B; this one has {} of {}", a.hc, a.n, c.hc_n, c.n_embd);
++        ensure!(self.loras.is_empty() && !self.cvec_enabled(), "--loop-adapter does not work with --lora or --control-vector");
++        ensure!(c.eagle3.is_none() && c.dflash.is_none(), "--loop-adapter does not work with an EAGLE3 or DFlash draft model, which reads the layers in between");
++        ensure!(c.phys_layer.iter().copied().eq(0..c.n_layer) && c.mhc_streams == 0, "this model has loops of its own");
++        ensure!(!c.is_moe() || c.n_dense <= p.start, "dense layers inside the core");
++        // One ring holds the n-gram layers' last rows: a second pass would write over the first one's.
++        ensure!(!(p.start..p.end).any(|il| self.w.layer(il, "ple_key.weight").is_ok()), "an n-gram layer inside the core {}..{}", p.start, p.end);
++        let name = self.w.g.meta.get("general.name").and_then(|v| v.as_str()).unwrap_or("no name");
++        if !name.to_lowercase().replace(' ', "-").contains("qwen4-35b-a3b") {
++            crate::say!("WARNING: the loop adapter was trained on Qwen4-35B-A3B, this file calls itself {name:?}: the answers may be nonsense");
++        }
++        let map: Vec<usize> = (0..p.total()).map(|il| p.file(il).0).collect();
++        let c = &mut self.cfg;
++        c.layers = map.iter().map(|&il| c.layers[il]).collect();
++        c.swa = map.iter().map(|&il| c.swa[il]).collect();
++        c.rope_layer = map.iter().map(|&il| c.rope_layer[il]).collect();
++        c.phys_layer = map;
++        // The draft head comes after the last layer, in the file and in the engine.
++        c.phys_layer.extend((0..c.n_nextn.max(1)).map(|i| p.layers + i));
++        c.n_layer = p.total();
++        self.w.unrolled(&c.phys_layer);
++        crate::say!("loop adapter: layers {}..{} run {} times, {} layers in all ({} with a window)", p.start, p.end, p.passes, c.n_layer,
++            c.layers.iter().filter(|&&k| k == LayerKind::Attn).count());
++        self.loops = Some(a);
++        Ok(())
++    }
++
++    /// Layers of the model file, without the draft head.
++    pub fn file_layers(&self) -> usize { self.loops.as_ref().map_or(self.cfg.n_layer, |l| l.plan.layers) }
++    /// The first of the engine's layers with the weights of the file's layer `il`.
++    pub fn first_layer(&self, il: usize) -> usize { self.loops.as_ref().map_or(il, |l| l.plan.first(il)) }
++    /// The file's layers behind the engine's layers `r`, which hold a core whole or not at all.
++    pub fn file_range(&self, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
++        match &self.loops {
++            Some(_) if !r.is_empty() => self.cfg.phys_layer[r.start]..self.cfg.phys_layer[r.end - 1] + 1,
++            _ => r,
++        }
++    }
++}
++
++/// An adapter with drawn weights, and its two files.
++#[cfg(test)]
++pub(crate) mod testkit {
++    use super::*;
++    mod loop_files { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/loop_files.rs")); }
++
++    pub(crate) fn files(p: &Schedule, hc: usize, n: usize, rank: usize, size: f32) -> (Vec<u8>, Vec<u8>) {
++        loop_files::loop_files((p.start, p.end), p.passes, &p.mixers, hc, n, rank, size)
++    }
++
++    pub(crate) fn adapter(p: &Schedule, hc: usize, n: usize, size: f32) -> LoopAdapter {
++        let (m, w) = files(p, hc, n, 32, size);
++        LoopAdapter::parse(&m, &w, p.layers).unwrap()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn qwen4(passes: usize) -> Schedule { Schedule { start: 12, end: 28, passes, layers: 40, mixers: vec![15, 19, 23, 27] } }
++
++    #[test]
++    fn the_core_runs_again_and_the_rest_moves_back() {
++        let p = qwen4(2);
++        assert_eq!((p.total(), p.core(), p.stores()), (56, 12..44, 1));
++        let order: Vec<(usize, usize)> = (0..56).map(|il| p.file(il)).collect();
++        let want: Vec<(usize, usize)> = (0..28).map(|l| (l, 0)).chain((12..28).map(|l| (l, 1))).chain((28..40).map(|l| (l, 0))).collect();
++        assert_eq!(order, want);
++        for l in 0..=40 { assert_eq!((0..=56).find(|&il| p.file(il).0 == l), Some(p.first(l)), "layer {l}"); }
++        let p = qwen4(3);
++        assert_eq!((p.total(), p.stores()), (72, 2));
++        let due: Vec<(usize, Step)> = (0..72).flat_map(|il| p.steps(il).into_iter().flatten().map(move |s| (il, s))).collect();
++        let mix = |pass, at: usize| (0..4).map(move |mixer| (at + 3 + 4 * mixer, Step::Mix { pass, mixer }));
++        let want: Vec<_> = [(12, Step::Keep), (28, Step::Enter { pass: 1 })].into_iter().chain(mix(1, 28)).chain([(44, Step::Enter { pass: 2 })]).chain(mix(2, 44)).collect();
++        assert_eq!(due, want);
++    }
++
++    #[test]
++    fn a_card_gets_the_core_whole() {
++        let p = qwen4(2);
++        for (from, to) in [([0, 20, 56], [0, 12, 56]), ([0, 30, 56], [0, 44, 56]), ([0, 44, 56], [0, 44, 56]), ([0, 8, 56], [0, 8, 56])] {
++            let mut e = from;
++            assert_eq!((p.whole_core(&mut e), e), (from != to, to));
++        }
++    }
++
++    #[test]
++    fn a_wrong_adapter_is_refused() {
++        let p = Schedule { start: 1, end: 3, passes: 2, layers: 4, mixers: vec![2] };
++        let (m, w) = testkit::files(&p, 2, 8, 4, 0.1);
++        let with = |k: &str, v: serde_json::Value| {
++            let mut o: serde_json::Value = serde_json::from_slice(&m).unwrap();
++            o[k] = v;
++            LoopAdapter::parse(&serde_json::to_vec(&o).unwrap(), &w, 4).err().map(|e| format!("{e:#}"))
++        };
++        assert_eq!(with("num_passes", 2.into()), None);
++        assert_eq!(with("strip_zero_loras", true.into()), None);
++        for (k, v, say) in [("num_passes", 1.into(), "passes"), ("num_passes", 3.into(), "pass.2"), ("core_end", 9.into(), "the model has 4"), ("mixer_layers", serde_json::json!([3]), "outside"),
++                            ("hidden_size", 4.into(), "expected"), ("coda_lora_layers", 2.into(), "coda_lora_layers"), ("loop_cd_omega", serde_json::json!(0.15), "loop_cd_omega"),
++                            ("gate_lora_rank", 16.into(), "gate_lora_rank"),
++                            ("mixer_source", "anchor".into(), "core_exit"), ("tensor_count", 99.into(), "tensors"), ("sushi_compat", false.into(), "gm_tanh")] {
++            let e = with(k, v).unwrap_or_else(|| panic!("{k} was taken"));
++            assert!(e.contains(say), "{k}: {e}");
++        }
++        assert!(LoopAdapter::parse(&m, &w[..w.len() - 1], 4).is_err() && LoopAdapter::parse(&m, &[0; 7], 4).is_err() && LoopAdapter::parse(&m, &[255; 64], 4).is_err());
++    }
++
++    /// Gates that let nothing of the adapter through give back the rows that entered the core, before every pass.
++    #[test]
++    fn closed_gates_start_each_pass_from_the_anchor() {
++        let p = Schedule { start: 1, end: 3, passes: 3, layers: 4, mixers: vec![2] };
++        let a = testkit::adapter(&p, 2, 8, 0.0);
++        let (first, other) = (vec![vec![0.5f32; 16], (0..16).map(|i| i as f32 - 8.0).collect()], vec![vec![3.0f32; 16]; 2]);
++        let mut kept = Kept::default();
++        let mut x = first.clone();
++        a.before(1, &mut x, &mut kept);
++        assert_eq!(x, first);
++        for il in [3, 5] {
++            x = other.clone();
++            a.before(il, &mut x, &mut kept);
++            assert_eq!(x, first, "layer {il}");
++            x = other.clone();
++            a.before(il + 1, &mut x, &mut kept);
++            assert_eq!(x, other, "layer {}", il + 1);
++        }
++    }
++
++    /// The sizes the adapter works with: the proposal and the exit come at the size of the rows they go into.
++    #[test]
++    fn what_is_added_has_the_size_of_the_rows() {
++        let p = Schedule { start: 1, end: 3, passes: 2, layers: 4, mixers: vec![] };
++        let mut a = testkit::adapter(&p, 1, 8, 0.0);
++        a.enter_gates[0] = Gate { base: vec![1.0; 8], delta: vec![0.0; 8] };
++        let mut kept = Kept::default();
++        a.before(1, &mut [vec![2.0; 8]], &mut kept);
++        let mut x = vec![vec![100.0, -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, -100.0]];
++        a.before(3, &mut x, &mut kept);
++        // All of the exit's direction (scaled by its norm's weights), at the anchor's size 2.
++        let size = (x[0].iter().map(|v| v * v).sum::<f32>() / 8.0).sqrt();
++        assert!((size - 2.0).abs() < 1e-3 && x[0][0] > 0.0 && x[0][1] < 0.0, "{x:?}");
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 1868c069..6dc69eea 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -256,6 +256,10 @@ struct Engine {
+     /// GGUF LoRA adapter(s) to apply at runtime as "path:scale" (repeatable; CPU and GPU).
+     #[arg(long, value_name = "PATH:SCALE", action = clap::ArgAction::Append)]
+     lora: Vec<String>,
++    /// bun-engine, for Qwen4-35B-A3B: folder of a loop adapter (loop_adapter_mlx.json and .safetensors), which sends every
++    /// token through the middle layers two or three times. Slower, takes a longer window per token and changes the answers.
++    #[arg(long, value_name = "DIR")]
++    loop_adapter: Option<PathBuf>,
+     /// GGUF control vector(s) to apply on the residual stream at runtime (scale 1.0; repeatable).
+     #[cfg(feature = "cvec")]
+     #[arg(long = "control-vector", value_name = "FILE", action = clap::ArgAction::Append)]
+@@ -816,6 +820,10 @@ impl Engine {
+             cpu_frac: self.cpu_frac, host_share: self.host_share, no_fused: self.no_fused,
+             defer_preload, ple_rows: self.ple_rows(),
+         })?;
++        if self.loop_adapter.is_some() {
++            anyhow::ensure!(g.get("general.architecture")?.as_str() == Some("qwen4exp"), "--loop-adapter is for Qwen4 models such as Qwen4-35B-A3B");
++            anyhow::ensure!(self.rpc.is_empty(), "--loop-adapter does not work with --rpc");
++        }
+         self.spark_think_prefix = if spark::arch(&g) == spark::ARCH11 {
+             Some(g.get("spark11.think_prefix")?.as_str().filter(|s| !s.is_empty())
+                 .context("invalid spark11.think_prefix")?.to_owned())
+@@ -2210,13 +2218,13 @@ impl Engine {
+     }
+ 
+     fn load_inference_model<'a>(&self, g: &'a Gguf, aux: Option<&'a Gguf>) -> anyhow::Result<Model<'a>> {
+-        #[cfg_attr(not(feature = "cvec"), allow(unused_mut))]
+         let mut m = Model::load_with_matvec(g, aux, &self.lora_specs(), self.fast_cpu && !self.gpu)?;
+         #[cfg(feature = "cvec")]
+         if let Some(spec) = self.cvec_spec()? {
+             let host = rusting_strata::cvec::CvecHost::load(&spec, m.cfg.n_layer, m.cfg.n_embd, &m.cfg.arch)?;
+             m.set_cvec(host);
+         }
++        if let Some(dir) = &self.loop_adapter { m.set_loops(rusting_strata::loops::LoopAdapter::load(dir, m.cfg.n_layer)?)?; }
+         Ok(m)
+     }
+ 
+diff --git a/src/model.rs b/src/model.rs
+index aa04043e..1aa35482 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -36,6 +36,8 @@ pub struct Model<'a> {
+     pub w: Weights<'a>,
+     pub loras: Vec<Lora>,
+     pub draft_model: Option<Box<Model<'a>>>,
++    /// bun-engine, `--loop-adapter` (`set_loops`): the middle layers run several times.
++    pub loops: Option<crate::loops::LoopAdapter>,
+     ple: Option<Ple>,
+     /// Precomputed F64 NeoX RoPE frequency profile for 1-D (non-M-RoPE) models.
+     rope_default: Option<ops::RopeFreq>,
+@@ -416,17 +418,19 @@ impl<'a> Model<'a> {
+             let rope: Vec<[i32; 4]> = (0..ts.len() as i32).map(|i| if i == 0 { st.rope_pos } else { [st.rope_pos[0] + i; 4] }).collect();
+             let mut rs: Vec<Vec<f32>> = ts.iter().map(|&t| self.embed(t).repeat(c.hc_n)).collect();
+             let embs: Vec<Vec<f32>> = ts.iter().map(|&t| self.ple_embed(&mut st.ple_prev, t)).collect();
++            let mut kept = crate::loops::Kept::default();
+             for il in 0..c.n_layer {
++                if let Some(l) = &self.loops { l.before(il, &mut rs, &mut kept); }
+                 if self.w.layer(il, "ple_key.weight").is_ok() {
+                     let q = cpu_moe::q8o::MmCache::new();
+                     let keys = self.mm(&self.t(il, "ple_key.weight"), &embs, &q);
+                     let values = self.mm(&self.t(il, "ple_value.weight"), &embs, &q);
+                     for ((r, k), v) in rs.iter_mut().zip(&keys).zip(&values) { self.ple_mix(il, r, k, v, &mut st.ple_hist); }
+                 }
+-                let (h, inj) = self.hc_read_batch(&rs, &format!("blk.{il}.hc_attn_"));
++                let (h, inj) = self.hc_read_batch(&rs, &format!("blk.{}.hc_attn_", c.file_layer(il)));
+                 let mix = self.mixer_batch(il, &h, &mut st.layers[il], st.pos, &rope);
+                 for ((r, m), j) in rs.iter_mut().zip(&mix).zip(&inj) { Self::hc_write(r, m, j); }
+-                let (h, inj) = self.hc_read_batch(&rs, &format!("blk.{il}.hc_ffn_"));
++                let (h, inj) = self.hc_read_batch(&rs, &format!("blk.{}.hc_ffn_", c.file_layer(il)));
+                 let ffn = self.ffn_layer_batch(il, &h);
+                 for ((r, f), j) in rs.iter_mut().zip(&ffn).zip(&inj) { Self::hc_write(r, f, j); }
+                 for r in &mut rs { self.apply_cvec(r, il, c.hc_n); }
+@@ -680,6 +684,7 @@ impl<'a> Model<'a> {
+             w,
+             loras: Vec::new(),
+             draft_model,
++            loops: None,
+             ple,
+             rope_default,
+             fast_matvec,
+@@ -942,15 +947,17 @@ impl<'a> Model<'a> {
+         let c = &self.cfg;
+         let mut r = x.repeat(c.hc_n);
+         let emb = self.ple_embed(&mut st.ple_prev, token);
++        let mut kept = crate::loops::Kept::default();
+         for il in 0..c.n_layer {
++            if let Some(l) = &self.loops { l.before(il, std::slice::from_mut(&mut r), &mut kept); }
+             if self.w.layer(il, "ple_key.weight").is_ok() { self.ple(il, &mut r, &emb, &mut st.ple_hist); }
+-            let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_attn_"));
++            let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_attn_", c.file_layer(il)));
+             let mix = match &mut st.layers[il] {
+                 LayerState::Recurrent { conv, s } => self.deltanet(il, &h, conv, s),
+                 LayerState::Attn { k, v, ik } => self.attention(il, &h, k, v, ik, st.pos, rope_pos),
+             };
+             Self::hc_write(&mut r, &mix, &inj);
+-            let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_ffn_"));
++            let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_ffn_", c.file_layer(il)));
+             let ffn = if c.is_moe_layer(il) { self.moe(il, &h) } else { self.dense_ffn(il, &h) };
+             Self::hc_write(&mut r, &ffn, &inj);
+             self.apply_cvec(&mut r, il, c.hc_n);
+@@ -1263,13 +1270,13 @@ impl<'a> Model<'a> {
+         self.gnorm(hid, &self.f(il, "nextn.hnorm.weight"), &mut hn);
+         let proj = self.t(il, "nextn.eh_proj.weight");
+         let mut r = self.project_streams(&proj, &e, &hn);
+-        let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_attn_"));
++        let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_attn_", c.file_layer(il)));
+         let LayerState::Attn { k, v, ik } = &mut ms.kv else { unreachable!("the nextn block is an attention layer") };
+         Self::hc_write(&mut r, &self.attention(il, &h, k, v, ik, ms.pos, [ms.pos as i32; 4]), &inj);
+-        let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_ffn_"));
++        let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_ffn_", c.file_layer(il)));
+         Self::hc_write(&mut r, &self.moe(il, &h), &inj);
+         ms.pos += 1;
+-        let (h, _) = self.hc_read(&r, &format!("blk.{il}.nextn.hc_head_"));
++        let (h, _) = self.hc_read(&r, &format!("blk.{}.nextn.hc_head_", c.file_layer(il)));
+         (self.mv(&self.w.get("output.weight").unwrap(), &h), r)
+     }
+ 
+diff --git a/src/weights.rs b/src/weights.rs
+index cc7138a2..13fec50c 100644
+--- a/src/weights.rs
++++ b/src/weights.rs
+@@ -147,6 +147,8 @@ pub struct Weights<'a> {
+     pub aux_g: Option<&'a Gguf>,
+     aliases: &'static [(&'static str, &'static str)],
+     phys_layer: Vec<usize>,
++    /// bun-engine: the layers are counted as `Model::set_loops` runs them: number 28 can be the file's 12.
++    unrolled: bool,
+     /// Loader-owned overrides: synthesized `ssm_beta`/`ssm_alpha` and LoRA-baked tensors.
+     pub built: HashMap<String, Tensor<'a>>,
+     /// Heap storage the baked tensors in `built` point into. Kept beside `built` so a reload frees it instead of
+@@ -170,6 +172,7 @@ impl<'a> Weights<'a> {
+             aux_g,
+             aliases: c.aliases,
+             phys_layer: c.phys_layer.clone(),
++            unrolled: false,
+             built: HashMap::new(),
+             baked: HashMap::new(),
+             lora_baked: std::collections::HashSet::new(),
+@@ -336,9 +339,18 @@ impl<'a> Weights<'a> {
+         })
+     }
+ 
++    /// bun-engine: count the layers as `phys` does from now on (`Model::set_loops`).
++    pub(crate) fn unrolled(&mut self, phys: &[usize]) { (self.phys_layer, self.unrolled) = (phys.to_vec(), true); }
++
++    /// Whether layer `il` has only the weights of another one under `blk.N.suffix`.
++    pub(crate) fn shared(&self, il: usize, suffix: &str) -> bool {
++        self.phys_layer.get(il).is_some_and(|&p| p != il) && (self.unrolled || !self.g.tensors.contains_key(&format!("blk.{il}.{suffix}")))
++    }
++
+     pub fn layer(&self, il: usize, suffix: &str) -> anyhow::Result<Tensor<'a>> {
+         let p = self.phys_layer.get(il).copied().unwrap_or(il);
+         if p != il
++            && !self.unrolled
+             && let Ok(t) = self.get(&format!("blk.{il}.{suffix}"))
+         {
+             return Ok(t);
+diff --git a/tests/common/loop_files.rs b/tests/common/loop_files.rs
+new file mode 100644
+index 00000000..fb077ba1
+--- /dev/null
++++ b/tests/common/loop_files.rs
+@@ -0,0 +1,43 @@
++// The two files of a loop adapter (`rusting_strata::loops`) with drawn weights.
++
++/// Core `at.0..at.1` run `passes` times, `hc` streams of `n`. `size` opens the gates (0: nothing gets through).
++pub fn loop_files(at: (usize, usize), passes: usize, mixers: &[usize], hc: usize, n: usize, rank: usize, size: f32) -> (Vec<u8>, Vec<u8>) {
++    let mut seed = 0x1234_5678u32;
++    let mut t: Vec<(String, Vec<usize>, Vec<f32>)> = vec![];
++    let mut add = |name: String, shape: &[usize], scale: f32, bias: f32| {
++        let v = (0..shape.iter().product::<usize>()).map(|_| {
++            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
++            bias + scale * ((seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0)
++        }).collect();
++        t.push((name, shape.to_vec(), v));
++    };
++    let d = hc * n;
++    add("workspace_entry.norm_a.weight".into(), &[hc, n], 0.1, 0.0);
++    add("workspace_entry.norm_s.weight".into(), &[hc, n], 0.1, 0.0);
++    add("workspace_entry.entry_a_t".into(), &[2 * d, rank], 0.1, 0.0);
++    add("workspace_entry.entry_b_t".into(), &[rank, d], 0.1, 0.0);
++    for l in mixers {
++        add(format!("mixer.{l}.norm.weight"), &[hc, n], 0.1, 0.0);
++        add(format!("mixer.{l}.mix_a_t"), &[d, rank], 0.1, 0.0);
++        add(format!("mixer.{l}.mix_b_t"), &[rank, d], 0.1, 0.0);
++    }
++    for i in 1..passes {
++        add(format!("pass.{i}.workspace_entry.gs_tanh"), &[hc, n], size, size);
++        add(format!("pass.{i}.workspace_entry.gm"), &[hc, n], size, 0.0);
++        for l in mixers {
++            add(format!("pass.{i}.mixer.{l}.one_plus_dkappa"), &[hc, n], size, 1.0);
++            add(format!("pass.{i}.mixer.{l}.gamma"), &[hc, n], size, 0.0);
++        }
++    }
++    let (mut head, mut data) = (serde_json::Map::new(), vec![]);
++    for (name, shape, v) in &t {
++        let from = data.len();
++        for x in v { data.extend(half::bf16::from_f32(*x).to_le_bytes()); }
++        head.insert(name.clone(), serde_json::json!({"dtype": "BF16", "shape": shape, "data_offsets": [from, data.len()]}));
++    }
++    let head = serde_json::to_vec(&head).unwrap();
++    let manifest = serde_json::json!({"num_passes": passes, "core_start": at.0, "core_end": at.1, "hc_count": hc, "hidden_size": n,
++        "mixer_layers": mixers, "mixer_source": "core_exit", "s_hat_mode": "rms_match", "delta_rms_match": true, "sushi_compat": true,
++        "coda_lora_layers": 0, "loop_cd_omega": 0.0, "tensor_count": t.len()});
++    (serde_json::to_vec(&manifest).unwrap(), [&(head.len() as u64).to_le_bytes()[..], &head, &data].concat())
++}
+diff --git a/tests/dense_hc_gpu.rs b/tests/dense_hc_gpu.rs
+index 07ef4f2e..75bb68f1 100644
+--- a/tests/dense_hc_gpu.rs
++++ b/tests/dense_hc_gpu.rs
+@@ -1,4 +1,6 @@
+ mod common;
++#[path = "common/loop_files.rs"]
++mod loop_files;
+ 
+ use std::io::Write;
+ use rusting_strata::{gguf::Gguf, gpu_model::GpuModel, model::{Model, State}, ops};
+@@ -193,17 +195,60 @@ fn qwen4_cpu_qsa_survives_partial_prefill_blocks() {
+     std::fs::remove_file(path).unwrap();
+ }
+ 
++/// bun-engine: `m` with both of its layers run `passes` times, by an adapter with drawn weights.
++fn with_loops<'a>(mut m: Model<'a>, passes: usize, size: f32) -> Model<'a> {
++    let dir = std::env::temp_dir().join(format!("strata_loops_{}_{passes}_{size}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let (manifest, weights) = loop_files::loop_files((0, 2), passes, &[1], 4, 64, 32, size);
++    std::fs::write(dir.join("loop_adapter_mlx.json"), manifest).unwrap();
++    std::fs::write(dir.join("loop_adapter_mlx.safetensors"), weights).unwrap();
++    let a = rusting_strata::loops::LoopAdapter::load(&dir, m.cfg.n_layer);
++    std::fs::remove_dir_all(&dir).unwrap();
++    m.set_loops(a.unwrap()).unwrap();
++    assert_eq!((m.cfg.n_layer, m.file_layers(), m.cfg.layers.len()), (2 * passes, 2, 2 * passes));
++    m
++}
++
++/// bun-engine: each pass keeps a window and recurrent state of its own, so a prompt read at once ends as one read token by
++/// token; and the passes change the answer.
++#[test]
++fn qwen4_cpu_loops_read_a_prompt_in_any_pieces() {
++    let path = std::env::temp_dir().join(format!("strata_loops_{}.gguf", std::process::id()));
++    build_synthetic_dense_hc_qwen4(&path, true);
++    {
++        let g = Gguf::open(&path).unwrap();
++        let ids: Vec<u32> = (0..81).map(|i| (i * 7 + 3) % 32).collect();
++        let mut last = vec![Model::load(&g).unwrap()].iter().map(|m| m.prefill(&mut State::new(&m.cfg), &ids, &mut |_| {})).next().unwrap();
++        for passes in [2, 3] {
++            let m = with_loops(Model::load(&g).unwrap(), passes, 0.3);
++            let (mut single, mut batch, mut start) = (State::new(&m.cfg), State::new(&m.cfg), 0);
++            for end in [5, 6, 40, 81] {
++                let mut want = vec![];
++                for &id in &ids[start..end] { want = m.step(&mut single, id); }
++                assert_eq!(m.prefill(&mut batch, &ids[start..end], &mut |_| {}), want, "{passes} passes, after {end} tokens");
++                (start, last) = (end, if end == 81 { assert_ne!(want, last); want } else { last });
++            }
++        }
++    }
++    std::fs::remove_file(path).unwrap();
++}
++
+ #[test]
+ fn dense_qwen4exp_hc_gpu_matches_cpu() {
+-    check_qwen4_hc(false, 40, 64);
++    check_qwen4_hc(false, 40, 64, 1);
+ }
+ 
+ #[test]
+ fn qwen4exp_grouped_qsa_gpu_matches_cpu() {
+-    check_qwen4_hc(true, 101, 128);
++    check_qwen4_hc(true, 101, 128, 1);
++}
++
++#[test]
++fn qwen4exp_loops_gpu_matches_cpu() {
++    for passes in [2, 3] { check_qwen4_hc(true, 101, 128, passes); }
+ }
+ 
+-fn check_qwen4_hc(qsa: bool, prompt: usize, ctx: usize) {
++fn check_qwen4_hc(qsa: bool, prompt: usize, ctx: usize, passes: usize) {
+     let _gpu = common::gpu_lock();
+     let path = std::env::temp_dir().join(format!("strata_dense_hc_{}.gguf", std::process::id()));
+     build_synthetic_dense_hc_qwen4(&path, qsa);
+@@ -213,6 +258,7 @@ fn check_qwen4_hc(qsa: bool, prompt: usize, ctx: usize) {
+ 
+     let g = Gguf::open(&path).unwrap();
+     let m = Model::load(&g).unwrap();
++    let m = if passes > 1 { with_loops(m, passes, 0.3) } else { m };
+     assert!(m.cfg.hc_n == 4 && !m.cfg.is_moe());
+ 
+     let ids: Vec<u32> = vec![1, 5, 12, 3, 27, 8, 19, 4, 30, 11];
+@@ -229,7 +275,8 @@ fn check_qwen4_hc(qsa: bool, prompt: usize, ctx: usize) {
+     let after_id = ops::argmax(&want_pf) as u32;
+     let want_after = m.step(&mut st_pf, after_id);
+     let max_abs = |a: &[f32], b: &[f32]| a.iter().zip(b).fold(0f32, |acc, (x, y)| acc.max((x - y).abs()));
+-    let backends = common::backends();
++    let mut backends = common::backends();
++    if passes > 1 { backends.retain(|(_, g)| g.name() == "cuda"); }
+     if backends.is_empty() {
+         eprintln!("SKIP: no GPU backend available");
+         return;

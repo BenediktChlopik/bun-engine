@@ -1,6 +1,6 @@
 # The patches for RustingStrata
 
-State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 25 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 28 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 27 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **None of them has run on a real card, and no gain in tok/s is measured.** What was checked
 without one is [below](#what-was-checked).
 
@@ -8,6 +8,7 @@ without one is [below](#what-was-checked).
 - **Off until you ask:** 01, 03 to 11 and 19 to 24. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
+- **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 
 ```bash
@@ -84,6 +85,22 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|---|
 | 25 | `--boards N` | FPGA 1768 boards compute whole expert layers in place of the CPU; these need no RAM and no SSD while the model writes. If a board fails, the CPU goes on | **can get worse:** 3-bit experts are rounded to the boards' 4-bit format |
 
+**Middle layers in loops**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 27 | `--loops 2`, `--loops 3` | every token goes that often through layers 12 to 27, with a trained adapter in between. Slower, more RAM for the window; thinking may get shorter | **other answers**, by the makers as good as before |
+
+It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the maintainer wrote there on 7 to 20 December:
+
+| In the pull request | Here |
+|---|---|
+| changes the forward of every Qwen4 run | the engine gets a longer list of layers (56 or 72 instead of 40) that share weights and experts. The code of a layer is untouched; without the option not a single step differs |
+| layers 12 to 28, 40 layers, the widths and the model's name are fixed numbers | they come from the adapter's manifest and the model file |
+| four adapters by checksum, all version 1.0 | any adapter whose manifest fits; `download loops` takes version 2.2 and checks it |
+| one card, one chat, no drafts, no stored chats | MTP drafts, `--parallel`, stored chats, a window in RAM, two cards, FPGA boards |
+| two row buffers per token of a prompt | one with two loops |
+
 **Between two models**
 
 | Patch | Switch | What changes |
@@ -120,6 +137,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 16 and 20 | what a prompt borrows | 20 needs 16 (`--chunk dynamic`) and borrows about 0.6 GB more while a prompt is read |
 | 05 and 24 | experts that come from the SSD | 24 orders the reading by chat and layer itself; 05 then only counts for a single chat |
 | 21 and 20 | points in a long prompt | with 20 they lie every 8,192 tokens instead of 4,096 |
+| 27 and 20, 24 | the order in which layers run | with loops 20 and 24 do nothing |
 | 06 and `STRATA_GEMM_FMA=1` | integers for prompts on an RTX 2060 | either one; the second is the engine's own switch |
 
 A second patch for the RTX 2060's integers was left out, because 06 does the same.
@@ -140,12 +158,17 @@ After every step all experts on the "card" were compared with the model file, an
 
 A wrong token is one that the model, asked again without any shortcut, would not have chosen.
 
-- **The engine's own tests** pass with all 25 patches: 694 and 127.
+- **The engine's own tests** pass with all 27 patches: 699 and 127.
 - **Several chats** in turn, also two at once with `--parallel 2`, give the same bits with 02, 12, 14, 15 and 16 as without them, as long as the same experts are on the card.
-- **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15.
+- **NVIDIA's own compiler** (NVRTC 12.8) takes the kernels for both cards, with and without 06, 09 and the search index of 15, and that of 27.
 - **Memory at 256K** on 6 GB, simulated with the real model's shapes: 1,871 of 10,496 experts on one card, 6,026 on both cards together.
 - **25 with simulated boards:** the results of a layer are 4 % off the CPU's (13 % with IQ4_XS) on random weights; after a failure of the board they are the CPU's, bit for bit.
   The whole engine also ran with a simulated card and a board that held 2 of 8 layers: it answered and went on with its chats, some words differed.
+- **27 with drawn adapters** ([`loops.py`](tests/standin_cuda/loops.py)) on the simulated card. One whose gates are closed must give exactly what the model gives without loops, and it does, bit for bit: with two and with three
+  loops, and with two loops also with what `rusting run` sets on 6 GB plus drafts and patch 09, with two chats at once, with one model on both cards (the same layers on each), and with a
+  simulated FPGA board that computes a looped layer. With open gates the card's arithmetic agrees with a plain
+  reference on the CPU, written from the same formulas: below 0.002 % for the adapter alone, within 0.01 at values of about 2 for the whole small model. The plan of the real model's memory fits 6 GB at 256K with two
+  and three loops. What was not possible here: the real adapter, so nothing is known about its answers with this engine.
 - **07 changes the answers, as it says:** no wrong experts, one other token in three replies.
 - **Only read, or tested by parts:** `STRATA_ROUTE_NEAR` of 08 and 17. What 04, 05 and `STRATA_PLE_WILLNEED` save on a real SSD, the tiny model cannot show.
 
