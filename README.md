@@ -29,6 +29,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **GTX 1660 or RTX 2060 with little RAM or long prompts:** `rusting build`, then `start rusting`: [the third engine](#rustingstrata-the-third-engine)
 - **RTX 2060 (6 GB):** [its own guide](#with-the-rtx-2060)
 - **One RTX 3060 alone (12 GB):** Muse 3 bit fits the card whole: `download muse-iq3`, then `muse` ([guide](docs/muse.md#one-rtx-3060-alone)). Qwen4: `strata build`, `strata tune --own` ([fork kernels](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)). One model at a time; nothing measured here
+- **A gaming PC with an RTX 3060 beside this one:** its card joins while nobody plays, `start share` there and `pool remote` here ([how](#the-gaming-pc-helps-while-nobody-plays))
 - **Both models on one card, one at a time:** [the pool](#-several-models-the-pool), `bun-engine pool switch NAME`
 - **Coding in one project:** `strata run --lookup /your/project`, after `strata lookup build` ([what it gains](docs/lookup.md))
 - **Share with friends:** `serve --users 4` (with `--muse` for Muse)
@@ -1328,6 +1329,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
 | `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
 | `off` | `true`: in the file, but not loaded; it takes no card, board or core |
+| `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
@@ -1353,6 +1355,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](#the-gaming-pc-helps-while-nobody-plays)) |
 | `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
 | `pool reload` | takes over a `runs/pools.json` edited by hand |
@@ -2115,6 +2118,51 @@ bun-engine pool use qwen qwen-agent          # run exactly these, unload the res
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+### The gaming PC helps while nobody plays
+
+An RTX 3060 in another Linux PC joins the pool of this one. **While nobody needs that card it answers, as the faster one. When a game starts there, the model leaves the card and the
+GTX 1660 or RTX 2060 here goes on**, also in the middle of an answer. After the game the 3060 comes back by itself. One address for all of it: `http://127.0.0.1:8000/v1`.
+
+**On the gaming PC** (Linux, NVIDIA driver; the model is about 28 GB to download, ask first):
+
+```bash
+git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
+bin/bun-engine strata setup                          # check: the last line starts with "ready"
+bin/bun-engine users add main-pc                     # prints a key: copy it
+bin/bun-engine share run --dry-run                   # check: "the card is free"; with a game running: "needed by ..."
+Q4_HOST=192.168.1.20 bin/bun-engine start share      # this PC's own address; check: "ready   :"
+bin/bun-engine share status                          # check: "qwen answers" after a minute or two
+```
+
+Its firewall has to let the main PC in on port 8100 (with ufw: `sudo ufw allow from MAIN-PC to any port 8100 proto tcp`).
+
+**On the main PC:**
+
+```bash
+bin/bun-engine pool add qwen --gpus 0                               # if it is not in the pool yet
+bin/bun-engine pool remote qwen http://192.168.1.20:8100 --key KEY  # check: "answers :"
+bin/bun-engine start pool                                           # if it does not run yet
+bin/bun-engine pool                                                 # check: "first: http://192.168.1.20:8100, its card is free"
+```
+
+- **What counts as a game:** whatever Steam, Lutris or umu (Heroic, Bottles) start, from the first second. Also any program with 1.5 GB of video memory, or one that uses 15 % of the card
+  twice in a row (`--load`), such as Blender. The desktop and an open browser do not count. `--game NAME` and `--ignore NAME` correct it.
+- **What is freed:** the whole engine ends, so its video memory, RAM and CPU threads are free too. A running answer gets 5 seconds to finish (`--grace`).
+- **To be safe with games that grab all video memory at once,** set this as the launch options in Steam: `/PATH/TO/bun-engine/bin/bun-engine share play %command%`. The game then starts only when
+  the card is free.
+- **By hand:** `share pause`, `share pause 90` (minutes), `share resume`. The model comes back 2 minutes after a game (`--after`).
+- **At every login:** `mkdir -p ~/.config/systemd/user && Q4_HOST=192.168.1.20 bin/bun-engine share unit > ~/.config/systemd/user/bun-engine-share.service`, then
+  `systemctl --user enable --now bun-engine-share`. Then without `start share`.
+- **Two requests at once:** the 3060 takes one, this PC the other one.
+- **Long chats:** what the 1660 has read, the 3060 has to read again. So a long chat stays here for some answers after a game and moves only when it pays off. Short ones move at once.
+- **An answer that breaks off** goes on here from the last word, or starts again if there was no text yet. Not possible in the middle of a tool call or of JSON output: then the client gets an error
+  and has to ask again.
+- **Another engine there:** `start share --engine rusting` (after `rusting build`) or `--engine muse`; the engine's own options behind `--`. Use the same model on both PCs.
+- **`pool remote qwen off`** ends it. The connection has a key but **no encryption**: only in your own network or through a VPN.
+
+**Speed, estimated:** 54-77 tok/s on the 3060, against 33 tok/s that a user measured on a GTX 1660. **Never run with a real card, a real game or two PCs:** tested with stand-ins for the cards, the
+engines and the game (`python3 tests/bantam/share_check.py`). How fast a real engine leaves the card is not measured; after 3 seconds it is ended by force.
 
 ### Two Qwen4 talk with each other
 
@@ -4206,7 +4254,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in tune users bench measure rusting rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
@@ -4225,6 +4273,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-28
 
+- **[An RTX 3060 in a gaming PC joins the pool while nobody plays](#the-gaming-pc-helps-while-nobody-plays):** `start share` there, `pool remote qwen ADDRESS` here. When a game starts, the model leaves the
+  card and the GTX 1660 or RTX 2060 goes on, also in the middle of an answer; after the game the 3060 comes back by itself. **Tested with stand-ins only, not with a real card or game.**
 - **RustingStrata can use the FPGA boards** ([`--boards N`](#rusting-boards), patch 25): they compute whole expert layers in place of the CPU. `rusting tune` tries them and warns that answers can get worse.
   Only with simulated boards so far. Two models in the pool no longer open the same board with llama.cpp's plugin (`--fpga-first` was ignored there).
 - **`fpga` is the [fourth engine](#fpga-the-fourth-engine)**: our own C++ engine, called `host` until now (the old name still works). In the pool it also runs without a board, on the CPU.

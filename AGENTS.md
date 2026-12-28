@@ -22,6 +22,8 @@
   - **16 GB RAM** (a hard cap: do not plan for more); mainly a **GTX 1660 6 GB** (sm_75, no tensor cores), sometimes an
     **RTX 2060 6 GB** (sm_75); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
+- **Second PC** (told by the user on 28 December 2026): Linux, **RTX 3060**, used for games. It runs the same Qwen4 only while its card is free (`scripts/share.py`), and games come first:
+  nothing may keep that card, its RAM or its CPU while somebody plays. The main PC must always work without it.
 - Qwen4 uses the **256K window** and offloads what does not fit in RAM to the SSD, even though it is slower (set by the user on 26 December 2026).
 - RTX 30 kernels (`patches/strata` 01-03 and 05) do nothing on these cards.
 - One model at a time is the normal case. Qwen4 UD-IQ3_XXS has about 14 GB of expert weights: with 16 GB of RAM they do not all stay in memory, so
