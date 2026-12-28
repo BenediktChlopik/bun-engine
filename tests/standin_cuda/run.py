@@ -9,6 +9,8 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            several chats, one after the other and two at once, on a tiny random model. PROGRAM is the engine's example "session_check"
            (cargo build --example session_check). Same lines as with other settings = same results. Takes minutes
            LOOPS=FOLDER: with a loop adapter (patch 27) that loops.py made
+           Pictures instead of text: PROGRAM is picture_check.rs of this folder. Copy it to examples/ of the engine's source (runs/rusting/src)
+           and build it there with "cargo build --release --example picture_check". It also says how far the card is from the CPU
        run.py users ENGINE [-- engine options]
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end; then one chat alone, and its next turn. Prints the answers, then who was answered when.
@@ -16,6 +18,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py turns ENGINE [-- engine options]
            its server and three turns of a chat with thinking, for a program that sends the thinking back, one that leaves it out, and one that
            speaks the Messages API: how many tokens each turn reads. Compare STRATA_KEEP_THINKING=0, 1 and 2 (patch 34)
+       run.py pictures ENGINE [-- engine options]
+           its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
+           picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
+           while another chat writes. Prints the answers and how many tokens were read anew. Same answers = same results.
+           ON=cpu: the engine without a card, to compare with
        run.py test BINARY [test options]
            an integration test of the engine that wants a card and a Qwen4 (tests/rpc.rs: "cargo test --test rpc --no-run" names the binary):
            it gets the tiny model as STRATA_RPC_QWEN4 and the stand-in as its only backend. 20 minutes for tests/rpc.rs
@@ -25,6 +32,7 @@ FK_ECHO=1: sessions and users with a model whose drafts are often right (model.p
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
+import base64
 import contextlib
 import glob
 import json
@@ -72,7 +80,7 @@ def prepare(hole):
 
 
 @contextlib.contextmanager
-def server(program, model, env, options, name, ctx=1024):
+def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256")):
     """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log"""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -82,7 +90,7 @@ def server(program, model, env, options, name, ctx=1024):
     env.setdefault("FK_MEM", "2000")
     env.setdefault("STRATA_EXPERT_MB", "40")
     log = open("%s/%s.log" % (OUT, name), "w")
-    p = subprocess.Popen([program, "serve", "--gpu", "--backend", "cuda", "--model", model, "--ctx", str(ctx), "--chunk", "64", "--vram-margin", "256",
+    p = subprocess.Popen([program, "serve", *card, "--model", model, "--ctx", str(ctx), "--chunk", "64",
                           "--addr", "127.0.0.1:%d" % port, "--no-webui"] + ([] if "--mtp" in options else ["--mtp", "0"]) + options, env=env, stdout=log, stderr=log)
 
     def send(path, body=None):
@@ -128,6 +136,43 @@ def turns(program, model, env, options):
             print("%-19s tokens read: turn 1 %s, turn 2 %s, turn 3 %s" % (way, *read))
 
 
+def pictures(program, model, env, options):
+    sys.path.insert(0, HERE)
+    import projector
+    reader = OUT + "/mmproj-tiny.gguf"
+    if not newer(reader, HERE + "/projector.py"):
+        projector.write(reader, 512)
+    show = lambda text, *shape: {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(projector.png(*shape)).decode()}},
+                                                             {"type": "text", "text": text}]}
+    say = lambda text: {"role": "user", "content": text}
+    r = random.Random(5)
+    first, long = show("what is this", 160, 96, 1), " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(24))
+    with server(program, model, env, ["--mmproj", reader] + options, "pictures", 2048, *([()] if os.environ.get("ON") == "cpu" else [])) as send:
+        def ask(name, messages, n=16, quiet=False):
+            a = send("/v1/chat/completions", {"messages": messages, "max_tokens": n, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}})
+            t, reply = a.get("timings", {}), a["choices"][0]["message"]
+            if not quiet:
+                print("%-7s %4s new, %4s kept  %s" % (name, t.get("prompt_n"), t.get("cache_n"), json.dumps(reply.get("content"))), flush=True)
+            return reply
+
+        reply = ask("first", [first])
+        ask("again", [first])
+        ask("turn", [first, reply, say("and now")])
+        ask("other", [show("what is this", 160, 96, 2)])  # the same words and size: only the pixels differ
+        ask("big", [say(long), {"role": "assistant", "content": "yes"}, show("and this", 352, 320, 3)])
+        ask("text", [say(long)])
+        ask("first", [first])
+        if "--parallel" in options:
+            got = {}
+            writes = threading.Thread(target=lambda: got.update(beside=ask("", [say(long)], 48, True)))
+            writes.start()
+            time.sleep(3)
+            got["picture"] = ask("", [first], 16, True)
+            writes.join()
+            for name in sorted(got):
+                print("%-7s with the other: %s" % (name, json.dumps(got[name].get("content"))))
+
+
 def users(program, model, env, options):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
@@ -163,12 +208,12 @@ def users(program, model, env, options):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "turns", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "turns", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
-    if what in ("users", "turns"):
-        return {"users": users, "turns": turns}[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
+    if what in ("users", "turns", "pictures"):
+        return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")
         env.setdefault("FK_MEM", "2000")
