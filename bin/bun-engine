@@ -1057,7 +1057,7 @@ def launch_command(name, options, port):
     folder = STRATA if words[:1] == ["strata"] else RUSTING
     tuned = folder + "/start-tuned.sh"
     users = next((options[i + 1] if x == "--parallel" else x[11:] for i, x in enumerate(options) if x == "--parallel" and i + 1 < len(options) or x.startswith("--parallel=")), "1")
-    if name == "rusting" and users not in ("0", "1"):  # the settings for one user have drafts, which several do not get
+    if words[:1] == ["rusting"] and users not in ("0", "1"):  # the settings for one user have drafts, which several do not get
         tuned = folder + "/start-tuned-users.sh"
     if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]) and os.path.isfile(tuned):
         with open(tuned) as f:
@@ -2075,8 +2075,8 @@ def choose_engine(name, args, gpu):
     engine, users, lora = option(args, "--engine"), option(args, "--users"), option(args, "--lora")
     what = "qwen" if name == "qwen" else "muse --fast" if name == "muse" and "--fast" in before_dashes(args) else None
     c = engine_choice()
-    if users is not None and (not users.isdigit() or int(users) < 1 or name not in ("qwen", "muse", "cluster")):
-        die("--users N is for qwen, muse and cluster")
+    if users is not None and (not users.isdigit() or int(users) < 1 or name not in ("qwen", "rusting", "muse", "cluster")):
+        die("--users N is for qwen, rusting, muse and cluster")
     if engine is not None and not what:
         die("--engine is for qwen and muse --fast")
     if lora is not None:
