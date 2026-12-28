@@ -239,7 +239,7 @@ index df77dd1..010de79 100644
              if !fast && self.adapt_every > 0 && (count - nt) / self.adapt_every < count / self.adapt_every {
 diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
 new file mode 100644
-index 0000000..fc8f83c
+index 0000000..45c0b40
 --- /dev/null
 +++ b/src/gpu_model/ahead.rs
 @@ -0,0 +1,283 @@
@@ -352,10 +352,10 @@ index 0000000..fc8f83c
 +        let mut a = self.ahead.take().unwrap();
 +        a.crew.active(true);
 +        let r = self.ahead_run(&mut a, rows, pos);
-+        if r.is_err() { a.crew.clear(); }
 +        a.crew.active(false);
-+        self.ahead = Some(a);
 +        self.ahead_at.set(None);
++        // After an error a sum may still be running for this step: the next one starts with a new crew.
++        if r.is_ok() { self.ahead = Some(a); }
 +        r
 +    }
 +
@@ -540,10 +540,10 @@ index 0e1bd62..57ea9c5 100644
  pub mod hf;
 diff --git a/src/run_ahead.rs b/src/run_ahead.rs
 new file mode 100644
-index 0000000..888bfcd
+index 0000000..b20a9dd
 --- /dev/null
 +++ b/src/run_ahead.rs
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,275 @@
 +//! bun-engine: the CPU side of run-ahead decoding (`STRATA_RUN_AHEAD=1`, after Bevy, arXiv 2611.04794): the experts of several
 +//! chats that stand at different layers. In the paper a missing expert is brought from the drive to the card; here it is
 +//! brought from the drive into RAM, if it is not there, and computed by the CPU, as RustingStrata does with every expert
@@ -682,13 +682,6 @@ index 0000000..888bfcd
 +
 +    /// Experts read from the drive, and the milliseconds that took, all readers together.
 +    pub fn reads(&self) -> (u64, f64) { (self.shared.read.load(Ordering::Relaxed), self.shared.read_ns.load(Ordering::Relaxed) as f64 / 1e6) }
-+
-+    /// After an error: nothing of the step is left.
-+    pub fn clear(&self) {
-+        // A read or a sum that runs ends by itself; its row is not asked for anymore.
-+        self.shared.change(|p| { p.tasks.clear(); p.fetches.retain(|f| f.running); });
-+        self.active(false);
-+    }
 +}
 +
 +impl Drop for Crew {
