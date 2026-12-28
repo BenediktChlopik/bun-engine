@@ -71,14 +71,17 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
 The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
+It answers under this PC's own names and addresses; another name, such as that of the PC around a container: STRATA_ALLOWED_HOSTS=NAME,NAME.
 The version is 1.9.1 with patches/rustingstrata, never run on a card with them. On a card below 24 GB their switches are set; one of them
 off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660: 28-32 tok/s, prompts 343-366 (issue #23).
 """
 import argparse
+import ipaddress
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -314,6 +317,32 @@ def ram_gib():
         return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
 
 
+def own_names():
+    """the names and addresses under which other PCs reach this one"""
+    name = socket.gethostname().split(".")[0].lower()
+    found = [name, name + ".local", name + ".lan", socket.gethostname().lower()] if name else []
+    try:
+        with open(os.environ.get("RUSTING_FIB", "/proc/net/fib_trie")) as f:  # RUSTING_FIB: the tests, another PC's
+            found += re.findall(r"\|-- (\S+)\n\s+/32 host LOCAL", f.read())
+    except OSError:
+        pass
+    try:
+        with open("/proc/net/if_inet6") as f:
+            found += ["[%s]" % ipaddress.ip_address(bytes.fromhex(line.split()[0])) for line in f]
+    except OSError:
+        pass
+    return [x for x in dict.fromkeys(found) if not x.startswith("127.") and x not in ("[::1]", "localhost", "localhost.local", "localhost.lan")]
+
+
+def network(host):
+    """for a server that the network reaches without a key: the engine answers only requests that name a host it knows (against web pages that point
+    their own name at this PC), and it does not know its own LAN address. {} for a server of this PC alone"""
+    if host in ("", "localhost", "::1") or host.startswith("127."):
+        return {}
+    given = [x.strip() for x in os.environ.get("STRATA_ALLOWED_HOSTS", "").split(",") if x.strip()]
+    return {"STRATA_ALLOWED_HOSTS": ",".join(dict.fromkeys(own_names() + given))}
+
+
 def card_env(use, env):
     """the environment that shows the engine these cards and NVIDIA's kernel compiler; says which cards"""
     if use:
@@ -343,8 +372,9 @@ def start(argv, what):
     if what == "run" and a.split and len(use) < 2:
         die("--split is for a model on several cards: --cards 0,1")
     shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else model(), "--ctx", str(a.ctx)]
+    host = os.environ.get("Q4_HOST") or "127.0.0.1"
     if what == "run":
-        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % (os.environ.get("Q4_HOST", "127.0.0.1"), a.port), "--no-webui", "--alias", "deepseek" if ds else "qwen4"]
+        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", "deepseek" if ds else "qwen4"]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
@@ -411,6 +441,8 @@ def start(argv, what):
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
+        if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:
+            mine.update(network(host))
         mine.update(settings(a))
         env.update(mine)
     env = card_env(use, env)
@@ -421,6 +453,10 @@ def start(argv, what):
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if mine:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
+    if "STRATA_ALLOWED_HOSTS" in mine:
+        seen = [x for x in own_names() if x[0].isdigit()] if host in ("0.0.0.0", "::") else [host]
+        print("network : %s   no key: trusted LAN only. Under another name (a container, a proxy) it answers 403: STRATA_ALLOWED_HOSTS=NAME" %
+              "  ".join("http://%s:%d/v1" % (x, a.port) for x in seen))
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return
