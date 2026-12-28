@@ -28,7 +28,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      and 40 % (3) less tok/s on an RTX 4070 Ti. The window takes up to 40 % (2) or 80 % (3) more RAM. Changes the answers
        --mtp N       draft N tokens a step (1 below 24 GB of video memory, else the engine decides; 0: none)
        --parallel N  chats answered at once, each with the whole window; their RAM grows with their length. MTP drafts then only help
-                     while a single chat writes: set by itself between 8 and 24 GB, elsewhere with --mtp 1 (patch 32)
+                     while a single chat writes: set by itself between 8 and 24 GB, elsewhere with --mtp 1 (patch 33)
        --dry-run     only show the command
        --fast        smaller KV cache (--kv q4), 1 MTP draft and drafts from the context (--spec-type ngram-mod), up to 8
                      tokens long (STRATA_SNAP_DRAFTS=8, costs some VRAM); what you give yourself wins. Answers can differ

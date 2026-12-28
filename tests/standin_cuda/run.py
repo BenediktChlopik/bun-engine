@@ -13,6 +13,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end; then one chat alone, and its next turn. Prints the answers, then who was answered when.
            Same answers = same results. ONLY=alone: only that one
+       run.py test BINARY [test options]
+           an integration test of the engine that wants a card and a Qwen4 (tests/rpc.rs: "cargo test --test rpc --no-run" names the binary):
+           it gets the tiny model as STRATA_RPC_QWEN4 and the stand-in as its only backend. 20 minutes for tests/rpc.rs
 STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
 FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
 FK_ECHO=1: sessions and users with a model whose drafts are often right (model.py --echo); the random one never takes one.
@@ -122,12 +125,17 @@ def users(program, model, env, options):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "users":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
+    if what == "test":
+        env.setdefault("STRATA_FIXED_EXPERTS", "1")
+        env.setdefault("FK_MEM", "2000")
+        env.update(STRATA_RPC_QWEN4=model, STRATA_TEST_BACKENDS="cuda")
+        sys.exit(subprocess.run([program] + rest, env=env).returncode)
     if what == "sessions":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")
         env.setdefault("FK_MEM", "2000")  # the engine fills the whole card, and here that is RAM

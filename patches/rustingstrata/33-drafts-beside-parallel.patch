@@ -118,7 +118,7 @@ index 7c71398..8c292b6 100644
          let known = gm.slot_prefix(s, &next, 0);
          let (l, reused) = gm.prefill_cached(&next, 0, next.len() - 1)?;
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 4816adf..fa73f71 100644
+index 7a30a03..db252d0 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -461,6 +461,11 @@ struct PartCopy {
@@ -314,8 +314,8 @@ index 4816adf..fa73f71 100644
 +        self.x_of = None;
          let hc = self.m.cfg.hc_n.max(1);
          let mut emb: Vec<f32> = tokens.iter().flat_map(|&t| self.m.embed(t).repeat(hc)).collect();
-         for r in &mut self.rpc { r.step(self.pos, tokens.len(), &mut emb)?; }
-@@ -4150,7 +4201,7 @@ impl<'a> GpuModel<'a> {
+         // bun-engine: the PLE input first, the workers' layers take it too.
+@@ -4154,7 +4205,7 @@ impl<'a> GpuModel<'a> {
          }
          if let Some(h) = &self.mtp {
              let src = h.eagle.as_ref().map_or(&self.x, |e| &e.cur_g);
@@ -324,7 +324,7 @@ index 4816adf..fa73f71 100644
          }
          if let Some(pr) = &self.ple_ring { let (r, sr) = &pr[self.cur]; g.dtod(r, 0, sr, 0, r.len())?; }
          if let Some(q) = &self.qsa { let (r, sr) = (&q.ring[self.cur], &q.saved[self.cur]); g.dtod(r, 0, sr, 0, r.len())?; }
-@@ -4247,7 +4298,7 @@ impl<'a> GpuModel<'a> {
+@@ -4251,7 +4302,7 @@ impl<'a> GpuModel<'a> {
          let t = self.tail();
          if let Some(h) = t.mtp.as_ref().filter(|_| row > 0) {
              let src = h.eagle.as_ref().map_or(&t.x, |e| &e.cur_g);
@@ -333,7 +333,7 @@ index 4816adf..fa73f71 100644
          }
          Ok(())
      }
-@@ -4255,7 +4306,7 @@ impl<'a> GpuModel<'a> {
+@@ -4259,7 +4310,7 @@ impl<'a> GpuModel<'a> {
      /// The buffers `save_state` fills.
      fn slot(&self) -> Vec<&Buf> {
          let mut v: Vec<&Buf> = self.saved.iter().flat_map(|(c, s)| [c, s]).collect();
@@ -342,7 +342,7 @@ index 4816adf..fa73f71 100644
          v.extend(self.ple_ring.as_ref().map(|pr| &pr[self.cur].1));
          v.extend(self.qsa.as_ref().map(|q| &q.saved[self.cur]));
          v
-@@ -4482,7 +4533,7 @@ impl<'a> GpuModel<'a> {
+@@ -4486,7 +4537,7 @@ impl<'a> GpuModel<'a> {
      /// which is longer than `floor`: (slot, its checkpoint or None for its saved state, tokens). The K/V rows before a
      /// saved state or a checkpoint do not change while the slot goes on, also while its prompt is being read.
      fn other_slot(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, Option<usize>, usize)> {
@@ -351,7 +351,7 @@ index 4816adf..fa73f71 100644
          let mut best = (0, None, floor);
          for (s, q) in self.seqs.iter().enumerate().filter(|&(s, _)| s != self.cur && !self.windowed(s)) {
              if q.saved_owner != own || q.saved_cvec != cv || q.saved_pos != q.saved_ids.len() { continue; }
-@@ -5053,7 +5104,8 @@ impl<'a> GpuModel<'a> {
+@@ -5057,7 +5108,8 @@ impl<'a> GpuModel<'a> {
          // The draft head's entries before the saved position are still the ones its prompt fill wrote (see `mtp_synced`).
          if let Some(h) = self.mtp.as_mut() {
              let dst = h.eagle.as_ref().map_or(&self.x, |e| &e.cur_g);
@@ -361,7 +361,7 @@ index 4816adf..fa73f71 100644
              h.pos = self.pos.saturating_sub(1);
              h.pend.clear();
              h.adapt_window = 0x0FFF;
-@@ -5070,7 +5122,70 @@ impl<'a> GpuModel<'a> {
+@@ -5074,7 +5126,70 @@ impl<'a> GpuModel<'a> {
  
      /// Whether the draft head holds an entry for each token after the first (it is one entry behind the main model):
      /// prefill then extends it with the prompt, so its drafts see the whole context.
@@ -447,7 +447,7 @@ index 88c5b66..04e24c1 100644
              && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 1f8c322..e994e9b 100644
+index 3072126..6a202f0 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -420,7 +420,21 @@ impl GpuModel<'_> {
@@ -482,7 +482,7 @@ index 1f8c322..e994e9b 100644
                  self.kv_room(ch.len())?;
                  if ch.len() > chunk {
                      self.prefill_wave(ch, chunk, between)?;
-@@ -497,6 +511,7 @@ impl GpuModel<'_> {
+@@ -499,6 +513,7 @@ impl GpuModel<'_> {
          let logits = g.get::<f32>(&s.logits, 0, s.m.cfg.n_vocab)?;
          // Chunked prefill rotates the dense head in place, unlike decode.
          self.last_head = Some(("h", 0));
@@ -490,7 +490,7 @@ index 1f8c322..e994e9b 100644
          Ok(logits)
      }
  
-@@ -513,7 +528,7 @@ impl GpuModel<'_> {
+@@ -515,7 +530,7 @@ impl GpuModel<'_> {
      /// see the chunks in order, as when the chunks run one after the other. Between two layers the position is still the
      /// one before `toks`, and nothing of this slot may be saved.
      fn prefill_wave(&mut self, toks: &[u32], chunk: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
@@ -499,7 +499,7 @@ index 1f8c322..e994e9b 100644
          self.card_room(p0 + toks.len())?;
          let pre = (self.cache.is_some() && !(crate::weights::fits_ram() && crate::weights::preloaded())).then(Prefetch::start);
          let mut st = WaveState { held: vec![-1; self.m.cfg.n_expert], used: 0, pe: vec![], kv: 0 };
-@@ -528,9 +543,8 @@ impl GpuModel<'_> {
+@@ -530,9 +545,8 @@ impl GpuModel<'_> {
              if il < nl {
                  self.pos = p0;
                  self.mid_wave = true;
@@ -510,7 +510,7 @@ index 1f8c322..e994e9b 100644
                  r?;
              }
          }
-@@ -1018,6 +1032,7 @@ impl GpuModel<'_> {
+@@ -1020,6 +1034,7 @@ impl GpuModel<'_> {
          // back first. The extra slots fill again after the next `prefill_with`.
          self.lend_experts(true)?;
          self.blocks_stale();
@@ -519,10 +519,10 @@ index 1f8c322..e994e9b 100644
          let tl0 = std::time::Instant::now();
          self.dflash_commit_ctx()?;
 diff --git a/src/main.rs b/src/main.rs
-index 167da34..102842f 100644
+index 13dc73d..ded7df5 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1220,7 +1220,13 @@ impl Engine {
+@@ -1225,7 +1225,13 @@ impl Engine {
              settings(self, 0, mtp);
              return Ok(Runner::Cpu(m, State::new(&m.cfg)));
          };
@@ -537,7 +537,7 @@ index 167da34..102842f 100644
          self.notes = notes;
          for n in &self.notes { say!("{n}"); }
          (self.parallel, self.mtp) = (parallel, Some(mtp));
-@@ -1249,7 +1255,7 @@ impl Engine {
+@@ -1254,7 +1260,7 @@ impl Engine {
              unsafe { std::env::remove_var("STRATA_SPEC_SNAP") };
          }
          let mut mtp = mtp;
@@ -546,7 +546,7 @@ index 167da34..102842f 100644
          // `--rpc`: the workers load the first layers, this machine the rest. Once: a local retry below keeps them.
          let (remotes, start, split) = if self.rpc.is_empty() {
              // The layer split: `--split`, else the one `calibrate` measured as fastest for these devices, else by free VRAM.
-@@ -5965,7 +5971,12 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -5957,7 +5963,12 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
              _ => { logits = r.step(next)?; vec![next] }
          };
          fed.extend_from_slice(&toks);
@@ -559,7 +559,7 @@ index 167da34..102842f 100644
              Runner::Slot(c) if free && smp.is_raw_greedy() => ahead = Some(c.step(next, false)?.0),
              _ => logits = r.step(next)?,
          } } } }
-@@ -5977,6 +5988,14 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -5969,6 +5980,14 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
              if out_text!() { stopped = true; if feed { r.step(next)?; } break 'outer; }
          }
          feed!();
@@ -574,7 +574,7 @@ index 167da34..102842f 100644
          if budget > 0 && in_think && !saw_close && out.len() >= budget && out.len() < n {
              let close_str = think_close_str(close_nl, &tail);
              let mut close_ids = tok.encode(close_str)?;
-@@ -6391,7 +6410,9 @@ enum Job {
+@@ -6383,7 +6402,9 @@ enum Job {
      /// `prefill_image_with` in a free slot, answered as `Chat`.
      Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
      /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
@@ -585,7 +585,7 @@ index 167da34..102842f 100644
      /// bun-engine, `STRATA_KEEP_TURNS`: the reply that a slot has just written, for its next turn (`GpuModel::keep_slot_reply`).
      Keep { slot: usize, fed: Vec<u32>, drop: usize },
      /// The request is done with its slot.
-@@ -6402,6 +6423,12 @@ enum Job {
+@@ -6394,6 +6415,12 @@ enum Job {
      Vram { reserve: Option<usize>, back: std::sync::mpsc::Sender<anyhow::Result<serde_json::Value>> },
  }
  
@@ -598,7 +598,7 @@ index 167da34..102842f 100644
  /// Save, restore or erase slot `id`'s cached prompt; answers as llama-server does.
  fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String, PathBuf)>, owner: u64) -> anyhow::Result<serde_json::Value> {
      let t = Instant::now();
-@@ -6424,7 +6451,7 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
+@@ -6416,7 +6443,7 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
  /// A request's handle on the model under `--parallel`; dropping it frees the slot.
  /// `conn` is the request's connection, watched while the chat waits for a slot; `started` is when the model took
  /// the chat, after that wait.
@@ -607,7 +607,7 @@ index 167da34..102842f 100644
  
  impl Client {
      fn chat(&mut self, ids: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
-@@ -6462,8 +6489,19 @@ impl Client {
+@@ -6454,8 +6481,19 @@ impl Client {
      fn step(&mut self, token: u32, logits: bool) -> anyhow::Result<(u32, Vec<f32>)> {
          let slot = self.slot.context("step before chat")?;
          let (back, r) = std::sync::mpsc::channel();
@@ -629,7 +629,7 @@ index 167da34..102842f 100644
      }
  }
  
-@@ -6489,7 +6527,7 @@ struct Sched {
+@@ -6481,7 +6519,7 @@ struct Sched {
      who: Vec<u64>,
      /// Chat jobs waiting for a free slot, and decode steps waiting for a forward (since the first came).
      chats: std::collections::VecDeque<Job>,
@@ -638,7 +638,7 @@ index 167da34..102842f 100644
      since: Option<Instant>,
      /// `Job::Slot`s, run before the next prefill.
      slot_jobs: Vec<Job>,
-@@ -6540,7 +6578,7 @@ impl Sched {
+@@ -6532,7 +6570,7 @@ impl Sched {
          for j in got {
              match j {
                  Job::Done(s) => { stats.lock().unwrap().slot_list[s] = idle_slot(g, s); self.held[s] = false; self.tick += 1; self.freed[s] = self.tick; }
@@ -647,7 +647,7 @@ index 167da34..102842f 100644
                  j @ (Job::Slot { .. } | Job::Vram { .. }) => self.slot_jobs.push(j),
                  Job::Keep { slot, fed, drop } => self.keeps.push((slot, fed, drop)),
                  c => self.chats.push_back(c),
-@@ -6600,6 +6638,16 @@ impl Sched {
+@@ -6592,6 +6630,16 @@ impl Sched {
      /// One forward over the oldest steps (with more than `STEP_ROWS` slots decoding, each waits its turn), in slot order
      /// (fewer graphs to capture).
      fn run(&mut self, g: &mut GpuModel) {
@@ -664,7 +664,7 @@ index 167da34..102842f 100644
          // ponytail: fixed row count from which the GEMM forward (`step_batch`) replaces the matvec one; `calibrate`
          // should measure it per model and machine. STRATA_BATCH_MIN overrides. With experts 16: below it the step of
          // `STEP_ROWS` rows, whose missed experts the CPU worker runs beside the GPU, was faster (Qwen3.6-35B-A3B, RTX 3060).
-@@ -6620,12 +6668,12 @@ impl Sched {
+@@ -6612,12 +6660,12 @@ impl Sched {
          // may still serve multiple requests, interleaving their independent slot states.
          let (lone, mut batch): (Vec<_>, Vec<_>) = batch.into_iter().partition(|b| g.serial_decode_only() || g.slot_shifted(b.0));
          let serial = !lone.is_empty();
@@ -680,7 +680,7 @@ index 167da34..102842f 100644
          if batch.is_empty() { return; }
          batch.sort_by_key(|s| s.0);
          // The batched forwards read the current slot's RoPE offset: make an unshifted slot current.
-@@ -6638,8 +6686,8 @@ impl Sched {
+@@ -6630,8 +6678,8 @@ impl Sched {
          let rows: Vec<_> = batch.iter().map(|b| (b.0, b.1, b.2)).collect();
          let ran = if serial { 0 } else { rows.len() };
          match if big { g.step_batch(&rows) } else { g.step_rows(&rows) } {
@@ -691,7 +691,7 @@ index 167da34..102842f 100644
          }
          if let Some(q) = &mut self.queue { q.step(t0.elapsed()); }
          let chats = self.decoding();
-@@ -6665,6 +6713,7 @@ impl Serving {
+@@ -6657,6 +6705,7 @@ impl Serving {
          let (last, mut idle, mut wake) = (std::sync::Mutex::new(Instant::now()), false, None);
          let rx = self.rx.lock().unwrap();
          let n = g.slots();
@@ -699,7 +699,7 @@ index 167da34..102842f 100644
          std::thread::scope(|sc| {
              // Owned here, so that a panic drops the queued jobs' reply channels and the request threads end (the
              // scope then joins them and the panic goes on).
-@@ -6686,7 +6735,7 @@ impl Serving {
+@@ -6678,7 +6727,7 @@ impl Serving {
                              let (tx, tok, tpl, jinja, name, target, next, live, last) = (tx.clone(), &**tok, *tpl, *jinja, name.clone(), target.clone(), &next, &live, &last);
                              sc.spawn(move || {
                                  let chat = self.wants_model(&q);
