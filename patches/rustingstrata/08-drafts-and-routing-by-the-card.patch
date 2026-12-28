@@ -1,0 +1,557 @@
+bun-engine: Three switches around drafts and what is on the card. STRATA_CACHE_DRAFT=N (1 to 8): where no other drafter runs, the model
+drafts for itself with only the experts on the card (CCAMoE, arXiv 2611.28550, without its early loading); checked as any draft.
+STRATA_ROUTE_NEAR=F (above 1), CHANGES THE ANSWERS: an expert on the card counts F times its probability in the choice (after CECAR, arXiv
+2611.20119, and PSR, arXiv 2610.34721); the answers then also depend on what is loaded. STRATA_SPECFIT=1 (patch 01) now also shortens drafts
+from the context, by how often those were right, and stops drafting where one more cannot pay off (EVICT, arXiv 2605.00342). Ours, the first
+two CUDA only. Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this
+patch; the patch is under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index efda4e4a..9c53f63c 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1146,6 +1146,10 @@ pub trait Backend: Send {
+     /// `mb` = 0: no CPU part. Otherwise adds the CPU result at word `y_off` of the mailbox once its done flag is `seq`.
+     /// bun-engine: whether `moe_combine` multiplies a token's experts by the mailbox's scale (`Mailbox::scale`).
+     fn combine_scales(&self) -> bool { false }
++    /// bun-engine: `moe_route` that prefers experts on the card. `near` > 0: such an expert counts `near` times its
++    /// probability in the choice, the weights stay the router's. `near` < 0: only experts on the card are chosen; a
++    /// place without one gets slot -1 and weight 0. `None`: this backend has no such kernel.
++    fn moe_route_near(&self, _near: f32, _p: u64, _n: usize, _k: usize, _extra_scale: f32, _table: u64, _ids: u64, _wts: u64, _slots: u64, _wh: u64, _h: u64, _mb: u64, _nh: usize, _h_off: usize, _step: u64, _t: usize, _pid: u64, _sigmoid: bool, _hid: u64, _hmin: i32) -> Option<anyhow::Result<()>> { None }
+     fn moe_combine(&self, x: u64, ye: u64, w: u64, k: usize, sh: u64, sg: u64, mb: u64, y_off: usize, step: u64, slots: u64, n: usize, t: usize) -> anyhow::Result<()>;
+     /// Whether `moe_route`/`moe_combine` accept `mb = 0`, i.e. a fully resident expert cache costs the CPU worker
+     /// nothing (no mailbox traffic at all). False where the kernels read the mailbox unconditionally (Vulkan).
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index a560bcb7..28f13e95 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -8008,6 +8008,105 @@ extern "C" __global__ void moe_route(const float* p, int n, int k, float extra_s
+     if (threadIdx.x == 0) *(volatile unsigned int*)mb = seq;
+ }
+ 
++#if STRATA_ROUTE_NEAR
++// bun-engine: topk_warp that knows what is on the card (table[i] >= 0). near > 0: such an expert counts near times its
++// probability in the choice (after CECAR, arXiv 2611.20119, and PSR, arXiv 2610.34721). near < 0: only such experts are
++// chosen (the drafts of CCAMoE, arXiv 2611.28550); id = -1 where none is left. The weights are the router's own
++// probabilities, renormalized over the chosen ones.
++__device__ void topk_near_warp(const float* p, const int* table, float near, int n, int k, float extra_scale, int lane, int& id, float& w, int sigmoid) {
++    float prob[TOPK_R], score[TOPK_R];
++#pragma unroll
++    for (int r = 0; r < TOPK_R; r++) { int i = lane + 32 * r; prob[r] = i < n ? p[i] : -INFINITY; }
++    if (sigmoid) {
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) prob[r] = 1.0f / (1.0f + expf(-prob[r]));
++    } else {
++        float m = -INFINITY;
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) m = fmaxf(m, prob[r]);
++        m = warp_max(m);
++        float s = 0.0f;
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) if (lane + 32 * r < n) { prob[r] = expf(prob[r] - m); s += prob[r]; }
++        s = warp_sum(s);
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) prob[r] /= s;
++    }
++#pragma unroll
++    for (int r = 0; r < TOPK_R; r++) {
++        int i = lane + 32 * r;
++        bool here = i < n && table[i] >= 0;
++        // below 0: not to be chosen
++        score[r] = i >= n ? -1.0f : near > 0.0f ? (here ? near * prob[r] : prob[r]) : here ? prob[r] : -1.0f;
++    }
++    unsigned taken = 0;
++    float sum = 0.0f, mine = 0.0f;
++    id = -1;
++    for (int j = 0; j < k; j++) {
++        unsigned bk = 0, bi = 0xffffffffu;
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) {
++            unsigned key = score[r] < 0.0f ? 0 : __float_as_uint(score[r]) + 1;
++            if (!(taken >> r & 1) && key > bk) { bk = key; bi = lane + 32 * r; }
++        }
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++        unsigned mk = warp_max_u(bk);
++        bi = warp_min_u(bk == mk ? bi : 0xffffffffu);
++#else
++        unsigned mk = __reduce_max_sync(0xffffffff, bk);
++        bi = __reduce_min_sync(0xffffffff, bk == mk ? bi : 0xffffffffu);
++#endif
++        if (mk == 0) break;  // the same in every lane
++        float selected = 0.0f;
++        if ((bi & 31) == lane) { taken |= 1u << (bi >> 5); selected = prob[bi >> 5]; }
++        selected = __shfl_sync(0xffffffff, selected, bi & 31);
++        if (lane == j) { id = bi; mine = selected; }
++        sum += selected;
++    }
++    float scale = 1.0f / fmaxf(sum, 6.103515625e-5f);
++    if (extra_scale != 0.0f) scale *= extra_scale;
++    w = mine * scale;
++}
++
++// moe_route with topk_near_warp. near < 0 runs without a mailbox (mb = 0): a place without an expert has slot -1 and
++// weight 0, and nobody is asked for it.
++extern "C" __global__ void moe_route_near(float near, const float* p, int n, int k, float extra_scale, const int* table, int* ids,
++                                          float* wts, int* slots, float* wh, const float* h, unsigned int* mb, int nh,
++                                          int h_off, const int* step, int T, int* pid, int sigmoid, int* hid, int hmin) {
++    __shared__ int miss;
++    int lane = threadIdx.x & 31, kt = k * T;
++    unsigned int seq = step[1];
++    if (threadIdx.x == 0) miss = 0;
++    __syncthreads();
++    for (int t = threadIdx.x >> 5; t < T; t += blockDim.x >> 5) {
++        int id;
++        float w;
++        topk_near_warp(p + (size_t)t * n, table, near, n, k, extra_scale, lane, id, w, sigmoid);
++        bool none = id < 0;
++        if (none) { id = 0; w = 0.0f; }
++        int s = lane < k && !none ? table[id] : -1;
++        unsigned missed = __ballot_sync(0xffffffffu, lane < k && s < 0);
++        int host = hid && hmin > 0 && __popc(missed) >= hmin ? 31 - __clz(missed) : -1;
++        if (lane < k) {
++            int o = t * k + lane;
++            ids[o] = id; wts[o] = w; slots[o] = s; wh[o] = s >= 0 || lane == host ? w : 0.0f;
++            if (hid) hid[o] = lane == host ? id : -1;
++            if (mb) { mb[32 + o] = id; mb[32 + kt + o] = __float_as_uint(w); mb[32 + 2 * kt + o] = lane == host ? -2 : s; }
++            if (pid && t == T - 1) pid[lane] = id;
++            if (s < 0) miss = 1;
++        }
++    }
++    __syncthreads();
++    if (!mb) return;
++    if (threadIdx.x == 0) mb[1] = T;
++    if (!miss) { if (threadIdx.x == 0) ((volatile unsigned int*)mb)[2] = seq; return; }
++    for (int i = threadIdx.x; i < nh * T; i += blockDim.x) mb[h_off + i] = __float_as_uint(h[i]);
++    __threadfence_system();
++    __syncthreads();
++    if (threadIdx.x == 0) *(volatile unsigned int*)mb = seq;
++}
++#endif
++
+ // Same mailbox and host-share path with MiniCPM5 biased expert selection.
+ extern "C" __global__ void minicpm5_moe_route(const float* p, int n, int k, float extra_scale, const int* table, int* ids,
+                                      float* wts, int* slots, float* wh, const float* h, unsigned int* mb, int nh,
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index b80b56d8..29894a22 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -1042,6 +1042,8 @@ impl Gpu {
+         let src = if turing_i8 { format!("#define STRATA_TURING_I8 1\n{src}") } else { src };
+         let combine_scales = crate::cpu_worker::CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some();
+         let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
++        let route_near = crate::gpu_model::route_near() != 0.0 || crate::gpu_model::cache_draft() > 0;
++        let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
+@@ -1061,7 +1063,7 @@ impl Gpu {
+         let mut smem: BTreeMap<&'static str, (usize, Option<usize>, Option<i32>)> = BTreeMap::new();
+         let carveout_mode = carveout_mode();
+         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+-            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]) {
++            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string())) {
+             let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
+             let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
+             let need = dyn_shmem_need(&n);
+@@ -3036,6 +3038,14 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
++    fn moe_route_near(&self, near: f32, p: u64, n: usize, k: usize, extra_scale: f32, table: u64, ids: u64, wts: u64, slots: u64, wh: u64, h: u64, mb: u64, nh: usize, h_off: usize, step: u64, t: usize, pid: u64, sigmoid: bool, hid: u64, hmin: i32) -> Option<anyhow::Result<()>> {
++        if !self.fns.contains_key("moe_route_near") || n > 512 || k > 32 { return None; }
++        let go = || -> anyhow::Result<()> {
++            launch!(self, "moe_route_near", cfg((1, 1), 256, 0), near, p, n as i32, k as i32, extra_scale, table, ids, wts, slots, wh, h, mb, nh as i32, h_off as i32, step, t as i32, pid, sigmoid as i32, hid, hmin);
++            Ok(())
++        };
++        Some(go())
++    }
+     fn combine_scales(&self) -> bool { self.combine_scales }
+ 
+     fn moe_mailbox_optional(&self) -> bool { true }
+@@ -3515,7 +3525,7 @@ mod tests {
+         assert!(l.stride >= l.scale + 17);
+         if !super::nvrtc::present() { return; }
+         for fma in [false, true] {
+-            let src = format!("#define STRATA_COMBINE_SCALE 1\n{}", super::device_source(2, 2, false, fma));
++            let src = format!("#define STRATA_COMBINE_SCALE 1\n#define STRATA_ROUTE_NEAR 1\n{}", super::device_source(2, 2, false, fma));
+             super::ptx(&src, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 (GTX 16: {fma}) must compile: {e:#}"));
+         }
+     }
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 55c65b21..c003bafb 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -778,6 +778,33 @@ struct MtpHead {
+     costs: crate::specfit::Costs,
+ }
+ 
++/// bun-engine: `STRATA_ROUTE_NEAR=F` (above 1, at most 100): while a reply is written, an expert on the card counts F
++/// times its probability when the experts are chosen (after CECAR and PSR). Changes the answers. 0: off.
++pub fn route_near() -> f32 {
++    static V: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| near_asked(std::env::var("STRATA_ROUTE_NEAR").ok().as_deref()));
++    *V
++}
++fn near_asked(v: Option<&str>) -> f32 { v.and_then(|v| v.trim().parse::<f32>().ok()).filter(|f| *f > 1.0 && *f <= 100.0).unwrap_or(0.0) }
++
++/// bun-engine: `STRATA_CACHE_DRAFT=N` (1 to 8): up to N drafts a step by the model itself with only the experts on the
++/// card (after CCAMoE, arXiv 2611.28550), where no other drafter runs. 0: off.
++pub fn cache_draft() -> usize {
++    static V: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
++        std::env::var("STRATA_CACHE_DRAFT").ok().and_then(|v| v.trim().parse().ok()).filter(|n| (1..=8).contains(n)).unwrap_or(0));
++    *V
++}
++
++/// bun-engine: state of the drafts that come without probabilities (`cache_spec_step`, context drafts under SpecFit).
++#[derive(Default)]
++struct OwnDrafts {
++    /// The recurrent states before the drafts, a pair for each such layer.
++    saved: Vec<(Buf, Buf)>,
++    /// A drafting step runs: only experts on the card, no CPU part, no statistics.
++    on: std::cell::Cell<bool>,
++    costs: crate::specfit::Costs,
++    rates: crate::specfit::Rates,
++}
++
+ fn parse_mtp_adapt_thresh(s: &str) -> Option<(u32, u32)> {
+     let mut it = s.split(',').filter_map(|p| p.trim().parse::<u32>().ok());
+     Some((it.next()?, it.next()?))
+@@ -1072,6 +1099,8 @@ pub struct GpuModel<'a> {
+     /// Gyro files (`config::Hadamard`): the signs of a hidden row and of an expert's inner row, as floats.
+     hada: Option<[Buf; 3]>,
+     graph_tag: u64,
++    /// bun-engine
++    own: OwnDrafts,
+     /// Speculative N-gram / lookup cache drafter (standalone or combined with `mtp`/`dflash` via `hybrid_spec_step`).
+     pub ngram: Option<crate::ngram::NgramDrafter>,
+     /// The layers of this part are `first..first + layers.len()`.
+@@ -1453,6 +1482,8 @@ impl<'a> GpuModel<'a> {
+             k.max(more).min(SNAP_MAX).min(gpu.verify_rows() - 1)
+         } else if snap {
+             SNAP_MAX.min(gpu.verify_rows() - 1)
++        } else if cache_draft() > 0 && c.is_moe() {
++            cache_draft().min(gpu.verify_rows() - 1)
+         } else {
+             0
+         };
+@@ -2295,7 +2326,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0,
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
+@@ -4489,7 +4520,7 @@ impl<'a> GpuModel<'a> {
+         if self.forward_graph_allowed() {
+             // The RoPE path (fused, offset positions, M-RoPE) is part of the recorded ops.
+             let rope = if self.mrope { 2 } else { (self.rope_offset != 0) as u64 } | (self.windowed(self.cur) as u64) << 2;
+-            self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52, &mut || self.forward(nt, gq, None))
++            self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52 | (self.own.on.get() as u64) << 53, &mut || self.forward(nt, gq, None))
+         } else { self.forward(nt, gq, None) }
+     }
+ 
+@@ -5434,6 +5465,7 @@ impl<'a> GpuModel<'a> {
+                 hid = self.tail().mtp.as_ref().unwrap().x.addr() + 4 * ((if i == 0 { nf } else { 1 } - 1) * self.row_width()) as u64;
+                 if bridge || specfit { p.push(self.draft_share()?); }
+                 toks.push(d);
++                if specfit && !bridge && i + 1 < k_eff && !self.tail().mtp.as_ref().unwrap().costs.deeper(&p) { break; }
+             }
+         }
+         let draft_secs = drafted.then(|| t_draft.elapsed().as_secs_f64());
+@@ -5528,12 +5560,15 @@ impl<'a> GpuModel<'a> {
+             if let Some(ng) = self.ngram.as_mut() { ng.accept(&toks); }
+             return Ok((toks, next, rw));
+         }
+-        let draft = match self.ngram.as_mut() {
++        let mut draft = match self.ngram.as_mut() {
+             Some(ng) if room > 0 => ng.draft(t, room),
+             _ => Vec::new(),
+         };
++        draft.truncate(self.fit_own(draft.len()));
+         if draft.is_empty() {
++            let t0 = std::time::Instant::now();
+             let (toks, next, rw) = self.spec_step(t, row, smp)?;
++            self.own.costs.add(0, t0.elapsed().as_secs_f64() / toks.len().max(1) as f64);
+             if let Some(ng) = self.ngram.as_mut() { ng.accept(&toks); }
+             return Ok((toks, next, rw));
+         }
+@@ -5571,12 +5606,14 @@ impl<'a> GpuModel<'a> {
+         let mut toks = Vec::with_capacity(1 + m);
+         toks.push(t);
+         toks.extend_from_slice(&draft);
+-        let start = self.pos;
++        let (start, t0) = (self.pos, std::time::Instant::now());
+         let (n, next) = if smp.is_raw_greedy() {
+             self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
+         } else {
+             self.verify_spec_sampled(&toks, smp)?
+         };
++        self.own.costs.add(m, t0.elapsed().as_secs_f64());
++        self.own.rates.add(m, n);
+         self.drafts.0 += m;
+         self.drafts.1 += n;
+         if n < m { self.rollback(start, n + 1)?; }
+@@ -5603,29 +5640,34 @@ impl<'a> GpuModel<'a> {
+             self.ngram.as_ref().map_or(self.k, |ng| ng.cfg.draft_max.max(self.k)).min(self.tmax() - 1)
+         };
+         let room = self.ctx.saturating_sub(self.pos + 1).min(max_draft);
+-        let draft = match self.ngram.as_mut() {
++        let mut draft = match self.ngram.as_mut() {
+             Some(ng) if room > 0 => ng.draft(t, room),
+             _ => Vec::new(),
+         };
++        draft.truncate(self.fit_own(draft.len()));
+         if draft.is_empty() {
+             if let Some(ng) = self.ngram.as_mut() { ng.accept(&[t]); }
++            let t0 = std::time::Instant::now();
+             let next = if smp.is_raw_greedy() {
+                 self.step_greedy(t)?
+             } else {
+                 self.step_sampled(t, smp)?
+             };
++            self.own.costs.add(0, t0.elapsed().as_secs_f64());
+             return Ok((vec![t], next));
+         }
+         let m = draft.len();
+         let mut toks = Vec::with_capacity(1 + m);
+         toks.push(t);
+         toks.extend_from_slice(&draft);
+-        let start = self.pos;
++        let (start, t0) = (self.pos, std::time::Instant::now());
+         let (n, next) = if smp.is_raw_greedy() {
+             self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
+         } else {
+             self.verify_spec_sampled(&toks, smp)?
+         };
++        self.own.costs.add(m, t0.elapsed().as_secs_f64());
++        self.own.rates.add(m, n);
+         self.drafts.0 += m;
+         self.drafts.1 += n;
+         if n < m {
+@@ -5638,6 +5680,74 @@ impl<'a> GpuModel<'a> {
+         Ok((toks, next))
+     }
+ 
++    /// bun-engine: SpecFit for drafts from the context (`STRATA_SPECFIT=1`): how many of `len` to check, by how often the
++    /// drafts at each place were kept so far and what a check of that many takes.
++    fn fit_own(&mut self, len: usize) -> usize {
++        if len == 0 || std::env::var_os("STRATA_SPECFIT").is_none_or(|v| v != "1") { return len; }
++        let p = self.own.rates.chain(len);
++        self.own.costs.choose(&p)
++    }
++
++    /// The drafts `cache_spec_step` makes a step at most, 0 where it cannot or need not run: experts that are all on the
++    /// card, a split model, positions moved by an image, or another backend.
++    pub fn cache_drafts(&self) -> usize {
++        let fits = self.next.is_none() && self.rpc.is_empty() && !self.lora_host && self.gpu.name() == "cuda" && self.rope_offset == 0 && !self.mrope
++            && self.cache.as_ref().is_some_and(|c| !c.fully_resident() && !c.mapped());
++        if fits { cache_draft() } else { 0 }
++    }
++
++    /// bun-engine: drafts by the model itself with only the experts on the card (CCAMoE, arXiv 2611.28550), checked as any
++    /// draft, so the output stays the model's. A drafting step needs no expert from the CPU, but it runs every layer.
++    /// How many drafts pay off is decided by the measured time of whole steps (`Costs`), none included. Without the
++    /// paper's early loading of the experts that a draft shows to be missing.
++    pub fn cache_spec_step(&mut self, t: u32, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32)> {
++        let most = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
++        let room = self.ctx.saturating_sub(self.pos + 1).min(self.cache_drafts()).min(most);
++        let p = self.own.rates.chain(room);
++        let m = if room == 0 { 0 } else { self.own.costs.choose(&p) };
++        let (start, t0) = (self.pos, std::time::Instant::now());
++        let mut toks = vec![t];
++        if m > 0 {
++            if self.own.saved.is_empty() { self.own.saved = alloc_saved(&*self.gpu, &self.layers, false)?; }
++            self.own_states(true)?;
++            let ple = self.ple_prev;
++            self.own.on.set(true);
++            let made = (0..m).try_for_each(|i| self.step_greedy(toks[i]).map(|d| toks.push(d)));
++            self.own.on.set(false);
++            self.own_states(false)?;
++            (self.pos, self.ple_prev) = (start, ple);
++            made?;
++        }
++        let (n, next) = if smp.is_raw_greedy() {
++            self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
++        } else {
++            self.verify_spec_sampled(&toks, smp)?
++        };
++        self.own.costs.add(m, t0.elapsed().as_secs_f64());
++        self.own.rates.add(m, n);
++        self.drafts.0 += m;
++        self.drafts.1 += n;
++        if n < m { self.rollback(start, n + 1)?; }
++        toks.truncate(n + 1);
++        Ok((toks, next))
++    }
++
++    /// Copies the recurrent states to `own.saved` or back. The K/V rows and the PLE and QSA rings go by position: the
++    /// check writes the same rows again.
++    fn own_states(&self, save: bool) -> anyhow::Result<()> {
++        let mut it = self.own.saved.iter();
++        for l in &self.layers {
++            if let Mixer::Delta { conv, s, .. } = &l.mixer {
++                let (bc, bs) = it.next().context("no room for the states before the drafts")?;
++                for (live, kept) in [(&conv[self.cur], bc), (&s[self.cur], bs)] {
++                    let (from, to) = if save { (live, kept) } else { (kept, live) };
++                    self.gpu.dtod(from, 0, to, 0, live.len())?;
++                }
++            }
++        }
++        Ok(())
++    }
++
+     /// Force-feed `tokens` sequentially while keeping `MtpHead` (`row` / `pend` / `pos`) and `NgramDrafter`
+     /// synchronized with the KV cache. Used to inject `</think>\n\n` when `--thinking-budget` expires.
+     pub fn force_tokens(&mut self, tokens: &[u32], row: &mut usize) -> anyhow::Result<Vec<f32>> {
+@@ -6230,9 +6340,10 @@ impl<'a> GpuModel<'a> {
+                     let w = worker.unwrap();
+                     // Fully resident (and the backend takes a null mailbox): no CPU part, so `mb = 0` makes the
+                     // kernels skip every mailbox store and the combine never waits (R2).
+-                    let fast = cache.fully_resident() && g.moe_mailbox_optional();
++                    let own = self.own.on.get();  // bun-engine: a draft with the experts on the card alone
++                    let fast = (cache.fully_resident() || own) && g.moe_mailbox_optional();
+                     let explicit_handoff = !fast && g.moe_explicit_handoff();
+-                    debug_assert!(!fast || (0..c.n_expert).all(|e| cache.slot(il, e) >= 0),
++                    debug_assert!(!fast || own || (0..c.n_expert).all(|e| cache.slot(il, e) >= 0),
+                         "the fast path needs every expert of layer {il} in VRAM");
+                     let mb = if fast { 0 } else { w.dev + (4 * il * w.layout.stride) as u64 };
+                     if !fast { self.mailbox_writes.set(self.mailbox_writes.get() + 1); }
+@@ -6274,7 +6385,9 @@ impl<'a> GpuModel<'a> {
+                             Ok(())
+                         })?;
+                     }
++                    let near = if own { -1.0 } else { route_near() };
+                     let route = || match bias {
++                        None if near != 0.0 && let Some(r) = g.moe_route_near(near, p("rl"), c.n_expert, k, c.expert_weights_scale, lx.table_dev.addr(), ids, p("wts"), slots, p("wh"), p("h"), mb, ne, w.layout.h, step, nt, pid, c.router_sigmoid, hid, hmin) => r,
+                         Some(bias) => g.minicpm5_moe_route(p("rl"), bias.ptr, c.n_expert, k, c.expert_weights_scale, lx.table_dev.addr(), ids, p("wts"), slots, p("wh"), p("h"), mb, ne, w.layout.h, step, nt, pid, hid, hmin),
+                         None => g.moe_route(p("rl"), c.n_expert, k, c.expert_weights_scale, lx.table_dev.addr(), ids, p("wts"), slots, p("wh"), p("h"), mb, ne, w.layout.h, step, nt, pid, c.router_sigmoid, hid, hmin),
+                     };
+@@ -6407,7 +6520,8 @@ impl<'a> GpuModel<'a> {
+     /// The worker sequence number to publish in `step_buf`: 0 on the fast path, where the GPU asks the worker nothing.
+     fn begin_seq(&mut self) -> u32 {
+         let fast = self.expert_fast_path();
+-        match self.worker.as_mut() { Some(w) if !fast => w.begin(), _ => 0 }
++        let own = self.own.on.get();
++        match self.worker.as_mut() { Some(w) if !fast && !own => w.begin(), _ => 0 }
+     }
+ 
+     /// Bytes of routed-expert weights one decode token reads from this part (0: no expert cache).
+@@ -6535,6 +6649,7 @@ impl<'a> GpuModel<'a> {
+     /// Expert statistics after a forward of `nt` tokens, and the placement update every `adapt_every` tokens of
+     /// `count`.
+     fn after_experts(&mut self, nt: usize, count: usize) -> anyhow::Result<()> {
++        if self.own.on.get() { return Ok(()); }
+         self.tokens += nt;
+         let fast = self.expert_fast_path();
+         let k = self.m.cfg.n_expert_used;
+@@ -6592,6 +6707,12 @@ mod tests {
+ 
+     /// A registration thread that the system refuses (on Linux here for its stack) leaves none behind and no error; one that starts is
+     /// told to stop and joined on drop.
++    #[test]
++    fn the_card_first_switches_are_off_unless_asked() {
++        assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
++        assert_eq!((super::route_near(), super::cache_draft()), (0.0, 0));
++    }
++
+     #[test]
+     fn a_registration_thread_that_does_not_start_is_no_error() {
+         use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
+diff --git a/src/main.rs b/src/main.rs
+index 395eb913..5b7f83d0 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -5931,6 +5931,12 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+                 ahead = Some(nx);
+                 toks
+             }
++            // bun-engine: STRATA_CACHE_DRAFT, drafts with the experts on the card (needs room for all of them).
++            Runner::Gpu(g) if free && !mtp && g.cache_drafts() > 0 && n - out.len() > g.cache_drafts() + 1 => {
++                let (toks, nx) = g.cache_spec_step(next, smp)?;
++                ahead = Some(nx);
++                toks
++            }
+             // Pure greedy without MTP or active penalties: GPU argmax avoids copying full logits.
+             Runner::Gpu(g) if free && smp.is_raw_greedy() => { ahead = Some(g.step_greedy(next)?); vec![next] }
+             // `--parallel`: a slot's step waits for the scheduler, which may prefill other prompts first, so the token
+diff --git a/src/specfit.rs b/src/specfit.rs
+index c626b781..df3baf80 100644
+--- a/src/specfit.rs
++++ b/src/specfit.rs
+@@ -117,6 +117,46 @@ impl Costs {
+     }
+ }
+ 
++impl Costs {
++    /// The stop rule for a chain (SpecFit, and EVICT, arXiv 2605.00342): whether one more draft after those with the
++    /// probabilities `p` can pay off at all, taken as sure. True while its verify time is unknown, and before a step
++    /// that tries another length.
++    pub fn deeper(&self, p: &[f64]) -> bool {
++        let time = |n: usize| (self.seen.get(n).copied().unwrap_or(0) > 1).then(|| self.mean[n]);
++        let Some(next) = time(p.len() + 1).filter(|&t| t > 0.0) else { return true };
++        if self.steps.wrapping_add(1) % 8 == 0 { return true; }
++        let (mut mass, mut tokens, mut best) = (1.0, 1.0, 0.0f64);
++        for n in 0..=p.len() {
++            if n > 0 { mass *= p[n - 1]; tokens += mass; }
++            if let Some(t) = time(n).filter(|&t| t > 0.0) { best = best.max(tokens / t); }
++        }
++        (tokens + mass) / next > best
++    }
++}
++
++/// How often the draft at each place of a chain was kept once those before it were: probabilities for drafts that come
++/// without any (looked up in the text, or made with the experts on the card).
++#[derive(Default)]
++pub struct Rates {
++    kept: [f64; MOST],
++    seen: [f64; MOST],
++}
++
++impl Rates {
++    /// A round of `drafts` drafts of which the first `kept` were right.
++    pub fn add(&mut self, drafts: usize, kept: usize) {
++        for i in 0..drafts.min(kept + 1).min(MOST) {
++            self.seen[i] = 0.95 * self.seen[i] + 1.0;
++            self.kept[i] = 0.95 * self.kept[i] + if i < kept { 1.0 } else { 0.0 };
++        }
++    }
++
++    /// The probabilities of a chain of `len`; 0.7 where nothing is known.
++    pub fn chain(&self, len: usize) -> Vec<f64> {
++        (0..len).map(|i| if i < MOST { (self.kept[i] + 1.4) / (self.seen[i] + 2.0) } else { 0.7 }).collect()
++    }
++}
++
+ /// Depth of `node`: 1 below the root.
+ pub fn depth(pool: &[Node], node: usize) -> usize {
+     std::iter::successors(Some(node), |&i| pool[i].parent).count()
+@@ -199,6 +239,28 @@ mod tests {
+         assert!(chosen.contains(&1), "tried now and then: {chosen:?}");
+     }
+ 
++    #[test]
++    fn no_deeper_than_can_pay() {
++        let mut c = Costs::default();
++        assert!(c.deeper(&[0.1]), "nothing measured yet");
++        for _ in 0..2 { for (n, t) in [(0, 10.0), (1, 12.0), (2, 20.0)] { c.add(n, t); } }
++        assert!(c.deeper(&[]), "2 tokens in 12 beat 1 in 10");
++        assert!(!c.deeper(&[0.5]), "at best 2 tokens in 20, against 1.5 in 12");
++        assert!(c.deeper(&[1.0]) == (3.0 / 20.0 > 2.0 / 12.0));
++        c.steps = 7;
++        assert!(c.deeper(&[0.5]), "the next step tries another length");
++    }
++
++    #[test]
++    fn kept_shares_are_learned_by_place() {
++        let mut r = Rates::default();
++        assert!(r.chain(3).iter().all(|&p| (p - 0.7).abs() < 1e-9));
++        for _ in 0..60 { r.add(3, 1); }
++        let p = r.chain(20);
++        assert!(p[0] > 0.95 && p[1] < 0.1 && (p[2] - 0.7).abs() < 1e-9 && p.len() == 20, "{p:?}");
++        r.add(40, 40); // longer than what is kept: no panic
++    }
++
+     #[test]
+     fn stop_rule() {
+         let pool = [node(None, 0.9, 0), node(Some(0), 0.5, 0)];

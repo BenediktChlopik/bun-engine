@@ -1,0 +1,203 @@
+bun-engine: STRATA_CARD_KV_GROW=1, with the window in RAM (--kv-host): two buffers on the card are as large as the whole window, the draft
+head's own memory and the one into which a prompt copies a layer's part of it, about 270 MB each at 256K with --kv q8. They now start with
+room for 32768 tokens and double as the chat grows; until then the room holds experts. Each time they grow the experts are loaded anew. One
+chat at a time, a fixed --chunk. Ours. Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-
+RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/expert_cache.rs b/src/expert_cache.rs
+index e5ec878c..78a0a1a3 100644
+--- a/src/expert_cache.rs
++++ b/src/expert_cache.rs
+@@ -793,6 +793,15 @@ impl ExpertCache {
+     /// stride still address every slot of a layer (decode graphs keep their addresses). The slots are filled here
+     /// and by every `take_back`; `lend_out` empties them before a chunked prefill. Returns the extra slots.
+     pub fn attach_lend(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, slab: Buf) -> anyhow::Result<usize> {
++        let n = self.lend_slab(gpu, slab)?;
++        self.take_back(m, gpu)?;
++        Ok(n)
++    }
++
++    pub fn lending(&self) -> bool { self.lend.is_some() }
++
++    /// `attach_lend` that leaves the extra slots empty until the next `take_back`.
++    pub fn lend_slab(&mut self, gpu: &dyn Backend, slab: Buf) -> anyhow::Result<usize> {
+         let sum: usize = self.pools.iter().map(|p| p.buf.len()).sum();
+         if sum == 0 || slab.len() == 0 { return Ok(0); }
+         let (mut at, end) = (slab.addr(), slab.addr() + slab.len() as u64);
+@@ -820,7 +829,6 @@ impl ExpertCache {
+         }
+         for il in 0..self.layers.len() { self.sync_table(gpu, il)?; }
+         self.lend = Some(Lend { buf: slab, out: true });
+-        self.take_back(m, gpu)?;
+         Ok(n)
+     }
+ 
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 2ab0c1fc..e58985f2 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -778,6 +778,12 @@ struct MtpHead {
+     costs: crate::specfit::Costs,
+ }
+ 
++/// bun-engine: `STRATA_CARD_KV_GROW=1`, for a window in host memory (`STRATA_KV_HOST`): what the card holds for all of it,
++/// the draft head's K/V and the buffer into which a prompt copies one layer's K/V, starts at this many positions and
++/// doubles as the chat grows. What is free until then holds experts.
++const CARD_START: usize = 32768;
++fn card_kv_grow() -> bool { std::env::var_os("STRATA_CARD_KV_GROW").is_some_and(|v| v == "1") }
++
+ /// bun-engine: `STRATA_ROUTE_NEAR=F` (above 1, at most 100): while a reply is written, an expert on the card counts F
+ /// times its probability when the experts are chosen (after CECAR and PSR). Changes the answers. 0: off.
+ pub fn route_near() -> f32 {
+@@ -1161,6 +1167,8 @@ pub struct GpuModel<'a> {
+     kv_cap: Vec<usize>,
+     /// Positions a growing slot starts with and shrinks back to (`KV_START` or `KV_MIN`).
+     kv0: usize,
++    /// bun-engine: positions the draft head's K/V and `kv_stage` hold when they grow (`STRATA_CARD_KV_GROW`), else 0.
++    card_cap: usize,
+     /// Per slot (empty when the K/V does not grow): the sliding window its attention sees, 0 for none (`kv_reserve`
+     /// opens one when the slot's K/V cannot grow), and the positions the window dropped from the front of its rows.
+     /// Position p of a windowed slot is K/V row p - drop; positions stay absolute everywhere else.
+@@ -1493,6 +1501,8 @@ impl<'a> GpuModel<'a> {
+         let grow = (ns > 1 && !c.is_moe() || grow_one) && ctx > KV_START
+             && !(0..c.n_layer).any(crate::host_attn::on_host);
+         let mut kv0 = if grow { KV_START } else { ctx };
++        // bun-engine: 0: what the card holds for a window in host memory is there for all of it from the start.
++        let card_cap = if card_kv_grow() && (0..c.n_layer).any(crate::host_attn::on_host) && ns == 1 && auto.is_none() && ctx > CARD_START { CARD_START } else { 0 };
+         // The slots' live state stays in VRAM; more slots than fit would end the load out of memory. A dense model's
+         // state may take the VRAM its weights leave (less 512 MB of scratch); an MoE's at most half, so that the other
+         // half holds experts. A request past the slots waits for one (`serve_slots`).
+@@ -1550,6 +1560,7 @@ impl<'a> GpuModel<'a> {
+                 let qsa_layer = qsa_on && il < c.n_layer && m.w.layer(il, "indexer.k_proj.weight").is_ok();
+                 // The MTP head's layer keeps its cache in VRAM (see `mtp_forward`): its verify rows decode on the GPU.
+                 let head = il >= c.n_layer;
++                let head0 = if card_cap > 0 { card_cap } else { kv0 };
+                 // The CPU attention runs only for a dense layer on the host: not a sparse one, no sinks and no window
+                 // (the decode path tests the same conditions), and not with the KV window dropping positions.
+                 let cpu_reads = !head && !qsa_layer && !c.attn_sinks && !c.swa.get(il).copied().unwrap_or(false)
+@@ -1561,8 +1572,8 @@ impl<'a> GpuModel<'a> {
+                     gate: if c.arch == "minicpm5_moe" { Some(lt(il, "attn_gate.weight")?) } else { None },
+                     o: lt(il, "attn_output.weight")?,
+                     sink: if c.attn_sinks { Some(lt(il, "attn_sinks.weight")?) } else { None },
+-                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(kv0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
+-                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(kv0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
++                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
++                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads) }).collect::<anyhow::Result<_>>()?,
+                     qsa: if qsa_layer {
+                         Some(Qsa {
+                             kp: lt(il, "indexer.k_proj.weight")?, qp: lt(il, "indexer.q_proj.weight")?,
+@@ -2162,7 +2173,8 @@ impl<'a> GpuModel<'a> {
+         // (a DMA copy, ~10x what the attention kernel reads from mapped memory) and runs the usual kernel on it.
+         let kv_stage = match layers.iter().enumerate().filter(|(il, _)| *il < c.n_layer && crate::host_attn::on_host(*il))
+             .filter_map(|(_, l)| match &l.mixer { Mixer::Attn { kc, vc, .. } => Some((kc.first()?.len(), vc.first()?.len())), _ => None })
+-            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) {
++            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
++            .map(|(bk, bv)| if card_cap > 0 { (bk / ctx * card_cap, bv / ctx * card_cap) } else { (bk, bv) }) {
+             Some((bk, bv)) if std::env::var_os("STRATA_HA_NO_STAGE").is_none() => match (gpu.alloc(bk), gpu.alloc(bv)) {
+                 (Ok(k), Ok(v)) => Some((k, v)),
+                 _ => { crate::say!("host KV: no VRAM for the {} MB prefill staging, prefill reads the cache over PCIe", (bk + bv) >> 20); None }
+@@ -2399,7 +2411,7 @@ impl<'a> GpuModel<'a> {
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+-                      cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0,
++                      cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap,
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+@@ -2861,6 +2873,7 @@ impl<'a> GpuModel<'a> {
+     /// Under a window (`kv_reserve`) the rows are positions past its drop.
+     fn kv_need(&mut self, s: usize, upto: usize) -> anyhow::Result<()> {
+         if let Some(n) = self.next.as_mut() { n.kv_need(s, upto)?; }
++        self.card_room(upto)?;
+         let Some(&cap) = self.kv_cap.get(s) else { return Ok(()) };
+         if upto > self.ctx { return Ok(()) }
+         // A windowed slot asked for a shorter prompt (`prefill_slots` before `cache_begin` resets it) needs no rows.
+@@ -2869,6 +2882,57 @@ impl<'a> GpuModel<'a> {
+         self.kv_resize(s, rows.max(2 * cap).next_multiple_of(self.kv0).min(self.ctx), true)
+     }
+ 
++    /// bun-engine: `STRATA_CARD_KV_GROW`: room for `upto` positions in the draft head's K/V, which keeps its rows, and in
++    /// the buffer that a prompt copies a layer's K/V into: twice as much as before, or more. Out of video memory the
++    /// expert slots give up what is missing, as in `kv_resize`.
++    pub(super) fn card_room(&mut self, upto: usize) -> anyhow::Result<()> {
++        let (cap, s) = (self.card_cap, self.cur);
++        if cap == 0 || upto <= cap || upto > self.ctx { return Ok(()); }
++        let new = upto.max(2 * cap).next_power_of_two().min(self.ctx);
++        let grown = |b: &Buf| kv_replacement_bytes(b.len(), cap, new);
++        let head = match self.mtp.as_ref().map(|h| &h.layer.mixer) { Some(Mixer::Attn { kc, vc, .. }) => vec![grown(&kc[s]), grown(&vc[s])], _ => vec![] };
++        let stage = self.kv_stage.as_ref().map_or(vec![], |(k, v)| vec![grown(k), grown(v)]);
++        self.gpu.sync()?;
++        self.gpu.graph_clear()?;
++        // The buffer holds nothing between two layers of a prompt: it goes first. Without it a prompt reads over PCIe.
++        self.kv_stage = None;
++        self.gpu.sync_freed()?;
++        let sizes = [&head[..], &stage[..]].concat();
++        let get = |g: &dyn Backend| sizes.iter().map(|&n| g.alloc(n)).collect::<anyhow::Result<Vec<Buf>>>();
++        let mut fresh = match get(&*self.gpu) {
++            Ok(f) => f,
++            Err(e) => {
++                let g = &*self.gpu;
++                g.sync_freed()?;
++                let Some(cache) = self.cache.as_mut().filter(|c| c.can_resize_pools()) else { return Err(e) };
++                let need: usize = sizes.iter().sum();
++                let short = g.mem_info().map_or(need, |(free, total)| kv_growth_shrink(need, free, if self.vram_margin < total { self.vram_margin } else { 0 }));
++                let left = cache.slot_bytes_total().saturating_sub(short);
++                let lent = cache.lending();
++                cache.resize(self.m, g, left)?;
++                // The prompt buffer is lent again, its slots stay empty until the next prompt was read.
++                if lent && !cache.lending() && let Some(p) = &self.pf { cache.lend_slab(g, p.slab().clone())?; }
++                let res = cache.budget_reservation(0)?;
++                self.ledger.commit_expert_cache(res.target_bytes, res.metadata_bytes, res.segment_slack_bytes, res.strategy);
++                g.sync_freed()?;
++                get(g).with_context(|| format!("no video memory for a window of {new} tokens"))?
++            }
++        }.into_iter();
++        if !head.is_empty() && let Some(Mixer::Attn { kc, vc, .. }) = self.mtp.as_mut().map(|h| &mut h.layer.mixer) {
++            for b in [&mut kc[s], &mut vc[s]] {
++                let nb = fresh.next().context("a buffer for the draft head")?;
++                self.gpu.dtod(b, 0, &nb, 0, b.len().min(nb.len()))?;
++                *b = nb;
++            }
++            self.gpu.sync()?;
++        }
++        if !stage.is_empty() { self.kv_stage = fresh.next().zip(fresh.next()); }
++        self.card_cap = new;
++        crate::say!("window in RAM: the card now holds buffers for {new} tokens ({} MB); expert slots {}", sizes.iter().sum::<usize>() >> 20,
++            self.cache.as_ref().map_or(0, |c| c.slots()));
++        self.gpu.graph_clear()
++    }
++
+     /// Whether slot `s` keeps a sliding K/V window (`kv_reserve`).
+     fn windowed(&self, s: usize) -> bool { self.kv_win.get(s).is_some_and(|&w| w > 0) }
+ 
+@@ -3945,7 +4009,7 @@ impl<'a> GpuModel<'a> {
+     /// positions, each with the positions it holds.
+     fn kv_bufs(&self) -> Vec<(&Buf, usize)> {
+         let (rows, ctx) = (self.kv_rows(), self.ctx);
+-        self.layers.iter().map(|l| (l, rows)).chain(self.mtp.as_ref().map(|h| (&h.layer, rows)))
++        self.layers.iter().map(|l| (l, rows)).chain(self.mtp.as_ref().map(|h| (&h.layer, if self.card_cap > 0 { self.card_cap } else { rows })))
+             .flat_map(|(l, n)| match &l.mixer {
+                 Mixer::Attn { kc, vc, qsa, .. } => [(&kc[self.cur], n), (&vc[self.cur], n)].into_iter().chain(qsa.as_ref().map(|a| (&a.pool[self.cur], ctx))).collect(),
+                 _ => vec![],
+@@ -6819,7 +6883,7 @@ mod tests {
+     #[test]
+     fn the_card_first_switches_are_off_unless_asked() {
+         assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
+-        assert_eq!((super::route_near(), super::cache_draft(), super::kv_block_cache()), (0.0, 0, 0));
++        assert_eq!((super::route_near(), super::cache_draft(), super::kv_block_cache(), super::card_kv_grow()), (0.0, 0, 0, false));
+     }
+ 
+     #[test]
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 56781bfd..776ff890 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -836,6 +836,7 @@ impl GpuModel<'_> {
+         // back first. The extra slots fill again after the next `prefill_with`.
+         self.lend_experts(true)?;
+         self.blocks_stale();
++        self.card_room(self.pos + toks.len())?;
+         let tl0 = std::time::Instant::now();
+         self.dflash_commit_ctx()?;
+         if let Some((_, first)) = &self.pf_mrope {

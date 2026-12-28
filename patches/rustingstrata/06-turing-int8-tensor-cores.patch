@@ -1,0 +1,183 @@
+bun-engine: STRATA_TURING_I8=1, RTX 20 only: the matrix products of a prompt run in int8 on the tensor cores (two m8n8k16 for each m16n8k16
+of the newer cards) instead of fp16. It rounds a prompt as 1.9.1 does on a GTX 16 or RTX 30, not as it does on an RTX 20. After
+st0rer/RustingStrata, commit 6cc03181, whose kernel this follows; the kernel here is written anew. Compiles for sm_75; on a CPU stand-in it
+gave the bits of the GTX 16 path (dp4a) for five weight types (tests/bantam/rusting_kernels_check.py). Never run on a card. RustingStrata
+1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 058d06b3..3eeab958 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -2069,6 +2069,10 @@ extern "C" __global__ void quant_q8(const float* x, int x_stride, u8* out, int c
+ }
+ 
+ // int8 tensor-core mma (sm_80+). On Turing the int8 path is not built: gemm_raw uses the f16 GEMM there.
++// bun-engine: with STRATA_TURING_I8 it is built for sm_75 too (below, from m8n8k16; after st0rer's fork, 6cc03181).
++#ifndef STRATA_TURING_I8
++#define STRATA_TURING_I8 0
++#endif
+ #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
+ __device__ __forceinline__ void mma_s8_16816(int* c, u32 a0, u32 a1, u32 b0) {
+     asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
+@@ -2090,6 +2094,24 @@ __device__ __forceinline__ void mma_s8_16832_b(int* d, u32 a0, u32 a1, u32 a2, u
+     asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};"
+                  : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(I2F_BIAS));
+ }
++#elif STRATA_TURING_I8 && __CUDA_ARCH__ == 750
++// Two m8n8k16 hold what one m16n8k16 holds: the first the upper eight rows (a0, d[0..1]), the second the lower eight
++// (a1, d[2..3]), with the same lane -> row, column and depth mapping. The 32-deep one chains two of those.
++__device__ __forceinline__ float i2f_small(int c) { return __int_as_float(0x4B400000 + c) - 12582912.0f; }
++#define I2F_BIAS 0x4B400000
++__device__ __forceinline__ void mma_s8_8816(int* d, u32 a, u32 b, int s0, int s1) {
++    asm volatile("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0,%1}, {%2}, {%3}, {%4,%5};"
++                 : "=r"(d[0]), "=r"(d[1]) : "r"(a), "r"(b), "r"(s0), "r"(s1));
++}
++__device__ __forceinline__ void mma_s8_16816_b(int* d, u32 a0, u32 a1, u32 b0) {
++    mma_s8_8816(d, a0, b0, I2F_BIAS, I2F_BIAS);
++    mma_s8_8816(d + 2, a1, b0, I2F_BIAS, I2F_BIAS);
++}
++__device__ __forceinline__ void mma_s8_16832_b(int* d, u32 a0, u32 a1, u32 a2, u32 a3, u32 b0, u32 b1) {
++    mma_s8_16816_b(d, a0, a1, b0);
++    mma_s8_8816(d, a2, b1, d[0], d[1]);
++    mma_s8_8816(d + 2, a3, b1, d[2], d[3]);
++}
+ #endif  // __CUDA_ARCH__ >= 800
+ // Weight types whose scale (and min) is constant over 32 weights: one 32-deep mma per scale.
+ template <int T> __host__ __device__ constexpr bool scale32() { return T == 42 || T == 34 || T == 143 || T == 35 || T == 2 || T == 3 || T == 6 || T == 7 || T == 8 || T == 12 || T == 13 || T == 16 || T == 19 || T == 18 || T == 21 || T == 23 || T == 39; }
+@@ -2166,7 +2188,9 @@ template <int N> __device__ __forceinline__ void cp_async_wait() {
+ #else
+ #define GEMMI_WMMA 0
+ #endif
+-#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800 || GEMMI_DP4A
++// bun-engine: on sm_75 (STRATA_TURING_I8) the copies of the tensor-core branch are plain loads and stores by the same
++// thread; every step has a barrier between them and the mma that reads them, and one after the last read of a half.
++#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800 || GEMMI_DP4A || STRATA_TURING_I8
+ template <int T, int SBB, int BM, bool SM, bool RP = false>
+ __device__ __forceinline__ void gemmi_q(const GemmTile* tiles, const u8* wd, int nd, const u8* __restrict__ x,
+                                         const int* xrow, float* y, int y_stride, int rows, int n64, int act, float sc) {
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 499e04dd..4d4a8e44 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -149,6 +149,8 @@ pub struct Gpu {
+     i8_gemm: bool,
+     /// Pascal (sm_61) and TU116/TU117 (sm_75 without tensor cores) native `__dp4a` path for `gemmi_*`/`gemmis_*`.
+     dp4a_gemm: bool,
++    /// bun-engine: sm_75 with tensor cores and `STRATA_TURING_I8=1`: the prefill GEMM of quantized weights in int8 (m8n8k16).
++    turing_i8: bool,
+     /// q8 rows of the last integer GEMM's X (see quant_q8 in kernels.cu), grown on demand, and which x they hold
+     /// (x, x_stride, n_x, cols) for a `SAME_X` call; None after a call without it that did not quantize.
+     q8: std::sync::Mutex<(CudaSlice<u8>, Option<[u64; 4]>)>,
+@@ -643,6 +645,12 @@ fn prefill_chain_requires_explicit_opt_in() {
+     assert!(!kernel_names_with(false, true).iter().any(|n| n == "ds_transpose"));
+ }
+ 
++/// bun-engine: whether an RTX 20 (sm_75 with tensor cores, on its usual path) runs the prefill GEMM in int8. Upstream
++/// takes f16 there; `STRATA_TURING_I8=1` asks for this one. A GTX 16 has no tensor cores and runs int8 through dp4a.
++fn turing_i8(name: &str, cc: (i32, i32), mma_fma: bool, asked: Option<&str>) -> bool {
++    asked == Some("1") && cc == (7, 5) && !mma_fma && !no_tensor_cores(name)
++}
++
+ /// The kernel source a device compiles: `source()`, with `#define MMA_FMA 1` in front when `turing_fma` picked the
+ /// CUDA-core branch. The define is part of the text the cubin cache key hashes, so the two variants never share a file.
+ fn device_source(k_mode: u32, v_mode: u32, gemm_tc: bool, mma_fma: bool) -> String {
+@@ -1028,6 +1036,8 @@ impl Gpu {
+         let stream = ctx.new_stream()?;
+         // Volta without STRATA_GEMM_FMA compiles the m8n8k4 path; Pascal and Turing the CUDA-core one (GEMM_TC 0).
+         let src = device_source(kv_k_mode, kv_v_mode, !gemm_fma && ((maj, min) >= (7, 0) && (maj, min) < (7, 5)), mma_fma);
++        let turing_i8 = turing_i8(&name, (maj, min), mma_fma, std::env::var("STRATA_TURING_I8").ok().as_deref());
++        let src = if turing_i8 { format!("#define STRATA_TURING_I8 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
+@@ -1037,6 +1047,7 @@ impl Gpu {
+             let attn = if pascal { "FP32 CUDA-core" } else { "f16x2" };
+             crate::detail!("cuda device {device}: {} native __dp4a prefill GEMM + {attn} prefill attention enabled", if pascal { "Pascal" } else { "TU11x" });
+         }
++        if turing_i8 { crate::say!("cuda device {device}: prompts on int8 tensor cores (STRATA_TURING_I8)"); }
+         let turing = !int8_mma && (maj, min) >= (7, 5);
+         // The per-block dynamic shared memory ceiling the driver reports: 96 KiB on Volta per the roadmap, but
+         // possibly less (reserve), and shared with the function's static part. Never a constant.
+@@ -1045,7 +1056,7 @@ impl Gpu {
+         // Per family: the largest static usage, dynamic opt-in and carveout seen, logged once after the load.
+         let mut smem: BTreeMap<&'static str, (usize, Option<usize>, Option<i32>)> = BTreeMap::new();
+         let carveout_mode = carveout_mode();
+-        for n in kernel_names_with(i8_gemm, dp4a_gemm).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
++        for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]) {
+             let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
+             let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
+@@ -1093,7 +1104,7 @@ impl Gpu {
+         let wait_policy = WaitPolicy::from_env();
+         let done = ctx.new_event(wait_policy.event_flags())?;
+         let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+         LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+         Ok(g)
+     }
+@@ -1233,7 +1244,7 @@ impl Gpu {
+         let n0 = self.nb.load(Relaxed);
+         let odd = n0 < BESIDE && n0 % 2 == 1;
+         let pin = || if n0 < BESIDE { self.nb.store(n0, Relaxed) };
+-        let int8 = ((self.i8_gemm && self.int8_mma) || self.dp4a_gemm) && self.mmq_on(ty) && cols.is_multiple_of(128);
++        let int8 = ((self.i8_gemm && self.int8_mma) || self.dp4a_gemm || self.turing_i8) && self.mmq_on(ty) && cols.is_multiple_of(128);
+         let mut q8 = self.q8.lock().unwrap();
+         let mut gate = moe_gate.then(|| self.moe_gate_q8.lock().unwrap());
+         let q8 = if let Some(gate) = gate.as_deref_mut() {
+@@ -1354,7 +1365,7 @@ impl Gpu {
+     /// Quantize `x` for the int8 GEMM, unless the cache already holds the same rows; `None` when `ty` or `cols`
+     /// selects the f16 path. Shared by `gemm_raw` and `prequant_gemm_x`.
+     fn q8_x(&self, q8: &mut (CudaSlice<u8>, Option<[u64; 4]>), ty: GgmlType, cols: usize, n_x: usize, x: u64, x_stride: usize) -> anyhow::Result<Option<u64>> {
+-        if !(self.int8_mma || self.dp4a_gemm) || !self.mmq_on(ty) || !cols.is_multiple_of(128) { return Ok(None); }
++        if !(self.int8_mma || self.dp4a_gemm || self.turing_i8) || !self.mmq_on(ty) || !cols.is_multiple_of(128) { return Ok(None); }
+         let key = Some([x, x_stride as u64, n_x as u64, cols as u64]);
+         if q8.1 == key { return Ok(Some(self.ptr(&q8.0))); }
+         let need = n_x * (cols + cols / 8 + cols / 4);
+@@ -1780,6 +1791,7 @@ impl Backend for Gpu {
+             fns: self.fns.clone(),
+             i8_gemm: self.i8_gemm,
+             dp4a_gemm: self.dp4a_gemm,
++            turing_i8: self.turing_i8,
+             q8,
+             prefill_input: Default::default(),
+             moe_gate_q8: Default::default(),
+@@ -1823,7 +1835,7 @@ impl Backend for Gpu {
+     }
+     /// The type policy gated on this device: `gemm_raw` takes the f16 `gemm_*` path where the arch has no int8
+     /// tensor cores (Volta), so a test comparing kernels must not expect `gemmi_*` there.
+-    fn mmq(&self, ty: GgmlType) -> bool { (self.i8_gemm || self.dp4a_gemm) && self.mmq_on(ty) }
++    fn mmq(&self, ty: GgmlType) -> bool { (self.i8_gemm || self.dp4a_gemm || self.turing_i8) && self.mmq_on(ty) }
+     /// sm_70 runs `mma16816` on CUDA cores (the `__CUDA_ARCH__ < 800` branch in kernels.cu): the same f16 products
+     /// summed in another order than `mma.sync`, so a cross-backend comparison is by tolerance, not bit for bit.
+     fn volta(&self) -> bool { !self.i8_gemm }
+@@ -2199,7 +2211,7 @@ impl Backend for Gpu {
+         self.gemm_raw(w.ty, w.rows, w.cols, 0, n.div_ceil(GEMM_BM), w.ptr, n, x, x_stride, n, 0, y, y_stride, act, w.scale)
+     }
+ 
+-    fn int8_gemm(&self, ty: GgmlType) -> bool { (self.int8_mma || self.dp4a_gemm) && self.mmq_on(ty) }
++    fn int8_gemm(&self, ty: GgmlType) -> bool { (self.int8_mma || self.dp4a_gemm || self.turing_i8) && self.mmq_on(ty) }
+ 
+     fn prequant_gemm_x(&self, w: &GpuTensor, n: usize, x: u64, x_stride: usize) -> anyhow::Result<()> {
+         let mut q8 = self.q8.lock().unwrap();
+@@ -3472,6 +3484,20 @@ mod tests {
+         super::ptx(&fma, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 MMA_FMA (GTX 16) must compile: {e:#}"));
+     }
+ 
++    /// bun-engine: `STRATA_TURING_I8` is for an RTX 20 on its tensor-core path only, and that source compiles.
++    #[test]
++    fn turing_i8_compiles_and_is_only_for_rtx_20() {
++        let (rtx, gtx) = ("NVIDIA GeForce RTX 2060", "NVIDIA GeForce GTX 1660 SUPER");
++        assert!(super::turing_i8(rtx, (7, 5), false, Some("1")));
++        for (name, cc, fma, asked) in [(rtx, (7, 5), false, None), (rtx, (7, 5), false, Some("0")), (rtx, (7, 5), true, Some("1")),
++                                       (gtx, (7, 5), true, Some("1")), (gtx, (7, 5), false, Some("1")), ("RTX 3060", (8, 6), false, Some("1"))] {
++            assert!(!super::turing_i8(name, cc, fma, asked), "{name} {cc:?} {fma} {asked:?}");
++        }
++        if !super::nvrtc::present() { return; }
++        let src = format!("#define STRATA_TURING_I8 1\n{}", super::device_source(1, 1, false, false));
++        super::ptx(&src, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 STRATA_TURING_I8 must compile: {e:#}"));
++    }
++
+     /// Compile-only check of the Pascal (sm_61) source: the GTX 16 CUDA-core branch with no `mma` at all, the
+     /// 32-query / 16-key head_dim 256 prefill tile with row padding, `strata_nanosleep` for the mailbox waits.
+     #[test]

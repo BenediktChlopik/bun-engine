@@ -1,0 +1,264 @@
+bun-engine: STRATA_SWAP_DEFER=1: an expert that changes places is copied beside the next token instead of before it. STRATA_PLE_WILLNEED=1:
+a token's rows of the n-gram table are asked from the SSD all at once. After eiselems/RustingStrata, commit 9c9cfa1c by Marcus Eisele
+(points F7 and F8 there, on by default); the other points of that commit are kernel changes that 1.9.1 has in its own form or that could not
+be tested here. Never run on a GTX 16 or RTX 20. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata,
+next to this patch; the patch is under the same licence).
+
+diff --git a/src/expert_cache.rs b/src/expert_cache.rs
+index 78a0a1a3..500ab554 100644
+--- a/src/expert_cache.rs
++++ b/src/expert_cache.rs
+@@ -189,6 +189,13 @@ pub struct ExpertCache {
+     mapped: bool,
+     arena: bool,
+     lend: Option<Lend>,
++    /// bun-engine, `STRATA_SWAP_DEFER=1` (after eiselems' fork, commit 9c9cfa1c): `adapt`'s swaps as (layer, expert, slot).
++    /// The evicted expert's table entry is cleared at once; `pend` waits for `upload_swaps` (on the copy stream, after the
++    /// next forward was launched, so that the upload does not hold it back), `up` for `commit_swaps`, which points the
++    /// table at the slot once the copy is done. No table entry names a slot while it is written.
++    defer: bool,
++    pend: Vec<(usize, usize, usize)>,
++    up: Vec<(usize, usize, usize)>,
+ }
+ 
+ /// Where routing profiles and calibration files live: `$XDG_CACHE_HOME`, `%LOCALAPPDATA%` on Windows, else
+@@ -371,7 +378,8 @@ impl ExpertCache {
+         }
+         let prompt = vec![0.0; counts.len()];
+         let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
+-            arena: arena.is_some() && !mapped, lend: None };
++            arena: arena.is_some() && !mapped, lend: None,
++            defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
+         if mapped { return Ok(cache); }
+         cache.fill(m, gpu, true)?;
+         cache.full = (cache.slot_bytes_total(), cache.slots());
+@@ -416,6 +424,7 @@ impl ExpertCache {
+     /// caller clears them. Returns whether the slots changed.
+     pub fn resize(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, budget: usize) -> anyhow::Result<bool> {
+         if !self.can_resize_pools() { return Ok(false); }
++        self.commit_swaps(m, gpu)?;
+         let total: usize = self.specs.iter().map(|(b, k)| b * k).sum();
+         let frac = (budget.min(self.full.0) as f64 / total.max(1) as f64).min(1.0);
+         let want: Vec<usize> = self.specs.iter().map(|&(_, k)| pool_slots(frac, k, 1)).collect();
+@@ -563,6 +572,7 @@ impl ExpertCache {
+         anyhow::ensure!(!gpu.beside_active(), "fit_below runs outside a block that splits the queues (beside, batch, a copy block), so its copies share one");
+         anyhow::ensure!(self.arena, "fit_below moves the pools of one arena, not separately allocated ones");
+         if self.pools.is_empty() { return Ok((limit, false)) }
++        self.commit_swaps(m, gpu)?;
+         let mut changed = false;
+         let (mut out, mut back) = (0, 0);
+         let (mut out_bytes, mut back_bytes) = (0u64, 0u64);
+@@ -793,6 +803,7 @@ impl ExpertCache {
+     /// stride still address every slot of a layer (decode graphs keep their addresses). The slots are filled here
+     /// and by every `take_back`; `lend_out` empties them before a chunked prefill. Returns the extra slots.
+     pub fn attach_lend(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, slab: Buf) -> anyhow::Result<usize> {
++        self.commit_swaps(m, gpu)?;
+         let n = self.lend_slab(gpu, slab)?;
+         self.take_back(m, gpu)?;
+         Ok(n)
+@@ -834,7 +845,8 @@ impl ExpertCache {
+ 
+     /// Before a chunked prefill: the experts in the lent slots go back to the CPU and the slab, zeroed as at its
+     /// allocation, belongs to the prefill. No-op when nothing is lent or it is out already.
+-    pub fn lend_out(&mut self, gpu: &dyn Backend) -> anyhow::Result<()> {
++    pub fn lend_out(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
++        self.commit_swaps(m, gpu)?;
+         let Some(l) = self.lend.as_mut().filter(|l| !l.out) else { return Ok(()) };
+         l.out = true;
+         let mut touched = Vec::new();
+@@ -856,6 +868,7 @@ impl ExpertCache {
+     /// After a prefill: fill the lent slots again with each pool's hottest experts on the CPU (by `counts`, then the
+     /// long-term counts). No-op when nothing is lent out.
+     pub fn take_back(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
++        self.commit_swaps(m, gpu)?;
+         let Some(l) = self.lend.as_mut().filter(|l| l.out) else { return Ok(()) };
+         l.out = false;
+         let n = self.n_expert;
+@@ -1033,7 +1046,49 @@ impl ExpertCache {
+         self.swap(m, gpu, max_swaps)
+     }
+ 
++    /// The copies of the deferred swaps, on the copy stream beside the forward just launched: their slots are in no table,
++    /// and the last forward that read the old experts there finished before this one was launched.
++    pub fn upload_swaps(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
++        if self.pend.is_empty() { return Ok(()); }
++        let pend = std::mem::take(&mut self.pend);
++        let mut r = Ok(());
++        gpu.copy_independent(&mut || {
++            for &(il, e, slot) in &pend {
++                // `place` sets the table entry here in RAM; it is put back until the commit.
++                if let Err(x) = self.place(m, gpu, il, e, slot, false, Pages::Cold) { r = Err(x); break; }
++                self.layers[il].as_mut().unwrap().table[e] = -1;
++            }
++            Ok(())
++        })?;
++        self.up.extend(pend);
++        r
++    }
++
++    /// Point the tables at the experts swapped in: later work on the main stream waits for the copy stream first. Swaps
++    /// not uploaded yet (no forward ran since `adapt`) are copied here.
++    pub fn commit_swaps(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
++        if self.pend.is_empty() && self.up.is_empty() { return Ok(()); }
++        let mut touched = Vec::new();
++        for (il, e, slot) in std::mem::take(&mut self.pend) {
++            self.place(m, gpu, il, e, slot, false, Pages::Cold)?;
++            touched.push(il);
++        }
++        if !self.up.is_empty() {
++            gpu.copy_join()?;
++            for (il, e, slot) in std::mem::take(&mut self.up) {
++                let idx = self.pools[self.layers[il].as_ref().unwrap().pool].idx(slot);
++                self.layers[il].as_mut().unwrap().table[e] = idx;
++                touched.push(il);
++            }
++        }
++        touched.sort();
++        touched.dedup();
++        for il in touched { self.sync_table(gpu, il)?; }
++        Ok(())
++    }
++
+     fn swap(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize) -> anyhow::Result<()> {
++        self.commit_swaps(m, gpu)?;
+         let n = self.n_expert;
+         for p in 0..self.pools.len() {
+             let mut hot: Vec<usize> = (0..self.counts.len())
+@@ -1048,8 +1103,13 @@ impl ExpertCache {
+                 let (oil, oe) = self.pools[p].owner[slot];
+                 self.layers[oil].as_mut().unwrap().table[oe] = -1;
+                 self.pools[p].owner[slot] = (h / n, h % n);
+-                self.place(m, gpu, h / n, h % n, slot, false, Pages::Cold)?;
+-                touched.extend([oil, h / n]);
++                if self.defer {
++                    self.pend.push((h / n, h % n, slot));
++                    touched.push(oil);
++                } else {
++                    self.place(m, gpu, h / n, h % n, slot, false, Pages::Cold)?;
++                    touched.extend([oil, h / n]);
++                }
+                 self.swaps += 1;
+             }
+             touched.sort();
+@@ -1428,7 +1488,7 @@ pub(crate) mod tests {
+         let nl = m.cfg.n_layer;
+         ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None,
+             counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
+-            recorded: false, swaps: 0, mapped: false, arena: true, lend: None }
++            recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
+     }
+ 
+     /// A decode step while the buffer was grown swapped a parked expert in for a resident one, its pool had one host
+@@ -1506,7 +1566,7 @@ pub(crate) mod tests {
+                         assert!(if pos < p.cap() { home } else { lent });
+                     }
+                 }
+-                c.lend_out(&gpu).unwrap();
++                c.lend_out(&m, &gpu).unwrap();
+                 assert_eq!(resident(&c), 7);
+                 for il in 0..3 { for e in 0..8 { assert_eq!(c.resident(il, e), before[il][e] >= 0); } }
+                 c.take_back(&m, &gpu).unwrap();
+@@ -1515,6 +1575,36 @@ pub(crate) mod tests {
+         let _ = std::fs::remove_file(&path);
+     }
+ 
++    /// bun-engine, `STRATA_SWAP_DEFER`: between `adapt` and `commit_swaps` neither the old nor the new expert is in the
++    /// table; afterwards the tables are those of the swaps made at once.
++    #[test]
++    fn deferred_swaps_end_where_immediate_ones_do() {
++        let path = std::env::temp_dir().join(format!("strata-{}-defer.gguf", std::process::id()));
++        crate::testutil::make_qwen3moe_sized(&path, 3, 8);
++        let g = crate::gguf::Gguf::open(&path).unwrap();
++        let m = Model::load(&g).unwrap();
++        let gpu = StubPin::new(|_| Ok(false), vec![]);
++        let make = |defer: bool| {
++            let mut c = arena_cache(&m, &[0, 1, 2], &[3, 3, 3]);
++            (c.arena, c.defer) = (false, defer);
++            for (i, v) in c.counts.iter_mut().enumerate() { *v = if i % 8 < 3 { 1.0 } else { (i % 5) as f32 * 9.0 }; }
++            c.swap(&m, &gpu, 2).unwrap();
++            c
++        };
++        let table = |c: &ExpertCache| -> Vec<i32> { (0..3).flat_map(|il| (0..8).map(move |e| (il, e))).map(|(il, e)| c.slot(il, e)).collect() };
++        let now = make(false);
++        assert!(now.swaps > 0);
++        for upload in [false, true] {
++            let mut late = make(true);
++            assert_eq!(late.pend.len(), now.swaps);
++            if upload { late.upload_swaps(&m, &gpu).unwrap(); assert_eq!((late.pend.len(), late.up.len()), (0, now.swaps)); }
++            assert_eq!(table(&late).iter().filter(|&&s| s >= 0).count(), 9 - now.swaps, "a slot being written is in no table");
++            late.commit_swaps(&m, &gpu).unwrap();
++            assert_eq!(table(&late), table(&now));
++        }
++        let _ = std::fs::remove_file(&path);
++    }
++
+     #[test]
+     fn pool_slots_keep_the_floor_and_the_ceiling() {
+         assert_eq!(pool_slots(0.0, 256, 1), 1);
+@@ -1537,7 +1627,7 @@ pub(crate) mod tests {
+             host: None,
+         })).collect();
+         let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, counts: vec![0.0; layers * n],
+-            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None };
++            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
+         for il in 0..layers {
+             for e in 0..resident {
+                 c.pools[0].owner.push((il, e));
+@@ -1571,7 +1661,7 @@ pub(crate) mod tests {
+         })).collect();
+         let mut c = ExpertCache {
+             pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
+-            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, arena: false, lend: None,
++            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+         };
+         assert!(c.mapped());
+         assert!(c.fully_resident());
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index e58985f2..0a05a983 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -3611,6 +3611,8 @@ impl<'a> GpuModel<'a> {
+         let t0 = std::time::Instant::now();
+         self.blocks_ready(nt)?;
+         self.run(nt)?;
++        // bun-engine: the expert copies of the last `adapt`, beside this forward (STRATA_SWAP_DEFER).
++        if let Some(c) = self.cache.as_mut() { c.upload_swaps(self.m, &*self.gpu)?; }
+         if self.next.is_none() { return Ok(()); }
+         self.gpu.sync()?;
+         let t1 = std::time::Instant::now();
+@@ -6823,6 +6825,7 @@ impl<'a> GpuModel<'a> {
+     /// `count`.
+     fn after_experts(&mut self, nt: usize, count: usize) -> anyhow::Result<()> {
+         if self.own.on.get() { return Ok(()); }
++        if let Some(c) = self.cache.as_mut() { c.commit_swaps(self.m, &*self.gpu)?; }
+         self.tokens += nt;
+         let fast = self.expert_fast_path();
+         let k = self.m.cfg.n_expert_used;
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 776ff890..f8caf57a 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -585,7 +585,7 @@ impl GpuModel<'_> {
+                 // into them during decode) and right after they are uploaded again.
+                 let check = std::env::var_os("STRATA_LEND_CHECK").is_some_and(|v| v != "0");
+                 if out && check { let (n, bad) = cache.check_lent(q.m, &*q.gpu)?; crate::say!("lend check before prefill: {bad} of {n} lent experts differ from the file"); }
+-                if out { cache.lend_out(&*q.gpu)?; } else { cache.take_back(q.m, &*q.gpu)?; }
++                if out { cache.lend_out(q.m, &*q.gpu)?; } else { cache.take_back(q.m, &*q.gpu)?; }
+                 if !out && check { let (n, bad) = cache.check_lent(q.m, &*q.gpu)?; crate::say!("lend check after upload: {bad} of {n} lent experts differ from the file"); }
+             }
+             p = q.next.as_deref_mut();
+diff --git a/src/model.rs b/src/model.rs
+index 727546d4..aa04043e 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1080,6 +1080,10 @@ impl<'a> Model<'a> {
+     /// Hash in sequence order, then read independent n-gram rows concurrently. Even a short
+     /// verification block can touch dozens of unrelated pages in the mapped table.
+     pub(crate) fn ple_batch(&self, prev: &mut [i64; 2], tokens: &[u32]) -> Vec<f32> {
++        // bun-engine: STRATA_PLE_WILLNEED=1 (after eiselems' fork, commit 9c9cfa1c): a decode step asks the drive for all its
++        // rows at once before it reads them one page fault after the other.
++        static AHEAD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_PLE_WILLNEED").is_some_and(|v| v == "1"));
++        if *AHEAD && tokens.len() <= 4 { for (p, n) in self.ple_pages(*prev, tokens) { crate::weights::will_need(p, n); } }
+         use rayon::prelude::*;
+         if let [t] = tokens { return self.ple_embed(prev, *t); }
+         let rows: Vec<u64> = tokens.iter().flat_map(|&t| self.ple_rows(prev, t)).collect();

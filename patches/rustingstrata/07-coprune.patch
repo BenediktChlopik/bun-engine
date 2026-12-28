@@ -1,0 +1,317 @@
+bun-engine: STRATA_COPRUNE=1 or CORE,LEAST[,STAY] (default 3,0.18,1), CHANGES THE ANSWERS: while drafts are checked, weak experts that are
+not on the card are left out, and the others take over their weight. The rule is CoPrune of LuckySpec (arXiv 2612.19204) in the form that
+spares experts in video memory; STAY below 1 counts later drafts less, an idea of AcceptMoE (arXiv 2608.02989). Not in the first and last
+two layers, never for a single token. Written from the papers, no code of theirs. CUDA only. Ours. Never run on a card. RustingStrata 1.9.1
+is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index d6fdc414..efda4e4a 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1144,6 +1144,8 @@ pub trait Backend: Send {
+     /// (`host_share`); the others leave every missed expert to the CPU.
+     fn moe_route(&self, p: u64, n: usize, k: usize, extra_scale: f32, table: u64, ids: u64, wts: u64, slots: u64, wh: u64, h: u64, mb: u64, nh: usize, h_off: usize, step: u64, t: usize, pid: u64, sigmoid: bool, hid: u64, hmin: i32) -> anyhow::Result<()>;
+     /// `mb` = 0: no CPU part. Otherwise adds the CPU result at word `y_off` of the mailbox once its done flag is `seq`.
++    /// bun-engine: whether `moe_combine` multiplies a token's experts by the mailbox's scale (`Mailbox::scale`).
++    fn combine_scales(&self) -> bool { false }
+     fn moe_combine(&self, x: u64, ye: u64, w: u64, k: usize, sh: u64, sg: u64, mb: u64, y_off: usize, step: u64, slots: u64, n: usize, t: usize) -> anyhow::Result<()>;
+     /// Whether `moe_route`/`moe_combine` accept `mb = 0`, i.e. a fully resident expert cache costs the CPU worker
+     /// nothing (no mailbox traffic at all). False where the kernels read the mailbox unconditionally (Vulkan).
+diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
+index e6b78f2a..6dcde474 100644
+--- a/src/cpu_worker.rs
++++ b/src/cpu_worker.rs
+@@ -69,6 +69,49 @@ pub(crate) fn tail_select(v: &[u32], kt: usize, k: usize) -> Vec<bool> {
+     keep
+ }
+ 
++/// bun-engine: CoPrune (LuckySpec, arXiv 2612.19204), in its form that spares what is in VRAM. While several tokens are
++/// checked at once, an expert that is not on the card is left out if no token has it among its `core` strongest and its
++/// share of the routing, summed over the tokens, stays below `least`; the token's other experts take over its weight.
++/// `stay` below 1 counts the token after t drafts only `stay`^t (AcceptMoE's idea, arXiv 2608.02989: a later draft is
++/// less likely to be kept). Changes the answers. `STRATA_COPRUNE=1` (3, 0.18, 1) or `CORE,LEAST[,STAY]`; else off.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub struct CoPrune { pub core: usize, pub least: f32, pub stay: f32 }
++
++impl CoPrune {
++    pub fn parse(v: Option<&str>) -> Option<CoPrune> {
++        let v = v?.trim();
++        if v == "1" { return Some(CoPrune { core: 3, least: 0.18, stay: 1.0 }); }
++        let p: Vec<f32> = v.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
++        let (core, least, stay) = match p[..] { [c, l] => (c, l, 1.0), [c, l, s] => (c, l, s), _ => return None };
++        (core >= 1.0 && least > 0.0 && stay > 0.0 && stay <= 1.0).then_some(CoPrune { core: core as usize, least, stay })
++    }
++
++    /// Whether layer `il` of `n` is thinned: not the first two and the last two, as in the paper.
++    pub fn layer(il: usize, n: usize) -> bool { il >= 2 && il + 2 < n }
++
++    /// Clears `keep` for the picks to leave out (`v`, `kt`, `k` as in `tail_keep`) and returns what each token's result
++    /// is to be multiplied by. One token alone is never thinned.
++    pub fn thin(&self, v: &[u32], kt: usize, k: usize, keep: &mut [bool]) -> Vec<f32> {
++        let nt = kt / k;
++        let mut scale = vec![1.0f32; nt];
++        if nt < 2 { return scale; }
++        let w = |j: usize| f32::from_bits(v[kt + j]);
++        let sum: Vec<f32> = (0..nt).map(|t| (t * k..(t + 1) * k).map(w).sum()).collect();
++        let core = |j: usize| { let t0 = j / k * k; (t0..t0 + k).filter(|&i| w(i) > w(j) || (w(i) == w(j) && i < j)).count() < self.core };
++        for j in (0..kt).filter(|&j| v[2 * kt + j] as i32 == -1) {
++            let same = || (0..kt).filter(|&i| v[i] == v[j]);
++            if same().any(core) { continue; }
++            let share: f32 = same().map(|i| w(i) / sum[i / k].max(1e-12) * self.stay.powi((i / k) as i32)).sum();
++            if share < self.least { keep[j] = false; }
++        }
++        for t in 0..nt {
++            let left: f32 = (t * k..(t + 1) * k).filter(|&j| keep[j]).map(w).sum();
++            if left > 0.0 && left < sum[t] { scale[t] = sum[t] / left; }
++        }
++        scale
++    }
++}
++
+ /// Token `t`'s CPU picks that run, as (expert, weight), and whether it had any CPU pick at all. A token whose CPU
+ /// picks were all dropped still needs its result written, as zeros: the combine adds it whenever a slot missed.
+ fn cpu_picks(v: &[u32], kt: usize, k: usize, t: usize, keep: &[bool]) -> (Vec<(usize, f32)>, bool) {
+@@ -77,6 +120,15 @@ fn cpu_picks(v: &[u32], kt: usize, k: usize, t: usize, keep: &[bool]) -> (Vec<(u
+     (sel, (t * k..(t + 1) * k).any(cpu))
+ }
+ 
++static COPRUNE_SEEN: AtomicU64 = AtomicU64::new(0);
++static COPRUNED: AtomicU64 = AtomicU64::new(0);
++
++/// The end-of-run line for `STRATA_COPRUNE`.
++pub fn coprune_report() -> Option<String> {
++    let (seen, left) = (COPRUNE_SEEN.load(Ordering::Relaxed), COPRUNED.load(Ordering::Relaxed));
++    (seen > 0).then(|| format!("coprune: {left} of {seen} CPU expert picks left out ({:.1}%)", 100.0 * left as f64 / seen as f64))
++}
++
+ /// The end-of-run line for `--tail-skip`, when it was on and the CPU had experts to run.
+ pub fn tail_skip_report() -> Option<String> {
+     let (picks, dropped) = (TAIL_PICKS.load(Ordering::Relaxed), TAIL_DROPPED.load(Ordering::Relaxed));
+@@ -85,12 +137,13 @@ pub fn tail_skip_report() -> Option<String> {
+ 
+ /// Per layer: ids, weights and slots for up to TMAX tokens of `k` entries (token t at t * k; the three arrays are
+ /// each NTOK * k long), then TMAX activations of `n` floats at `h` and TMAX results at `y`.
+-pub struct Mailbox { pub k: usize, pub n: usize, pub h: usize, pub y: usize, pub stride: usize }
++/// Then `TMAX` floats: what the combine multiplies a token's experts by (0: nothing to do; bun-engine, `CoPrune`).
++pub struct Mailbox { pub k: usize, pub n: usize, pub h: usize, pub y: usize, pub scale: usize, pub stride: usize }
+ 
+ impl Mailbox {
+     pub fn new(k: usize, n: usize) -> Mailbox {
+         let h = (IDS + 3 * TMAX * k).next_multiple_of(16);
+-        Mailbox { k, n, h, y: h + TMAX * n, stride: (h + 2 * TMAX * n).next_multiple_of(16) }
++        Mailbox { k, n, h, y: h + TMAX * n, scale: h + 2 * TMAX * n, stride: (h + 2 * TMAX * n + TMAX).next_multiple_of(16) }
+     }
+ }
+ 
+@@ -113,6 +166,8 @@ pub trait HostExperts {
+     /// bun-engine: the experts of the next call whose weights are still being read, to be computed last. The result must
+     /// have the same bits.
+     fn late(&mut self, _experts: &[usize]) {}
++    /// bun-engine: whether `CoPrune` may leave experts out (the combine kernel of these scales what is left).
++    fn thins(&self) -> bool { false }
+ }
+ 
+ /// Qwen's experts through `cpu_moe`. `'static`: the worker is joined before the model drops (see `CpuWorker::new`).
+@@ -134,6 +189,8 @@ impl HostExperts for ModelExperts {
+             .collect()
+     }
+ 
++    fn thins(&self) -> bool { true }
++
+     fn late(&mut self, experts: &[usize]) {
+         experts.clone_into(&mut self.one.late);
+         experts.clone_into(&mut self.multi.late);
+@@ -215,6 +272,7 @@ impl CpuWorker {
+         let route_signal = Arc::new(Mutex::new(None));
+         let wait_error = Arc::new(Mutex::new(None));
+         let (rseq_w, signal_w, error_w) = (route_seq.clone(), route_signal.clone(), wait_error.clone());
++        let scales = gpu.combine_scales();
+         let lay = Mailbox::new(k, n);
+         let layers = moe_layers.clone();
+         // STRATA_TEST_WORKER_DELAY=ms: answer some requests (layer and seq picked by a hash) that much later, as a
+@@ -241,6 +299,8 @@ impl CpuWorker {
+             let pre = reader.or_else(|| (asked.is_none() && !crate::weights::fits_ram()).then(crate::weights::Prefetch::start));
+             // bun-engine: compute the experts that are in RAM while the drive reads the others.
+             let tiering = std::env::var_os("STRATA_EXPERT_TIERING").is_some_and(|v| v == "1");
++            let coprune = CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).filter(|_| scales && ex.thins());
++            let last = moe_layers.iter().max().map_or(0, |&il| il + 1);
+             let mut route_words = Vec::new();
+             let mut selected = Vec::new();
+             let mut hidden_words = vec![0; n.next_multiple_of(4)];
+@@ -292,7 +352,13 @@ impl CpuWorker {
+                     route_words.resize((3 * kt).next_multiple_of(4), 0);
+                     unsafe { read_wc(at(IDS), &mut route_words) };
+                     let v = &route_words;
+-                    let keep = tail_select(v, kt, k);
++                    let mut keep = tail_select(v, kt, k);
++                    if let Some(rule) = coprune.filter(|_| CoPrune::layer(il, last)) {
++                        let scale = rule.thin(v, kt, k, &mut keep);
++                        for (t, s) in scale.iter().enumerate() { unsafe { at(lay.scale + t).write_volatile(s.to_bits()) }; }
++                        COPRUNED.fetch_add((0..kt).filter(|&j| !keep[j]).count() as u64, Ordering::Relaxed);
++                        COPRUNE_SEEN.fetch_add((0..kt).filter(|&j| v[2 * kt + j] as i32 == -1).count() as u64, Ordering::Relaxed);
++                    }
+                     // Slot -1: the CPU's (-2: the GPU reads it from host memory, the host share; >= 0: in VRAM).
+                     if pre.is_some() || tiering {
+                         let mut missed: Vec<_> = (0..kt).filter(|&j| v[2 * kt + j] as i32 == -1 && keep[j]).map(|j| v[j] as usize).collect();
+@@ -708,6 +774,44 @@ mod tests {
+         assert_eq!(tail_keep(&v, 6, 3, 2), [true, true, true, true, true, false]);
+     }
+ 
++    #[test]
++    fn coprune_reads_its_setting() {
++        let r = |v| CoPrune::parse(Some(v)).map(|r| (r.core, r.least, r.stay));
++        assert_eq!(CoPrune::parse(None), None);
++        assert_eq!(r("1"), Some((3, 0.18, 1.0)));
++        assert_eq!(r("2,0.1"), Some((2, 0.1, 1.0)));
++        assert_eq!(r("2, 0.1, 0.7"), Some((2, 0.1, 0.7)));
++        for bad in ["0", "", "x", "3", "0,0.1", "2,0", "2,0.1,0", "2,0.1,1.5", "1,2,3,4"] { assert_eq!(r(bad), None, "{bad:?}"); }
++        assert_eq!((0..8).filter(|&il| CoPrune::layer(il, 8)).collect::<Vec<_>>(), [2, 3, 4, 5]);
++    }
++
++    /// Two tokens of four picks: only the CPU's weak experts go, the shares of one expert add up over the tokens, and
++    /// what is left is scaled up to the old sum.
++    #[test]
++    fn coprune_leaves_out_what_is_weak_for_the_whole_window() {
++        let rule = CoPrune { core: 2, least: 0.18, stay: 1.0 };
++        //                         core          core          weak, CPU      weak, on the card
++        let one = [(1, 0.5, -1), (2, 0.3, 7), (3, 0.1, -1), (4, 0.1, 9)];
++        //                                     3 again: 0.05  5: only here, 0.15
++        let two = [(1, 0.6, -1), (6, 0.2, -1), (3, 0.05, -1), (5, 0.15, -1)];
++        let v = words(&[one, two].concat());
++        let mut keep = vec![true; 8];
++        let scale = rule.thin(&v, 8, 4, &mut keep);
++        assert_eq!(keep, [true, true, false, true, true, true, false, false]);
++        assert!((scale[0] - 1.0 / 0.9).abs() < 1e-5 && (scale[1] - 1.0 / 0.8).abs() < 1e-5, "{scale:?}");
++        // 0.1 + 0.05 reach a bar of 0.14; the later token counting only half does not.
++        let mut keep = vec![true; 8];
++        CoPrune { least: 0.14, ..rule }.thin(&v, 8, 4, &mut keep);
++        assert_eq!(keep, [true; 8]);
++        let mut keep = vec![true; 8];
++        CoPrune { least: 0.14, stay: 0.5, ..rule }.thin(&v, 8, 4, &mut keep);
++        assert_eq!(keep, [true, true, false, true, true, true, false, false]);
++        // one token alone is left as it is
++        let mut keep = vec![true; 4];
++        assert_eq!(rule.thin(&words(&one), 4, 4, &mut keep), [1.0]);
++        assert_eq!(keep, [true; 4]);
++    }
++
+     #[test]
+     fn tail_keep_breaks_weight_ties_by_position() {
+         let v = words(&[(1, 0.25, -1), (2, 0.25, -1), (3, 0.25, -1), (4, 0.25, -1)]);
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 3eeab958..a560bcb7 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -8112,6 +8112,10 @@ extern "C" __global__ void moe_combine(float* x, const float* ye, const float* w
+     x += (size_t)tk * n; ye += (size_t)tk * k * n; w += (size_t)tk * k; slots += (size_t)tk * k; y_off += tk * n;
+     if (sh) { sh += (size_t)tk * n; if (sg) sg += (size_t)tk; }
+     __shared__ int miss;
++#if STRATA_COMBINE_SCALE
++    __shared__ float fix;  // bun-engine: Mailbox::scale, TMAX (17) rows of n behind the first result word
++    int fix_off = y_off + (17 - tk) * n + tk;
++#endif
+     if (threadIdx.x == 0) {
+         int m = 0;
+         if (mb) for (int j = 0; j < k; j++) m |= slots[j] < 0;
+@@ -8123,6 +8127,9 @@ extern "C" __global__ void moe_combine(float* x, const float* ye, const float* w
+             }
+             __threadfence_system();
+         }
++#if STRATA_COMBINE_SCALE
++        fix = m ? __uint_as_float(((volatile const unsigned int*)mb)[fix_off]) : 0.0f;
++#endif
+         miss = m;
+     }
+     __syncthreads();
+@@ -8131,6 +8138,9 @@ extern "C" __global__ void moe_combine(float* x, const float* ye, const float* w
+     float y = 0.0f;
+     for (int j = 0; j < k; j++) if (w[j] != 0.0f) y += w[j] * ye[(size_t)j * n + i];
+     if (miss) y += __uint_as_float(((volatile const unsigned int*)mb)[y_off + i]);
++#if STRATA_COMBINE_SCALE
++    if (fix != 0.0f) y *= fix;
++#endif
+     if (sh) y += (sg ? sigmoid(sg[0]) : 1.0f) * sh[i];
+     x[i] += y;
+ }
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 4d4a8e44..b80b56d8 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -151,6 +151,8 @@ pub struct Gpu {
+     dp4a_gemm: bool,
+     /// bun-engine: sm_75 with tensor cores and `STRATA_TURING_I8=1`: the prefill GEMM of quantized weights in int8 (m8n8k16).
+     turing_i8: bool,
++    /// bun-engine: the combine kernel was built with `STRATA_COMBINE_SCALE` (`STRATA_COPRUNE`).
++    combine_scales: bool,
+     /// q8 rows of the last integer GEMM's X (see quant_q8 in kernels.cu), grown on demand, and which x they hold
+     /// (x, x_stride, n_x, cols) for a `SAME_X` call; None after a call without it that did not quantize.
+     q8: std::sync::Mutex<(CudaSlice<u8>, Option<[u64; 4]>)>,
+@@ -1038,6 +1040,8 @@ impl Gpu {
+         let src = device_source(kv_k_mode, kv_v_mode, !gemm_fma && ((maj, min) >= (7, 0) && (maj, min) < (7, 5)), mma_fma);
+         let turing_i8 = turing_i8(&name, (maj, min), mma_fma, std::env::var("STRATA_TURING_I8").ok().as_deref());
+         let src = if turing_i8 { format!("#define STRATA_TURING_I8 1\n{src}") } else { src };
++        let combine_scales = crate::cpu_worker::CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some();
++        let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
+@@ -1104,7 +1108,7 @@ impl Gpu {
+         let wait_policy = WaitPolicy::from_env();
+         let done = ctx.new_event(wait_policy.event_flags())?;
+         let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+         LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+         Ok(g)
+     }
+@@ -1792,6 +1796,7 @@ impl Backend for Gpu {
+             i8_gemm: self.i8_gemm,
+             dp4a_gemm: self.dp4a_gemm,
+             turing_i8: self.turing_i8,
++            combine_scales: self.combine_scales,
+             q8,
+             prefill_input: Default::default(),
+             moe_gate_q8: Default::default(),
+@@ -3031,6 +3036,8 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
++    fn combine_scales(&self) -> bool { self.combine_scales }
++
+     fn moe_mailbox_optional(&self) -> bool { true }
+ 
+     fn has_lora_rows(&self) -> bool { true }
+@@ -3498,6 +3505,21 @@ mod tests {
+         super::ptx(&src, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 STRATA_TURING_I8 must compile: {e:#}"));
+     }
+ 
++    /// bun-engine: the kernels of `STRATA_COPRUNE`, `STRATA_ROUTE_NEAR` and `STRATA_CACHE_DRAFT` compile for both Turing
++    /// builds; `TMAX` is the 17 that the combine kernel counts with.
++    #[test]
++    fn card_first_kernels_compile_for_sm75() {
++        assert_eq!(crate::cpu_worker::TMAX, 17);
++        let l = crate::cpu_worker::Mailbox::new(8, 2048);
++        assert_eq!(l.scale, l.y + 17 * 2048);
++        assert!(l.stride >= l.scale + 17);
++        if !super::nvrtc::present() { return; }
++        for fma in [false, true] {
++            let src = format!("#define STRATA_COMBINE_SCALE 1\n{}", super::device_source(2, 2, false, fma));
++            super::ptx(&src, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 (GTX 16: {fma}) must compile: {e:#}"));
++        }
++    }
++
+     /// Compile-only check of the Pascal (sm_61) source: the GTX 16 CUDA-core branch with no `mma` at all, the
+     /// 32-query / 16-key head_dim 256 prefill tile with row padding, `strata_nanosleep` for the mailbox waits.
+     #[test]
+diff --git a/src/main.rs b/src/main.rs
+index 5b161907..395eb913 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2762,6 +2762,7 @@ fn main() {
+     // teardown unloads the shader compiler, including when a command returns an error.
+     rusting_strata::deepseek::mat::dev_free();
+     if let Some(line) = rusting_strata::cpu_worker::tail_skip_report() { say!("{line}"); }
++    if let Some(line) = rusting_strata::cpu_worker::coprune_report() { say!("{line}"); }
+     if let Err(e) = r {
+         say!("error: {e:#}");
+         if std::env::var_os("STRATA_CALIB_CHILD").is_some() && serve::gpu_dead(&e) {

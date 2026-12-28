@@ -1,0 +1,425 @@
+bun-engine: STRATA_KV_BLOCK_CACHE=MIB: with the window in RAM (--kv-host), the blocks that the window search picks are kept in this much
+video memory, so that neighbouring tokens do not fetch the same ones again. Same cells, same answers. The idea and the shape of the cache
+(32 ways, CLOCK) are from helton-godoy/RustingStrata, commit 4cfd12d8; PSA (arXiv 2612.40067) goes the same way. Written anew: any --kv
+format instead of f16 only, room for every block of a forward (there a full bypass gives wrong cells), rejected drafts do not empty it, and
+lane 0 no longer moves the clock hand while others read it. CUDA only. Tested on a CPU stand-in (tests/bantam/rusting_kernels_check.py).
+Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index 9c53f63c..633091fd 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1144,6 +1144,11 @@ pub trait Backend: Send {
+     /// (`host_share`); the others leave every missed expert to the CPU.
+     fn moe_route(&self, p: u64, n: usize, k: usize, extra_scale: f32, table: u64, ids: u64, wts: u64, slots: u64, wh: u64, h: u64, mb: u64, nh: usize, h_off: usize, step: u64, t: usize, pid: u64, sigmoid: bool, hid: u64, hmin: i32) -> anyhow::Result<()>;
+     /// `mb` = 0: no CPU part. Otherwise adds the CPU result at word `y_off` of the mailbox once its done flag is `seq`.
++    /// bun-engine: the kernels of the window's block cache (see `hk_probe` in kernels.cu) are there.
++    fn hk_kernels(&self) -> bool { false }
++    fn hk_reset(&self, _tag: u64, _pin: u64, _used: u64, _hand: u64, _meta: u64, _slots: usize, _sets: usize) -> anyhow::Result<()> { anyhow::bail!("{}: no block cache", self.name()) }
++    fn hk_probe(&self, _sel: u64, _out: u64, _state: [u64; 5], _miss: [u64; 2], _step: u64, _nt: usize, _sst: usize, _slots: usize, _slot0: usize, _bypass: (usize, usize)) -> anyhow::Result<()> { anyhow::bail!("{}: no block cache", self.name()) }
++    fn hk_fill(&self, _from: [u64; 2], _to: [u64; 2], _miss: [u64; 2], _meta: u64, _step: u64, _nt: usize, _kw: usize, _vw: usize) -> anyhow::Result<()> { anyhow::bail!("{}: no block cache", self.name()) }
+     /// bun-engine: whether `moe_combine` multiplies a token's experts by the mailbox's scale (`Mailbox::scale`).
+     fn combine_scales(&self) -> bool { false }
+     /// bun-engine: `moe_route` that prefers experts on the card. `near` > 0: such an expert counts `near` times its
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 28f13e95..8045cf70 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -10218,3 +10218,119 @@ extern "C" __global__ void hy4_attn(const float* qn, const float* q, const float
+     out[i * 512 + tid] = x / z;
+     out[i * 512 + tid + 256] = y / z;
+ }
++
++#if STRATA_KV_BLOCK_CACHE
++// bun-engine: a cache on the card for the blocks of 4 positions that the window search picks, when the window itself is
++// in host memory (STRATA_KV_BLOCK_CACHE; after helton-godoy's RustingStrata fork, commit 4cfd12d8). Neighbouring tokens
++// pick mostly the same blocks, and without it each is read over PCIe for every token. Other than there: any KV format
++// (a block's rows are copied as they lie), one bypass area for all layers that holds every block a forward can pick (so no
++// block is ever without a slot), and drafts that are thrown away leave it valid.
++// 32 ways a set, CLOCK. Only blocks complete before this forward are kept (blk < step[0] / 4: their rows do not change);
++// the others, and what a set full of this forward's own blocks turns away, go to the bypass slots of this forward.
++#define HK_BYPASS 8192
++extern "C" __global__ void hk_reset(int* tag, unsigned* pin, int* used, int* hand, int* meta, int slots, int sets) {
++    int i = blockIdx.x * blockDim.x + threadIdx.x;
++    if (i < slots) { tag[i] = -1; pin[i] = 0u; used[i] = 0; }
++    if (i < sets) hand[i] = 0;
++    if (i < 4) meta[i] = 0;
++}
++
++// One warp. sel: nt rows of sst ints, [count, cells...]; out: the same with the cells' places in the cache. meta: [this
++// forward's number, blocks to copy, blocks in the bypass]. slot0: the layer's first slot, bypass0: the bypass's.
++extern "C" __global__ void hk_probe(const int* sel, int* out, int* tag, unsigned* pin, int* used, int* hand, int* meta, int* miss_blk,
++                                    int* miss_slot, const int* step, int nt, int sst, int slots, int sets, int slot0, int bypass0, int bypass) {
++    __shared__ int bp[HK_BYPASS];
++    int tid = threadIdx.x;
++    unsigned now = (unsigned)meta[0] + 1u;
++    if (now == 0u) { now = 1u; for (int i = tid; i < slots; i += 32) pin[i] = 0u; }
++    __syncthreads();
++    int whole = step[0] >> 2, misses = 0, by = 0;
++    for (int r = 0; r < nt; r++) {
++        const int* in = sel + (size_t)r * sst;
++        int* o = out + (size_t)r * sst;
++        int cnt = in[0], last = -1, slot = 0;
++        if (tid == 0) o[0] = cnt;
++        for (int i = 0; i < cnt; i++) {
++            int c = in[1 + i], blk = c >> 2;
++            if (blk != last) {
++                int way = -1, base = 0;
++                bool fresh = false;
++                if (blk < whole) {
++                    unsigned h = (unsigned)blk * 2654435761u;
++                    int set = (int)(((unsigned long long)h * (unsigned)sets) >> 32);
++                    base = set << 5;
++                    int t = tag[base + tid];
++                    unsigned hit = __ballot_sync(0xffffffffu, t == blk);
++                    if (hit) way = __ffs(hit) - 1;
++                    else {
++                        unsigned open = __ballot_sync(0xffffffffu, t < 0);
++                        if (open) way = __ffs(open) - 1;
++                        else {
++                            unsigned may = __ballot_sync(0xffffffffu, pin[base + tid] != now);
++                            if (may) {
++                                // From the hand on: the first that was not used since, else the first; the used ones passed lose their mark.
++                                int from = hand[set] & 31;  // before the ballot: lane 0 moves the hand after it
++                                unsigned was = __ballot_sync(0xffffffffu, used[base + tid] != 0);
++                                unsigned pick = may & ~was ? may & ~was : may;
++                                unsigned turned = from ? (pick >> from) | (pick << (32 - from)) : pick;
++                                way = (from + __ffs(turned) - 1) & 31;
++                                int gone = (tid - from) & 31, till = (way - from) & 31;
++                                if ((may >> tid & 1) && (!(may & ~was) || gone < till)) used[base + tid] = 0;
++                                if (tid == 0) hand[set] = (way + 1) & 31;
++                            }
++                        }
++                        fresh = way >= 0;
++                    }
++                }
++                if (way >= 0) {
++                    slot = slot0 + base + way;
++                    if (tid == way) { tag[base + way] = blk; used[base + way] = 1; pin[base + way] = now; }
++                } else {
++                    int at = -1;
++                    for (int b = 0; b < by; b += 32) {
++                        unsigned m = __ballot_sync(0xffffffffu, b + tid < by && bp[b + tid] == blk);
++                        if (m) { at = b + __ffs(m) - 1; break; }
++                    }
++                    if (at < 0) {
++                        if (by >= bypass) __trap();  // cannot be: the host gives nt * (picked blocks + 2)
++                        at = by++;
++                        if (tid == 0) bp[at] = blk;
++                        fresh = true;
++                    }
++                    slot = bypass0 + at;
++                }
++                if (fresh) {
++                    if (tid == 0) { miss_blk[misses] = blk; miss_slot[misses] = slot; }
++                    misses++;
++                }
++                __syncthreads();
++                last = blk;
++            }
++            if (tid == 0) o[1 + i] = (slot << 2) | (c & 3);
++        }
++    }
++    if (tid == 0) { meta[0] = (int)now; meta[1] = misses; meta[2] = by; }
++}
++
++__device__ __forceinline__ void hk_copy(const u16* from, u16* to, int words) {
++    if (words % 8 == 0 && (((size_t)from | (size_t)to) & 15) == 0)
++        for (int i = threadIdx.x; i < words / 8; i += blockDim.x) ((uint4*)to)[i] = ((const uint4*)from)[i];
++    else if (words % 4 == 0 && (((size_t)from | (size_t)to) & 7) == 0)
++        for (int i = threadIdx.x; i < words / 4; i += blockDim.x) ((uint2*)to)[i] = ((const uint2*)from)[i];
++    else
++        for (int i = threadIdx.x; i < words; i += blockDim.x) to[i] = from[i];
++}
++
++// Copies the blocks hk_probe listed: kw / vw u16 words a position. The last block holds only the rows up to this forward's.
++extern "C" __global__ void hk_fill(const u16* kc, const u16* vc, u16* k, u16* v, const int* miss_blk, const int* miss_slot, const int* meta,
++                                   const int* step, int nt, int kw, int vw) {
++    int misses = meta[1], end = step[0] + nt;
++    for (int m = blockIdx.x; m < misses; m += gridDim.x) {
++        size_t from = (size_t)miss_blk[m] * 4, to = (size_t)miss_slot[m] * 4;
++        int rows = min(4, end - (int)from);
++        if (rows <= 0) continue;
++        hk_copy(kc + from * kw, k + to * kw, rows * kw);
++        hk_copy(vc + from * vw, v + to * vw, rows * vw);
++    }
++}
++#endif
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 29894a22..27366516 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -1044,6 +1044,8 @@ impl Gpu {
+         let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
+         let route_near = crate::gpu_model::route_near() != 0.0 || crate::gpu_model::cache_draft() > 0;
+         let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
++        let block_cache = crate::gpu_model::kv_block_cache() > 0;
++        let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
+@@ -1063,7 +1065,8 @@ impl Gpu {
+         let mut smem: BTreeMap<&'static str, (usize, Option<usize>, Option<i32>)> = BTreeMap::new();
+         let carveout_mode = carveout_mode();
+         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+-            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string())) {
++            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
++            .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)) {
+             let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
+             let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
+             let need = dyn_shmem_need(&n);
+@@ -3048,6 +3051,21 @@ impl Backend for Gpu {
+     }
+     fn combine_scales(&self) -> bool { self.combine_scales }
+ 
++    fn hk_kernels(&self) -> bool { self.fns.contains_key("hk_probe") }
++    fn hk_reset(&self, tag: u64, pin: u64, used: u64, hand: u64, meta: u64, slots: usize, sets: usize) -> anyhow::Result<()> {
++        launch!(self, "hk_reset", cfg((slots.div_ceil(256) as u32, 1), 256, 0), tag, pin, used, hand, meta, slots as i32, sets as i32);
++        Ok(())
++    }
++    fn hk_probe(&self, sel: u64, out: u64, state: [u64; 5], miss: [u64; 2], step: u64, nt: usize, sst: usize, slots: usize, slot0: usize, bypass: (usize, usize)) -> anyhow::Result<()> {
++        let [tag, pin, used, hand, meta] = state;
++        launch!(self, "hk_probe", cfg((1, 1), 32, 0), sel, out, tag, pin, used, hand, meta, miss[0], miss[1], step, nt as i32, sst as i32, slots as i32, (slots / 32) as i32, slot0 as i32, bypass.0 as i32, bypass.1 as i32);
++        Ok(())
++    }
++    fn hk_fill(&self, from: [u64; 2], to: [u64; 2], miss: [u64; 2], meta: u64, step: u64, nt: usize, kw: usize, vw: usize) -> anyhow::Result<()> {
++        launch!(self, "hk_fill", cfg((64, 1), 256, 0), from[0], from[1], to[0], to[1], miss[0], miss[1], meta, step, nt as i32, kw as i32, vw as i32);
++        Ok(())
++    }
++
+     fn moe_mailbox_optional(&self) -> bool { true }
+ 
+     fn has_lora_rows(&self) -> bool { true }
+@@ -3525,7 +3543,7 @@ mod tests {
+         assert!(l.stride >= l.scale + 17);
+         if !super::nvrtc::present() { return; }
+         for fma in [false, true] {
+-            let src = format!("#define STRATA_COMBINE_SCALE 1\n#define STRATA_ROUTE_NEAR 1\n{}", super::device_source(2, 2, false, fma));
++            let src = format!("#define STRATA_COMBINE_SCALE 1\n#define STRATA_ROUTE_NEAR 1\n#define STRATA_KV_BLOCK_CACHE 1\n{}", super::device_source(2, 2, false, fma));
+             super::ptx(&src, "sm_75", (7, 5)).unwrap_or_else(|e| panic!("sm_75 (GTX 16: {fma}) must compile: {e:#}"));
+         }
+     }
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index c003bafb..2ab0c1fc 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -794,6 +794,44 @@ pub fn cache_draft() -> usize {
+     *V
+ }
+ 
++/// bun-engine: `STRATA_KV_BLOCK_CACHE=MIB`: video memory for the blocks that the window search picks, when the window is in
++/// host memory (after helton-godoy's fork, commit 4cfd12d8). 0: off.
++pub fn kv_block_cache() -> usize {
++    static V: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
++        std::env::var("STRATA_KV_BLOCK_CACHE").ok().and_then(|v| v.trim().parse().ok()).filter(|n| (1..=4096).contains(n)).unwrap_or(0));
++    *V
++}
++
++/// bun-engine: the cache of `STRATA_KV_BLOCK_CACHE`. `k` and `v` hold slots of `QSA_POOL` positions: `slots` for each layer
++/// with its window in host memory, then `bypass.1` for the blocks of one forward that no layer keeps.
++struct BlockCache {
++    k: Buf,
++    v: Buf,
++    /// u16 words of K and of V a position.
++    words: (usize, usize),
++    /// Per layer of this part: its first slot and `tag`, `pin`, `used`, `hand`, `meta` of `hk_probe`.
++    layers: Vec<Option<(usize, [Buf; 5])>>,
++    slots: usize,
++    bypass: (usize, usize),
++    /// The picked cells as places in `k` and `v`, and the blocks to copy with their slots.
++    sel: Buf,
++    miss: [Buf; 2],
++    /// Most tokens of a forward that surely fits (`bypass`).
++    rows: usize,
++    /// The highest first position of a forward since the last reset: rows below it are in use here.
++    seen: usize,
++    /// Rows may have changed by other ways than a forward from `seen` on: forget everything first.
++    stale: bool,
++}
++
++/// Slots a layer (a multiple of 32) and the bypass slots that `bytes` give `layers` layers at `block` bytes a slot, where a
++/// forward of `rows` tokens picks `top` blocks a token: enough bypass for all of them. None: too little room.
++fn block_cache_plan(bytes: usize, block: usize, layers: usize, rows: usize, top: usize) -> Option<(usize, usize)> {
++    let bypass = rows * (top + 2);
++    let each = (bytes / block.max(1)).checked_sub(bypass)? / layers.max(1) / 32 * 32;
++    (each > 0 && bypass <= 8192).then_some((each, bypass))
++}
++
+ /// bun-engine: state of the drafts that come without probabilities (`cache_spec_step`, context drafts under SpecFit).
+ #[derive(Default)]
+ struct OwnDrafts {
+@@ -1101,6 +1139,8 @@ pub struct GpuModel<'a> {
+     graph_tag: u64,
+     /// bun-engine
+     own: OwnDrafts,
++    /// bun-engine: `STRATA_KV_BLOCK_CACHE`.
++    blocks: Option<BlockCache>,
+     /// Speculative N-gram / lookup cache drafter (standalone or combined with `mtp`/`dflash` via `hybrid_spec_step`).
+     pub ngram: Option<crate::ngram::NgramDrafter>,
+     /// The layers of this part are `first..first + layers.len()`.
+@@ -2038,6 +2078,38 @@ impl<'a> GpuModel<'a> {
+                 ring: (0..ns).map(per).collect::<anyhow::Result<_>>()?, saved: (0..ns).map(per).collect::<anyhow::Result<_>>()?, score: gpu.zeros::<f32>(QSA_ROWS.max(TMAX) * nbs)?,
+                            sel: gpu.zeros::<i32>(sel_rows * sst)?, mask: gpu.zeros::<u32>((rows * mw).max(1))?, top, nbs, sst, mw })
+         } else { None };
++        // bun-engine: STRATA_KV_BLOCK_CACHE, also before the expert plan.
++        let blocks = match &qsa {
++            Some(q) if kv_block_cache() > 0 && ns == 1 && gpu.hk_kernels() => {
++                let hosts: Vec<bool> = layers.iter().enumerate().map(|(i, l)| {
++                    matches!(&l.mixer, Mixer::Attn { qsa: Some(_), .. }) && range.start + i < c.n_layer && crate::host_attn::on_host(range.start + i)
++                }).collect();
++                let n = hosts.iter().filter(|&&h| h).count();
++                let words = (gpu.kv_words(kv, c.head_dim), gpu.kv_words_v(kv, c.head_dim));
++                let block = 2 * QSA_POOL * (words.0 + words.1);
++                let rows = (nsnap + 1).min(TMAX).min(8192 / (q.top + 2)).max(1);
++                match block_cache_plan(kv_block_cache() << 20, block, n, rows, q.top) {
++                    Some((slots, bypass)) if n > 0 => {
++                        let all = n * slots + bypass;
++                        let mut next = 0;
++                        let layers = hosts.iter().map(|&h| -> anyhow::Result<_> {
++                            if !h { return Ok(None); }
++                            next += slots;
++                            Ok(Some((next - slots, [gpu.zeros::<i32>(slots)?, gpu.zeros::<i32>(slots)?, gpu.zeros::<i32>(slots)?, gpu.zeros::<i32>(slots / 32)?, gpu.zeros::<i32>(4)?])))
++                        }).collect::<anyhow::Result<Vec<_>>>()?;
++                        crate::say!("window in RAM: {} MB on the card for its blocks ({n} layers of {slots}, {bypass} for one forward of up to {rows} tokens)", all * block >> 20);
++                        Some(BlockCache { k: gpu.alloc(2 * all * QSA_POOL * words.0)?, v: gpu.alloc(2 * all * QSA_POOL * words.1)?, words, layers, slots, bypass: (n * slots, bypass),
++                                          sel: gpu.zeros::<i32>(rows * q.sst)?, miss: [gpu.zeros::<i32>(rows * (q.top + 2))?, gpu.zeros::<i32>(rows * (q.top + 2))?], rows, seen: 0, stale: true })
++                    }
++                    _ => {
++                        crate::say!("STRATA_KV_BLOCK_CACHE={}: not used ({n} layers have their window in RAM; {} MB is the least for {rows} tokens a forward)",
++                            kv_block_cache(), ((n.max(1) * 32 + rows * (q.top + 2)) * block).div_ceil(1 << 20));
++                        None
++                    }
++                }
++            }
++            _ => None,
++        };
+         // Each slot's `save_state` copy, before the expert plan so that it leaves room for them (one slot allocates it
+         // at its first `save_state`).
+         let mut seqs: Vec<Seq> = (0..ns).map(|_| Seq { ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), ..Default::default() }).collect();
+@@ -2326,7 +2398,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0,
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
+@@ -2381,6 +2453,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         self.pos = 0;
++        self.blocks_stale();
+         self.rope_offset = 0;
+         self.ple_prev = [-1, -1];
+         for r in &mut self.rpc { r.send(rpc::RESET, &[])?; }
+@@ -3472,6 +3545,7 @@ impl<'a> GpuModel<'a> {
+     /// parts after it. The last part's forward is left running, as `run` leaves it.
+     fn pass(&mut self, nt: usize) -> anyhow::Result<()> {
+         let t0 = std::time::Instant::now();
++        self.blocks_ready(nt)?;
+         self.run(nt)?;
+         if self.next.is_none() { return Ok(()); }
+         self.gpu.sync()?;
+@@ -4462,6 +4536,7 @@ impl<'a> GpuModel<'a> {
+ 
+     /// Return to the state of the last `save_state`.
+     pub fn restore_state(&mut self) -> anyhow::Result<()> {
++        self.blocks_stale();
+         let g = &self.gpu;
+         let mut it = self.saved.iter();
+         for l in &self.layers {
+@@ -4509,6 +4584,31 @@ impl<'a> GpuModel<'a> {
+         self.qsa.as_ref().is_some_and(|b| n >= self.gpu.qsa_par_min().max(4 * (b.top + 1)))
+     }
+ 
++    /// bun-engine: whether a forward of `nt` tokens reads the picked blocks through `blocks`. Every row must have more
++    /// blocks than it picks (else it reads all cells, by their positions). Not for drafts with the card's experts alone:
++    /// the check after them writes their rows again.
++    fn blocks_on(&self, nt: usize) -> bool {
++        self.blocks.as_ref().is_some_and(|b| nt <= b.rows) && !self.own.on.get() && !self.windowed(self.cur)
++            && self.qsa.as_ref().is_some_and(|q| self.pos + 1 >= QSA_POOL * (q.top + 1))
++    }
++
++    /// Before a forward of `nt` tokens: forget the blocks if rows below the last forward's may have changed. A rejected
++    /// draft is no reason: its rows are above the first position of the check, and only whole blocks below that are kept.
++    fn blocks_ready(&mut self, nt: usize) -> anyhow::Result<()> {
++        let (on, pos) = (self.blocks_on(nt), self.pos);
++        let Some(b) = self.blocks.as_mut() else { return Ok(()) };
++        if pos < b.seen { b.stale = true; }
++        if !on { return Ok(()); }
++        if std::mem::take(&mut b.stale) {
++            for (_, [tag, pin, used, hand, meta]) in b.layers.iter().flatten() {
++                self.gpu.hk_reset(tag.addr(), pin.addr(), used.addr(), hand.addr(), meta.addr(), b.slots, b.slots / 32)?;
++            }
++        }
++        b.seen = pos;
++        Ok(())
++    }
++    fn blocks_stale(&mut self) { if let Some(b) = self.blocks.as_mut() { b.stale = true; } }
++
+     // Explicit handoff submits a route and waits on the host during the forward.
+     fn forward_graph_allowed(&self) -> bool {
+         !self.lora_host && !(self.worker.is_some() && !self.expert_fast_path() && self.gpu.moe_explicit_handoff())
+@@ -4520,7 +4620,7 @@ impl<'a> GpuModel<'a> {
+         if self.forward_graph_allowed() {
+             // The RoPE path (fused, offset positions, M-RoPE) is part of the recorded ops.
+             let rope = if self.mrope { 2 } else { (self.rope_offset != 0) as u64 } | (self.windowed(self.cur) as u64) << 2;
+-            self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52 | (self.own.on.get() as u64) << 53, &mut || self.forward(nt, gq, None))
++            self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52 | (self.own.on.get() as u64) << 53 | (self.blocks_on(nt) as u64) << 54, &mut || self.forward(nt, gq, None))
+         } else { self.forward(nt, gq, None) }
+     }
+ 
+@@ -6254,10 +6354,19 @@ impl<'a> GpuModel<'a> {
+                         }
+                         _ => (0, 0),
+                     };
++                    // bun-engine: the picked blocks of a window in host memory, through their cache on the card.
++                    let mut from = (kc[self.cur].addr(), vc[self.cur].addr());
++                    let mut sel = sel;
++                    if sel != 0 && il < c.n_layer && self.blocks_on(nt) && let Some(b) = &self.blocks && let Some(Some((slot0, [tag, pin, used, hand, meta]))) = b.layers.get(il - self.first) {
++                        let miss = [b.miss[0].addr(), b.miss[1].addr()];
++                        g.hk_probe(sel, b.sel.addr(), [tag, pin, used, hand, meta].map(|x| x.addr()), miss, step, nt, sst, b.slots, *slot0, b.bypass)?;
++                        g.hk_fill([from.0, from.1], [b.k.addr(), b.v.addr()], miss, meta.addr(), step, nt, b.words.0, b.words.1)?;
++                        (sel, from) = (b.sel.addr(), (b.k.addr(), b.v.addr()));
++                    }
+                     let out_gemm = vg && (nh * hd) % 64 == 0;
+                     let host = sel == 0 && sink_addr == 0 && win == 0 && il < c.n_layer && crate::host_attn::on_host(il)
+                         && g.attn_host(p("q"), &kc[self.cur], &vc[self.cur], if c.q_gate { p("qg") } else { 0 }, p("att"), step, nh, nkv, hd, 1.0 / (hd as f32).sqrt(), nt)?;
+-                    let aq = if host { 0 } else { g.attn_decode_q(p("q"), kc[self.cur].addr(), vc[self.cur].addr(), if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
++                    let aq = if host { 0 } else { g.attn_decode_q(p("q"), from.0, from.1, if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
+                                              1.0 / (hd as f32).sqrt(), gq, nt, if out_gemm || dense.is_some() { 0 } else { p("attq") }, sel, sst, sink_addr, win)? };
+                     if out_gemm {
+                         g.gemm_dense(o, nt, p("att"), nh * hd, p("mix"), ne, 0)?;
+@@ -6710,7 +6819,17 @@ mod tests {
+     #[test]
+     fn the_card_first_switches_are_off_unless_asked() {
+         assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
+-        assert_eq!((super::route_near(), super::cache_draft()), (0.0, 0));
++        assert_eq!((super::route_near(), super::cache_draft(), super::kv_block_cache()), (0.0, 0, 0));
++    }
++
++    #[test]
++    fn the_block_cache_holds_every_block_of_a_forward() {
++        // 64 MB, 4 KB a block, 10 layers, 512 blocks a token
++        let (each, bypass) = super::block_cache_plan(64 << 20, 4096, 10, 2, 512).unwrap();
++        assert_eq!((each % 32, bypass), (0, 1028));
++        assert!((10 * each + bypass) * 4096 <= 64 << 20 && 10 * (each + 32) + bypass > (64 << 20) / 4096);
++        assert_eq!(super::block_cache_plan(4 << 20, 4096, 10, 2, 512), None, "not even the bypass fits");
++        assert_eq!(super::block_cache_plan(1 << 32, 4096, 10, 17, 512), None, "more than the kernel's list");
+     }
+ 
+     #[test]
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 81eb640d..56781bfd 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -835,6 +835,7 @@ impl GpuModel<'_> {
+         // The slab may hold lent experts (image rows and batched decode come here without `prefill_with`): take it
+         // back first. The extra slots fill again after the next `prefill_with`.
+         self.lend_experts(true)?;
++        self.blocks_stale();
+         let tl0 = std::time::Instant::now();
+         self.dflash_commit_ctx()?;
+         if let Some((_, first)) = &self.pf_mrope {

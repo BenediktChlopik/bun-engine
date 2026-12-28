@@ -1,0 +1,52 @@
+bun-engine: STRATA_CPU_PREFETCH=1: the thread that asks the SSD for missing experts starts before any pinning, so it does not sit on the
+core of a computing thread, and it runs even if the model seems to fit into RAM. 0: no such thread. Unset: as in 1.9.1. After helton-
+godoy/RustingStrata, commit 3f899655, which starts it a little later, when the parent thread is pinned already. Never run on a card.
+RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence).
+
+diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
+index 63281c0a..098902ed 100644
+--- a/src/cpu_worker.rs
++++ b/src/cpu_worker.rs
+@@ -94,6 +94,11 @@ impl Mailbox {
+     }
+ }
+ 
++/// bun-engine: `STRATA_CPU_PREFETCH`=1 (after helton-godoy's fork, commit 3f899655): the thread that asks the drive for
++/// a layer's missed experts starts before any pinning, so it is not bound to the core of an expert thread, and it also
++/// runs when the model is taken to fit in RAM (other programs may have pushed it out). 0: no such thread. Else as before.
++fn reader_asked(v: Option<&str>) -> Option<bool> { match v { Some("1") => Some(true), Some("0") => Some(false), _ => None } }
++
+ /// What a worker computes, on its thread: the weighted sum of a layer's missed experts. `new` runs Qwen's experts
+ /// (`cpu_moe`), `with` those of a model `cpu_moe` does not know (Gemma 4).
+ pub trait HostExperts {
+@@ -211,6 +216,8 @@ impl CpuWorker {
+         // in them instead of sleeping until a woken pool finishes (~12 us less per layer).
+         // --pin: one pool thread a physical core but the first, which the thread driving the GPU takes.
+         let mut threads = rayon::current_num_threads();
++        let asked = reader_asked(std::env::var("STRATA_CPU_PREFETCH").ok().as_deref());
++        let reader = (asked == Some(true)).then(crate::weights::Prefetch::start);
+         let cores = if pin { pin_cores(threads.min(n_cores().saturating_sub(1)).max(1)) } else { None };
+         if let Some(c) = &cores { threads = c.len(); pin_host(); }
+         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads)
+@@ -223,7 +230,7 @@ impl CpuWorker {
+             // the reads in flight together instead of one page fault at a time per compute thread.
+             // Not when the model fits in RAM (the preload keeps it in the page cache): the thread's madvise calls then
+             // only take CPU time from the expert threads, a core of the pinned pool (it inherits a pool thread's pin).
+-            let pre = (!crate::weights::fits_ram()).then(crate::weights::Prefetch::start);
++            let pre = reader.or_else(|| (asked.is_none() && !crate::weights::fits_ram()).then(crate::weights::Prefetch::start));
+             let mut route_words = Vec::new();
+             let mut selected = Vec::new();
+             let mut hidden_words = vec![0; n.next_multiple_of(4)];
+@@ -593,6 +600,11 @@ mod tests {
+     use super::*;
+     use std::sync::atomic::{AtomicU32, AtomicUsize};
+ 
++    #[test]
++    fn the_reader_thread_is_as_before_unless_asked() {
++        assert_eq!([None, Some("1"), Some("0"), Some("x")].map(reader_asked), [None, Some(true), Some(false), None]);
++    }
++
+     /// A request that never comes (#141): after 2 ms of spinning the wait naps, so it checks the word a few
+     /// thousand times a second instead of millions.
+     #[test]
