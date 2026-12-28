@@ -27,13 +27,13 @@ Qwen4 on Strata (set up with `bin/bun-engine strata setup`):
 
 ```bash
 mkdir -p runs/bench
-bin/bun-engine start qwen --ctx 262144
+bin/bun-engine start qwen --engine strata --ctx 262144
 bin/bun-engine bench --runs 3 --json runs/bench/qwen.json
 for n in 2000 16000 200000; do bin/bun-engine bench --fill $n --json runs/bench/qwen-$n.json; done
 bin/bun-engine stop qwen
 ```
 
-Muse on llama.cpp is the same with `start muse` (a 256K window on one 12 GB card needs `--kv-host`), on Strata with `start muse --strata`.
+Muse on llama.cpp is the same with `start muse --llama` (a 256K window on one 12 GB card needs `--kv-host`), on Strata with `start muse --strata`.
 
 A server that does not send llama.cpp's own timings is measured from outside, by the stream; `bench` says so.
 

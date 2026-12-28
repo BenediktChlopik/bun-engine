@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool example | plan [FILE] | up [FILE]       several models at once, each on its own part of the PC
+"""bin/bun-engine pool example | plan [--llama] [FILE] | up [--llama] [FILE]       several models at once, each on its own part of the PC
 
 A virtual hardware pool is a part of the PC with one model on it: GPUs, FPGA boards and CPU cores. One command and one address run all of
 them; underneath, every model has its own server process. Boards and cores are never in two pools. A GPU is in two pools only if each takes a
@@ -9,13 +9,17 @@ fixed part of its memory ("vram"): then both models compute on it in turns. All 
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
+  --llama   this time every Qwen4 and Muse of the file runs on llama.cpp instead, Qwen4 with the settings of "start qwen --llama"
+            and the window of the file; options that only the other engine knows are left out. The file stays as it is
 In the background, and with single models loaded and unloaded while it runs: bin/bun-engine (start pool, pool load|unload|swap).
 
 FILE (default runs/pools.json):
   {"port": 8000,
    "gpu_pools": {"GPUPOOL": {"gpus": [0, 1], "vram": 3000}},     optional names for groups of cards ("vram": MiB on each card)
-   "pools": {"NAME": {"engine": "strata | rusting | cluster | muse | ternary | fpga | embed | speak",
-                                          (fpga: bun-engine's own engine, the ternary AitherZeal, on "boards", or without them on the CPU;
+   "pools": {"NAME": {"engine": "rusting | strata | cluster | muse | ternary | fpga | embed | speak",
+                                          (rusting = RustingStrata, the standard: Qwen4, or Muse with "args": ["--muse"]; strata: Qwen4;
+                                          on llama.cpp: cluster = Qwen4, muse = Muse;
+                                          fpga: bun-engine's own engine, the ternary AitherZeal, on "boards", or without them on the CPU;
                                           board: the same, only with boards)
                       "gpus": [0],        cards as nvidia-smi counts (strata: the first one computes the model), or "GPUPOOL"
                       "vram": 3000,       MiB that this model may use on each of its cards (cluster and muse only)
@@ -23,7 +27,7 @@ FILE (default runs/pools.json):
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
-                      "model": "",        muse, fpga: a GGUF file; ternary: a file or org/repo
+                      "model": "",        Muse, fpga: a GGUF file; ternary: a file or org/repo
                       "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
                                           share). Requests go there first; this PC's model answers when it is busy, off or already has one
                       "env": {}},
@@ -57,18 +61,20 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
 import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
+import engine_choice  # noqa: E402  the settings of Qwen4 on llama.cpp
 import remote  # noqa: E402  the same model on another PC
 import users  # noqa: E402  keys, free_port()
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
-ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
+STANDARD = "rusting"  # the engine of a Qwen4 in the pool, if nobody names another one
+ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
 GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
 EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
-    "qwen": {"engine": "strata", "gpus": "big"},
-    "qwen2": {"engine": "strata", "gpus": "small"},
+    "qwen": {"engine": STANDARD, "gpus": "big"},
+    "qwen2": {"engine": STANDARD, "gpus": "small"},
 }}
 
 
@@ -92,6 +98,41 @@ def rusting_tuned(cards):
         else:
             out.append(word)
     return out + words
+
+
+def llama_args(words=()):
+    """the options of Qwen4 on llama.cpp ("cluster"): those of "start qwen --llama", then these"""
+    usual = list(engine_choice.ENGINES["qwen"]["llama.cpp"][1][1:])
+    if any(w.split("=")[0] == "--ctx" for w in words):
+        del usual[usual.index("--ctx"):usual.index("--ctx") + 2]
+    return usual + list(words)
+
+
+def is_muse(p):
+    """is this entry of the file Muse, on whatever engine?"""
+    return p.get("engine") == "muse" or p.get("engine") == "rusting" and "--muse" in p.get("args", [])
+
+
+def on_llama(cfg):
+    """--llama: (the same file with every model that writes text on llama.cpp, what that leaves out)"""
+    models, notes = dict(cfg["pools"]), []
+    for name, p in models.items():
+        args = p.get("args", [])
+        if p.get("engine") == "muse":
+            models[name] = dict(p, args=[a for a in args if a not in ("--strata", "--glimmer15")])
+        elif p.get("engine") in ("rusting", "strata"):
+            words, window, i = args[:args.index("--")] if "--" in args else args, [], 0
+            while i < len(words):
+                n = 2 if words[i] == "--ctx" else 1 if words[i].startswith("--ctx=") else 0
+                window += words[i:i + n]
+                i += n or 1
+            quant = {k: v for k, v in p.get("env", {}).items() if k == "QUANT_NAME"}
+            muse = is_muse(p)
+            left = [a for a in args if a not in window and a != "--muse"] + ["%s=%s" % x for x in p.get("env", {}).items() if x[0] not in quant]
+            models[name] = dict({k: v for k, v in p.items() if k not in ("args", "env")}, engine="muse" if muse else "cluster", args=window if muse else llama_args(window), **({"env": quant} if quant else {}))
+            if left and not p.get("off"):
+                notes.append("%s: on llama.cpp now, without %s" % (name, " ".join(left)))
+    return dict(cfg, pools=models), notes
 
 
 def keeps_copy(args):
@@ -234,7 +275,7 @@ def plan(cfg, gpus, boards, phys):
         if engine == "embed" and len(p.get("gpus", [])) > 1:
             die("%s: the embed engine takes one GPU or none" % name)
         if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
-            die('%s: "vram" is a number of MiB (at least 500), for cluster and muse, and not together with "--vram"' % name)
+            die('%s: "vram" is a number of MiB (at least 500), for llama.cpp (cluster, muse; pool add --llama), and not together with "--vram"' % name)
         if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
             die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
         for g in p.get("gpus", []):
@@ -301,6 +342,8 @@ def plan(cfg, gpus, boards, phys):
             env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
             del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
             few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
+            if is_muse(p) and p.get("model"):
+                env["MUSE_MODEL"] = p["model"]
             cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + head + ["--port", "{port}"] + tail
         elif engine in ("cluster", "muse"):
             cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
@@ -631,7 +674,7 @@ def stays(running, new):
     return running["spec"] == new["spec"] and running["boards"] == new["boards"] and running["cores"] <= new["cores"]
 
 
-def up(cfg, jobs, path):
+def up(cfg, jobs, path, llama=False):
     port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
@@ -672,7 +715,7 @@ def up(cfg, jobs, path):
             return
         now = {"pid": os.getpid(), "seq": seq, "error": error, "models": {n: {
             "state": "ended" if not alive[n] else "ready" if n in ready else "loading",
-            "pid": m["proc"].pid, "start": m["start"], "cores": m["job"]["cores"], **({"remote": far[n].state} if n in far else {})} for n, m in models.items()},
+            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], **({"remote": far[n].state} if n in far else {})} for n, m in models.items()},
             "far": {n: "ready" if alive[n] else "away" for n in dict(elsewhere)}}
         if now != written:
             with open(state + ".tmp", "w") as f:
@@ -731,8 +774,7 @@ def up(cfg, jobs, path):
             if wanted:
                 wanted.clear()
                 try:
-                    cfg = read(path)
-                    jobs, warnings = plan(cfg, *this_pc())
+                    cfg, jobs, warnings = planned(path, llama)
                 except SystemExit as e:
                     error = str(e)
                     print(error, flush=True)
@@ -774,17 +816,25 @@ def up(cfg, jobs, path):
         end([m["proc"] for m in models.values()])
 
 
+def planned(path, llama):
+    """(what the file says, the servers for it, warnings), or die"""
+    cfg, notes = on_llama(read(path)) if llama else (read(path), [])
+    jobs, warnings = plan(cfg, *this_pc())
+    return cfg, jobs, notes + warnings
+
+
 def main():
     argv = sys.argv[1:]
+    llama = "--llama" in argv[1:]
+    argv = argv[:1] + [a for a in argv[1:] if a != "--llama"]
     if argv == ["example"]:
         print(json.dumps(EXAMPLE, indent=2))
     elif argv[:1] in (["plan"], ["up"]) and len(argv) <= 2:
         path = argv[1] if len(argv) == 2 else ROOT + "/runs/pools.json"
-        cfg = read(path)
-        jobs, warnings = plan(cfg, *this_pc())
+        cfg, jobs, warnings = planned(path, llama)
         show(jobs, warnings)
         if argv[0] == "up":
-            up(cfg, jobs, path)
+            up(cfg, jobs, path, llama)
     else:
         raise SystemExit(__doc__)
 
