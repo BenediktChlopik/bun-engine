@@ -1,0 +1,669 @@
+bun-engine: several chats over the network (`--parallel N` with `--rpc`), and both machines busy while two or more of them write. 1.9.1
+refuses the two together. A decode step of several slots is one message (STEP_ROWS, answered with ROWS), GpuModel::step_rows comes in two
+halves (step_rows_ask, step_rows_take), and with `STRATA_RPC_AHEAD=1` the server hands the steps that wait to the first worker in two halves,
+at most two at a time, and takes up the one that has been there longest (Sched::turn, hand_over, land): while this machine computes the step
+of some chats, the worker computes the step of the others. While the worker still computes, the server listens for the next steps, so chats
+that answer slowly take turns as well. A step that fails after a worker took it leaves its slots empty on every machine, because the worker's
+layers cannot go back; the other chats go on. Prompts of several chats are read one at a time. A reply stays read for the next turn
+(`STRATA_KEEP_TURNS`, patch 31) on the workers too, unless `STRATA_RPC_HISTORY` (patch 35) is set; no chat drafts beside others
+(`STRATA_PARALLEL_DRAFTS`, patch 33, does nothing with `--rpc`). Protocol version 6: both machines need this build. One chat at a time works
+as before.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). On the CPU stand-in for a GTX 1660 three chats give the same bits with the first layers on a worker as with the same layers on
+a second local card: prompts, steps that share a forward, a reply that is kept, a long prompt in one slot while the others write, a slot that
+starts over, with the steps one after the other and with the worker a step ahead (tests/rpc.rs, qwen4_rpc_several_chats), run with the
+settings of `rusting run --rpc` on 6 GB. The server with a second process as its worker gave seven chats the answers that it gives with two
+cards in one PC (tests/standin_cuda/run.py cluster). Never run on a card or between two PCs: how much faster two chats write is not measured.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index 37d07cb..427abf2 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -70,7 +70,16 @@ starts where the history ended and reads the reply again. Without it the reply i
+ has no second place for a state, so when the next prompt words the reply differently (a history leaves the thoughts
+ out), nothing fits and the whole conversation is read again. Set it for models that think.
+ 
+-Generate, chat and serve with one conversation, greedy and sampled, n-gram drafts, and a local multi-GPU split with it.
++Several conversations (bun-engine): `--parallel N` works with `--rpc`. A decode step of several slots is one message
++(STEP_ROWS). With `STRATA_RPC_AHEAD=1` and two or more chats writing, their steps go to the first worker in two halves:
++while the main machine computes the step of one half of the chats, the worker computes the step of the other half, so
++both machines compute all the time. One chat alone still goes through one machine after the other. A step that fails
++after a worker took it leaves its slots empty on every machine, and the other chats go on. Prompts are read one at a
++time (the forward that reads several at once is for one machine), and `STRATA_RIGHT_SIZE` does nothing with the halves.
++A reply stays read for the next turn (`STRATA_KEEP_TURNS`) on the workers too, unless `STRATA_RPC_HISTORY` is set. No chat
++drafts beside others: `STRATA_PARALLEL_DRAFTS` does nothing with `--rpc`, because nobody has run the two together.
++
++Generate, chat and serve, greedy and sampled, n-gram drafts, and a local multi-GPU split with it.
+ MoE models and MTP drafts should work but have not been tested over the network yet.
+ 
+ ### DeepSeek V4.1
+@@ -85,7 +94,7 @@ It runs over the network too, with one worker and on code of its own (`deepseek/
+ - When the worker is lost, the main machine stops.
+ - The arithmetic is that of one machine; on the CPU every logit is the same bit for bit.
+ 
+-These are refused with `--rpc`: `--parallel` above 1, images, `--prompt-cache` and slot save/restore,
++These are refused with `--rpc`: images, `--prompt-cache` and slot save/restore,
+ `--chunk dynamic`, EAGLE3, DFlash and `--draft-model`, a loop adapter, and the models that do not run on the
+ main engine (GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
+ 
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index cfe3242..bc2a1d5 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -455,6 +455,19 @@ impl Rows {
+     }
+ }
+ 
++/// bun-engine: a decode step of several slots whose rows are with the first worker (`GpuModel::step_rows_ask`).
++pub struct RowsAsked {
++    rows: Vec<(usize, u32, bool)>,
++    pos: Vec<usize>,
++    pe: Vec<f32>,
++    ticket: rpc::Ticket,
++}
++
++impl RowsAsked {
++    /// The slots of the step.
++    pub fn slots(&self) -> impl Iterator<Item = usize> + '_ { self.rows.iter().map(|r| r.0) }
++}
++
+ /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
+ #[derive(Clone)]
+ struct PartCopy {
+@@ -3028,7 +3041,7 @@ impl<'a> GpuModel<'a> {
+     /// Most tokens of one `verify` forward on this backend (4 on HIP, `TMAX` on CUDA and Vulkan).
+     pub fn tmax(&self) -> usize { self.gpu.verify_rows() }
+ 
+-    pub fn batch_cap(&self) -> usize { if self.parts().all(|p| p.bt.is_some()) { self.bt.as_ref().map_or(0, |b| b.cap) } else { 0 } }
++    pub fn batch_cap(&self) -> usize { if self.rpc.is_empty() && self.parts().all(|p| p.bt.is_some()) { self.bt.as_ref().map_or(0, |b| b.cap) } else { 0 } }
+ 
+     pub fn is_moe(&self) -> bool { self.m.cfg.is_moe() }
+ 
+@@ -3450,24 +3463,43 @@ impl<'a> GpuModel<'a> {
+     /// the logits if asked (else empty: greedy rows copy back only the token). Each forward is graphed by its slots
+     /// and attention regimes, so keep the rows in slot order.
+     pub fn step_rows(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
+-        let (nt, nvoc) = (rows.len(), self.m.cfg.n_vocab);
++        // bun-engine: with the first layers on workers, the two halves one after the other.
++        if !self.rpc.is_empty() { let asked = self.step_rows_ask(rows)?; return self.step_rows_take(asked); }
++        let pos = self.rows_begin(rows)?;
++        self.gpu.put(&rows.iter().flat_map(|r| self.m.embed(r.1).repeat(self.m.cfg.hc_n.max(1))).collect::<Vec<f32>>(), &self.x, 0)?;
++        let pe = self.rows_ple(rows);
++        if self.ple_ring.is_some() { self.gpu.put(&pe, &self.bufs["emb"], 0)?; }
++        self.rows_end(rows, &pos)
++    }
++
++    /// What `step_rows` checks before its forward, and the position of every row.
++    fn rows_begin(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<Vec<usize>> {
++        let nt = rows.len();
+         ensure!((1..=step_rows_max()).contains(&nt) && (self.mtp.is_none() || self.slots() > 1), "step_rows: {nt} rows");
++        self.x_of = None;
+         ensure!(rows.iter().all(|r| !self.windowed(r.0)), "step_rows: a slot with a sliding K/V window");
+         let pos: Vec<usize> = rows.iter().map(|&(s, ..)| *self.slot_pos(s)).collect();
+         if pos.iter().any(|&p| p >= self.ctx) { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
+         for (&(s, ..), &p) in rows.iter().zip(&pos) { self.kv_need(s, p + 1)?; }
+-        let hc = self.m.cfg.hc_n.max(1);
++        Ok(pos)
++    }
++
++    /// The PLE input of every row (none without PLE layers): each row's n-gram context is its own slot's (`put_embed`
++    /// uses the current slot's), and moves on by the row's token.
++    fn rows_ple(&mut self, rows: &[(usize, u32, bool)]) -> Vec<f32> {
++        if self.ple_ring.is_none() { return vec![]; }
++        rows.iter().flat_map(|&(s, t, _)| {
++            let prev = if s == self.cur { &mut self.ple_prev } else { &mut self.seqs[s].ple_prev };
++            self.m.ple_embed(prev, t)
++        }).collect()
++    }
++
++    /// The forward of `step_rows` on this machine (input in `x` and "emb"), its tokens and logits, and what moves on
++    /// with them.
++    fn rows_end(&mut self, rows: &[(usize, u32, bool)], pos: &[usize]) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
++        let (nt, nvoc) = (rows.len(), self.m.cfg.n_vocab);
+         self.x_of = None;
+-        self.gpu.put(&rows.iter().flat_map(|r| self.m.embed(r.1).repeat(hc)).collect::<Vec<f32>>(), &self.x, 0)?;
+-        if self.ple_ring.is_some() {
+-            // Each row's PLE n-gram context is its own slot's (`put_embed` used the current slot's).
+-            let pe: Vec<f32> = rows.iter().flat_map(|&(s, t, _)| {
+-                let prev = if s == self.cur { &mut self.ple_prev } else { &mut self.seqs[s].ple_prev };
+-                self.m.ple_embed(prev, t)
+-            }).collect();
+-            self.gpu.put(&pe, &self.bufs["emb"], 0)?;
+-        }
+-        let res = if self.ahead_ok(nt) { self.ahead_pass(rows, &pos) } else { self.rows_pass(rows, &pos) }.and_then(|_| {
++        let res = if self.ahead_ok(nt) { self.ahead_pass(rows, pos) } else { self.rows_pass(rows, pos) }.and_then(|_| {
+             let t = self.tail();
+             let g = &t.gpu;
+             g.argmax_rows(t.logits.addr(), nvoc, nt, t.amax.addr())?;
+@@ -3501,6 +3533,46 @@ impl<'a> GpuModel<'a> {
+         res
+     }
+ 
++    /// bun-engine: whether a caller should run `step_rows` in its two halves (`step_rows_ask`, `step_rows_take`) with
++    /// another step between them: the first layers are on workers, which then compute one step while this machine
++    /// computes another (`STRATA_RPC_AHEAD=1`).
++    pub fn rows_ahead(&self) -> bool { !self.rpc.is_empty() && self.look_ahead }
++
++    /// bun-engine: the first half of `step_rows`: its rows go to the first worker. Until `step_rows_take` gets the result,
++    /// nothing else may happen in the rows' slots; other slots may step.
++    pub fn step_rows_ask(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<RowsAsked> {
++        ensure!(!self.rpc.is_empty(), "step_rows_ask without a worker");
++        let pos = self.rows_begin(rows)?;
++        let pe = self.rows_ple(rows);
++        let ticket = self.rpc[0].ask_step_rows(rows, &pos, &[], &pe)?;
++        Ok(RowsAsked { rows: rows.to_vec(), pos, pe, ticket })
++    }
++
++    /// bun-engine: whether the first worker's rows of a step are back, so that `step_rows_take` starts at once.
++    pub fn rows_ready(&mut self, asked: &RowsAsked) -> bool { self.rpc[0].ready(asked.ticket) }
++
++    /// bun-engine: the second half of `step_rows`: the layers of the other workers and of this machine. After an error
++    /// the slots of the step are empty (`erase_slot`): a machine whose layers took the step cannot take it back, so
++    /// these conversations start again from nothing, and the other slots go on.
++    pub fn step_rows_take(&mut self, asked: RowsAsked) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
++        let RowsAsked { rows, pos, pe, ticket } = asked;
++        let res = self.rows_rest(&rows, &pos, &pe, ticket);
++        if res.is_err() { for &(s, ..) in &rows { let _ = self.erase_slot(s); } }
++        res
++    }
++
++    fn rows_rest(&mut self, rows: &[(usize, u32, bool)], pos: &[usize], pe: &[f32], ticket: rpc::Ticket) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
++        let len = rows.len() * self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
++        let mut xs = self.rpc[0].take_rows(&[ticket], len)?;
++        for r in &mut self.rpc[1..] {
++            let t = r.ask_step_rows(rows, pos, &xs, pe)?;
++            xs = r.take_rows(&[t], len)?;
++        }
++        self.gpu.put(&xs, &self.x, 0)?;
++        if self.ple_ring.is_some() { self.gpu.put(pe, &self.bufs["emb"], 0)?; }
++        self.rows_end(rows, pos)
++    }
++
+     /// The forward of `step_rows` (input in `x`) through this part and the parts after it, as `pass`. Each forward
+     /// is graphed by its slots and attention regimes; the last part's is left running.
+     fn rows_pass(&mut self, rows: &[(usize, u32, bool)], pos: &[usize]) -> anyhow::Result<()> {
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 5a8fb35..425f8e0 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -803,7 +803,7 @@ impl GpuModel<'_> {
+     /// Whether `prefill_nested` can take a prompt that ends at position `upto`: the buffer is there, and the room into which
+     /// a layer's K/V is copied (as long as the prompt being read) holds it.
+     pub fn nest_fits(&self, upto: usize) -> bool {
+-        upto <= self.ctx && !self.pf_missing() && self.next.is_none() && self.pf_mrope.is_none()
++        upto <= self.ctx && !self.pf_missing() && self.next.is_none() && self.rpc.is_empty() && self.pf_mrope.is_none()
+             && (self.stage_bytes(1).0 == 0 || self.kv_stage.is_none() || upto <= self.stage_rows)
+     }
+ 
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index aeb376a..115295d 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -8,7 +8,9 @@
+ //! n-gram (PLE) input rows that the main machine computed, so a model with PLE layers (Qwen4) runs over the network.
+ //! Both machines read and write their frames on threads of their own (`Link`), and the main machine can ask for an
+ //! answer and take it later (`Remote::ask`, `take`): while it computes a piece of a prompt, the worker computes the
+-//! next one. The first worker gets no rows with the tokens: it embeds them itself. An error is
++//! next one. The first worker gets no rows with the tokens: it embeds them itself.
++//! With STEP_ROWS several conversations take a decode step in one forward (`--parallel`), and while the main machine
++//! computes the step of some of them, the worker computes the step of the others. An error is
+ //! answered with ERR, in place of the next answer for a message without one, and the connection stays.
+ 
+ use super::{gq_min, prefill::HandOut, GpuModel};
+@@ -21,7 +23,7 @@ use std::ops::Range;
+ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+-pub const VERSION: u32 = 5;
++pub const VERSION: u32 = 6;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+@@ -55,6 +57,8 @@ pub const CVEC_OK: u8 = 15;
+ // 16 to 19 are DeepSeek's (`deepseek::rpc`).
+ /// bun-engine: a prompt is read; the worker places its experts by what the prompt used, as the main machine does.
+ pub const SETTLE: u8 = 20;
++/// bun-engine: one decode step for each of several slots in one forward (`GpuModel::step_rows`), answered with ROWS.
++pub const STEP_ROWS: u8 = 21;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -167,6 +171,17 @@ impl Link {
+     }
+ }
+ 
++impl Link {
++    /// bun-engine: the next frame if it is here already.
++    fn try_recv(&self) -> Option<io::Result<(u8, Vec<u8>)>> {
++        match self.inb.try_recv() {
++            Ok(f) => Some(f),
++            Err(std::sync::mpsc::TryRecvError::Empty) => None,
++            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::from(io::ErrorKind::UnexpectedEof))),
++        }
++    }
++}
++
+ impl Drop for Link {
+     fn drop(&mut self) {
+         // The other machine sees the end at once; frames still queued are for nobody.
+@@ -291,6 +306,22 @@ impl Remote {
+         Ok(b)
+     }
+ 
++    /// bun-engine: whether `take` would get the answer to `t` without waiting: it is here, or the connection ended (which
++    /// `take` then says).
++    pub fn ready(&mut self, t: Ticket) -> bool {
++        while !self.kept.contains_key(&t.0) && t.0 >= self.read && t.0 < self.asked {
++            match self.link.try_recv() {
++                Some(Ok(f)) => {
++                    self.read += 1;
++                    if !self.dropped.remove(&(self.read - 1)) { self.kept.insert(self.read - 1, f); }
++                }
++                Some(Err(_)) => return true,
++                None => return false,
++            }
++        }
++        true
++    }
++
+     /// Nobody waits for the answer to `t` any more: it is thrown away when it comes.
+     pub fn forget(&mut self, t: Ticket) {
+         if self.kept.remove(&t.0).is_none() && t.0 >= self.read { self.dropped.insert(t.0); }
+@@ -387,6 +418,14 @@ impl Remote {
+         Ok(())
+     }
+ 
++    /// bun-engine: hand the worker one decode step for each of `rows` (slot, token) at the positions `pos`: their hidden
++    /// rows `xs` (none: the worker embeds the tokens) and PLE input rows. `take_rows` gets the result.
++    pub fn ask_step_rows(&mut self, rows: &[(usize, u32, bool)], pos: &[usize], xs: &[f32], pe: &[f32]) -> anyhow::Result<Ticket> {
++        let n = |v: Vec<usize>| v.into_iter().map(|x| x as u32).collect::<Vec<u32>>();
++        self.ask(STEP_ROWS, Body::new().u32s(&n(rows.iter().map(|r| r.0).collect())).u32s(&n(pos.to_vec()))
++            .u32s(&rows.iter().map(|r| r.1).collect::<Vec<_>>()).f32s(xs).f32s(pe).0)
++    }
++
+     /// A message about `slot` that the worker does not answer (RESET, SAVE_STATE, RESTORE_STATE, SETTLE).
+     pub fn tell(&mut self, op: u8, slot: usize) -> anyhow::Result<()> {
+         self.send(op, &Body::new().u32(slot as u32).0)
+@@ -524,7 +563,7 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         };
+         // An error keeps the connection and the layers. One of a message without an answer waits for the next
+         // message that has one, which it answers instead, so main sees it and the two stay in step.
+-        let answered = matches!(op, HELLO | LOAD | STEP | PREFILL | SET_CVEC);
++        let answered = matches!(op, HELLO | LOAD | STEP | PREFILL | STEP_ROWS | SET_CVEC);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+             p => { pending = p; (handle(m, open, opts, &mut gpu, &mut g, op, &b), false) }
+@@ -602,6 +641,10 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             None
+         }
+         SETTLE => { slot(g, &mut r)?.adapt_experts()?; None }
++        STEP_ROWS => {
++            let (slots, pos, toks, rows, pe) = (r.u32s()?, r.u32s()?, r.u32s()?, r.f32s()?, r.f32s()?);
++            Some((ROWS, Body::new().f32s(&loaded(g)?.rpc_step_rows(&slots, &pos, &toks, &rows, &pe)?).0))
++        }
+         SET_CVEC => {
+             #[cfg(feature = "cvec")]
+             {
+@@ -759,6 +802,44 @@ impl GpuModel<'_> {
+         Ok(xs)
+     }
+ 
++    /// bun-engine: the worker's forward of one decode step for each of `slots`, as `step_rows` runs a part before the last.
++    fn rpc_step_rows(&mut self, slots: &[u32], pos: &[u32], toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
++        let (nt, ne) = (slots.len(), self.m.cfg.n_embd);
++        let d = self.m.cfg.hc_n.max(1) * ne;
++        ensure!((1..=super::step_rows_max()).contains(&nt) && pos.len() == nt && toks.len() == nt && self.mtp.is_none(), "a step of {nt} rows");
++        ensure!(slots.iter().enumerate().all(|(i, &s)| (s as usize) < self.slots() && !slots[..i].contains(&s)), "slots {slots:?}: the worker has {}, one row each", self.slots());
++        ensure!((rows.len() == nt * d || rows.is_empty() && self.first == 0) && pe.len() == if self.ple_ring.is_some() { nt * ne } else { 0 },
++            "{} values and {} of PLE input for {nt} rows", rows.len(), pe.len());
++        let list: Vec<(usize, u32, bool)> = slots.iter().zip(toks).map(|(&s, &t)| (s as usize, t, false)).collect();
++        let at: Vec<usize> = pos.iter().map(|&p| p as usize).collect();
++        // The batched forward reads the current slot's RoPE offset; a worker's slots have none.
++        self.use_slot(list[0].0);
++        for (&(s, ..), &p) in list.iter().zip(&at) {
++            ensure!(!self.windowed(s), "slot {s} has a sliding K/V window");
++            let here = *self.slot_pos(s);
++            ensure!(p == here, "out of step (slot {s} at position {p}, the worker is at {here})");
++            ensure!(p < self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
++            self.kv_need(s, p + 1)?;
++        }
++        let own: Vec<f32>;
++        let rows = if rows.is_empty() { own = self.embed_rows(toks, false); &own[..] } else { rows };
++        self.gpu.put(rows, &self.x, 0)?;
++        if !pe.is_empty() { self.gpu.put(pe, &self.bufs["emb"], 0)?; }
++        let res = self.rows_pass(&list, &at).and_then(|()| {
++            self.gpu.sync()?;
++            self.finish(nt, 0, None)?;
++            self.gpu.get::<f32>(&self.x, 0, nt * d)
++        });
++        // What moves on after a step, as at the end of `step_rows`.
++        self.rows.clear();
++        if res.is_ok() {
++            for &(s, ..) in &list { *self.slot_pos(s) += 1; }
++            self.row_tokens += nt;
++            self.after_experts(nt, self.row_tokens)?;
++        }
++        res
++    }
++
+     /// The worker's prefill chunk of `toks` at `pos`, as a part before the last runs it.
+     fn rpc_prefill(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
+         self.rpc_check(pos, toks.len(), rows.len(), pe.len())?;
+diff --git a/src/main.rs b/src/main.rs
+index b21507c..938ce5b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1226,7 +1226,8 @@ impl Engine {
+             return Ok(Runner::Cpu(m, State::new(&m.cfg)));
+         };
+         // bun-engine: STRATA_PARALLEL_DRAFTS: the draft head loads beside several slots (`GpuModel::draft_step`).
+-        let par_drafts = self.parallel > 1 && rusting_strata::gpu_model::parallel_drafts() && m.cfg.n_nextn > 0 && m.cfg.dflash.is_none() && m.draft_model.is_none();
++        // With workers (`--rpc`) several slots write without drafts: nobody has run the two together.
++        let par_drafts = self.parallel > 1 && self.rpc.is_empty() && rusting_strata::gpu_model::parallel_drafts() && m.cfg.n_nextn > 0 && m.cfg.dflash.is_none() && m.draft_model.is_none();
+         let (notes, parallel, mtp) = if par_drafts {
+             let (_, parallel, _) = resolve_flags(true, self.parallel, 0, aux_heads)?;
+             let (notes, _, mtp) = resolve_flags(true, 1, self.mtp(), aux_heads)?;
+@@ -1270,7 +1271,6 @@ impl Engine {
+             };
+             (vec![], 0, split)
+         } else {
+-            anyhow::ensure!(self.parallel <= 1, "--parallel does not work with --rpc");
+             anyhow::ensure!(!auto_given, "--chunk dynamic does not work with --rpc");
+             anyhow::ensure!(self.prompt_cache.is_none(), "--prompt-cache does not work with --rpc");
+             self.rpc_load(m, &bk, k, ns)?
+@@ -6532,6 +6532,14 @@ struct Sched {
+     /// bun-engine: `STRATA_RIGHT_SIZE`, and the rows it wants in the next step (0: as many as wait).
+     size: Option<rusting_strata::serve_rules::RightSize>,
+     want: usize,
++    /// bun-engine: with the first layers on a worker (`--rpc`), the steps that are with it, oldest first: each with its
++    /// chats' samplers (`Job::Step`'s, to hand back) and reply channels, and the time it was handed over. When the last one was taken up and its chats got their
++    /// tokens, how long this machine's part of a step takes (a running mean), and how long `wait` listens for jobs
++    /// before `turn` looks at the worker again.
++    flying: std::collections::VecDeque<(rusting_strata::gpu_model::RowsAsked, Vec<(Option<Box<Sampler>>, std::sync::mpsc::Sender<anyhow::Result<Stepped>>)>, Instant)>,
++    landed: Option<Instant>,
++    half: Duration,
++    hold: Duration,
+ }
+ 
+ impl Sched {
+@@ -6560,6 +6568,8 @@ impl Sched {
+         match self.since {
+             Some(t) if self.steps.len() < self.enough() => Self::GATHER.saturating_sub(t.elapsed()),
+             Some(_) => Duration::ZERO,
++            // bun-engine: a step is with the worker, and `turn` said how long to listen for other chats' steps.
++            None if !self.flying.is_empty() => self.hold,
+             None => Duration::from_millis(5),
+         }
+     }
+@@ -6582,6 +6592,8 @@ impl Sched {
+ 
+     /// bun-engine, `STRATA_KEEP_TURNS`: the replies that ended since the last call become part of their slots' saved states.
+     fn keep_replies(&mut self, g: &mut GpuModel) {
++        // No step is with a worker while a slot's saved state changes.
++        if !self.keeps.is_empty() { self.land(g, usize::MAX); }
+         for (slot, fed, drop) in std::mem::take(&mut self.keeps) {
+             if let Err(e) = g.keep_slot_reply(slot, self.who[slot], &fed, drop) { say!("slot {slot}: the reply is not kept: {e:#}"); }
+         }
+@@ -6624,8 +6636,88 @@ impl Sched {
+         else { *snapshot = idle_slot(g, sl); }
+     }
+ 
+-    /// The steps to wait for before a forward.
+-    fn enough(&self) -> usize { if self.want > 0 { self.decoding().min(self.want) } else { self.decoding() } }
++    /// The steps to wait for before a forward. bun-engine: a chat whose step is with the worker sends none.
++    fn enough(&self) -> usize {
++        let n = self.decoding().saturating_sub(self.flying.iter().map(|f| f.1.len()).sum());
++        if self.want > 0 { n.min(self.want) } else { n }
++    }
++
++    /// bun-engine: how often `turn` looks whether the worker's rows are back while it listens for other chats' steps.
++    const TICK: Duration = Duration::from_micros(200);
++
++    /// bun-engine: a forward, if one is due. With the first layers on a worker (`--rpc`, `STRATA_RPC_AHEAD=1`) the steps
++    /// that wait go to the worker, at most two at a time, and the one that has been there longest comes back and goes
++    /// through the layers here. So with two or more chats both machines compute all the time: while this one computes
++    /// the step of some chats, the worker computes the step of the others.
++    fn turn(&mut self, g: &mut GpuModel) {
++        if !g.rows_ahead() { if self.ready() { self.run(g); } return; }
++        if self.ready() { self.hand_over(g); }
++        self.hold = Duration::ZERO;
++        if self.flying.is_empty() { return; }
++        if self.flying.len() < 2 {
++            // Steps that wait for others to share their forward (`wait`) go to the worker first.
++            if !self.steps.is_empty() { return; }
++            // Chats that write and have no step here or with the worker: theirs may come any moment, and it should be
++            // with the worker before this machine is busy with the step that is there. While the worker still
++            // computes that one there is nothing to do here but listen. Once its rows are back, the chats that just
++            // got their tokens have a moment to ask for the next: a quarter of what this machine's part of a step takes.
++            if self.enough() > 0 {
++                let back = g.rows_ready(&self.flying[0].0);
++                let patience = (self.half / 4).clamp(Self::GATHER, Duration::from_millis(10));
++                let left = if back { self.landed.map_or(Duration::ZERO, |t| patience.saturating_sub(t.elapsed())) } else { Self::TICK };
++                if !left.is_zero() { self.hold = left.min(Self::TICK); return; }
++            }
++        }
++        self.land(g, 1);
++    }
++
++    /// bun-engine: `run`'s first half with a worker: the steps that wait go to it, as long as it has fewer than two.
++    fn hand_over(&mut self, g: &mut GpuModel) {
++        let most = rusting_strata::gpu_model::step_rows_max();
++        while self.ready() && self.flying.len() < 2 {
++            // Nothing there and several chats waiting: in two halves, so that both machines have one.
++            let n = self.steps.len();
++            let take = if self.flying.is_empty() && n > 1 { n.div_ceil(2) } else { n }.min(most);
++            let batch: Vec<_> = self.steps.drain(..take).collect();
++            self.since = if self.steps.is_empty() { None } else { Some(Instant::now() - Self::GATHER) };
++            // A slot that cannot share a forward has the model to itself, as in `run`.
++            let (lone, mut batch): (Vec<_>, Vec<_>) = batch.into_iter().partition(|b| g.serial_decode_only() || g.slot_shifted(b.0));
++            if !lone.is_empty() { self.land(g, usize::MAX); }
++            for (sl, token, want, draft, back) in lone {
++                g.use_slot(sl);
++                let _ = back.send(g.step(token).map(|l| Stepped { next: rusting_strata::ops::argmax(&l) as u32, logits: if want { l } else { vec![] }, drafts: None, smp: draft.map(|d| d.0) }));
++            }
++            batch.retain(|b| match g.kv_step(b.0) { Ok(()) => true, Err(err) => { let _ = b.4.send(Err(err)); false } });
++            if batch.is_empty() { continue; }
++            batch.sort_by_key(|s| s.0);
++            g.use_slot(batch[0].0);
++            let rows: Vec<_> = batch.iter().map(|b| (b.0, b.1, b.2)).collect();
++            match g.step_rows_ask(&rows) {
++                Ok(asked) => self.flying.push_back((asked, batch.into_iter().map(|b| (b.3.map(|d| d.0), b.4)).collect(), Instant::now())),
++                Err(err) => for b in batch { let _ = b.4.send(Err(serve::copy_err(&err))); },
++            }
++        }
++    }
++
++    /// bun-engine: take up to `n` of the steps that are with the worker, oldest first, and give the chats their tokens.
++    /// Before anything but a step happens to the model, all of them (`usize::MAX`).
++    fn land(&mut self, g: &mut GpuModel, n: usize) {
++        for _ in 0..n {
++            let Some((asked, backs, t0)) = self.flying.pop_front() else { break };
++            if let Some(sl) = asked.slots().next() { g.use_slot(sl); }
++            // Its rows are back: then the time is this machine's part alone.
++            let (back, t1) = (g.rows_ready(&asked), Instant::now());
++            match g.step_rows_take(asked) {
++                Ok(rows) => {
++                    if back { self.half = if self.half.is_zero() { t1.elapsed() } else { (self.half * 3 + t1.elapsed()) / 4 }; }
++                    for ((smp, b), (next, logits)) in backs.into_iter().zip(rows) { let _ = b.send(Ok(Stepped { next, logits, drafts: None, smp })); }
++                }
++                Err(err) => for (_, b) in backs { let _ = b.send(Err(serve::copy_err(&err))); },
++            }
++            if let Some(q) = &mut self.queue { q.step(t0.elapsed()); }
++            self.landed = Some(Instant::now());
++        }
++    }
+ 
+     fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.enough() || t.elapsed() >= Self::GATHER) }
+ 
+@@ -6713,7 +6805,8 @@ impl Serving {
+             // scope then joins them and the panic goes on).
+             let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n],
+                 queue: rusting_strata::serve_rules::Queue::parse(std::env::var("STRATA_QUEUE").ok().as_deref()),
+-                size: rusting_strata::serve_rules::RightSize::asked().then(|| {
++                // bun-engine: with a worker the steps go in two halves (`run_ahead`), their size is not searched.
++                size: (rusting_strata::serve_rules::RightSize::asked() && !g.rows_ahead()).then(|| {
+                     let most = rusting_strata::gpu_model::step_rows_max();
+                     rusting_strata::serve_rules::RightSize::new((1..=most).chain((3..7).map(|e| 1 << e).filter(|&k| k > most && k <= g.batch_cap())))
+                 }), ..Default::default() });
+@@ -6754,6 +6847,7 @@ impl Serving {
+                 if live.load(Relaxed) == 0 && self.idle.lock().unwrap().is_some_and(|d| last.lock().unwrap().elapsed() >= d) { idle = true; break; }
+                 s.take(&jobs, s.wait(), g, &self.stats);
+                 s.keep_replies(g);
++                if !s.slot_jobs.is_empty() { s.land(g, usize::MAX); }
+                 for j in std::mem::take(&mut s.slot_jobs) {
+                     match j {
+                         Job::Slot { slot, action, file, owner, back } => {
+@@ -6808,6 +6902,7 @@ impl Serving {
+                 }
+                 for (sl, _) in &adm { s.held[*sl] = false; }
+                 if !adm.is_empty() {
++                    s.land(g, usize::MAX);
+                     {
+                         let mut st = self.stats.lock().unwrap();
+                         for (sl, job) in &adm {
+@@ -6841,8 +6936,10 @@ impl Serving {
+                             while s.decoding() > 0 && Instant::now() < end {
+                                 s.take(&jobs, s.wait().min(end.saturating_duration_since(Instant::now())), g, &self.stats);
+                                 s.keep_replies(g);
+-                                if s.ready() { s.run(g); }
++                                s.turn(g);
+                             }
++                            // bun-engine: no step is on its way while the prompt goes on.
++                            s.land(g, usize::MAX);
+                             t0 = Instant::now();
+                             Ok(())
+                         };
+@@ -6892,7 +6989,7 @@ impl Serving {
+                     }
+                     gpu_model_stats(g, &mut self.stats.lock().unwrap());
+                 }
+-                if s.ready() { s.run(g); }
++                s.turn(g);
+             }
+         });
+         match (next.into_inner().unwrap(), wake) { (Some(Action::Load(p, w)), _) => Next::Load(p, w), (Some(Action::Unload(w)), _) => Next::Unload(w), (None, Some(p)) => Next::Wake(p), (None, None) if idle => Next::Idle, _ => Next::Stop }
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 098f836..121aa1b 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -332,3 +332,120 @@ fn qwen4_rpc_keeps_the_history() {
+     drop(gm);
+     park(&addr);
+ }
++
++/// Three conversations at once (`--parallel 3`): prompts, steps that share a forward, a long prompt in one slot while
++/// the others go on, and a slot that starts over. With `ahead`, the steps go to the worker before the step before them
++/// is taken up, as `serve` does it with two or more chats; without, one after the other. Every token and logit, by slot.
++fn qwen4_chats(gm: &mut GpuModel, ahead: bool) -> Vec<Vec<(u32, Vec<f32>)>> {
++    type Rows = Vec<(usize, u32, bool)>;
++    let mut seed = 0x243F6A8885A308D3u64;
++    let mut said: Vec<Vec<(u32, Vec<f32>)>> = vec![vec![]; 3];
++    let read = |gm: &mut GpuModel, slot: usize, prompt: &[u32], said: &mut Vec<Vec<(u32, Vec<f32>)>>| {
++        gm.use_slot(slot);
++        let l = gm.prefill_cached(prompt, 0, prompt.len() - 1).unwrap().0;
++        said[slot].push((ops::argmax(&l) as u32, l));
++    };
++    // The groups of slots take `n` steps each: a group shares a forward. The first row of a group returns its logits.
++    let steps = |gm: &mut GpuModel, groups: &[&[usize]], n: usize, said: &mut Vec<Vec<(u32, Vec<f32>)>>| {
++        let rows = |g: &[usize], said: &Vec<Vec<(u32, Vec<f32>)>>| -> Rows { g.iter().enumerate().map(|(i, &s)| (s, said[s].last().unwrap().0, i == 0)).collect() };
++        let put = |g: &[usize], out: Vec<(u32, Vec<f32>)>, said: &mut Vec<Vec<(u32, Vec<f32>)>>| for (&s, o) in g.iter().zip(out) { said[s].push(o); };
++        if ahead && gm.rows_ahead() {
++            let mut flying: std::collections::VecDeque<_> = groups.iter().map(|g| (*g, gm.step_rows_ask(&rows(g, said)).unwrap())).collect();
++            for i in 0..n * groups.len() {
++                let (g, asked) = flying.pop_front().unwrap();
++                put(g, gm.step_rows_take(asked).unwrap(), said);
++                if i + groups.len() < n * groups.len() { flying.push_back((g, gm.step_rows_ask(&rows(g, said)).unwrap())); }
++            }
++        } else {
++            for _ in 0..n { for g in groups { put(g, gm.step_rows(&rows(g, said)).unwrap(), said); } }
++        }
++    };
++    let (p0, p1, p2) = (draw(&mut seed, 40), draw(&mut seed, 30), draw(&mut seed, Q4_CHUNK + 20));
++    read(gm, 0, &p0, &mut said);
++    read(gm, 1, &p1, &mut said);
++    read(gm, 2, &p2, &mut said);
++    steps(gm, &[&[0], &[1, 2]], 3, &mut said);
++    steps(gm, &[&[0, 1, 2]], 1, &mut said);
++    // The reply of slot 1 stays for its next turn (`STRATA_KEEP_TURNS`, `keep_slot_reply`), which reads only what is new, on
++    // this machine and on the worker; the other slots go on.
++    let fed: Vec<u32> = said[1][..said[1].len() - 1].iter().map(|x| x.0).collect();
++    gm.keep_slot_reply(1, 0, &fed, 0).unwrap();
++    let (history, more) = ([p1.clone(), fed].concat(), draw(&mut seed, 12));
++    gm.use_slot(1);
++    let (l, reused) = gm.prefill_cached(&[history.clone(), more].concat(), 0, history.len() + 11).unwrap();
++    assert_eq!(reused, history.len(), "the reply of slot 1 was not kept");
++    said[1].push((ops::argmax(&l) as u32, l));
++    steps(gm, &[&[1], &[0, 2]], 1, &mut said);
++    // A prompt of three pieces in slot 0; between two of them the other two take a step each.
++    let long = draw(&mut seed, 2 * Q4_CHUNK + 30);
++    gm.use_slot(0);
++    let mut others = vec![];
++    let l = gm.prefill_cached_with(&long, 0, long.len() - 1, &mut |g| {
++        let rows: Rows = [1, 2].iter().map(|&s: &usize| (s, said[s].last().unwrap().0, true)).collect();
++        let out = if ahead && g.rows_ahead() { let a = g.step_rows_ask(&rows)?; g.step_rows_take(a)? } else { g.step_rows(&rows)? };
++        for (&s, o) in [1usize, 2].iter().zip(out) { said[s].push(o.clone()); others.push(o); }
++        Ok(())
++    }).unwrap().0;
++    assert_eq!(others.len(), 4);
++    said[0].push((ops::argmax(&l) as u32, l));
++    steps(gm, &[&[0, 2], &[1]], 2, &mut said);
++    // Slot 1 starts over with another prompt while the others stay.
++    gm.erase_slot(1).unwrap();
++    let p3 = draw(&mut seed, 25);
++    read(gm, 1, &p3, &mut said);
++    steps(gm, &[&[1], &[0, 2]], 2, &mut said);
++    said
++}
++
++#[test]
++fn qwen4_rpc_several_chats() {
++    let _gpu = common::gpu_lock();
++    let Some(p) = qwen4() else { return };
++    let g = Gguf::open(&p).unwrap();
++    let m = Model::load(&g).unwrap();
++    let (n, slots) = (m.cfg.n_layer, 3);
++    let b = n / 2;
++    let addr = worker(p.clone(), "cuda");
++    let gpus = |n: usize| (0..n).map(|_| open("cuda").unwrap()).collect::<Vec<_>>();
++    let mut local = GpuModel::load_split_auto(&m, gpus(2), Q4_CTX, Q4_CHUNK, &[MARGIN; 2], Some(&[b as f64, (n - b) as f64]), 0, slots, None).unwrap();
++    assert!(!local.rows_ahead());
++    let want = qwen4_chats(&mut local, false);
++    drop(local);
++    let same = |got: &Vec<Vec<(u32, Vec<f32>)>>, what: &str| {
++        for (s, (g, w)) in got.iter().zip(&want).enumerate() {
++            assert_eq!(g.iter().map(|x| x.0).collect::<Vec<_>>(), w.iter().map(|x| x.0).collect::<Vec<_>>(), "{what}: tokens of slot {s}");
++            for (i, (x, y)) in g.iter().zip(w).enumerate() { assert!(x.1 == y.1, "{what}: logits {i} of slot {s} differ"); }
++        }
++    };
++    for ahead in [false, true] {
++        let mut gm = qwen4_rpc(&m, &addr, gpus(1), b, 0, slots);
++        gm.look_ahead = ahead;
++        assert!(gm.rows_ahead() == ahead && gm.slots() == slots);
++        let t0 = std::time::Instant::now();
++        let got = qwen4_chats(&mut gm, ahead);
++        eprintln!("{slots} chats, steps handed over ahead: {ahead}: {} tokens, {:.0} s", got.iter().map(Vec::len).sum::<usize>(), t0.elapsed().as_secs_f64());
++        same(&got, if ahead { "steps ahead" } else { "one step after the other" });
++        if !ahead { continue; }
++        // A step that the worker refuses (a wrong position) is an error and changes nothing.
++        let (d, pe) = (m.cfg.hc_n.max(1) * m.cfg.n_embd, vec![0.0; m.cfg.n_embd]);
++        let at = gm.slot_position(2);
++        let t = gm.rpc[0].ask_step_rows(&[(2, 5, false)], &[at + 3], &[], &pe).unwrap();
++        let e = gm.rpc[0].take_rows(&[t], d).unwrap_err().to_string();
++        assert!(e.contains("out of step"), "{e}");
++        // The worker took a step of slot 2 that this machine never finished, so the slot is ahead there: its next step
++        // is refused and leaves the slot empty on both machines. The other slots go on, and slot 2 reads a new prompt.
++        let t = gm.rpc[0].ask_step_rows(&[(2, 9, false)], &[at], &[], &pe).unwrap();
++        gm.rpc[0].forget(t);
++        let e = gm.step_rows(&[(2, 9, false)]).unwrap_err().to_string();
++        assert!(e.contains("out of step"), "{e}");
++        assert_eq!(gm.slot_position(2), 0);
++        let before = gm.slot_position(0);
++        gm.step_rows(&[(0, 9, false), (1, 9, false)]).unwrap();
++        assert_eq!(gm.slot_position(0), before + 1);
++        gm.use_slot(2);
++        let again = draw(&mut 5, 20);
++        gm.prefill_cached(&again, 0, again.len() - 1).unwrap();
++        gm.step_rows(&[(2, 9, true)]).unwrap();
++    }
++    park(&addr);
++}

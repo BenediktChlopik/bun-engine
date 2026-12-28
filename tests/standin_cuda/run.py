@@ -15,6 +15,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with 4 slots on the tiny model: two chats write, one sends a long prompt, one a short message a little later, one the
            long prompt again with another end; then one chat alone, and its next turn. Prints the answers, then who was answered when.
            Same answers = same results. ONLY=alone: only that one
+       run.py cluster ENGINE [-- engine options]
+           as "users", but a second process of the engine computes the first layers (rpc-worker and --rpc), as a second PC does. The
+           same answers as "users ENGINE -- --device 0,1" with FK_NAME="a;b" = the same results. --kv and --kv-host go to both. Each
+           process computes on one CPU core, so the seconds also show whether both work at the same time (STRATA_RPC_AHEAD=0 before it:
+           one after the other)
        run.py turns ENGINE [-- engine options]
            its server and three turns of a chat with thinking, for a program that sends the thinking back, one that leaves it out, and one that
            speaks the Messages API: how many tokens each turn reads. Compare STRATA_KEEP_THINKING=0, 1 and 2 (patch 34)
@@ -79,17 +84,33 @@ def prepare(hole):
     return model, env
 
 
-@contextlib.contextmanager
-def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256")):
-    """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log"""
+def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+        return s.getsockname()[1]
+
+
+@contextlib.contextmanager
+def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256"), cluster=False):
+    """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log.
+    cluster: a second process of the engine computes the first layers, as a second PC does (worker.log)"""
+    port = free_port()
     open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     env.setdefault("STRATA_FIXED_EXPERTS", "1")
     env.setdefault("FK_MEM", "2000")
     env.setdefault("STRATA_EXPERT_MB", "40")
     log = open("%s/%s.log" % (OUT, name), "w")
+    worker = None
+    if cluster:
+        env.setdefault("STRATA_RPC_AHEAD", "1")  # as "rusting run --rpc" sets it
+        at, wlog = "127.0.0.1:%d" % free_port(), open(OUT + "/worker.log", "w")
+        both = [x for i, x in enumerate(options) if x in ("--kv", "--kv-host") or i and options[i - 1] in ("--kv", "--kv-host")]  # the window: the same on both
+        worker = subprocess.Popen([program, "rpc-worker", "--backend", "cuda", "--model", model, "--addr", at, "--vram-margin", "256"] + both, env=env, stdout=wlog, stderr=wlog)
+        while "listening on" not in open(wlog.name).read():
+            if worker.poll() is not None:
+                sys.exit("the worker ended: see %s/worker.log" % OUT)
+            time.sleep(0.2)
+        options = ["--rpc", at] + options
     p = subprocess.Popen([program, "serve", *card, "--model", model, "--ctx", str(ctx), "--chunk", "64",
                           "--addr", "127.0.0.1:%d" % port, "--no-webui"] + ([] if "--mtp" in options else ["--mtp", "0"]) + options, env=env, stdout=log, stderr=log)
 
@@ -111,6 +132,9 @@ def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backe
     finally:
         p.terminate()
         p.wait()
+        if worker:
+            worker.terminate()
+            worker.wait()
 
 
 def turns(program, model, env, options):
@@ -173,7 +197,7 @@ def pictures(program, model, env, options):
                 print("%-7s with the other: %s" % (name, json.dumps(got[name].get("content"))))
 
 
-def users(program, model, env, options):
+def users(program, model, env, options, cluster=False):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
     long = words(85)
@@ -190,7 +214,7 @@ def users(program, model, env, options):
         except Exception as e:
             got[name] = (str(e), {}, t - began, time.time() - began)
 
-    with server(program, model, env, ["--parallel", "4"] + options, "users") as send:
+    with server(program, model, env, ["--parallel", "4"] + options, "users", cluster=cluster) as send:
         began = time.time()
         threads = [threading.Thread(target=ask, args=c) for c in chats]
         for t in threads:
@@ -201,17 +225,20 @@ def users(program, model, env, options):
         chats += [("alone",), ("turn",)]
         ask("alone", 0, alone, 40, think=False)
         ask("turn", 0, words(5), 24, [{"role": "user", "content": alone}, got["alone"][0]] if isinstance(got["alone"][0], dict) else (), think=False)
+        took = time.time() - began
     for name, *_ in chats:
         print("%-6s %s" % (name, json.dumps(got[name][0], sort_keys=True)))
     print("answered, seconds after it was sent: " + ", ".join("%s %.0f (%s of %s tokens new)" % (n, g[3] - g[2], g[1].get("prompt_n"), (g[1].get("prompt_n") or 0) + (g[1].get("cache_n") or 0))
-                                                             for n, g in sorted(got.items(), key=lambda x: x[1][3])), file=sys.stderr)
+                                                             for n, g in sorted(got.items(), key=lambda x: x[1][3])) + "; all after %.0f" % took, file=sys.stderr)
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "turns", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
+    if what == "cluster":
+        return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
     if what in ("users", "turns", "pictures"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
