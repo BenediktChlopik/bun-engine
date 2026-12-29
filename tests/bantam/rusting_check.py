@@ -399,6 +399,39 @@ with tempfile.TemporaryDirectory() as d:
     check("... nor the model file in huge pages, which wrote 8.5 instead of 34 tok/s with 15.4 GB (issue 48); with 31 GB it does", "STRATA_HUGEPAGE" not in r.stdout
           and "STRATA_HUGEPAGE" in more.stdout, r.stdout + more.stdout + more.stderr)
     check("tune: kernel blocks of 128 are not tried, they cannot be compiled (issue 48)", "'STRATA_GEMM_BK': '32'" in more.stdout and "'STRATA_GEMM_BK': '128'" not in more.stdout, more.stdout)
+    # Strata's rule for drafts (patch 40) from the first try to the settings that stay, with made-up speeds: nothing is started
+    probe = """import sys; sys.path.insert(0, %r)
+import rusting_tune as T
+T.R.ram_gib, T.running, T.profile, T.after_restart, T.last_word = lambda: 16, *[lambda *a: None] * 4
+class Fake(T.Tries):
+    def measure(self, label, c, fill=0, tokens=None, again=0, log=None, then=None):
+        s, n = c["set"], c["args"].get("--mtp", 1)
+        way = "own" if "STRATA_CACHE_DRAFT" in s else "bridge" if c["args"].get("--bridge") else "specfit" if c["args"].get("--specfit") else s.get(T.RULE, str(n))
+        assert T.RULE not in s or n == 3 and way in ("0.5", "0.8", "0.3"), (label, c)
+        self.seen.append(way)
+        r = {"gen": self.speeds.get(way, 50.0), "prompt": 300, "label": label, "config": c, "fill": fill}
+        self.results.append(dict(r, turn=T.turn(r)))
+        return self.results[-1]
+def run(name, speeds, quick=False):
+    a, first = T.start_config(["--ctx", "32768"] + ["--quick"] * quick)
+    t = Fake(a, first, "rule")
+    t.speeds, t.seen, card = speeds, [], ("0", "NVIDIA GeForce RTX 3060", 12288)
+    t.steady("as set up", "turn")
+    T.tries(t, card, 0)
+    c = t.best["config"]
+    print("RULE", name, c["args"].get("--mtp"), c["set"].get(T.RULE), "0.3" in t.seen, t.seen.count("0.5"), T.by_patch(t.ended).get("turned on"))
+run("one-wins", {"1": 60.0})
+run("half-sure", {"0.5": 70.0})
+run("a-third-sure", {"0.5": 70.0, "0.3": 80.0})
+run("surer", {"0.5": 70.0, "0.8": 80.0})
+run("quick", {"0.5": 70.0}, quick=True)
+run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
+""" % (ROOT + "/scripts")
+    r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(base, RUSTING_DIR=d + "/probe-rule"))
+    got = {x.split()[1]: x.split(maxsplit=5)[2:] for x in r.stdout.splitlines() if x.startswith("RULE ")}
+    check("tune: Strata's rule for drafts is kept with 3 drafts where it is faster, a looser one tried only then, no other way to draft carries it, --quick tries it too",
+          {k: v[:3] for k, v in got.items()} == {"one-wins": ["None", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
+                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], got, r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
 import rusting_tune as T

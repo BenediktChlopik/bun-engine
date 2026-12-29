@@ -137,6 +137,9 @@ GROUP = 5
 # is what counts, and the short prompt's reading, the figure that jumps most, cannot speak against it (issue #48: 41 to 43 instead of 36 tok/s were not kept)
 WRITES = {"key": "gen", "free": ("prompt",)}
 LOT = "these %d at once"
+# Strata's rule for drafts (patch 40, "rusting run --draft-min-p"), tried with 3 drafts. The other ways to draft do not go by it, so they start without
+RULE = "STRATA_DRAFT_MIN_P"
+NO_RULE = {RULE: None}
 SO_FAR = "so far, the run is not finished"  # in start-tuned.sh while a run goes on or after it was stopped
 # the parts of a prompt piece that STRATA_PF_PROF=1 times (src/gpu_model/pf_prof.rs there), under the names a reader would give them
 PARTS = (("the card computes experts", ("moe_gate", "moe_up", "moe_down", "moe_shared", "moe_shared_down", "moe")),
@@ -828,7 +831,7 @@ def chats_at_once(t, card, fill):
     if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card
         first["args"].pop("--cards", None)
     drafts = 0 if "STRATA_CACHE_DRAFT" in best["set"] else 1 if best["args"].get("--mtp") is None else best["args"]["--mtp"]  # what is best for a single chat
-    kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_DRAFT_MIN_P") if k in best["set"]}
+    kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", RULE) if k in best["set"]}
     usual = R.slot_drafts(card[2], first["args"]["--parallel"], usual_options(a, card), a.plain)
     if a.mtp is not None:
         first["args"]["--mtp"] = a.mtp
@@ -885,15 +888,22 @@ def far_away(t, card, far):
     t.keep(dict(near, config=t.best["config"]), anew=True)  # the speeds at the end are those of an ordinary prompt
 
 
+def by_rule(p):
+    return "drafts: up to 3, the next only if the last was %.0f %% sure (Strata's rule, patch 40)" % (100 * float(p))
+
+
 def drafts_again(t, card):
     """drafts were tried first; the switches chosen since then can turn the result round (asked for in issue #45)"""
     a = t.a
     if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit or a.draft_min_p:
         return
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
-        t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, key="gen")
+        t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, NO_RULE, key="gen")
     if not t.counting and (not drafting(t, card) or t.on("--mtp") not in (None, 1)) or t.counting:
-        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, {"STRATA_CACHE_DRAFT": None}, **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
+        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, dict(NO_RULE, STRATA_CACHE_DRAFT=None), **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
+    if t.counting or not t.set(RULE):
+        t.go(by_rule("0.5") + ", now with the other settings", {"--mtp": 3, "--bridge": None, "--specfit": None}, {"STRATA_CACHE_DRAFT": None, RULE: "0.5"},
+             **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
 
 
 def last_word(t):
@@ -946,15 +956,16 @@ def tries(t, card, fill):
         for n in (1, 2) if a.quick else (1, 2, 3):
             if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}, **head) and n > 1:
                 break
-        for p in ("0.5",) if a.quick else ("0.5", "0.8"):  # Strata starts with 3 and 0.5 on every NVIDIA card
-            t.go("drafts: up to 3, the next only if the last was %s sure (Strata's rule, patch 40)" % p, {"--mtp": 3}, {"STRATA_DRAFT_MIN_P": p}, **head)
+        for p in ("0.5",) if a.quick else ("0.5", "0.8", "0.3"):  # Strata starts with 3 and 0.5 on every NVIDIA card
+            if p != "0.3" or t.counting or t.set(RULE) == "0.5":  # more drafts still, only where the stricter rule was not better
+                t.go(by_rule(p), {"--mtp": 3}, {RULE: p}, **head)
         if not a.quick:
             t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
-        t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None}, **WRITES)
+        t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
         if not a.quick:
-            t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, **head)
+            t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head)
             if not several:  # the engine does that on one card only
-                t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, OWN_DRAFTS[1])
+                t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1]))
     few = R.ram_gib() < R.FEW_RAM  # then the model does not fit the RAM, and what was measured with 31 GiB says less
     if a.quick:
         t.go(LATER[0], env=LATER[1])
