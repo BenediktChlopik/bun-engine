@@ -40,6 +40,8 @@ def serve(args):
         sys.exit("error: out of video memory")
     gen = 28 + {None: 0, "0": 0, "1": 3, "2": 2, "4": 0}.get(value("--mtp"), 1) + 2 * ("STRATA_DRAFTBRIDGE" in env) + 1.5 * (value("--vram-margin") == "256")
     gen += ({"512": -9} if lent else {"1024": -1, "dynamic": -9}).get(chunk, 0) + 10 * (env.get("STRATA_ROUTE_NEAR") == "1.5") + (env.get("STRATA_MOE_PREFETCH") == "1")
+    if "STRATA_CACHE_DRAFT" in env:  # drafts without layers (patch 42) are drafts by the model itself; without those the switch does nothing
+        gen += float(env.get("TEST_SKIP_GAIN", 0)) * {"20-35": 1, "12-35": 0.5, "28-35": 1.25}.get(env.get("STRATA_DRAFT_SKIP"), 0)
     gen -= 2 * (env.get("STRATA_PF_LEND") == "0" and chunk != "512")  # a bigger buffer of the prompts' own takes room from the experts
     gen += 1.5 * (env.get("STRATA_LEND_PREFILL") == "1") + 9 * ("STRATA_COPRUNE" in env) - 2 * ("STRATA_SWAP_DEFER" in env) - 3 * (env.get("STRATA_ADAPT_EVERY") == "4")
     reads = ({"512": 900, "1024": 420, "2048": 350} if lent else {"512": 350, "1024": 360, "2048": 420, "dynamic": 900})[chunk] * (1.4 if "STRATA_TURING_I8" in env else 1)
@@ -243,6 +245,15 @@ with tempfile.TemporaryDirectory() as d:
     check("--mtp 0 turns the draft off", "--mtp 0" in out and "--mtp 1" not in out, out)
     code, out = rusting("run", "--set", "STRATA_CACHE_DRAFT=2")
     check("drafts by the experts on the card alone (patch 08): no draft head", "--mtp" not in out, out)
+    code, out = rusting("run", "--draft-skip", "20-35")
+    check("--draft-skip: drafts by the model itself without those layers (patch 42), no draft head",
+          code == 0 and "STRATA_DRAFT_SKIP=20-35" in out and "STRATA_CACHE_DRAFT=2" in out and "--mtp" not in out, out)
+    code, out = rusting("run", "--draft-skip", "20-35", "--set", "STRATA_CACHE_DRAFT=4")
+    check("--draft-skip: your number of drafts stays", code == 0 and "STRATA_CACHE_DRAFT=4" in out and "STRATA_CACHE_DRAFT=2" not in out, out)
+    for wrong in (("--draft-skip", "0-5"), ("--draft-skip", "9-8"), ("--draft-skip", "20"), ("--draft-skip", "20-35", "--mtp", "1"), ("--draft-skip", "20-35", "--parallel", "2"),
+                  ("--draft-skip", "20-35", "--draft-min-p", "0.5")):
+        code, out = rusting("run", *wrong)
+        check("--draft-skip: %s is refused" % " ".join(wrong[1:]), code != 0 and "--draft-skip is A-B" in out, out)
     code, out = rusting("run", "--main", "0", "--port", "8200", "--ctx", "4096", "--mtp", "1", "--parallel", "2", "--", "--kv", "q8")
     check("options and engine options arrive",
           code == 0 and "cards=0 " in out and "--ctx 4096" in out and ":8200" in out and "--mtp 1 --parallel 2 --prefill-cpu --kv q8" in out, out)
@@ -386,11 +397,18 @@ with tempfile.TemporaryDirectory() as d:
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
     check("tune on a small card starts from gredo11dev's --chunk 512 (issue #23)", '"--chunk": "512"' in json.dumps(first), str(first) + out)
     check("tune from that start still tries the pieces as big as needed and their limits", all(x in out for x in ("pieces as big as each prompt needs", "up to 1024 tokens", "up to 4096 tokens", "in a buffer of their own")), out)
+    check("tune: drafts without layers are tried once where they are no faster, and the routing rule with the model's two strongest is only told",
+          "without its layers 20 to 35" in out and "12 to 35" not in out and "28 to 35" not in out and "the model's two strongest stay" in out
+          and "DRAFT_SKIP" not in tuned() and "ROUTE_NEAR" not in tuned(), tuned() + "\n" + out)
     lots = sorted(tuned().splitlines()[-1].split()) if tuned() else []
     code, each = rusting("tune", "--tokens", "8", "--fill", "0", "--each", **gredo)
     check("tune --each: every setting alone, more starts, and the same settings at the end as with several in a start", code == 0 and "these " in out and "these " not in each
           and each.count("\n[") > out.count("\n[") and lots and sorted(tuned().splitlines()[-1].split()) == lots, "%s\n%s\n%s" % (lots, tuned(), each))
 
+    code, skips = rusting("tune", "--tokens", "8", "--fill", "0", "--fresh", **dict(gredo, TEST_SKIP_GAIN="8"))
+    check("tune: where drafts without layers write faster, a longer and a shorter range are tried and the fastest is kept, without the draft head",
+          code == 0 and all(x in skips for x in ("20 to 35", "12 to 35", "28 to 35")) and "STRATA_DRAFT_SKIP=28-35" in tuned() and "STRATA_CACHE_DRAFT=2" in tuned()
+          and "--mtp 0" in tuned(), tuned() + "\n" + skips)
     code, few = rusting("tune", "--quick", "--tokens", "8", "--fill", "0", "--fresh", **dict(gredo, RUSTING_RAM_GIB="15.5"))
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
     check("tune with 16 GB of RAM starts from the bigger pieces that \"rusting run\" sets: the 512 were measured with 31 GiB", code == 0 and "--chunk" not in json.dumps(first)
