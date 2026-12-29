@@ -944,8 +944,9 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
     "strata": """bun-engine strata setup | run | tune | check | build | lookup   Qwen4-35B-A3B on Strata, the second engine:
 "start qwen --engine strata"; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
-    "rusting": """bun-engine rusting build | run | tune | check | calibrate   Qwen4 (and with --muse: Muse) on RustingStrata, the standard engine
-(run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
+    "rusting": """bun-engine rusting build | run | tune | check | load | calibrate   Qwen4 (and with --muse: Muse) on RustingStrata, the standard engine
+(load: how busy card and CPU are while a running server reads and writes, a minute or two;
+run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
 run --loops 2: every token twice through the middle layers, shorter thinking for less tok/s; "download loops" first;
 run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting")""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
@@ -2067,7 +2068,7 @@ def check_only(args):
 
 for row in (
         ("strata", "Qwen4 on Strata: setup | run | tune | check | build | lookup", of_script("strata.py")),
-        ("rusting", "Qwen4 on RustingStrata: build | run | tune | check | calibrate", of_script("rusting.py")),
+        ("rusting", "Qwen4 on RustingStrata: build | run | tune | check | load | calibrate", of_script("rusting.py")),
         ("muse", "Muse Glimmer (--fast, --strata, --glimmer15, ...)", muse),
         ("run", "llama.cpp, with the FPGA boards if there are any", llama_run),
         ("cluster", "one model on several GPUs and the boards", cluster),

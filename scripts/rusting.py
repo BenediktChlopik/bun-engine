@@ -97,6 +97,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      prompt take the time
        bin/bun-engine rusting check [run options]
                      do the settings of start-tuned.sh leave the answers unchanged? (three texts, up to four starts)
+       bin/bun-engine rusting load [--port N] [--fill N] [--tokens N]
+                     how busy this PC is while a server that runs already reads a prompt and writes: card, CPU, RAM, SSD, the experts on the
+                     card, and one chat against several at once ("start qwen --users 4"). A minute or two (benchmarks/load.py)
        bin/bun-engine rusting calibrate [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
                      the engine's own search over prompt pieces, draft counts and CPU threads, with prompts of up to 2048 tokens. It keeps
                      the result in ~/.cache/rusting_strata/, which every later run reads by itself. "tune" does not need it
@@ -797,6 +800,10 @@ if __name__ == "__main__":
     elif what in ("tune", "check"):
         import rusting_tune
         getattr(rusting_tune, what)(rest)
+    elif what == "load":
+        sys.path.append(ROOT + "/benchmarks")
+        import load
+        print(load.__doc__.strip()) if rest[:1] in (["-h"], ["--help"]) else load.main(rest)
     else:
         print(__doc__.strip())
         sys.exit(0 if what in ("-h", "--help") else 2)
