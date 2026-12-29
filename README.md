@@ -916,6 +916,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   It judges by one turn of an agent (4,000 tokens read, 500 written), so reading and writing count together, and says at the end whether **30 tok/s
   writing and 300 reading** are reached. Gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 
+  **It looks at speed only.** A setting is dropped if writing behind a long prompt gets more than about 3 % slower, or reading 5 to 10 %. What changes the answers noticeably is told, not taken, and `rusting check`
+  compares the answers afterwards; it does not judge whether they are good. **Not measured at all:** RAM and swap (only a warning when the figures jump), power, heat, how long the engine takes to start, and whether the
+  PC stays usable meanwhile. With 16 GB of RAM the first one matters: a setting can win by a little and swap more.
+
   **How long it takes** (changed on 29 December, after a full run on an RTX 2060 took [4 hours for 105 starts](#rtx-2060-measured) and about 95 of them changed nothing):
 
   - **Settings that mostly change nothing share a start,** five at once. Only if that start is faster or slower than the best one are they tried in halves, down to the single
@@ -1367,11 +1371,11 @@ Three ideas from papers, each in the form that needs no training (29 December 20
 
 ```bash
 bin/bun-engine start rusting                                      # the engine, port 8080
-bin/bun-engine rusting ahead --files ~/project                    # port 8081: point the coding agent at http://127.0.0.1:8081/v1
-curl -s http://127.0.0.1:8081/ahead                               # guesses right and wrong, seconds to the first word after each
+bin/bun-engine rusting ahead --port 8090 --files ~/project        # point the coding agent at http://127.0.0.1:8090/v1
+curl -s http://127.0.0.1:8090/ahead                               # guesses right and wrong, seconds to the first word after each
 ```
 
-`rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+Without `--port` it takes 8081, which `embed` uses too: the two do not run together that way. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
 A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
 It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
@@ -1831,6 +1835,20 @@ curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' 
 It takes about 1.5 GB of memory of its own ([measured](#3-this-fork-cpu-only) with random weights of the same size); `-- -fa on -ctk q8_0 -ctv q8_0` saves 0.4 GB more
 and changes the numbers a little (then embed all files again). `--gpu N` puts it on card N instead, which then has that much less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
+
+##### Better work from the model: what embeddings bring, and what JEPA does not
+
+Read on 29 December 2026, nothing of it measured here. In short: embeddings help by giving the model **the right text**; JEPA as a training method has not reliably improved a finished text model.
+
+| Idea | What was found | Here |
+|---|---|---|
+| **Search by meaning** beside `grep`; the model reads only the hits | [Cursor](https://cursor.com/blog/semsearch), the maker's own figures: 12.5 % more accurate answers about code on average (6.5 to 23.5 % by model), but only 0.3 % more code kept in daily use, 2.6 % with 1,000 files or more. Both searches together did best | the server `embed` exists; **an index and a tool for the coding agent do not**. It could pay twice, because reading prompts is [what takes the time](#bottlenecks) |
+| **Memory:** solved tasks and decisions as vectors, the similar ones go into the next prompt | the same technique; no figures looked up | not built |
+| **Several answers, the best one picked** from the model's inner states | [CLUE](https://arxiv.org/abs/2510.01591) needs no training, only earlier right and wrong solutions, and beats a model as judge. [Another study](https://arxiv.org/abs/2607.18553): a picker that sees only the surface of the answers does about as well | not built. Several answers take several times as long on a 6 GB card; for code, tests are the better judge |
+| **Noticing an agent that repeats itself,** by how alike its last steps are | an idea, no source | `pool talk` does it [between two models](#two-qwen4-talk-with-each-other), never run with the real ones |
+| **JEPA losses while fine-tuning** | [LLM-JEPA](https://arxiv.org/abs/2509.14252) reports clear gains. [A later audit](https://arxiv.org/abs/2605.15394) of 22 added training goals, JEPA among them, found none that holds up statistically (Llama 3.2 1B) | nothing to gain for a finished Qwen4 on these PCs. More: [research notes](<research_notes/JEPA Nutzen für bun engine/02_llm_inference.md>) |
+
+For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
 
 #### Speech (text to speech)
 
@@ -4829,6 +4847,8 @@ Low priority; [issue #1](https://github.com/BenediktChlopik/bun-engine/issues/1)
 
 - [ ] `bin/bun-engine download embed`, then `bin/bun-engine embed` ([steps](#embeddings-for-search-in-your-own-files)) serves
       Qwen3-Embedding-0.6B. Tried with a small stand-in model only: run it with the real one.
+- [ ] Search by meaning and a memory for the coding agent on top of it: an index of the project and a tool the agent can call beside `grep` ([why](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)).
+      First measure whether answers get better and how many tokens of reading it saves.
 
 ### 7. Speech
 
@@ -5193,6 +5213,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **What embeddings and JEPA can do for better answers** ([overview with sources](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)): search by meaning is the most promising, JEPA losses the least. Also written down: `rusting tune`
+  looks at speed only, not at RAM, swap or power. Documentation only.
 - **No pause of minutes when earlier thinking leaves a chat** ([what happens and what helps](#dropped-thinking), RustingStrata [patch 44](RUSTING_PATCHES.md), set by `rusting run` for Qwen4): the engine keeps the state behind your last message and
   reads the shorter chat while you read the answer. New: `start rusting --drop-thinking`, which saves the window. With the default nothing changes: the thinking stays and is not read again. **Run on a simulated card only.** After the update: `rusting build`.
 - **Research: thinking that leaves a chat** ([report, in German](<reports/Erhaltenes Denken ohne Neulesen.md>)): papers and code of other engines, and the likely cause of the long pauses in [issue #48](#gtx-1660-server-day).
