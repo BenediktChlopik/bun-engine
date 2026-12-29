@@ -266,6 +266,10 @@ got, asked = through(Answer(200, b'data: {"error": {"message": "context full", "
 check("among: an error of the engine itself is passed on", b"context full" in got and len(asked) == 1, got)
 got, asked = through(Answer(200, b'data: {"choices": [{"delta": {"tool_calls": [{"index": 0}]}}]}\n\n', GAME), Answer(200))
 check("among: a tool call that breaks off ends with an error", b"cannot be continued" in got and len(asked) == 1, got)
+desk = pools.Desk({"a": 1, "b": 2}, {"a": True, "b": False}, {"later"}, {"copy": "a"}, {}, {"a"}, {}, {"all": ["b", "a", "copy"]}, None)
+hi = {"messages": [{"role": "user", "content": "hi"}]}
+check("which servers a name asks", desk.route("copy", hi) == ("copy", [("a", 1)], None) and desk.route("all", hi)[1] == [("a", 1)] and desk.route("b", hi)[1] == [("b", 2)])
+check("... and which names it refuses", [desk.route(n, hi)[0] for n in ("later", "nobody", "")] == [503, 404, 404] and desk.route("all", {"messages": 5}) == (400, "not a chat"))
 with tempfile.TemporaryDirectory() as d:
     pools.Spread(d + "/speed").learn("a", 1, 400)
     check("among: the speeds are known after a restart, and a broken file does no harm", pools.Spread(d + "/speed").speed == {"a": [1000.0, 200.0]}

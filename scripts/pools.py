@@ -211,25 +211,27 @@ def groups_of(cfg):
     return out
 
 
-def plan(cfg, gpus, boards, phys):
-    """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
-    pools = cfg["pools"]
-    used_gpu, next_board, warnings = {}, 0, []
+def good_name(name):
+    return bool(name) and ":" not in name and "/" not in name
+
+
+def loaded_pools(cfg):
+    """({name: its settings} of every model that gets a server here, {model: its loaded copies}), with the cards of its GPU pool, or die"""
     groups = cfg.get("gpu_pools", {})
     for name, g in groups.items():
         if not isinstance(g, dict) or set(g) - {"gpus", "vram"} or not g.get("gpus"):
             die('gpu_pools: %s needs "gpus" and may have "vram"' % name)
-    for name, p in pools.items():
+    for name, p in cfg["pools"].items():
         if not isinstance(p.get("off", False), bool):
             die('%s: "off" is true or false' % name)
     away, spread = servers_of(cfg), groups_of(cfg)
     for name in [*away, *spread]:
-        if not name or ":" in name or "/" in name:
+        if not good_name(name):
             die('"%s": a name must not be empty or contain ":" or "/"' % name)
-    pools = {n: dict(p) for n, p in pools.items() if not p.get("off") and n not in away and n not in spread}
-    copies = {}  # {loaded model: its loaded copies}
+    pools = {n: dict(p) for n, p in cfg["pools"].items() if not p.get("off") and n not in away and n not in spread}
+    copies = {}
     for name, base in [(n, p["like"]) for n, p in pools.items() if "like" in p]:
-        if set(pools[name]) - {"like", "off"} or not name or ":" in name or "/" in name:
+        if set(pools[name]) - {"like", "off"} or not good_name(name):
             die('%s: a copy has only "like" and "off", and its name no ":" or "/"' % name)
         if not isinstance(base, str) or base not in pools or "like" in pools[base]:
             die('%s is a copy of "%s": that model has to be in the file, loaded, and no copy itself' % (name, base))
@@ -245,58 +247,75 @@ def plan(cfg, gpus, boards, phys):
             p["gpus"] = g["gpus"]
             if "vram" in g:
                 p.setdefault("vram", g["vram"])
+    return pools, copies
+
+
+def check_settings(name, p):
+    """die if the settings of a model do not fit its engine"""
+    if not good_name(name):
+        die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote"}
+    if unknown:
+        die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
+    engine = p.get("engine")
+    if engine not in ENGINES:
+        die("%s: engine must be one of %s" % (name, ", ".join(ENGINES)))
+    if not isinstance(p.get("gpus", []), list) or not all(map(number, p.get("gpus", []))) or not number(p.get("boards", 0)):
+        die('%s: "gpus" is a list of card numbers, "boards" a number' % name)
+    if not isinstance(p.get("args", []), list) or not all(isinstance(a, str) for a in p.get("args", [])):
+        die('%s: "args" is a list of strings' % name)
+    if "--port" in p.get("args", []):
+        die('%s: no "--port" in "args", the pools get their ports themselves' % name)
+    if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
+        die('%s: "remote" is http://ADDRESS:PORT of the other PC, for a model that writes text' % name)
+    if p.get("gpus") and engine not in GPU_ENGINES:
+        die("%s: the %s engine takes no GPU" % (name, engine))
+    if p.get("boards") and engine not in BOARD_ENGINES:
+        die("%s: the %s engine takes no board" % (name, engine))
+    if engine in ("strata", "rusting", "cluster", "muse") and not p.get("gpus"):
+        die("%s: the %s engine needs a GPU" % (name, engine))
+    if engine == "board" and not p.get("boards"):
+        die('%s: the board engine needs "boards"' % name)
+    if engine == "ternary" and not p.get("model"):
+        die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
+    if engine == "embed" and len(p.get("gpus", [])) > 1:
+        die("%s: the embed engine takes one GPU or none" % name)
+    if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
+        die('%s: "vram" is a number of MiB (at least 500), for llama.cpp (cluster, muse; pool add --llama), and not together with "--vram"' % name)
+    if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
+        die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
+
+
+def check_cards(pools, gpus):
+    """checks every model's settings and that no card is given away twice, or die; warnings about shared cards"""
+    used, warnings = {}, []
     for name, p in pools.items():
-        if not name or ":" in name or "/" in name:
-            die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-        unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote"}
-        if unknown:
-            die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
-        engine = p.get("engine")
-        if engine not in ENGINES:
-            die("%s: engine must be one of %s" % (name, ", ".join(ENGINES)))
-        if not isinstance(p.get("gpus", []), list) or not all(map(number, p.get("gpus", []))) or not number(p.get("boards", 0)):
-            die('%s: "gpus" is a list of card numbers, "boards" a number' % name)
-        if not isinstance(p.get("args", []), list) or not all(isinstance(a, str) for a in p.get("args", [])):
-            die('%s: "args" is a list of strings' % name)
-        if "--port" in p.get("args", []):
-            die('%s: no "--port" in "args", the pools get their ports themselves' % name)
-        if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
-            die('%s: "remote" is http://ADDRESS:PORT of the other PC, for a model that writes text' % name)
-        if p.get("gpus") and engine not in GPU_ENGINES:
-            die("%s: the %s engine takes no GPU" % (name, engine))
-        if p.get("boards") and engine not in BOARD_ENGINES:
-            die("%s: the %s engine takes no board" % (name, engine))
-        if engine in ("strata", "rusting", "cluster", "muse") and not p.get("gpus"):
-            die("%s: the %s engine needs a GPU" % (name, engine))
-        if engine == "board" and not p.get("boards"):
-            die('%s: the board engine needs "boards"' % name)
-        if engine == "ternary" and not p.get("model"):
-            die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
-        if engine == "embed" and len(p.get("gpus", [])) > 1:
-            die("%s: the embed engine takes one GPU or none" % name)
-        if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
-            die('%s: "vram" is a number of MiB (at least 500), for llama.cpp (cluster, muse; pool add --llama), and not together with "--vram"' % name)
-        if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
-            die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
+        check_settings(name, p)
         for g in p.get("gpus", []):
             if gpus is not None and g not in gpus:
                 die("%s: this PC has no GPU %d (it has %s)" % (name, g, ", ".join(map(str, gpus)) or "none"))
-            others = used_gpu.setdefault(g, [])
+            others = used.setdefault(g, [])
             if others and not ("vram" in p and all("vram" in pools[o] for o in others)):
                 die('GPU %d is in %s and in %s: give both a "vram" to share it' % (g, others[0], name))
             others.append(name)
-    for g, names in used_gpu.items():
+    for g, names in used.items():
         total = sum(pools[n].get("vram", 0) for n in names)
         if gpus is not None and total > gpus.get(g, total):
             die("GPU %d has %d MiB, %s ask for %d" % (g, gpus[g], " and ".join(names), total))
         if len(names) > 1:
             warnings.append("%s share GPU %d: each is slower while the other one computes" % (" and ".join(names), g))
+    return warnings
+
+
+def check_pc(pools, gpus, boards):
+    """is there enough RAM and are there enough boards? Warnings, or die"""
+    ram, warnings = ram_gib(), []
     big = [n for n, p in pools.items() if p["engine"] not in SMALL]
-    if len(big) > 1 and 0 < ram_gib() < 24:
-        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram_gib(), len(big)))
+    if len(big) > 1 and 0 < ram < 24:
+        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram, len(big)))
     own = [n for n, p in pools.items() if p["engine"] == "fpga"]
-    if own and 0 < ram_gib() < 30:
-        warnings.append("%s: the fpga engine reads a model file of 23.5 GB and wants 32 GB of RAM; this PC has %.0f GB" % (" and ".join(own), ram_gib()))
+    if own and 0 < ram < 30:
+        warnings.append("%s: the fpga engine reads a model file of 23.5 GB and wants 32 GB of RAM; this PC has %.0f GB" % (" and ".join(own), ram))
     if gpus is None:
         warnings.append("nvidia-smi does not answer: GPU numbers not checked")
     asked = sum(p.get("boards", 0) for p in pools.values())
@@ -304,76 +323,97 @@ def plan(cfg, gpus, boards, phys):
         die("%d board(s) asked for, this PC has %d" % (asked, boards))
     # Strata reads the experts from the model file (--ram file), which Linux keeps in RAM once for all models of that file
     qwen = [n for n, p in pools.items() if p["engine"] == "cluster" or p["engine"] == "strata" and keeps_copy(p.get("args", []))]
-    if len(qwen) > 1 and 0 < ram_gib() < 48:
-        warnings.append("%s: every Qwen4 model may keep its own copy of about 14 GB of expert weights in RAM; this PC has %.0f GB" % (" and ".join(qwen), ram_gib()))
+    if len(qwen) > 1 and 0 < ram < 48:
+        warnings.append("%s: every Qwen4 model may keep its own copy of about 14 GB of expert weights in RAM; this PC has %.0f GB" % (" and ".join(qwen), ram))
+    return warnings
 
+
+def share_cores(pools, phys):
+    """{name: its part of the physical cores}: "cores" of the file, the rest equally, or die"""
     fixed = {n: p["cores"] for n, p in pools.items() if "cores" in p}
     if not all(number(c) and c > 0 for c in fixed.values()):
         die('"cores" is a number of at least 1')
     free, others = len(phys) - sum(fixed.values()), len(pools) - len(fixed)
     if free < others:
         die("%d physical cores are not enough: %d are given away, %d pool(s) still need at least one" % (len(phys), sum(fixed.values()), others))
-
-    host, out, start = "127.0.0.1", [], 0
     share = [free // others + (i < free % others) for i in range(others)] if others else []
+    parts, start = {}, 0
+    for name in pools:
+        n = fixed.get(name) or share.pop(0)
+        parts[name], start = phys[start:start + n], start + n
+    return parts
+
+
+def launch(name, p, part, first_board, copies):
+    """(environment, command) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many"""
+    engine, host = p["engine"], "127.0.0.1"
+    mine, cards = p.get("gpus", []), p.get("boards", 0)
+    env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
+           "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
+    if cards:
+        env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % first_board
+    args = list(p.get("args", [])) or (rusting_tuned(mine) if engine == "rusting" else [])
+    if copies and engine != "rusting":
+        many = "--parallel" if engine == "strata" else "--users"
+        if many in args:
+            die('%s has copies: they set "%s", take it out of "args"' % (name, many))
+        args = [many, str(1 + copies)] + args
+    if "vram" in p:  # the cards of a pool are CUDA0, CUDA1, ... for its server
+        args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
+    cut = args.index("--") if "--" in args else len(args)
+    head, tail = args[:cut], args[cut:]
+    behind = head + ["--port", "{port}"] + tail
+    if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
+        env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
+        del env["CUDA_VISIBLE_DEVICES"]
+        cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + behind
+    elif engine == "rusting":  # it hides the other cards from the engine itself
+        env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
+        del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+        few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
+        if is_muse(p) and p.get("model"):
+            env["MUSE_MODEL"] = p["model"]
+        cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + behind
+    elif engine in ("cluster", "muse"):
+        cmd = LAUNCH + [engine] + behind
+        if engine == "muse" and p.get("model"):
+            env["MUSE_MODEL"] = p["model"]
+        if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
+            env["STRATA_INSTANCE"] = name
+    elif engine == "embed":  # on the CPU unless a card is named; it sets the variables of the card itself
+        del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+        cmd = LAUNCH + ["embed"] + (["--gpu", str(mine[0])] if mine else []) + behind
+    elif engine == "speak":
+        cmd = LAUNCH + ["speak", "--threads", str(len(part))] + behind
+    elif engine == "ternary":
+        cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
+    else:
+        env.update(BACKEND="fpga", GPU="0", NUMA="off", PORT="{port}", PREFILL_THREADS=str(sum(len(c) for _, c in part)),
+                   EXTRA_ARGS=" ".join(["--fpga-first", str(first_board)] + args))
+        env.pop("BUN_ENGINE_FPGA", None)
+        env["FPGA_IMAGES"] = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
+        cmd = BOARD + ["fg"]
+        if not cards:  # the same server, on the CPU alone
+            env.update(BACKEND="host", EXTRA_ARGS=" ".join(args))
+            del env["FPGA_IMAGES"]
+        if p.get("model"):
+            env["MODEL"] = p["model"]
+    env.update({k: str(v) for k, v in p.get("env", {}).items()})
+    return env, cmd
+
+
+def plan(cfg, gpus, boards, phys):
+    """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
+    pools, copies = loaded_pools(cfg)
+    warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
+    parts, out, board = share_cores(pools, phys), [], 0
     for name, p in pools.items():
-        engine, n = p["engine"], fixed.get(name) or share.pop(0)
-        part, start = phys[start:start + n], start + n
-        mine, cards = p.get("gpus", []), p.get("boards", 0)
-        env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
-               "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
-        if cards:
-            env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % next_board
-        args = list(p.get("args", [])) or (rusting_tuned(mine) if engine == "rusting" else [])
-        if name in copies and engine != "rusting":
-            many = "--parallel" if engine == "strata" else "--users"
-            if many in args:
-                die('%s has copies: they set "%s", take it out of "args"' % (name, many))
-            args = [many, str(1 + len(copies[name]))] + args
-        if "vram" in p:  # the cards of a pool are CUDA0, CUDA1, ... for its server
-            args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
-        cut = args.index("--") if "--" in args else len(args)
-        head, tail = args[:cut], args[cut:]
-        if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
-            env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
-            del env["CUDA_VISIBLE_DEVICES"]
-            cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + head + ["--port", "{port}"] + tail
-        elif engine == "rusting":  # it hides the other cards from the engine itself
-            env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
-            del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
-            few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
-            if is_muse(p) and p.get("model"):
-                env["MUSE_MODEL"] = p["model"]
-            cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + head + ["--port", "{port}"] + tail
-        elif engine in ("cluster", "muse"):
-            cmd = LAUNCH + [engine] + head + ["--port", "{port}"] + tail
-            if engine == "muse" and p.get("model"):
-                env["MUSE_MODEL"] = p["model"]
-            if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
-                env["STRATA_INSTANCE"] = name
-        elif engine == "embed":  # on the CPU unless a card is named; it sets the variables of the card itself
-            del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
-            cmd = LAUNCH + ["embed"] + (["--gpu", str(mine[0])] if mine else []) + head + ["--port", "{port}"] + tail
-        elif engine == "speak":
-            cmd = LAUNCH + ["speak", "--threads", str(len(part))] + head + ["--port", "{port}"] + tail
-        elif engine == "ternary":
-            cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
-        else:
-            env.update(BACKEND="fpga", GPU="0", NUMA="off", PORT="{port}", PREFILL_THREADS=str(sum(len(c) for _, c in part)),
-                       EXTRA_ARGS=" ".join(["--fpga-first", str(next_board)] + args))
-            env.pop("BUN_ENGINE_FPGA", None)
-            env["FPGA_IMAGES"] = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
-            cmd = BOARD + ["fg"]
-            if not cards:  # the same server, on the CPU alone
-                env.update(BACKEND="host", EXTRA_ARGS=" ".join(args))
-                del env["FPGA_IMAGES"]
-            if p.get("model"):
-                env["MODEL"] = p["model"]
-        env.update({k: str(v) for k, v in p.get("env", {}).items()})
-        next_board += cards
-        out.append({"name": name, "engine": engine, "gpus": mine, "boards": list(range(next_board - cards, next_board)),
+        part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
+        env, cmd = launch(name, p, part, board, many)
+        out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
-                    "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=len(copies.get(name, [])) if engine != "rusting" else 0)})  # another number of copies restarts the server
+                    "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server
+        board += cards
     return out, warnings
 
 
@@ -536,230 +576,288 @@ def remotes_of(cfg):
     return {n: p["remote"] for n, p in cfg["pools"].items() if p.get("remote") and not p.get("off")}
 
 
+class Pieces:
+    """a streamed answer on its way to the client. With `heard` only whole lines go on: another server could not complete a line that broke off"""
+
+    def __init__(self, heard):
+        self.heard, self.half = heard, b""
+
+    def add(self, chunk):
+        """what of it goes to the client now. OSError: the server says that its model is gone"""
+        if not self.heard:
+            return chunk
+        *lines, self.half = (self.half + chunk).split(b"\n")
+        for line in lines:
+            if cut_off(line):
+                raise OSError("its model is gone")
+            self.heard.add(line + b"\n")
+            self.heard.done |= line.startswith((b'data: {"error"', b"event: error"))  # its own error: another server would say the same
+        return b"".join(line + b"\n" for line in lines)
+
+    def end(self):
+        """the server closed: what is left for the client. OSError: the answer is not complete"""
+        if not self.heard:
+            return b""
+        if self.half:  # no line end behind the last line
+            self.heard.add(self.half)
+        if not self.heard.done:
+            raise OSError("the answer broke off")
+        return self.half
+
+
+def for_server(where, body, data):
+    """(headers, data) of a request to this server: on another PC with its key and its name for the model"""
+    headers = {"Content-Type": "application/json"}
+    if not isinstance(where, int):
+        if where[3]:
+            headers["Authorization"] = "Bearer " + where[3]
+        if where[4]:
+            data = json.dumps(dict(body, model=":".join([where[4]] + str(body.get("model") or "").split(":")[1:]))).encode()
+    return headers, data
+
+
+class Desk:
+    """what the address of the pools knows: which name is answered by which servers. The arguments are those of gate()"""
+
+    def __init__(self, ports, alive, off, like, far, ready, running, among, speeds):
+        self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
+        self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
+        self.lock, self.spread = threading.Lock(), Spread(speeds)
+
+    def count(self, name, n):
+        with self.lock:
+            self.running[name] = self.running.get(name, 0) + n
+
+    def answering(self):
+        """{every name: does it answer?}"""
+        out = {**self.alive, **{c: self.alive.get(m, False) for c, m in dict(self.like).items()}}
+        return {**out, **{n: any(out.get(x) for x in names) for n, names in dict(self.among).items()}}
+
+    def there(self, name):
+        """does the other PC of this model (remote.py) take requests?"""
+        base = dict(self.like).get(name, name)
+        return base in self.far and self.far[base].state == "ready"
+
+    def route(self, name, body):
+        """(name, [(server, where it is)] in the order they are asked, marks of the chat if they share the name), or (code, why not)"""
+        known, copies, groups, now = dict(self.ports), dict(self.like), dict(self.among), self.answering()
+        known.update({copy: known[base] for copy, base in copies.items() if base in known})
+        if not name and len(known) == 1:
+            name = next(iter(known))
+        if name in self.off:
+            return 503, "the pool %s is not loaded" % name
+        if name not in known and name not in groups:
+            return 404, '"model" must be one of: ' + ", ".join([*known, *groups])
+        if name not in groups:
+            server = copies.get(name, name)
+            return name, [(server, known[server])], None
+        try:
+            marks = self.spread.marks(body)
+        except (TypeError, ValueError):
+            return 400, "not a chat"
+        there = dict.fromkeys(copies.get(n, n) for n in groups[name] if n in known and (now.get(n) or self.there(n)))
+        return name, [(s, known[s]) for s in self.spread.order(list(there), marks)], marks
+
+
+class Handler(BaseHTTPRequestHandler):
+    """one request at the address of the pools. gate() makes a class of it with these four"""
+    desk = open_door = only = about = None
+    protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
+    timeout = 600
+
+    def setup(self):
+        users.watch_peer(self.request)
+        super().setup()
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, code, value):
+        data = json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def refuse(self, code, text):
+        self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
+
+    def allowed(self):
+        if self.open_door:
+            return True
+        given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        return any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if self.open_door and not users.this_pc(self.headers):
+            return self.refuse(403, users.FOREIGN)
+        if path == "/health":
+            return self.answer(200, {"status": "ok", **self.about(), "pools": self.desk.answering()})
+        if not self.allowed():
+            return self.refuse(401, "unknown key")
+        if path != "/v1/models":
+            return self.refuse(404, "not available here")
+        self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in self.desk.answering().items() if on or self.desk.there(n)]})
+
+    def read_body(self):
+        """(the name it asks for, the request, its bytes), or None: refused"""
+        if self.open_door and not users.this_pc(self.headers):
+            return self.refuse(403, users.FOREIGN)
+        if not self.allowed():
+            return self.refuse(401, "unknown key")
+        if self.path.split("?")[0] not in GENERATE:
+            return self.refuse(404, "not available here")
+        n = self.headers.get("Content-Length", "")
+        if not n.isdigit() or int(n) > users.MAX_BODY:
+            return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
+        data = self.rfile.read(int(n))
+        try:
+            body = json.loads(data)
+            model = body.get("model") or ""
+            name = self.only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
+        except (ValueError, AttributeError):
+            return self.refuse(400, "not a JSON object")
+        return name, body, data
+
+    def do_POST(self):
+        got = self.read_body()
+        if not got:
+            return
+        name, body, data = got
+        way = self.desk.route(name, body)
+        if len(way) == 2:
+            return self.refuse(*way)
+        (name, servers, marks), spread, started = way, self.desk.spread, False
+        for i, (server, where) in enumerate(servers):
+            watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
+            if marks:
+                spread.begin(server, marks)
+            try:
+                left = self.turn(server, where, name, body, data, i + 1 < len(servers), started, watch)
+            finally:
+                if marks:
+                    spread.end(server)
+            if not left:
+                return
+            if left[0] is not body:
+                data = json.dumps(left[0]).encode()
+            body, started = left
+        self.fail(started, "the pool %s is not running" % name)
+
+    def turn(self, server, where, name, body, data, more, started, watch=None):
+        """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
+        (request, has the client got a part of the answer?). more: there is a next one"""
+        desk = self.desk
+        other = desk.far.get(server)
+        if other and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
+            left = other.answer(self, self.path, body)
+            if not left:
+                return None
+            body, started = left
+            if body is None:
+                return self.fail(started, NO_REST)
+            data, watch = json.dumps(body).encode(), None
+        if not desk.alive.get(server):
+            return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
+        desk.count(server, 1)
+        try:
+            return self.relay(server, where, data, started, name, body, more, watch)
+        finally:
+            desk.count(server, -1)
+
+    def head(self, kind, code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.end_headers()
+
+    def fail(self, started, text):
+        if not started:
+            return self.refuse(503, text)
+        try:  # the client is reading a stream already
+            self.wfile.write(b"data: %s\n\n" % json.dumps({"error": {"message": text, "type": "server_error", "code": 503}}).encode())
+        except OSError:
+            pass
+
+    def send(self, data):
+        try:
+            self.wfile.write(data)
+            self.wfile.flush()
+        except OSError:
+            raise remote.ClientGone
+
+    def relay(self, server, where, data, started, name, body, more, watch=None):
+        """the answer of that server goes to the client. None: done; else as turn(): it is not there, or its answer broke off (a game on that PC,
+        the network) and the next server goes on with it"""
+        headers, data = for_server(where, body, data)
+        path, upstream = self.path.split("?")[0], None
+        # what the client has got of a streamed answer, so that another server can go on with it
+        heard = remote.Heard(path) if more and body.get("stream") is True and path in remote.TEXT else None
+        try:
+            upstream = connect(where)
+            upstream.request("POST", self.path, data, headers)
+            r = users.answer_for(self.connection, upstream)
+            if not r:
+                return None
+            if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
+                return body, started
+            if started and r.status != 200:
+                return self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
+            if r.status != 200:
+                heard = watch = None
+            if not started:
+                try:
+                    self.head(r.getheader("Content-Type", "application/json"), r.status)
+                except OSError:
+                    raise remote.ClientGone
+                started = True
+            pieces = Pieces(heard)
+            while chunk := r.read1(65536):
+                chunk = pieces.add(chunk)
+                self.send(chunk)
+                if watch:
+                    watch.add(chunk)
+            if last := pieces.end():
+                self.send(last)
+            if watch:
+                watch.end()
+        except remote.ClientGone:
+            return None  # closing our side stops the engine's answer
+        except (OSError, http.client.HTTPException):
+            return self.broke_off(server, where, name, body, more, started, heard)
+        finally:
+            if upstream:
+                upstream.close()
+        return None
+
+    def broke_off(self, server, where, name, body, more, started, heard):
+        """the server is not there or stopped in the middle: as relay()"""
+        if heard and heard.done:
+            return None
+        if not isinstance(where, int) and not (heard and heard.steps):
+            self.desk.alive[server] = False  # until it answers again (up)
+        if more and not started:
+            return body, False
+        if not heard:
+            return self.fail(started, "the pool %s does not answer yet" % name)
+        rest = heard.rest(body)
+        if rest is None:
+            return self.fail(True, NO_REST)
+        print("%-8s: broke off, the next one goes on" % server, flush=True)
+        return rest, True
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+
 def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None):
     """one address for all pools; ports: {name: port, or an entry of servers_of()}, alive: {name: bool}, off: names that are not loaded, like: {copy: model},
     far: {name: remote.Remote}, ready: names that answer, running: {name: requests at work}, among: {name: the names behind it}. up() changes them while
     it serves. speeds: a file that keeps how fast they are. only: every request is for this model; about(): more for /health"""
-    like, far, running, among = [{} if x is None else x for x in (like, far, running, among)]
-    counting, spread = threading.Lock(), Spread(speeds)
-
-    def count(name, n):
-        with counting:
-            running[name] = running.get(name, 0) + n
-
-    def answering():
-        """{every name: does it answer?}"""
-        out = {**alive, **{c: alive.get(m, False) for c, m in dict(like).items()}}
-        return {**out, **{n: any(out.get(x) for x in names) for n, names in dict(among).items()}}
-
-    def there(name):
-        """does the other PC of this model (remote.py) take requests?"""
-        base = dict(like).get(name, name)
-        return base in far and far[base].state == "ready"
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
-        timeout = 600
-
-        def setup(self):
-            users.watch_peer(self.request)
-            super().setup()
-
-        def log_message(self, *a):
-            pass
-
-        def answer(self, code, value):
-            data = json.dumps(value).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def refuse(self, code, text):
-            self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
-
-        def allowed(self):
-            if open_door:
-                return True
-            given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-            return any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
-
-        def do_GET(self):
-            path = self.path.split("?")[0]
-            if open_door and not users.this_pc(self.headers):
-                return self.refuse(403, users.FOREIGN)
-            if path == "/health":
-                return self.answer(200, {"status": "ok", **about(), "pools": answering()})
-            if not self.allowed():
-                return self.refuse(401, "unknown key")
-            if path != "/v1/models":
-                return self.refuse(404, "not available here")
-            self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in answering().items() if on or there(n)]})
-
-        def do_POST(self):
-            if open_door and not users.this_pc(self.headers):
-                return self.refuse(403, users.FOREIGN)
-            if not self.allowed():
-                return self.refuse(401, "unknown key")
-            if self.path.split("?")[0] not in GENERATE:
-                return self.refuse(404, "not available here")
-            n = self.headers.get("Content-Length", "")
-            if not n.isdigit() or int(n) > users.MAX_BODY:
-                return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
-            data = self.rfile.read(int(n))
-            try:
-                body = json.loads(data)
-                model = body.get("model") or ""
-                name = only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
-            except (ValueError, AttributeError):
-                return self.refuse(400, "not a JSON object")
-            known, copies, groups, now = dict(ports), dict(like), dict(among), answering()
-            known.update({copy: known[base] for copy, base in copies.items() if base in known})
-            if not name and len(known) == 1:
-                name = next(iter(known))
-            if name in off:
-                return self.refuse(503, "the pool %s is not loaded" % name)
-            if name not in known and name not in groups:
-                return self.refuse(404, '"model" must be one of: ' + ", ".join([*known, *groups]))
-            servers, marks = [copies.get(name, name)], None
-            if name in groups:
-                try:
-                    marks = spread.marks(body)
-                except (TypeError, ValueError):
-                    return self.refuse(400, "not a chat")
-                servers = spread.order(list(dict.fromkeys(copies.get(n, n) for n in groups[name] if n in known and (now.get(n) or there(n)))), marks)
-            started = False
-            for i, server in enumerate(servers):
-                watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
-                if marks:
-                    spread.begin(server, marks)
-                try:
-                    left = self.turn(server, known[server], name, body, data, i + 1 < len(servers), started, watch)
-                finally:
-                    if marks:
-                        spread.end(server)
-                if not left:
-                    return
-                if left[0] is not body:
-                    data = json.dumps(left[0]).encode()
-                body, started = left
-            self.fail(started, "the pool %s is not running" % name)
-
-        def turn(self, server, where, name, body, data, more, started, watch=None):
-            """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
-            (request, has the client got a part of the answer?). more: there is a next one"""
-            other = far.get(server)
-            if other and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, running.get(server, 0) if server in ready else None):
-                left = other.answer(self, self.path, body)
-                if not left:
-                    return None
-                body, started = left
-                if body is None:
-                    return self.fail(started, NO_REST)
-                data, watch = json.dumps(body).encode(), None
-            if not alive.get(server):
-                return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
-            count(server, 1)
-            try:
-                return self.relay(server, where, data, started, name, body, more, watch)
-            finally:
-                count(server, -1)
-
-        def head(self, kind, code=200):
-            self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.end_headers()
-
-        def fail(self, started, text):
-            if not started:
-                return self.refuse(503, text)
-            try:  # the client is reading a stream already
-                self.wfile.write(b"data: %s\n\n" % json.dumps({"error": {"message": text, "type": "server_error", "code": 503}}).encode())
-            except OSError:
-                pass
-
-        def relay(self, server, where, data, started, name, body, more, watch=None):
-            """the answer of that server goes to the client. None: done; else as turn(): it is not there, or its answer broke off (a game on that PC,
-            the network) and the next server goes on with it"""
-            headers = {"Content-Type": "application/json"}
-            if not isinstance(where, int):  # on another PC: its key, its name for the model
-                if where[3]:
-                    headers["Authorization"] = "Bearer " + where[3]
-                if where[4]:
-                    data = json.dumps(dict(body, model=":".join([where[4]] + str(body.get("model") or "").split(":")[1:]))).encode()
-            upstream, half = None, b""
-            # what the client has got of a streamed answer, so that another server can go on with it
-            heard = remote.Heard(self.path.split("?")[0]) if more and body.get("stream") is True and self.path.split("?")[0] in remote.TEXT else None
-
-            def send(work, *a):
-                try:
-                    work(*a)
-                except OSError:
-                    raise remote.ClientGone
-
-            try:
-                upstream = connect(where)
-                upstream.request("POST", self.path, data, headers)
-                r = users.answer_for(self.connection, upstream)
-                if not r:
-                    return None
-                if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
-                    return body, started
-                if started and r.status != 200:
-                    return self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
-                if r.status != 200:
-                    heard = watch = None
-                if not started:
-                    send(self.head, r.getheader("Content-Type", "application/json"), r.status)
-                    started = True
-                while chunk := r.read1(65536):
-                    if heard:  # whole lines only: a line that breaks off could not be completed by another server
-                        *lines, half = (half + chunk).split(b"\n")
-                        chunk = b""
-                        for line in lines:
-                            if cut_off(line):
-                                raise OSError("its model is gone")
-                            heard.add(line + b"\n")
-                            heard.done |= line.startswith((b'data: {"error"', b"event: error"))  # its own error: another server would say the same
-                            chunk += line + b"\n"
-                    send(self.wfile.write, chunk)
-                    send(self.wfile.flush)
-                    if watch:
-                        watch.add(chunk)
-                if heard and half:  # no line end behind the last line
-                    heard.add(half)
-                    if heard.done:
-                        send(self.wfile.write, half)
-                if heard and not heard.done:
-                    raise OSError("the answer broke off")
-                if watch:
-                    watch.end()
-            except remote.ClientGone:
-                return None  # closing our side stops the engine's answer
-            except (OSError, http.client.HTTPException):
-                if heard and heard.done:
-                    return None
-                if not isinstance(where, int) and not (heard and heard.steps):
-                    alive[server] = False  # until it answers again (up)
-                if more and not started:
-                    return body, False
-                if heard:
-                    rest = heard.rest(body)
-                    if rest is None:
-                        return self.fail(True, NO_REST)
-                    print("%-8s: broke off, the next one goes on" % server, flush=True)
-                    return rest, True
-                self.fail(started, "the pool %s does not answer yet" % name)
-            finally:
-                if upstream:
-                    upstream.close()
-            return None
-
-    class Server(ThreadingHTTPServer):
-        daemon_threads = True
-
-    return Server(address, Handler)
+    desk = Desk(ports, alive, off, like, far, ready, running, among, speeds)
+    return Server(address, type("Gate", (Handler,), {"desk": desk, "open_door": open_door, "only": only, "about": staticmethod(about)}))
 
 
 def proc_stat(pid):
@@ -800,29 +898,142 @@ def stays(running, new):
     return running["spec"] == new["spec"] and running["boards"] == new["boards"] and running["cores"] <= new["cores"]
 
 
+class Running:
+    """the models that run for a file, and what their address (gate) reads while it serves"""
+
+    def __init__(self, cfg, state):
+        """state: a file that says what runs, for bin/bun-engine, or None"""
+        self.cfg, self.state, self.written = cfg, state, None
+        self.ports, self.alive, self.models, self.ready, self.far = {}, {}, {}, set(), {}  # models: {name: {"job", "proc", "start"}}
+        self.off, self.like, self.among, self.elsewhere = set(), {}, {}, {}
+        self.seq, self.error = 0, None
+        self.names()
+        self.other_servers()
+
+    def names(self):
+        """the names of the file that need no server of their own"""
+        for have, want in ((self.off, {n for n, p in self.cfg["pools"].items() if p.get("off")}), (self.like, copies_of(self.cfg)), (self.among, groups_of(self.cfg))):
+            have.clear()
+            have.update(want)
+
+    def forget_servers(self):
+        """servers on other PCs that are no longer in the file"""
+        new = servers_of(self.cfg)
+        for n in [n for n in self.elsewhere if n not in new]:
+            del self.elsewhere[n], self.ports[n], self.alive[n]
+
+    def other_servers(self):
+        """servers on other PCs that the file names now; whether they answer look() finds out"""
+        new = servers_of(self.cfg)
+        for n in new:
+            self.alive.setdefault(n, False)
+        self.elsewhere.update(new)
+        self.ports.update(new)
+
+    def other_pcs(self):
+        """PCs that have the same model as one here ("remote")"""
+        want = remotes_of(self.cfg)
+        for n in [n for n in self.far if want.get(n) != self.far[n].url]:
+            self.far.pop(n).closed = True
+        for n in set(want) - set(self.far):
+            self.far[n] = remote.Remote(n, want[n])
+
+    def look(self):
+        """do the servers on other PCs answer? For a thread of its own"""
+        while True:
+            for name, where in dict(self.elsewhere).items():
+                now = answers(where)
+                if self.elsewhere.get(name) == where:
+                    if now != self.alive.get(name):
+                        print("%s: %s on %s:%d" % ("ready   " if now else "away    ", name, where[1], where[2]), flush=True)
+                    self.alive[name] = now
+            time.sleep(5)
+
+    def publish(self):
+        if not self.state:
+            return
+        now = {"pid": os.getpid(), "seq": self.seq, "error": self.error, "models": {n: {
+            "state": "ended" if not self.alive[n] else "ready" if n in self.ready else "loading",
+            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], **({"remote": self.far[n].state} if n in self.far else {})}
+            for n, m in self.models.items()},
+            "far": {n: "ready" if self.alive[n] else "away" for n in dict(self.elsewhere)}}
+        if now != self.written:
+            with open(self.state + ".tmp", "w") as f:
+                json.dump(now, f)
+            os.replace(self.state + ".tmp", self.state)
+            self.written = now
+
+    def load(self, job):
+        name, free = job["name"], users.free_port()
+        while free in [x if isinstance(x, int) else x[2] for x in self.ports.values()]:
+            free = users.free_port()
+        fill = str(free)
+        env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
+        cmd = ["taskset", "-c", job["cpus"]] + [a.replace("{port}", fill) for a in job["cmd"]]
+        proc = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
+        self.ports[name], self.alive[name] = free, True
+        self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
+        self.ready.discard(name)
+        self.publish()
+
+    def change(self, jobs):
+        """make what runs match the file: stop what is gone, changed or ended, then start what is missing"""
+        new = {j["name"]: j for j in jobs}
+        keep = {n for n, m in self.models.items() if n in new and self.alive[n] and stays(m["job"], new[n])}
+        leave = [n for n in self.models if n not in keep]
+        for n in leave:
+            self.alive[n] = False
+            print("stopping: %s" % n, flush=True)
+        end([self.models[n]["proc"] for n in leave])
+        for n in leave:
+            self.ready.discard(n)
+            del self.models[n], self.ports[n], self.alive[n]
+        held = {int(c) for n in keep for c in self.models[n]["job"]["cpus"].split(",")}
+        phys = dual.cores()
+        for n, job in new.items():
+            if n not in keep:
+                part = [c for c in phys if not held & set(c[1])][:job["cores"]]
+                held.update(c for _, cpus in part for c in cpus)
+                self.load(dict(job, cpus=dual.cpu_list(part)))
+
+    def read_again(self, path, llama):
+        """the file changed. One that does not fit changes nothing but the error in the state"""
+        try:
+            cfg, jobs, warnings = planned(path, llama)
+        except SystemExit as e:
+            self.error = str(e)
+            print(self.error, flush=True)
+        else:
+            self.cfg, self.error = cfg, None
+            show(jobs, warnings)
+            self.names()
+            self.forget_servers()  # before change(): a model may take over the name
+            self.change(jobs)
+            self.other_servers()  # behind it: and the other way round
+            self.other_pcs()
+        self.seq += 1
+
+    def check(self):
+        """which models ended, which are ready?"""
+        for name, m in self.models.items():
+            if self.alive[name] and m["proc"].poll() is not None:
+                self.alive[name] = False
+                self.ready.discard(name)
+                print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
+            elif self.alive[name] and name not in self.ready and dual.healthy(self.ports[name]):
+                self.ready.add(name)
+                print("ready   : %s" % name, flush=True)
+
+
 def up(cfg, jobs, path, llama=False):
     port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         die("make keys before you open this to the network: bin/bun-engine users add NAME")
     state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
-    ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
-    like, among, far, models, ready = copies_of(cfg), groups_of(cfg), {}, {}, set()  # models: {name: {"job", "proc", "start"}}
-    elsewhere = servers_of(cfg)
-    ports.update(elsewhere)
-    alive.update(dict.fromkeys(elsewhere, False))
-    door = gate((host, port), ports, alive, open_door, off, like, far, ready, among=among, speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded
-
-    def look():
-        """do the servers on other PCs answer?"""
-        while True:
-            for name, where in dict(elsewhere).items():
-                now = answers(where)
-                if elsewhere.get(name) == where:
-                    if now != alive.get(name):
-                        print("%s: %s on %s:%d" % ("ready   " if now else "away    ", name, where[1], where[2]), flush=True)
-                    alive[name] = now
-            time.sleep(5)
+    run = Running(cfg, state)
+    door = gate((host, port), run.ports, run.alive, open_door, run.off, run.like, run.far, run.ready, among=run.among,
+                speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded
 
     def interrupted(*_):
         raise KeyboardInterrupt
@@ -833,105 +1044,19 @@ def up(cfg, jobs, path, llama=False):
         signal.signal(signal.SIGHUP, lambda *_: wanted.append(1))
     elif signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # a closed terminal must not leave the models behind
         signal.signal(signal.SIGHUP, interrupted)
-    seq, error, written = 0, None, None
-
-    def publish():
-        nonlocal written
-        if not state:
-            return
-        now = {"pid": os.getpid(), "seq": seq, "error": error, "models": {n: {
-            "state": "ended" if not alive[n] else "ready" if n in ready else "loading",
-            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], **({"remote": far[n].state} if n in far else {})} for n, m in models.items()},
-            "far": {n: "ready" if alive[n] else "away" for n in dict(elsewhere)}}
-        if now != written:
-            with open(state + ".tmp", "w") as f:
-                json.dump(now, f)
-            os.replace(state + ".tmp", state)
-            written = now
-
-    def load(job):
-        name, free = job["name"], users.free_port()
-        while free in [x if isinstance(x, int) else x[2] for x in ports.values()]:
-            free = users.free_port()
-        fill = str(free)
-        env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
-        cmd = ["taskset", "-c", job["cpus"]] + [a.replace("{port}", fill) for a in job["cmd"]]
-        proc = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
-        ports[name], alive[name] = free, True
-        models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
-        ready.discard(name)
-        publish()
-
-    def other_pcs():
-        want = remotes_of(cfg)
-        for n in [n for n in far if want.get(n) != far[n].url]:
-            far.pop(n).closed = True
-        for n in set(want) - set(far):
-            far[n] = remote.Remote(n, want[n])
-
-    def change(jobs):
-        """make what runs match the file: stop what is gone, changed or ended, then start what is missing"""
-        new = {j["name"]: j for j in jobs}
-        keep = {n for n, m in models.items() if n in new and alive[n] and stays(m["job"], new[n])}
-        leave = [n for n in models if n not in keep]
-        for n in leave:
-            alive[n] = False
-            print("stopping: %s" % n, flush=True)
-        end([models[n]["proc"] for n in leave])
-        for n in leave:
-            ready.discard(n)
-            del models[n], ports[n], alive[n]
-        phys = dual.cores()
-        held = {int(c) for n in keep for c in models[n]["job"]["cpus"].split(",")}
-        for n, job in new.items():
-            if n not in keep:
-                part = [c for c in phys if not held & set(c[1])][:job["cores"]]
-                held.update(c for _, cpus in part for c in cpus)
-                load(dict(job, cpus=dual.cpu_list(part)))
-
     try:
         for j in jobs:
-            load(j)
-        other_pcs()
+            run.load(j)
+        run.other_pcs()
         threading.Thread(target=door.serve_forever, daemon=True).start()
-        threading.Thread(target=look, daemon=True).start()
-        print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join([*ports, *among])), flush=True)
-        while state or elsewhere or any(alive.values()):  # under bun-engine the address stays up with nothing loaded
+        threading.Thread(target=run.look, daemon=True).start()
+        print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join([*run.ports, *run.among])), flush=True)
+        while state or run.elsewhere or any(run.alive.values()):  # under bun-engine the address stays up with nothing loaded
             if wanted:
                 wanted.clear()
-                try:
-                    cfg, jobs, warnings = planned(path, llama)
-                except SystemExit as e:
-                    error = str(e)
-                    print(error, flush=True)
-                else:
-                    error = None
-                    show(jobs, warnings)
-                    off.clear()
-                    off.update(n for n, p in cfg["pools"].items() if p.get("off"))
-                    like.clear()
-                    like.update(copies_of(cfg))
-                    among.clear()
-                    among.update(groups_of(cfg))
-                    new = servers_of(cfg)
-                    for n in [n for n in elsewhere if n not in new]:
-                        del elsewhere[n], ports[n], alive[n]
-                    change(jobs)
-                    for n in new:
-                        alive.setdefault(n, False)
-                    elsewhere.update(new)
-                    ports.update(new)
-                    other_pcs()
-                seq += 1
-            for name, m in models.items():
-                if alive[name] and m["proc"].poll() is not None:
-                    alive[name] = False
-                    ready.discard(name)
-                    print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
-                elif alive[name] and name not in ready and dual.healthy(ports[name]):
-                    ready.add(name)
-                    print("ready   : %s" % name, flush=True)
-            publish()
+                run.read_again(path, llama)
+            run.check()
+            run.publish()
             time.sleep(1 if not state else 0.3)
         die("every pool has ended")
     except KeyboardInterrupt:
@@ -939,7 +1064,7 @@ def up(cfg, jobs, path, llama=False):
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        end([m["proc"] for m in models.values()])
+        end([m["proc"] for m in run.models.values()])
 
 
 def planned(path, llama):
