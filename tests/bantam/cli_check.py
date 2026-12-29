@@ -892,7 +892,15 @@ def main():
             port = free_port()
             r = cli("start", "qwen", "--port", port, "--ctx", "8192")
             check("qwen: with the settings of rusting tune", r.returncode == 0 and started() == ["rusting", "run", "--kv", "q4", "--port", port, "--ctx", "8192"], r.stdout + r.stderr)
+            check("... and says that an older version found them", "by an older version" in r.stdout, r.stdout + r.stderr)
             cli("stop")
+            newest = max(int(f[:2]) for f in os.listdir(ROOT + "/patches/rustingstrata") if f.endswith(".patch"))
+            for n, said in ((newest, False), (newest - 1, True)):
+                with open(tuned, "w") as f:
+                    f.write("#!/usr/bin/env bash\n# writes 30   (patches up to %d)\n exec %s rusting run --kv q4 \"$@\"\n" % (n, env["BUN_ENGINE_LAUNCH"]))
+                r = cli("start", "qwen", "--port", port)
+                check("... with %d newer patches %s" % (newest - n, "it says so" if said else "nothing is said"), ("before 1 newer patch" in r.stdout) == said and ("were found" in r.stdout) == said, r.stdout + r.stderr)
+                cli("stop")
             with open(tuned, "w") as f:
                 f.write("#!/usr/bin/env bash\n# tuned\n exec %s rusting run -- --stats \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
             r = cli("start", "qwen", "--port", port)

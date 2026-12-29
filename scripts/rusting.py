@@ -173,6 +173,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binaries  # noqa: E402
 import engines  # noqa: E402
 import qwen4_files  # noqa: E402
+import ram  # noqa: E402
 from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -201,8 +202,10 @@ LONG_MIDDLE = (("--kv", "q8"), ("--chunk", "dynamic"))
 FEW_RAM = 24  # GiB: below it the window of a small card is in 4 bits, because the RAM runs out before the card does
 # patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
 # the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12); a step of writing in fewer launches (28);
-# a reply and the last turn's start stay read, also with --parallel (29)
-SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1"}
+# a reply and the last turn's start stay read, also with --parallel (29); the SSD is asked early for the experts that a prompt needs, and side requests
+# below 2048 tokens leave the RAM before a long chat does (49)
+SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1",
+             "STRATA_SSD_ASK": "1", "STRATA_KEEP_LONG": "2048"}
 SLOT_DRAFTS = {"STRATA_PARALLEL_DRAFTS": "1", "STRATA_MTP_WINDOW": "32768"}  # with --parallel: a chat that writes alone drafts (31)
 # with a window that lies in RAM: its RAM grows with the chat (14), the draft head keeps 32768 tokens (15), prompts borrow the experts' room (16)
 LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "4096"}
@@ -638,17 +641,14 @@ def ready_to_run(ds=False, muses=False):
 def ram_gib():
     if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
         return float(os.environ["RUSTING_RAM_GIB"])
-    with open("/proc/meminfo") as f:
-        return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
+    return ram.total()
 
 
 def ram_now():
     """(GiB of RAM in this PC, GiB that a new program can get now)"""
     if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
         return (float(os.environ["RUSTING_RAM_GIB"]),) * 2
-    with open("/proc/meminfo") as f:
-        kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
-    return kb["MemTotal"] / 2**20, kb.get("MemAvailable", kb["MemTotal"]) / 2**20
+    return ram.total(), ram.available()
 
 
 def ram_plan(file, cards, tokens, kv, in_ram):
@@ -660,6 +660,11 @@ def ram_plan(file, cards, tokens, kv, in_ram):
     need = max(weights - on_card, 0) + (min(tokens, WINDOW_COUNTED) * each if in_ram else 0)
     total, free = ram_now()
     return need, min(total - SYSTEM_RAM, free) - need
+
+
+def window_grows(tokens, kv, in_ram):
+    """GiB that the window still takes beside what ram_plan counts, once the chats fill it"""
+    return max(tokens - WINDOW_COUNTED, 0) * KV_BYTES.get(kv, KV_BYTES["f16"]) / 2**30 if in_ram else 0
 
 
 def ram_words(need, spare):
@@ -868,7 +873,9 @@ def start(argv, what):
             # for them, because the experts would go to the SSD instead (issue #45: 4 to 5 GiB of swap in use on a laptop with 15.4 GiB)
             if ram_gib() < FEW_RAM and not given("--cache-ram"):
                 most = 1024 if os.environ.get("RUSTING_INSTANCE") else 2048  # less in the pool, where another model may run beside it
-                cache = min(most, max(256, int(spare * 1024) // 256 * 256))
+                whole = lambda gib: min(most, max(256, int(gib * 1024) // 256 * 256))
+                # A full window wants its room too; for a chat that far the ones put aside give way, but not below 1 GB as long as the model fits
+                cache = max(whole(spare - window_grows(a.ctx * many, value("--kv"), given("--kv-host"))), min(whole(spare), 1024))
                 cmd += ["--cache-ram", str(cache)]
                 if cache < most:
                     ram_says += "%schats put aside get %d instead of %d MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)" % ("; " if ram_says else "", cache, most)

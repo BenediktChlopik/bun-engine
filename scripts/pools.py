@@ -62,6 +62,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
 import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
 import engine_choice  # noqa: E402  the settings of Qwen4 on llama.cpp
+import ram  # noqa: E402
 import remote  # noqa: E402  the same model on another PC
 import users  # noqa: E402  keys, free_port(), hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
@@ -143,11 +144,7 @@ def keeps_copy(args):
 
 def ram_gib():
     """0 if unknown"""
-    try:
-        with open("/proc/meminfo") as f:
-            return next((int(x.split()[1]) / 2**20 for x in f if x.startswith("MemTotal:")), 0)
-    except OSError:
-        return 0
+    return ram.total()
 
 
 def this_pc():

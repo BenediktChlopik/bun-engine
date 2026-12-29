@@ -37,14 +37,19 @@ SWITCHES = [("experts: hint the next layer's to the card's cache", {"STRATA_MOE_
 OURS = [("SSD: a reader outside the pinned CPU threads (patch 04)", {"STRATA_CPU_PREFETCH": "1"}),
         ("SSD: compute the experts in RAM while others load (patch 05)", {"STRATA_EXPERT_TIERING": "1"}),
         ("SSD: all rows of the n-gram table at once (patch 11)", {"STRATA_PLE_WILLNEED": "1"}),
+        ("experts: what is needed most counted per token, not per change (patch 49)", {"STRATA_ADAPT_TOKENS": "1"}),
         ("experts: change places beside the next token (patch 11)", {"STRATA_SWAP_DEFER": "1"})]
 # "rusting run" sets these on a small card: tried without where they are on, with them where they are not. (label, name, on, off, why off is only told)
 SET = [("the experts' rows fetched ahead (patch 12)", "STRATA_ROW_PF", "1568", "0", ""),
        ("the faster way to unpack IQ3 (patch 12)", "STRATA_IQ3_FAST", "1", "0", ""),
        ("the saved copy of the state in RAM (patch 02)", "STRATA_SAVED_HOST", "1", "0", ""),
+       ("the SSD asked early for a prompt's experts (patch 49)", "STRATA_SSD_ASK", "1", "0", ""),
        ("the kernels with fewer launches a step (patch 30)", "STRATA_HC_FUSE", "1", "0", ""),
        ("a window that takes its RAM bit by bit (patch 14)", "STRATA_KV_STEPS", "1", "0", "takes the RAM for the whole window at the start"),
        ("a draft head that keeps 32768 tokens (patch 15)", "STRATA_MTP_WINDOW", "32768", "0", "")]
+# With little RAM: a fixed set of experts stays there, and what a prompt reads beside it leaves the file cache at once. A RAM tier of this kind made prompts
+# slower elsewhere, so it is never on by itself
+RAM_SET = ("RAM: the experts needed most stay there while a prompt is read (patch 49)", {"STRATA_RAM_SET": "1"})
 LEND = ("experts: use the prompt buffer between prompts (patch 03)", {"STRATA_LEND_PREFILL": "1"})
 GROW = ("window in RAM: its buffers on the card grow with the chat (patch 10)", {"STRATA_CARD_KV_GROW": "1"})
 BORROW = ("prompts: pieces as big as needed, in room lent by the experts (patch 16)", {"--chunk": "dynamic"}, {"STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0"})
@@ -229,12 +234,34 @@ def set_aside(path=START):
         os.replace(path, path + ".before")
 
 
+def newest_patch():
+    return max((int(f[:2]) for f in os.listdir(R.ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f)), default=0)
+
+
 def write_start(config, note, path=START):
+    note += "   (patches up to %d)" % newest_patch()  # "bun-engine start" says when there are newer ones
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by bin/bun-engine rusting tune: %s\n%s exec %s \"$@\"\n"
                 % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
     os.chmod(path, 0o755)
     return path
+
+
+def own_lists():
+    """The environment of a try. The engine keeps a list of the experts it needed most and starts with those. A tuning's few test texts would overwrite the
+    list that days of real chats made, and one try would leave the next another start: so the tries get a copy of it in a folder of their own"""
+    env = dict(os.environ)
+    usual = (env.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) + "/rusting_strata"
+    mine = R.STATE + "/tune-cache/rusting_strata"
+    os.makedirs(mine, exist_ok=True)
+    for name in os.listdir(mine):  # what the try before wrote
+        if name.endswith(".f32"):
+            os.remove(mine + "/" + name)
+    for name in os.listdir(usual) if os.path.isdir(usual) else ():
+        if os.path.isfile(usual + "/" + name) and os.path.getsize(usual + "/" + name) < 2**24 and not (name.endswith(".tmp") or os.path.exists(mine + "/" + name)):
+            shutil.copy2(usual + "/" + name, mine)
+    env.setdefault("STRATA_CUBIN_CACHE_DIR", usual)  # the compiled kernels: from the usual place, or every try would compile them
+    return dict(env, XDG_CACHE_HOME=os.path.dirname(mine), TUNE_WARM=env.get("TUNE_WARM", "1"))
 
 
 def cores():
@@ -314,7 +341,7 @@ class Tries:
 
         def start():
             port, since = free_port(), {}
-            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=then or self.then and (lambda url: self.then(url, c)),
+            r = run_once(LAUNCH + command(c, port), own_lists(), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=then or self.then and (lambda url: self.then(url, c)),
                          ready=lambda: since.update(waits=ssd_waits()))  # from the moment the model is loaded
             now = ssd_waits()
             if "error" not in r and now is not None and since.get("waits") is not None:
@@ -763,7 +790,7 @@ def after_restart(t):
     for label in (SHELF + ": a new prompt", "the same prompt after a restart"):
         t.saved.begin(label, 46)
         port = free_port()
-        r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, 1, then=reads_once(size))
+        r = run_once(LAUNCH + command(c, port), own_lists(), R.STATE + "/tune.log", port, 1, then=reads_once(size))
         if "error" in r:
             say("failed: %s" % r["error"])
             break
@@ -1082,6 +1109,8 @@ def tries(t, card, fill):
         if not a.quick:
             t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
         t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
+        if a.mtp is None:
+            t.go("drafts: one, checked only if it is likely (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 1}, NO_RULE, **head)
         if not a.quick:
             t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head)
             if not several:  # the engine does that on one card only
@@ -1170,6 +1199,8 @@ def tries(t, card, fill):
             if not a.chunk:
                 chunks(t, card, key="read", margin=1.05, fill=fill)
             waves(t, card, key="read", margin=1.02, fill=fill)
+            if R.ram_gib() < R.FEW_RAM:
+                t.go(RAM_SET[0], env=RAM_SET[1], key="read", margin=1.02, fill=fill)
             if "RTX 20" in card[1]:
                 t.go(TENSOR[0], env=TENSOR[1], key="read", margin=1.02, fill=fill)
             if not a.quick:
@@ -1260,6 +1291,8 @@ def tune_prompt(argv):
     if not a.goal or t.best["read"] < a.goal:  # how a prompt places, copies and computes its experts, and how the CPU waits for the card meanwhile
         in_ram = (t.on("--kv-host") or usual_options(a, card).get("--kv-host") or "none") != "none"
         t.many([(label, None, env) for label, env in PROMPTS + KERNELS[4:] + SYSTEM[3:] + (HOST_KV if in_ram else [])], key="read", margin=1.02)
+        if R.ram_gib() < R.FEW_RAM:
+            go(RAM_SET[0], env=RAM_SET[1])
         cpu_reads(t, card, key="read")
     best = t.best
     if best is not start and not t.over():

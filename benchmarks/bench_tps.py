@@ -182,9 +182,12 @@ def rounds(url, texts, tokens, show, repeat, runs):
     return speeds
 
 
-def measure(url, tokens=512, show=True, prompt_lines=250, repeat=1, runs=None):
-    """(generation, prompt) tok/s"""
+def measure(url, tokens=512, show=True, prompt_lines=250, repeat=1, runs=None, warm=False):
+    """(generation, prompt) tok/s.   warm: another prompt first, which does not count. The first long one after a start brings its experts from the disk and
+    grows the engine's buffers: its speed jumped by 15 % from try to try, that of later ones by 1 %"""
     speeds = rounds(url, TASKS, tokens, show, repeat, runs)
+    if warm:
+        ask(url, "Count the lines of this log.\n" + lines(prompt_lines), 1)
     t = ask(url, "Summarize this log in one word.\n" + lines(prompt_lines), 4)
     record(runs, url, "alone", "log", t)
     return sum(speeds) / len(speeds), t["prompt_per_second"]

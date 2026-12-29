@@ -1,11 +1,11 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 47 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 48 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 48 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 49 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, and 44, which only works where earlier thinking leaves a chat. On every card also 43, which by itself only reports.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, and 44, which only works where earlier thinking leaves a chat. On every card also 43, which by itself only reports.
   Always on: 13, 18, 26 and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24, 32 and 40 (made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only with the draft model DFlash2:** 46, with `rusting run --dflash` ([how](README.md#rusting-dflash)). `rusting tune` tries it if the file is there.
@@ -106,6 +106,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 46 | `STRATA_DFLASH_WINDOW=2048`, set by `rusting run --dflash` | [the draft model DFlash2](README.md#rusting-dflash) keeps the 2,048 tokens it looks back at, not the whole window: with the window in 8 bits 11 MB instead of 0.7 GB of the card | same |
 | 47 | `STRATA_ENDLESS=1` (`rusting run --endless`) | [a chat may outgrow its window](README.md#chats-without-an-end): at three quarters each attention layer keeps the blocks that were picked most, lately above all, down to half a window; the work is done in small pieces behind the tokens and while the card waits. Changes answers from then on: what nothing looked at lately is gone. Qwen4, also on several cards and over `--rpc`: `cluster --rusting PC --endless` (both PCs need the same build) |
 | 48 | none: takes effect with a picture in the chat | [pictures in `cluster --rusting`](README.md#pictures-on-two-pcs): the PC with the image reader hands the other one the picture's rows and positions. A chat with a picture writes without drafts and without the guesses of 38 | those of one PC with two cards |
+| 49 | `STRATA_SSD_ASK=1`, `STRATA_KEEP_LONG=2048` (both set by `rusting run`); `STRATA_RAM_SET=1`, `STRATA_ADAPT_TOKENS=1` (off, tried by `rusting tune`) | With a model larger than the RAM: the SSD is asked early for the experts that a prompt, the CPU or the reply after it needs, not page by page when they are missing. Titles and summaries leave the RAM before the long chat does. Off: a fixed set of the hottest experts in RAM (a similar one elsewhere read 1.4 to 4 times slower), and expert counts that forget per token instead of per change | the same; the last one can change which experts are on the card |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -263,6 +264,10 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **46:** the rows of the draft model's window over 16,000 made-up steps with long prompts and chats that go back (unit test). Then the server with tiny models on a simulated card and a window of 64 tokens
   ([`run.py drafts`](tests/standin_cuda/run.py), two turns, about 300 tokens): the replies are the same without drafts, with the whole window and with 64 positions, and all 90 drafts are the same with the short window as with the
   whole one. The tiny draft model guesses nothing right, so accepted drafts were not seen. Memory at 256K on a simulated GTX 1660, with the real shapes: 1,200 instead of 698 experts on the card. Replies and drafts were compared with all patches but 44. Not run: the real draft model, a real card.
+- **49:** 122 of the engine's own tests in the four changed parts were called, 120 pass, 2 want a card; three are new (which experts stay in RAM, which chat leaves first, how fast the counts forget). Then the server with a
+  tiny model on a simulated card that holds 96 of 256 experts, told that the model does not fit the RAM (`STRATA_PRELOAD=0`), one chat of two turns ([`run.py users`](tests/standin_cuda/run.py), `ONLY=alone`): the replies are the
+  same without the switches, with `STRATA_SSD_ASK`, `STRATA_KEEP_LONG` and a RAM set of 20 MB (57 to 61 of 160 experts), and with `STRATA_ADAPT_TOKENS` beside them. This model repeats itself, so that says little about small
+  differences. Not run: a real SSD that is too slow, a RAM that is too small, a real card. **No gain is known, only the reason for one**
 - **41:** the server with the tiny model on a simulated card of 650 MB, which holds a part of the experts. The build with all 41 patches: with the switch the statistics have both figures; without it they have
   neither, and the record is the one of 1.9.1. Measured in the build before, with 01 to 39 and this patch: one request of 497 prompt tokens and 24 written ones, with `--prefill-cpu`: `cpu_prefill_secs` went from 0.42 to 0.79
   and `cpu_secs` from 0.03 to 0.16; without `--prefill-cpu` `cpu_prefill_secs` stayed at 0 and `cpu_secs` went from 0.03 to 0.19. `rusting load` was tried with a stand-in server that tells these figures and with one that

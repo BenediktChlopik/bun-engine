@@ -51,6 +51,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 46 | `STRATA_DFLASH_WINDOW=N` (`rusting run --dflash` sets 2048): the DFlash2 draft model keeps the last N positions of its window instead of all 256K, with `--kv q8` 11 MB instead of 0.7 GB on the card. Run on the simulated card only | ours |
 | 47 | `STRATA_ENDLESS=1` (`rusting run --endless`): [a chat may outgrow its window](../../README.md#chats-without-an-end). At three quarters each attention layer keeps the K/V blocks that were picked most, lately above all, and gives back the rest, a piece behind each token; the recurrent layers stay as they are. New file `gpu_model/endless.rs`. Qwen4 on CUDA, also on several cards and with `--rpc`: the first part says when and how much (new messages ENDLESS, SQUEEZE and SQUEEZED, protocol 8), and which blocks stay each layer decides itself. Checked on the simulated card only | ours, after [2608.00902](https://arxiv.org/abs/2608.00902) and [2602.16284](https://arxiv.org/abs/2602.16284) |
 | 48 | none: pictures with `--rpc` (`cluster --rusting`), `--mmproj` on the main machine alone; protocol 9. Checked on the simulated card only | ours |
+| 49 | `STRATA_SSD_ASK=1`: the SSD is asked for a prompt's experts as soon as they are known. `STRATA_KEEP_LONG=TOKENS`: side requests leave the RAM before a long chat. `STRATA_RAM_SET=1`: the hottest experts stay in RAM. `STRATA_ADAPT_TOKENS=1`: expert counts forget per token. Checked on the simulated card only | ours |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
@@ -59,6 +60,6 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
-01 to 24 ran on a user's RTX 2060 ([numbers](../../README.md#rtx-2060-measured)); 25 to 48 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
+01 to 24 ran on a user's RTX 2060 ([numbers](../../README.md#rtx-2060-measured)); 25 to 49 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

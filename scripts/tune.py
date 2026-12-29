@@ -84,7 +84,7 @@ def run_once(cmd, env, path, port, tokens, fill=0, runs=None, then=None, ready=N
         load = time.time() - began
         if ready:
             ready()
-        gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs)
+        gen, prompt = measure(url, tokens, show=False, prompt_lines=int(os.environ.get("TUNE_PROMPT_LINES", 250)), runs=runs, warm=env.get("TUNE_WARM") == "1")
         behind = []
         long = {"filled": filled(url, fill, runs=behind, show=False)} if fill else {}
         read = next((x["timings"] for x in behind if x["text"] == "log"), None)  # the long prompt itself, read cold
