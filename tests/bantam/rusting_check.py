@@ -136,9 +136,37 @@ with tempfile.TemporaryDirectory() as d:
           "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and not any(x in out for x in ("QSA_F16", "TURING_I8", "QSA_TC", "QSA_PAR", "PARALLEL_DRAFTS")), out)
     check("6 GB card: one draft; with much RAM the engine's own limit for chats put aside", "--mtp 1" in out and "--cache-ram" not in out, out)
     check("earlier replies keep the model's own tokens", "STRATA_KEEP_THINKING=1" in out, out)
+    # nothing idles: the CPU helps to read, and a second free card joins
+    check("6 GB card: the CPU computes a part of a prompt's experts, and the start says that answers can differ", out.count("--prefill-cpu") == 2 and "--no-prefill-cpu" in out and "differ" in out, out)
     check("a program that hangs up leaves the queue", "STRATA_DROP_GONE=1" in out, out)
     code, out = rusting("run", "--set", "STRATA_DROP_GONE=0")
     check("... unless you do not want that", "STRATA_DROP_GONE=0" in out and "STRATA_DROP_GONE=1" not in out, out)
+    for name, more, env in (("--no-prefill-cpu", ("--no-prefill-cpu",), {}), ("--plain", ("--plain",), {}), ("24 GB", ("--main", "3"), {}), ("--rpc", ("--rpc", "192.168.1.9:7000"), {}),
+                            ("--boards", ("--boards", "1"), {"RUSTING_BOARDS_LIB": d + "/model.gguf"}), ("--muse", ("--muse",), {"MUSE_MODEL": d + "/model.gguf"})):
+        code, out = rusting("run", "--dry-run", *more, **env)
+        check("the CPU's help on prompts: not with %s" % name, code == 0 and " --prefill-cpu" not in out.split("command :")[1], out)
+    code, out = rusting("run", "--dry-run", "--main", "2", "--prefill-cpu")
+    check("--prefill-cpu asked for: given once, and nothing is said", out.split("command :")[1].count("--prefill-cpu") == 1 and "differ" not in out, out)
+    code, out = rusting("run", "--dry-run", "--main", "2", "--parallel", "4")
+    check("the CPU's help on 12 GB and with several chats too", " --prefill-cpu" in out.split("command :")[1], out)
+    code, out = rusting("run")
+    check("cards that do not say what they hold stay alone", "cards=1 " in out and "joined" not in out, out)
+    os.mkdir(d + "/free")
+    script(d + "/free/nvidia-smi", 'case "$*" in *index,memory.used*) printf "0, ${USED0:-300}\\n1, 20\\n2, ${USED2:-5000}\\n3, 10\\n";; *) exec "%s/nvidia-smi" "$@";; esac\n' % d)
+    free = {"PATH": d + "/free:" + base["PATH"]}
+    code, out = rusting("run", **free)
+    check("a free second card joins: the GTX 16 first, not the card of a game, not the 24 GB one", code == 0 and "cards=1,0 " in out and "--device 0,1" in out and "joined by itself" in out, out)
+    check("... with the settings of the smaller card", "--kv-host all" in out and "STRATA_CHUNK_MAX=2048" in out, out)
+    code, out = rusting("run", **dict(free, USED2="12"))
+    check("... every free one below 24 GB", "cards=1,0,2 " in out and "--device 0,1,2" in out, out)
+    code, out = rusting("run", **dict(free, USED0="1500"))
+    check("... a card that a program uses is left alone", "cards=1 " in out and "joined" not in out, out)
+    for name, more, env in (("--main", ("--main", "1"), {}), ("--plain", ("--plain",), {}), ("several chats", ("--parallel", "2"), {}), ("--boards", ("--boards", "1"), {"RUSTING_BOARDS_LIB": d + "/model.gguf"}),
+                            ("--loops", ("--loops", "2"), {}), ("--rpc", ("--rpc", "192.168.1.9:7000"), {}), ("the pool", (), {"RUSTING_INSTANCE": "qwen"}), ("drafts by the experts", ("--set", "STRATA_CACHE_DRAFT=2"), {})):
+        code, out = rusting("run", "--dry-run", *more, **dict(free, **env))
+        check("... not with %s" % name, code == 0 and "cards=" not in out and "card    : 1 " in out and "joined" not in out, out)
+    code, out = rusting("run", "--cards", "0,2", **free)
+    check("... --cards wins", "cards=0,2 " in out and "joined" not in out, out)
     code, out = rusting("run", "--keep-thinking")
     check("--keep-thinking: also the thinking that a program leaves out", "STRATA_KEEP_THINKING=2" in out, out)
     check("chats are not kept on the SSD unless asked", "STRATA_SHELF" not in out and "shelf" not in out, out)
@@ -214,7 +242,7 @@ with tempfile.TemporaryDirectory() as d:
     check("drafts by the experts on the card alone (patch 08): no draft head", "--mtp" not in out, out)
     code, out = rusting("run", "--main", "0", "--port", "8200", "--ctx", "4096", "--mtp", "1", "--parallel", "2", "--", "--kv", "q8")
     check("options and engine options arrive",
-          code == 0 and "cards=0 " in out and "--ctx 4096" in out and ":8200" in out and "--mtp 1 --parallel 2 --kv q8" in out, out)
+          code == 0 and "cards=0 " in out and "--ctx 4096" in out and ":8200" in out and "--mtp 1 --parallel 2 --prefill-cpu --kv q8" in out, out)
     code, out = rusting("run", "--main", "7")
     check("an unknown card is refused", code != 0 and "no card 7" in out, out)
     code, out = rusting("run", RUSTING_MODEL=d + "/none.gguf")
@@ -258,7 +286,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("calibrate", "--fast")
     check("calibrate --fast: only the KV", "--kv q4" in out and "--spec-type" not in out and "--mtp" not in out, out)
     code, out = rusting("run", "--kv", "q4", "--chunk", "2048", "--spec", "ngram-mod", "--vram-margin", "256", "--pin", "--set", "STRATA_DRAFTBRIDGE=1")
-    check("the engine's options without \"--\"", code == 0 and "--pin --kv q4 --kv-host all --chunk 2048 --mtp 1 --spec-type ngram-mod --vram-margin 256" in out
+    check("the engine's options without \"--\"", code == 0 and "--pin --prefill-cpu --kv q4 --kv-host all --chunk 2048 --mtp 1 --spec-type ngram-mod --vram-margin 256" in out
           and "--kv q8" not in out and "drafts=1,," in out, out)
     code, out = rusting("run", "--tail-skip", "6")
     check("--tail-skip arrives", code == 0 and "--tail-skip 6" in out, out)
@@ -490,6 +518,12 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("tune", "--quick", "--cards", "0,1", "--tokens", "8", "--fill", "0", **fast)
     check("tune --cards: both cards, also the share of the layers, and start-tuned.sh keeps them", code == 0 and "card    : 0,1 (NVIDIA GeForce RTX 2060 + NVIDIA GeForce GTX 1660 SUPER)" in out
           and "60 and 40 %" in out and "--cards 0,1" in tuned(), tuned() + out)
+    code, out = rusting("tune", "--quick", "--tokens", "8", "--fill", "0", "--fresh", **dict(fast, **free))
+    check("tune with a free second card: starts with both, tries each one alone, and start-tuned.sh names the cards", code == 0
+          and "card    : 1,0 (NVIDIA GeForce GTX 1660 SUPER + NVIDIA GeForce RTX 2060)" in out and "only the GTX 1660 SUPER (--main 1)" in out and "only the RTX 2060 (--main 0)" in out
+          and ("--cards 1,0" in tuned() or "--main" in tuned()), tuned() + out)
+    code, out = rusting("tune", "--dry-run", **free)
+    check("... and says so before it starts", code == 0 and "--cards 1,0" in out, out)
     with open(d + "/state/start-tuned.sh", "w") as f:
         f.write(before)
     code, out = rusting("check", **fast)

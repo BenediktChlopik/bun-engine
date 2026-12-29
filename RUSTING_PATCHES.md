@@ -13,6 +13,8 @@ without one is [below](#what-was-checked).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
 - **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36 and 38 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
+- **Not a patch, but set by `rusting run` since 29 December,** so that nothing idles ([what was found](README.md#hardware-load)): below 24 GB the engine's own `--prefill-cpu` (the CPU computes a part of a prompt's
+  experts; off: `--no-prefill-cpu`), and one chat takes every free small card of the PC (one card: `--main N`). Not measured on a card.
 
 ```bash
 bin/bun-engine rusting build                                      # compiles with all patches; needed again after every update of them

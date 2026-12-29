@@ -10,6 +10,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
                      the output and the drafts). More experts are in video memory; the cards work one after the other
+                     Without --main and --cards a second card joins by itself, so that it does not idle: 4 GB or more, below 24 GB, and
+                     no program holds 1 GB of it (a game, another model). For one chat; not with --parallel, --plain, --boards, --loops,
+                     --rpc or in the pool. Never run on two real cards
        --split 40,60   with --cards: the share of the layers in percent (default: by the free memory)
        --ctx N       window in tokens (262144)     --port N      (8080; address: Q4_HOST)
                      From 65536 on (all chats of --parallel together), what fits the card is set by itself and printed; yours wins:
@@ -57,6 +60,10 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
+       --no-prefill-cpu   while a prompt is read, the CPU only copies. Without this option it computes a part of the experts that are
+                     not on the card (the engine's --prefill-cpu, set by itself below 24 GB of video memory, not with --plain, --boards
+                     or --rpc), so that it does not idle. It rounds differently from the card: answers can differ a little, also
+                     between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
@@ -72,6 +79,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      GTX 1660 with 31 GiB of RAM (issue #23); with less RAM from the bigger pieces that "rusting run" sets by itself
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches, keeps what is faster and writes
                      runs/rusting/start-tuned.sh, which "start rusting" uses; also behind a long prompt (--fill, 22500 tokens; 0 = never).
+                     With cards that joined by themselves it first tries each one alone, and later prompts without the CPU's help.
                      What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
                      can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
                      Goes through every setting of the engine and of our patches that can matter on this card. Settings that mostly change nothing
@@ -169,6 +177,14 @@ LARGE = 24000  # MiB: from here on the engine decides, the model fits
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
           "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
+# Nothing idles (the owner's wish of 29 December 2026). While a prompt is read, the card computes and the CPU only copies: with CPU_READS the
+# CPU computes a part of the experts that are not on the card, and the engine moves that part until both take the same time for a layer.
+# The CPU rounds differently from the card, as it does for every token that is written, so answers can differ a little, also between two
+# runs. Never measured on a card by us; the engine's own benchmark commands use it, with the model in RAM (--arena), which 16 GB do not allow
+CPU_READS = "--prefill-cpu"
+# ... and a second card of the PC joins by itself if it is as small as the first (below LARGE), has JOIN MiB or more and no program holds
+# BUSY MiB of it (a game, another model)
+JOIN, BUSY = 4096, 1024
 
 
 def say(*a):
@@ -362,6 +378,7 @@ def run_parser(what):
         ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip", "--short") else str)
     for flag in SWITCHES:
         ap.add_argument(flag, action="store_true")
+    ap.add_argument("--no-prefill-cpu", action="store_true")
     return ap
 
 
@@ -392,6 +409,47 @@ def shelf(wanted):
 
 def usual_card(found):
     return next((c[0] for c in found if "GTX 16" in c[1].upper()), found[0][0])
+
+
+def in_use():
+    """{number: MiB of the card that programs hold now}; {} if nvidia-smi does not say"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows = ([y.strip() for y in x.split(",")] for x in r.stdout.splitlines())
+    return {int(p[0]): int(p[1]) for p in rows if len(p) == 2 and p[0].isdigit() and p[1].isdigit()}
+
+
+def free_cards(a, found, used=None):
+    """Qwen4 without --main and --cards: the usual card and every other small one that no program uses, as --cards wants them
+    (None: the usual card alone). Not in the pool, which gives each model its cards. used: in_use(), for the tests"""
+    if a.main is not None or a.cards is not None or len(found) < 2 or os.environ.get("RUSTING_INSTANCE"):
+        return None
+    first = usual_card(found)
+    if next(c[2] for c in found if c[0] == first) >= LARGE:  # the model fits that card
+        return None
+    used = in_use() if used is None else used
+    join = [c for c in found if c[0] == first or JOIN <= c[2] < LARGE and used.get(c[0], BUSY) < BUSY]
+    # the last card also computes the output and the drafts: the faster one, so a GTX 16 goes first (as "all")
+    return ",".join(str(c[0]) for c in sorted(join, key=lambda c: "GTX 16" not in c[1].upper())) if len(join) > 1 else None
+
+
+def join_free(a, found):
+    """one chat of Qwen4 on one card would leave the other cards of the PC idle: sets a.cards to free_cards() and says whether it did. Only for
+    what was tried with two simulated cards: one chat, no boards, no loops, no other PC, no drafts by the experts (those are for one card)"""
+    other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops
+    if other or (a.parallel or 1) > 1 or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a)):
+        return False
+    joined = free_cards(a, found)
+    a.cards = joined or a.cards
+    return bool(joined)
+
+
+def cpu_reads(a, size, extra=(), other=False):
+    """does the CPU compute a part of a prompt's experts by itself (CPU_READS)? size: MiB of the smallest card. other: not Qwen4 alone on this PC"""
+    asked = a.prefill_cpu or a.no_prefill_cpu or any(x.split("=")[0] == CPU_READS for x in extra)
+    return not (other or asked or a.plain or a.boards) and 0 < size < LARGE
 
 
 def picked(a, found):
@@ -570,6 +628,7 @@ def start(argv, what):
         a.cards = ",".join(str(c[0]) for c in sorted(found, key=lambda c: ("GTX 16" in c[1].upper(), -c[2])))
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
+    by_itself = what == "run" and join_free(a, found)
     use = picked(a, found)
     if what == "run" and a.split and len(use) < 2 and not getattr(a, "rpc", None):
         die("--split is for a model on several cards: --cards 0,1")
@@ -624,6 +683,8 @@ def start(argv, what):
         if reader:
             cmd += ["--mmproj", reader]
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
+        helps = cpu_reads(a, size, extra, not qwen or bool(rpc))
+        cmd += [CPU_READS] if helps else []
     for flag, value in want.items():
         if not any(x == flag or x.startswith(flag + "=") for x in extra):
             cmd += [flag, value]
@@ -676,6 +737,11 @@ def start(argv, what):
         mine.update(settings(a))
         env.update(mine)
     env = card_env(use, env)
+    if by_itself:
+        print("          every free card joined by itself, so that none idles (one card: --main N)")
+    if what == "run" and helps:
+        print("prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds\n"
+              "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
     if what == "run" and muses:

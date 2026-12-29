@@ -437,7 +437,12 @@ def by_patch(ended):
 
 def opening(a, first):
     """what both ways of tuning ask first: (number, name, MiB) of the card; of several ("0,1", "name + name", the least MiB)"""
-    use = R.picked(a, R.cards()) or die("nvidia-smi finds no card")
+    found = R.cards()
+    a.joined = []  # the cards that "rusting run" takes by itself beside the usual one
+    if R.join_free(a, found):
+        first["args"]["--cards"] = a.cards  # every try on the same cards, whatever a program holds of them by then
+        a.joined = [c[:2] for c in found if str(c[0]) in a.cards.split(",")]
+    use = R.picked(a, found) or die("nvidia-smi finds no card")
     card = use[0] if len(use) == 1 else (",".join(str(c[0]) for c in use), " + ".join(c[1] for c in use), min(c[2] for c in use))
     if a.dry_run:
         say("the first of the tries:\nbin/bun-engine rusting run %s" % shlex.join(command(first)))
@@ -502,6 +507,18 @@ def chunks(t, card, **how):
             t.go("prompts: %s" % ("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n), {"--chunk": n}, **how)
             if n == "dynamic":
                 t.go(*BORROW, **how)
+
+
+def cpu_reads(t, card, **how):
+    """prompts with and without the CPU's help. "rusting run" turns it on by itself so that the CPU does not idle while the card reads; if reading
+    is faster without, it goes off again. Where it is not on by itself (--plain, --boards, 24 GB), it rounds differently from before: only told"""
+    a = t.a
+    if a.prefill_cpu or a.no_prefill_cpu:
+        return
+    if R.cpu_reads(a, card[2], t.first["extra"]):
+        t.go("prompts: the card alone, the CPU only copies (--no-prefill-cpu)", {"--no-prefill-cpu": True}, margin=1.02, **how)
+    elif not a.quick:
+        t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, margin=1.05, offer=ROUNDS, **how)
 
 
 # The other way round (patches 03 and 10): the prompts have a buffer of one size, which holds experts between prompts. 512 is what 1.9.0 ran with on a
@@ -728,6 +745,8 @@ def tune_all(argv):
         say("several users: %s\nstart it: bin/bun-engine start rusting --users %s   (%s)" % (", ".join(TIMES[k] % users[k] for k in ("all", "wait", "busy", "again") if k in users), n, path))
         say("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
+        if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
+            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (README.md, \"Is the hardware always fully used?\")" % (100 * min(best["gen"] / users["all"], 1), n))
 
 
 def together(fill):
@@ -783,6 +802,8 @@ def chats_at_once(t, card, fill):
              "set": {k: v for k, v in best["set"].items() if k not in ONE_CHAT_ENV}, "extra": best["extra"]}
     if (a.fast or a.bridge or a.specfit) and not given:
         first["args"].pop("--fast", None)
+    if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card
+        first["args"].pop("--cards", None)
     drafts = 0 if "STRATA_CACHE_DRAFT" in best["set"] else 1 if best["args"].get("--mtp") is None else best["args"]["--mtp"]  # what is best for a single chat
     kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB") if k in best["set"]}
     usual = R.slot_drafts(card[2], first["args"]["--parallel"], usual_options(a, card), a.plain)
@@ -880,7 +901,9 @@ def tries(t, card, fill):
         t.go("again, the window in 4 bits", {"--kv": "q4"})
     if not t.best:
         die("it does not start; see %s/tune.log" % R.STATE)
-    if several and not a.split and str(card[0]).count(",") == 1:  # without: by the free memory of each card
+    for n, name in getattr(a, "joined", ()):  # the free cards joined by themselves: more experts in video memory, but the cards work one after the other
+        t.go("only the %s (--main %d)" % (name.replace("NVIDIA GeForce ", ""), n), {"--cards": None, "--main": n})
+    if several and t.on("--main") is None and not a.split and str(card[0]).count(",") == 1:  # without: by the free memory of each card
         for share in ("40,60", "60,40"):
             t.go("layers: %s %% on the two cards" % share.replace(",", " and "), {"--split": share})
     if not a.chunk:  # first what reading depends on: it also decides how much room the experts have
@@ -990,8 +1013,8 @@ def tries(t, card, fill):
                     t.go(label, env=env, key="filled", margin=1.02, fill=fill)
             if not a.plain and in_ram:
                 t.go(INDEX[0], env=INDEX[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
+            cpu_reads(t, card, key="read", fill=fill)
             if not a.quick:
-                t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, key="read", margin=1.05, fill=fill, offer=ROUNDS)
                 if not a.kv and not a.fast and a.ctx >= R.LONG:
                     if (t.on("--kv") or usual.get("--kv")) == "q4":
                         t.go("the window in 8 bits (--kv q8)", {"--kv": "q8"}, key="filled", fill=fill, offer="it takes twice the RAM")
@@ -1067,7 +1090,7 @@ def tune_prompt(argv):
     if not a.goal or t.best["read"] < a.goal:  # how a prompt places, copies and computes its experts, and how the CPU waits for the card meanwhile
         in_ram = (t.on("--kv-host") or usual_options(a, card).get("--kv-host") or "none") != "none"
         t.many([(label, None, env) for label, env in PROMPTS + KERNELS[4:] + SYSTEM[3:] + (HOST_KV if in_ram else [])], key="read", margin=1.02)
-    go("some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, offer=ROUNDS)
+        cpu_reads(t, card, key="read")
     best = t.best
     if best is not start and not t.over():
         where(best["config"])
@@ -1108,10 +1131,12 @@ def check(argv):
     same = ("--ctx", "--main", "--cards", "--split", "--boards", "--loops", "--kv", "--kv-host")
     drafts = any(k in c["args"] for k in DRAFTS) or "STRATA_CACHE_DRAFT" in c["set"]
     always = dict({"--mtp": 0}, **({"--kv": "q4"} if a.fast and not a.kv else {}))  # --fast also means the window in 4 bits
+    if not a.prefill_cpu:  # the CPU's share of a prompt follows the clock, so with it no two starts round alike: the check is about the switches
+        always["--no-prefill-cpu"] = True
     env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT")}
     plain = {"args": {k: v for k, v in c["args"].items() if k in same} | always, "set": {k: v for k, v in env.items() if k not in CHECKED}, "extra": c["extra"]}
     quiet = {"args": {k: v for k, v in c["args"].items() if k not in DRAFTS} | always, "set": env, "extra": c["extra"]}
-    runs = [("as set up", plain), ("the same again", plain)] + ([("tuned, without drafts", quiet)] if quiet != plain else []) + ([("tuned", c)] if drafts else [])
+    runs = [("as set up", plain), ("the same again", plain)] + ([("tuned, without drafts", quiet)] if quiet != plain else []) + ([("tuned", dict(c, args=c["args"] | {k: v for k, v in always.items() if k != "--mtp" and k != "--kv"}))] if drafts else [])
     t, got = Tries(a, c, "check", then=answers), {}
     for label, conf in runs:  # the number of experts on the card follows the free video memory: fixed, so that every start computes the same ones there
         r = t.measure(label, dict(conf, set=dict(conf["set"], STRATA_FIXED_EXPERTS="1", STRATA_EXPERT_MB="512")), tokens=1)
