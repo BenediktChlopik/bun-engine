@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool build (scripts/binaries.py) with a stand-in for ssh and small scripts as engines: who gets a build, who does not and why.
+"""what "rusting build" and "rusting run" share with other PCs (scripts/binaries.py), with a stand-in for ssh and small scripts as engines: who gets a build, who does not and why.
 The "other PC" is this one with other folders. Nothing is compiled, no network, no GPU."""
 import io
 import json
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as d:
     # ssh ... HOST SCRIPT: HOST is the name of a folder of builds
     script(d + "/bin/ssh", '#!/bin/sh\nfor last; do host=$line; line=$last; done\ncase "$host" in *off*) exit 255;; esac\n'
            'cd "$HOME" && RUSTING_DIR=%s/${host#me@} exec sh -c "$line"\n' % d)
-    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=d + "/home", RUSTING_DIR=d + "/here", POOL_PCS=d + "/pcs.json", IN_NIX_SHELL="1")
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=d + "/home", RUSTING_DIR=d + "/here", POOL_PCS=d + "/pcs.json", BUN_ENGINE_POOLS=d + "/pools.json", IN_NIX_SHELL="1")
     for name in ("RUSTING_BIN", "RUSTING_SRC", "BUN_ENGINE_PIN"):
         env.pop(name, None)
 
@@ -58,38 +58,64 @@ with tempfile.TemporaryDirectory() as d:
                 "n = json.load(open(p)); n.update(json.loads(sys.argv[1])); json.dump(n, open(p, 'w'))" % (ROOT + "/scripts"))
         subprocess.run([sys.executable, "-c", code, json.dumps(change)], env=dict(env, RUSTING_DIR=d + "/" + pc), check=True)
 
-    code, out = run("pool")
-    check("without a PC it asks for one", code != 0 and "which PCs?" in out, out)
-    build("here")
-    code, out = run("pool", "me@laptop")
-    check("the other PC gets the build of this one", code == 0 and os.access(engine("laptop"), os.X_OK) and note("laptop").get("taken") is True, out)
-    code, out = run("pool")
-    check("the PC is remembered, and nothing is sent twice", code == 0 and "has it already" in out, out)
+    def python(code, *args, pc="here"):
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import binaries as b; " % (ROOT + "/scripts") + code, *args],
+                           env=dict(env, RUSTING_DIR=d + "/" + pc), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return r.returncode, r.stdout.decode(errors="replace")
+
+    def rusting_build(again=False):
+        """as "rusting build", with a script instead of the compiler"""
+        return python("""import os
+def compile(any_cpu):
+    print("COMPILED any_cpu=%%s" %% any_cpu, flush=True); path = b.program("rusting"); os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("#!/bin/sh\\necho rustingstrata 1.9.1\\n"); os.chmod(path, 0o755); b.write_note("rusting", any_cpu)
+b.build("rusting", compile, %r)""" % again)
+
+    def pcs(*names):
+        with open(d + "/pcs.json", "w") as f:
+            json.dump(names, f)
+
+    code, out = rusting_build()
+    check("without other PCs it compiles for this CPU, as before", code == 0 and "COMPILED any_cpu=False" in out, out)
+    pcs("me@laptop")
+    code, out = rusting_build(again=True)
+    check("with another PC: compiled once for both, and handed over", code == 0 and out.count("COMPILED any_cpu=True") == 1 and os.access(engine("laptop"), os.X_OK)
+          and note("laptop").get("taken") is True, out)
+    code, out = rusting_build()
+    check("the next build has nothing to do", code == 0 and "COMPILED" not in out and "got it" not in out, out)
 
     os.remove(engine("here"))
-    code, out = run("pool")
-    check("a PC that has the version gives it to this one, nothing is compiled", code == 0 and "it comes from there" in out and "compiles" not in out and os.path.isfile(engine("here")), out)
+    code, out = rusting_build()
+    check("a build takes the program of a PC that has it", code == 0 and "it comes from there" in out and "COMPILED" not in out and os.path.isfile(engine("here")), out)
+    os.remove(engine("here"))
+    code, out = python('b.refresh("rusting")')
+    check("... and so does a start without the engine", code == 0 and os.path.isfile(engine("here")), out)
 
     build("laptop", key="old")
-    code, out = run("pool")
-    check("a build of an older version is replaced", code == 0 and note("laptop").get("key") == note("here")["key"], out)
+    code, out = rusting_build()
+    check("an older version there is replaced", code == 0 and "COMPILED" not in out and note("laptop").get("key") == note("here")["key"], out)
 
-    code, out = run("pool", "me@off")
-    check("a PC that does not answer is named, the others go on", code != 0 and "no answer" in out and "1 of 2" in out, out)
-    code, out = run("pool", "me@off", "--forget")
-    check("--forget", code == 0 and "me@off" not in out and "me@laptop" in out, out)
+    pcs("me@off", "me@laptop")
+    code, out = rusting_build()
+    check("a PC that does not answer is named and left out", code == 0 and "me@off" in out and "does not answer" in out, out)
+    pcs()
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pools": {"far": {"url": "http://laptop:8080"}, "here": {"engine": "rusting"}, "me": {"url": "http://127.0.0.1:1"}}}, f)
+    code, out = python("print(b.known())")
+    check("the addresses in the pool's file count as PCs", out.strip() == "['laptop']", out)
+    os.remove(d + "/pools.json")
+    pcs("me@laptop")
 
     build("laptop", key="old")
-    build("here", cpu=["avx2", "an_instruction_of_tomorrow"], any=True)
     before = note("laptop")
     code, out = run("take", "rusting", data=b"no archive")
     check("a broken transfer changes nothing", code != 0 and "transfer" in out and os.path.isfile(engine("here")), out)
-    code, out = run("pool")
-    check("a CPU that lacks an instruction keeps what it has", code != 0 and "does not know" in out and note("laptop") == before, out)
-
+    build("here", cpu=["avx2", "an_instruction_of_tomorrow"], any=True)
+    code, out = python('print(b.send("me@laptop", "rusting"))')
+    check("a CPU that lacks an instruction keeps what it has", "False" in out and "does not know" in out and note("laptop") == before, out)
     build("here", "#!/no/such/loader\n")
-    code, out = run("pool")
-    check("a program that does not start there is not taken", code != 0 and "another kind of Linux" in out and note("laptop") == before, out)
+    code, out = rusting_build()
+    check("a program that does not start there is not taken", "another kind of Linux" in out and note("laptop") == before, out)
 
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w|gz") as t:

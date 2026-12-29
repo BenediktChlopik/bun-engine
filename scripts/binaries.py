@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool build [[USER@]PC[:DIR]...] [--llama] [--pull] [--forget]     one PC compiles an engine, all PCs of the pool get it
+"""An engine is compiled once, on one PC, and the other PCs of the pool take that program. No command of its own: "rusting build" and "build" ask the
+other PCs through SSH. If one has this version, it comes from there and nothing is compiled; else it is compiled here for every CPU with AVX2 and handed
+to the PCs that lack it. "rusting run" and "cluster --rusting" fetch it too if it is missing or older than the repository asks for.
 
-Compiles RustingStrata here once, for every CPU with AVX2, and copies it through SSH to the PCs that do not have this version. If one of the PCs
-has it already, it comes from there and nothing is compiled. The PCs are remembered: afterwards "pool build" alone is enough.
-
-  PC          me@laptop, or me@laptop:DIR if the repository is not in ~/bun-engine there. "ssh me@laptop true" has to work without a question
-  --llama     llama.cpp instead (without the plugin for the FPGA boards, which each PC builds itself)
-  --pull      "git pull" on the other PCs first
-  --forget    the PCs named are no longer part of it; without names: all
+The other PCs are those of "cluster --rusting | --deepseek [USER@]PC" (remembered in runs/pool-pcs.json) and those whose address is in runs/pools.json
+("url", "remote"). "ssh PC true" has to work without a question; a PC that does not answer is left out.
 
 A PC takes a build only if it is made of the same source as its own repository asks for (commit of the engine and our patches), if its CPU knows
 all instructions in it, and if the program starts there. Otherwise it keeps what it has, and the command says why.
@@ -24,13 +21,15 @@ import signal
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
 
 ROOT = engines.ROOT
-PCS = os.environ.get("POOL_PCS") or ROOT + "/runs/pool-pcs.json"  # ["me@laptop", ...]
+PCS = os.environ.get("POOL_PCS") or ROOT + "/runs/pool-pcs.json"  # ["me@laptop:DIR", ...]
+POOLS = os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json"
 NOTE = "bun-engine-build.json"  # beside the program: what it was made of
 START = b"bun-engine: the files follow\n"  # nix-shell may print something before
 # source: the folder in third_party/ and patches/. whole: everything in the folder belongs to the build. shell: for NixOS
@@ -50,7 +49,7 @@ MORE_CPU = ("adx", "aes", "clflushopt", "clwb", "clzero", "fma4", "fsgsbase", "g
 
 
 def die(text):
-    raise SystemExit("pool build: " + text)
+    raise SystemExit("engine of the pool: " + text)
 
 
 def say(text):
@@ -107,6 +106,8 @@ def drop_note(name):
 
 
 def write_note(name, any_cpu):
+    if not os.path.isfile(program(name)):
+        return
     note = {"engine": name, "key": wanted(name), "arch": platform.machine(), "cpu": sorted(ANY_CPU) if any_cpu else cpu(), "any": bool(any_cpu),
             "by": platform.node(), "sha": sha(program(name))}
     with open(ENGINES[name]["folder"] + "/" + NOTE, "w") as f:
@@ -115,7 +116,7 @@ def write_note(name, any_cpu):
 
 def state(name):
     """what this PC has and wants, for the PC that asks"""
-    return {"engine": name, "want": wanted(name), "note": read_note(name), "arch": platform.machine(), "cpu": cpu(),
+    return {"engine": name, "want": wanted(name), "note": read_note(name), "arch": platform.machine(), "cpu": cpu(), "node": platform.node(),
             "own": [x for x in ENGINES[name]["own"] if os.environ.get(x)]}
 
 
@@ -138,7 +139,7 @@ def movable(s):
 
 
 def received(name):
-    """for "build": the note of a build of this version that came from another PC, else None"""
+    """the note of a build of this version that came from another PC, else None"""
     s = state(name)
     return s["note"] if not s["own"] and current(s) and s["note"].get("taken") else None
 
@@ -158,13 +159,14 @@ def ssh(pc, name, line):
     host, repo = split(pc)
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell %s --run %s; else %s; fi" % (
         shlex.quote(repo), ENGINES[name]["shell"], shlex.quote(line), line)
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", host, script]
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", host, script]
 
 
 def asked(pc, name):
     """state() of another PC; None if it does not answer like one"""
     try:
-        r = subprocess.run(ssh(pc, name, "python3 scripts/binaries.py here " + name), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=3600)
+        r = subprocess.run(ssh(pc, name, "python3 scripts/binaries.py here " + name), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, timeout=3600)
     except (OSError, subprocess.TimeoutExpired):  # an hour: NixOS may first download the tools
         return None
     return answer(r.stdout)
@@ -222,7 +224,7 @@ def starts(path):
 
 def take(name, stream):
     """put the build from the stream in place of the one here. Until it has shown that it starts, the old one stays"""
-    e, new = ENGINES[name], ENGINES[name]["folder"] + ".new"
+    e, new = ENGINES[name], "%s.new-%d" % (ENGINES[name]["folder"], os.getpid())  # two models of a pool may start at once
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(new)
     try:
@@ -240,7 +242,7 @@ def take(name, stream):
         with open(new + "/" + NOTE, "w") as f:
             json.dump(note, f)
         if e["whole"]:  # a running server keeps the files it has open
-            old = e["folder"] + ".old"
+            old = "%s.old-%d" % (e["folder"], os.getpid())
             shutil.rmtree(old, ignore_errors=True)
             if os.path.exists(e["folder"]):
                 os.rename(e["folder"], old)
@@ -283,7 +285,8 @@ def fetch(pc, name):
 # ---- the commands
 
 def two(pc, theirs):
-    """before a cluster starts: if one of the two PCs lacks this version and the other has it, it gets it. Nothing is compiled"""
+    """before a cluster starts (PC is remembered for later builds): if one of the two PCs lacks this version and the other has it, it gets it. Nothing is compiled"""
+    remember(pc)
     mine = state("rusting")
     if not theirs or mine["own"] or theirs["own"] or mine["want"] != theirs["want"]:
         return
@@ -298,97 +301,113 @@ def two(pc, theirs):
         except SystemExit as error:  # what is here stays
             say("note    : %s" % error)
     elif not (here and there):
-        say("note    : not both PCs are known to have this version of the engine; bin/bun-engine pool build %s compiles it once for both" % pc)
-
-
-def share(pcs, name, pull):
-    """every PC gets this version of the engine. Returns the number of PCs that are left without it"""
-    mine, left = state(name), 0
-    if mine["own"]:
-        die("%s names an engine of your own: nothing to share" % " and ".join(mine["own"]))
-    others = {}
-    for pc in pcs:
-        if pull and subprocess.call(ssh(pc, name, "git pull --ff-only")):
-            say("%-20s git pull failed there (above)" % pc)
-        s = asked(pc, name)
-        why = ("no answer: does \"ssh %s true\" ask for nothing, and is this repository there, as new as here?" % split(pc)[0] if not s else
-               "uses an engine of its own (%s)" % ", ".join(s["own"]) if s["own"] else
-               "its repository asks for another version: git pull on both PCs (or --pull here), and commit your own edits of the engine" if s["want"] != mine["want"] else "")
-        if why:
-            say("%-20s %s" % (pc, why))
-            left += 1
-        else:
-            others[pc] = s
-    lacking = [pc for pc, s in others.items() if not current(s)]
-    need = [others[pc] for pc in lacking] + ([] if current(mine) else [mine])
-    if need:
-        fits = lambda s: movable(s) and not any(why_not(s["note"], x) for x in need)
-        giver = next((pc for pc, s in others.items() if fits(s)), None)
-        if fits(mine) or movable(mine) and mine["note"]["any"]:  # the second: compiling again would not make it fit more PCs
-            pass
-        elif giver:
-            say("%-20s has this version already, it comes from there" % giver)
-            fetch(giver, name)
-        else:
-            if platform.machine() != "x86_64" or set(ANY_CPU) - set(cpu()):
-                die("this CPU cannot make a build for the others (it has no AVX2)")
-            say("%-20s compiles %s, once for all" % ("this PC", name))
-            code = subprocess.call([ROOT + "/bin/bun-engine", *ENGINES[name]["build"], "--any-cpu", "--again"])
-            current(state(name)) or die("the build failed (see above)" + (", status %d" % code if code else ""))
-        mine = state(name)
-    say("%-20s ready" % "this PC")
-    for pc, s in others.items():
-        if pc not in lacking:
-            say("%-20s has it already" % pc)
-            continue
-        why = why_not(mine["note"], s)
-        if why:
-            say("%-20s cannot use it: %s. Compile it there: bin/bun-engine %s" % (pc, why, " ".join(ENGINES[name]["build"])))
-        elif send(pc, name):
-            say("%-20s got it; a server that runs there takes it at its next start" % pc)
-            continue
-        else:
-            say("%-20s did not take it (above)" % pc)
-        left += 1
-    return left
+        say("note    : not both PCs are known to have this version of the engine: \"bin/bun-engine rusting build\" on this PC compiles it once for both")
 
 
 def known():
+    """the other PCs: of the clusters that ran here, and of the pool's addresses"""
+    pcs = []
     try:
         with open(PCS) as f:
-            return [x for x in json.load(f) if isinstance(x, str)]
+            pcs = [x for x in json.load(f) if isinstance(x, str)]
     except (OSError, ValueError):
-        return []
+        pass
+    hosts = {split(x)[0].rpartition("@")[2] for x in pcs}
+    try:
+        with open(POOLS) as f:
+            models = json.load(f)["pools"].values()
+        for url in [m.get(k) for m in models for k in ("url", "remote")]:
+            host = urllib.parse.urlsplit(url).hostname if url else None
+            if host and host not in hosts | {"localhost", "127.0.0.1", "::1"} and ":" not in host and not host.startswith("-"):
+                hosts.add(host)
+                pcs.append(host)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        pass
+    return pcs
 
 
-def remember(pcs):
+def remember(pc):
+    try:
+        with open(PCS) as f:
+            pcs = json.load(f)
+    except (OSError, ValueError):
+        pcs = []
+    if pc in pcs:
+        return
     os.makedirs(os.path.dirname(os.path.abspath(PCS)), exist_ok=True)
     with open(PCS + ".new", "w") as f:
-        json.dump(pcs, f)
+        json.dump(pcs + [pc], f)
     os.replace(PCS + ".new", PCS)
 
 
-def pool(args):
-    flags = [x for x in args if x.startswith("--")]
-    pcs = [x for x in args if not x.startswith("--")]
-    if set(flags) - {"--llama", "--pull", "--forget"}:
-        die("unknown option\n" + __doc__)
-    for pc in pcs:
-        split(pc)
-    if "--forget" in flags:
-        remember([x for x in known() if pcs and x not in pcs])
-        return say("the PCs of the pool: " + (", ".join(known()) or "none"))
-    remember(known() + [x for x in dict.fromkeys(pcs) if x not in known()])
-    known() or die("which PCs? bin/bun-engine pool build me@laptop (more at once are fine; they are remembered)")
-    left = share(known(), "llama.cpp" if "--llama" in flags else "rusting", "--pull" in flags)
-    if left:
-        die("%d of %d other PCs did not get it" % (left, len(known())))
+def ask_all(name, want):
+    """{PC: its state} of those that can share this version; says why the others cannot"""
+    found = {}
+    for pc in known():
+        s = asked(pc, name)
+        why = ("does not answer through SSH, or has no repository as new as this one" if not s else "uses an engine of its own" if s["own"] else
+               "asks for another version; after \"git pull\" there its build takes this one" if s["want"] != want else "")
+        if why:
+            say("%-20s %s" % (pc, why))
+        elif s["node"] not in [x["node"] for x in found.values()]:  # the same PC under its name and its address
+            found[pc] = s
+    return found
+
+
+def fetched(name, others, need):
+    """take the build of a PC that has one which runs on all of NEED; false if there is none"""
+    for pc, s in others.items():
+        if movable(s) and not any(why_not(s["note"], x) for x in need):
+            say("%-20s has this version, it comes from there" % pc)
+            try:
+                fetch(pc, name)
+                return True
+            except SystemExit as error:
+                say("note    : %s" % error)
+    return False
+
+
+def build(name, compile, again=False):
+    """what "rusting build" and "build" do. compile(any_cpu) compiles here and writes the note. Returns true if it was compiled"""
+    mine = state(name)
+    if mine["own"] or not known():
+        note = None if again else received(name)
+        if note:  # this PC only receives, and has the version already
+            say("%-20s has this version, compiled on %s (--again compiles it here)" % ("this PC", note["by"]))
+            return False
+        compile(False)
+        return True
+    others, compiled = ask_all(name, mine["want"]), False
+    lacking = [pc for pc, s in others.items() if not current(s)]
+    need = [mine] + [others[pc] for pc in lacking]
+    ready = current(mine) and movable(mine) and (mine["note"]["any"] or not any(why_not(mine["note"], x) for x in need))
+    if again or not ready and not fetched(name, others, need):
+        compile(platform.machine() == "x86_64" and not set(ANY_CPU) - set(cpu()))
+        compiled = True
+    mine = state(name)
+    for pc in lacking:
+        why = why_not(mine["note"], others[pc]) if current(mine) and movable(mine) else "this build only runs here"
+        if why:
+            say("%-20s cannot use it: %s" % (pc, why))
+        elif send(pc, name):
+            say("%-20s got it; a server that runs there takes it at its next start" % pc)
+        else:
+            say("%-20s did not take it (above)" % pc)
+    return compiled
+
+
+def refresh(name):
+    """before a start: if the engine is missing or older than the repository asks for, take it from a PC that has it. Compiles nothing"""
+    if not known():
+        return
+    mine = state(name)
+    if not mine["own"] and not current(mine):
+        say("engine  : not the version of this repository; do the other PCs have it?")
+        fetched(name, ask_all(name, mine["want"]), [mine])
 
 
 def main(args):
-    if args[:1] == ["pool"]:
-        pool(args[1:])
-    elif len(args) == 2 and args[1] in ENGINES and args[0] in ("here", "give", "take"):
+    if len(args) == 2 and args[1] in ENGINES and args[0] in ("here", "give", "take"):
         name = args[1]
         if args[0] == "here":
             say("build=" + json.dumps(state(name)))

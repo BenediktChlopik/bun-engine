@@ -143,6 +143,9 @@ def qwen(a, use):
 
 
 def deepseek(a, use):
+    if not a.dry_run:
+        binaries.remember("%s:%s" % (a.other, a.repo))
+        binaries.refresh("rusting")
     folder = a.dir or a.repo.rstrip("/") + "/models/deepseek"
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     first = DEEPSEEK_FILES[0][0]

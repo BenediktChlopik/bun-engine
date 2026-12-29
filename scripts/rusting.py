@@ -3,8 +3,7 @@
 
 usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
        bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
-                                                        --any-cpu: also for the CPUs of other PCs. Once for all PCs: "bin/bun-engine pool build me@laptop";
-                                                        what came from there is not compiled again (--again: it is)
+                                                        If another PC of the pool has this version, it is taken from there (--again: compiled all the same)
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
@@ -214,18 +213,23 @@ def cards():
     return [(int(p[0]), p[1], int(p[2])) for p in rows if len(p) == 3 and p[0].isdigit() and p[2].isdigit()]
 
 
-def build(any_cpu=False, again=False):
-    """any_cpu: also for the CPUs of other PCs ("pool build"). again: also if this version came from another PC already"""
-    have = None if again or any_cpu else binaries.received("rusting")
-    if have:
-        return print("built   : %s   (this version, compiled on %s; --again compiles it here)" % (BIN, have["by"]))
+def build(again=False):
+    """from another PC of the pool if one has this version, else compiled here, for all of them (scripts/binaries.py)"""
+    if os.environ.get("RUSTING_SRC"):
+        return compile_here(False)
+    engines.ready("rustingstrata")  # first: it saves edits, which make another version
+    if not binaries.build("rusting", compile_here, again):
+        print("built   : %s/target/release/rustingstrata" % STATE)
+
+
+def compile_here(any_cpu):
+    """any_cpu: also for the CPUs of other PCs"""
     cargo = shutil.which("cargo") or die("no cargo: on NixOS run this inside nix-shell shell-rusting.nix, elsewhere install Rust 1.95 or newer")
     out = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
     found = re.match(r"rustc (\d+)\.(\d+)", out)
     if found and (int(found[1]), int(found[2])) < NEEDS:
         die("%s is too old, it wants %d.%d or newer (NixOS: nix-shell shell-rusting.nix)" % ((out.strip(),) + NEEDS))
     if not os.environ.get("RUSTING_SRC"):
-        engines.ready("rustingstrata")
         engines.checkout("rustingstrata", SRC)
     target = STATE + "/target"
     binaries.drop_note("rusting")
@@ -397,7 +401,7 @@ def slot_drafts(size, many, window, plain=False):
 
 def ready_to_run(ds=False, muses=False):
     if not os.path.isfile(BIN):
-        die("not built yet: bin/bun-engine rusting build (or on a PC that has it: bin/bun-engine pool build THIS-PC)")
+        die("not built yet: bin/bun-engine rusting build")
     if ds:
         for file in deepseek():
             os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)
@@ -589,6 +593,8 @@ def start(argv, what):
     print("command : %s" % " ".join(cmd), flush=True)
     if a.dry_run:
         return
+    if what == "run":
+        binaries.refresh("rusting")
     ready_to_run(ds, muses)
     if what == "run" and a.boards and not os.path.isfile(BOARDS):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
@@ -604,8 +610,8 @@ def start(argv, what):
 
 if __name__ == "__main__":
     what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
-    if what == "build" and not set(rest) - {"--any-cpu", "--again"}:
-        build("--any-cpu" in rest, "--again" in rest)
+    if what == "build" and rest in ([], ["--again"]):
+        build(bool(rest))
     elif what == "build" and rest == ["--boards"]:
         build_boards()
     elif what in ("run", "calibrate"):

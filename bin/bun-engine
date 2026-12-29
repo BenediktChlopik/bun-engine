@@ -405,30 +405,34 @@ def check_plugin(quiet=False, binary=None, plugin=PLUGIN):
     return True
 
 
-def build(args):
-    """the one llama.cpp and the boards' plugin; further words are cmake options (--rpc: always built now)"""
-    args = [x for x in args if x != "--rpc"]
-    again, any_cpu, args = "--again" in args, "--any-cpu" in args, [x for x in args if x not in ("--again", "--any-cpu")]
-    binaries = binaries_module()
-    have = None if again or any_cpu or args else binaries.received("llama.cpp")
-    if have:
-        say("built   : %s   (this version, compiled on %s; --again compiles it here, with the plugin for the boards)" % (rel(LLAMA + "/build/bin"), have["by"]))
-        return
-    cpu_only = "-DGGML_CUDA=OFF" in args
+def compile_llama(args, any_cpu=False):
+    """any_cpu: also for the CPUs of other PCs (scripts/binaries.py)"""
+    cpu_only, binaries = "-DGGML_CUDA=OFF" in args, binaries_module()
     if not cpu_only and not shutil.which("nvcc"):
         die("no nvcc (the CUDA toolkit): on NixOS run this inside nix-shell; without a GPU add -DGGML_CUDA=OFF")
     need_submodule()  # "run" is planned by Bantam's run.sh
-    engines().ready("llama.cpp")
     engines().checkout("llama.cpp", LLAMA)
     cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual"]  # for Turing
     binaries.drop_note("llama.cpp")
-    portable = binaries.ANY_CPU_CMAKE if any_cpu else []
-    call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda, *portable, *args])
+    call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda,
+          *(binaries.ANY_CPU_CMAKE if any_cpu else []), *args])
     call(["cmake", "--build", LLAMA + "/build", "-j", cpus(), "--target",
           "llama-server", "tandem-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
     call([LLAMA + "/build/bin/llama-server", "--list-devices"])
-    if any_cpu and not args:  # only such a build runs in another folder and on another CPU
+    if any_cpu:  # only such a build runs in another folder and on another CPU
         binaries.write_note("llama.cpp", True)
+
+
+def build(args):
+    """the one llama.cpp and the boards' plugin; further words are cmake options (--rpc: always built now)"""
+    args = [x for x in args if x != "--rpc"]
+    again, args = "--again" in args, [x for x in args if x != "--again"]
+    engines().ready("llama.cpp")
+    if args:  # cmake options of your own: for this PC alone
+        compile_llama(args)
+    elif not binaries_module().build("llama.cpp", lambda any_cpu: compile_llama([], any_cpu), again):
+        say("built   : %s (the plugin for the boards: build --again)" % rel(LLAMA + "/build/bin"))
+        return
     if not shutil.which("clang++"):
         say("note: no clang++, so no FPGA plugin; without boards (CARDS=0) it is not needed")
         return
@@ -967,10 +971,6 @@ only while the card is free, and ends as soon as a game wants it (scripts/share.
 On the PC with the pool: bun-engine pool remote qwen http://ADDRESS:8100""",
     "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pools.py);
 "start pool" does the same in the background. --llama: this time on llama.cpp, the file stays as it is.""",
-    "pool build": """bun-engine pool build me@laptop [me@PC2...]   compiles RustingStrata once, here, for every CPU with AVX2, and copies it to these PCs;
-if one of them has this version already, it comes from there. The PCs are remembered: later "pool build" alone. "ssh me@laptop true" has to work
-without a question, and all PCs need the same commit of this repository (--pull: "git pull" there first). me@laptop:DIR if it is not in
-~/bun-engine there. --llama: llama.cpp. --forget [PC...]: no longer (scripts/binaries.py)""",
     "pool add": """Qwen4 and Muse run on RustingStrata ("bun-engine rusting build" first), Qwen4 with what "rusting tune" found if you give no options of
 your own. --llama: on llama.cpp ("bun-engine build" first), which can share a card with another model (--vram). --engine strata: Qwen4 on Strata.
 Muse on RustingStrata: one answer at a time, without temperature, shown when it is complete, and slower the longer the chat gets, because the CPU
@@ -1333,7 +1333,7 @@ def start_pool(waits, llama=False):
 
 def note_missing(models):
     if any(m.get("engine") == "rusting" for m in models) and not env("RUSTING_BIN") and not os.path.isfile(RUSTING + "/target/release/rustingstrata"):
-        say("note    : RustingStrata is not built yet: bun-engine rusting build, or from a PC that has it: pool build (or on llama.cpp: --llama)")
+        say("note    : RustingStrata is not built yet: bun-engine rusting build (or on llama.cpp: --llama)")
 
 
 def apply(cfg, asked=(), waits=True, hint="", write=True):
@@ -1924,12 +1924,6 @@ def pool_swap(names, got, extra):
         if name == old or m.get("like") == old:
             m["off"] = True
     load_models(cfg, [new], "no-wait" not in got)
-
-
-@command("pool build", "compile the engine once and give it to the other PCs of the pool, through SSH", args=[arg("PC", required=False, many=True, hint="me@laptop")],
-         options=[opt("llama", label="llama.cpp instead of RustingStrata"), opt("pull", label="git pull on the other PCs first"), opt("forget", label="these PCs no longer belong to it")], web=False)
-def pool_build(names, got, extra):
-    python("binaries.py", ["pool"] + names + ["--" + x for x in ("llama", "pull", "forget") if x in got])
 
 
 @command("pool remote", "another PC answers first for NAME while its card is free (there: bun-engine start share); off: no longer",

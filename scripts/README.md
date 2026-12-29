@@ -19,7 +19,7 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
 | [`rusting_cluster.py`](rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
-| [`binaries.py`](binaries.py) | `pool build`: an engine compiled on one PC, copied to the others through SSH |
+| [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`engine_choice.py`](engine_choice.py) | which engine `start` takes: the one that measured faster on these cards |
 | [`link_test.py`](link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program (plan section 2, step 4) |
 | [`tune.py`](tune.py) | finds the fastest settings of `cluster` |
