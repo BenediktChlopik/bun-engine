@@ -27,7 +27,7 @@ Simulated at 200 MHz, 8 tokens, UD-IQ3_XXS as in the file. The DDR4 model matche
 | Sparse attention, 16K window (calculated, not built) | 1.2 ms | 1.5 ms | 2.3 ms |
 | Guessing on the RTX 2060 (assumed) | 3-5 ms | 3-5 ms | 3-5 ms |
 
-45 different experts for 64 choices is an assumption. tok/s: `python3 benchmarks/estimate_newcore.py`, table in the [plan](plan.md#new-fpga-core-the-whole-model-on-the-boards).
+45 different experts for 64 choices is an assumption. tok/s: `python3 benchmarks/estimate_newcore.py`, table [below](#estimates).
 
 **What the read-ahead is worth:** a layer has about 18,500 cycles of waiting (norms, exchange, linear attention); 92-95 % of them are hidden behind
 reads. An exchange that takes 2 us longer costs 0.5 ms per step on 4 boards, 8 us longer 2.2 ms.
@@ -159,3 +159,66 @@ build-linux/nc_probe --p2p              # two boards, works with today's bitstre
 ```
 
 Not checked yet: the DSP instances (`NC_A10_DSP`) in Quartus, timing, and whether `tf_shell.sdc` still names registers that are gone.
+
+<a id="estimates"></a>
+## What it could bring: estimates
+
+Open steps: [#61](https://github.com/BenediktChlopik/bun-engine/issues/61).
+
+Today the boards read 0.22 of the 2.3 GB of weights per token. The new core computes everything on the boards and checks 8 guessed tokens per pass
+over the weights, because DDR4 is the limit. The RTX 2060 guesses (DFlash2). It reads UD-IQ3_XXS as it is in the file.
+
+| Estimate (tok/s), 16K window | Prose | Code | Math |
+|---|---:|---:|---:|
+| 4 boards, GPU only guesses | 45-57 | 82-101 | 121-150 |
+| the same, non-expert weights at 4 bits (slightly weaker) | 54-69 | 93-117 | 138-173 |
+| **4 boards + both GPUs compute hot experts** † | 56-73 | 112-146 | 166-217 |
+| 3 boards, the same † | 46-60 | 93-121 | 138-179 |
+| 2 boards, the same † | 35-44 | 71-90 | 105-134 |
+
+- **Against Strata alone** (55-79 prose, 69-98 code) it pays off only with 3-4 boards, and only for code and math.
+- **Simulated, not measured:** 4 boards need 17.6 ms for experts and 13.6 ms for the rest per 8 tokens at 200 MHz.
+- **†** The GPU program does not exist. 4 boards hold the model at 128K, not 256K.
+
+<details>
+<summary>Where the time goes and what changes it</summary>
+
+One step of 8 tokens, ms (`benchmarks/estimate_newcore.py`):
+
+| Setup | Experts | Other weights | Output | Guessing | Rest | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 boards | 17.5 | 12.7 | 3.0 | 4.1 | 2.5 | 39.6 |
+| 3 boards | 23.4 | 16.9 | 3.9 | 4.1 | 3.0 | 51.3 |
+| 4 boards + GPUs † | 7.9 | 12.7 | 1.4 | 4.1 | 2.5 | 28.4 |
+| 3 boards + GPUs † | 8.7 | 16.9 | 1.5 | 4.1 | 3.0 | 34.3 |
+
+Code, 4 boards, middle assumptions (94 tok/s):
+
+| Change | tok/s |
+|---|---:|
+| GPUs also compute hot experts † | 132 |
+| Non-expert weights at 4 bits | 108 |
+| Guessing in 2 ms | 99 |
+| 256K window | 90 |
+| Board exchange 10 us slower | 89 |
+| Only 60 % of the DDR4 speed | 62 |
+
+</details>
+
+<a id="several-users-estimates"></a>
+### Several users: estimates
+
+Total tok/s of all users, estimated ([report](<../reports/FPGA architectures for throughput and sharing.md>)).
+
+| Qwen4, 4 boards | 1 user | 2 users | 4 users |
+|---|---:|---:|---:|
+| Strata `--parallel`, no boards | 55-79 | 56-81 | 66-100 |
+| New core, prose | 45-57 | 61-80 | 83-119 |
+| New core, code | 82-101 | 101-132 | 102-146 |
+| New core + GPU experts, prose | 56-73 | 82-116 | 106-167 |
+| New core + GPU experts, code | 112-146 | 135-191 | 130-205 |
+
+| Muse, 2 / 3 / 4 boards | 1 user | 4 users | 8 users |
+|---|---:|---:|---:|
+| Today's bitstream, several slots | 5.5 / 7.2 / 8.5 | 16-17 / 19-21 / 21-24 | 17-19 / 20-23 / 23-27 |
+| New engine, 8 tokens per pass | 7.7 / 9.5 / 10.8 | 20-23 / 23-26 / 25-29 | 27-34 / 30-37 / 31-40 |

@@ -1,4 +1,4 @@
-"""bin/bun-engine: the short commands (docs/plan.md, section 2): status, get, start, stop, logs, bench (and "pool", in cli_pool_commands.py).
+"""bin/bun-engine: the short commands (issue #77): status, get, start, stop, logs, bench (and "pool", in cli_pool_commands.py).
 MODEL stands for the server or engine behind it; the longer words still work."""
 
 import os

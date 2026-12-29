@@ -25,7 +25,7 @@ Tap your answer to open the next question.
 <summary>Only change settings</summary>
 <blockquote>
 
-- **`strata tune --prompt`** tries all of this by itself until it reads 300 tok/s ([how](plan.md#1-more-toks-on-the-gtx-1660)). Never run on a card
+- **`strata tune --prompt`** tries all of this by itself until it reads 300 tok/s ([how](https://github.com/BenediktChlopik/bun-engine/issues/78)). Never run on a card
 - `strata run --set STRATA_BF16_TC=1`: the hyper-connections through fp16 instead of BF16, which this card has no hardware for; answers can differ slightly
 - `strata run --prefill 8192` (or 4096): bigger pieces mean fewer passes over the experts ([Tideway](https://arxiv.org/abs/2611.14848)). Needs more video memory, which a 6 GB card may not have; answers can differ very slightly. Not tried here
 - `strata run --set STRATA_PROMPT_ATTN_OLD=1`: prompt attention without tensor-core instructions; `strata tune` tries it by itself
@@ -209,19 +209,19 @@ No answer here has a speed measured on your cards yet.
 | ✅ SpecFit, EVICT | #22 | in RustingStrata (patches 01 and 08, `rusting run --specfit`), off by default; wrote 43 instead of 36 tok/s in one start on an RTX 2060, not kept by the tuner of that day ([single tries](results.md#rtx-2060-tries)) |
 | ✅ Expert Tiering, CCAMoE, PSA | none | in RustingStrata ([patches 05, 08, 09](../patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | ✅ CECAR, PSR, AcceptMoE | none | the same (patches 07 and 08); they change the answers, so `rusting tune` only tells what they give |
-| ✅ LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, wrote 48 instead of 36 tok/s in one start on an RTX 2060 ([single tries](results.md#rtx-2060-tries)); it changes the answers; for Strata measuring tools only, the engine change is open ([plan 4](plan.md#4-luckyspec-expert-pruning-in-strata)) |
+| ✅ LuckySpec | [#3](https://github.com/BenediktChlopik/bun-engine/issues/3) | in RustingStrata (patch 07, `STRATA_COPRUNE=1`), off by default, wrote 48 instead of 36 tok/s in one start on an RTX 2060 ([single tries](results.md#rtx-2060-tries)); it changes the answers; for Strata measuring tools only, the engine change is open ([plan 4](https://github.com/BenediktChlopik/bun-engine/issues/75)) |
 | ✅ AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](../patches/rustingstrata/README.md)), off by default. On an RTX 2060 Layered Prefill read a long prompt at 531 instead of 416 tok/s in one start and wrote 5 % slower behind it; the checkpoints were slower elsewhere, the others brought no gain ([single tries](results.md#rtx-2060-tries)) |
 | ✅ [CIPHER](https://arxiv.org/abs/2310.06272) | none | in RustingStrata (patch 17) for [`pool talk`](pools.md#two-qwen4-talk-with-each-other); never run |
 | ✅ [Marconi](https://arxiv.org/abs/2411.19379) | none | the idea, in RustingStrata (patch 37, `rusting run --shelf GB`): [chats stay on the SSD](long-chats.md#chats-on-the-ssd); never run |
 | ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 43), **on by itself, only reports**: [an agent goes in circles](long-chats.md#agents-in-circles). Word counts instead of embeddings |
 | ✅ [jepa.cpp](https://github.com/aselimc/jepa.cpp) (a program, MIT) | none | four of its ideas in our [JEPA prototype](../research_notes/jepa_vla/README.md#what-we-took-from-jepacpp): no convolution, half precision with a check, features in 8 bits, search for actions. The program itself was not run |
-| Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([plan 8](plan.md#8-stepjepa)) |
+| Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([#70](https://github.com/BenediktChlopik/bun-engine/issues/70)) |
 
 ## Try first (for the 3-bit models)
 
 1. **What is built already**, on the GTX 1660: `strata tune --own` tries DraftBridge and the draft length by cost, and only offers fp16
    prompt attention (its sums differ). One run, no new code; it needs the engine of `strata build`.
-2. **LuckySpec on Qwen4 + Strata**, opt-in, ✅ built only for RustingStrata, without a gain on an RTX 2060 ([in the plan](plan.md#4-luckyspec-expert-pruning-in-strata)). *What if:* if the paper's gain carried over, the estimated 34-48 tok/s on the GTX 1660 would become about 36-54, at some risk to answer quality.
+2. **LuckySpec on Qwen4 + Strata**, opt-in, ✅ built only for RustingStrata, without a gain on an RTX 2060 ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)). *What if:* if the paper's gain carried over, the estimated 34-48 tok/s on the GTX 1660 would become about 36-54, at some risk to answer quality.
 3. **HybridSpec or LibraSpec for Strata**, only if `STRATA_SPEC_COST` leaves something on the table.
 4. ✅ **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
    on code edits and new files; more only for text that is not in the chat.

@@ -27,7 +27,7 @@ bun-engine pool add muse --gpus 0                               # Muse on Rustin
 bun-engine start pool --llama                                   # only this time: every model that writes text on llama.cpp, the file stays
 ```
 
-The `add` lines are alternatives for one card, not several models at once. [All differences](#pool-engines). On a GTX 1660, `--own` is what turns on patch 08 of Strata ([plan](plan.md#1-more-toks-on-the-gtx-1660)).
+The `add` lines are alternatives for one card, not several models at once. [All differences](#pool-engines). On a GTX 1660, `--own` is what turns on patch 08 of Strata ([#78](https://github.com/BenediktChlopik/bun-engine/issues/78)).
 The commands were checked with stand-in servers, **not run with a real engine**.
 
 **Several Qwen4 on one card:** a copy has its own name but shares the loaded model. No second copy of the model; on RustingStrata the names take turns.

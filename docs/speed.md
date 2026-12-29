@@ -57,7 +57,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 - Thinning out a prompt before it is read was 1.8 times as fast on a similar 35B model, but needs a helper model of about 3 GB, which does not fit beside Qwen4 on 6 GB. Fewer experts for the
   tokens of a prompt brought about 14 % in its paper.
 - **JEPA.** It learns features of pictures and videos; here time goes into reading prompts and into experts. We found no way in which it brings tok/s ([report, German](<../reports/JEPA Nutzen für bun engine.md>)). What it can
-  do is in the [plan, item 0](plan.md#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla).
+  do is in the [JEPA document](jepa.md).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
 **Still open, by what it could bring:**
@@ -195,7 +195,7 @@ Analysed on 29 December 2026 from the logs of the two PCs that have one. **Not m
 | both logs together | 44.8 h | **28.0 h (63 %)** | 16.7 h |
 
 - **Both days' work would fill about a quarter of three PCs** (16.7 of 72 hours a day, calculated at the speeds of the logs).
-- **One chat uses one PC.** The others stand still meanwhile, so 53 to 74 % of what the three PCs could write is unused ([estimated](plan.md#cluster-estimates)). [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) also leaves about a third of both cards free (calculated).
+- **One chat uses one PC.** The others stand still meanwhile, so 53 to 74 % of what the three PCs could write is unused ([estimated](https://github.com/BenediktChlopik/bun-engine/issues/66)). [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) also leaves about a third of both cards free (calculated).
 - **Free and waiting at once:** on the server 40 requests stood in line for 72 minutes. Replayed with a second PC of the same speed, nobody waits. The replay does not count that a chat has to be read anew when it changes the PC.
   The agent there sends its tasks to a fixed PC (`fast` to the laptop, `deep` to the server), so one can wait while the other is free.
 - **Work for nothing:** the laptop spent 2.3 of its 9.5 hours on 86 requests that the program broke off, half of it reading; the server 74 minutes on 13. Together about a fifth of the working time.

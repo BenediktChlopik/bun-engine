@@ -5,7 +5,7 @@ Optional: the target PCs have no board.
 ## What the FPGAs are good for
 
 **With today's bitstream they do not make a single chat much faster.** They compute only the experts (5-9 ms of a 30-37 ms token) and take turns
-with the GPU. A [new core](plan.md#new-fpga-core-the-whole-model-on-the-boards) is in work.
+with the GPU. A [new core](new-fpga-core.md#estimates) is in work.
 
 **A second user or background agent:** `dual --strata` runs one server on the GPUs and one on the boards.
 
@@ -168,7 +168,7 @@ report the exact message; do not retry blindly. More: `docs/linux.md`, `docs/mul
 
 ### Before the new FPGA core: three measurements
 
-The new core ([reference](plan.md#new-fpga-core-the-whole-model-on-the-boards)) is only worth building on if these say so. Report all numbers.
+The new core ([reference](new-fpga-core.md#estimates)) is only worth building on if these say so. Report all numbers.
 
 1. **The GPUs alone, with Strata** ([Strata](strata.md#install-and-tune)). Start it, then in a second terminal:
    ```bash

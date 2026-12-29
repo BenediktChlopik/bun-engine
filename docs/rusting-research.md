@@ -206,7 +206,7 @@ and the figures are their authors'.** Most of it is for other models (Hy4.1, Nem
 | llama.cpp: saved chats readable by their owner only (`3e9bf4a`) | the shelf's files are, too | has it |
 | llama.cpp: one loop less in a decode kernel (`cf8334d`) | RustingStrata has kernels of its own there | nothing to take |
 
-**So our versions of both stay** (`follow = off`, [why](plan.md)): for RustingStrata nothing depends on a newer one. Moving them by hand still clashes with two of our patches: `12-tandem-ggml-cuda` with llama.cpp's hyper-connection change above, and
+**So our versions of both stay** (`follow = off`, [why](https://github.com/BenediktChlopik/bun-engine/issues/77)): for RustingStrata nothing depends on a newer one. Moving them by hand still clashes with two of our patches: `12-tandem-ggml-cuda` with llama.cpp's hyper-connection change above, and
 `04-draft-store` with Strata's `suffix_drafter`.
 
 ## Open questions

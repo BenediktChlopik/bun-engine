@@ -43,7 +43,7 @@ cover these modules. Tested on the tiny model, not on real Qwen4.
 3. **Serving:** convert with `convert_lora_to_gguf.py`, then, after `bin/bun-engine build` (the tested llama.cpp version),
    `CARDS=0 bin/bun-engine run --quant UD-IQ3_XXS -- --lora-scaled adapter.gguf:0` (one GPU, no boards), and switch it per request.
    The launcher passes options after `--` on to llama.cpp, so no code change (read in its code; this command was not run).
-4. **Cost:** this is the llama.cpp path, which is slower than Strata (estimates in [the plan](../../docs/plan.md): 37-47 against 55-79 tok/s).
+4. **Cost:** this is the llama.cpp path, which is slower than Strata (estimates in [#78](https://github.com/BenediktChlopik/bun-engine/issues/78): 37-47 against 55-79 tok/s).
 5. **Strata:** built since as `lora merge`, which adds the adapter to the weights in a copy of the model files (no engine change; switching is a restart,
    and part of a small change can get lost in rounding). Patching Strata's GPU and CPU kernels would be much more work and is not done.
 6. **Test:** base against adapter on coding, debugging and tool tasks; time to first token, tok/s, VRAM, load and switch; the repository's tests.

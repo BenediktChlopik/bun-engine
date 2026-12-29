@@ -137,7 +137,7 @@ What the others share, and what does a job of its own.
 | [`lora_train.py`](tools/lora_train.py) | the training itself (needs torch, peft, trl) |
 | [`trunk4.py`](tools/trunk4.py) | `trunk4`: a copy of the model with the big matrices at 4 bits, to judge the quality |
 | [`make_trunk_gguf.py`](tools/make_trunk_gguf.py) | the trunk file for AitherZeal; reads GGUF files for the others |
-| [`link_test.py`](tools/link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program (plan section 2, step 4) |
+| [`link_test.py`](tools/link_test.py) | joins the built Strata and llama.cpp, both with CUDA, into one program ([#77](https://github.com/BenediktChlopik/bun-engine/issues/77)) |
 
 Rules: scripts write outputs to `runs/` (git-ignored) and never commit model files; every script records the git
 commit and its inputs; nothing downloads weights without a checksum; **no script programs, flashes or reboots the

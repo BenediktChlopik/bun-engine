@@ -92,7 +92,7 @@ All run as `bin/bun-engine <command>`.
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
 | 4. [`fpga`](docs/fpga.md#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |
 
-[Which engine `start` takes](docs/plan.md#which-engine-start-takes) · [every option](docs/install.md#which-setup-fits) · [exact versions](docs/install.md#recorded-versions-29-december-2026)
+[Which engine `start` takes](docs/commands.md#which-engine-start-takes) · [every option](docs/install.md#which-setup-fits) · [exact versions](docs/install.md#recorded-versions-29-december-2026)
 
 </details>
 
@@ -137,7 +137,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 - **On llama.cpp instead:** `llama build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
 - **It does not start?** `logs qwen`, then [troubleshooting](docs/install.md#troubleshooting). A first try: `start qwen --plain`.
 
-**Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: [`bun-engine fieldtest`](docs/plan.md#fieldtest) makes the measurements that are missing most and writes `runs/fieldtest/REPORT.md`, and a full `rusting tune` does it at its end, `bun-engine logs --day` counts a day of real use ([other steps](docs/results.md#adding-a-result)).
+**Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: [`bun-engine fieldtest`](docs/fieldtest.md#fieldtest) makes the measurements that are missing most and writes `runs/fieldtest/REPORT.md`, and a full `rusting tune` does it at its end, `bun-engine logs --day` counts a day of real use ([other steps](docs/results.md#adding-a-result)).
 
 **One RTX 3060 alone, the most tok/s for Muse:** 3 bit with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model); untested with our build):
 
@@ -157,7 +157,7 @@ CARDS=0 bun-engine muse --fast --ctx 16384
 | **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [questions and answers](docs/faq.md) |
 | **Speed** | [Figures, estimates, bottlenecks](docs/speed.md) · [every measured result](docs/results.md) · [how to measure](docs/benchmarking.md) · [testers' hardware](SPECIFICATIONS.md) |
 | **Research** | [Small cards](docs/rusting-research.md) · [forks](docs/forks.md) · [papers](docs/papers.md) · [reports](reports/) · [notes](research_notes/) |
-| **The project** | [Plan](docs/plan.md) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |
+| **The project** | [Open work](https://github.com/BenediktChlopik/bun-engine/issues/81) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |
 
 ## How it works
 

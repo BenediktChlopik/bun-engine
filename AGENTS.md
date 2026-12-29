@@ -76,7 +76,7 @@
 ## Layout
 
 - **Documents:** [README.md](README.md) is the first page only: speeds, what is set by itself, the commands for each wish, the index. Keep it below 20 KB. Everything else has one place in
-  [docs/](docs/README.md) (installation, engines, long chats, several PCs, speed, results, plan, ...), and a change goes there, once, not into the README as well. What changed: a line in [CHANGELOG.md](CHANGELOG.md).
+  [docs/](docs/README.md) (installation, engines, long chats, several PCs, speed, results, ...), and a change goes there, once, not into the README as well. Open work is in the GitHub issues ([#81](https://github.com/BenediktChlopik/bun-engine/issues/81) lists them in order), not in a file. What changed: a line in [CHANGELOG.md](CHANGELOG.md).
   Titles are link targets: rename one only together with its links.
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
@@ -120,7 +120,7 @@
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/servers/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`checks/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
-- `research_notes/` — research behind the plan: notes and reports on single questions.
+- `research_notes/` — research behind the open work: notes and reports on single questions.
 - **Security** ([what was found](docs/security.md#security)): a server of ours that stands in front of an engine passes only the API on and says that it forwards, because to the engine it looks like
   the owner at the PC itself; one that asks for no key turns away what is not a program of this PC. All of that is in `scripts/servers/front.py`, once: a new server calls `front.shut()` first in every request, `front.key_name()` for keys and `front.pass_back()` (or sends `front.forwarded()`), and writes none of it again. A program from another PC is run only if the user named that PC (`binaries.trusted`).
   `logs/` holds testers' logs: mask the addresses of their networks before a commit, and never commit keys or the text of chats.

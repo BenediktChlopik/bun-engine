@@ -25,5 +25,5 @@ Secondary: AitherZeal (ternary) with the host engine `third_party/tritfabric/hos
 
 ## Open work
 
-1. LuckySpec in Strata ([plan](../plan.md)).
+1. LuckySpec in Strata ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)).
 2. Muse ternary on the boards, for example by repacking TQ1_0 to the core's PTQ1_0 at upload; not designed or verified.

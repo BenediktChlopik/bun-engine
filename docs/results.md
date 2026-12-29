@@ -249,7 +249,7 @@ Writing did not depend on the chat's length (answers of 200 tokens and more, med
   The log fits: while a long prompt is read, two pieces are reported together every 36 to 38 seconds.
 - **Changed on 29 December:** `strata run` lets a GTX 16 go on piece by piece (`STRATA_PREFILL_LAYER_MAJOR=0`; Strata's own way: `--set STRATA_PREFILL_LAYER_MAJOR=1`). **The switch itself has never run on a card.** If long
   prompts are then read as the shorter ones were, the reads of two pieces and more take half the time; they were 75 % of all the time here. Both ways round differently, as they do today between a short prompt and a long one.
-  One start each tells it: [plan 1](plan.md#1-more-toks-on-the-gtx-1660).
+  One start each tells it: [#78](https://github.com/BenediktChlopik/bun-engine/issues/78).
 - This is the likely reason for the 153 against 368 tok/s of [#31](https://github.com/BenediktChlopik/bun-engine/issues/31): the tuner's prompt was shorter than two pieces, real prompts are not.
   A guess for the slower rows of that table: with more of the window on the card the pieces get smaller, so the same prompt has two of them.
 

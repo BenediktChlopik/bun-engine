@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Can llama.cpp and Strata, both with CUDA, live in one program? (docs/plan.md, section 2, step 4)
+"""Can llama.cpp and Strata, both with CUDA, live in one program? (issue #77)
 
 usage: scripts/tools/link_test.py --strata BUILD --llama BUILD [--out FILE] [--lib FOLDER]
 

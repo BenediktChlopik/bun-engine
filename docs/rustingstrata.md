@@ -284,7 +284,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   m runs/rusting-1.9.0 "-- --plain"; m runs/rusting; m runs/rusting; m runs/rusting-1.9.0 "-- --plain"   # both twice, in this order: the PC gets faster while it warms up
   ```
 - **Beside the others:** once it is built, `bench qwen --report` measures it next to Strata and llama.cpp on the same prompts. `start qwen` then says if another one was
-  faster ([how](plan.md#which-engine-start-takes)).
+  faster ([how](commands.md#which-engine-start-takes)).
 - **Remove it:** delete `runs/rusting`.
 
 ## DeepSeek V4.1 Flash with RustingStrata

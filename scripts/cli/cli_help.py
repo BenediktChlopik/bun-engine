@@ -90,7 +90,7 @@ Only text is written: no commands, no changed files (bun-engine later -h; docs/q
 After --quiet minutes in which nobody asked: stops the server, tunes for --minutes, starts it again with the same options. A request at the front door
 ("start door") ends the tuning at once and waits there for the server (bun-engine night -h; docs/quiet-hours.md)""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
-the GPUs before step 8 of the new FPGA core (docs/plan.md) is built on it (bun-engine trunk4 -h)""",
+the GPUs before step 8 of the new FPGA core (issue #61) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",
     "muse": """bun-engine muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]
 Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
@@ -106,7 +106,7 @@ goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothi
 Uses every special feature with the real model and looks whether it works: endless chats, the context diet, chats on the SSD, loops, several people, the front
 door, reading ahead, mathematics, JEPA, other ways to draft, two PCs, an hour of mixed work. Six to twelve hours, --short about two; it can be stopped and goes
 on. Writes runs/featuretest/REPORT.md and featuretest-logs.tar.gz to send back. Sends and downloads nothing (benchmarks/featuretest.py)""",
-    "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps of docs/plan.md in one go, report in
+    "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps in one go, report in
 runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **The plan is now GitHub issues:** 95 open points in 20 issues, [#81](https://github.com/BenediktChlopik/bun-engine/issues/81) lists them in order; `docs/plan.md` is gone. What was there to look up moved: [measuring on your own PC](docs/fieldtest.md), [JEPA](docs/jepa.md), [which engine `start` takes](docs/commands.md#which-engine-start-takes), [estimates for the new FPGA core](docs/new-fpga-core.md#estimates).
 - **[Several chats at once](docs/pools.md#several-chats-at-once)** (#59): each Qwen4 of the pool answers 2 by itself, up to 4 on a card above 8 GB; places open and close by load and RAM, and `pool auto` starts the next model of a name when all are taken. `pool chats`, and a switch
   at the top of the web page. **`--users N` on an RTX 3060 at 256K really answers N now:** the engine had silently made one of them. Simulated and with stand-ins, not on a card.
 - **Unsloth has new files of Qwen4 (28 December): `bun-engine get LINK --new` or "Update" on the page takes them.** Before, `get LINK` would have gone on writing at the end of the old file and spoiled it.
@@ -15,7 +16,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 - **[Models on request](docs/pools.md#models-on-request):** with `pool auto on` a request for a model that does not run waits, and the pool starts it as soon as card and RAM have room, several at the same time if they fit. `pool load NAME --when-free` does it without a request.
   An empty pool is set up this way by `start pool`. Also as a switch on the web page. Checked with stand-ins, not with a card.
-- **[`bin/bun-engine featuretest`](docs/plan.md#featuretest):** uses every special feature with the real model (endless chats, diet, SSD, loops, JEPA, mathematics, two PCs and more) and packs all logs into one file. Two hours with `--short`, overnight in full. Tried with a stand-in, not on a card.
+- **[`bin/bun-engine featuretest`](docs/fieldtest.md#featuretest):** uses every special feature with the real model (endless chats, diet, SSD, loops, JEPA, mathematics, two PCs and more) and packs all logs into one file. Two hours with `--short`, overnight in full. Tried with a stand-in, not on a card.
 - **[The logs of all models in one](docs/commands.md#the-dashboard-web-page), live:** a terminal under the start button of the web page, and `bun-engine logs all -f`. Each model of the pool now writes a log of its own. Checked with stand-ins.
 - **[The web page is new](docs/commands.md#the-dashboard-web-page):** Qwen4 on top with one next step, all of its features as switches in plain words, made for the phone. [A model from a Hugging Face link](docs/commands.md#a-model-from-a-hugging-face-link) with
   **Tuning** right beside it (issue #58), [work in the background](docs/commands.md#work-in-the-background) with progress (`job`), and an overview of everything about JEPA (`jepa`). Checked in Chrome with stand-ins, not with a real card or a real download.
@@ -23,10 +24,10 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[`pool tune`](docs/pools.md#pool-tune): settings for the whole pool.** Tunes each PC (GTX 1660, RTX 2060, RTX 3060) alone, through SSH and all at the same time, then tries how requests are shared out, how many chats each takes at once and
   whether the slowest one helps, and writes the fastest into the pool file. Tried with three stand-in PCs, not with cards.
 - **The pool gives a model only what was tuned on its own card,** and no more CPU threads than its cores. Before, a second card got the settings of the first.
-- **The daily GitHub job now follows [RustingStrata's releases](docs/plan.md):** a new one comes as a pull request with our patches moved and the engine built, or as an issue if a patch clashes. For llama.cpp and Strata the job is off.
+- **The daily GitHub job now follows [RustingStrata's releases](https://github.com/BenediktChlopik/bun-engine/issues/77):** a new one comes as a pull request with our patches moved and the engine built, or as an issue if a patch clashes. For llama.cpp and Strata the job is off.
 - **[Qwen4 no longer sees its earlier loops](docs/long-chats.md#thinking-that-looped-is-not-shown-again)** (patch 52, and the template for llama.cpp), after clothespin's loop guard v2.1.0. On by itself; needs `rusting build`. Not run with the real model.
 - **Corrected: eight chats do not write 129 tok/s together** on the RTX 2060. `rusting tune` had [added up the speeds of the single chats](docs/results.md#chats-added-up). So the statement that one chat uses only 28 % of that PC was wrong, too. `rusting tune` and `rusting load` now count by the clock; the real total has to be measured again.
-- **[Estimates for the cluster's free computing time](docs/plan.md#cluster-estimates)** in the plan, as a basis for research.
+- **[Estimates for the cluster's free computing time](https://github.com/BenediktChlopik/bun-engine/issues/66)** in the plan, as a basis for research.
 - **[Where the whole cluster is still free](docs/speed.md#free-cluster):** laptop and server were free 28 of 44.8 logged hours; there is no log of the RTX 3060 yet.
 - **The repository was put in order.** What it does is the same, with one exception: the old words `build`, `build-fast`, `build-host`, `build-glimmer15`, `tune`, `check`, `board`, `start host` and `model ...` are gone, and whoever types one is told what it is now (`llama build`, `fpga build`, `pool add`, ...).
   `scripts/` has [a folder per theme](scripts/README.md), `bin/bun-engine` is 18 lines with its code in `scripts/cli/`, and `tests/bantam` is `tests/checks`.
@@ -36,7 +37,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[Quiet times are used in the engine too](docs/quiet-hours.md#quiet-times):** a short message is answered while a long prompt is read (patch 50; before, it was not even looked at), experts are read into the RAM while nobody asks, and `start rusting --smooth` keeps resting chats on the SSD instead of in RAM (patch 51). Not run on a card.
 - **`logs --day` also says [when nothing was to do](docs/quiet-hours.md#when-was-nothing-to-do):** 14.4 of 21.6 hours on the GTX 1660's day.
 - **The README is a first page now** (13 instead of 475 KB): speeds, the commands for each wish, how to start, and [where things are](README.md#where-things-are). Everything else moved unchanged into [docs/](docs/README.md), one file per subject.
-- **[`bin/bun-engine fieldtest`](docs/plan.md#fieldtest):** the measurements that are missing most, with one command and one file to send back. **`rusting tune` now does the same at its end** (`--no-report`: without; `--report`: only that). Checked with stand-ins.
+- **[`bin/bun-engine fieldtest`](docs/fieldtest.md#fieldtest):** the measurements that are missing most, with one command and one file to send back. **`rusting tune` now does the same at its end** (`--no-report`: without; `--report`: only that). Checked with stand-ins.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](docs/fpga.md#rustingstrata-the-third-engine)).
   Behind the scenes: every standard port is in `scripts/tools/ports.py`, the servers in front of an engine share `scripts/servers/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](docs/security.md#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
@@ -45,7 +46,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 **Engine and speed**
 
-- **[RustingStrata is the standard engine](docs/plan.md#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](docs/rustingstrata.md#rusting-muse) has never run.
+- **[RustingStrata is the standard engine](docs/commands.md#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](docs/rustingstrata.md#rusting-muse) has never run.
 - **[First numbers from an RTX 2060](docs/results.md#rtx-2060-measured)** ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): 36 tok/s writing, 275 reading, 416 for a long prompt.
 - **[A day of a coding agent](docs/results.md#gtx-1660-server-day)** on the GTX 1660 ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), [raw logs](logs/2026-12-29/INDEX.md)): 79 % of the time was reading. `logs --day` counts the same for your log.
 - **[Where the time goes](docs/speed.md#bottlenecks)** on 6 GB and 16 GB of RAM, in order, and [is the hardware fully used?](docs/speed.md#hardware-load) No.
@@ -103,7 +104,7 @@ One line per change; every single commit is in the [history](https://github.com/
 **Research and docs**
 
 - **[StepJEPA repaired](research_notes/stepjepa/README.md#29-december-a-fault-found)** (thinking in vectors): 100 / 80 / 42 % right with 1 / 2 / 3 steps instead of 32 / 26 / 29 %, one seed, a tiny model. The comparison is the last step of `rusting tune`.
-- **[What JEPA can bring here](docs/plan.md#what-jepa-can-bring-here-and-what-not-researched-on-29-december-2026)**: nothing for tok/s.
+- **[What JEPA can bring here](docs/jepa.md#what-jepa-can-bring-here-and-what-not-researched-on-29-december-2026)**: nothing for tok/s.
 - **The README revised:** a first page with speeds, state and defaults, one table per question, old statements and the banner corrected, the commit lists removed. **[HANDOFF.md](HANDOFF.md)** (German) for whoever goes on here.
 - **Research: what else can be made faster** ([report, in German](<reports/Neue Optimierungen für bun engine.md>)): a look through the engine's code, our defaults, the raw logs, other engines and new papers. Most is to be had in our own code. First measure whether the SSD
   is read while a prompt is read (`vmstat 1`), since the largest calculated gain hangs on it.
@@ -128,7 +129,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **`rusting tune`, `rusting check`, `strata tune --prompt`:** tuning that can be stopped and goes on, and measures gains twice.
 - **[Much less RAM](docs/strata.md#less-ram) with Strata:** the experts stay in the model file. Prompt switches for cards without tensor cores (patch 08 brought no gain on the GTX 1660, 09 has not run).
 - **One command line** in place of `scripts/bantam.sh`, seven commands for every day, engines as submodules with patch files and a daily update job. Strata and llama.cpp [link into one program](scripts/tools/link_test.py).
-- **All issues so far worked in** ([table](docs/plan.md#from-the-issues)); [how others made RustingStrata faster](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [what papers add](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add).
+- **All issues so far worked in** ([table](https://github.com/BenediktChlopik/bun-engine/issues/64)); [how others made RustingStrata faster](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [what papers add](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add).
 
 ## 2026-12-26
 

@@ -156,7 +156,7 @@ bin/bun-engine start qwen --engine strata --lookup /path/to/your/project     # c
 ```
 
 **Optional: the engine compiled here** instead of the ready-made one, from the same pinned source, unchanged. Only needed to change the engine
-later ([the plan](plan.md)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
+later ([#77](https://github.com/BenediktChlopik/bun-engine/issues/77)). Needs the CUDA toolkit (`nvcc`), CMake and a C++ compiler; the installed engine stays. It compiles with CUDA 12.8 for the
 RTX 3060's generation (40 minutes on 2 CPU cores, less with more). For a GTX 1660 a user built it with CUDA 12.4 and
 runs it: 33.4 tok/s, against 32.1 with the ready-made engine; never run on an RTX 3060.
 

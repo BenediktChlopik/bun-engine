@@ -37,20 +37,20 @@ PARTS = [
      "help": "A frozen JEPA looks at a camera picture, small adapters and a policy move the arm to the named block. Never tried: the real V-JEPA 2, a real robot, a graphics card.",
      "actions": [{"job": "arm", "label": "Run it (about 75 minutes on two cores)"}]},
 ]
-PLAN, TALK, EXTRA, STEP, VLA = "docs/plan.md", "docs/pools.md", "docs/extras.md", "research_notes/stepjepa/README.md", "research_notes/jepa_vla/README.md"
+JEPA, TALK, EXTRA, STEP, VLA = "docs/jepa.md", "docs/pools.md", "docs/extras.md", "research_notes/stepjepa/README.md", "research_notes/jepa_vla/README.md"
 # (label, [(file, title of a chapter)])
 CHAPTERS = [
-    ("What JEPA can bring here, and what not", [(PLAN, "What JEPA can bring here and what not (researched on 29 December 2026)")]),
-    ("Still open: seeing and robots", [(PLAN, "0. Knowledge handoff: JEPA (embeddings & A2A) for robotics and VLA")]),
-    ("Still open: thinking in vectors", [(PLAN, "8. StepJEPA")]),
+    ("What JEPA can bring here, and what not", [(JEPA, "What JEPA can bring here and what not (researched on 29 December 2026)")]),
+    ("Still open", [(JEPA, "Still open")]),
+    ("Thinking in vectors: the question, and what came out", [(JEPA, "StepJEPA: thinking in vectors")]),
     ("Numbers: thinking in vectors", [(STEP, "29 December: a fault found"), (STEP, "Three seeds"), (STEP, "What others report (read, not checked)")]),
     ("Numbers: the simulated arm", [(VLA, "First run"), (VLA, "Bringing the arm to a picture")]),
     ("How two Qwen4 talk in vectors", [(TALK, "Two Qwen4 talk with each other")]),
     ("How formulas are checked", [(EXTRA, "Mathematics that is checked")]),
     ("JEPA, embeddings and better answers", [(EXTRA, "Better work from the model: what embeddings bring, and what JEPA does not")]),
-    ("Plan for a robot", [(PLAN, "The core: embeddings & A2A"), (PLAN, "Target architecture (hybrid VLA)"), (PLAN, "Critical checks and failure modes"), (PLAN, "Addition: a VLA architecture of our own on JEPA")]),
+    ("Plan for a robot", [(JEPA, "The core: embeddings & A2A"), (JEPA, "Target architecture (hybrid VLA)"), (JEPA, "Critical checks and failure modes"), (JEPA, "Addition: a VLA architecture of our own on JEPA")]),
     ("What we took from jepa.cpp", [(VLA, "What we took from jepa.cpp"), (VLA, "What went wrong first, and why")]),
-    ("Papers", [(PLAN, "Papers: shared representations (Platonic Representation Hypothesis)")]),
+    ("Papers", [(JEPA, "Papers: shared representations (Platonic Representation Hypothesis)")]),
 ]
 
 
@@ -212,4 +212,4 @@ def jepa_overview(as_json=False):
         say("\n%s\n  %s\n  tried   : %s\n  this PC : %s" % (p["label"], p["help"], p["proof"], info[p["id"]]["text"]))
         for a in p["actions"]:
             say("  %-8s: bin/bun-engine job start %s%s%s" % ("start", a["job"], " " + a["name"] if "name" in a else " \"%s\"" % a["hint"] if "ask" in a else "", " -- " + " ".join(a["words"]) if a.get("words") else ""))
-    say("\nMore: docs/plan.md (0 and 8), research_notes/stepjepa, research_notes/jepa_vla, reports/JEPA Nutzen für bun engine.md (German)")
+    say("\nMore: docs/jepa.md, research_notes/stepjepa, research_notes/jepa_vla, reports/JEPA Nutzen für bun engine.md (German)")
