@@ -431,7 +431,7 @@ run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
     got = {x.split()[1]: x.split(maxsplit=5)[2:] for x in r.stdout.splitlines() if x.startswith("RULE ")}
     check("tune: Strata's rule for drafts is kept with 3 drafts where it is faster, a looser one tried only then, no other way to draft carries it, --quick tries it too",
           {k: v[:3] for k, v in got.items()} == {"one-wins": ["None", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
-                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], got, r.stdout[-900:] + r.stderr[-900:])
+                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], str(got) + "\n" + r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
 import rusting_tune as T
@@ -574,8 +574,8 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "85 MB of it", "a running server"))
-          and "these " not in again and "after a restart" not in again and again.count("\n[") < 21, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "85 MB of it", "a running server"))
+          and "these " not in again and "after a restart" not in again and again.count("\n[") < 22, again)
     measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)
@@ -620,7 +620,7 @@ for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
     print([x for x in t.ended if "board" in x[0]], T.by_patch(t.ended))""" % (ROOT + "/scripts")
     r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(os.environ, RUSTING_DIR=d + "/probe"))
     check("tune tries one board and all of them, and only with their library", r.stdout.startswith("FPGA    : 2 board(s) here, not tried") and "1 FPGA board computes" in r.stdout
-          and "2 FPGA boards compute " in r.stdout and "'no gain': [1" in r.stdout and "25]" in r.stdout, r.stdout + r.stderr)
+          and "2 FPGA boards compute " in r.stdout and re.search(r"'no gain': \[1[^\]]*\b25\b", r.stdout), r.stdout + r.stderr)
     source = open(ROOT + "/scripts/rusting_tune.py").read()
     check("... with the warning about the answers", "offer=WORSE" in source and "answers can get worse" in source)
     code, out = rusting("run", "--boards", "2", "--dry-run", **fast)
