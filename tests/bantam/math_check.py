@@ -308,10 +308,91 @@ def files(folder):
     assert tool.words(["-x^2", "--to", "-1", "-h"]) == [" -x^2", "--to", " -1", "-h"]
 
 
+KNOWN = {"definite": {"op": "integrate", "expr": "x^3*exp(2x)", "from": "0", "to": "1"}, "ode": {"op": "ode", "expr": "y''+3y'+2y=exp(x)", "at": "y(0)=0, y'(0)=1"},
+         "limit": {"op": "limit", "expr": "(sin(x)-x*cos(x))/x^3", "to": "0"}, "sum": {"op": "sum", "expr": "k^2*2^k", "var": "k", "from": "1", "to": "12"},
+         "power": {"op": "value", "expr": "17^13-13^17"}, "system": {"op": "solve", "expr": "3a+2b-c=7; a-4b+5c=-2; 2a+b+3c=4"}}
+
+
+def comparing(folder):
+    """does the tool pay? (benchmarks/math_bench.py, and the tuner's step around it): the server's replies are made up, nothing listens anywhere"""
+    os.environ.update(RUSTING_DIR=folder + "/state", RUSTING_BIN=folder + "/engine", RUSTING_MODEL=folder + "/model.gguf")
+    import rusting_tune
+    bench = rusting_tune.math_bench
+    quick = lambda q, seconds: core.run(dict(q, seconds=seconds))
+    for name, _, (how, wanted), _ in bench.QUESTIONS:  # the results that answers are marked against, calculated again
+        if how == "is":
+            out = core.run(KNOWN[name])
+            same(out["result"].split("b = ")[1].split(",")[0] if name == "system" else out["result"], wanted)
+    for text, wanted in (("so\nANSWER: x*exp(x)", "x*exp(x)"), ("**ANSWER:** `F(x) = x^2/2 + C`.", "x^2/2 + C"), ("ANSWER: 1\nno\nANSWER: $y = 2$", "2"), ("nothing", ""), (None, "")):
+        assert bench.answer_in(text) == wanted, (text, bench.answer_in(text))
+    assert bench.right("x*sin(x)+cos(x)+C", ("anti", "x*cos(x)"), quick) and not bench.right("x*sin(x)", ("anti", "x*cos(x)"), quick)
+    assert bench.right("0.125*exp(2)+3/8", ("is", "(exp(2)+3)/8"), quick)
+    for bad in ("", "\\frac{1}{3}", "0.3333", "I do not know"):
+        assert not bench.right(bad, ("is", "1/3"), quick), bad
+
+    asked = []
+
+    def send(body):  # knows nothing by itself, asks the tool where it has one
+        asked.append(body)
+        question, last = body["messages"][0]["content"], body["messages"][-1]
+        reply = lambda message, why="stop": {"choices": [{"message": message, "finish_reason": why}], "usage": {"completion_tokens": 10}}
+        if "17^13" not in question:
+            return reply({"content": "ANSWER: 5"})
+        if body["chat_template_kwargs"]["enable_thinking"]:
+            return reply({"content": ""}, "length")
+        if "tools" not in body:
+            return reply({"content": "I guess.\nANSWER: 12"})
+        if last["role"] == "tool":
+            assert last["tool_call_id"] == "c1" and body["messages"][-2]["tool_calls"]
+            return reply({"content": "ANSWER: " + last["content"].split("result : ")[1].split("\n")[0]})
+        return reply({"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "math", "arguments": json.dumps({"op": "value", "expr": "17^13-13^17"})}}]}, "tool_calls")
+
+    kept, said = [], []
+    done = bench.run(send, None, keep=lambda d: kept.append(len(d)), say=said.append)
+    assert kept == list(range(1, 37)) and done["tool/power"]["right"] and done["tool/power"]["calls"] == 1 and done["tool/power"]["tokens"] == 20, done["tool/power"]
+    assert not done["alone/power"]["right"] and done["thinking/power"]["cut"] and sum(r["right"] for r in done.values()) == 1
+    assert bench.report(done, said.append) is True and any("pays here, 1 right instead of 0" in x for x in said), said
+    before = len(asked)
+    done.pop("tool/power")
+    bench.run(send, None, done, say=lambda *_: None)
+    assert len(asked) == before + 2  # only what was missing
+    for tool_way, wanted in (((8, 2, 20, 0, 9), False), ((9, 2, 20, 0, 9), False), ((8, 2, 5, 0, 9), True), ((12, 3, 99, 0, 0), False), ((9, 3, 99, 0, 9), True)):
+        assert bench.verdict({"alone": (3, 0, 2, 0, 0), "thinking": (8 if tool_way[2] != 20 or tool_way[0] == 8 else 10, 2, 20, 0, 0), "tool": tool_way})[0] is wanted, tool_way
+
+    starts, said = [], []
+
+    def start(cmd, env, log, port, tokens, then):
+        starts.append(cmd)
+        try:
+            return then("http://made.up") if len(starts) > 1 else dict(error="no card", x=0)
+        except KeyError:
+            return {"error": "the server died"}
+    rusting_tune.run_once, rusting_tune.say, bench.request = start, said.append, lambda url, body, key=None: send(body)
+    bench.M.jepa_there = lambda: "not here"
+    config = {"args": {"--mtp": 1}, "set": {}, "extra": []}
+    rusting_tune.with_math(config)
+    assert "stopped, no card" in said[-1], said
+    real, bench.request = bench.request, lambda url, body, key=None: send(body) if len(asked) % 10 else asked.append(0) or {}  # dies on the way
+    rusting_tune.with_math(config)
+    assert "the server died" in said[-1], said
+    with open(folder + "/state/tune-math.json") as f:
+        so_far = len(json.load(f)["done"])
+    assert 0 < so_far < 36
+    bench.request = real
+    del said[:]
+    rusting_tune.with_math(config)
+    assert any("%d of 36 answers are there" % so_far in x for x in said) and any("the tool : " in x for x in said), said
+    assert starts[-1][-4:-2] == ["--mtp", "1"] and starts[-1][-2] == "--port", starts[-1]
+    rusting_tune.with_math(config)
+    assert len(starts) == 3  # complete: told again, not measured again
+    rusting_tune.with_math(dict(config, args={}))
+    assert len(starts) == 4  # other settings: from the beginning
+
+
 def main():
     begin = time.time()
     with tempfile.TemporaryDirectory() as folder:
-        for part in (reading, grid, calculating, proposals, lambda: processes(folder), server, lambda: files(folder)):
+        for part in (reading, grid, calculating, proposals, lambda: processes(folder), server, lambda: files(folder), lambda: comparing(folder)):
             part()
     print("math_check: ok (%d s)%s" % (time.time() - begin, "" if SCIPY else "; without SciPy the parts for differential equations and points were left out"))
 

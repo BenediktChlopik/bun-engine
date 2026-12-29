@@ -12,6 +12,7 @@
   math simplify | expand | factor "..."           math value "2^100/3!" [--digits 50]
   math formula FILE.csv [--x 1 --y 2]             a formula for measured points (columns by number or name)
   math connect [rusting]           how a chat reaches it; with "rusting": adds it to RustingStrata's chat page
+  math bench [--url URL]           does the tool pay for the running model? Twelve questions without and with it (benchmarks/math_bench.py)
   math mcp                         the tool server itself, on stdin and stdout; programs start it, not you
 
 --json: the answer as JSON. --no-jepa: SymPy alone. Every answer says how it was checked: "proven" (put back in, simplified to exactly 0),
@@ -28,6 +29,8 @@ import select
 import shutil
 import subprocess
 import sys
+
+import ports  # noqa: E402  every standard port, in one place (this folder)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -437,6 +440,11 @@ def parser():
     sub.add_parser("status")
     sub.add_parser("mcp").add_argument("--no-jepa", action="store_true")
     sub.add_parser("connect").add_argument("where", nargs="?", choices=["rusting"])
+    s = sub.add_parser("bench")
+    s.add_argument("--url", default="http://127.0.0.1:%d" % ports.ENGINE)
+    s.add_argument("--key")
+    s.add_argument("--out")
+    s.add_argument("--no-jepa", action="store_true")
     more = {"integrate": ["var", "from", "to"], "derive": ["var", "times"], "solve": ["var"], "ode": ["var", "at"], "limit": ["var", "to", "side"],
             "series": ["var", "at", "terms"], "sum": ["var", "from", "to"], "simplify": [], "expand": [], "factor": [], "check": [], "value": ["digits"]}
     for name, options in more.items():
@@ -471,6 +479,17 @@ def main():
         jepa = "Func-JEPA is switched off" if a.get("no_jepa") else jepa_there() or Jepa()
         if op == "mcp":
             return mcp(jepa)
+        if op == "bench":
+            python()  # says so if SymPy is not there
+            sys.path.append(ROOT + "/benchmarks")
+            import math_bench
+            try:
+                return math_bench.main(a["url"], a["key"], jepa, a["out"])
+            except OSError as e:
+                raise Wrong("no answer from %s: %s" % (a["url"], e))
+            finally:
+                if isinstance(jepa, Jepa):
+                    jepa.close()
         q = {"op": op, "points": points(a["file"], a["x"], a["y"])} if op == "formula" else question(a)
         try:
             out = solve(q, jepa)

@@ -1970,6 +1970,9 @@ bin/bun-engine math connect                                # the lines for openc
 - **RAM and time:** SymPy runs per question, with at most 2 GB, and is stopped after 35 seconds. Func-JEPA starts only when it is needed, has 50 seconds, and leaves the RAM after ten minutes without a question.
 - **Safe with text from a model:** formulas are read by a parser of our own that knows only numbers, names and a fixed list of functions; nothing is run as a program. The weights are taken only with the recorded checksum.
 - The tool costs about 500 tokens of every chat it is switched on in.
+- **Does it pay on your PC?** `rusting tune` finds out near its end; alone: `bin/bun-engine rusting tune --math`, or `bin/bun-engine math bench` against a server that runs already. Twelve questions, each asked three ways: Qwen4 at once,
+  Qwen4 after thinking, Qwen4 with the tool. SymPy marks all answers the same way; three of the integrals are ones that SymPy misses. It names how many are right and the seconds a question, and says whether to connect the tool. It changes no
+  setting. Up to about 40 minutes at 30 tok/s (calculated); a run that is stopped goes on where it was. Left out with `--no-math`, `--quick`, `--minutes`, or without `math setup`.
 
 **Not tried yet:** the real Func-JEPA. Its weights could not be fetched where this was written, so `math setup` was not run there either; its place was taken by a stand-in that makes right and wrong proposals (`tests/bantam/math_check.py`).
 SymPy, the checks and the tool server ran for real; Qwen4 has not called the tool yet. Func-JEPA: MIT licence, © 2026 Alejandro Moreno Arcas ([paper](https://arxiv.org/abs/2611.19542)).
@@ -5597,6 +5600,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[What was read stays on the SSD](#chats-on-the-ssd)** with `--shelf 8` (patch 37): 30,000 tokens back in about a second (calculated).
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
 - **[Mathematics that is checked](#mathematics-that-is-checked):** `bun-engine math`, also as a tool for Qwen4. SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks. The real Func-JEPA has not run yet.
+  `rusting tune` now also asks whether the tool pays on your PC (alone: `rusting tune --math`; tested with made-up replies, not with Qwen4).
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**
 
 **Dashboard**
