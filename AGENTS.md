@@ -98,6 +98,7 @@
   its own. The file itself stays what is started and imported and passes on the names others take from it
   (`rusting.NAME`). A name that a check replaces in a file (`T.running = ...`) stays in that file with everything that calls it. A long function
   becomes named steps; where they share many values, one small object carries them (`Run` in `rusting.py`, `Search` in `strata_tune.py`).
+- `scripts/pool/pools_chats.py` — several chats at once ([guide](docs/pools.md#several-chats-at-once)). What holds: a user's own options win, `chats_fit()` in `rusting_options.py` repeats the engine's rule for slots and has to change with it.
 - `scripts/pool/pools_demand.py` — models on request ([guide](docs/pools.md#models-on-request)), off unless the pool file says `auto`. What holds: a running answer is never cut off for another model, what the user loads or unloads goes
   before what requests started, and a wish without a request (`wanted`) takes no room from anybody. `tests/checks/demand_check.py`.
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it

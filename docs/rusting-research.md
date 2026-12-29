@@ -13,7 +13,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 | drafts per step | 1 | 1 | 1, then try 2 |
 | tokens of a prompt read at once | 2,048 | 4,096 | 4,096 |
 | `STRATA_CUDA_QSA_GATHER=65536` for long prompts | try it, small gain likely | try it, never measured | yes: 781 → 950 tok/s at 128K ([#377](https://github.com/RustingStudio/RustingStrata/pull/377)) |
-| users at once | 1, the others wait | 1, the others wait | 4, with 64K each; a chat that writes alone drafts |
+| users at once | 1, the others wait; [2 in the pool](pools.md#several-chats-at-once) | 1, the others wait; 2 in the pool | 4, with 64K each on the card, with 256K each in RAM; a chat that writes alone drafts |
 | long windows | | tensor cores for the search: `rusting tune` tries them | |
 | experts on the card, simulated | 1,722 of 10,496 (16 %) | 1,681 (16 %) | 4,200 (40 %) |
 | time to read a full window | about 20 minutes, estimated | not measured | about 5 minutes, with a similar file |

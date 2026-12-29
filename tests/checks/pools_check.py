@@ -101,12 +101,12 @@ check("the standard engine of the pool is RustingStrata", pools.STANDARD == "rus
 pools_plan.rusting_tuned = lambda cards: ["--mtp", "1", "--", "--x"]
 one, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}, "b": {"like": "qwen"}}}, {0: 6144, 1: 6144}, 0, PHYS)
 alone, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)
-check("RustingStrata: its card, its cores, the tuned options, and copies that take turns on the same server",
-      " ".join(one[0]["cmd"]).endswith("rusting run --main 1 --threads 8 --mtp 1 --port {port} -- --x") and one[0]["env"]["RUSTING_INSTANCE"] == "qwen"
+check("RustingStrata: its card, its cores, the tuned options, two chats at once, and copies on the same server",
+      " ".join(one[0]["cmd"]).endswith("rusting run --main 1 --threads 8 --parallel 2 --mtp 1 --port {port} -- --x") and one[0]["chats"] == 2 and one[0]["env"]["RUSTING_INSTANCE"] == "qwen"
       and "CUDA_VISIBLE_DEVICES" not in one[0]["env"] and len(one) == 1 and pools.stays(alone[0], one[0]))
 two, _ = pools.plan({"pools": {"a": {"engine": "rusting", "gpus": [0], "args": ["--threads", "3"]}, "b": {"engine": "rusting", "gpus": [1], "args": ["--ctx", "65536"]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("... own options win over the tuned ones; two cards, two servers", [" ".join(j["cmd"]).split("rusting run ")[1] for j in two]
-      == ["--main 0 --threads 3 --port {port}", "--main 1 --threads 4 --ctx 65536 --port {port}"])
+      == ["--main 0 --parallel 2 --mtp 1 --threads 3 --port {port}", "--main 1 --threads 4 --parallel 2 --mtp 1 --ctx 65536 --port {port}"])
 wide, _ = pools.plan({"pools": {"a": {"engine": "rusting", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("... or one model on both cards, in the order given", " ".join(wide[0]["cmd"]).split("rusting run ")[1].startswith("--cards 1,0 ") and refused({"a": {"engine": "rusting"}}, "needs a GPU"))
 jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)

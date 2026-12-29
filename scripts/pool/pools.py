@@ -27,6 +27,8 @@ FILE (default runs/pools.json):
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
+                      "chats": 2,         a Qwen4 on RustingStrata: so many chats at once, 1 to 8. Without it 2 on a card of 8 GB or less and up to 4 above, as
+                                          many as fit ("bin/bun-engine pool chats", scripts/pool/pools_chats.py). Beside "pools": for all of them
                       "wanted": false,    true, with "off": it is started as soon as there is room, without taking any away ("pool load NAME --when-free")
                       "keep": false,      true: it never makes room for another model that somebody asks for ("auto")
                       "model": "",        Muse, fpga: a GGUF file; ternary: a file or org/repo
@@ -35,8 +37,7 @@ FILE (default runs/pools.json):
                       "env": {}},
              "NAME2": {"like": "NAME"},   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
-                      window equally), for itself and every loaded copy. rusting: they take turns, which keeps its MTP drafts
-                      ("args": ["--parallel", "2"] answers at the same time instead)
+                      window equally), for itself and every loaded copy. rusting: they share its "chats"
              "FAR": {"url": "http://192.168.1.20:8080"}     a server on another PC ("Q4_HOST=0.0.0.0 bin/bun-engine start rusting" there): it
                       answers through this address like a model here. "model": its name there, if that PC runs a pool, and "key": a key of that
                       pool. Nothing of it runs on this PC. For a PC on which somebody plays: "remote" above
@@ -67,6 +68,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 
 import ports as standard
 import dual
+import pools_chats
 import remote
 import users
 from pools_demand import decide, Demand, settings  # noqa: F401  settings: for bin/bun-engine
@@ -188,8 +190,11 @@ class Running:
         """do the servers on other PCs answer? For a thread of its own"""
         while True:
             for name, where in dict(self.elsewhere).items():
-                now = answers(where)
+                slots = answers(where)
+                now = bool(slots)
                 if self.elsewhere.get(name) == where:
+                    if now:
+                        self.desk.places.there(name, slots)
                     if now != self.alive.get(name):
                         print("%s: %s on %s:%d" % ("ready   " if now else "away    ", name, where[1], where[2]), flush=True)
                     self.alive[name] = now
@@ -201,9 +206,10 @@ class Running:
         now = {"pid": os.getpid(), "seq": self.seq, "error": self.error, "models": {n: {
             "state": "ended" if not self.alive[n] else "ready" if n in self.ready else "loading",
             "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], "port": self.ports.get(n),
-            **({"remote": self.far[n].state} if n in self.far else {})}
+            "chats": self.desk.places.shown(n, self.desk.running.get(n, 0)), **({"remote": self.far[n].state} if n in self.far else {})}
             for n, m in self.models.items()},
             "far": {n: "ready" if self.alive[n] else "away" for n in dict(self.elsewhere)},
+            "places": {n: self.desk.places.shown(n, self.desk.running.get(n, 0)) for n in dict(self.elsewhere) if self.alive.get(n)},
             "auto": bool(self.demand.auto), "waiting": self.demand.shown(), "on": sorted(self.on), "out": sorted(self.out)}
         if now != self.written:
             with open(self.state + ".tmp", "w") as f:
@@ -224,6 +230,7 @@ class Running:
         if out:
             out.close()
         self.ports[name], self.alive[name] = free, True
+        self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
         self.ready.discard(name)
         self.publish()
@@ -382,6 +389,8 @@ def up(cfg, jobs, path, llama=False):
                 run.read_again(path, llama)
                 door.RequestHandlerClass.desk.spread.follow(run.cfg.get("spread"))
             run.check()
+            run.desk.places.calm(run.desk.running)
+            run.desk.relax()
             if run.demand.waiting and time.monotonic() - looked >= 1:
                 run.serve()
                 looked = time.monotonic()

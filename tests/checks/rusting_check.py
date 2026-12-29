@@ -250,6 +250,13 @@ with tempfile.TemporaryDirectory() as d:
     check("RTX 3060 with the window in RAM: the switches for that", "--kv q8 --chunk dynamic" in out and "--kv-host all" in out and "STRATA_KV_STEPS=1" in out and "QSA_GATHER" not in out, out)
     code, out = rusting("run", "--main", "2", "--parallel", "4", "--ctx", "65536")
     check("RTX 3060, four chats of 64K: together a long window, drafts while one of them writes", "--kv q8 --chunk dynamic --mtp 1" in out and "STRATA_PARALLEL_DRAFTS=1" in out, out)
+    code, out = rusting("run", "--main", "2", "--parallel", "4", RUSTING_RAM_GIB="31")
+    check("... four of 256K do not fit beside the experts: their windows go to the RAM, and the start says so", "--kv q8 --kv-host all --chunk dynamic --mtp 1" in out and "STRATA_KV_STEPS=1" in out and "STRATA_PARALLEL_DRAFTS=1" in out
+          and "chats   : 4 at once, their windows in RAM: on the card there is room for 1 of them" in out, out)
+    code, out = rusting("run", "--main", "2", "--parallel", "2", "--kv-host", "none")
+    check("... --kv-host none keeps them there, and the start says how many that leaves", "--kv-host" not in out.split("command :")[1] and "this card has room for 1 at once with 262144 tokens each" in out, out)
+    code, out = rusting("run", "--main", "1", "--parallel", "6")
+    check("6 GB: the start says that three of six are answered at once", "this card has room for 3 at once" in out, out)
     code, out = rusting("run", "--main", "2", "--parallel", "4", "--mtp", "0")
     check("... not with --mtp 0", "--mtp 0" in out and "PARALLEL_DRAFTS" not in out, out)
     code, out = rusting("run", "--parallel", "4")

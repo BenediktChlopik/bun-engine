@@ -378,10 +378,10 @@ def read_pools(path):
 def for_this_pc(cfg, name, chats):
     """this PC's model takes so many chats at once; nothing to do for one, which is what the pool does by itself"""
     m = cfg["pools"][name]
-    if chats < 2:
+    if m.get("engine") == "rusting":
+        m["chats"] = max(chats, 1)  # the pool would take its own number otherwise (pools_chats.py)
+    if chats < 2 or m.get("args"):
         return ""
-    if m.get("args"):
-        return "note    : %s has options of its own in the pool file and keeps them; for %d chats at once add --parallel %d" % (name, chats, chats)
     env, config = here.settings(chats, here.usual_card())
     config["args"] = {k: v for k, v in config["args"].items() if k not in ("--main", "--cards", "--split")}  # the pool says where
     m["args"] = here.T.command(config)

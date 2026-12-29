@@ -53,6 +53,10 @@ SHELF_CACHE = 512  # MB for chats put aside with --shelf and little RAM: what do
 # the chat (patch 14), so WINDOW_COUNTED tokens of it count. SYSTEM_RAM is for the system itself. UD-IQ3_XXS, 6 GB card, 16 GB of RAM: 12 of 14 GiB
 CARD_REST, SYSTEM_RAM, WINDOW_COUNTED = 1.8, 1.5, 65536
 KV_BYTES = {"q4": 5200, "q8": 10400, "f16": 20800}
+# What the chats of --parallel take of the card, by the engine's own rule (load_part in gpu_model.rs): half of what is left beside the weights, the buffers and other programs
+# (CARD_TAKEN MiB) is for chats, the other half for experts. A chat needs SLOT_STATE MiB, SLOT_INDEX bytes a token for the search of its window, and the window if it lies
+# there. The engine lowers --parallel to what fits without a word: at 256K on 12 GB to one. The numbers give the same as 12 plans on the simulated card
+CARD_TAKEN, SLOT_STATE, SLOT_INDEX = 3400, 97, 1340
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
 TOGETHER = 20000  # MiB of all cards of one model: see window_size
@@ -261,6 +265,18 @@ def long_window(ctx, size, plain=False, ram=None):
     if size > SMALL:
         return () if plain else LONG_MIDDLE
     return tuple((f, "q4" if f == "--kv" and (ram or ram_gib()) < FEW_RAM else v) for f, v in (PLAIN_SMALL if plain else LONG_SMALL))
+
+
+def chats_fit(size, ctx, kv=None):
+    """how many chats of CTX tokens each the engine takes on a card of SIZE MiB. kv: the window lies on the card in so many bits, None: in RAM"""
+    return max(int((size - CARD_TAKEN) / 2 / (SLOT_STATE + ctx * (SLOT_INDEX + (KV_BYTES.get(kv, KV_BYTES["f16"]) if kv else 0)) / 2**20)), 1)
+
+
+def chats_in_ram(a, use, many, extra=()):
+    """several chats on a card between SMALL and LARGE that has no room for their windows: these go to the RAM then, as on a small card. That also leaves the card more
+    experts: 5955 of 10496 with two chats of 256K, 4237 with one that has its window on the card (simulated)"""
+    size, mine = use[0][2] if len(use) == 1 else 0, a.kv_host is not None or any(x.split("=")[0] == "--kv-host" for x in extra)
+    return many > 1 and SMALL < size < LARGE and not mine and not a.plain and chats_fit(size, a.ctx, a.kv or "q8") < many
 
 
 def rpc_pieces(usual, chunk):

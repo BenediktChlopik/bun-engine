@@ -9,7 +9,7 @@ from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, pat
 from cli_build import become, env
 from cli_fetch import models
 from cli_table import arg, command, NO_WAIT, opt
-from cli_pool import apply, base_of, cards_of, checked, config, note_missing, numbers, on_request, overview, save, start_pool, url_of
+from cli_pool import apply, base_of, cards_of, checked, config, note_missing, numbers, on_request, overview, pool_info, save, start_pool, url_of
 
 
 @command("pool", "card pools, models and what is loaded", web=False)
@@ -315,6 +315,32 @@ def pool_auto(names, got, extra):
     apply(cfg, waits=False)
 
 
+@command("pool chats", "how many chats each Qwen4 of the pool answers at once: auto (2 on a card of 8 GB or less, up to 4 above, as many as fit), or 1 to 8. With a NAME only that model. "
+         "Without a word: what holds", args=[arg("NUMBER", hint="auto", required=False), arg("NAME", "models", required=False)], options=[NO_WAIT], own=True)
+def pool_chats(names, got, extra):
+    cfg = config()
+    if not names:
+        info = pool_info()
+        for m in info["models"]:
+            if m["chats"]:
+                say("chats   : %-10s %d now, %d of %d places open" % (m["name"], m["chats"]["busy"], m["chats"]["open"], m["chats"]["most"]))
+        return say("set     : %s%s" % (cfg.get("chats", "auto"), "".join(", %s %d" % (n, m["chats"]) for n, m in cfg["pools"].items() if "chats" in m)))
+    many = None if names[0] == "auto" else int(names[0]) if names[0].isdigit() and 0 < int(names[0]) < 9 else die("pool chats auto, or a number from 1 to 8")
+    if len(names) > 1:
+        models_named(names[1:])  # or it ends here
+        places = [cfg["pools"][names[1]]]
+    else:  # for all: what single models said is gone
+        places = [cfg, *cfg["pools"].values()]
+    for x in places:
+        x.pop("chats", None)
+    if many:
+        places[0]["chats"] = many
+    say("chats   : %s%s" % (names[1] + " answers " if len(names) > 1 else "each Qwen4 answers ", "%d at once" % many if many else "as many at once as fit its card and the RAM, 2 at least"))
+    if server_runs("pool"):
+        say("note    : a model whose number changes starts again; its chats are read anew once")
+    apply(cfg, waits=False)
+
+
 @command("pool keep", "this model never makes room for another one that somebody asks for (pool auto); --not: it may again", args=[arg("NAME", "models")],
          options=[opt("not", label="it may make room again"), NO_WAIT], web=False)
 def model_keep(names, got, extra):
@@ -454,7 +480,7 @@ def talk_sides(names):
         if not os.path.isfile(RUSTING + "/target/release/rustingstrata") and not env("RUSTING_BIN"):
             die("the pool is empty, and RustingStrata is not built: bun-engine rusting build\nor take another engine: bun-engine pool add qwen --engine strata, or --llama")
         cards_here = list(pools_module().this_pc()[0] or []) or die("nvidia-smi finds no card")
-        cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": cards_here[:1]}, "qwen2": {"like": "qwen"}}
+        cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": cards_here[:1], "chats": 1}, "qwen2": {"like": "qwen"}}
         if models()["embed"][1] and len(pools_module().dual.cores()) > 1:
             cfg["pools"]["embed"] = {"engine": "embed", "cores": 1}
         checked(cfg)

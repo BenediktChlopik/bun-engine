@@ -366,7 +366,7 @@ try:
     first = r.stdout
     pool = json.load(open(D + "/pools.json"))["pools"]
     two = "embed" in pool  # with one CPU core there is no room for the encoder
-    check("talk: an empty pool gets one Qwen4 on RustingStrata with two names", pool["qwen"] == {"engine": "rusting", "gpus": [0]} and pool["qwen2"] == {"like": "qwen"}, (pool, r.stderr))
+    check("talk: an empty pool gets one Qwen4 on RustingStrata with two names", pool["qwen"] == {"engine": "rusting", "gpus": [0], "chats": 1} and pool["qwen2"] == {"like": "qwen"}, (pool, r.stderr))
     check("... and they talk in vectors", r.returncode == 0 and r.stdout.count("vectors of 4 numbers") == 4 and "\nqwen: point" in r.stdout and "\nqwen2: point" in r.stdout and "outcome (qwen, 4 messages): OUTCOME" in r.stdout
           and (not two or "jepa    : learning" in r.stdout), r.stdout + r.stderr)
     files = [f for f in os.listdir(D + "/talk") if f != "check.json"]

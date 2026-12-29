@@ -142,6 +142,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
   bun-engine pool auto on          a request for a model that does not run starts it, as soon as there is room
+  bun-engine pool chats auto|N     how many chats each Qwen4 of the pool answers at once (auto: 2, up to 4 on a card above 8 GB)
   bun-engine pool remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
   bun-engine pool tune NAME=USER@PC ...  the fastest settings for several PCs together, through SSH
   bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between

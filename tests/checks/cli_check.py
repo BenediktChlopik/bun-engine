@@ -519,8 +519,8 @@ def pool_checks(d, env, cli):
     check("... and back", r.returncode == 0 and ask("qwen")[0] == 200 and ask("muse")[0] == 503, out(r))
     r = cli("pool", "add", "qwen2", "--like", "qwen")
     code, copy = ask("qwen2")
-    check("a copy answers under its own name, from the one server; on RustingStrata they take turns", r.returncode == 0 and code == 200
-          and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel" not in copy["args"] and server() == first, out(r))
+    check("a copy answers under its own name, from the one server; on RustingStrata they share its two places", r.returncode == 0 and code == 200
+          and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel 2" in " ".join(copy["args"]) and server() == first, out(r))
     check("... and status lists it", "copy of qwen" in cli("pool").stdout, cli("pool").stdout)
     r = cli("pool", "remove", "qwen")
     check("a model with copies is not removed", r.returncode != 0 and "has copies" in r.stderr, out(r))

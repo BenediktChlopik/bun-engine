@@ -181,7 +181,7 @@ from rusting_files import (
     ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, STATE,
     use_model)
 from rusting_options import (
-    card_env, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
+    card_env, chats_fit, chats_in_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
     our_switches, own_names, picked, QWEN_ONLY, ram_gib, ram_plan, ram_words, ready_to_run, RPC_CHUNK, RPC_ENV, RPC_OFF, RPC_ONE,
     rpc_pieces, run_parser, settings, shelf, SHELF_CACHE, skip_range, SLOT_DRAFTS, slot_drafts, SMALL, SMOOTH_REST, SMOOTH_SHELF, SWITCHES,
     VALUES, window_grows, window_size)
@@ -297,6 +297,8 @@ def start_command(r):
     qwen = not ds and not muses  # our switches and the drafts are made for it
     if muses:
         want["--vram-margin"] = str(MUSE_MARGIN)
+    r.moved = what == "run" and qwen and not rpc and chats_in_ram(a, use, many, extra)
+    lies = SMALL if r.moved else lies
     usual = () if not qwen else long_window(a.ctx * many, lies, a.plain or what == "calibrate" and lies <= SMALL)
     for flag, value in rpc_pieces(usual, RPC_CHUNK) if rpc and not a.plain else usual:
         if what == "calibrate" and flag == "--chunk":
@@ -449,6 +451,13 @@ def start_told(r):
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and a.endless:
         print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 47)")
+    if what == "run" and qwen and r.many > 1 and len(use) == 1 and 0 < r.size < LARGE and not r.rpc:
+        value = lambda flag: next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == flag), None)
+        fit = chats_fit(r.size, a.ctx, None if value("--kv-host") else value("--kv") or "f16")
+        if fit < r.many:
+            print("chats   : this card has room for %d at once with %d tokens each, further ones wait. For more: a smaller --ctx" % (fit, a.ctx))
+        elif r.moved:
+            print("chats   : %d at once, their windows in RAM: on the card there is room for %d of them (kept there: --kv-host none)" % (r.many, chats_fit(r.size, a.ctx, a.kv or "q8")))
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
     if ram_says:

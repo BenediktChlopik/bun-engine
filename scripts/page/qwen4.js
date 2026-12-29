@@ -253,7 +253,10 @@ function paintManage() {
     rest.length ? group("Can be fetched", rest.map(o => option(o, o.name + (toFetch(o) ? " (" + toFetch(o) + ")" : "")))) : null]);
   manage.modelSel.value = now;
   manage.modelHelp.textContent = it.whole ? "" : fetching() ? "Not here yet. It can start when the download is done." : "Not on this PC yet: the button below fetches it.";
-  if (manage.usersCtl) manage.usersCtl.update();
+  if (manage.usersCtl) {
+    manage.usersCtl.update();
+    manage.usersCtl.node.hidden = Boolean(pooled());  // the pool's number is the switch in the header
+  }
   if (manage.visionCtl) manage.visionCtl.update();
   manage.thinkIn.checked = chosen.effort !== "none";
   manage.thinkIn.disabled = busy;

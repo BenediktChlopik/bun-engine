@@ -72,7 +72,7 @@ WORK = """You are %s, a language model. You work with %s, another language model
 Write in the language of the task, at most %d words per message."""
 RESULT = "The review is over. Write the final result: complete, with every correction that is right, and nothing else."
 HUMAN = "(The human who listens says: %s)"
-NO_VECTORS = "the engine gives no vectors; RustingStrata does after \"bun-engine rusting build\", without --parallel"
+NO_VECTORS = "the engine gives no vectors; RustingStrata does after \"bun-engine rusting build\", with one chat at a time (bun-engine pool chats 1)"
 PAUSE = float(os.environ.get("TALK_PAUSE", 2))  # seconds before a broken answer is asked for again
 OUTCOME = "The talk is over. Write its outcome for somebody who did not read it, at most %d words: first what you two agreed on, then what stayed open."
 

@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[Several chats at once](docs/pools.md#several-chats-at-once)** (#59): each Qwen4 of the pool answers 2 by itself, up to 4 on a card above 8 GB; places open and close by load and RAM, and `pool auto` starts the next model of a name when all are taken. `pool chats`, and a switch
+  at the top of the web page. **`--users N` on an RTX 3060 at 256K really answers N now:** the engine had silently made one of them. Simulated and with stand-ins, not on a card.
 - **Unsloth has new files of Qwen4 (28 December): `bun-engine get LINK --new` or "Update" on the page takes them.** Before, `get LINK` would have gone on writing at the end of the old file and spoiled it.
 - **[What is new in llama.cpp and Strata, and what of it helps RustingStrata](docs/rusting-research.md#new-in-llamacpp-and-strata-what-helps-rustingstrata)** (#56, #57).
 - **Four faults of the web page that gredo11dev found:** SC117's abliterated Qwen4 was taken for another kind of model, because Hugging Face names no architecture there; for the same reason its download ended at once. "Set up Qwen4" always fetched UD-IQ3_XXS, whatever was picked. The list

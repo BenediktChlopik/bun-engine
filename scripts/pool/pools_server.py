@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import remote
 import users
 import front
+from pools_chats import Places
 from pools_plan import GENERATE
 
 
@@ -142,6 +143,24 @@ def cut_off(line):
         return False
 
 
+class Beat:
+    """a request that waits: a streamed one gets a comment line now and then, so that the program does not give up"""
+
+    def __init__(self, handler, body, name):
+        self.handler, self.name, self.next = handler, name, time.monotonic() + BEAT
+        self.stream = body.get("stream") is True and handler.path.split("?")[0] in remote.TEXT
+
+    def now(self, started):
+        """-> has the client got the head of the stream?"""
+        if not self.stream or time.monotonic() < self.next:
+            return started
+        self.next += BEAT
+        if not started:
+            self.handler.head("text/event-stream")
+        self.handler.send(b": waiting for %s\n\n" % self.name.encode())
+        return True
+
+
 class Stopwatch:
     """how fast one server reads and writes, from the pieces of a streamed answer"""
 
@@ -179,14 +198,21 @@ def connect(where, timeout=3600):
 
 
 def answers(where):
-    """does the server on another PC answer?"""
+    """how many chats the server on another PC answers at once, 0 if it does not answer. A server that does not say it: 1"""
     c = None
     try:
         c = connect(where, 5)
         c.request("GET", "/health")
-        return c.getresponse().status == 200
+        r = c.getresponse()
+        if r.status != 200:
+            return 0
+        said = json.loads(r.read(65536))
+        slots = said.get("slots") if isinstance(said, dict) else None
+        return slots if isinstance(slots, int) and 0 < slots < 256 else 1
+    except ValueError:
+        return 1
     except (OSError, http.client.HTTPException):
-        return False
+        return 0
     finally:
         if c:
             c.close()
@@ -241,6 +267,8 @@ class Desk:
 
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
+        self.extra = {}  # {model that crowded() asked for: the name that had no free place}
+        self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
@@ -254,6 +282,26 @@ class Desk:
         if self.demand:
             self.demand.used(name)
         return True
+
+    def crowded(self, name):
+        """a name for several models, and every one that answers has all its places taken: with models on request the next of them is started, if there is room for it without
+        taking any away. -> its name, or None"""
+        group = self.demand.groups.get(name) if self.demand and self.demand.auto else None
+        if not group or not all(self.places.full(n, self.running.get(n, 0)) for n in group if self.answering().get(n)):
+            return None
+        want = next((n for n in group if n in self.demand.mine and n in self.off and not self.demand.no(n)), None)
+        if want:
+            self.demand.wish(want)
+            self.extra[want] = name
+        return want
+
+    def relax(self):
+        """what crowded() asked for and what found no room so far is taken back once there is a free place again"""
+        for want, name in list(self.extra.items()):
+            if want in self.ready or not self.crowded(name):
+                del self.extra[want]
+                if want not in self.ready:
+                    self.demand.unwish(want)
 
     def close(self, name):
         """no further request goes to this model, because it makes room for another one. False: one is at work there"""
@@ -379,6 +427,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(way) == 2:
             return self.fail(True, way[1]) if started else self.refuse(*way)
         (name, servers, marks), spread = way, self.desk.spread
+        self.desk.crowded(name)
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
             until = spread.begin(server, marks) if marks else None
@@ -400,8 +449,7 @@ class Handler(BaseHTTPRequestHandler):
         desk, want, started = self.desk, self.desk.missing(name), False
         if not want:
             return False
-        demand, most, began, beat = desk.demand, desk.demand.auto["wait"], time.monotonic(), BEAT
-        stream = body.get("stream") is True and self.path.split("?")[0] in remote.TEXT
+        demand, most, began, beat = desk.demand, desk.demand.auto["wait"], time.monotonic(), Beat(self, body, want)
         demand.ask(want)
         try:
             while not desk.here(want):
@@ -410,18 +458,26 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(started, "%s was not started: %s" % (want, why or "%s (waited %d s)" % (demand.why(want) or "it is still loading", waited)))
                 if front.gone(self.connection):
                     return None
-                if stream and waited >= beat:
-                    beat += BEAT
-                    if not started:
-                        self.head("text/event-stream")
-                        started = True
-                    self.send(b": waiting for %s\n\n" % want.encode())
+                started = beat.now(started)
                 time.sleep(0.2)
             return started
         except (OSError, remote.ClientGone):
             return None
         finally:
             demand.leave(want)
+
+    def wait_for_place(self, server, body, started):
+        """the PC is short of RAM for one more chat beside those that this model answers now: waits until one of them is done. As wait_for_model()"""
+        desk, beat = self.desk, Beat(self, body, server)
+        try:
+            while desk.alive.get(server) and not desk.places.may(server, desk.running.get(server, 0)):
+                if front.gone(self.connection):
+                    return None
+                started = beat.now(started)
+                time.sleep(0.2)
+            return started
+        except (OSError, remote.ClientGone):
+            return None
 
     def turn(self, server, where, name, body, data, more, started, watch=None):
         """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
@@ -436,6 +492,12 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self.fail(started, NO_REST)
             data, watch = json.dumps(body).encode(), None
+        if not desk.places.may(server, desk.running.get(server, 0)):
+            if more:  # the next one behind this name
+                return body, started
+            started = self.wait_for_place(server, body, started)
+            if started is None:
+                return None
         if not desk.count(server, 1):
             return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
         try:

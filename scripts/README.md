@@ -112,6 +112,7 @@ Several models behind one address.
 | [`pools.py`](pool/pools.py) | several models behind one address, each on its own GPUs, boards and cores: starting and ending their servers, the words of the command line |
 | [`pools_plan.py`](pool/pools_plan.py) | its part: the pool file read and checked against this PC, the command of every model's server |
 | [`pools_server.py`](pool/pools_server.py) | its part: the one address in front of the models |
+| [`pools_chats.py`](pool/pools_chats.py) | its part: how many chats a Qwen4 answers at once, and how many of these places are open (`pool chats`) |
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total |

@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import ports as standard
 import dual
 import engine_choice
+import pools_chats
 import ram
 import remote
 
@@ -195,6 +196,13 @@ def check_auto(cfg):
             die('%s: "keep" and "wanted" are true or false' % name)
 
 
+def check_chats(cfg):
+    """die if "chats" (how many each Qwen4 answers at once, pools_chats.py) is no number from 1 to 8"""
+    for name, p in [("the pool file", cfg), *cfg["pools"].items()]:
+        if "chats" in p and (not number(p["chats"]) or not 0 < p["chats"] < 9):
+            die('%s: "chats" is how many are answered at once, 1 to 8' % name)
+
+
 def good_name(name):
     return bool(name) and ":" not in name and "/" not in name
 
@@ -238,7 +246,7 @@ def check_settings(name, p):
     """die if the settings of a model do not fit its engine"""
     if not good_name(name):
         die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted"}
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats"}
     if unknown:
         die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
     engine = p.get("engine")
@@ -248,6 +256,8 @@ def check_settings(name, p):
         die('%s: "gpus" is a list of card numbers, "boards" a number' % name)
     if not isinstance(p.get("args", []), list) or not all(isinstance(a, str) for a in p.get("args", [])):
         die('%s: "args" is a list of strings' % name)
+    if "chats" in p and (engine != "rusting" or is_muse(p)):
+        die('%s: "chats" is for Qwen4 on RustingStrata; elsewhere: "args": ["--users", "2"]' % name)
     if "--port" in p.get("args", []):
         die('%s: no "--port" in "args", the pools get their ports themselves' % name)
     if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
@@ -328,9 +338,9 @@ def share_cores(pools, phys):
     return parts
 
 
-def launch(name, p, part, first_board, copies, shared=False):
-    """(environment, command) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many,
-    shared: other models have cores of this PC too"""
+def launch(name, p, part, first_board, copies, shared=False, chats=None):
+    """(environment, command, chats it answers at once) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many,
+    shared: other models have cores of this PC too, chats: (args) -> how many at once"""
     engine, host = p["engine"], "127.0.0.1"
     mine, cards = p.get("gpus", []), p.get("boards", 0)
     env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
@@ -341,6 +351,9 @@ def launch(name, p, part, first_board, copies, shared=False):
     if not args and engine == "rusting":
         args = rusting_tuned(mine)
         args = within(args, len(part)) if shared else args
+    tuned, many = args != p.get("args", []), chats(args) if chats else 1
+    if engine == "rusting" and many > 1 and pools_chats.value(args, "--parallel") is None:
+        args = pools_chats.for_several(args, many) if tuned or not args else pools_chats.beside(args, many)
     if copies and engine != "rusting":
         many = "--parallel" if engine == "strata" else "--users"
         if many in args:
@@ -387,22 +400,24 @@ def launch(name, p, part, first_board, copies, shared=False):
         if p.get("model"):
             env["MODEL"] = p["model"]
     env.update({k: str(v) for k, v in p.get("env", {}).items()})
-    return env, cmd
+    return env, cmd, many if engine == "rusting" else pools_chats.chats_of({}, p, cmd, None)
 
 
 def plan(cfg, gpus, boards, phys):
     """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
     check_spread(cfg)
     check_auto(cfg)
+    check_chats(cfg)
     pools, copies = loaded_pools(cfg)
     warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
-        env, cmd = launch(name, p, part, board, many, shared=len(pools) > 1)
+        alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
+        env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))
         out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
-                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
-                    "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server
+                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd, "chats": chats,
+                    "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats)})  # another number of chats or copies restarts the server
         board += cards
     return out, warnings
 
@@ -411,6 +426,6 @@ def show(jobs, warnings):
     for w in warnings:
         print("warning : " + w)
     for j in jobs:
-        print("%-8s: %s, GPU %s, board %s, %d core(s)" % (j["name"], j["engine"], ",".join(map(str, j["gpus"])) or "-",
-                                                         ",".join(map(str, j["boards"])) or "-", j["cores"]))
+        print("%-8s: %s, GPU %s, board %s, %d core(s)%s" % (j["name"], j["engine"], ",".join(map(str, j["gpus"])) or "-", ",".join(map(str, j["boards"])) or "-", j["cores"],
+                                                           ", up to %d chats at once" % j["chats"] if j["chats"] > 1 else ""))
         print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))

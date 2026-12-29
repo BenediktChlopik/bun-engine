@@ -68,8 +68,8 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 ### Several Qwen4 models
 There are two ways. Both work with `bin/bun-engine` and with its web page.
 
-**Copies (fits one card).** One model is loaded and answers under several names; no second model is loaded, and the names share its speed. On RustingStrata they take
-turns, which keeps its drafts, and nothing restarts. With `strata`, `cluster` and `muse` each copy counts as one more parallel user: adding or removing one restarts that server,
+**Copies (fits one card).** One model is loaded and answers under several names; no second model is loaded, and the names share its speed. On RustingStrata they share
+its [places](#several-chats-at-once), and nothing restarts. With `strata`, `cluster` and `muse` each copy counts as one more parallel user: adding or removing one restarts that server,
 and with `cluster` and `muse` they also share the window equally.
 
 ```bash
@@ -99,6 +99,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 | `off` | `true`: in the file, but not loaded; it takes no card, board or core |
 | `wanted`, `keep` | `true`: with `off`, started as soon as there is room; never makes room for another model ([models on request](#models-on-request)) |
 | `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
+| `chats` | how many chats a Qwen4 on RustingStrata answers at once, 1 to 8 ([how](#several-chats-at-once)); beside `"pools"`: for all of them |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
 Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do.
@@ -106,6 +107,41 @@ Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
 - Not tested: real GPUs, boards and models. Check: `python3 tests/checks/pools_check.py` and `cli_check.py` (stand-in servers).
+
+### Several chats at once
+
+**Each Qwen4 on RustingStrata answers 2 chats at once by itself, up to 4 on a card above 8 GB** (since 30 December 2026, [#59](https://github.com/BenediktChlopik/bun-engine/issues/59)). The pool has the places of all its models together: three with 2 each
+answer six chats, and four when one of them is gone. A server on another PC counts with what it says itself; `start share` also takes 2 or up to 4.
+
+```bash
+bin/bun-engine pool chats            # what holds, and how many are at work
+bin/bun-engine pool chats auto       # as above. On the web page: the switch at the top, "Several chats at once"
+bin/bun-engine pool chats 1          # one after the other, the most speed for a single chat
+bin/bun-engine pool chats 6 qwen     # a number (1 to 8) for one model
+```
+
+| | What happens |
+|---|---|
+| **By load** | 2 places of a model are open at first. A third chat opens 4, a fifth 6 (if the model has so many). After 2 minutes with fewer chats they close again |
+| **By RAM** | places only open while the PC has RAM for the windows of the new chats and 1 GB beside them. Else the chat waits for a free place; a streamed one gets a comment line every 10 seconds |
+| **By models** | a name for several models (`among`) with all places taken, and [`pool auto on`](#models-on-request): the next model of that name starts, if a card is free for it. It takes none away from others |
+| **Everything taken** | the engine's own queue: short messages go first |
+
+- **Where the windows lie.** In the RAM, where each grows with its chat and can go to the SSD (`--shelf`); the card keeps only a search index and the state of each chat, and the experts have the rest. Dividing a window between card and RAM (`--kv-host N`), as #59 asked,
+  was tried on the simulated card: it leaves room for fewer chats and fewer experts than the RAM alone.
+
+  | 12 GB card, 256K for each chat | Chats that fit | Experts on the card, of 10,496 |
+  |---|---:|---:|
+  | windows on the card (the rule until now) | **1**, also with `--users 4` | 4,237 |
+  | half of each window on the card, half in RAM | 2 | 3,913 |
+  | windows in RAM | 2 / 4 / 6 | 5,986 / 5,362 / 4,655 |
+
+  Simulated with the real model's shapes, no card. **`start rusting --users N` follows the same rule now:** before, an RTX 3060 at 256K answered one chat at a time whatever N was, because the engine lowers it to what fits without a word. The start now says so.
+- **On 6 GB** 3 chats fit at most. 2 places leave 1,367 instead of 1,681 experts on the card, so **a chat that is alone probably gets a little slower.** How much is not measured. `pool chats 1` turns it back.
+- **More than 4 at once gain nothing in total** on an RTX 3060 ([figures](rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit)); they only wait less. So 6 is for whoever asks for it.
+- **Your own options win:** `--parallel N` in `args`. Options that only one chat can use (`--specfit`, `--bridge`, `--dflash`), Muse, and the vectors of `pool talk` stay with one chat. Of what `rusting tune` found for one chat, the drafts are changed, the rest stays.
+- **Changing the number starts a model again,** and its chats are read anew once.
+- Checked with stand-ins (`python3 tests/checks/chats_check.py`) and on the simulated card, **never on a real one.**
 
 ### Add, load, unload and swap models while the pool runs
 With [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.
@@ -125,6 +161,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool add NAME [--engine E \| --llama] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool load NAME --when-free`, `pool auto on\|off [--idle S] [--wait S]`, `pool keep NAME` | started when there is room, or when somebody asks ([how](#models-on-request)) |
+| `pool chats auto\|N [NAME]` | how many chats each Qwen4 answers at once ([how](#several-chats-at-once)) |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
 | `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](two-pcs.md#the-gaming-pc-helps-while-nobody-plays)) |
@@ -166,7 +203,7 @@ On the web page: **Other models, pool and tools**, the switch **Start models on 
 - **A model that does not start** is not tried again for a minute, and whoever waits is told why.
 - `pool load`, `unload` and `switch` go before what requests have started. The pool file keeps what you set; what requests started is forgotten when the pool stops.
 - **Changing models costs time:** each start reads the model anew, and the chats of the model that left are read again (`--shelf` keeps those of Qwen4 on the SSD).
-- **Names without a server of their own:** a copy (`--like`) starts its model. For an `among` nothing is started while one of them answers.
+- **Names without a server of their own:** a copy (`--like`) starts its model. For an `among` nothing is started while one of them has a free [place](#several-chats-at-once).
 - Checked with stand-ins for the engines and for `nvidia-smi` (`python3 tests/checks/demand_check.py`), **not with a card or a model.** The RAM figures are estimates.
 
 ### Muse ternary on one RTX 3060 12 GB (the main path for Muse)

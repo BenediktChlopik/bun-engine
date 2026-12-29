@@ -134,6 +134,23 @@ function modelRow(m) {
     el("span", { className: "dim", textContent: m.engine + (m.variant ? ", " + m.variant : "") + ", " + where })), m.why ? dim("Waits: " + m.why) : m.state === "not loaded" && state.pool.auto ? dim("A request starts it.") : null, modelLive[m.name], el("div", { className: "line" }, ...buttons));
 }
 
+// ---- the switch in the header: several chats at once. For the pool's models if the pool runs or is all there is, else for the next start of the one Qwen4
+function paintSeveral() {
+  const c = state.pool.chats, forPool = c.has && (runs(state.services.pool) || !running()), [label, told] = $("several").children, input = label.firstChild;
+  const on = forPool ? c.set !== 1 : Boolean(chosen.users);
+  $("several").hidden = false;
+  input.checked = on;
+  input.disabled = busy;
+  input.onchange = () => {
+    if (forPool) return run(cmd("pool chats"), [input.checked ? "auto" : "1"]);
+    if (input.checked) chosen.users = "2"; else delete chosen.users;
+    changed();
+    paintSeveral();
+  };
+  told.textContent = forPool && c.most ? count(c.busy) + " now, room for " + c.open + (c.most > c.open ? ", up to " + c.most : "")
+    : on ? (forPool ? "2 or more for each model" : chosen.users + (running() ? " from the next start on" : "")) : "One after the other";
+}
+
 function paintMore() {
   const { services, pool } = state, auto = state.autostart || { servers: {} };
   for (const [name, row] of Object.entries(serverRows)) {

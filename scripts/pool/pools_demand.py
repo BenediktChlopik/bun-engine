@@ -59,6 +59,14 @@ class Demand:
         with self.lock:
             self.waiting.setdefault(name, self.entry())["wish"] = True
 
+    def unwish(self, name):
+        with self.lock:
+            w = self.waiting.get(name)
+            if w:
+                w["wish"] = False
+                if not w["asked"]:
+                    del self.waiting[name]
+
     @staticmethod
     def entry():
         return {"since": time.monotonic(), "asked": 0, "wish": False, "why": ""}

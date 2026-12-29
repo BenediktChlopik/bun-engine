@@ -235,8 +235,17 @@ def pool_info():
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state, "why": waits["why"] if off and waits else "", "asked": waits["asked"] if waits else 0, "keep": bool(m.get("keep")),
+                       "chats": (now.get("places", {}).get(name) or live.get(name, {}).get("chats")) if state == "ready" else None,
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
-    return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "auto": pools_module().settings(cfg)}
+    return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "auto": pools_module().settings(cfg),
+            "chats": chats_now(cfg, models)}
+
+
+def chats_now(cfg, models):
+    """several chats at once: {"set": the number of the pool file or "auto", "has": is there a model it counts for, and over all models that answer "busy", "open", "most"}"""
+    there = [m["chats"] for m in models if m["chats"]]
+    return {"set": cfg.get("chats", "auto"), "has": any(m.get("engine") == "rusting" and "--muse" not in m.get("args", []) for m in cfg["pools"].values()),
+            **{k: sum(c[k] for c in there) for k in ("busy", "open", "most")}}
 
 
 def overview():
@@ -245,6 +254,8 @@ def overview():
     say("server  : %s" % (info["url"] or "not running (bun-engine start pool)"))
     if info["auto"]:
         say("requests: they start models; one that nobody asked for %d s makes room, a request waits up to %d s" % (info["auto"]["idle"], info["auto"]["wait"]))
+    if info["chats"]["most"] > 1:
+        say("chats   : %(busy)d now, %(open)d places open, up to %(most)d (bun-engine pool chats)" % info["chats"])
     for name, g in info["gpu_pools"].items():
         say("pool  %-10s GPU %s%s" % (name, ",".join(map(str, g.get("gpus", []))), ", %d MiB per card" % g["vram"] if "vram" in g else ""))
     for m in info["models"]:

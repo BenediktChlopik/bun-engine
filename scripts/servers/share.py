@@ -276,9 +276,8 @@ def run(argv):
         raise SystemExit("share: make a key before you open this to the network: bin/bun-engine users add main-pc")
     if current():
         raise SystemExit("share: it runs already (bin/bun-engine share status)")
-    slots = next((int(b) for a, b in zip(o.args, o.args[1:]) if a in ("--parallel", "--users") and b.isdigit()), 1)
     card, proc, alive, ports, at_work = "waiting", None, {name: False}, {name: 0}, {}
-    door = pools.gate((host, o.port), ports, alive, open_door, only=name, running=at_work, about=lambda: {"card": card, "slots": max(1, slots)})
+    door = pools.gate((host, o.port), ports, alive, open_door, only=name, running=at_work, about=lambda: {"card": card, "slots": job["chats"]})
     threading.Thread(target=door.serve_forever, daemon=True).start()
 
     def interrupted(*_):
