@@ -134,7 +134,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 - **On llama.cpp instead:** `llama build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
 - **It does not start?** `logs qwen`, then [troubleshooting](docs/install.md#troubleshooting). A first try: `start qwen --plain`.
 
-**Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: [`bun-engine fieldtest`](docs/plan.md#fieldtest) makes the measurements that are missing most and writes `runs/fieldtest/REPORT.md`, `bun-engine logs --day` counts a day of real use ([other steps](docs/results.md#adding-a-result)).
+**Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: [`bun-engine fieldtest`](docs/plan.md#fieldtest) makes the measurements that are missing most and writes `runs/fieldtest/REPORT.md`, and a full `rusting tune` does it at its end, `bun-engine logs --day` counts a day of real use ([other steps](docs/results.md#adding-a-result)).
 
 **One RTX 3060 alone, the most tok/s for Muse:** 3 bit with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model); untested with our build):
 

@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out, calls = test()
     check("all done: nothing runs again", code == 0 and not calls, calls)
     code, out, calls = test("--", "--main", "1")
-    check("other options: starts over and hands them on", "starts over: other options" in out and "rusting tune --quick --main 1" in calls
+    check("other options: starts over and hands them on", "starts over: other options" in out and "rusting tune --quick --no-report --main 1" in calls
           and "measure rusting --ctx 262144 --only =mtp 1 --fill 22500 -- --main 1" in calls and "start rusting --ctx 262144 --main 1" in calls, (calls, out))
     code, out, calls = test("--fresh", FAIL="rusting build")
     check("no engine: nothing after it is tried", code == 1 and calls[-1] == "rusting build" and "not measured: build" in out, (calls, out))
@@ -86,6 +86,20 @@ with tempfile.TemporaryDirectory() as d:
     code, out, calls = test("--short")
     check("after an update: starts over", "the repository changed" in out and calls[0] == "hardware", (calls, out))
     code, out, calls = test("--fresh", FAIL="rusting tune")
-    check("without tuning: what needs it is left open, the rest is there", calls[-1] == "rusting tune --quick" and "not measured: tune, check, tuned" in out and "| tuned | the tuned engine behind the same prompt | not run |" in text(), out)
+    check("without tuning: what needs it is left open, the rest is there", calls[-1] == "rusting tune --quick --no-report" and "not measured: tune, check, tuned" in out and "| tuned | the tuned engine behind the same prompt | not run |" in text(), out)
+    # as the last step of "rusting tune"
+    with open(d + "/told.json", "w") as f:
+        json.dump({"minutes": 180.5, "output": ["best    : writes 37.5, reads 300 tok/s", "patches : on: 02"]}, f)
+    code, out, calls = test("--after-tune", d + "/told.json", "--light", "--", "--ctx", "131072")
+    check("after a short tuning: nothing that starts the engine, its result is in the report", code == 0 and calls == ["hardware", "logs qwen --day", "logs rusting --day"]
+          and "| tune | the fastest settings | done | 180.5 | best    : writes 37.5, reads 300 tok/s |" in text(), (calls, out))
+    code, out, calls = test("--after-tune", d + "/told.json", "--", "--ctx", "131072")
+    check("with everything: the other steps in that window, no build and no second tuning", code == 0 and "rusting build" not in calls and not any("tune" in x for x in calls[:-1])
+          and calls[0] == "measure rusting --ctx 131072 --only =mtp 1 --fill 22500" and calls[-1] == "measure rusting --ctx 131072 --only =tuned --fill 22500" and "rusting check" in calls, (calls, out))
+    code, out, calls = test("--after-tune", d + "/told.json", "--", "--ctx", "131072")
+    check("the same tuning again: nothing is measured twice", code == 0 and not calls, calls)
+    os.utime(d + "/told.json", (1, 1))
+    code, out, calls = test("--after-tune", d + "/told.json", "--", "--ctx", "131072")
+    check("a new tuning: only what hangs on its settings", calls[0] == "hardware" and "rusting check" in calls and calls[-1].endswith("=tuned --fill 22500") and not any("=mtp 1" in x for x in calls), calls)
 print("%d failed" % len(failed))
 sys.exit(1 if failed else 0)

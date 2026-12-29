@@ -122,6 +122,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   What it leaves out, and why, is listed in [`rusting_tune.py`](../scripts/rusting_tune.py) (`LEFT_OUT`); a test compares that list with the engine's source.
 
+  <a id="tune-report"></a>**Every run ends with a report to send back,** `runs/fieldtest/REPORT.md` (since 29 December): what this PC is, where a day of your server went (from its log) and the result of the tuning. A full run first measures what
+  a report needs besides, about 40 minutes: the engine as it starts by itself, Strata on the same prompt if it is set up, how busy card, CPU and SSD are, whether the answers stay the same, and the tuned engine. By then the settings are written, so Ctrl-C
+  loses nothing. After `--quick` or `--minutes` that part is left out: `bin/bun-engine rusting tune --report` makes it later. `--no-report`: no report. Nothing is sent; addresses and names are masked. Checked with stand-ins, not on a card.
+
   `rusting tune --prompt` works on reading alone, on top of the above, with prompts of 8,000 tokens (`--goal N` stops at N tok/s). The engine's own search
   is `rusting calibrate`; it only uses prompts of up to 2,048 tokens. `--kv-host all` keeps the window in RAM. In the engine's own table for a GTX 1660 SUPER at 256K
   that is the fastest choice, best with `--chunk 2048` (UD-IQ2_XXS, 44.3 tok/s), which `tune` tries.

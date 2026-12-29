@@ -205,10 +205,11 @@ def start_config(argv):
     ap.add_argument("--minutes", type=float, default=0)
     ap.add_argument("--no-jepa", action="store_true")
     ap.add_argument("--no-math", action="store_true")
+    ap.add_argument("--no-report", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
     R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa", "no_math")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa", "no_math", "no_report")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -655,6 +656,41 @@ def lent(t, card):
 WRITTEN = []  # start-tuned.sh, once this run has written it
 
 
+TOLD = []  # what the run says at its end, for the report
+
+
+def tell(text):
+    TOLD.append(text)
+    say(text)
+
+
+def field_report(options, began, light):
+    """one file to send back (benchmarks/fieldtest.py): what this PC is, a day of its server from the log, and the result of this tuning. Not light: also the
+    engine as it starts by itself, Strata on the same prompt if that is set up, how busy the PC is, whether the answers stay, and the tuned engine"""
+    program = shlex.split(os.environ.get("TUNE_REPORT", "")) or [R.ROOT + "/bin/bun-engine", "fieldtest"]  # the tests replace it
+    if program == ["0"]:
+        return
+    path = R.STATE + "/tune-told.json"
+    with open(path, "w") as f:
+        json.dump({"minutes": round((time.time() - began) / 60, 1), "output": "\n".join(TOLD).splitlines()}, f)
+    if not light:
+        say("report  : the settings are written. Now what a report needs besides, about 40 minutes: the engine as it starts by itself, Strata if it is set up, how busy the PC is,\n"
+            "          the answers compared, the tuned engine. Changes no setting; Ctrl-C loses nothing: bin/bun-engine rusting tune --report goes on. Leave it out: --no-report")
+    if subprocess.call(program + ["--after-tune", path] + (["--light"] if light else []) + (["--"] + options if options else [])):
+        say("report  : not complete; bin/bun-engine rusting tune --report goes on")
+    elif light:
+        say("          with more in it, about 40 minutes: bin/bun-engine rusting tune --report")
+
+
+def report_alone(argv):
+    """only the report; what the last tuning said stays in it"""
+    a, first = start_config([x for x in argv if x != "--report"])
+    options, path = command(first), R.STATE + "/tune-told.json"
+    program = shlex.split(os.environ.get("TUNE_REPORT", "")) or [R.ROOT + "/bin/bun-engine", "fieldtest"]
+    os.path.exists(path) or die("no tuning to report yet: bin/bun-engine rusting tune   (without tuning: bin/bun-engine fieldtest --short)")
+    sys.exit(subprocess.call(program + ["--after-tune", path] + (["--"] + options if options else [])))
+
+
 def jepa():
     """the last step: StepJEPA, thinking in vectors, against written thinking (research_notes/stepjepa). A tiny model of its own on the CPU, so it changes no
     setting; what is finished counts, the rest goes on where it stopped"""
@@ -728,6 +764,8 @@ def tune(argv):
     os.environ.pop("RUSTING_SHELF", None)  # reading is what it measures
     if "--jepa" in argv:
         return stoppable(jepa, "bin/bun-engine rusting tune --jepa")
+    if "--report" in argv:
+        return report_alone(argv)
     if "--math" in argv:
         return stoppable(lambda: math_alone(argv), "bin/bun-engine rusting tune --math")
     try:
@@ -859,6 +897,7 @@ GREDO = {"--chunk": "512"}
 
 def tune_all(argv):
     a, first = start_config(argv)
+    asked = command(first)  # the options of this command line, before the tuner's own start values join them
     card = opening(a, first)
     if card[2] <= R.SMALL and usual_options(a, card) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
         # That PC had 31 GiB of RAM. With less, a part of the model lies on the SSD and every piece of a prompt reads it again, so smaller pieces cost more
@@ -886,13 +925,13 @@ def tune_all(argv):
     t.deadline = a.minutes and began + 60 * a.minutes  # the first starts are not left out: without them there is nothing to compare with
     tries(t, card, fill)
     if t.cut:
-        say("time    : the %g minutes are used up after %d of about %d tries. The same command goes on from here (without --minutes: to the end)" % (a.minutes, t.saved.n, planned))
+        tell("time    : the %g minutes are used up after %d of about %d tries. The same command goes on from here (without --minutes: to the end)" % (a.minutes, t.saved.n, planned))
     best, start = t.best, next(r for r in t.results if "gen" in r)
     # a run that was cut has written every gain already; one without a gain leaves the file of the run before alone
     path = (START if os.path.exists(START) else "no settings yet: nothing was faster so far") if t.cut else so_far(t, best, fill, done=True)
     told, t.kept_now = t.cut, None  # from here on the file is written at the end of a phase
     said = lambda r: ", ".join(TIMES[k] % r[k] for k in TIMES if k in r)
-    say("best    : %s tok/s (as set up: %s)\n%s\nstart it: bin/bun-engine start rusting   (%s)\nthen    : bin/bun-engine rusting check\nall     : %s"
+    tell("best    : %s tok/s (as set up: %s)\n%s\nstart it: bin/bun-engine start rusting   (%s)\nthen    : bin/bun-engine rusting check\nall     : %s"
         % (said(best), ", ".join(TIMES[k] % start[k] for k in ("gen", "prompt")), reached(best), path, t.file))
     users = None
     if planned > one and not t.over():  # what only some need comes last, when the settings for one chat are written
@@ -902,20 +941,22 @@ def tune_all(argv):
             far_away(t, card, far)
             if t.best["config"] != best["config"] and not t.cut:
                 best = t.best
-                say("best    : faster far into a long prompt with another setting, written to %s" % so_far(t, best, fill, done=True))
+                tell("best    : faster far into a long prompt with another setting, written to %s" % so_far(t, best, fill, done=True))
         users = None if t.over() else chats_at_once(t, card, fill)
     t.saved.write(done=not t.cut)
     if t.cut and not told:
         say("time    : the %g minutes are used up. The same command goes on from here (without --minutes: to the end)" % a.minutes)
-    say("patches : " + "; ".join("%s: %s" % (what, " ".join("%02d" % n for n in got)) for what, got in by_patch(t.ended).items()) + "   (patches/rustingstrata)")
+    tell("patches : " + "; ".join("%s: %s" % (what, " ".join("%02d" % n for n in got)) for what, got in by_patch(t.ended).items()) + "   (patches/rustingstrata)")
     if users:
         n = users["config"]["args"]["--parallel"]
         path = write_start(users["config"], "%s chats at once: %s tok/s" % (n, TIMES["all"] % users["all"]), START_USERS)
-        say("several users: %s\nstart it: bin/bun-engine start rusting --users %s   (%s)" % (", ".join(TIMES[k] % users[k] for k in ("all", "wait", "busy", "again") if k in users), n, path))
-        say("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
+        tell("several users: %s\nstart it: bin/bun-engine start rusting --users %s   (%s)" % (", ".join(TIMES[k] % users[k] for k in ("all", "wait", "busy", "again") if k in users), n, path))
+        tell("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
-            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
+            tell("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
+    if not a.no_report:
+        field_report(asked, began, light=bool(a.quick or a.minutes))
     if not a.quick and not a.minutes and not a.no_math:
         with_math(best["config"])
     if not a.quick and not a.minutes and not a.no_jepa:

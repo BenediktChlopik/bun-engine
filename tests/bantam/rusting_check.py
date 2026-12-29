@@ -129,6 +129,9 @@ with tempfile.TemporaryDirectory() as d:
     with open(d + "/jepa.py", "w") as f:  # in place of hours of training
         f.write("import sys\nprint('JEPA', *sys.argv[1:])\nopen(sys.argv[-1], 'w').write('{}')\n")
     base["TUNE_JEPA"] = "%s %s/jepa.py" % (sys.executable, d)
+    with open(d + "/report.py", "w") as f:  # in place of benchmarks/fieldtest.py
+        f.write("import json, sys\ntold = json.load(open(sys.argv[2]))\nprint('REPORT', *sys.argv[1:2], *sys.argv[3:], '|', sum(x.startswith(('best ', 'patches ')) for x in told['output']))\n")
+    base["TUNE_REPORT"] = "%s %s/report.py" % (sys.executable, d)
     base["TUNE_MATH"] = "0"  # that step has its own check: math_check.py
     base["TUNE_SHELF_WAIT"] = "0"
     base["RUSTING_RAM_GIB"] = "31"
@@ -570,6 +573,10 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
           < out.index("now behind a prompt of about 120000 tokens") < out.index("now with several chats at once") < out.index("patches : "), out)
     check("tune: thinking in vectors is compared last, when all settings are written", out.count("JEPA compare --seeds 0,1,2 --jobs") == 1 and out.index("patches : ") < out.index("jepa    : last step")
           and out.rstrip().splitlines()[-1].startswith("jepa    : all numbers in"), out)
+    check("tune: the report to send back comes before that, with the result and without the tuner's own start values", re.search(r"^REPORT --after-tune \| [2-9]$", out, re.M)
+          and out.index("patches : ") < out.index("report  : the settings are written") < out.index("REPORT") < out.index("jepa    : last step"), out)
+    code, once = rusting("tune", "--report", "--ctx", "131072", **fast)
+    check("tune --report: only that, with the same options", code == 0 and "REPORT --after-tune -- --ctx 131072 |" in once and "tries" not in once, once)
     code, once = rusting("tune", "--jepa", **fast)
     check("tune --jepa: only that, and not twice", code == 0 and "done before" in once and "tries" not in once, once)
     check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=16384")), line + "\n" + out)

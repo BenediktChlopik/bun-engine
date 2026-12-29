@@ -15,6 +15,8 @@ bin/bun-engine fieldtest --short     # about half an hour: the engine as it star
 bin/bun-engine fieldtest             # about two hours: also "rusting tune --quick", the answers compared, and the tuned engine
 ```
 
+**`rusting tune` makes the same report at its end** ([how](rustingstrata.md#tune-report)): whoever tunes anyway does not need this command.
+
 Ctrl-C stops it, the same command goes on from there. It sends and downloads nothing; addresses and names are masked in the report. The durations are estimates: tried with a stand-in only, not on a card.
 
 The five measurements that would tell the most (1 and most of 2 and 3 are in it; 4 and 5 take a day or a second PC):

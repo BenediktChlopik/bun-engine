@@ -2,6 +2,7 @@
 """bin/bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run", such as --main 1]
 
 The measurements that this project misses most, on your card, with one command: about two hours for one RTX 2060 or GTX 1660, most of it tuning.
+"rusting tune" makes the same report at its end.
 Writes one file, runs/fieldtest/REPORT.md: send this back. Nothing is sent or downloaded, and no setting of the system is changed. "rusting tune" writes
 its best settings, which "start qwen" then uses. The model (bin/bun-engine download UD-IQ3_XXS) has to be there.
 
@@ -34,9 +35,13 @@ KEEP = 80  # lines of a step's output in the report
 
 def steps(extra):
     """[{name, what it answers, minutes, commands, with --short?, folder of its report, always: run whatever happened before}]"""
+    window, extra = ("--ctx", WINDOW), list(extra)
+    if "--ctx" in extra[:-1]:
+        i = extra.index("--ctx")
+        window = tuple(extra[i:i + 2])
+        del extra[i:i + 2]
     behind = ["--"] + extra if extra else []
     measure = lambda what, only, *more: ["measure", what, *more, "--only", only, "--fill", FILL]
-    window = ("--ctx", WINDOW)
     return [
         dict(name="pc", what="what this PC is and what holds it down", minutes=1, commands=[["hardware"]], optional=True),
         dict(name="day", what="where a day of your server went, from its log", minutes=1, commands=[["logs", "qwen", "--day"], ["logs", "rusting", "--day"]], optional=True, any=True),
@@ -45,7 +50,7 @@ def steps(extra):
         dict(name="strata", what="Strata on the same prompt (only if it is set up)", minutes=10, commands=[measure("qwen", "=strata")], report="qwen", optional=True),
         dict(name="load", what="how busy card, CPU and SSD are; is the SSD read during a prompt?", minutes=8,
              commands=[["start", "rusting", *window, *extra], ["rusting", "load", "--fill", "30000"]], after=["stop", "rusting"]),
-        dict(name="tune", what="the fastest settings, about 18 starts", minutes=50, commands=[["rusting", "tune", "--quick", *extra]], long=True),
+        dict(name="tune", what="the fastest settings", minutes=50, commands=[["rusting", "tune", "--quick", "--no-report", *(window if window[1] != WINDOW else ()), *extra]], long=True),
         dict(name="check", what="does the tuned engine give the same answers?", minutes=8, commands=[["rusting", "check"]], long=True, needs="tune"),
         dict(name="tuned", what="the tuned engine behind the same prompt", minutes=10, commands=[measure("rusting", "=tuned", *window) + behind], report="rusting", long=True, needs="tune")]
 
@@ -168,6 +173,8 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("--short", "--list", "--fresh"):
         ap.add_argument(name, action="store_true")
+    ap.add_argument("--after-tune", metavar="FILE", help=argparse.SUPPRESS)  # "rusting tune" calls this at its end, with what it said
+    ap.add_argument("--light", action="store_true", help=argparse.SUPPRESS)  # ... after a short one: only what needs no start of the engine
     a = ap.parse_args(argv)
     plan = [s for s in steps(extra) if not (a.short and s.get("long"))]
     now, file = commit(), OUT + "/state.json"
@@ -182,7 +189,18 @@ def main(argv):
                 print("starts over: %s" % ("other options" if old["commit"] == now else "the repository changed since the last run"))
         except (OSError, ValueError, KeyError):
             pass
-    left = [s for s in plan if state["steps"].get(s["name"], {}).get("state") not in ("done", "left out")]
+    if a.after_tune:
+        with open(a.after_tune) as f:
+            told = dict(json.load(f), state="done", when=os.path.getmtime(a.after_tune))
+        if state["steps"].get("tune", {}).get("when") != told["when"]:  # what was measured with the settings before it does not belong to it
+            for name in ("pc", "day", "check", "tuned"):
+                state["steps"].pop(name, None)
+        state["steps"]["tune"] = told
+        state["steps"].setdefault("build", {"state": "done", "minutes": 0, "output": ["the engine that was tuned"]})
+        os.makedirs(OUT, exist_ok=True)
+        with open(file, "w") as f:
+            json.dump(state, f)
+    left = [s for s in plan if not (a.light and s["name"] not in ("pc", "day")) and state["steps"].get(s["name"], {}).get("state") not in ("done", "left out")]
     for s in plan if a.list else ():
         print("%-7s %-70s about %2d min   %s" % (s["name"], s["what"], s["minutes"], state["steps"].get(s["name"], {}).get("state", "open")))
     if a.list:

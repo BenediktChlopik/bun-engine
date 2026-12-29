@@ -42,7 +42,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 ## Nächste Schritte, nach Nutzen
 
-Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/plan.md#fieldtest). Er schreibt `runs/fieldtest/REPORT.md` zum Zurückschicken und lief noch nie auf einer Karte.
+Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/plan.md#fieldtest). Ein voller `rusting tune` macht am Ende dasselbe. Heraus kommt `runs/fieldtest/REPORT.md` zum Zurückschicken. Beides lief noch nie auf einer Karte.
 
 1. **`bin/bun-engine llama build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit [„Recorded versions“](docs/install.md#recorded-versions-29-december-2026).
 2. **RTX 2060, nach Leeren des Swaps:** `measure rusting --only tuned` und `measure rusting --only "mtp 1"`. Klärt, ob ein Entwurf wirklich schneller ist.
