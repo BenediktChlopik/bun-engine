@@ -19,14 +19,14 @@
 <path d="M700 500 L820 500" fill="none" stroke="#ffc46b" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
 <rect x="820" y="285" width="240" height="110" rx="16" fill="#111830" stroke="#6ee7a8" stroke-width="3"/>
 <text x="940.0" y="336.0" font-size="26" fill="#6ee7a8" font-weight="bold" text-anchor="middle">GPU pool 1</text>
-<text x="940.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">RTX card</text>
+<text x="940.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">GTX 1660, RTX 2060</text>
 <rect x="820" y="445" width="240" height="110" rx="16" fill="#111830" stroke="#ffc46b" stroke-width="3"/>
 <text x="940.0" y="496.0" font-size="26" fill="#ffc46b" font-weight="bold" text-anchor="middle">GPU pool 2</text>
-<text x="940.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">GTX card</text>
+<text x="940.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">RTX 3060</text>
 <rect x="1100" y="285" width="100" height="270" rx="16" fill="#111830" stroke="#c99bff" stroke-width="3" stroke-dasharray="10 8"/>
 <text x="1150" y="428" font-size="24" fill="#c99bff" font-weight="bold" text-anchor="middle">FPGA</text>
 <text x="1150" y="458" font-size="16" fill="#9aa6c8" font-weight="normal" text-anchor="middle">optional</text>
 <path d="M1060 340 L1100 340" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
 <path d="M1060 500 L1100 500" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · target: RTX 3060, 24 GB RAM · experimental, not yet run on real hardware</text>
+<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · NVIDIA from 6 GB on · 256K window · Qwen4 at 33 to 36 tok/s, measured by a user</text>
 </svg>
