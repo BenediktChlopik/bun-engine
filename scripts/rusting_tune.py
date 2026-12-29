@@ -100,7 +100,7 @@ USERS = [("short messages before long prompts (AgentServe, patch 19)", {"STRATA_
          ("chats run ahead layer by layer (Bevy, patch 24)", {"STRATA_RUN_AHEAD": "1"}, "all", 1.02),
          ("the same with up to 8 chats a step (patch 24)", {"STRATA_RUN_AHEAD": "1", "STRATA_STEP_ROWS": "8"}, "all", 1.02)]
 LEFT_OUT = {
-    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE SPEC_SNAP KV KV_K KV_V KV_HOST KV_Q8 "
+    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE LOOP_GUARD COUNT_TERM SPEC_SNAP KV KV_K KV_V KV_HOST KV_Q8 "
         "PLE DIRECT_ROWS PRELOAD_PLE WEIGHT_ARENA CPU_FRAC EXPERT_MB FIXED_EXPERTS NVRTC MODEL BENCH_THREADS",
     "slower or no use here, says the engine's documentation or source": "QSA_SCORE QSA_TILE_SKIP NO_GRAPH NO_GPU_TOPK MTP_FILL_STEP MTP_FILL_FULL MTP_ADAPT_THRESH PRELOAD_THREADS PRELOAD_DEFER "
         "REGISTER_EXPERTS CUDA_QSA_GATHER_FACTOR RPW GEMV_BLOCK_MOE GEMV_BLOCK_DENSE RESET_COUNTS KV_GROW_MOE KV_WINDOW PAIR_ROWS CPU_WAIT_TIMEOUT_MS ZERO_COPY_EXPERTS CKPT_DIR CKPT_EVERY SHELF_END SHELF_EVERY",
@@ -450,7 +450,7 @@ class Tries:
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
     order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on"}
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"

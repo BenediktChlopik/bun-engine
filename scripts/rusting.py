@@ -69,6 +69,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --loop-guard X  replies that go round in circles (patch 41): text that repeats itself, and the same tool call with the same result three
+                     times. log (what "run" sets): only a line in the log. act: the thinking is closed, an answer ends, the repeated call
+                     cannot come out again. redraw: thinking that loops first starts again with another seed. off. A request can ask for its
+                     own with "loop_guard". Never run on a card
+       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 41; X = 1 is a guess, 0 to 5, off by default)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
@@ -148,7 +153,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -392,6 +397,8 @@ def run_parser(what):
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
+    ap.add_argument("--count-term", type=float, metavar="X")
     ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
@@ -769,6 +776,11 @@ def start(argv, what):
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
+        # Replies that go in circles (41): counting them changes nothing; doing something about them is asked for by name
+        if qwen and "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
+            mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
+        if qwen and a.count_term:
+            mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
         kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
         mine.update(kept)
         if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)

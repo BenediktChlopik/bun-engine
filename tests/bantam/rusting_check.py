@@ -139,6 +139,10 @@ with tempfile.TemporaryDirectory() as d:
     # nothing idles: the CPU helps to read, and a second free card joins
     check("6 GB card: the CPU computes a part of a prompt's experts, and the start says that answers can differ", out.count("--prefill-cpu") == 2 and "--no-prefill-cpu" in out and "differ" in out, out)
     check("a program that hangs up leaves the queue", "STRATA_DROP_GONE=1" in out, out)
+    check("replies that go in circles are counted, nothing is done about them", "STRATA_LOOP_GUARD=log" in out and "COUNT_TERM" not in out, out)
+    code, out = rusting("run", "--loop-guard", "redraw", "--count-term", "1")
+    check("--loop-guard, --count-term", "STRATA_LOOP_GUARD=redraw" in out and "STRATA_COUNT_TERM=1" in out, out)
+    check("--loop-guard off, and not with --plain", not any("LOOP_GUARD" in rusting("run", *x)[1] for x in (("--loop-guard", "off"), ("--plain",))))
     code, out = rusting("run", "--set", "STRATA_DROP_GONE=0")
     check("... unless you do not want that", "STRATA_DROP_GONE=0" in out and "STRATA_DROP_GONE=1" not in out, out)
     for name, more, env in (("--no-prefill-cpu", ("--no-prefill-cpu",), {}), ("--plain", ("--plain",), {}), ("24 GB", ("--main", "3"), {}), ("--rpc", ("--rpc", "192.168.1.9:7000"), {}),
@@ -216,7 +220,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1")] == [2, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "LOOP_GUARD=log")] == [3, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)

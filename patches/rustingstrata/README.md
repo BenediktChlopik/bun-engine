@@ -44,6 +44,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 38 | `STRATA_RPC_GUESS=1\|auto` with `--rpc` and one chat (`cluster --rusting --users 1`): the worker computes a guessed next token while the main machine computes the one before. Checked on the simulated card only |
 | 39 | `STRATA_DROP_GONE=1`, set by `rusting run` on every card: [a program that hangs up](../../README.md#a-program-hangs-up) leaves the queue at once, and the reading of its prompt ends behind the current piece. What was read stays for the next try | ours |
 | 40 | `STRATA_DRAFT_MIN_P=P` (`rusting run --draft-min-p P`, then 3 drafts): a further draft only while the draft layer gave the one before at least the probability P; the engine's own rule by recent hits is off then. Compiled, unit tests pass; **never run on a card** | Strata's `--spec-min-p` (MIT), code ours |
+| 41 | `STRATA_LOOP_GUARD=log`, set by `rusting run` for Qwen4; `act` or `redraw` by `--loop-guard`: [replies that go in circles](../../README.md#replies-that-go-in-circles). Text that repeats itself, also nearly, and the same tool call with the same result are noticed; `act` closes the thinking, ends an answer and refuses the call, `redraw` starts looping thinking again with another seed. `STRATA_COUNT_TERM=X` (`--count-term X`): a penalty for loops of short lines, which DRY lets through. Compiled, unit tests pass; **never run on a card** | ours; [2612.11997](https://arxiv.org/abs/2612.11997), [2610.19376](https://arxiv.org/abs/2610.19376), [2611.20419](https://arxiv.org/abs/2611.20419), [2608.23651](https://arxiv.org/abs/2608.23651), [2610.24715](https://arxiv.org/abs/2610.24715) |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
@@ -52,6 +53,6 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
-01 to 24 ran on a user's RTX 2060 ([numbers](../../README.md#rtx-2060-measured)); 25 to 40 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
+01 to 24 ran on a user's RTX 2060 ([numbers](../../README.md#rtx-2060-measured)); 25 to 41 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

@@ -15,6 +15,7 @@ import sys
 STRATA = re.compile(r"\[strata\] request prompt (\d+) cached (\d+) output (\d+) prompt_read (\d+) ms total (\d+) ms prefill ([\d.]+) tok/s decode ([\d.]+) tok/s")
 RUSTING = re.compile(r"done: key=\S* model=\S* prompt=(\d+) tok \((\d+) cached\) -> (\d+) tok in ([\d.]+) s, decode ([\d.]+) tok/s, prefill ([\d.]+) tok/s")
 LEFT = re.compile(r"the client left: (\d+) of (\d+) prompt tokens read")  # RustingStrata with our patch 39: a request that ended while it was read
+LOOP = re.compile(r"request (\d+): loop guard: (.*)")  # RustingStrata with our patch 41
 LONG = 20.0  # seconds of reading from which a request counts as a long read
 SIZES = ((0, 256), (256, 1024), (1024, 4096), (4096, 16384), (16384, 65536), (65536, None))
 
@@ -42,6 +43,23 @@ def requests(text):
         if m:  # no time in that line: the tokens count, the seconds are unknown
             found.append({"prompt": int(m.group(2)), "cached": 0, "read": int(m.group(1)), "out": 0, "read_s": 0.0, "write_s": 0.0, "cut": True, "untimed": True})
     return found
+
+
+def loops(text):
+    """replies that went in circles: {"replies": those with a loop, "where": {part: times}, "acted": times something was done, "calls": requests in which the
+    program had made the same tool call again for the same result, "thinking": [(tokens, words of doubt in 1000, in the last 2048)]}"""
+    got = {"replies": 0, "where": {}, "acted": 0, "calls": 0, "thinking": []}
+    for m in LOOP.finditer(text):
+        found = re.findall(r"(thinking|answer|tool call) loops at token \d+ \([^)]*\): (\w+)", m[2])
+        got["replies"] += bool(found)
+        got["calls"] += m[2].startswith("tool \"")
+        got["acted"] += sum(what != "seen" for _, what in found) + ("was refused" in m[2])
+        for part, _ in found:
+            got["where"][part] = got["where"].get(part, 0) + 1
+        doubt = re.search(r"thinking (\d+)\+ tok, words of doubt ([\d.]+) in 1000, last 2048 ([\d.]+)", m[2])
+        if doubt:
+            got["thinking"].append([int(doubt[1]), float(doubt[2]), float(doubt[3])])
+    return got
 
 
 def same_point(rows):
@@ -111,6 +129,15 @@ def report(f):
         out.append("ended    : %d requests were ended by their program while the prompt was read: %s and %s tokens read for them.\n"
                    "           A time limit in the program that is shorter than a long read does this; so does a new message while it reads" % (
                        f["cut"]["requests"], minutes(f["cut"]["seconds"]), format(f["cut"]["read"], ",")))
+    lp = f.get("loops")
+    if lp and (lp["replies"] or lp["calls"]):
+        out.append("circles  : %d replies repeated themselves%s; %d requests came after the same tool call had brought the same result three times%s" % (
+            lp["replies"], " (%s)" % ", ".join("%s %d" % x for x in lp["where"].items()) if lp["where"] else "", lp["calls"],
+            "; something was done about it %d times" % lp["acted"] if lp["acted"] else ". Only counted: --loop-guard act does something about it"))
+    if lp and lp["thinking"]:
+        more = [t for t, a, b in lp["thinking"] if b > 2 * a and b >= 5]
+        out.append("thinking : %d replies thought for 1,024 tokens and more, the longest %s; in %d of them words of doubt (\"wait\", \"maybe\") came twice as often at the end"
+                   % (len(lp["thinking"]), format(max(t for t, _, _ in lp["thinking"]), ","), len(more)))
     return out
 
 
@@ -119,11 +146,11 @@ def main(argv):
     if not paths or "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0 if paths or argv else 2
-    rows = []
+    text = ""
     for p in paths:
         with open(p, errors="replace") as f:
-            rows += requests(f.read())
-    found = figures(rows)
+            text += f.read() + "\n"
+    found = dict(figures(requests(text)), loops=loops(text))
     print(json.dumps(found, indent=1) if "--json" in argv else "\n".join(report(found)))
     return 0
 
