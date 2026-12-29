@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
@@ -65,7 +67,7 @@ def build(argv):
 
 
 def options(argv):
-    a = {"ctx": "262144", "port": "8080", "vram-budget": "12G", "max-tokens": "2048", "dry-run": False}
+    a = {"ctx": "262144", "port": str(ports.ENGINE), "vram-budget": "12G", "max-tokens": "2048", "dry-run": False}
     words = list(argv)
     while words:
         word = words.pop(0)

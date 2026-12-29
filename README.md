@@ -5465,7 +5465,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata

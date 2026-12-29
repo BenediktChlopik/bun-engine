@@ -55,6 +55,7 @@ import subprocess
 import sys
 import threading
 import time
+import ports as standard  # every standard port, in one place (this folder); "ports" is a name of its own here
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
@@ -72,7 +73,7 @@ ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "e
 GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
-EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
+EXAMPLE = {"port": standard.POOL, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": STANDARD, "gpus": "big"},
     "qwen2": {"engine": STANDARD, "gpus": "small"},
 }}
@@ -807,7 +808,7 @@ def stays(running, new):
 
 
 def up(cfg, jobs, path, llama=False):
-    port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
+    port, host = cfg.get("port", standard.POOL), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         die("make keys before you open this to the network: bin/bun-engine users add NAME")

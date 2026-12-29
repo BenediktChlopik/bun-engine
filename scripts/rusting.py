@@ -163,6 +163,8 @@ import socket
 import subprocess
 import sys
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binaries  # noqa: E402
 import engines  # noqa: E402
@@ -421,7 +423,7 @@ def run_parser(what):
         ap.add_argument("--deepseek", action="store_true")
         ap.add_argument("--muse", action="store_true")
         ap.add_argument("--rpc", metavar="HOST:PORT")
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=ports.ENGINE)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))
     ap.add_argument("--vision", metavar="off|FILE")

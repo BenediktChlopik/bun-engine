@@ -25,6 +25,8 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # also through a link to this file
+sys.path.insert(0, ROOT + "/scripts")
+import ports  # noqa: E402  every standard port, in one place
 STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
 LAUNCH = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or [sys.executable, os.path.realpath(__file__)]  # the tests replace it
 STRATA = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
@@ -40,30 +42,30 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy 
 # text is the example in the web page's field); "dry_run": it can show its plan only; "models": it serves the models of the pool file; "llama": --llama puts it on llama.cpp;
 # "web": False = the web page does not start or stop it.
 SERVERS = {
-    "muse": {"run": ["rusting", "run", "--muse"], "port": 8080, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True, "llama": True,
+    "muse": {"run": ["rusting", "run", "--muse"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True, "llama": True,
              "help": "Muse Glimmer on RustingStrata; with --llama, or with an option of \"bun-engine muse\" (--fast, --dflash, --glimmer15, ...), on llama.cpp"},
-    "qwen": {"run": ["rusting", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True, "llama": True,
+    "qwen": {"run": ["rusting", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True, "llama": True,
              "help": "Qwen4 on RustingStrata; options as for \"bun-engine rusting run\", with runs/rusting/start-tuned.sh of \"rusting tune\". --llama: on llama.cpp; --engine strata: on Strata"},
-    "rusting": {"run": ["rusting", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
+    "rusting": {"run": ["rusting", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
                 "help": "the same as qwen, under the name of its engine"},
-    "bantam": {"run": ["run"], "port": 8080, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
+    "bantam": {"run": ["run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
                "help": "llama.cpp, with the FPGA boards if there are any; options as for \"bun-engine run\""},
-    "cluster": {"run": ["cluster"], "port": 8080, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
+    "cluster": {"run": ["cluster"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
                 "help": "one model on several GPUs and the boards; options as for \"bun-engine cluster\""},
-    "ternary": {"run": ["ternary", "run"], "port": 8080, "path": "/v1", "gpu": True, "options": "a model of ternary list",
+    "ternary": {"run": ["ternary", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "a model of ternary list",
                 "help": "a ternary GGUF on llama.cpp: start ternary MODEL (\"bun-engine ternary list\" names them)"},
-    "fpga": {"run": ["fpga"], "port": 8080, "path": "/v1", "options": "options of bun-engine-server", "dry_run": True,
+    "fpga": {"run": ["fpga"], "port": ports.ENGINE, "path": "/v1", "options": "options of bun-engine-server", "dry_run": True,
              "help": "bun-engine's own engine (C++, host/), the fourth engine: the ternary AitherZeal on the FPGA boards, or without them on the CPU; wants 32 GB of RAM"},
-    "embed": {"run": ["embed"], "port": 8081, "path": "/v1/embeddings", "options": "--gpu 0",
+    "embed": {"run": ["embed"], "port": ports.EMBED, "path": "/v1/embeddings", "options": "--gpu 0",
               "help": "embeddings; options as for \"bun-engine embed\""},
-    "speak": {"run": ["speak"], "port": 8082, "path": "/v1/audio/speech", "options": "--language de",
+    "speak": {"run": ["speak"], "port": ports.SPEAK, "path": "/v1/audio/speech", "options": "--language de",
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
-    "pool": {"port": 8000, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
-    "share": {"run": ["share", "run"], "port": 8100, "path": "/v1", "gpu": True, "options": "--engine strata",
+    "pool": {"port": ports.POOL, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
+    "share": {"run": ["share", "run"], "port": ports.SHARE, "path": "/v1", "gpu": True, "options": "--engine strata",
               "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},
-    "diet": {"run": ["diet"], "port": 8088, "path": "/v1", "options": "--on me@laptop --url http://127.0.0.1:8080/v1", "dry_run": True,
+    "diet": {"run": ["diet"], "port": ports.DIET, "path": "/v1", "options": "--on me@laptop --url http://127.0.0.1:8080/v1", "dry_run": True,
              "help": "long chats, shortened to what fits the question, in front of a model that runs already (\"bun-engine help diet\")"},
-    "web": {"port": 8090, "path": "/", "web": False, "help": "the web page"},
+    "web": {"port": ports.WEB, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))
 
@@ -728,7 +730,7 @@ def worker(args):
     cards()
     if not args or not args[0]:
         die("usage: bun-engine worker ADDRESS [PORT]   (this machine's LAN address)")
-    address, port = args[0], (args[1] if len(args) > 1 and args[1] else "50052")
+    address, port = args[0], (args[1] if len(args) > 1 and args[1] else str(ports.WORKER))
     if address in ("0.0.0.0", "::"):
         die("give the address of the trusted LAN interface: llama.cpp's RPC has no login and no encryption")
     # both machines must run the same build
@@ -1293,7 +1295,7 @@ def config():
         with open(POOLS) as f:
             cfg = json.load(f)
     except FileNotFoundError:
-        cfg = {"port": 8000}
+        cfg = {"port": ports.POOL}
     except ValueError as e:
         die("%s is not JSON: %s" % (rel(POOLS), e))
     cfg.setdefault("gpu_pools", {})
@@ -1320,7 +1322,7 @@ def checked(cfg, hint=""):
 
 
 def url_of(cfg):
-    return address(cfg.get("port", 8000))
+    return address(cfg.get("port", ports.POOL))
 
 
 def report(names):
@@ -1353,8 +1355,8 @@ def start_pool(waits, llama=False):
     note_missing(jobs)
     if not jobs and not pools_module().servers_of(cfg):
         die("no model is loaded: bun-engine pool load NAME")
-    free_to_start("pool", cfg.get("port", 8000))
-    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", 8000), POOLS_STATE=path("pool", "state.json"))
+    free_to_start("pool", cfg.get("port", ports.POOL))
+    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"))
     names = [j["name"] for j in jobs]
     if not names:
         wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
@@ -1626,7 +1628,7 @@ def stop(names, got, extra):
 def status(names, got, extra):
     services = {name: info for name in SERVERS if (info := service_info(name))}
     held = {i["port"] for i in services.values() if i["state"] != "stopped"}
-    usual = {s["port"] for s in SERVERS.values()} | {(read_json(POOLS) or {}).get("port", 8000)}
+    usual = {s["port"] for s in SERVERS.values()} | {(read_json(POOLS) or {}).get("port", ports.POOL)}
     foreign = [port for port in sorted(usual - held) if health(address(port))]
     cards = gpu_cards()
     if "json" in got:

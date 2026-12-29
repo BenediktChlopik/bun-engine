@@ -39,6 +39,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import users  # noqa: E402  who may ask and what goes on to the engine
+import ports  # noqa: E402  every standard port, in one place
 
 HOP = {"host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "content-length", "expect", "accept-encoding", "te", "upgrade"}
 PATH = "\x00path\x00"  # where a file's name stands in the lines around it
@@ -598,8 +599,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8091)
-    ap.add_argument("--engine", default="http://%s:8080" % (os.environ.get("Q4_HOST") or "127.0.0.1").replace("0.0.0.0", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=ports.AHEAD)
+    ap.add_argument("--engine", default="http://%s:%d" % ((os.environ.get("Q4_HOST") or "127.0.0.1").replace("0.0.0.0", "127.0.0.1"), ports.ENGINE))
     ap.add_argument("--files", action="append", default=[], metavar="FOLDER")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)

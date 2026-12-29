@@ -49,6 +49,7 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
 import users  # noqa: E402  keys, hung-up clients
+import ports  # noqa: E402  every standard port, in one place
 
 EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engine", "embed"]  # the tests replace it
 PIECE = 1200  # characters of a passage, about 300 tokens
@@ -614,11 +615,11 @@ def main(argv):
     ap.add_argument("--url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--budget", type=int, default=16384)
     ap.add_argument("--share", type=int, default=25)
-    ap.add_argument("--port", type=int, default=8088)
+    ap.add_argument("--port", type=int, default=ports.DIET)
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-ahead", action="store_true")
-    ap.add_argument("--embed-port", type=int, default=8081)
+    ap.add_argument("--embed-port", type=int, default=ports.EMBED)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     if a.budget < 2048 or not 0 <= a.share <= 75:

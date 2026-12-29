@@ -24,6 +24,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
@@ -237,7 +239,7 @@ def follow_updates(stamp):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--port", type=int, default=ports.WEB)
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--lan", action="store_true", help="for other devices in the home network, too")
     ap.add_argument("--state", help="as a systemd service: writes here what \"bun-engine status\" wants to know")

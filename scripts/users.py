@@ -30,6 +30,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
 LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/bin/bun-engine"]  # the tests replace it
@@ -295,7 +297,7 @@ def healthy(port):
 
 
 def serve(argv):
-    opt, rest = {"--users": "2", "--ctx": "16384", "--port": "8080"}, []
+    opt, rest = {"--users": "2", "--ctx": "16384", "--port": str(ports.ENGINE)}, []
     model = "cluster"
     while argv:
         k = argv.pop(0)
