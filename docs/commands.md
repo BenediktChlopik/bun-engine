@@ -96,6 +96,8 @@ Made for the phone, from top to bottom:
 
 - **Qwen4:** what it does right now (tok/s, how much is left to read, how full the window is) and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed
   of the last two minutes, reading blue and writing green; reading is some ten times as fast, so their height counts powers of ten.
+- **Logs of all models,** right under the start button: opens a terminal that collects the logs of every model and shows new lines within a second or two, each with the name and color of its model. In the terminal: `bun-engine logs all -f`.
+  No log says when a line was written, so what was there already comes model by model; from then on the lines come in the order in which they appear. A log older than a day is left out.
 - **Work in the background:** downloads, building, tuning and measuring show how far they are and how long they still take. They go on when you close the page ([below](#work-in-the-background)).
 - **Model:** the Qwen4 files on this PC, to pick from. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one.
 - **Tuning**, beside it: what to tune, for how long, and start. If Qwen4 runs, it stops meanwhile and starts again afterwards.
@@ -211,6 +213,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
+| `logs all [-f] [-n N]` | the output of all models in one, with the name before each line. Each model of the pool has a log of its own (`runs/cli/pool-NAME.log`); `logs pool` shows them together |
 | `get MODEL`, `get LINK [--file BUILD]`, `hf LINK` | fetch a model, also [from a Hugging Face link](#a-model-from-a-hugging-face-link); `hf`: only show what is there |
 | `job`, `job start KIND`, `job stop LANE`, `job log LANE` | [work in the background](#work-in-the-background): downloads, building, tuning, measuring |
 | `jepa` | everything about JEPA here, and what is there on this PC |

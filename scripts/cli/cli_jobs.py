@@ -13,6 +13,7 @@ import sys
 import time
 
 from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
+from cli_logs import plain
 from cli_pool import gone
 
 LANES = ("download", "work", "talk", "night", "later")
@@ -156,7 +157,7 @@ def last_lines(name, size=6000):
             text = f.read().decode(errors="replace")
     except OSError:
         return []
-    return [line for x in text.split("\n") if (line := next((p for p in reversed(x.split("\r")) if p.strip()), "").rstrip())]
+    return [line for x in text.split("\n") if (line := plain(x))]
 
 
 def on_disk(file):

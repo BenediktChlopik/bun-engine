@@ -19,6 +19,7 @@ from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, wait, web_link, web_ready
 from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
+from cli_logs import gather, places_from, places_text, pool_logs, show_all
 from cli_jobs import card_job, job_info, job_words
 from cli_qwen4 import qwen4_info
 
@@ -252,12 +253,14 @@ def logs(names, got, extra):
     n = int(n)
     if name == "web" and service_module().installed(STATE):
         sys.exit(service_module().show_log(n, follow))
+    if name == "pool" and pool_logs() and "day" not in got:  # each of its models has a log of its own
+        return show_all(n, follow, "pool")
     have = [x for x in SERVERS if os.path.isfile(path(x, "log"))]
     name = name or max(have, key=lambda x: os.path.getmtime(path(x, "log")), default=None)
     if name not in have:
         die("no log yet: nothing was started%s" % (" as " + name if name else ""))
     if "day" in got:  # from the lines that Strata and RustingStrata write for every request (issue #48)
-        sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "benchmarks", "server_day.py"), path(name, "log")]))
+        sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "benchmarks", "server_day.py"), path(name, "log")] + (list(pool_logs().values()) if name == "pool" else [])))
     with open(path(name, "log"), errors="replace") as f:
         lines = f.read().splitlines(True)
         sys.stdout.write("".join(lines[-n:] if n else []))
@@ -272,6 +275,19 @@ def logs(names, got, extra):
                     time.sleep(0.3)
         except KeyboardInterrupt:
             pass
+
+
+@command("logs all", "the output of all models in one, with the name before each line (-f: keep showing it)",
+         options=[opt("follow", short="f", web=False), opt("lines", "N", "lines of each", short="n"), opt("json", label="as JSON"), opt("from", "PLACES", "only what is new since then")], reads=True, own=True)
+def logs_all(names, got, extra):
+    if not got.get("lines", "40").isdigit():
+        die("-n wants a number")
+    n = int(got.get("lines", "40"))
+    if "json" in got:
+        new, places = gather(places_from(got.get("from", "")), n)
+        return say(json.dumps({"lines": new, "places": places_text(places)}))
+    if not show_all(n, "follow" in got):
+        say("no model has written anything today")
 
 
 @command("web", "this tool as a web page on this PC; prints its link", options=[opt("port", "N", "port")], web=False)

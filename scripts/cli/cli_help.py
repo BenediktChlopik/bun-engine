@@ -132,7 +132,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine stop [MODEL...]      without MODEL: everything
   bun-engine web install          the web page always there, also after a restart of the PC; --lan: for the phone, too
   bun-engine autostart MODEL      this model starts with the PC, too; "autostart off MODEL": no longer
-  bun-engine logs [MODEL] [-f]
+  bun-engine logs [MODEL] [-f]    its output; "logs all": all models in one
   bun-engine job                  work in the background: job start setup | download | build | tune | ..., job stop, job log
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")

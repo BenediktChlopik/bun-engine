@@ -1,6 +1,7 @@
 """bin/bun-engine, the pool: runs/pools.json says which models there are, scripts/pool/pools.py runs them. Also what "status" shows of
 servers, models and cards."""
 
+import glob
 import json
 import os
 import signal
@@ -11,7 +12,7 @@ import time
 import ports
 from cli_base import (
     address, alive, die, endpoint, engine_choice, forget, groups, health, live_module, load, members, path, pool_state, POOLS, pools_module,
-    rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_group, STOP_WAIT, tail)
+    rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_group, STATE, STOP_WAIT, tail)
 from cli_build import env
 from cli_start import free_to_start, spawn, wait
 
@@ -51,6 +52,11 @@ def url_of(cfg):
     return address(cfg.get("port", ports.POOL))
 
 
+def log_of(name):
+    """the log of a model of the pool, as path() and tail() want it"""
+    return "pool-" + pools_module().log_name(name)
+
+
 def report(names):
     """say which of the models came up; end with the log if one did not"""
     models = pool_state()["models"]
@@ -59,9 +65,9 @@ def report(names):
             say("ready   : %s" % n)
     failed = [n for n in names if models[n]["state"] == "ended"]
     if failed:
-        say("\n".join(tail("pool", 15)))
+        say("\n".join(tail(log_of(failed[0]), 15)))
         die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine pool unload %s"
-            % (", ".join(failed), rel(path("pool", "log")), failed[0]))
+            % (", ".join(failed), rel(path(log_of(failed[0]), "log")), failed[0]))
 
 
 def loaded_all(names, s):
@@ -82,7 +88,9 @@ def start_pool(waits, llama=False):
     if not jobs and not pools_module().servers_of(cfg):
         die("no model is loaded: bun-engine pool load NAME")
     free_to_start("pool", cfg.get("port", ports.POOL))
-    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"))
+    for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
+        os.remove(old)
+    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"), POOLS_LOGS=STATE)
     names = [j["name"] for j in jobs]
     if not names:
         wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
@@ -99,8 +107,8 @@ def start_pool(waits, llama=False):
             signal_group(group, signal.SIGTERM)
         p.wait(STOP_WAIT * 6)
         forget("pool")
-        say("\n".join(tail("pool", 15)))
-        die("no model of the pool started; the lines above are the end of %s" % rel(path("pool", "log")))
+        say("\n".join(x for n in names for x in tail(log_of(n), 15)))
+        die("no model of the pool started; the lines above are the end of %s" % ", ".join(rel(path(log_of(n), "log")) for n in names))
     report(names)
     say("address : %s/v1 (after %.0f s); \"model\" in a request picks one\nstop    : bun-engine stop pool" % (s["url"], seconds))
 

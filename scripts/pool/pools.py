@@ -45,6 +45,7 @@ Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users a
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -114,6 +115,11 @@ def stays(running, new):
     """True if a running model can stay as it is: the same settings and boards, and no core to give up (more cores would need a restart,
     so it keeps the ones it has). Which cores it got does not matter."""
     return running["spec"] == new["spec"] and running["boards"] == new["boards"] and running["cores"] <= new["cores"]
+
+
+def log_name(name):
+    """a model's name as a part of a file's name"""
+    return re.sub(r"[^\w.-]", "_", name)
 
 
 class Running:
@@ -189,7 +195,11 @@ class Running:
         fill = str(free)
         env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
         cmd = ["taskset", "-c", job["cpus"]] + [a.replace("{port}", fill) for a in job["cmd"]]
-        proc = subprocess.Popen(cmd, env=env, start_new_session=True)  # Ctrl-C reaches only this script
+        logs = os.environ.get("POOLS_LOGS")  # "start pool": a log for each model, so that one can tell whose line it is
+        out = open("%s/pool-%s.log" % (logs, log_name(name)), "w") if logs else None
+        proc = subprocess.Popen(cmd, env=env, stdout=out, stderr=out, start_new_session=True)  # Ctrl-C reaches only this script
+        if out:
+            out.close()
         self.ports[name], self.alive[name] = free, True
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
         self.ready.discard(name)
