@@ -9,7 +9,8 @@ The probability of a draft (`specfit::top_share`, also used by SpecFit and Draft
 count. It can differ in the fifth decimal place.
 Every draft is checked by the model as before, so what is written keeps its distribution. Off unless asked; `rusting run --draft-min-p` sets it.
 The idea is Strata's (MIT, LICENSE-Strata in patches/strata), the code ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License
-1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Not compiled yet, never run on a card.
+1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Compiled with
+patches 01 to 39, unit tests of the rule pass (cargo test --lib specfit); never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
 index 0b5f2aa..5e5ee46 100644

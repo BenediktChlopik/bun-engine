@@ -1223,7 +1223,7 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
   | a set of kernels for RTX 30 | +10 % together, most of them 0 to 3 % each | not taken: they hang on Strata's own data layout. `STRATA_HC_FUSE` (patch 30) goes the same way |
   | our three Strata patches for RTX 30 (01 to 03) | none measured on an RTX 3060 | not taken: 01 does nothing for 3-bit files, 03 was only measured on an RTX 3090 |
 
-  **Nothing of this is measured in RustingStrata,** and patch 40 is not compiled yet. One draft stays the default until somebody has measured it.
+  **Nothing of this is measured in RustingStrata,** and patch 40 is compiled and unit-tested, but never ran on a card. One draft stays the default until somebody has measured it.
 - **Test drafts at your usual temperature.** Those runs always took the most likely word, and then more drafts are right.
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.
 - **Code.** An engine that stops drafting when it is unsure wrote 119 instead of 69 tok/s on an RTX 3060, and 93 instead of 72 in chats ([field reports](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/field-reports.md)). `--specfit` does the same here. Nobody has run it.
@@ -5122,7 +5122,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
-- **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). **Not compiled yet, not measured.**
+- **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). Compiled and unit-tested, **not measured on a card.**
 - **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
   fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
   n-gram table is a link, as every `download UD-...` stores it. **Checked with stand-ins only: no download, no engine and no second PC ran.**
