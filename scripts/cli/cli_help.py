@@ -102,6 +102,10 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
     "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
 Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
 goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
+    "featuretest": """bun-engine featuretest [--short] [--list] [--only NAME,NAME] [--soak MINUTES] [--pc me@laptop] [--fresh] [-- options of "rusting run"]
+Uses every special feature with the real model and looks whether it works: endless chats, the context diet, chats on the SSD, loops, several people, the front
+door, reading ahead, mathematics, JEPA, other ways to draft, two PCs, an hour of mixed work. Six to twelve hours, --short about two; it can be stopped and goes
+on. Writes runs/featuretest/REPORT.md and featuretest-logs.tar.gz to send back. Sends and downloads nothing (benchmarks/featuretest.py)""",
     "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps of docs/plan.md in one go, report in
 runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on

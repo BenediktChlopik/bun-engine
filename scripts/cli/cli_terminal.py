@@ -35,6 +35,7 @@ for row in (
         ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]", update),
         ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
         ("fieldtest", "the measurements this project misses most, one after the other, in one file to send back: --short | --list | --fresh", of_script("fieldtest.py")),
+        ("featuretest", "does every special feature work with the real model? Several hours, all logs in one file: --short | --list | --only NAME", of_script("featuretest.py")),
         ("tandem", "compare llama.cpp with and without tandem.cpp's changes: tandem MODEL.gguf", of_script("tandem_compare.py")),
         ("cpu-speed", "how fast the CPU works through expert weights", cpu_speed),
         ("lora", "a coding adapter for Qwen4: prepare | train | convert | check | fit | merge | on | off | compare", of_script("lora.py")),

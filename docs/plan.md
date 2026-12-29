@@ -19,6 +19,18 @@ bin/bun-engine fieldtest             # about two hours: also "rusting tune --qui
 
 Ctrl-C stops it, the same command goes on from there. It sends and downloads nothing; addresses and names are masked in the report. The durations are estimates: tried with a stand-in only, not on a card.
 
+<a id="featuretest"></a>**Does every special feature work?** `fieldtest` measures speed. This one uses each feature the way a program would, with the real model, and looks for its trace:
+
+```bash
+bin/bun-engine stop
+bin/bun-engine featuretest --list          # the cases, and how the last run went
+bin/bun-engine featuretest --short         # about two hours: the features of everyday use
+bin/bun-engine featuretest                 # overnight: all of them, StepJEPA and the simulated arm last
+bin/bun-engine featuretest --only shelf    # one case again, after a fix
+```
+
+It covers thinking kept and dropped, chats on the SSD, endless chats, the context diet, loops, several people at once, the front door with `later`, reading ahead, mathematics, JEPA, each way to draft, pictures, two PCs (`--pc me@laptop`) and an hour of mixed work. **FAILED** means the feature does not do what it should, **weak** that only the model's answer was wrong, **left out** that something is not installed (the line says how to get it). `runs/featuretest/featuretest-logs.tar.gz` has the report and all logs in one file to send back. Your settings, chats and tuning stay as they are. Tried with a stand-in only: a failure can be the test's own fault, the logs tell.
+
 The five measurements that would tell the most (1 and most of 2 and 3 are in it; 4 and 5 take a day or a second PC):
 
 | # | Measure | With | Decides |

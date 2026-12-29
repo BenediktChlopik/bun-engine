@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[`bin/bun-engine featuretest`](docs/plan.md#featuretest):** uses every special feature with the real model (endless chats, diet, SSD, loops, JEPA, mathematics, two PCs and more) and packs all logs into one file. Two hours with `--short`, overnight in full. Tried with a stand-in, not on a card.
 - **[The logs of all models in one](docs/commands.md#the-dashboard-web-page), live:** a terminal under the start button of the web page, and `bun-engine logs all -f`. Each model of the pool now writes a log of its own. Checked with stand-ins.
 - **[The web page is new](docs/commands.md#the-dashboard-web-page):** Qwen4 on top with one next step, all of its features as switches in plain words, made for the phone. [A model from a Hugging Face link](docs/commands.md#a-model-from-a-hugging-face-link) with
   **Tuning** right beside it (issue #58), [work in the background](docs/commands.md#work-in-the-background) with progress (`job`), and an overview of everything about JEPA (`jepa`). Checked in Chrome with stand-ins, not with a real card or a real download.
