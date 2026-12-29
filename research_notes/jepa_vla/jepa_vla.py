@@ -7,8 +7,12 @@
   agents      planner and executor in two threads over the A2A contract (a2a.py), made-up arm in real time; with --order TEXT the
               planner is a language model on a bun-engine server (planner.py)
   predictor   action-conditioned rollouts of z_vis        } only after a policy that works
+  plan        no policy: the predictor searches the actions that lead to a goal picture (made-up arm), against random actions
   lora        adapt the encoder a little, with a control  } (or with --force)
   all         the whole order on the made-up arm, with controls; writes OUT/report.json
+
+Four tricks are from jepa.cpp (MIT, https://github.com/aselimc/jepa.cpp), written anew here: patches without a convolution, half precision only after a
+comparison with full precision, features kept in 8 bits (--store q8), and the search of "plan". README.md says what each brings.
 
 --encoder takes a folder or a Hugging Face name (facebook/vjepa2-vitl-fpc64-256). Own demonstrations: one .npz per episode with
 frames (T, H, W, 3) uint8, q (T, joints), action (T, action dim), text (a string).
@@ -50,6 +54,22 @@ def fingerprint(module):
     return h.hexdigest()[:16]
 
 
+class Patches(nn.Module):
+    """the encoder's first step, a convolution whose stride is its width, as what it is: cut the clip into patches, then one matrix product. In half
+    precision a convolution gives NaN on the GTX 16 series (https://github.com/pytorch/pytorch/issues/58123); a matrix product is not known to"""
+
+    def __init__(self, conv):
+        super().__init__()
+        self.cut = conv.kernel_size
+        self.weight, self.bias = nn.Parameter(conv.weight.detach().flatten(1), False), nn.Parameter(conv.bias.detach().clone(), False)
+
+    def forward(self, x):          # (B, colours, T, H, W) -> (B, dim, t, h, w)
+        (b, c, *size), cut = x.shape, self.cut
+        n = [s // k for s, k in zip(size, cut)]
+        x = x[:, :, :n[0] * cut[0], :n[1] * cut[1], :n[2] * cut[2]].reshape(b, c, n[0], cut[0], n[1], cut[1], n[2], cut[2])
+        return F.linear(x.permute(0, 2, 4, 6, 1, 3, 5, 7).flatten(4), self.weight, self.bias).permute(0, 4, 1, 2, 3)
+
+
 class Encoder(nn.Module):
     """uint8 clips (B, frames, H, W, 3) -> z_vis (B, tokens, dim)"""
 
@@ -59,7 +79,9 @@ class Encoder(nn.Module):
         self.requires_grad_(False).eval()
         self.side = self.cfg.crop_size // self.cfg.patch_size // pool
         self.dim, self.tokens = self.cfg.hidden_size, self.side ** 2 * max(1, CLIP // self.cfg.tubelet_size)
-        self.id = fingerprint(self.net)
+        self.id = fingerprint(self.net)      # of the weights as they came
+        first = self.net.embeddings.patch_embeddings
+        first.proj = Patches(first.proj)
 
     def train(self, mode=True):    # stays in eval mode inside a model that trains
         return super().train(False)
@@ -76,7 +98,7 @@ class Encoder(nn.Module):
         return (x - x.new_tensor(MEAN)[:, None, None]) / x.new_tensor(STD)[:, None, None]
 
     def forward(self, clips):
-        z = self.net(pixel_values_videos=self.pixels(clips)).last_hidden_state
+        z = self.net(pixel_values_videos=self.pixels(clips)).last_hidden_state.float()
         if self.pool > 1:
             n = self.side * self.pool
             z = F.avg_pool2d(z.unflatten(1, (-1, n, n)).flatten(0, 1).permute(0, 3, 1, 2), self.pool)
@@ -84,19 +106,58 @@ class Encoder(nn.Module):
         return z
 
 
-def load_encoder(name, pool=1):
+COSINE, LARGEST = 0.999, 0.05   # half precision has to stay this close: every token's direction, and the largest difference against the largest value
+
+
+def distance(a, b):
+    """how far b is from a: the cosine of the worst token, and the largest difference as a part of the largest value. The cosine does not see a wrong scale"""
+    if not b.isfinite().all():
+        return -1.0, math.inf
+    return F.cosine_similarity(a, b, dim=-1).min().item(), ((a - b).abs().max() / a.abs().max()).item()
+
+
+def halve(encoder, clips, log=print):
+    """half precision takes half the room and is faster on a card, but it can overflow or give NaN without a word. So both ways look at the same clips,
+    and only an encoder that sees the same goes on in half precision"""
+    full = encode(encoder, clips)
+    keep = {k: v.detach().cpu().clone() for k, v in encoder.net.state_dict().items()}
+    encoder.net.half()
+    cosine, largest = distance(full, encode(encoder, clips))
+    good = cosine >= COSINE and largest <= LARGEST
+    if not good:
+        encoder.net.float().load_state_dict(keep)
+    log("half precision: %s (worst token's cosine %.5f, largest difference %.2g)" % ("on" if good else "NOT used, the encoder sees something else with it", cosine, largest))
+    return good
+
+
+def load_encoder(name, pool=1, half="off"):
     from transformers import VJEPA2Model
     if name == "random":           # the control: same tiny network, never trained
         torch.manual_seed(1)
         model = VJEPA2Model(tiny_config())
     else:
         model = VJEPA2Model.from_pretrained(name, dtype=torch.float32)
-    return Encoder(model, pool).to(DEV)
+    encoder = Encoder(model, pool).to(DEV)
+    if half == "on" or half == "auto" and DEV == "cuda":
+        q, blocks = toy.scenes(np.random.default_rng(0), 4)
+        halve(encoder, torch.from_numpy(np.stack([toy.render(q, blocks), toy.render(toy.move(q, toy.STEP), blocks)], 1)))
+    return encoder
 
 
 @torch.no_grad()
 def encode(encoder, clips, batch=128):
-    return torch.cat([encoder(clips[i:i + batch]) for i in range(0, len(clips), batch)])
+    """in pieces; one that does not fit the card is halved, and so are those after it"""
+    out, i = [], 0
+    while i < len(clips):
+        try:
+            out.append(encoder(clips[i:i + batch]))
+            i += batch
+        except torch.cuda.OutOfMemoryError:
+            if batch == 1:
+                raise
+            batch //= 2
+            torch.cuda.empty_cache()
+    return torch.cat(out)
 
 
 def norms(x):
@@ -357,6 +418,32 @@ def load_demos(folder):
     return eps
 
 
+class Kept:
+    """z_vis of every step in 8 bits, in files, as GGUF's Q8_0 keeps weights: blocks of 32 numbers with one scale in half precision, 1.06 bytes a number instead
+    of 2. What all tokens share is taken off before and put back after: it is most of a token and would eat the 8 bits. For ViT-L: jepa.cpp found that Q8_0
+    of the *weights* changes no result; of the features it is tried on the made-up arm only (README.md)"""
+    BLOCK = 32
+
+    def __init__(self, path, n, tokens, dim, shared):
+        self.shape, self.shared, self.wide = (n, tokens, dim), shared.cpu(), -(-dim // self.BLOCK) * self.BLOCK
+        self.files = path, path + ".scale"
+        self.q = np.lib.format.open_memmap(self.files[0], "w+", np.int8, (n, tokens, self.wide))
+        self.scale = np.lib.format.open_memmap(self.files[1], "w+", np.float16, (n, tokens, self.wide // self.BLOCK))
+
+    def __len__(self):
+        return self.shape[0]
+
+    def put(self, i, z):
+        x = F.pad(z.cpu() - self.shared, (0, self.wide - self.shape[2])).unflatten(-1, (-1, self.BLOCK))
+        scale = (x.abs().amax(-1) / 127).half()
+        self.scale[i:i + len(z)] = scale.numpy()
+        self.q[i:i + len(z)] = (x / scale.float().clamp(min=1e-7)[..., None]).round().clamp(-127, 127).flatten(-2).to(torch.int8).numpy()
+
+    def __getitem__(self, ids):
+        x = torch.from_numpy(self.q[ids]).float().unflatten(-1, (-1, self.BLOCK)) * torch.from_numpy(self.scale[ids]).float()[..., None]
+        return (x.flatten(-2)[..., :self.shape[2]] + self.shared).numpy()
+
+
 class Steps:
     """every step of the episodes as one example: the clip, q, text, and the next `chunk` actions"""
 
@@ -382,11 +469,19 @@ class Steps:
             out.append(f[[max(0, t - k) for k in range(CLIP - 1, -1, -1)]])
         return torch.from_numpy(np.stack(out))
 
-    def remember(self, encoder, path):
-        """the encoder is frozen, so each picture goes through it once; half precision, in a file"""
-        z = np.lib.format.open_memmap(path, "w+", np.float16, (len(self.at), encoder.tokens, encoder.dim))
+    def remember(self, encoder, path, store="half"):
+        """the encoder is frozen, so each picture goes through it once; half precision or 8 bits (Kept), in a file"""
+        if store == "q8":
+            some = encode(encoder, self.clips(np.linspace(0, len(self.at) - 1, min(256, len(self.at))).astype(int)))
+            z = Kept(path, len(self.at), encoder.tokens, encoder.dim, some.mean((0, 1)))
+        else:
+            z = np.lib.format.open_memmap(path, "w+", np.float16, (len(self.at), encoder.tokens, encoder.dim))
         for i in range(0, len(z), 256):
-            z[i:i + 256] = encode(encoder, self.clips(np.arange(i, min(i + 256, len(z))))).half().cpu().numpy()
+            got = encode(encoder, self.clips(np.arange(i, min(i + 256, len(z)))))
+            if store == "q8":
+                z.put(i, got)
+            else:
+                z[i:i + 256] = got.half().cpu().numpy()
         self.z = z
         return self
 
@@ -685,6 +780,75 @@ def predictor(encoder, steps=2000, videos=1500, k=4, hops=3, batch=64, seed=0, l
     return {"error": rows, "finds the right one of 16 action sequences": right / len(zv), "by chance": 1 / tries}, state
 
 
+class World:
+    """the trained predictor as a model of what actions do, and the search for actions that lead to a goal picture"""
+
+    def __init__(self, state, encoder):
+        w = state["state"]
+        self.k, self.z, self.a, self.q = state["k"], state["z"], state["a"], state["q"]
+        given, joints = w["turn.weight"].shape[1], w["turn.weight"].shape[0]
+        self.net = Predictor(w["place"].shape[0], encoder.side, w["inp.weight"].shape[1], joints, (given - joints) // self.k, self.k).to(DEV).eval()
+        self.net.load_state_dict(w)
+
+    @torch.no_grad()
+    def cost(self, z, q, goal, actions):
+        """how far the last predicted picture of each candidate is from the goal. All candidates go through the predictor together"""
+        n = len(actions)
+        a = ((actions - self.a[0]) / self.a[1]).unflatten(1, (-1, self.k))
+        end = self.net.rollout(z.expand(n, -1, -1), q.expand(n, -1), a)[-1][0]
+        return (end - goal).abs().mean((1, 2))
+
+    @torch.no_grad()
+    def search(self, z, q, goal, hops=3, tries=128, best=12, rounds=6, keep_mean=0.25, keep_spread=0.5, limit=toy.STEP, seed=0, start=None):
+        """the cross-entropy method as in V-JEPA 2-AC and jepa.cpp: draw actions, take the best, draw around those. Two details from there: mean and spread
+        move with a momentum, and the spread of the best is the unbiased one (n - 1). z, q, goal: one scene, scaled as in training"""
+        rng = torch.Generator(DEV).manual_seed(seed)
+        mean = torch.zeros(hops * self.k, len(self.a[0]), device=DEV) if start is None else start.clone()
+        spread = torch.full_like(mean, limit)
+        # The arm moves smoothly, and so were the videos the predictor learned from: one draw for each hop, not for each step
+        for _ in range(rounds):
+            noise = torch.randn(tries, hops, mean.shape[1], device=DEV, generator=rng).repeat_interleave(self.k, 1)
+            actions = (mean + spread * noise).clamp(-limit, limit)
+            top = actions[self.cost(z, q, goal, actions).topk(best, largest=False).indices]
+            mean = keep_mean * mean + (1 - keep_mean) * top.mean(0)
+            if best > 1:
+                spread = keep_spread * spread + (1 - keep_spread) * top.std(0)
+        return mean
+
+
+@torch.no_grad()
+def reach(world, encoder, scenes=60, seed=4000, way="search", **how):
+    """closed loop: the goal is a picture of the arm on one of the blocks; after every hop the arm looks and searches again. way: also "random" (as large
+    actions, drawn) and "once" (the best of as many random candidates, without the rounds): what the search has to beat"""
+    rng = np.random.default_rng(seed)
+    q, blocks = toy.scenes(rng, scenes)
+    target = blocks[np.arange(scenes), rng.integers(3, size=scenes)]
+    see = lambda before, now: (encode(encoder, torch.from_numpy(np.stack([before, now], 1))) - world.z[0]) / world.z[1]
+    end = toy.render(toy.inverse(target), blocks)
+    goal, before, plans, spent = see(end, end), toy.render(q, blocks), [None] * scenes, 0.0
+    first = np.linalg.norm(toy.joints(q)[1] - target, axis=-1)
+    k, hops = world.k, how.get("hops", 3)
+    for t in range(0, toy.LENGTH, k):
+        now = toy.render(q, blocks)
+        began = time.perf_counter()
+        if way == "random":
+            a = np.repeat(rng.uniform(-toy.STEP, toy.STEP, (scenes, 1, 2)), k, 1)
+        else:
+            z, state = see(before, now), (torch.from_numpy(q.astype(np.float32)).to(DEV) - world.q[0]) / world.q[1]
+            for i in range(scenes):
+                more = dict(how, rounds=1, best=1, keep_mean=0.0, tries=how.get("tries", 128) * how.get("rounds", 6)) if way == "once" else how
+                # goes on from the rest of the last plan
+                rest = None if plans[i] is None or way == "once" else torch.cat([plans[i][k:], plans[i][-k:]])
+                plans[i] = world.search(z[i:i + 1], state[i:i + 1], goal[i:i + 1], seed=1000 * t + i, start=rest, **more)
+            a = np.stack([p[:k].cpu().numpy() for p in plans])
+        spent += time.perf_counter() - began
+        for s in range(k):
+            before, q = toy.render(q, blocks), toy.move(q, a[:, s])
+    far = np.linalg.norm(toy.joints(q)[1] - target, axis=-1)
+    return {"success": float((far < toy.REACH).mean()), "tip to goal at the start": float(first.mean()), "at the end": float(far.mean()), "scenes": scenes,
+            "ms for one plan": 1000 * spent / (scenes * len(range(0, toy.LENGTH, k)))}
+
+
 class LoRA(nn.Module):
     def __init__(self, linear, rank, alpha):
         super().__init__()
@@ -757,7 +921,8 @@ def ready(a):
 
 def matching(a, ck):
     """encoder and text encoder the policy was trained with"""
-    enc = load_encoder(a.encoder or ck["encoder_name"], ck["pool"])
+    # LoRA's weights train, and that wants full precision
+    enc = load_encoder(a.encoder or ck["encoder_name"], ck["pool"], "off" if "lora" in ck or a.command == "lora" else a.half)
     if enc.id != ck["encoder"]:
         raise SystemExit("this is not the encoder the policy was trained with (%s, policy: %s)" % (enc.id, ck["encoder"]))
     if "lora" in ck:
@@ -769,14 +934,26 @@ def matching(a, ck):
     return enc, w
 
 
+def cmd_plan(a):
+    path = os.path.join(a.out, "predictor.pt")
+    if not os.path.exists(path):
+        raise SystemExit("no predictor at %s: run \"predictor\" first" % path)
+    state = torch.load(path, map_location=DEV, weights_only=True)
+    enc = load_encoder(a.encoder or os.path.join(a.out, "encoder"), a.pool, a.half)
+    if enc.id != state["encoder"]:
+        raise SystemExit("this is not the encoder the predictor was trained with (%s, predictor: %s)" % (enc.id, state["encoder"]))
+    world = World(state, enc)
+    show("plan", {way: reach(world, enc, a.scenes, way=way) for way in ("search", "once", "random")})
+
+
 def cmd_train(a):
-    enc, words = load_encoder(a.encoder or os.path.join(a.out, "encoder"), a.pool), text_encoder(a.text)
+    enc, words = load_encoder(a.encoder or os.path.join(a.out, "encoder"), a.pool, a.half), text_encoder(a.text)
     tr, va = split(episodes(a))
     train, val = Steps(tr, words, a.chunk), Steps(va, words, a.chunk)
     files = [os.path.join(a.out, f) for f in ("latents-train.npy", "latents-val.npy")]
     try:
-        train.remember(enc, files[0])
-        val.remember(enc, files[1])
+        train.remember(enc, files[0], a.store)
+        val.remember(enc, files[1], a.store)
         policy = new_policy(enc, words, train, a.head, a.chunk, a.drop, a.seed)
         fit(policy, train, a.steps or 5000, seed=a.seed)
         result = error(policy, val)
@@ -785,7 +962,7 @@ def cmd_train(a):
         result["norms"] = loudness(policy, enc, val)
     finally:
         train.z = val.z = None
-        for f in files:
+        for f in files + [f + ".scale" for f in files]:
             if os.path.exists(f):
                 os.remove(f)
     save(os.path.join(a.out, "policy.pt"), policy, result=result, encoder=enc.id, encoder_name=a.encoder or os.path.join(a.out, "encoder"),
@@ -796,7 +973,11 @@ def cmd_train(a):
 def cmd_inspect(a):
     enc, words = load_encoder(a.encoder or os.path.join(a.out, "encoder"), a.pool), text_encoder(a.text)
     data = Steps(split(episodes(a))[1], words, a.chunk)
-    log = look(enc, data.clips(np.arange(0, len(data.at), max(1, len(data.at) // 64))[:64]))
+    clips = data.clips(np.arange(0, len(data.at), max(1, len(data.at) // 64))[:64])
+    log = look(enc, clips)
+    if a.half == "on" or a.half == "auto" and DEV == "cuda":    # compared on these pictures, and timed both ways
+        log["ms per clip in full precision"], log["half precision"] = log["ms per clip"], halve(enc, clips[:8])
+        log["ms per clip"] = look(enc, clips)["ms per clip"]
     log["norms"] = loudness(new_policy(enc, words, data, "act", a.chunk), enc, data)
     log["encoder"], log["text encoder"] = enc.id, words.id
     log["control rate one look per chunk allows, Hz"] = 1000 * a.replan / log["ms per clip"]
@@ -877,10 +1058,12 @@ def cmd_all(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=("inspect", "pretrain", "train", "agents", "predictor", "lora", "all"))
+    p.add_argument("command", choices=("inspect", "pretrain", "train", "agents", "predictor", "plan", "lora", "all"))
     p.add_argument("--out", default="runs/jepa_vla", help="folder for encoder, policy and reports")
     p.add_argument("--encoder", help="folder or Hugging Face name of a V-JEPA 2 model; random: untrained (default: OUT/encoder)")
     p.add_argument("--pool", type=int, default=1, help="average N x N patches of z_vis: fewer tokens, smaller cache")
+    p.add_argument("--half", choices=("auto", "on", "off"), default="auto", help="encoder in half precision, if it then sees the same (auto: on a card)")
+    p.add_argument("--store", choices=("half", "q8"), default="half", help="train: z_vis of every step in a file in half precision, or in 8 bits: 47 %% less disk")
     p.add_argument("--text", default="words", help="text encoder: words (made up), or folder/Hugging Face name of SigLIP, CLIP or a language model")
     p.add_argument("--data", help="folder with own demonstrations (.npz)")
     p.add_argument("--demos", type=int, default=1000, help="made-up demonstrations per task")
@@ -906,8 +1089,10 @@ def main(argv=None):
         return show("pretrain", pretrain(os.path.join(a.out, "encoder"), a.steps or a.pretrain_steps, seed=a.seed))
     if a.command in ("inspect", "train", "all"):
         return {"inspect": cmd_inspect, "train": cmd_train, "all": cmd_all}[a.command](a)
-    if a.data and a.command in ("agents", "predictor"):
+    if a.data and a.command in ("agents", "predictor", "plan"):
         p.error("%s runs on the made-up arm only" % a.command)
+    if a.command == "plan":
+        return cmd_plan(a)
     if a.command == "agents":
         policy, ck = load_policy(a.policy or os.path.join(a.out, "policy.pt"))
         if a.order:
