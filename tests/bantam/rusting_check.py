@@ -129,6 +129,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(d + "/jepa.py", "w") as f:  # in place of hours of training
         f.write("import sys\nprint('JEPA', *sys.argv[1:])\nopen(sys.argv[-1], 'w').write('{}')\n")
     base["TUNE_JEPA"] = "%s %s/jepa.py" % (sys.executable, d)
+    base["TUNE_MATH"] = "0"  # that step has its own check: math_check.py
     base["TUNE_SHELF_WAIT"] = "0"
     base["RUSTING_RAM_GIB"] = "31"
     for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
