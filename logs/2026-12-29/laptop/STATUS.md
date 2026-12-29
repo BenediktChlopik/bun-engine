@@ -3,7 +3,7 @@
 Stand: 28.12.2026 ~15:5x
 
 ## Fakten
-- Host: Debian-Laptop 192.168.2.218 (Nutzer-Host), RTX 2060 6GB, 15,4 GB RAM, User gredo11.
+- Host: Debian-Laptop lan-1 (Nutzer-Host), RTX 2060 6GB, 15,4 GB RAM, User gredo11.
 - Repo: ~/src/bun-engine @ 2fcb32f (origin/main), Submodule initialisiert (strata v0.2.44, llama.cpp a730967, bantam 5e0d78b, rustingstrata 5090dc5, tritfabric 226e6eb).
 - Rust 1.101 (~/.cargo/bin, rustup), CUDA 13.1 (/usr/local/cuda), nvcc da.
 - Modell: ~/bantam/models/unsloth/UD-IQ3_XXS (Shard1 16,4 GB + Shard2-Symlink auf engram-IQ4_NL).
@@ -46,21 +46,21 @@ https://github.com/BenediktChlopik/bun-engine/issues/43
 
 ## ✅ ALLE AUFGABEN ERLEDIGT (28.12. ~21:4x)
 - Issues im Repo: #43 (Prompt-Read-Stall, Unraid), **#45** (RTX-2060 Tune+Measure-Ergebnisse), **#46** (Doku: Q4_HOST allein reicht nicht fürs LAN, 403)
-- Server läuft: rustingstrata auf 0.0.0.0:8080, LAN-Test ✓ (192.168.2.218:8080, qwen4)
+- Server läuft: rustingstrata auf 0.0.0.0:8080, LAN-Test ✓ (lan-1:8080, qwen4)
 - Hermes: provider debian → :8080/qwen4, default qwen4, fast→debian/qwen4
 
 ## ✅ HERMES-INTEGRATION (final, 28.12. ~21:2x)
 - Provider `debian` → http://127.0.0.1:8080/v1, Modell `qwen4` (Rusting/RTX 2060); `model.default=qwen4`, `model.base_url` umgestellt
 - Delegation: fast→debian/qwen4, deep→unraid/qwen4-slow
 - Provider `rusting` (127.0.0.1:8080/qwen4) zusätzlich vorhanden
-- Endpoint-Test lokal ✓ (qwen4), LAN ✓ (192.168.2.218:8080)
+- Endpoint-Test lokal ✓ (qwen4), LAN ✓ (lan-1:8080)
 - Hinweis: Qwen4-fast :8899 (llama-server) bleibt abgeschaltet; alter Provider-Eintrag ersetzt.
 
 ## ✅ FERTIG 28.12.2026 ~21:1x — Rusting auf Debian läuft + in Hermes integriert
 - **Report 9/9** (runs/measure/rusting.md): tuned 35.4 | plain 35.9 | kv q4 28.2 | **mtp 1: 40.2 (best)** | ctx drafts 31.3 | fast 37.3 | fast+bridge 38.0 | mtp 4: 35.3 | mtp4+specfit 37.2 tok/s
 - **Hermes-Integration:** Provider `rusting` (http://127.0.0.1:8080/v1, Modell `qwen4`) + Delegation `fast`→rusting/qwen4 (via `hermes config set`, Backup config.yaml.bak_20261228_204055). Haupt-Session bleibt debian/Qwen4-fast:8899 (alter Pfad, Modell abgeschaltet → Fallback unraid/qwen4-slow greift).
-- **LAN-Zugriff:** Server mit `Q4_HOST=0.0.0.0` + `--allowed-hosts 192.168.2.218,localhost,127.0.0.1` (DNS-Rebinding-Schutz sonst 403). Getestet: /v1/models + chat/completions über 192.168.2.218:8080 ✓
-- Start: `Q4_HOST=0.0.0.0 bin/bun-engine start rusting -- --allowed-hosts 192.168.2.218,localhost,127.0.0.1`
+- **LAN-Zugriff:** Server mit `Q4_HOST=0.0.0.0` + `--allowed-hosts lan-1,localhost,127.0.0.1` (DNS-Rebinding-Schutz sonst 403). Getestet: /v1/models + chat/completions über lan-1:8080 ✓
+- Start: `Q4_HOST=0.0.0.0 bin/bun-engine start rusting -- --allowed-hosts lan-1,localhost,127.0.0.1`
 - Stop: `bin/bun-engine stop rusting`
 
 ## Nächste Schritte

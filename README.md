@@ -1454,11 +1454,11 @@ Three ideas from papers, each in the form that needs no training (29 December 20
 
 ```bash
 bin/bun-engine start rusting                                      # the engine, port 8080
-bin/bun-engine rusting ahead --port 8090 --files ~/project        # point the coding agent at http://127.0.0.1:8090/v1
-curl -s http://127.0.0.1:8090/ahead                               # guesses right and wrong, seconds to the first word after each
+bin/bun-engine rusting ahead --files ~/project                    # port 8091: point the coding agent at http://127.0.0.1:8091/v1
+curl -s http://127.0.0.1:8091/ahead                               # guesses right and wrong, seconds to the first word after each
 ```
 
-Without `--port` it takes 8081, which `embed` uses too: the two do not run together that way. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
 A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
 It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
@@ -5476,6 +5476,26 @@ python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA ch
 
 </details>
 
+## 🔒 Security
+
+<a id="security"></a>A review of our own code on 29 December 2026: the servers, the commands they start, downloads, keys and the GitHub job. **Not reviewed:** the inside of the engines (Rust, C++, the llama.cpp patches), the FPGA code and known faults
+of the packages we use. Nothing was attacked for real; the findings come from reading the code and from stand-ins.
+
+| Found | What it allowed | State |
+|---|---|---|
+| `rusting ahead` and `diet` passed everything on to the engine as if it came from the PC itself | a web page of another site (under a name that points at 127.0.0.1), or with `diet` on the network anyone with a user's key, reached what RustingStrata keeps for its owner: saved chats, a chat's files, MCP tools, commands in its Docker sandbox | **fixed:** only the API goes on (`/v1/...`, `/health`, `/props`), marked as forwarded |
+| Servers of ours without a key (they listen on this PC only) did not look at where a request came from | a web page could keep the model busy and, with such a name, read its answers | **fixed** for the gate of `serve`, the pool, `share`, `diet` and `rusting ahead`: the `Host` has to be this PC and an `Origin` too. `BUN_ENGINE_ALLOWED_HOSTS=name,name` adds names |
+| A compiled engine was taken through SSH from every PC whose address is in the pool file | whoever controls such a PC runs a program here | **fixed:** only from a PC you named in `cluster --rusting PC`, which then counts as yours. `BUN_ENGINE_TAKE_BUILDS=0`: from nobody |
+| `bun-engine-server` (our own engine) lets every web page read its answers and has no key unless one is set | a web page uses the model and can stop the server | **open,** handed to another session |
+| The quality benchmark runs code that the model wrote with your rights, in a folder of its own only | a bad answer can delete or send your files | **open,** handed to another session. Until then run `grade` only as a user that owns nothing |
+| The pool talks to servers on other PCs through plain `http` | keys and chats can be read in that network | **told at the start,** with the way through an SSH tunnel; `https` addresses work. Not encrypted by us |
+| The GitHub job named its actions by a version that can be moved | a changed action would run with the job's rights | **fixed:** exact commits |
+| Logs of a tester in `logs/` held the addresses of his home network | little; the repository is private | **masked** (`lan-1` ...); the history keeps them |
+
+What stays as it is, by design: an engine opened with `Q4_HOST=0.0.0.0` has **no key and no encryption** (trusted LAN only; the gates with keys are `serve`, the pool and `share`). The web page with `--lan` asks for its key, but the key
+crosses the home network unencrypted, and with it servers can be started and stopped. In order were: the web page on this PC (key, `Host` check, no foreign scripts), the downloads (all with a checksum), the files of the keys
+(readable by you only), two PCs as one model (everything through SSH) and the rights of the GitHub job; a search for keys in the files and the history found none.
+
 ## 🆕 Updates
 
 <details>
@@ -5485,6 +5505,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
+  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. Still open, with another session: `bun-engine-server` and the code the quality benchmark runs. `rusting ahead` moved to port 8091.
 **Engine and speed**
 
 - **[RustingStrata is the standard engine](#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](#rusting-muse) has never run.

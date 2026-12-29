@@ -1,7 +1,7 @@
 # bun-engine Log-Bundle 2026-12-29
 
-28 Dateien, 3.7 MB. Gesammelt von: Debian-Laptop (192.168.2.218, RTX 2060),
-UNRAID-Tower (192.168.2.100, GTX 1660, Container bun-qwen4), NixOS-PC (192.168.2.133, RTX 3060).
+28 Dateien, 3.7 MB. Gesammelt von: Debian-Laptop (lan-1, RTX 2060),
+UNRAID-Tower (lan-2, GTX 1660, Container bun-qwen4), NixOS-PC (lan-3, RTX 3060).
 
 | Datei | Größe | Host | Inhalt |
 |---|---:|---|---|

@@ -94,6 +94,9 @@
   `web install` makes it a systemd service of the user (`scripts/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
 - `research_notes/` — research behind the plan: notes and reports on single questions.
+- **Security** ([what was found](README.md#security)): a server of ours that stands in front of an engine passes only the API on (`users.passes`) and says that it forwards (`users.forwarded`), because to the engine it looks like
+  the owner at the PC itself; one that asks for no key turns away what is not a program of this PC (`users.this_pc`). A new server does both. A program from another PC is run only if the user named that PC (`binaries.trusted`).
+  `logs/` holds testers' logs: mask the addresses of their networks before a commit, and never commit keys or the text of chats.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
 

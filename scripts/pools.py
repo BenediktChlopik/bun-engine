@@ -179,6 +179,12 @@ def read(path):
     return cfg
 
 
+def plain_http(name, host, port, key):
+    """the note about a server on another PC that is reached without encryption"""
+    return ("note    : %s is reached without encryption (http): %s can be read by whoever is in that network. Outside a network you trust, use "
+            "https, or an SSH tunnel: ssh -N -L %d:127.0.0.1:%d %s, and \"url\": \"http://127.0.0.1:%d\"" % (name, "its key and the chats" if key else "the chats", port, port, host, port))
+
+
 def servers_of(cfg):
     """{name of a loaded entry with a "url": (https?, host, port, key, model there)}, or die"""
     out = {}
@@ -809,6 +815,9 @@ def up(cfg, jobs, path, llama=False):
     ports, alive, off = {}, {}, {n for n, p in cfg["pools"].items() if p.get("off")}
     like, among, far, models, ready = copies_of(cfg), groups_of(cfg), {}, {}, set()  # models: {name: {"job", "proc", "start"}}
     elsewhere = servers_of(cfg)
+    for far_name, (tls, far_host, far_port, far_key, _) in elsewhere.items():
+        if not tls and far_host not in ("127.0.0.1", "localhost", "::1"):
+            print(plain_http(far_name, far_host, far_port, far_key), flush=True)
     ports.update(elsewhere)
     alive.update(dict.fromkeys(elsewhere, False))
     door = gate((host, port), ports, alive, open_door, off, like, far, ready, among=among, speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded

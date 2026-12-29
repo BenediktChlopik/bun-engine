@@ -1,4 +1,4 @@
-0.00.113.945 E Failed to connect to 192.168.2.100:50052
+0.00.113.945 E Failed to connect to lan-2:50052
 0.00.114.088 I srv  llama_server: initializing ...
 0.00.114.098 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
 0.00.115.582 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)

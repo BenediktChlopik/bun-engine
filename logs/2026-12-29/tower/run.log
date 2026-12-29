@@ -2512,7 +2512,7 @@ ready: http://127.0.0.1:8991/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/m
 [strata] done: 146 tokens in 7 s (40.9 tok/s) (stop, cancel=False), expert cache 67.1% hit (+19.0% of the routed experts over PCIe) [request 50c7a9bf3d00, 2026-12-28 14:13:04]
 [strata] reasoning not remembered: the reply (323 chars) had no thinking
 [strata] request prompt 78146 cached 77285 output 146 prompt_read 3376 ms total 6948 ms prefill 255.0 tok/s decode 40.9 tok/s
-[strata] reasoning not restored: the previous answer (323 chars) matches none of the last 38; nearest (324 chars) differs at char 29: sent 'hostname; hostname -I 2>/dev/null | awk ', written 'grep -i \\"unraid\\\\|192.168.2.1\\" ~/.bash'
+[strata] reasoning not restored: the previous answer (323 chars) matches none of the last 38; nearest (324 chars) differs at char 29: sent 'hostname; hostname -I 2>/dev/null | awk ', written 'grep -i \\"unraid\\\\|lan-4\\" ~/.bash'
 [strata] answering: 2 of max 183761 tokens, 8.0 tok/s, 1 s
 [strata] answering: 30 of max 183761 tokens, 27.9 tok/s, 2 s
 [strata] answering: 77 of max 183761 tokens, 36.4 tok/s, 3 s
@@ -2568,7 +2568,7 @@ ready: http://127.0.0.1:8991/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/m
 [strata] done: 144 tokens in 5 s (37.4 tok/s) (stop, cancel=False), expert cache 74.1% hit (+15.6% of the routed experts over PCIe) [request 1507c9145c19, 2026-12-28 14:14:51]
 [strata] reasoning not remembered: the reply (333 chars) had no thinking
 [strata] request prompt 81029 cached 80940 output 144 prompt_read 894 ms total 4740 ms prefill 99.6 tok/s decode 37.4 tok/s
-[strata] reasoning not restored: the previous answer (333 chars) matches none of the last 38; nearest (324 chars) differs at char 29: sent 'apt list --installed 2>/dev/null | grep ', written 'grep -i \\"unraid\\\\|192.168.2.1\\" ~/.bash'
+[strata] reasoning not restored: the previous answer (333 chars) matches none of the last 38; nearest (324 chars) differs at char 29: sent 'apt list --installed 2>/dev/null | grep ', written 'grep -i \\"unraid\\\\|lan-4\\" ~/.bash'
 [strata] reading the prompt: fresh 347 of 351, cached 81,172, t = 2 s / 213.0 tok/s
 [strata] thinking: 26 of budget 135460 (max 180613) tokens, 30.0 tok/s, 3 s
 [strata] writing a tool call: terminal: 61 of max 180613 tokens, 32.5 tok/s, 4 s
@@ -4033,7 +4033,7 @@ ready: http://127.0.0.1:8991/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/m
 [strata] done: 120 tokens in 5 s (41.0 tok/s) (stop, cancel=False), expert cache 69.9% hit (+18.3% of the routed experts over PCIe) [request 246e850c9b0e, 2026-12-28 15:15:45]
 [strata] reasoning not remembered: the reply (306 chars) had no thinking
 [strata] request prompt 53652 cached 53135 output 120 prompt_read 2207 ms total 5136 ms prefill 234.3 tok/s decode 41.0 tok/s
-[strata] reasoning not restored: the previous answer (306 chars) matches none of the last 70; nearest (248 chars) differs at char 30: sent 'ail -5 ~/src/bun-engine/runs/rusting/tun', written 'imeout 30 ssh root@192.168.2.100 \\"cd /m'
+[strata] reasoning not restored: the previous answer (306 chars) matches none of the last 70; nearest (248 chars) differs at char 30: sent 'ail -5 ~/src/bun-engine/runs/rusting/tun', written 'imeout 30 ssh root@lan-2 \\"cd /m'
 [strata] reading the prompt: fresh 280 of 284, cached 53,771, t = 1 s / 193.4 tok/s
 [strata] writing a tool call: terminal: 36 of max 208081 tokens, 40.3 tok/s, 3 s
 [strata] writing a tool call: terminal: 74 of max 208081 tokens, 38.1 tok/s, 4 s
