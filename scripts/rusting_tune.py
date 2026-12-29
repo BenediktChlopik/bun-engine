@@ -915,7 +915,7 @@ def tune_all(argv):
         say("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
-            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (README.md, \"Is the hardware always fully used?\")" % (100 * min(best["gen"] / users["all"], 1), n))
+            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
     if not a.quick and not a.minutes and not a.no_math:
         with_math(best["config"])
     if not a.quick and not a.minutes and not a.no_jepa:

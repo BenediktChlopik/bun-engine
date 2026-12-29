@@ -12,12 +12,12 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`engines.py`](engines.py) | the engines of other repositories: fetched, patched and local edits saved as patches, without anyone running it |
-| [`diet.py`](diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../README.md#context-diet)) |
-| [`math_tool.py`](math_tool.py) | mathematics that is checked, for the command line and as a tool of Qwen4 (MCP) ([guide](../README.md#mathematics-that-is-checked)) |
+| [`diet.py`](diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../docs/long-chats.md#context-diet)) |
+| [`math_tool.py`](math_tool.py) | mathematics that is checked, for the command line and as a tool of Qwen4 (MCP) ([guide](../docs/extras.md#mathematics-that-is-checked)) |
 | [`math_core.py`](math_core.py) | its calculating half: reads formulas, SymPy, the checks; one process per question |
 | [`math_jepa.py`](math_jepa.py) | its proposing half: Func-JEPA on the CPU |
-| [`speak.py`](speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../README.md#speech-text-to-speech)) |
-| [`glimmer15.py`](glimmer15.py) | Muse on the engine of a Strata fork, on one RTX 30 card ([guide](../README.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
+| [`speak.py`](speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../docs/extras.md#speech-text-to-speech)) |
+| [`glimmer15.py`](glimmer15.py) | Muse on the engine of a Strata fork, on one RTX 30 card ([guide](../docs/strata.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |
 | [`launchlib.py`](launchlib.py) | what the planners share: GGUF headers, GPUs, memory estimate, CPU speed |
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |

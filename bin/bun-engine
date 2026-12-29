@@ -1013,7 +1013,7 @@ Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/bo
     "glimmer15": """First "nix-shell shell-glimmer.nix" (CUDA 13), then build, "download muse-glimmer15" and "start muse --glimmer15" (docs/muse.md).""",
     "tune": """bun-engine llama tune [cluster options]   start the model with one setting after another, measure, keep the fastest
 (expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)""",
-    "strata": """Qwen4 on it: "start qwen --engine strata" or "start strata"; the slower cards hold experts (bun-engine strata -h, README.md "Installation").
+    "strata": """Qwen4 on it: "start qwen --engine strata" or "start strata"; the slower cards hold experts (bun-engine strata -h, docs/strata.md).
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """load takes a minute or two, while a server runs. calibrate is not needed for tune.
 run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
@@ -1026,12 +1026,12 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
     "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
 mathematics that is checked: SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks the proposal; on the CPU, for you and as a
-tool for Qwen4 ("math connect"; bun-engine math -h; README.md "Mathematics that is checked")""",
+tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
-embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; README.md "Context diet")""",
+embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; docs/long-chats.md)""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
-the GPUs before step 8 of the new FPGA core (README.md) is built on it (bun-engine trunk4 -h)""",
+the GPUs before step 8 of the new FPGA core (docs/plan.md) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",
     "muse": """bun-engine muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]
 Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
@@ -1043,7 +1043,7 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
     "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
 Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
 goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
-    "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps of the plan in README.md in one go, report in
+    "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps of docs/plan.md in one go, report in
 runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
@@ -2430,7 +2430,7 @@ for row in (
     terminal(*row)
 
 
-# ---- the short commands (README.md, plan section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
+# ---- the short commands (docs/plan.md, section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
 # the older words below still work.
 
 ALIASES = {"aitherzeal": "bantam", "host": "fpga"}  # the second: the name of that engine before

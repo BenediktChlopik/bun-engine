@@ -21,9 +21,9 @@ Secondary: AitherZeal (ternary) with the host engine `third_party/tritfabric/hos
 
 - The host engine `third_party/tritfabric/host/` and `bun-engine-server` load only AitherZeal. They cannot run a 3-bit file.
 - On today's bitstream, 3-bit experts run on the Q4_K engine after conversion ([bantam.md](../bantam.md)).
-- We have run nothing on a real GPU or board ourselves. A user has: [measured results](../../README.md#-benchmarks).
+- We have run nothing on a real GPU or board ourselves. A user has: [measured results](../results.md).
 
 ## Open work
 
-1. LuckySpec in Strata ([plan](../../README.md#-plan)).
+1. LuckySpec in Strata ([plan](../plan.md)).
 2. Muse ternary on the boards, for example by repacking TQ1_0 to the core's PTQ1_0 at upload; not designed or verified.

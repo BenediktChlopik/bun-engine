@@ -33,7 +33,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      of the options for Qwen4 below. Never run with the real model. On llama.cpp: "bin/bun-engine start muse --llama"
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
-                     "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
+                     "rusting build --boards"; the boards' setup is in docs/fpga.md. They round the experts once more, so
                      answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
        --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
                      47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
@@ -911,7 +911,7 @@ def start(argv, what):
         print("prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds\n"
               "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
     if what == "run" and a.loops:
-        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
+        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:

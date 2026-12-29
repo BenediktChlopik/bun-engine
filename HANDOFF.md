@@ -1,7 +1,7 @@
 # Knowledge Handoff
 
 Stand: 29. Dezember 2026, 11 Uhr. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
-Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus nicht sofort sieht.
+die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](docs/README.md). Hier steht, was man daraus nicht sofort sieht.
 
 ## In fünf Sätzen
 
@@ -26,7 +26,7 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 ## Was nie gelaufen ist
 
 - **RustingStrata-Patches 25 bis 49** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
-- **Muse auf RustingStrata**, laut README auch nicht mit einem kleinen Modell.
+- **Muse auf RustingStrata**, auch nicht mit einem kleinen Modell.
 - **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
 - **llama.cpp `fb89eb95f8`:** 14 CUDA-Dateien kompilieren mit CUDA 13.1 (sm_75, sm_80), der IQ3-Kernel rechnet bitgleich. Der ganze Build wurde bei 183 von 219 Schritten abgebrochen, ohne Fehler bis dahin. Nicht gelinkt, nicht gestartet.
 - **Strata-Patches 07 bis 09** (GTX 16): Wirkung auf der Karte nicht gemessen. Ebenso alles mit FPGA-Boards.
@@ -36,13 +36,15 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 | Issue | Ergebnis | Wo |
 |---|---|---|
 | #46, 403 im LAN | Launcher gibt der Engine die eigenen Namen und Adressen mit. Am Server geprüft: vorher 403, nachher 200, fremder Name weiter 403 | `own_names`, `network` in `scripts/rusting.py` |
-| #45, RTX 2060 | Zahlen im README. `measure rusting` nimmt das getunte Fenster statt 16.384 Tokens; das war wohl der Grund, warum `mtp 1` (40,2) schneller aussah als getunt (35,4) | `benchmarks/measure.py` |
+| #45, RTX 2060 | Zahlen in [docs/results.md](docs/results.md#rtx-2060-measured). `measure rusting` nimmt das getunte Fenster statt 16.384 Tokens; das war wohl der Grund, warum `mtp 1` (40,2) schneller aussah als getunt (35,4) | `benchmarks/measure.py` |
 | #43, Lesen „hängt“ | Kein Hänger: Die Engine meldet nur ganze Stücke. Die Anzeige läuft jetzt weiter, das Lesen ist gleich schnell | `patches/strata/10-reading-progress.patch` |
 | #42, llama.cpp-Update | 03, 04 und 12 bis 15 von Hand angepasst, 16 automatisch | `patches/llama.cpp/` |
 
 ## Nächste Schritte, nach Nutzen
 
-1. **`bin/bun-engine llama build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit README, „Recorded versions“.
+Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/plan.md#fieldtest). Er schreibt `runs/fieldtest/REPORT.md` zum Zurückschicken und lief noch nie auf einer Karte.
+
+1. **`bin/bun-engine llama build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit [„Recorded versions“](docs/install.md#recorded-versions-29-december-2026).
 2. **RTX 2060, nach Leeren des Swaps:** `measure rusting --only tuned` und `measure rusting --only "mtp 1"`. Klärt, ob ein Entwurf wirklich schneller ist.
 3. **GTX 1660 mit RustingStrata und unseren Patches:** `rusting build`, `rusting tune`, `rusting check`. Das ist die größte Lücke, denn diese Karte ist das Hauptziel.
 4. **Patches 30 bis 34 auf einer Karte**, zuerst 34 (Denken wird nicht neu gelesen) mit einem Coding-Agenten.
@@ -51,7 +53,7 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 ## Wünsche des Besitzers
 
 - Antworten auf Deutsch, kurz, Ergebnis zuerst (er liest am Handy).
-- README bei jeder Änderung sofort mitziehen, committen und pushen. Erst danach testen oder bauen.
+- Die Dokumente bei jeder Änderung sofort mitziehen (die passende Datei in `docs/`, dazu eine Zeile in [CHANGELOG.md](CHANGELOG.md)), committen und pushen. Erst danach testen oder bauen.
 - Fertiges direkt nach `main` pushen, ohne zu fragen (am 29. Dezember noch einmal bestätigt).
 - Issues nur schließen, wenn sie bearbeitet sind. Kommentare auf Deutsch, mit klarer Angabe, was nicht geprüft ist.
 - Am 29. Dezember sagte er während der Arbeit: Tuner nicht laufen lassen, keinen simulierten Server starten, nicht kompilieren. Vor solchen Läufen also fragen.
@@ -66,7 +68,7 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 - **CUDA 12.0 aus Ubuntu reicht nicht:** `hc-fused.cu` bricht dort ab (`__bfloat1622float2`). Mit 13.1 geht es.
 - **`tests/bantam/rusting_check.py` startet den Tuner** mit einer Ersatz-Engine. Wer das nicht will: `rusting run --dry-run` startet nichts.
 - **`Q4_HOST=0.0.0.0` hat keinen Schlüssel und keine Verschlüsselung,** nur für vertraute Netze. Im Container kennt der Launcher deinen Namen nicht: `STRATA_ALLOWED_HOSTS=NAME`.
-- **README ist rund 400 KB groß;** GitHub zeigt es nur bis 500 KB an.
+- **Das README ist seit dem 29. Dezember nur noch die erste Seite** (vorher 475 KB, GitHub zeigt höchstens 500 KB). Alles andere steht in `docs/`; alte Links auf README-Abschnitte in Issues landen deshalb oben auf der Seite.
 - Lizenz: Die Zeile „Uses RustingStrata by Vasyl Trefilov.“ und `LICENSE-RustingStrata` bleiben in jeder Kopie.
 
 ## Aufräumen, wenn Zeit ist

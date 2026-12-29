@@ -37,7 +37,7 @@ Muse on llama.cpp is the same with `start muse --llama` (a 256K window on one 12
 
 A server that does not send llama.cpp's own timings is measured from outside, by the stream; `bench` says so.
 
-## All steps of the plan in README.md
+## All steps of the plan
 
 `bin/bun-engine measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
 report in `runs/measure/`. `--list` shows the settings.

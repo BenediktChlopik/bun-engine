@@ -1,0 +1,351 @@
+# Several models: the pool
+
+One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
+Each model has an engine: **`rusting`** (Qwen4 and Muse, the standard), `strata`, `cluster` and `muse` (Qwen4 and Muse on llama.cpp: `--llama`), `ternary`, `fpga` or `board`; engines can be mixed in one pool.
+One RTX 3060 holds one of the two big models at a time, so add the second one with `--off` and switch. Tried with stand-ins and a tiny model, not
+on a card.
+
+```bash
+bun-engine pool add muse --gpus 0 -- --ctx 16384
+bun-engine pool add qwen --gpus 0 --off   # in the list, not loaded
+bun-engine start pool                      # http://127.0.0.1:8000/v1, "model": "muse"
+bun-engine pool switch qwen               # unloads muse, loads qwen; the address stays
+bun-engine pool swap qwen muse             # and back: frees the card first, then loads
+bun-engine pool                            # what there is and what is loaded
+```
+
+`pool` manages all of it; the older `model ...` words still work and print the new form.
+
+**The engine of Qwen4 in the pool.** A name starting with `qwen` gets RustingStrata by itself (first: `bun-engine rusting build`); any other name needs `--engine rusting`. Options after `--` go
+to the engine:
+
+```bash
+bun-engine pool add qwen --gpus 0                               # RustingStrata, with what "rusting tune" found
+bun-engine pool add qwen --gpus 0 --llama                       # llama.cpp (first: build)
+bun-engine pool add qwen --gpus 0 --engine strata               # the ready-made Strata (first: strata setup)
+bun-engine pool add qwen --gpus 0 --engine strata -- --own      # our own build with its patches (first: strata build)
+bun-engine pool add coder --engine rusting --gpus 0             # another name, same engine
+bun-engine pool add muse --gpus 0                               # Muse on RustingStrata; on llama.cpp: --llama; on Strata: -- --strata
+bun-engine start pool --llama                                   # only this time: every model that writes text on llama.cpp, the file stays
+```
+
+The `add` lines are alternatives for one card, not several models at once. [All differences](#pool-engines). On a GTX 1660, `--own` is what turns on patch 08 of Strata ([plan](plan.md#1-more-toks-on-the-gtx-1660)).
+The commands were checked with stand-in servers, **not run with a real engine**.
+
+**Several Qwen4 on one card:** a copy has its own name but shares the loaded model. No second copy of the model; on RustingStrata the names take turns.
+
+```bash
+bun-engine pool add qwen-agent --like qwen   # a second Qwen4 name
+bun-engine pool use qwen qwen-agent          # run exactly these, unload the rest
+```
+
+With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+## Hardware pools: several models
+`bin/bun-engine start pool` (it runs [`scripts/pools.py`](../scripts/pools.py)) starts one model server per pool and one address in front of them
+(default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
+
+```bash
+bin/bun-engine pool example > runs/pools.json       # then edit
+bin/bun-engine pool plan                            # check: every pool with its GPU, boards and cores, no "pools:" error
+bin/bun-engine start pool                           # check: "ready   : NAME" for every model
+```
+
+<a id="pool-engines"></a>**Which engine:** Qwen4 and Muse run on RustingStrata if you name no other one. llama.cpp is a switch, Strata an engine you name. Nothing of this changes a file you already have.
+
+| | RustingStrata (standard) | llama.cpp | Strata |
+|---|---|---|---|
+| first | `rusting build` | `llama build` | `strata setup` |
+| one model | `pool add qwen` | `pool add qwen --llama` | `pool add qwen --engine strata` |
+| the whole file, with Muse | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
+| only this time | | `start pool --llama` | |
+| settings | those of `rusting tune`, by themselves | `--mtp --ctx 262144`, as `start qwen --llama` | plain `strata run`: put those of `strata tune` into `args` and `env` |
+| can share a card (`--vram`) | no | yes | no |
+
+- `start pool --llama` leaves out options that only the other engine knows, and says which. The window (`--ctx`) and the quant stay.
+- **Muse** runs on RustingStrata too, with [limits](rustingstrata.md#rusting-muse). `pool add muse --llama`, or an option that only llama.cpp's Muse has (`--vram`, `--boards`, `-- --fast`), puts it on llama.cpp.
+- **Speed:** [the table](speed.md#pool-speed).
+- Tried with stand-in servers, not on a card.
+
+### Several Qwen4 models
+There are two ways. Both work with `bin/bun-engine` and with its web page.
+
+**Copies (fits one card).** One model is loaded and answers under several names; no second model is loaded, and the names share its speed. On RustingStrata they take
+turns, which keeps its drafts, and nothing restarts. With `strata`, `cluster` and `muse` each copy counts as one more parallel user: adding or removing one restarts that server,
+and with `cluster` and `muse` they also share the window equally.
+
+```bash
+bin/bun-engine pool add qwen
+bin/bun-engine pool add qwen-agent --like qwen
+bin/bun-engine pool add qwen-chat --like qwen
+bin/bun-engine start pool
+```
+
+**Separate models (one card each, or `--llama` with `--vram`).** Each is its own process with its own files, chosen with `--quant`
+or `--label` (Strata only, after `strata setup --label NAME`). Two `strata` models of the same file share its experts in
+Linux's cache; `cluster` and `strata` with `--ram all` keep about 14 GB each, far more than 16 GB. Not tried on real cards.
+
+```bash
+bin/bun-engine pool add qwen --gpus 0
+bin/bun-engine pool add qwen-own --gpus 1 --label mine
+bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
+```
+
+| Setting | Meaning |
+|---|---|
+| `engine` | `rusting` (Muse: with `--muse` in `args`), `strata`, `cluster` (Qwen4 on llama.cpp), `muse` (Muse on llama.cpp), `ternary`, `fpga` (boards, or the CPU), `embed` or `speak` |
+| `gpus` | card numbers of `nvidia-smi`, or the name of an entry in `gpu_pools` |
+| `vram` | MiB per card (`cluster`, `muse`). Two pools may share a card only if both set it and the sum fits the card |
+| `boards`, `cores` | how many FPGA boards and physical CPU cores |
+| `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
+| `off` | `true`: in the file, but not loaded; it takes no card, board or core |
+| `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
+| `like` | name of another model: this one is a copy that shares its server (see above) |
+
+- A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
+- Every model is its own process, so a crash stops only that pool.
+- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` and `cli_check.py` (stand-in servers).
+
+### Add, load, unload and swap models while the pool runs
+With [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.
+On one RTX 3060 one of the two big models fits at a time:
+
+```bash
+bin/bun-engine pool group main --gpus 0                     # optional: a name for a group of cards
+bin/bun-engine pool add muse --pool main -- --ctx 16384    # check: "added   : model muse"
+bin/bun-engine pool add qwen --pool main --off             # in the file, not loaded
+bin/bun-engine start pool                                   # check: "ready   : muse"
+bin/bun-engine pool switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
+bin/bun-engine pool                                         # card pools, models and what is loaded
+```
+
+| Command | What it does |
+|---|---|
+| `pool add NAME [--engine E \| --llama] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
+| `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
+| `pool switch NAME` | loads NAME and unloads the models on its cards |
+| `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](two-pcs.md#the-gaming-pc-helps-while-nobody-plays)) |
+| `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
+| `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
+| `pool reload` | takes over a `runs/pools.json` edited by hand |
+| `pool mode per-card\|bundled [--engine rusting] [--llama]` | writes the pool for this PC: one card per model, or all cards for one model; with `--engine rusting` [only Qwen4, on every card](rustingstrata.md#rusting-two-cards); with `--llama` Qwen4 on llama.cpp ([below](strata.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
+
+- Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
+  says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
+- A request for a model that is not loaded gets HTTP 503; it is not loaded by itself. Requests to a model that is being unloaded are cut off.
+- A model on RustingStrata without options of its own starts with what `rusting tune` found; one on Strata does not use `strata tune` by itself ([table](#pool-engines)).
+
+### Muse ternary on one RTX 3060 12 GB (the main path for Muse)
+
+The ternary files fit the 3060 whole, with no layer in system RAM, if enough of its memory is free: about 11,150 MiB for the hybrid and
+8,500 MiB for the pure file (planned at 16K, not measured on a card). A desktop on the same card can leave too little for the hybrid: run the
+PC without one, or take the pure file.
+
+- **Hybrid** (default, 11.7 GB): estimated 22-23 tok/s on the 3060 alone, 16K, no draft. **Nothing measured.**
+- **Pure ternary** (8.8 GB): estimated ~34 tok/s, same conditions. **Nothing measured.**
+
+1. Find the 3060's number: `nvidia-smi -L` (call it `N` below), and its free memory: `nvidia-smi --query-gpu=memory.free --format=csv`.
+2. Build, download and run:
+```bash
+bin/bun-engine llama build                               # needs the CUDA toolkit; check: no error at the end
+unset MUSE_MODEL                                              # if it is still set, muse would run that file
+bin/bun-engine download muse                                  # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384
+```
+
+For the pure file, run `bin/bun-engine download muse-ternary` and set `MUSE_MODEL` to `models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf`
+before the last command. The ternary kernels in CUDA have not been measured on these cards.
+
+**Measure it** (nothing of this has been measured on a card yet). Stop the server first (`bin/bun-engine stop muse`); every setting loads the model again:
+
+```bash
+CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine measure muse --list      # the settings, and which download a missing one needs
+CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine measure muse             # report: runs/measure/muse.md, send this back
+```
+
+It runs the hybrid at 16K, 64K, 128K, 256K and 256K with the KV cache in RAM (`--kv-host`), from 64K on also behind a long prompt, and keeps three
+sample answers. With the files of `download muse-fast` and `download muse-iq3` it measures those too. A setting that does not start is noted in the
+report and the next one still runs. `--lookup /your/project` adds drafts from your files, `--only 256K` runs a part.
+
+The ternary files answer worse than Q4_K: perplexity 9.25 for the hybrid and 16.93 for the pure file, against 6.3 for Q4_K (the authors'
+WikiText-2 numbers, [docs/muse.md](muse.md#the-model-files)).
+
+The server runs in the background: `bin/bun-engine status`, `logs muse`, `stop muse` ([commands](commands.md#bun-engine-start-stop-status-and-a-web-page)).
+
+### Second option on one RTX 3060 12 GB: Muse Glimmer Q4_K
+
+The Q4_K file is 15.7 GB and the card has 12 GB of video memory, so some layers stay in system RAM and every token is slower.
+The estimate is 4-7 tok/s at 16K, and it is probably too high ([docs/muse.md](muse.md#with-an-rtx-3060-12-gb)). **Nothing measured.**
+Needs about 24 GB RAM (more than the 16 GB target PC has) and the CUDA toolkit. Ask the human before the download (15.7 GB).
+
+1. Find the 3060's number: `nvidia-smi -L` (call it `N` below).
+2. Build and download:
+```bash
+bin/bun-engine llama build                   # check: no error at the end
+bin/bun-engine download muse-q4k                  # check: "checksum ok"
+export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+```
+3. Check the memory plan before the first run. `--dry-run` shows what goes on the card and the video memory per part (the `VRAM    :`
+   line). `--plan-compare` lists, per KV cache type and buffer size, how many layers stay off the card:
+```bash
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --plan-compare
+```
+4. Run:
+```bash
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384
+```
+
+- `muse` picks the KV cache type and buffers to fit. `--kv q4_0` is the default; 256K is possible only if the plan says it fits.
+- **Slower than the 3-bit file on the same card.** The 3-bit file fits the card whole and is the faster choice by estimate
+  ([3-bit on one 3060](#rtx-3060-12-gb-qwen4-and-muse)). Use Q4_K when quality matters more than speed.
+- Boards do not help a single 3060 setup on this path unless you add them as described under [Muse Glimmer 1.5 30B](llama-cpp.md#muse-glimmer-15-30b).
+- `unset MUSE_MODEL` before going back to the ternary files.
+
+## One card per model, or all cards for one
+
+**One card per model, or all cards for one.** `pool mode` reads the cards of this PC and writes `runs/pools.json` (the old one stays as `.bak`).
+
+| Command | What it sets up |
+|---|---|
+| `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060, Qwen4 on the next card. The engine above for Muse: `pool remove muse`, then `pool add muse --gpus N -- --glimmer15 --ctx 65536` |
+| `bin/bun-engine pool mode bundled` | every card for one model; `bin/bun-engine pool switch muse` or `qwen` changes over |
+
+```bash
+bin/bun-engine pool mode bundled        # check: "mode    : bundled"
+bin/bun-engine start pool               # check: "ready   : qwen"
+```
+**On 16 GB of RAM use `bundled`.** `per-card` loads two models and wants 24 GB or more: expect swapping or a failed start.
+
+## RTX 3060 12 GB: Qwen4 and Muse
+The 3060 is **added** to the RTX 2060 and the GTX 1660: Qwen4 runs on the 2060, Muse on the 3060 and the 1660. No board needed. Not tested on real cards.
+Needs Rust 1.95, the CUDA toolkit and three PCIe slots. Ask the human before the downloads (about 28 GB and 11.7 GB).
+
+1. Find the card numbers. [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json) assumes `0` = 2060, `1` = 1660, `2` = 3060. If your list differs,
+   change `gpus` in the file.
+```bash
+nvidia-smi -L                                     # check: three cards, one of them "RTX 3060"
+```
+2. Prepare both models:
+```bash
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine rusting build                 # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
+bin/bun-engine download muse
+```
+3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
+```bash
+bin/bun-engine pool plan configs/pools-rtx3060.json       # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
+mkdir -p runs && cp -i configs/pools-rtx3060.json runs/pools.json   # ask the human before replacing an existing one
+bin/bun-engine start pool                                 # check: "ready   : qwen" and "ready   : muse"
+```
+
+- **With less than 24 GB RAM, or with the 3060 as the only card, run one model alone,** as below.
+- **Muse alone:** `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 CARDS=0 bin/bun-engine start muse --llama --ctx 16384` (`2,1` adds the 1660).
+- **Qwen4 alone:** `bin/bun-engine strata setup` picks the fastest card (the 3060) if `--main` is left out. Estimated 54-77 tok/s, 67-96 for code. An owner with 16 GB of RAM measured 121-125 in short chats with a smaller file ([table](rusting-research.md#what-others-measured)).
+- **3060 instead of the 2060, or as the only card:** skip the pools. Use the two "alone" lines with the number from `nvidia-smi -L`.
+- Muse speed on llama.cpp (`--llama`), estimated: about 22-23 tok/s on the 3060 alone, 25 with a second card ([table](muse.md#with-an-rtx-3060-12-gb)).
+- **Most tok/s for Muse on the 3060 alone:** a 3-bit file with a small draft model ([details](muse.md#--fast-drafting-with-a-small-model)). Ask the human
+  before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
+  `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
+```bash
+bin/bun-engine llama build                                    # check: no error at the end
+bin/bun-engine download muse-fast                                  # check: "checksum ok" twice
+CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
+CARDS=0 bin/bun-engine start muse --fast --ctx 16384
+```
+
+## Two models on two cards: Qwen4 on the RTX 2060, Muse on the GTX 1660
+No board needed. Not tested on real cards. Needs Rust 1.95 and the CUDA toolkit. Ask the human before the downloads (about 28 GB and 11.7 GB).
+
+1. Find the card numbers. In the steps below the 2060 is `0` and the 1660 is `1`; swap them if your list differs.
+```bash
+nvidia-smi -L                                     # check: one line per card, with number and name
+```
+2. Prepare Qwen4 (RustingStrata, on the 2060):
+```bash
+bin/bun-engine download UD-IQ3_XXS
+bin/bun-engine rusting build                      # NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
+```
+3. Prepare Muse (RustingStrata, on the 1660; its [limits](rustingstrata.md#rusting-muse)):
+```bash
+bin/bun-engine download muse
+bin/bun-engine start muse --main 1 --ctx 8192 --dry-run      # check: "card    :" names the GTX 1660, no error
+```
+4. Write `runs/pools.json` (`cores`: physical CPU cores per model; these are for a CPU with 6, adjust to yours):
+```bash
+mkdir -p runs
+cat > runs/pools.json <<'JSON'
+{"port": 8000,
+ "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
+ "pools": {
+  "qwen": {"engine": "rusting", "gpus": "big", "cores": 4},
+  "muse": {"engine": "rusting", "gpus": "small", "cores": 2, "args": ["--muse", "--ctx", "8192"]}}}
+JSON
+```
+5. Check, then start:
+```bash
+bin/bun-engine pool plan        # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
+bin/bun-engine start pool       # check: "ready   : qwen" and "ready   : muse"
+```
+6. One request per model:
+```bash
+for m in qwen muse; do
+  curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"model":"'$m'","messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'; echo
+done                            # check: a sensible answer from each
+```
+
+- Muse (11.7 GB) does not fit the 1660's 6 GB: most of it runs on the CPU from RAM, so expect it to be much slower than on the card alone.
+- **With less than 24 GB RAM do not run both at once:** start one pool only (delete the other one from `runs/pools.json`).
+- Both models need their RAM at the same time and share the CPU's memory bandwidth. Check `free -h` while both run; heavy swapping means too little RAM.
+- `bin/bun-engine stop pool` stops both.
+
+## Two Qwen4 talk with each other
+
+```bash
+bun-engine rusting build                      # once; and the model: bun-engine download UD-IQ3_XXS
+bun-engine get embed                          # once, for JEPA (640 MB)
+bun-engine pool talk "Tea or coffee for the office?"
+bun-engine pool talk --task "Write a bash script that backs up my home folder"   # one works, the other reviews, a result in the end
+bun-engine pool talk --continue "And what about cocoa?"                          # the last one goes on, with a word from you
+```
+
+An empty pool is set up by itself: one loaded Qwen4 on [RustingStrata](rustingstrata.md) with two names, `qwen` and `qwen2`, and `embed` on one CPU core.
+The first one brings ideas, the second one examines them (`--role-a`, `--role-b`), and the first one writes the outcome. `--turns 8`, `--words 120`, `--with A,B`.
+`--join`: you can say something after each message. **Ctrl-C** brings them to an end with an outcome, a second one stops at once. Everything is saved in `runs/talk/`.
+
+**Messages travel as vectors, not as text** ([patch 17](../patches/rustingstrata/README.md) for RustingStrata). The engine gives one vector per token and takes them back in place of
+token embeddings. A vector is half what was said and half the model's prediction of its own next input vector: JEPA's principle, predict the vector and not the word. You see
+the text all the same. `--mix 0` to `100` sets the share of the prediction, `--text` sends text instead.
+
+**They are checked before the first talk,** by themselves and once for each model (some minutes; again with `pool talk --check`): one model repeats word for word what the
+other sent, and answers questions that only the message answers, also with a wrong message to see that it really reads. Not understood: first without prediction, then as text.
+
+- **Expect no better answers.** In a [benchmark of December 2026](https://arxiv.org/abs/2612.03355) no way of passing latents came up to text. An older paper with vectors much like
+  these ([CIPHER](https://arxiv.org/abs/2310.06272)) found 0.5 to 5 % more in debates.
+- **It costs speed:** replies as vectors are written without MTP drafts, and each message is about 1 MB. Not with `--parallel`.
+- **Only between copies of the same model.** Strata, Muse or an engine without the patch get text, and the talk says so.
+
+**A second, small JEPA listens in between.** (Looked into again on 29 December: many replies fit a message, so the next one is hard to predict, and a [JEPA for text fell to chance level](https://arxiv.org/abs/2607.23531).
+We found no work where one beats simple rules at spotting repetition. It stays as it is and is not extended.) Each whole message also becomes one latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
+
+- **Before a message:** if the expected answer was given already, the model is told to say something else, before it spends tokens on it.
+- **After a message:** `[jepa: new, 55 % like an earlier one, 70 % as expected]`. Two messages without news get a push, one more ends the talk.
+- **It learns from your talks** (`runs/talk/`, on this PC only) at every start, without a GPU. It speaks up after five talks, and only if it beats simple guesses on talks
+  it did not learn from. Until then only repetition counts.
+
+Two cards, a Qwen4 on each: `pool add qwen --card 0`, then `pool add qwen2 --card 1`. They take turns, so this is not faster.
+**Tried with stand-ins only,** not with a real Qwen4 or `embed`. The patch is compiled, and its own code passes its tests, but **the engine never ran with it**; when a message counts as a repetition (0.9) is a guess.
+
+The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
+
+```json
+{"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},
+ "pools": {
+  "qwen": {"engine": "rusting", "gpus": "big"},
+  "muse": {"engine": "rusting", "gpus": "small", "args": ["--muse"]}}}
+```
+
+[All settings and commands](#hardware-pools-several-models)

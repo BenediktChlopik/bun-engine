@@ -1,7 +1,7 @@
 # Benchmarks
 
 Everything that measures, simulates or estimates. Results of a run go to `runs/` (git-ignored); what is worth keeping is in the
-[README's benchmark section](../README.md#-benchmarks) and in [`reports/`](../reports). How to measure: [`docs/benchmarking.md`](../docs/benchmarking.md).
+[README's benchmark section](../docs/results.md) and in [`reports/`](../reports). How to measure: [`docs/benchmarking.md`](../docs/benchmarking.md).
 
 ## Measure
 
@@ -10,9 +10,9 @@ Everything that measures, simulates or estimates. Results of a run go to `runs/`
 | [`bench_tps.py`](bench_tps.py) | tok/s of a running server, prompt and answer apart: `bin/bun-engine bench` |
 | [`measure.py`](measure.py) | all measuring steps in one report: `bin/bun-engine bench muse\|qwen\|rusting --report` |
 | [`fieldtest.py`](fieldtest.py) | the measurements that are missing most, one after the other, in one file to send back: `bin/bun-engine fieldtest` |
-| [`server_day.py`](server_day.py) | where the time of a server went, from its log: reading prompts or writing answers, what the cache saved, which reads were long and why, requests that were ended early; Strata and RustingStrata: `bin/bun-engine logs --day` ([what it found](../README.md#gtx-1660-server-day)) |
-| [`load.py`](load.py) | how busy card, CPU, RAM and SSD are while a running RustingStrata reads and writes, and one chat against several at once: `bin/bun-engine rusting load` ([what it is for](../README.md#hardware-load)) |
-| [`math_bench.py`](math_bench.py) | does the tool [`math`](../README.md#mathematics-that-is-checked) pay for this model: twelve questions at once, after thinking, with the tool: `bin/bun-engine math bench`, `rusting tune --math` |
+| [`server_day.py`](server_day.py) | where the time of a server went, from its log: reading prompts or writing answers, what the cache saved, which reads were long and why, requests that were ended early; Strata and RustingStrata: `bin/bun-engine logs --day` ([what it found](../docs/results.md#gtx-1660-server-day)) |
+| [`load.py`](load.py) | how busy card, CPU, RAM and SSD are while a running RustingStrata reads and writes, and one chat against several at once: `bin/bun-engine rusting load` ([what it is for](../docs/speed.md#hardware-load)) |
+| [`math_bench.py`](math_bench.py) | does the tool [`math`](../docs/extras.md#mathematics-that-is-checked) pay for this model: twelve questions at once, after thinking, with the tool: `bin/bun-engine math bench`, `rusting tune --math` |
 | [`tandem_compare.py`](tandem_compare.py) | llama.cpp with and without tandem.cpp's changes: `bin/bun-engine tandem MODEL.gguf` |
 | [`run_quality_bench.py`](run_quality_bench.py) | Standard benchmarks through any OpenAI-compatible server (stdlib only): BFCL v4 function calling, HumanEval+, IFEval, GSM8K, MMLU-Pro on the fixed items of [`quality_bench_items.json`](quality_bench_items.json); per-item seeds, client-side loop detection, Wilson intervals, paired McNemar comparison of two servers. Grading HumanEval+ runs the model's code, in a jail: needs `bubblewrap` |
 | [`run_server_sampling.py`](run_server_sampling.py) | Served model through the HTTP API: 40 auto-graded short tasks (arithmetic chains, Python output prediction) per sampling setting / reasoning effort and seed; reports correct answers, responses that **hit the token limit** and responses with a **repeated block** (loops) separately, paired McNemar comparison of two runs |

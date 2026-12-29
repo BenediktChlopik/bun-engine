@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5 30B on GPUs + FPGAs
 
-**This page is about Muse on llama.cpp:** `bun-engine muse`, or `start muse --llama`. Without `--llama`, `start muse` runs on RustingStrata since 29 December 2026 ([how, and its limits](../README.md#rusting-muse)).
+**This page is about Muse on llama.cpp:** `bun-engine muse`, or `start muse --llama`. Without `--llama`, `start muse` runs on RustingStrata since 29 December 2026 ([how, and its limits](rustingstrata.md#rusting-muse)).
 
 [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) is a **dense** model: 52 layers, 6,656 wide, feed-forward
 size 19,968. It has no experts, so every token reads all weights (15.7 GB as Q4_K). Two 6 GB cards hold a bit more than half of them.
@@ -287,7 +287,7 @@ CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --c
 ```
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
-Each answer is slower than alone; the total is higher ([estimates](../README.md#several-users-what-could-be-done)). Every user needs own KV cells on the
+Each answer is slower than alone; the total is higher ([estimates](plan.md#several-users-what-could-be-done)). Every user needs own KV cells on the
 GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `llama build`).
 
 ## How the boards compute it

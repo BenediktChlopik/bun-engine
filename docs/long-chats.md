@@ -1,0 +1,205 @@
+# Long chats: thinking, SSD, circles, no end
+
+## Preserved thinking
+
+Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in its template. The thinking then belongs to every later prompt of the chat, and a good server does not read it anew each time. What the next turn reads of the last reply:
+
+| Your program | RustingStrata 1.9.1 | with our [patch 34](../RUSTING_PATCHES.md) |
+|---|---|---|
+| sends the thinking back (`reasoning_content`) | nothing, if every token comes out as the model wrote it, else the whole reply | nothing |
+| speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name and not as the model wrote them | **nothing** |
+| leaves the thinking out | the answer. The model no longer sees its thinking | the same; with `--keep-thinking` nothing, and the model sees its thinking |
+| leaves it out only from your next message on, or asks for `preserve_thinking: false` | everything since your last message, or more | the same, but [while you read the answer](#dropped-thinking) (patch 44) |
+
+- **What that saves:** 10,000 tokens take about 29 seconds to read on a GTX 1660, 12 on an RTX 2060 and 10 on an RTX 3060, calculated from the [measured speeds](speed.md#pool-speed). Now the next turn only reads your new message.
+- **`start rusting` does it by itself.** `bin/bun-engine start rusting --keep-thinking` also gives back thinking that your program leaves out. It fills the window faster, and stops when less than an eighth of it is free.
+- **Check:** `bin/bun-engine logs rusting` says for every request `prompt=... tok (... cached)`. Only your new message should be missing in the second number.
+- **After a restart** of the server a chat is read once anew, unless it [stays on the SSD](#chats-on-the-ssd).
+- **The thinking itself does not get faster by this.** To keep it short: `"reasoning_effort": "low"` in a request, or for all of them `start rusting -- --reasoning-effort low` or `-- --thinking-budget 4096`. Answers to hard questions can get worse.
+- Counted with a tiny model on a simulated card, never run on a real one.
+
+<a id="dropped-thinking"></a>**When the thinking leaves the chat: the pause of minutes.** With `preserve_thinking: false` (in Strata a setting of its chat page, which then also counts for other programs), or with a program that does not send
+the thinking back, your next message takes the thinking of the whole turn before it out of the chat at once. The cached state still holds it, so everything behind the first of that thinking is read again while you wait:
+[2 to 11 minutes](results.md#gtx-1660-server-day) in a user's log of Strata. Two ways out:
+
+- **Keep the thinking.** It is Qwen4's and RustingStrata's default, and then nothing is read again. In Strata: turn `preserve_thinking` on again. It costs room in the window.
+- **Let it go without the pause:** `bin/bun-engine start rusting --drop-thinking`. With [patch 44](../RUSTING_PATCHES.md) RustingStrata keeps the state where your message ended (about 66 MB of RAM), and once the answer is
+  written and nothing was asked for a second, it already reads the shorter chat. Your next message ends that behind the piece being read (some seconds), and what was read stays. `start rusting` sets this in any case for
+  Qwen4 (`STRATA_READ_AHEAD=1`), since a program can leave the thinking out by itself. From a pause that is too short you still gain what was read in it. `bin/bun-engine logs rusting` says `read ahead: ...`.
+
+**What it costs:** the card works while you read the answer, for nothing if you never write again. The model no longer knows its earlier thinking: agents got worse by that in some tests, chats hardly
+([papers and code, in German](<../reports/Erhaltenes Denken ohne Neulesen.md>)). Never run on a real card. Not with `--rpc` or pictures.
+
+## Chats on the SSD
+
+After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.1 reads the whole chat again. With our [patch 37](../RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:
+
+```bash
+bin/bun-engine rusting build                 # once, after the update
+bin/bun-engine start rusting --shelf 8       # up to 8 GB in runs/rusting/shelf. check: "shelf   : what was read stays in ..."
+export RUSTING_SHELF=8                       # or for every start, also of the pool
+```
+
+| Known text | read again on a GTX 1660 | from the SSD |
+|---|---:|---:|
+| system prompt and tools of a coding agent, 20,000 tokens | 1 to 2 minutes | under 1 s |
+| chat of 30,000 tokens | 1.5 to 3 minutes | about 1 s |
+| chat of 160,000 tokens | 7 to 17 minutes | 1 to 4 s |
+
+**Calculated, not measured:** 154 to 366 tok/s ([measured by a user](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)), a window in 8 bits (10.4 KB a token, half of that in 4 bits) and 66 MB of state, SSDs with 0.5 to 2 GB a second.
+
+- **New text is not read faster by this.** How fast it is read depends on the size of the pieces, on free RAM and on the card; `rusting tune` tries the settings for it and says at the end which part takes the time.
+- **A new chat** with the same system prompt starts behind that prompt, also after a restart. If your program writes the time or another changing word at the start of it, everything behind that word is read anew.
+- **What is written:** the window in blocks of 1,024 tokens, each once, and the 66 MB of state when 4,096 tokens are new and at the end. If the PC goes off without a stop, up to 4,096 tokens and the last reply are read again.
+- **Room:** what you did not use for longest goes first, and 10 GB of the disk stay free. Another model file, `--kv` or LoRA starts its own shelf. You can delete the folder while the server is stopped.
+- **The chats lie there unencrypted,** readable for your user. That is one reason why it is off unless you ask for it.
+- **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
+- Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
+- **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
+
+## Chats without an end
+
+Two ways, alone or together. **Neither has run with the real model:** the diet was tried with stand-ins for both models, the endless window with a tiny Qwen4 on a simulated card, on one PC and as a cluster. How good the answers are afterwards, and how fast, nobody has measured.
+
+| | [Context diet](#context-diet) (`start diet`) | Endless window (`start rusting --endless`) |
+|---|---|---|
+| What it does | finds old passages with the embedding model and sends only those | the engine drops from its memory what the model no longer looks at |
+| The model sees | the exact words of a few old passages, the latest messages | everything it read, but old details only as far as they were used lately |
+| Works with | every engine, the pool, the [cluster](two-pcs.md#qwen4-as-one-model-on-two-pcs) | Qwen4 on RustingStrata, also in the [cluster](two-pcs.md#qwen4-as-one-model-on-two-pcs) |
+| Costs | about 1.5 GB of RAM for the embedding model | nothing while the chat fits the window |
+
+### Context diet
+
+```bash
+bin/bun-engine download embed                                        # once, 640 MB, on the PC that searches
+bin/bun-engine start diet --url http://127.0.0.1:8080/v1             # in front of the model on port 8080
+bin/bun-engine start diet --on me@laptop --url http://127.0.0.1:8080/v1   # the same, but embedding model and database are on the laptop
+```
+
+Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget` tokens (16,384) goes through unchanged. Of a longer one the model gets, in this order:
+
+1. the system prompt and the tools, always whole;
+2. **passages of the older chat that fit the question. They always get `--share` per cent of the budget (25)**, filled with the best ones there are;
+3. the latest messages word for word. A tool call and its result stay together.
+
+- **It keeps what the engine has read.** What was sent once stays the same, and new messages only follow behind it. When the budget is full, everything is put together anew and read once, about 10,000 tokens.
+- **You should not notice that:** from three quarters of the budget on, the next version is put together after an answer and given to the model to read, while you read the answer. Your next message finds it read. If you are faster, the old version answers at once: a model
+  that takes one chat at a time stops reading ahead, one that takes several (`cluster --users 2`, `--parallel`) reads on beside your answer. With `cluster --users 1` use `--no-ahead`: two PCs cannot stop in the middle of a prompt. If all places of the model are in use, reading ahead can push another chat out.
+- **A question waits one second at most** for its vector. After that, passages are found by their words.
+- **What it gains:** a chat of 160,000 tokens fits a window of 32,000, and after a restart, or when the chat was dropped, 16,000 tokens are read instead of 160,000. While the engine still has the chat, it reads only the new message anyway, and the diet gains nothing there.
+- **What it costs:** the model does not see the rest. A text in front of the passages says how many messages are missing, so that it asks instead of guessing. A list or a file that is spread over many passages may come back with holes.
+- **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
+- **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
+- `/v1/messages` and `/v1/responses` go through unchanged; only `/v1/chat/completions` is shortened.
+
+### Endless window
+
+```bash
+bin/bun-engine rusting build                              # once: patch 47 is new; in the cluster the other PC gets the build by itself
+bin/bun-engine start rusting --endless                    # one PC
+bin/bun-engine cluster --rusting me@laptop --endless      # the cluster, typed on the server
+```
+
+[Patch 47](../RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is three quarters full, each of these
+layers keeps the blocks that were looked at most, lately above all, the system prompt and the latest eighth, and frees the rest, down to half a window.
+
+**It runs beside the chat.** Nothing is summarized, and nothing is read again:
+
+| Step | When | What it costs |
+|---|---|---|
+| count which blocks were looked at | with every token | one small kernel a layer |
+| move kept blocks into places that got free | 512 blocks of one layer behind each token, also while the card waits (for the other PC, or for you) | calculated: about 1 MB a token over PCIe, under 1 ms, for some 300 tokens; a full 256K window |
+| switch to the shorter window | once, between two tokens | what was written meanwhile, and one number |
+
+A chat waits only if its window is full before that ends, which takes a quarter of the window in one go without a pause. The times are calculated from the sizes, **nothing is measured.**
+
+- **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
+- **Checked on the simulated card:** which blocks stay and that they stay whole, a prompt of two windows, a chat put aside and taken back, and the cluster gives the same bits as two cards in one PC. Its server kept a chat of 1,059 tokens going in a window of 768.
+- **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
+- **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
+- Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
+
+### Has somebody built this already?
+
+Yes, both halves, and the tricks come from there. No code was taken.
+
+| Work | What it does | Here |
+|---|---|---|
+| [Practical Online KV Cache Compaction for LLM Agents](https://arxiv.org/abs/2608.00902) | keeps the most attended original pairs in a running agent chat; on a hybrid Qwen3.5-27B 52.0 % solved instead of 52.5 % without, with a fifth of the pairs | the rule of `--endless`. Theirs waits for later queries to choose, ours too; a tenth instead of a fifth hurt there, so ours keeps half a window |
+| [Fast KV Compaction via Attention Matching](https://arxiv.org/abs/2602.16284) | fits new values to the kept keys, without training | not used: fitting was not always better in the paper above |
+| [REFRAG](https://arxiv.org/abs/2509.01092) | gives a model chunks as vectors and expands the relevant ones to text | the diet expands only; the vectors stay in the database |
+| [Cartridges](https://arxiv.org/abs/2506.06266), gist tokens, ICAE, [xRAG](https://arxiv.org/abs/2405.13792) | press a text into a few hundred **learned** vectors | **not built.** It takes training through the whole model, which 6 GB cards cannot do and the engine has no backward pass for. The vectors of an embedding model do not help: the chat model cannot read them without a trained translator. And a fixed prompt is read only once anyway, then it is [kept](#chats-on-the-ssd) |
+
+## Replies that go in circles
+
+A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
+a loop. Our [patch 43](../RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<../reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+
+| What goes in circles | How it is noticed | With `--loop-guard act` |
+|---|---|---|
+| the thinking repeats itself | one block 4 times back to back over 256 tokens, or 90 % of the last 2,048 tokens as before (also a loop with a counter in it) | the thinking is closed, the answer follows |
+| the answer repeats itself | the same over 1,024 tokens, or 95 % of the last 8,192 | the answer ends as at its token limit (`length`) |
+| a tool call repeats itself inside, such as a file full of zeros | only word for word, over 4,096 tokens | ends too |
+| the agent makes the same call for the same result ([more](#agents-in-circles)) | from the chat that the program sends: 3 times since your last message, without a change in between | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
+| the thinking turns in other words | words of doubt ("wait", "maybe") and how unsure the model is | nothing: no cheap rule is proven. `--thinking-budget` is the brake |
+
+```bash
+bin/bun-engine start rusting                        # counts loops, changes no answer (log)
+bin/bun-engine logs --day                           # after a day: the lines "circles  :" and "thinking :"
+bin/bun-engine start rusting --loop-guard act       # does something about them
+bin/bun-engine start rusting --loop-guard redraw    # looping thinking first starts again with another seed; the second loop is closed
+```
+
+- **Count first.** If one reply in fifty really loops, a rule that is wrong once in a hundred is wrong at every third alarm. `log` shows on your own chats whether it is right.
+- **`redraw` throws the thinking away,** up to all that was written so far, and writes it again. It brought 104 instead of 89 of 130 coding tasks with a model cut down hard ([2611.20419](https://arxiv.org/abs/2611.20419)), at the price of
+  time. A program that reads along sees both tries, and its next turn reads that reply again.
+- **For one request:** `"loop_guard": "act"` (or the other words of the switch, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
+- **`--count-term 1`** (`"count_multiplier": 1`): a penalty against loops of short lines, as in lists and JSON, which DRY lets through. Alone it cost next to no accuracy in the paper ([2610.24715](https://arxiv.org/html/2610.24715)); DRY cost a small
+  thinking model 14 points in maths. How strong it was there we did not find: 1 is a guess, so it is off.
+- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. With Muse and DeepSeek only [an agent's calls](#agents-in-circles) are looked at, not the reply.
+- Off: `start rusting --loop-guard off`.
+
+<a id="agents-in-circles"></a>
+## An agent goes in circles
+
+A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server notices it by itself, from the chat that the program
+sends. It belongs to the same switch, [`--loop-guard`](#replies-that-go-in-circles) ([patch 43](../RUSTING_PATCHES.md)); `--cycles` and patch 45, which did a part of this until 29 December, are gone.
+
+| What it notices, three times | Example |
+|---|---|
+| the same calls in a row, one or up to 8 of them, with the same arguments and results that **say the same** | test, read, test, read, test, read; also with another time stamp |
+| one call with **exactly** the same result, with only looking around in between. Not after a change, and not while something is waited for | the same file read again between other files |
+
+| `start rusting --loop-guard ...` | What happens |
+|---|---|
+| `log` (set by itself) | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats` and in `logs --day`. **No answer changes** |
+| `act` or `redraw` | the call of the second row cannot be ended once more in this reply, so the model adds an argument or does something else |
+| `note` | the model is told: a sentence behind the last tool result. In tests with other small models such a hint hardly helped ([2610.19376](https://arxiv.org/abs/2610.19376)) |
+| `end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
+| `off` | nobody looks, also not at the replies |
+
+Several with commas: `--loop-guard act,end`. What counts as a circle: `--loop-guard log,rounds=5,similar=0.9` = after 5 rounds, results at least 90 % alike.
+
+- **First structure, then meaning,** as in [the paper on finding such cycles](https://arxiv.org/abs/2511.10650). Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
+- **Ours is different in two ways:** it looks while the agent runs, not afterwards, and it compares words and pairs of words instead of asking a second model. So it needs no memory on the card, but does not notice when the same thing is said in other words.
+- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. That is why it only reports unless you ask for more.
+- Before the two switches became one, tried with a made-up agent and a tiny model on a simulated card: the replies were the same as without while it only reported. Since then only unit tests. Never with a real agent.
+
+## A program hangs up
+
+You close the chat window, or a coding agent gives up after some minutes and asks again. RustingStrata 1.9.1 keeps the lost request in the queue until its turn, and a prompt that is being read is read to its end for nobody. With our [patch 39](../RUSTING_PATCHES.md):
+
+| The lost request | 1.9.1 | now |
+|---|---|---|
+| waits in the queue | stays until its turn | is out within half a second |
+| its prompt is being read, 30,000 tokens on a GTX 1660 | the next chat waits up to 3 minutes | at most one piece: 2,048 tokens, 6 to 13 seconds |
+| comes again with the same prompt | reads only what is new | the same: what was read before the hang-up stays |
+
+**Calculated, not measured,** from 154 to 366 tok/s. An RTX 2060 reads up to 4,096 tokens in one piece, about 15 seconds.
+
+- **`start rusting` does it by itself,** once you have run `bin/bun-engine rusting build` after the update. Off: `start rusting --set STRATA_DROP_GONE=0`.
+- **A PC that is switched off or loses its network** counts as gone after two minutes. A phone that sleeps longer than that loses its answer.
+- **The pool and `serve`** pass a hang-up on, also before the first word of an answer. Before, they kept the connection to the engine open.
+- **Check:** `bin/bun-engine logs rusting` says `the client left after 4 s in the queue` or `the client left: 12288 of 30000 prompt tokens read`.
+- **Still read to the end:** prompts with pictures, Muse and DeepSeek, one model on two cards or two PCs. Waiting requests leave the queue there too.
+- Tried with a tiny model on a simulated card, never on a real one: the other chats get the same answers as if nobody had hung up.
