@@ -1,0 +1,4 @@
+[strata] 2026-12-15 13:23:00 engine started: /home/gredo11/.local/share/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata-q4-lite --serve --gpu 0 --backend nvidia --pack pack --native trunk40-Nano.gguf --native-dense-gguf trunk40-Nano.gguf --ple-gguf PLE-Nano-Q4_0.gguf --expert-profile /home/gredo11/models/expert-profile-40x256.bin --expert-cache auto --max-context 131072 --kv k8v4 --vram-reserve-mib 512
+strata-q4-lite: unknown option --backend
+[strata] 2026-12-15 13:27:07 engine started: /home/gredo11/.local/share/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata-q4-lite --serve --gpu 0 --pack pack --native trunk40-Nano.gguf --native-dense-gguf trunk40-Nano.gguf --ple-gguf PLE-Nano-Q4_0.gguf --expert-profile /home/gredo11/models/expert-profile-40x256.bin --expert-cache auto --max-ctx 131072 --kv k8v4 --vram-reserve-mib 512
+strata-q4-lite: unknown option --pack

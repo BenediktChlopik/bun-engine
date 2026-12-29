@@ -1,0 +1,114 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+tries   : about 105, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+note    : 3.9 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+[1/105] as set up, to fill the file cache              writes 28.9 tok/s, not counted
+[2/105, about 427 min left] as set up                                      writes 34.3, reads 218 tok/s   <- best
+noise   : the same setting twice differs by 8.3 %; smaller gains do not count
+[3/105, about 249 min left] prompts: pieces as big as each prompt needs    writes 30.5, reads 176 tok/s
+[4/105, about 232 min left] prompts: up to 1024 tokens at once             writes 35.7, reads 314 tok/s   <- best
+[5/105, about 203 min left] prompts: up to 4096 tokens at once             writes 33.8, reads 360 tok/s
+[6/105, about 193 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 36.4, reads 271 tok/s
+[7/105, about 186 min left] experts: 256 instead of 512 MB kept free       writes 29.7, reads 307 tok/s
+[8/105, about 180 min left] drafts: up to 1 at once                        writes 35.7, reads 289 tok/s
+[9/105, about 175 min left] drafts: up to 2 at once                        writes 41.4, reads 221 tok/s
+[10/105, about 171 min left] drafts: from the text too                      writes 34.6, reads 201 tok/s
+[11/105, about 168 min left] drafts: from the text too (DraftBridge, patch 01) writes 39.1, reads 253 tok/s
+[12/105, about 164 min left] drafts: only as many as pay off (SpecFit, patches 01, 08) writes 43.0, reads 248 tok/s
+[13/105, about 161 min left] drafts: by the experts on the card alone (patch 08) writes 27.7, reads 238 tok/s
+[14/105, about 173 min left] CPU: 7 threads                                 writes 35.4, reads 286 tok/s
+[15/105, about 169 min left] CPU: 16 threads                                writes 29.6, reads 260 tok/s
+[16/105, about 166 min left] CPU: threads pinned to cores                   writes 29.5, reads 223 tok/s
+[17/105, about 163 min left] the n-gram table always from the SSD           writes 34.0, reads 275 tok/s
+[18/105, about 160 min left] experts: hint the next layer's to the card's cache writes 32.9, reads 256 tok/s
+[19/105, about 157 min left] experts: change places four times as often     writes 28.5, reads 244 tok/s
+[20/105, about 154 min left] experts: change places half as often           writes 32.7, reads 275 tok/s
+[21/105, about 151 min left] experts: more of them at once                  writes 35.2, reads 260 tok/s
+[22/105, about 149 min left] experts: those on the card stay in the file cache writes 29.6, reads 334 tok/s
+[23/105, about 147 min left] SSD: a reader outside the pinned CPU threads (patch 04) writes 33.4, reads 277 tok/s
+[24/105, about 144 min left] SSD: compute the experts in RAM while others load (patch 05) writes 33.9, reads 316 tok/s
+[25/105, about 141 min left] SSD: all rows of the n-gram table at once (patch 11) writes 37.2, reads 301 tok/s
+[26/105, about 139 min left] experts: change places beside the next token (patch 11) writes 34.9, reads 278 tok/s
+[27/105, about 136 min left] prompts: experts placed freely after each      writes 35.5, reads 313 tok/s
+[28/105, about 134 min left] prompts: experts placed after every second piece writes 31.9, reads 282 tok/s
+[29/105, about 132 min left] prompts: 96 experts copied ahead of each layer writes 32.1, reads 223 tok/s
+[30/105, about 130 min left] prompts: 192 experts copied ahead, fewer for short ones writes 33.4, reads 252 tok/s
+[31/105, about 128 min left] prompts: the n-gram input in slices of 1024 tokens writes 37.6, reads 340 tok/s
+[32/105, about 126 min left] prompts: n-gram rows read when needed, not ahead writes 31.6, reads 240 tok/s
+[33/105, about 124 min left] prompts: a smaller buffer at rest (128 tokens) writes 32.1, reads 323 tok/s
+[34/105, about 121 min left] prompts: a larger buffer at rest (512 tokens)  writes 34.3, reads 297 tok/s
+[35/105, about 119 min left] SSD: the n-gram table with read-ahead          writes 36.5, reads 346 tok/s
+[36/105, about 117 min left] RAM: the model file in huge pages              writes 8.5, reads 40 tok/s
+[37/105, about 122 min left] RAM: the model file not read in at the start   writes 34.1, reads 354 tok/s
+[38/105, about 120 min left] card: the CPU sleeps while it waits for it     writes 32.3, reads 177 tok/s
+[39/105, about 118 min left] card: the CPU waits awake for a moment, then sleeps writes 32.0, reads 270 tok/s
+[40/105, about 116 min left] kernels: wider loads                           writes 31.8, reads 232 tok/s
+[41/105, about 117 min left] kernels: 512 threads a block                   writes 35.2, reads 322 tok/s
+[42/105, about 115 min left] kernels: 4 expert rows a warp                  writes 31.9, reads 177 tok/s
+[43/105, about 113 min left] kernels: 2 rows a warp for the other layers    writes 32.9, reads 281 tok/s
+[44/105, about 111 min left] kernels: prompts in blocks of 32               writes 37.5, reads 299 tok/s
+[45/105, about 111 min left] kernels: prompts in blocks of 128              failed: ptxas error   : Entry function 'gemm_f32' uses too much shared data (0xcc00 bytes, 0xc000 max)
+[46/105, about 111 min left] kernels: at least 2 blocks at once on a core   writes 33.1, reads 214 tok/s
+[47/105, about 112 min left] kernels: attention for long chats from the first token writes 37.6, reads 335 tok/s
+[48/105, about 109 min left] kernels: attention for long chats from 8192 tokens writes 35.8, reads 314 tok/s
+[49/105, about 107 min left] kernels: long rows split over 4 warps          writes 37.8, reads 306 tok/s
+[50/105, about 104 min left] kernels: no sums split over blocks             writes 31.3, reads 253 tok/s
+[51/105, about 102 min left] kernels: prompts in half floats                writes 35.8, reads 302 tok/s
+[52/105, about 100 min left] short messages: experts on the CPU below 128 tokens (Ostinato, patch 23) writes 35.5, reads 250 tok/s
+[53/105, about 98 min left] short messages: experts on the CPU below 512 tokens (Ostinato, patch 23) writes 36.1, reads 296 tok/s
+[54/105, about 96 min left] short messages: word by word below 128 tokens  writes 33.3, reads 283 tok/s
+[55/105, about 93 min left] window in RAM: its CPU part on 8 threads       writes 35.8, reads 318 tok/s
+[56/105, about 91 min left] without the experts' rows fetched ahead (patch 12) writes 37.4, reads 320 tok/s
+[57/105, about 89 min left] without the faster way to unpack IQ3 (patch 12) writes 35.5, reads 327 tok/s
+[58/105, about 87 min left] without the saved copy of the state in RAM (patch 02) writes 34.0, reads 289 tok/s
+[59/105, about 85 min left] without a window that takes its RAM bit by bit (patch 14) writes 30.0, reads 156 tok/s
+[60/105, about 84 min left] prompts on int8 tensor cores (patch 06)        writes 33.7, reads 291 tok/s
+[61/105, about 83 min left] prompts with integers, without tensor cores    writes 34.4, reads 151 tok/s
+[62/105, about 85 min left] weak experts of a check left out (LuckySpec, patch 07) writes 48.3, reads 201 tok/s
+[63/105, about 84 min left] experts on the card preferred (CECAR, PSR, patch 08) writes 41.5, reads 287 tok/s
+[64/105, about 81 min left] CPU experts of rank 6 and lower left out (--tail-skip) writes 35.2, reads 186 tok/s
+now behind a prompt of about 22500 tokens
+[65/105, about 79 min left] the best so far                                writes 36.0, reads 275, writes 30.8 behind the long prompt, reads the long prompt at 416 tok/s
+[66/105, about 78 min left] window search: only the chosen cells           writes 36.6, reads 260, writes 28.8 behind the long prompt, reads the long prompt at 425 tok/s
+[67/105, about 77 min left] prompts: up to 4096 tokens at once             writes 29.0, reads 297, writes 27.9 behind the long prompt, reads the long prompt at 605 tok/s   (not kept: slower elsewhere)
+[68/105, about 76 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 34.7, reads 209, writes 29.9 behind the long prompt, reads the long prompt at 278 tok/s
+[69/105, about 75 min left] prompts: layer by layer, 8192 tokens at once (patch 20) writes 35.9, reads 384, writes 23.7 behind the long prompt, reads the long prompt at 528 tok/s   (not kept: slower elsewhere)
+[70/105, about 74 min left] prompts: layer by layer, 4096 tokens at once (patch 20) writes 36.3, reads 355, writes 29.3 behind the long prompt, reads the long prompt at 531 tok/s   (not kept: slower elsewhere)
+[71/105, about 73 min left] prompts: layer by layer, 16384 tokens and all experts (patch 20) writes 34.0, reads 384, writes 24.9 behind the long prompt, reads the long prompt at 546 tok/s   (not kept: slower elsewhere)
+[72/105, about 71 min left] window search: only the chosen cells, from 16384 tokens on writes 31.4, reads 228, writes 29.2 behind the long prompt, reads the long prompt at 419 tok/s
+[73/105, about 70 min left] window search: 8 rows at once                  writes 30.5, reads 308, writes 29.6 behind the long prompt, reads the long prompt at 425 tok/s
+[74/105, about 69 min left] window search: 24 rows at once                 writes 34.3, reads 230, writes 30.1 behind the long prompt, reads the long prompt at 425 tok/s
+[75/105, about 67 min left] window in RAM: its CPU part waits on a thread of its own writes 33.6, reads 356, writes 30.0 behind the long prompt, reads the long prompt at 421 tok/s
+[76/105, about 66 min left] window in RAM: prompts read it over PCIe, no copy writes 34.4, reads 290, writes 31.1 behind the long prompt, reads the long prompt at 410 tok/s
+[77/105, about 64 min left] window in RAM: a faster CPU part (AVX2)        writes 35.1, reads 335, writes 29.4 behind the long prompt, reads the long prompt at 423 tok/s
+[78/105, about 62 min left] window in RAM: 85 MB of it on the card (patch 09) writes 31.3, reads 243, writes 29.0 behind the long prompt, reads the long prompt at 427 tok/s
+[79/105, about 61 min left] window in RAM: 43 MB of it on the card (patch 09) writes 34.8, reads 315, writes 28.1 behind the long prompt, reads the long prompt at 421 tok/s
+[80/105, about 59 min left] window in RAM: 170 MB of it on the card (patch 09) writes 35.9, reads 242, writes 27.9 behind the long prompt, reads the long prompt at 416 tok/s
+[81/105, about 58 min left] experts: more of them, the window search in half floats (patch 15) writes 32.4, reads 224, writes 29.5 behind the long prompt, reads the long prompt at 415 tok/s
+[82/105, about 56 min left] prompts: some experts on the CPU (--prefill-cpu) writes 29.4, reads 212, writes 31.1 behind the long prompt, reads the long prompt at 488 tok/s   (not kept: slower elsewhere)
+[83/105, about 54 min left] the window in 4 bits (--kv q4)                 writes 33.1, reads 228, writes 32.5 behind the long prompt, reads the long prompt at 425 tok/s
+[84/105, about 53 min left] the best as a running server: a new prompt, then the next turn done
+  new prompt : 16355 tokens read at 447 tok/s, first word after 37 s, then 27.1 tok/s
+  next turn  : 2782 new tokens read at 349 tok/s, 16611 came from the cache, first word after 8 s, then 31.5 tok/s
+now with several chats at once (--parallel 4)
+[85/105, about 51 min left] 4 chats at once                                writes 32.2, reads 235, all chats together write 71.4, a short message waits 26.3 s behind a long prompt, which is read at 352, another question about it takes 22.8 s tok/s   <- best
+noise   : the same setting twice differs by 6.3 %; smaller gains do not count
+[86/105, about 48 min left] 2 chats at once                                writes 29.2, reads 200, all chats together write 42.7, a short message waits 20.5 s behind a long prompt, which is read at 441, another question about it takes 20.9 s tok/s
+[87/105, about 46 min left] 8 chats at once                                writes 32.1, reads 265, all chats together write 129.1, a short message waits 25.3 s behind a long prompt, which is read at 360, another question about it takes 21.6 s tok/s   <- best
+[88/105, about 44 min left] short messages before long prompts (AgentServe, patch 19) writes 29.1, reads 252, all chats together write 126.6, a short message waits 24.7 s behind a long prompt, which is read at 369, another question about it takes 21.1 s tok/s
+[89/105, about 42 min left] the same, and the others write faster meanwhile (patch 19) writes 31.8, reads 262, all chats together write 135.2, a short message waits 30.5 s behind a long prompt, which is read at 298, another question about it takes 21.8 s tok/s
+[90/105, about 39 min left] each chat continues from what another has read (patch 21) writes 26.9, reads 193, all chats together write 127.4, a short message waits 26.0 s behind a long prompt, which is read at 348, another question about it takes 3.9 s tok/s   (not kept: slower elsewhere)
+[91/105, about 37 min left] the right number of chats a step (BigRabbit, patch 22) writes 26.8, reads 253, all chats together write 124.3, a short message waits 29.7 s behind a long prompt, which is read at 306, another question about it takes 21.7 s tok/s
+[92/105, about 35 min left] at most 2 chats a step                         writes 32.7, reads 216, all chats together write 123.7, a short message waits 26.4 s behind a long prompt, which is read at 344, another question about it takes 21.8 s tok/s
+[93/105, about 32 min left] up to 8 chats a step                           writes 31.1, reads 218, all chats together write 127.6, a short message waits 30.6 s behind a long prompt, which is read at 305, another question about it takes 22.5 s tok/s
+[94/105, about 30 min left] the prompts' kernels from 4 chats on           writes 31.1, reads 232, all chats together write 130.0, a short message waits 28.2 s behind a long prompt, which is read at 320, another question about it takes 21.9 s tok/s
+[95/105, about 28 min left] chats run ahead layer by layer (Bevy, patch 24) writes 30.6, reads 204, all chats together write 128.0, a short message waits 27.8 s behind a long prompt, which is read at 326, another question about it takes 21.8 s tok/s
+[96/105, about 25 min left] the same with up to 8 chats a step (patch 24)  writes 33.4, reads 226, all chats together write 123.1, a short message waits 27.0 s behind a long prompt, which is read at 337, another question about it takes 21.4 s tok/s
+patches : stays on: 02 12 14 16; slower elsewhere: 20 21; no gain: 01 03 04 05 06 07 08 09 10 11 15 19 22 23 24; always on: 13 18; only for "pool talk": 17; only with --boards: 25   (patches/rustingstrata)
+best    : writes 36.0, reads 275, writes 30.8 behind the long prompt, reads the long prompt at 416 tok/s (as set up: writes 34.3, reads 218)
+goal    : 30 tok/s writing and 300 reading: reached
+start it: bin/bun-engine start rusting   (/home/gredo11/src/bun-engine/runs/rusting/start-tuned.sh)
+then    : bin/bun-engine rusting check
+all     : /home/gredo11/src/bun-engine/runs/rusting/tune.json
+several users: all chats together write 129.1, a short message waits 25.3 s behind a long prompt, which is read at 360, another question about it takes 21.6 s
+start it: bin/bun-engine start rusting --users 8   (/home/gredo11/src/bun-engine/runs/rusting/start-tuned-users.sh)
+TUNE_EXIT: 0
