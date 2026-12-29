@@ -116,7 +116,7 @@ LEFT_OUT = {
     "AMD, Intel and integrated GPUs": "HIP* VK_* WMMA* IDX_WMMA QSA_GATHER QSA_GATHER_WMMA CTRL_TILE MMA_AMD MOE_BATCH MAP_EXPERTS DENSE_PREFETCH SMEM_LIMIT",
     "other models": "DS_* G4_* GLM_* NEMO_* KOL_* HY4* INK_* RAON_* MUSE_* GIGA_* SPARK* MLA_SIMT QWEN4",
     "logs, tests and comparisons": "KPROF PF_PROF MOE_STATS QSA_STATS QSA_SCORE_CHECK MTP_TRACE NAN_TRACE VERBOSE STATUS_INTERVAL TEST_* CALIB_CHILD CPU_PARITY_MODEL CPU_REF BENCH_DEVICE WRITE_TABLES LLAMA_NUMERICS "
-        "SCALAR AVX512 AVXVNNI_VARIANT NO_AVXVNNI NO_DP4A FORCE_AVX2 IQ3_FAST_ALL VIT_SCALAR CUDA_SYNC HA_PROF LEND_CHECK KV_RESIZE_TEST_MODEL CUBIN_CACHE_DIR NVRTC_OPTS WARMUP",
+        "SCALAR AVX512 AVXVNNI_VARIANT NO_AVXVNNI NO_DP4A FORCE_AVX2 IQ3_FAST_ALL VIT_SCALAR CUDA_SYNC HA_PROF LEND_CHECK KV_RESIZE_TEST_MODEL RPC_QWEN4 CUBIN_CACHE_DIR NVRTC_OPTS WARMUP",
     "server, pictures and tools": "CYCLES API_KEY ALLOWED_HOSTS ALLOW_PRIVATE_IMAGE_URLS MCP MCP_TIMEOUT SANDBOX_* VISION_* VIDEO_* IMAGE_* NO_UPDATE_CHECK",
 }
 # These change the answers: only told, never kept
@@ -140,6 +140,26 @@ TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f be
 # Settings that have nothing to do with each other are tried so many in one start (Tries.many). On an RTX 2060 the 105 starts of a full run took
 # 4 hours and about 95 of them changed nothing (issue #45); every start loads the model again (issue #34)
 GROUP = 5
+# RAM. The tuner counts how often the PC had to wait for the SSD while a setting was measured, because what a program wanted was not in the RAM (major
+# page faults: weights that were dropped from the file cache, and what lies in the swap). Speed alone does not show that: a setting can win by a
+# little and leave the PC with less room. A setting waits "notably" less or more by this factor and by at least so many waits (two runs of one
+# setting differ, too); one that is faster by less than LITTLE and waits notably more is not kept, and one that is as fast and waits notably less is
+VMSTAT = os.environ.get("TUNE_VMSTAT") or "/proc/vmstat"
+THRIFT, LITTLE = (1.5, 2000), 1.03
+
+
+def ssd_waits():
+    """how often this PC had to wait for the SSD so far (all programs); None where the system does not say"""
+    try:
+        with open(VMSTAT) as f:
+            return next((int(line.split()[1]) for line in f if line.startswith("pgmajfault ")), None)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def notably(more, less):
+    """does `more` wait notably more often for the SSD than `less`? (two results; False if one of them has no count)"""
+    return "waits" in more and "waits" in less and more["waits"] - less["waits"] >= THRIFT[1] and more["waits"] >= less["waits"] * THRIFT[0]
 # Another way to draft where a draft head is on the card already: it changes how fast answers are written and nothing about reading a prompt. So writing
 # is what counts, and the short prompt's reading, the figure that jumps most, cannot speak against it (issue #48: 41 to 43 instead of 36 tok/s were not kept)
 WRITES = {"key": "gen", "free": ("prompt",)}
@@ -291,8 +311,12 @@ class Tries:
             self.saved.begin(label, 46)
 
         def start():
-            port = free_port()
-            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=then or self.then and (lambda url: self.then(url, c)))
+            port, since = free_port(), {}
+            r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, tokens or self.a.tokens, fill, then=then or self.then and (lambda url: self.then(url, c)),
+                         ready=lambda: since.update(waits=ssd_waits()))  # from the moment the model is loaded
+            now = ssd_waits()
+            if "error" not in r and now is not None and since.get("waits") is not None:
+                r["waits"] = max(0, now - since["waits"])
             if r.get("long_read"):
                 r["read"] = r["long_read"][1]
             if log and "error" not in r:
@@ -358,7 +382,7 @@ class Tries:
     @staticmethod
     def both(a, b):
         r = mean(a, b)
-        return dict(r, turn=turn(r))
+        return dict(r, turn=turn(r), **({"waits": (a["waits"] + b["waits"]) / 2} if "waits" in a and "waits" in b else {}))
 
     def on(self, option):
         return self.best["config"]["args"].get(option)
@@ -382,16 +406,25 @@ class Tries:
             return False
         gains = lambda r: not best or key not in best or r[key] > best[key] * max(margin, self.spread(key))
         suffers = lambda r: [k for k in HOLD if k in r and k not in free and r[k] < self.high.get(k, 0) * HOLD[k] / self.spread(k)]
-        if best and gains(r) and not self.counting:  # one lucky start is not a gain, and one unlucky figure beside it is not a loss
+        # as fast as the best, within what two runs differ by, and the PC waits notably less often for the SSD with it
+        thrifty = lambda r: bool(best) and key in best and key in r and r[key] * self.spread(key) >= best[key] and notably(best, r)
+        if best and (gains(r) or thrifty(r)) and not self.counting:  # one lucky start is not a gain, and one unlucky figure beside it is not a loss
             again = self.measure(label, c, fill, again=1)
             if "error" not in again:
                 self.twice(r, again)
                 r = self.both(r, again)
         faster, worse = gains(r), suffers(r)
-        said = "" if not faster else "   (not kept: slower elsewhere)" if worse else "   (faster, but %s: your choice)" % offer if offer else "   <- best"
-        self.say("%s tok/s%s" % (", ".join(TIMES[k] % r[k] for k in TIMES if k in r), said))
-        self.ended.append((label, "no gain" if not faster else "slower elsewhere" if worse else "faster, your choice" if offer else "kept"))
-        if faster and not worse and not offer:
+        # RAM: a small gain that costs room is none, and the same speed with more room is one
+        costly = bool(best) and faster and key in best and r[key] < best[key] * max(margin, self.spread(key)) * LITTLE and notably(r, best)
+        spares = not faster and thrifty(r) and not worse and not offer
+        waits = ", waits for the SSD %d times" % r["waits"] if r.get("waits", 0) >= THRIFT[1] / 2 else ""
+        said = ("   <- best: as fast, and the PC waits for the SSD %d times instead of %d (more RAM left)" % (r["waits"], best["waits"]) if spares else
+                "" if not faster else "   (not kept: slower elsewhere)" if worse else
+                "   (not kept: faster by little, and the PC waits for the SSD %d times instead of %d: RAM is short with it)" % (r["waits"], best["waits"]) if costly else
+                "   (faster, but %s: your choice)" % offer if offer else "   <- best")
+        self.say("%s tok/s%s%s" % (", ".join(TIMES[k] % r[k] for k in TIMES if k in r), waits, said))
+        self.ended.append((label, "kept" if spares else "no gain" if not faster else "slower elsewhere" if worse or costly else "faster, your choice" if offer else "kept"))
+        if spares or (faster and not worse and not costly and not offer):
             self.keep(r)
             if self.kept_now and best and not self.counting:  # not the start itself: nothing was gained yet
                 self.kept_now(r)

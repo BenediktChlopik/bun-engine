@@ -112,6 +112,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      With cards that joined by themselves it first tries each one alone, and later prompts without the CPU's help.
                      What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
                      can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     RAM: it counts how often the PC waits for the SSD while a setting is measured (what was not in the RAM). A setting that is as
+                     fast and waits far less is kept; one that is faster by under 3 % and waits far more is not. Power and heat are not measured.
                      A gain, and a loss elsewhere, count only beyond what two runs of one setting differ by on this PC; another way to draft is
                      judged by writing alone. Below 24 GB of RAM the model file in huge pages is not tried (issue #48).
                      Goes through every setting of the engine and of our patches that can matter on this card. Settings that mostly change nothing
