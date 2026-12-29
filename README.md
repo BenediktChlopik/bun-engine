@@ -2771,6 +2771,41 @@ Estimates for Strata and the Muse rows: [All speed tables](#speed-estimates-with
 ## 🚀 Speed
 
 <details>
+<summary><b>Where the time goes on a 6 GB card with 16 GB of RAM: the bottlenecks, in order</b></summary>
+
+<a id="bottlenecks"></a>Qwen4 UD-IQ3_XXS with the 256K window on a GTX 1660 or RTX 2060, on RustingStrata. Looked through on 29 December 2026: the reports of both testers, the launcher,
+the tuner and the engine's source. **Nothing here was measured by us.** "Measured" means by the named person on their PC; the rest is calculated or read in the code.
+
+| # | What holds it down | What is known | What removes it | State here |
+|---|---|---|---|---|
+| 1 | **Reading new text.** A piece of a prompt needs most experts of every layer, and five in six are not on the card. They are copied to it for every piece, then the card computes | GTX 1660: 343-366 tok/s with RustingStrata 1.9.0 in pieces of 512 tokens, 154 with Strata ([measured](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)). RTX 2060 with our patches: 218, after tuning 275, behind a long prompt 416 ([measured](#rtx-2060-measured), with swap in use). A GTX 1660 SUPER with 16 GB of RAM: about 550 in pieces of 2048 ([measured](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file) | Bigger pieces mean fewer rounds of copying: 512 → 2048 should give a GTX 1660 about 420 to 470 tok/s (calculated, [notes](research_notes/rustingstrata_three_cards/04-input-speed.md)). Long new prompts on a faster card: [the other PC](#the-gaming-pc-helps-while-nobody-plays); an RTX 3060 read about 1,000 tok/s at 128K ([measured by its owner](https://github.com/RustingStudio/RustingStrata/pull/400)) | Pieces of up to 2048 tokens (GTX 16) or 4096 are the default, through our patch 16, **never run on a GTX 1660**. `rusting tune` now also tries the engine's own fixed pieces of 1024 and 2048 |
+| 2 | **Reading known text again:** after a restart, after another model, or when the RAM had no room for the chat | 30,000 tokens take 1.5 to 3 minutes again (calculated from the speeds above) | [`--shelf`](#chats-on-the-ssd): about a second from the SSD (calculated) | Off unless asked; compiled, never run. A full `rusting tune` now tries it at its end |
+| 3 | **16 GB of RAM.** About 12 GiB of the 17 GB file stay in RAM beside a 6 GB card, and a desktop takes 1 to 2 more. What does not fit is read from the SSD again; at worst one piece of a prompt reads up to 11 GB from it ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)) | On a laptop with 15.4 GiB, 4 to 5 GiB of swap were in use while it tuned, and the same setting measured twice differed by 6 to 8 % ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | Less RAM for chats put aside; no desktop on that PC; a smaller file. UD-IQ2_S and GSQ-RCO IQ3_XXS have 14.0 instead of 17.2 GB: about 17 to 25 % more experts on the card and 2 to 3 GB less RAM (calculated, [notes](research_notes/rustingstrata_three_cards/08-files-and-machine.md)); answers change a little | `start rusting` now gives chats put aside what the model leaves (`--cache-ram`) and says so in a line `ram     :`. `download UD-IQ2_S` is there; GSQ-RCO IQ3_XXS has no download here yet |
+| 4 | **Writing: experts on the CPU.** Every token needs a few experts of each layer; those that are not on the card are computed by the CPU from RAM | On the GTX 1660 SUPER above: pieces of 2048 instead of 4096 leave more room on the card and wrote 53 instead of 47 tok/s; experts changing places four times as often +3 %; `--tail-skip 6` +8 %, where answers change. The engine built for every CPU with AVX2 wrote 22 % faster there than built for its own CPU (an i5-10400) | all of these | Tried by `rusting tune`; the second build after `bin/bun-engine rusting build --any-cpu` (new) |
+| 5 | **Writing: the card itself** | One MTP draft: +7 to +16 % on a GTX 1660 SUPER, 0 to 9 % on gredo11dev's GTX 1660. On the RTX 2060, `mtp 1` wrote 40.2 against 35.4 tok/s for the tuned settings, in a 16K window ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | drafts | One draft is the default below 24 GB of video memory; `rusting tune` tries none, two, three and the other kinds |
+| 6 | **Long chats.** The search of the window takes longer the longer the chat is | RTX 3060: reading 781 → 950 tok/s at 128K when only the chosen cells are loaded ([measured upstream](https://github.com/RustingStudio/RustingStrata/pull/377)). GTX 1660: not measured | `STRATA_CUDA_QSA_GATHER`, `STRATA_QSA_PAR=1` | Set by itself above 8 GB; `rusting tune` tries both behind 22,500 and behind 120,000 tokens. **Fixed on 29 December:** a setting tried behind the shorter prompt was skipped behind the longer one |
+| 7 | **Several users.** A long prompt holds up everybody else | With 8 chats a short message waited 25.3 s behind a long prompt (RTX 2060, [#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | `STRATA_QUEUE=1` puts short messages first (patch 19); in that run it brought no gain | Tried at the end of `rusting tune` |
+| 8 | **Tuning itself** | 105 starts in 4 hours 7 minutes on the RTX 2060: 2.4 minutes a start, because each loads the model again ([#34](https://github.com/BenediktChlopik/bun-engine/issues/34)). About 95 of them changed nothing | fewer starts, and a result before the end | [Changed on 29 December](#rustingstrata-the-third-engine): about 75 starts, the settings for one chat after 57, every gain written at once, `--minutes N` |
+
+**Not a bottleneck:** the engine keeps its compiled kernels on the disk (`~/.cache/rusting_strata`), so a start does not compile them again. The pauses of 30 seconds while a prompt was read
+([#43](https://github.com/BenediktChlopik/bun-engine/issues/43)) were the display, not the engine: a piece is reported when it is done.
+
+**Looked at and left out:**
+
+- Thinning out a prompt before it is read was 1.8 times as fast on a similar 35B model, but needs a helper model of about 3 GB, which does not fit beside Qwen4 on 6 GB. Fewer experts for the
+  tokens of a prompt brought about 14 % in its paper.
+- Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
+
+**Still open, by what it could bring:**
+
+1. A download for GSQ-RCO IQ3_XXS that uses the n-gram table you have (`--ple`; read in the code only).
+2. A fixed set of the most used experts in RAM where the file does not fit: PolyStrata wrote 8 to 48 % faster with it at a limit of 12 GB ([notes](research_notes/rustingstrata_three_cards/02-gtx1660-rtx2060.md)). And reading what is
+   not in RAM past the file cache: +24 to +67 % reading in llama.cpp where the experts are 1.4 times the RAM or more, nothing at 1.13 times ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)).
+3. A long new prompt read on the other PC's faster card, and its state sent over: about 0.4 GB for 30,000 tokens.
+
+</details>
+
+<details>
 <summary><b>Estimates for one RTX 3060</b></summary>
 
 On one RTX 3060 12 GB. All estimates, nothing measured, and none for the standard engine RustingStrata ([what is known about it](#pool-speed)). The Qwen4 figures assume enough RAM; with 16 GB expect less.
@@ -4830,6 +4865,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
   (about 75 starts instead of 110 on a 6 GB card), the settings for one chat are written after about 57 of them, every gain is written at once, and `--minutes N` stops by itself.
   New in it: prompt pieces of 1024 and 2048 tokens in a buffer of their own, a second build for every CPU (`rusting build --any-cpu`), which part of reading takes the time, and `--shelf` after
   a restart. Fixed: a setting tried behind the 22,500-token prompt was skipped behind the 120,000-token one. **Checked with a stand-in engine only.**
+- **[Where the time goes](#bottlenecks):** the bottlenecks of a 6 GB card with 16 GB of RAM in order, with what is known about each, what removes it and what is still open.
 - **`bin/bun-engine hardware`** also names video memory that is in use before a model is loaded, and an IOMMU that translates every copy to the card (elsewhere 30 % slower reading).
   Both tuners print the limits it finds before their first start.
 - **16 GB of RAM:** `start rusting` works out how much of the model file stays in RAM. Where that leaves little, chats put aside get less than 2 GB (`--cache-ram`), and a line `ram     :` says
