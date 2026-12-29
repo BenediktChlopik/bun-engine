@@ -601,7 +601,7 @@ index 0000000..e2a708a
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 8fd1fe3..2c12f02 100644
+index d77b64e..d9584ec 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
@@ -712,7 +712,7 @@ index 8fd1fe3..2c12f02 100644
      if let Runner::Gpu(g) = r && let Some(ng) = g.ngram.as_mut() {
          let _ = ng.save_dynamic();
      }
-@@ -8094,6 +8116,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8100,6 +8122,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              smp.dry_mult = req.dry_multiplier.unwrap_or(smp.dry_mult);
              smp.dry_base = req.dry_base.unwrap_or(smp.dry_base);
              smp.dry_allowed = req.dry_allowed_length.unwrap_or(smp.dry_allowed);
@@ -720,7 +720,7 @@ index 8fd1fe3..2c12f02 100644
              if smp.dry_mult > 0.0 { smp.dry_breakers = dry_breakers(tok, name); }
              smp.tool_tags = tok.token_id("<tool_call>").zip(tok.token_id("</tool_call>")).map(|(a, b)| (a as usize, b as usize));
              say!("sampling: temp={} think_temp={:?} answer_temp={:?} top_k={} top_p={} min_p={} presence={} frequency={} repeat={}/{} dry={}/{}/{}", smp.temp, smp.think_temp, smp.answer_temp, smp.top_k, smp.top_p, smp.min_p,
-@@ -8103,6 +8126,21 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8109,6 +8132,21 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  Ok(c) => c,
                  Err(err) => return send(&mut w, "400 Bad Request", json!({"error": {"message": format!("{err:#}"), "type": "invalid_request_error"}})),
              };
@@ -742,7 +742,7 @@ index 8fd1fe3..2c12f02 100644
              let n = room(e, ids.len(), req.max_tokens.unwrap_or(usize::MAX).min(s.max_tokens));
              if n == 0 { return send(&mut w, "400 Bad Request", json!({"error": {"message": serve::too_long(ids.len(), e.ctx), "type": "invalid_request_error"}})); }
              let id = format!("chatcmpl-{i}");
-@@ -8149,7 +8187,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8155,7 +8193,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              // Whether the prompt reached the model: a client that left while it waited in the queue is not logged.
              let mut prefilled = false;
              let res = (|| -> anyhow::Result<(Vec<u32>, bool)> {
@@ -751,7 +751,7 @@ index 8fd1fe3..2c12f02 100644
                  if serve::gone(&w) { anyhow::bail!("client closed the connection"); }
                  // The head goes out before the prompt runs, and comments follow it while the prompt runs (`serve::alive`).
                  if req.stream { write!(w, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n{cors}\r\n", cors = serve::cors(&w))?; }
-@@ -8200,7 +8238,13 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8206,7 +8244,13 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  }
                  let mut last_stream_activity = Instant::now();
                  let think_cap = Some((think_open, req.thinking_budget.unwrap_or(e.thinking_budget), tpl.think_close_newlines()));
@@ -766,7 +766,7 @@ index 8fd1fe3..2c12f02 100644
                      s.stats.lock().unwrap().live_tokens += 1;
                      // A client that left stops the reply (a stream notices on the next write; held text writes nothing).
                      k += 1;
-@@ -8223,8 +8267,32 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8229,8 +8273,32 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                          }
                      }
                      Ok(hold.stopped)
@@ -800,7 +800,7 @@ index 8fd1fe3..2c12f02 100644
              let draft_counts = match r { Runner::Gpu(g) => { checkpoint_profiles(g); Some(g.drafts) }, _ => None };
              term::server_quality(hits(r), draft_counts);
              {
-@@ -8302,7 +8370,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8308,7 +8376,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              let called = calls.is_some() && (whole || stop);
              // bun-engine, `STRATA_KEEP_THINKING`: the reply's own tokens, for the next prompt that has it. Not one that ends in the middle of
              // its thinking or in a stop string, nor one of which the program gets only a part: the next prompt would say something else.
@@ -809,7 +809,7 @@ index 8fd1fe3..2c12f02 100644
                  && (!think_open || hold.text.contains("</think>")) && tok.token_id(replies::END).is_some_and(|t| tok.is_special(t)) {
                  let (text, uses) = calls.as_ref().map_or((&hold.text, &[][..]), |c| (&c.0, &c.1[..]));
                  if let Ok(m) = sent_back(think_open, text, uses, anth) {
-@@ -8312,9 +8380,12 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8318,9 +8386,12 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      }
                  }
              }
@@ -824,7 +824,7 @@ index 8fd1fe3..2c12f02 100644
              log(&last, &experts, &drafts);
              s.stats.lock().unwrap().record(last);
              let calls_json = |(content, calls): &(String, Vec<(String, String)>), stream: bool| {
-@@ -8338,7 +8409,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8344,7 +8415,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  let sequence = if called { None } else { hold.stop_sequence() };
                  let reason = if called { "tool_use" } else if sequence.is_some() { "stop_sequence" }
                      else if stop { "end_turn" } else { "max_tokens" };
@@ -833,7 +833,7 @@ index 8fd1fe3..2c12f02 100644
                  let uses: Vec<_> = calls.iter().flat_map(|c| &c.1).enumerate().map(|(k, (f, a))| json!({"type": "tool_use", "id": format!("toolu_{i}_{k}"),
                      "name": f, "input": serde_json::from_str::<serde_json::Value>(a).unwrap_or(json!({}))})).collect();
                  if !req.stream {
-@@ -8356,7 +8427,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8362,7 +8433,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      sse(&mut w, json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": input}}))?;
                      sse(&mut w, json!({"type": "content_block_stop", "index": index}))?;
                  }
@@ -842,7 +842,7 @@ index 8fd1fe3..2c12f02 100644
                  return sse(&mut w, json!({"type": "message_stop"}));
              }
              let finish = if called { "tool_calls" } else if stop { "stop" } else { "length" };
-@@ -8364,7 +8435,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8370,7 +8441,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  send_split(&mut w, &chunk, think.feed(unsent_text))?;
                  send_split(&mut w, &chunk, think.finish())?;
              }
@@ -851,7 +851,7 @@ index 8fd1fe3..2c12f02 100644
                  "prompt_tokens_details": {"cached_tokens": cached}});
              if req.stream {
                  // If no call could be parsed, the held text still belongs in the reply.
-@@ -10660,3 +10731,111 @@ mod tokenize_score_tests {
+@@ -10666,3 +10737,111 @@ mod tokenize_score_tests {
          }
      }
  }
@@ -1124,7 +1124,7 @@ index 5932841..0ba219f 100644
      fn grouped_attention_matches_independent_heads() {
          fn check<const H: usize>(width: usize) {
 diff --git a/src/serve.rs b/src/serve.rs
-index 69406d3..5a23952 100644
+index aced0aa..5e651ea 100644
 --- a/src/serve.rs
 +++ b/src/serve.rs
 @@ -926,6 +926,9 @@ pub struct ChatRequest {

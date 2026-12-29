@@ -139,12 +139,15 @@ with tempfile.TemporaryDirectory() as d:
     # nothing idles: the CPU helps to read, and a second free card joins
     check("6 GB card: the CPU computes a part of a prompt's experts, and the start says that answers can differ", out.count("--prefill-cpu") == 2 and "--no-prefill-cpu" in out and "differ" in out, out)
     check("a program that hangs up leaves the queue", "STRATA_DROP_GONE=1" in out, out)
+    check("the server's statistics also tell what the CPU really computed, for \"rusting load\" (patch 41)", "STRATA_CPU_STATS=1" in out, out)
     check("replies that go in circles are counted, nothing is done about them", "STRATA_LOOP_GUARD=log" in out and "COUNT_TERM" not in out, out)
     code, out = rusting("run", "--loop-guard", "redraw", "--count-term", "1")
     check("--loop-guard, --count-term", "STRATA_LOOP_GUARD=redraw" in out and "STRATA_COUNT_TERM=1" in out, out)
     check("--loop-guard off, and not with --plain", not any("LOOP_GUARD" in rusting("run", *x)[1] for x in (("--loop-guard", "off"), ("--plain",))))
     code, out = rusting("run", "--set", "STRATA_DROP_GONE=0")
     check("... unless you do not want that", "STRATA_DROP_GONE=0" in out and "STRATA_DROP_GONE=1" not in out, out)
+    plain = rusting("run", "--plain")[1] + rusting("run", "--dry-run", "--muse", MUSE_MODEL=d + "/model.gguf")[1]
+    check("the CPU's clock: not with --plain, and not for Muse, whose part of the engine keeps no such clock", "STRATA_CPU_STATS" not in plain and "--alias muse" in plain, plain)
     for name, more, env in (("--no-prefill-cpu", ("--no-prefill-cpu",), {}), ("--plain", ("--plain",), {}), ("24 GB", ("--main", "3"), {}), ("--rpc", ("--rpc", "192.168.1.9:7000"), {}),
                             ("--boards", ("--boards", "1"), {"RUSTING_BOARDS_LIB": d + "/model.gguf"}), ("--muse", ("--muse",), {"MUSE_MODEL": d + "/model.gguf"})):
         code, out = rusting("run", "--dry-run", *more, **env)
@@ -220,7 +223,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "LOOP_GUARD=log")] == [3, 1, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log")] == [4, 1, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
@@ -435,7 +438,7 @@ run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
     got = {x.split()[1]: x.split(maxsplit=5)[2:] for x in r.stdout.splitlines() if x.startswith("RULE ")}
     check("tune: Strata's rule for drafts is kept with 3 drafts where it is faster, a looser one tried only then, no other way to draft carries it, --quick tries it too",
           {k: v[:3] for k, v in got.items()} == {"one-wins": ["None", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
-                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], got, r.stdout[-900:] + r.stderr[-900:])
+                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], str(got) + "\n" + r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
 import rusting_tune as T
@@ -578,8 +581,8 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "85 MB of it", "a running server"))
-          and "these " not in again and "after a restart" not in again and again.count("\n[") < 21, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "85 MB of it", "a running server"))
+          and "these " not in again and "after a restart" not in again and again.count("\n[") < 22, again)
     measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)
@@ -624,7 +627,7 @@ for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
     print([x for x in t.ended if "board" in x[0]], T.by_patch(t.ended))""" % (ROOT + "/scripts")
     r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(os.environ, RUSTING_DIR=d + "/probe"))
     check("tune tries one board and all of them, and only with their library", r.stdout.startswith("FPGA    : 2 board(s) here, not tried") and "1 FPGA board computes" in r.stdout
-          and "2 FPGA boards compute " in r.stdout and "'no gain': [1" in r.stdout and "25]" in r.stdout, r.stdout + r.stderr)
+          and "2 FPGA boards compute " in r.stdout and re.search(r"'no gain': \[1[^\]]*\b25\b", r.stdout), r.stdout + r.stderr)
     source = open(ROOT + "/scripts/rusting_tune.py").read()
     check("... with the warning about the answers", "offer=WORSE" in source and "answers can get worse" in source)
     code, out = rusting("run", "--boards", "2", "--dry-run", **fast)

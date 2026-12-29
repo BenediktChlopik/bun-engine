@@ -18,9 +18,10 @@ def check(name, ok, note=""):
         failed.append(name)
 
 
-def server(slots, counts=True):
-    """a server that writes 30 tok/s alone and 20 for each of several chats; 7 of 10 picked experts are on its card"""
-    seen = {"hits": 1000, "misses": 500, "asked": [], "now": 0}
+def server(slots, counts=True, clock=True):
+    """a server that writes 30 tok/s alone and 20 for each of several chats; 7 of 10 picked experts are on its card.
+    clock: it tells what its CPU computed, as an engine with patch 41: 30 % of the time while it writes, 40 % while it reads"""
+    seen = {"hits": 1000, "misses": 500, "asked": [], "now": 0, "cpu": 12.0, "pf": 3.0}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -34,7 +35,7 @@ def server(slots, counts=True):
         def do_GET(self):
             if self.path == "/api/stats":
                 self.reply(dict({"model": "qwen4", "backend": "cuda", "device": "NVIDIA GeForce GTX 1660", "slots": slots, "vram": [5 * 2**30, 6 * 2**30], "drafts": [seen["hits"] // 10, seen["hits"] // 20]},
-                                **({"experts": [seen["hits"], seen["misses"]]} if counts else {})))
+                                **({"experts": [seen["hits"], seen["misses"]]} if counts else {}), **({"cpu_secs": seen["cpu"], "cpu_prefill_secs": seen["pf"]} if clock else {})))
             else:
                 self.reply({"status": "ok"})
 
@@ -47,6 +48,8 @@ def server(slots, counts=True):
             if body["max_tokens"] > 1:
                 seen["hits"] += 700
                 seen["misses"] += 300
+                seen["cpu"] += 0.3 * body["max_tokens"] / (20.0 if together else 30.0)
+            seen["pf"] += 0.4 * (len(text) // 4) / 300.0
             self.reply({"choices": [{"message": {"content": "ok"}, "finish_reason": "length"}],
                         "timings": {"prompt_n": len(text) // 4, "prompt_ms": 10.0, "prompt_per_second": 300.0, "predicted_n": body["max_tokens"], "predicted_per_second": 20.0 if together else 30.0}})
             seen["now"] -= 1
@@ -75,6 +78,8 @@ with tempfile.TemporaryDirectory() as d:
     check("the experts on the card while it wrote", "experts : 70 % of those that the tokens picked were on the card; the CPU computed the other 30 %" in out, out)
     check("drafts, memory, and why 100 % says little", "drafts  : 35 of 70 were right" in out and "memory  : card 5.0 of 6.0 GB, RAM " in out and "waiting in a loop" in out, out)
     check("one chat: says that it cannot load the PC, and how to see the rest", "start qwen --users 4" in out and "chats :" not in out, out)
+    check("what the CPU really computed, by the engine's clock: while it read and for each token (patch 41)", "CPU work: it computed experts for 40 % of that time" in out
+          and "CPU work: it computed experts for 30 % of that time, 10.0 of the 33.3 ms of a token" in out and '"CPU work" and the lines below' in out and "patch 41" not in out, out)
     code, out = load("--port", str(s.server_address[1]), "--fill", "2000", "--tokens", "50", WATTS="[N/A]")
     check("a card that does not tell its watts", code == 0 and 'card 0: 98 % "utilization", 5.3 of 6.0 GB' in out, out)
     code, out = load("--port", str(s.server_address[1]), "--tokens", "20", PATH="/usr/bin:/bin")
@@ -85,9 +90,13 @@ with tempfile.TemporaryDirectory() as d:
     check("a server for four chats: they write at once", code == 0 and "4 chats : 80.0 tok/s together" in out and len([t for t, n in seen["asked"] if n == 40]) == 5, out)
     check("... and one chat's share of the PC", "one chat alone writes 30.0 tok/s, 4 at once 80.0 together: a single chat uses about 38 %" in out, out)
     s.shutdown()
-    s, seen = server(1, counts=False)
+    s, seen = server(1, clock=False)
     code, out = load("--port", str(s.server_address[1]), "--tokens", "20")
-    check("a server that does not count experts", code == 0 and "experts :" not in out and "result  :" in out, out)
+    check("an engine without patch 41: no line about the CPU's work, and how to get it", code == 0 and "CPU work:" not in out and "patch 41: bin/bun-engine rusting build" in out and "experts : 70 %" in out, out)
+    s.shutdown()
+    s, seen = server(1, counts=False, clock=False)
+    code, out = load("--port", str(s.server_address[1]), "--tokens", "20")
+    check("a server that does not count experts", code == 0 and "experts :" not in out and "result  :" in out and "patch 41" not in out, out)
     port = s.server_address[1]
     s.shutdown()
     s.server_close()
