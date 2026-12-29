@@ -9,6 +9,7 @@ Everything that measures, simulates or estimates. Results of a run go to `runs/`
 |---|---|
 | [`bench_tps.py`](bench_tps.py) | tok/s of a running server, prompt and answer apart: `bin/bun-engine bench` |
 | [`measure.py`](measure.py) | all measuring steps in one report: `bin/bun-engine bench muse\|qwen\|rusting --report` |
+| [`fieldtest.py`](fieldtest.py) | the measurements that are missing most, one after the other, in one file to send back: `bin/bun-engine fieldtest` |
 | [`server_day.py`](server_day.py) | where the time of a server went, from its log: reading prompts or writing answers, what the cache saved, which reads were long and why, requests that were ended early; Strata and RustingStrata: `bin/bun-engine logs --day` ([what it found](../README.md#gtx-1660-server-day)) |
 | [`load.py`](load.py) | how busy card, CPU, RAM and SSD are while a running RustingStrata reads and writes, and one chat against several at once: `bin/bun-engine rusting load` ([what it is for](../README.md#hardware-load)) |
 | [`math_bench.py`](math_bench.py) | does the tool [`math`](../README.md#mathematics-that-is-checked) pay for this model: twelve questions at once, after thinking, with the tool: `bin/bun-engine math bench`, `rusting tune --math` |

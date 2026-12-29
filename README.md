@@ -4789,7 +4789,17 @@ estimates unless marked as measured.
 Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor cores.
 **Use:** coding and agents, general chat, long contexts up to 256K.
 
-**Measurements are missing more than code.** The five that would tell the most:
+**Measurements are missing more than code.** <a id="fieldtest"></a>**One command makes most of them** and writes one file to send back, `runs/fieldtest/REPORT.md`:
+
+```bash
+bin/bun-engine stop                  # it needs the card for itself
+bin/bun-engine fieldtest --short     # about half an hour: the engine as it starts, beside Strata if that is set up, and how busy card, CPU and SSD are
+bin/bun-engine fieldtest             # about two hours: also "rusting tune --quick", the answers compared, and the tuned engine
+```
+
+Ctrl-C stops it, the same command goes on from there. It sends and downloads nothing; addresses and names are masked in the report. The durations are estimates: tried with a stand-in only, not on a card.
+
+The five measurements that would tell the most (1 and most of 2 and 3 are in it; 4 and 5 take a day or a second PC):
 
 | # | Measure | With | Decides |
 |---|---|---|---|
@@ -5536,7 +5546,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure fieldtest rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5576,6 +5586,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **[`bin/bun-engine fieldtest`](#fieldtest):** the measurements that are missing most, with one command and one file to send back. Checked with a stand-in.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
   Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
