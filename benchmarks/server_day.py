@@ -2,11 +2,12 @@
 """benchmarks/server_day.py LOG [LOG ...]      bin/bun-engine logs [SERVER] --day
 
 Where the time of a server went, from what it wrote for every request: reading prompts or writing answers, what the cache saved, which reads were
-long and why. For Strata's server ("[strata] request prompt ...") and RustingStrata ("done: key=... prompt=... tok (... cached)"). It reads the
+long and why, and when nobody asked. For Strata's server ("[strata] request prompt ...") and RustingStrata ("done: key=... prompt=... tok (... cached)"). It reads the
 log only: nothing is started or changed. Made for issue #48, where a GTX 1660 spent four fifths of an agent's time reading.
 
 --json   the figures as JSON
 """
+import datetime
 import json
 import re
 import statistics
@@ -16,6 +17,11 @@ STRATA = re.compile(r"\[strata\] request prompt (\d+) cached (\d+) output (\d+) 
 RUSTING = re.compile(r"done: key=\S* model=\S* prompt=(\d+) tok \((\d+) cached\) -> (\d+) tok in ([\d.]+) s, decode ([\d.]+) tok/s, prefill ([\d.]+) tok/s")
 LEFT = re.compile(r"the client left: (\d+) of (\d+) prompt tokens read")  # RustingStrata with our patch 39: a request that ended while it was read
 LOOP = re.compile(r"request (\d+): loop guard: (.*)")  # RustingStrata with our patch 43
+# When the engine worked, for the pauses in between
+STRATA_DONE = re.compile(r"\[strata\] done: (\d+) tokens in (\d+) s .*, (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]")
+CLOCK = re.compile(r"^(?:\x1b\[[\d;]*m)*\[(\d\d):(\d\d):(\d\d)\]")  # RustingStrata begins its lines with the time, without a date
+RUSTING_ASKED = re.compile(r"request \d+: POST \S+ .*prompt=(\d+) tok")
+PAUSES = ((0, 30), (30, 300), (300, 1800), (1800, None))  # seconds
 LONG = 20.0  # seconds of reading from which a request counts as a long read
 SIZES = ((0, 256), (256, 1024), (1024, 4096), (4096, 16384), (16384, 65536), (65536, None))
 
@@ -43,6 +49,58 @@ def requests(text):
         if m:  # no time in that line: the tokens count, the seconds are unknown
             found.append({"prompt": int(m.group(2)), "cached": 0, "read": int(m.group(1)), "out": 0, "read_s": 0.0, "write_s": 0.0, "cut": True, "untimed": True})
     return found
+
+
+def work(text):
+    """([(start, end)] in seconds for every request whose end has a time, {index: seconds of requests without one that ran after work number index})"""
+    spans, lost, open_done, asked, day, before = [], {}, None, {}, 0, None
+    for line in text.splitlines():
+        m = STRATA_DONE.search(line)
+        if m:
+            end = datetime.datetime.strptime(m[3], "%Y-%m-%d %H:%M:%S").timestamp()
+            spans.append((end - int(m[2]), end))
+            open_done = (int(m[1]), int(m[2]))
+            continue
+        m = STRATA.search(line)
+        if m:  # beside its "done" line, or alone: a request that its program ended
+            if open_done and open_done[0] == int(m[3]) and abs(open_done[1] - int(m[5]) / 1000) <= 1:
+                open_done = None
+            elif spans:  # before the first time in the log nobody knows when it was
+                lost[len(spans) - 1] = lost.get(len(spans) - 1, 0) + int(m[5]) / 1000
+            continue
+        m = CLOCK.match(line)
+        if not m:
+            continue
+        now = 3600 * int(m[1]) + 60 * int(m[2]) + int(m[3])
+        if before is not None and now < before - 43200:  # midnight; a few seconds back are two threads that write at once
+            day += 86400
+        before, now = now, now + day
+        a, d, gone = RUSTING_ASKED.search(line), RUSTING.search(line), LEFT.search(line)
+        if a:
+            asked[int(a[1])] = now
+        elif d:
+            new, rate = int(d[1]) - int(d[2]), float(d[6])
+            spans.append((now - float(d[4]) - (new / rate if rate > 0 else 0), now))
+        elif gone:
+            spans.append((asked.get(int(gone[2]), now), now))
+    return spans, lost
+
+
+def pauses(text):
+    """when nobody asked, from the first request with a time to the last: {"span_s", "free_s", "sizes": [{"from", "to", "pauses", "seconds"}]}, None where the log has no times"""
+    spans, lost = work(text)
+    if len(spans) < 2:
+        return None
+    began, gaps, until, missing = min(s for s, _ in spans), [], None, 0
+    for at, (start, end) in sorted(enumerate(spans), key=lambda x: x[1]):
+        if until is not None and start > until:
+            gaps.append(max(start - until - missing, 0))
+            missing = 0
+        until = end if until is None else max(until, end)
+        missing += lost.get(at, 0)  # it ran somewhere before the next one began, so the pause was so much shorter
+    gaps = [g for g in gaps if g > 1]  # the times are whole seconds
+    sizes = [{"from": lo, "to": hi, "pauses": len(some), "seconds": sum(some)} for lo, hi in PAUSES for some in [[g for g in gaps if lo <= g and (hi is None or g < hi)]]]
+    return {"span_s": until - began, "free_s": sum(gaps), "sizes": sizes}
 
 
 def loops(text):
@@ -119,6 +177,10 @@ def report(f):
         out.append("long     : %d reads of %d s and more took %.0f %% of the reading, %.0f %% of all the time" % (lg["requests"], LONG, share(lg["seconds"]), 100 * lg["seconds"] / f["seconds"]))
         out.append("           nothing known  %3d reads, %s   (a new chat, a restart, or a chat that the engine had dropped)" % (lg["nothing_known"][0], minutes(lg["nothing_known"][1])))
         out.append("           a part known   %3d reads, %s   (the chat came back changed, or its last try was ended early)" % (lg["part_known"][0], minutes(lg["part_known"][1])))
+    if f.get("pauses"):
+        p, hours = f["pauses"], lambda s: "%.1f h" % (s / 3600) if s >= 5400 else minutes(s)
+        long, short = p["sizes"][-1], [sum(x[k] for x in p["sizes"][:-1]) for k in ("pauses", "seconds")]
+        out.append("free     : %.1f of %.1f h, %d pauses over 30 min (%s), %d shorter ones (%s)" % (p["free_s"] / 3600, p["span_s"] / 3600, long["pauses"], hours(long["seconds"]), short[0], hours(short[1])))
     for at, n, s in f["same_point"]:
         out.append("back to  : %s tokens, %d long reads started there, %s" % (format(at, ","), n, minutes(s)))
     if f["same_point"]:
@@ -150,7 +212,7 @@ def main(argv):
     for p in paths:
         with open(p, errors="replace") as f:
             text += f.read() + "\n"
-    found = dict(figures(requests(text)), loops=loops(text))
+    found = dict(figures(requests(text)), loops=loops(text), pauses=pauses(text))
     print(json.dumps(found, indent=1) if "--json" in argv else "\n".join(report(found)))
     return 0
 
