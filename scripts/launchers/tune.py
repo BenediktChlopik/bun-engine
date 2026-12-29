@@ -109,8 +109,9 @@ def attempt(c, tokens):
     return run_once(LAUNCH + command(c, port), dict(os.environ, **variables(c)), STATE + "/tune.log", port, tokens)
 
 
-def main():
-    argv = sys.argv[1:]
+def options(argv):
+    """(the options of "cluster" that every try keeps, the tokens to write in each)"""
+    argv = list(argv)
     if "-h" in argv or "--help" in argv:
         raise SystemExit(__doc__)
     base, tokens = {}, 256
@@ -125,87 +126,109 @@ def main():
             tokens = int(v)
         else:
             base[k] = v
-    os.makedirs(STATE, exist_ok=True)
-    cards = os.environ.get("CARDS", "")
-    results, best = [], None
+    return base, tokens
 
-    def go(label, **change):
-        nonlocal best
-        c = dict(best["config"] if best else base)
+
+class Search:
+    """the settings tried so far, and the best of them"""
+
+    def __init__(self, base, tokens):
+        self.base, self.tokens, self.results, self.best = base, tokens, [], None
+
+    def go(self, label, **change):
+        c = dict(self.best["config"] if self.best else self.base)
         c.update({k if k in LOCAL else "--" + k.replace("_", "-"): v for k, v in change.items()})
-        if any(r["config"] == c for r in results):
+        if any(r["config"] == c for r in self.results):
             return
-        r = dict(attempt(c, tokens), label=label, config=c)
-        results.append(r)
+        r = dict(attempt(c, self.tokens), label=label, config=c)
+        self.results.append(r)
         if "error" in r:
             print("%-34s failed: %s" % (label, r["error"]), flush=True)
         else:
-            old = best
+            old = self.best
             better = not old or r["gen"] > old["gen"] * 1.02
             # a bigger micro-batch is for the prompt: it only must not cost generation speed
             if old and "ub" in change:
                 better = r["gen"] >= old["gen"] * 0.98 and r["prompt"] > old["prompt"] * 1.1
             print("%-34s %6.1f tok/s, prompt %5.0f tok/s%s%s" % (label, r["gen"], r["prompt"], ", cache in the graph" if r["graph"] else "", "   <- best" if better else ""), flush=True)
             if better:
-                best = r
-        json.dump(results, open(STATE + "/tune.json", "w"), indent=1)
+                self.best = r
+        json.dump(self.results, open(STATE + "/tune.json", "w"), indent=1)
 
+
+def show_cards():
     try:
         smi = subprocess.run(["nvidia-smi", "--query-gpu=index,name,pcie.link.gen.max,pcie.link.width.current,memory.used", "--format=csv,noheader"], capture_output=True, text=True)
         for line in smi.stdout.splitlines():
             print("GPU     : %s  (index, name, PCIe generation, lanes, memory in use)" % line)
     except OSError:
         pass
-    go("as given")
-    if not best:
-        raise SystemExit("nothing starts; see %s/tune.log" % STATE)
+
+
+def tries(s, base, cards):
+    """one setting after the other on top of the best so far; what a try needs decides whether it is made"""
     for mode in ["cache", "main", "place"] + ["misses"] * (cards != "0"):
         if base.get("--experts") != mode:
-            go("experts: " + mode, experts=mode, **({"cache_cpu_share": None} if mode == "misses" else {}))  # misses has --miss-share instead
-    if best["config"].get("--dflash"):
-        go("--mtp instead of --dflash", mtp=True, dflash=False)  # only one of them at a time
+            s.go("experts: " + mode, experts=mode, **({"cache_cpu_share": None} if mode == "misses" else {}))  # misses has --miss-share instead
+    if s.best["config"].get("--dflash"):
+        s.go("--mtp instead of --dflash", mtp=True, dflash=False)  # only one of them at a time
     else:
-        go("without --mtp" if best["config"].get("--mtp") else "with --mtp", mtp=not best["config"].get("--mtp"))
+        s.go("without --mtp" if s.best["config"].get("--mtp") else "with --mtp", mtp=not s.best["config"].get("--mtp"))
     if not base.get("--dflash") and os.path.exists(dflash_file()):
-        go("DFlash2 draft model", dflash=True, mtp=False)
-    if best["config"].get("--experts") not in ("place", "misses"):
+        s.go("DFlash2 draft model", dflash=True, mtp=False)
+    if s.best["config"].get("--experts") not in ("place", "misses"):
         for share in (0.5, 0.92, 0.99):
-            go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
-    if best.get("misses"):  # the boards compute a part of the cache misses, the rest is uploaded: what is faster here? (default 0.8)
+            s.go("CPU computes %.0f %% of the misses" % (100 * share), cache_cpu_share=share)
+    if s.best.get("misses"):  # the boards compute a part of the cache misses, the rest is uploaded: what is faster here? (default 0.8)
         for share in (0.5, 0.65, 0.95, 1.0):
-            go("boards compute %.0f %% of the misses" % (100 * share), miss_share=share)
-    if cards != "0" and best["config"].get("--experts") not in ("cache", "main"):  # the boards work: how much CPU goes with them?
-        go("expert threads sleep sooner", short_spin=True)
-        go("CPU takes only leftover rows", fixed_rows=True)
+            s.go("boards compute %.0f %% of the misses" % (100 * share), miss_share=share)
+    if cards != "0" and s.best["config"].get("--experts") not in ("cache", "main"):  # the boards work: how much CPU goes with them?
+        s.go("expert threads sleep sooner", short_spin=True)
+        s.go("CPU takes only leftover rows", fixed_rows=True)
     if len(glob.glob("/sys/devices/system/node/node[0-9]*")) > 1:
-        go("one CPU socket (--numa isolate)", numa=True)
-    if best["config"].get("--mtp") or best["config"].get("--dflash"):
-        go("shorter repeated-text drafts", short_ngram=True)
-    if best["graph"]:  # the lookup within the GPU graph adds kernel launches (docs/gpu-launches.md): is it worth them here?
-        go("cache lookup on the host", host_lookup=True)
+        s.go("one CPU socket (--numa isolate)", numa=True)
+    if s.best["config"].get("--mtp") or s.best["config"].get("--dflash"):
+        s.go("shorter repeated-text drafts", short_ngram=True)
+    if s.best["graph"]:  # the lookup within the GPU graph adds kernel launches (docs/gpu-launches.md): is it worth them here?
+        s.go("cache lookup on the host", host_lookup=True)
     for ub in (1024, 2048):
-        go("--ub %d" % ub, ub=ub)
-    if best["config"].get("--mtp"):
-        go("MTP drafts 2 tokens", mtp2=True)
+        s.go("--ub %d" % ub, ub=ub)
+    if s.best["config"].get("--mtp"):
+        s.go("MTP drafts 2 tokens", mtp2=True)
     if not base.get("--kv"):
-        go("--kv q8_0", kv="q8_0")
+        s.go("--kv q8_0", kv="q8_0")
     if not base.get("--threads"):
-        go("--threads 8", threads=8)
-    go("tensors read on demand (--lazy-mode on)", lazy=True)
-    go("per-layer embeddings on the CPU", ple_cpu=True)
+        s.go("--threads 8", threads=8)
+    s.go("tensors read on demand (--lazy-mode on)", lazy=True)
+    s.go("per-layer embeddings on the CPU", ple_cpu=True)
     if os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >= 30 * 2**30:  # locking the model into RAM needs more than 16 GB
-        go("model locked in RAM (mmap+mlock)", mlock=True)
+        s.go("model locked in RAM (mmap+mlock)", mlock=True)
     if base.get("--rpc"):
-        go("without the second machine", rpc=None, experts=None)
+        s.go("without the second machine", rpc=None, experts=None)
+
+
+def write_start(s):
+    """runs/bantam/start-tuned.sh with the best settings"""
     env = {k: os.environ[k] for k in KEEP if k in os.environ}
-    env.update(variables(best["config"]))
+    env.update(variables(s.best["config"]))
     path = STATE + "/start-tuned.sh"
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by bin/bun-engine tune: %.1f tok/s\n%s exec %s \"$@\"\n"
-                % (best["gen"], " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(best["config"])))))
+                % (s.best["gen"], " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(s.best["config"])))))
     os.chmod(path, 0o755)
-    print("best    : %s, %.1f tok/s (first try: %s)\nstart it: %s" % (best["label"], best["gen"], "%.1f" % results[0]["gen"] if "gen" in results[0] else "failed", path))
+    print("best    : %s, %.1f tok/s (first try: %s)\nstart it: %s" % (s.best["label"], s.best["gen"], "%.1f" % s.results[0]["gen"] if "gen" in s.results[0] else "failed", path))
 
+
+def main():
+    base, tokens = options(sys.argv[1:])
+    os.makedirs(STATE, exist_ok=True)
+    s = Search(base, tokens)
+    show_cards()
+    s.go("as given")
+    if not s.best:
+        raise SystemExit("nothing starts; see %s/tune.log" % STATE)
+    tries(s, base, os.environ.get("CARDS", ""))
+    write_start(s)
 
 if __name__ == "__main__":
     main()

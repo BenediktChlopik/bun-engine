@@ -238,7 +238,6 @@ def search(a, model, order):
     """(plan, spare MiB). The KV cache is q4_0 unless --kv says otherwise. Without boards and --ub: the first setting with all layers on the
     GPUs, or else the one with the most: smaller buffers first, then the embedding on the CPU, then the smallest buffers. --ub 32, the last
     step, is slower at reading the prompt and is taken only if it gets every layer onto the GPUs."""
-    auto = not a.cards and a.ub is None
     kvs = [a.kv or "q4_0"]
     sizes = [(a.ub, False), (a.ub, True)] if a.ub else [(512, False), (256, False), (256, True), (128, True), (32, True)]
     if a.cards:
@@ -329,31 +328,9 @@ def options():
     return a, extra
 
 
-def main():
-    a, extra = options()
-    model = read_model(a.model)
-    layers = model[2]
-    can_host = lib.has_option(a.bin, "--kv-full-host")
-    if a.kv_host and not can_host:
-        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine llama build again")
-    for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
-        if wanted and not lib.has_option(a.bin, flag):
-            raise SystemExit("this engine has no %s: run bin/bun-engine llama build again" % flag)
-    if a.plan_compare:
-        return compare(a, model, lib.gpu_order(a))
-    plan, spare = choose(a, model, lib.gpu_order(a))
-    if a.dflash and not plan.a.dflash:
-        say("draft   : left out, it would push layers to the CPU: free the card for it (desktop, other programs) or take a smaller --ctx")
-    a = plan.a  # with the chosen --kv and --ub
+def tell(a, plan, spare, layers, fpga, cpu, can_host, seconds):
+    """the plan in words: what is on which card, on the boards and on the CPU, and what could be better"""
     main_gpu = plan.order[-1][0]
-    say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", input embedding in RAM" if a.embd_cpu else ""))
-    n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
-    jobs = -(-a.step // 4)  # per layer and step, one after the other
-    seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
-    plan.set_share(best_share(plan.n_embd, plan.n_ff, a.cards, n_out, a.cpu_bw * 1e9, a.board_layers) if a.share is None else a.share)
-    fpga, cpu = plan.place()
-    if a.ngram is None:
-        a.ngram = a.users == 1 and not fpga  # a board computes up to 4 tokens in one pass, so long drafts that miss would cost there
     start = 0
     for (dev, name, free), n, k, s in zip(plan.order, plan.blocks, plan.keep, spare):
         say("%-8s: %s, %d MiB free: layers %d-%d%s, feed-forward weights of %d of them, %d MiB spare"
@@ -395,6 +372,11 @@ def main():
             % (", folders " + a.lookup if a.lookup else "", ", texts " + a.lookup_text if a.lookup_text else ""))
     if a.users > 1:
         say("users   : %d at a time, %d tokens of context each" % (a.users, a.ctx // a.users))
+
+
+def command(a, plan, cpu):
+    """llama-server with the plan's layers and the ways to draft"""
+    main_gpu = plan.order[-1][0]
     # Meta's recommended sampling; a request can override it
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", a.threads, "--jinja", "--temp", "1.0", "--top-p", "0.95",
            "--top-k", "64", "--host", a.host, "--port", a.port, *lib.CACHE_ARGS]
@@ -419,6 +401,11 @@ def main():
             cmd += ["--spec-draft-alpha", str(a.draft_alpha)]
     if a.mmproj:
         cmd += ["--mmproj", a.mmproj, "--no-mmproj-offload"]
+    return cmd
+
+
+def environment(a, plan, fpga, cpu, cmd):
+    """the variables for the server; where the engine cannot share its time, cmd gets the option that helps a little"""
     env = {k: v for k, v in os.environ.items() if k not in ("BUN_ENGINE_LAYERS", "BUN_ENGINE_MISSES", "BUN_ENGINE_FFN_LAYERS", "BUN_ENGINE_FFN_CPU_ROWS", "GGML_BACKEND_PATH")}
     if cpu or a.embd_cpu:  # weights in RAM in 2 MB pages (glibc 2.35 or newer), no reservation needed
         env.setdefault("GLIBC_TUNABLES", "glibc.malloc.hugetlb=1")
@@ -430,6 +417,36 @@ def main():
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow")
     if fpga:
         env.update(lib.board_env(a, a.threads, busy_cpu=bool(cpu)), BUN_ENGINE_FFN_LAYERS=",".join(map(str, fpga)), BUN_ENGINE_FFN_CPU_ROWS=repr(plan.share))
+    return env
+
+
+def main():
+    a, extra = options()
+    model = read_model(a.model)
+    layers = model[2]
+    can_host = lib.has_option(a.bin, "--kv-full-host")
+    if a.kv_host and not can_host:
+        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine llama build again")
+    for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
+        if wanted and not lib.has_option(a.bin, flag):
+            raise SystemExit("this engine has no %s: run bin/bun-engine llama build again" % flag)
+    if a.plan_compare:
+        return compare(a, model, lib.gpu_order(a))
+    plan, spare = choose(a, model, lib.gpu_order(a))
+    if a.dflash and not plan.a.dflash:
+        say("draft   : left out, it would push layers to the CPU: free the card for it (desktop, other programs) or take a smaller --ctx")
+    a = plan.a  # with the chosen --kv and --ub
+    say("plan    : --kv %s --ub %d%s" % (a.kv, a.ub, ", input embedding in RAM" if a.embd_cpu else ""))
+    n_out = sum(1 for part in plan.place() for il in part if layers[il][1])  # layers outside the GPUs that the boards can take
+    jobs = -(-a.step // 4)  # per layer and step, one after the other
+    seconds = lambda f: jobs * ffn_seconds(plan.n_embd, plan.n_ff, a.cards, f, n_out, a.cpu_bw * 1e9, a.board_layers)
+    plan.set_share(best_share(plan.n_embd, plan.n_ff, a.cards, n_out, a.cpu_bw * 1e9, a.board_layers) if a.share is None else a.share)
+    fpga, cpu = plan.place()
+    if a.ngram is None:
+        a.ngram = a.users == 1 and not fpga  # a board computes up to 4 tokens in one pass, so long drafts that miss would cost there
+    tell(a, plan, spare, layers, fpga, cpu, can_host, seconds)
+    cmd = command(a, plan, cpu)
+    env = environment(a, plan, fpga, cpu, cmd)  # before the next line: it may add an option to cmd
     lib.start(a, cmd + extra, env)
 
 

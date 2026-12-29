@@ -246,6 +246,22 @@ def current():
         return None
 
 
+def card_now(o):
+    """--dry-run: what is on the card, and whether the model would be loaded"""
+    for pid, cores, memory, program in on_card(o.gpu) or []:
+        say("on card %d: %-20s process %d, %d %% of the cores, %d MiB" % (o.gpu, program, pid, cores, memory))
+    watch = Watch(o, set)
+    watch.programs()
+    time.sleep(min(3, o.every))
+    return say("the card is %s" % ("needed by " + why if (why := holds() or game(o.game) or watch.programs()) else "free: the model would be loaded"))
+
+
+def tell_address(host, port, name, open_door):
+    say("address: http://%s:%d   on the PC with the pool: bin/bun-engine pool remote %s http://%s:%d%s" % (host, port, name, host, port, "" if open_door else " --key KEY"))
+    if host in ("127.0.0.1", "localhost", "::1"):
+        say("note: only this PC can reach it. For the network: Q4_HOST=THIS-PC'S-ADDRESS bin/bun-engine start share")
+
+
 def run(argv):
     os.environ.setdefault("STRATA_SHELF_END", "0")  # with --shelf: a game does not wait until the last words are on the SSD
     o = options(argv)
@@ -254,12 +270,7 @@ def run(argv):
     (job,), warnings = pools.plan({"pools": {name: model}}, *pools.this_pc())
     pools.show([job], warnings)
     if o.dry_run:
-        for pid, cores, memory, program in on_card(o.gpu) or []:
-            say("on card %d: %-20s process %d, %d %% of the cores, %d MiB" % (o.gpu, program, pid, cores, memory))
-        watch = Watch(o, set)
-        watch.programs()
-        time.sleep(min(3, o.every))
-        return say("the card is %s" % ("needed by " + why if (why := holds() or game(o.game) or watch.programs()) else "free: the model would be loaded"))
+        return card_now(o)
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("share: make a key before you open this to the network: bin/bun-engine users add main-pc")
@@ -284,9 +295,7 @@ def run(argv):
     watch = Watch(o, lambda: {int(p) for p in pools.group(proc.pid)} if proc else set())
     watch.look()
     watch.start()
-    say("address: http://%s:%d   on the PC with the pool: bin/bun-engine pool remote %s http://%s:%d%s" % (host, o.port, name, host, o.port, "" if open_door else " --key KEY"))
-    if host in ("127.0.0.1", "localhost", "::1"):
-        say("note: only this PC can reach it. For the network: Q4_HOST=THIS-PC'S-ADDRESS bin/bun-engine start share")
+    tell_address(host, o.port, name, open_door)
     free_from, failed = 0, 0  # when the card may be used again
     now("waiting", "looking whether it is free")
     try:

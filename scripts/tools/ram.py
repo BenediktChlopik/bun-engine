@@ -1,5 +1,4 @@
 """RAM of this PC in GiB. In a container its limit counts, not what the host has: the engine would otherwise be started for RAM that it never gets"""
-import os
 import re
 
 

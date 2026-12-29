@@ -93,8 +93,9 @@ def stop(procs):
             p.wait()
 
 
-def main():
-    argv, rest = sys.argv[1:], []
+def options(argv):
+    """(the numbers that were given, --dry-run, the command of the GPUs' server, the words for it)"""
+    argv, rest = list(argv), []
     if "-h" in argv or "--help" in argv:
         raise SystemExit(__doc__)
     opt, dry, gpu = {"--port": ports.ENGINE, "--board-port": ports.EMBED, "--board-cores": 0}, False, GPU
@@ -113,6 +114,38 @@ def main():
             gpu = [TUNED] if os.path.exists(TUNED) else [ROOT + "/bin/bun-engine", "strata", "run"]
         else:
             rest.append(k)
+    return opt, dry, gpu, rest
+
+
+def serve(jobs):
+    """both servers until one of them ends or somebody stops this script, which then stops both in order"""
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)
+    procs, ready = [], set()
+    try:
+        for name, p, env, cmd in jobs:
+            # own session: Ctrl-C reaches only this script, which then stops both in order
+            procs.append(subprocess.Popen(cmd, env=dict(os.environ, **env), start_new_session=True))
+        while True:
+            for (name, p, _, _), proc in zip(jobs, procs):
+                if proc.poll() is not None:
+                    raise SystemExit("dual: the server for the %s ended (exit code %d); stopping the other one" % (name, proc.returncode))
+                if name not in ready and healthy(p):
+                    ready.add(name)
+                    say("ready   : %s, port %d" % (name, p))
+            time.sleep(1)
+    except KeyboardInterrupt:
+        say("stopping both servers")
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stop(procs)
+
+
+def main():
+    opt, dry, gpu, rest = options(sys.argv[1:])
     port, board_port = opt["--port"], opt["--board-port"]
     cards = os.environ.get("CARDS", "0")
     if cards == "0":
@@ -153,32 +186,8 @@ def main():
     for name, p, env, cmd in jobs:
         say("%-8s: http://%s:%d/v1, %s physical cores" % (name, host, p, env["THREADS"]))
         say("command : %s %s" % (" ".join("%s=%s" % kv for kv in env.items()), shlex.join(cmd)))
-    if dry:
-        return
-
-    def interrupted(*_):
-        raise KeyboardInterrupt
-
-    signal.signal(signal.SIGTERM, interrupted)
-    procs, ready = [], set()
-    try:
-        for name, p, env, cmd in jobs:
-            # own session: Ctrl-C reaches only this script, which then stops both in order
-            procs.append(subprocess.Popen(cmd, env=dict(os.environ, **env), start_new_session=True))
-        while True:
-            for (name, p, _, _), proc in zip(jobs, procs):
-                if proc.poll() is not None:
-                    raise SystemExit("dual: the server for the %s ended (exit code %d); stopping the other one" % (name, proc.returncode))
-                if name not in ready and healthy(p):
-                    ready.add(name)
-                    say("ready   : %s, port %d" % (name, p))
-            time.sleep(1)
-    except KeyboardInterrupt:
-        say("stopping both servers")
-    finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        stop(procs)
+    if not dry:
+        serve(jobs)
 
 
 if __name__ == "__main__":

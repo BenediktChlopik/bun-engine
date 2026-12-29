@@ -62,7 +62,7 @@ def examples(tok, path, max_length):
     return rows, long, odd
 
 
-def main(argv):
+def options(argv):
     ap = argparse.ArgumentParser(prog="bin/bun-engine lora train", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     ap.add_argument("data")
     ap.add_argument("--base", required=True)
@@ -77,7 +77,28 @@ def main(argv):
     ap.add_argument("--targets", default=TARGETS)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--dry-run", action="store_true")
-    a = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def read_sets(tok, a, datasets):
+    """({"train": the examples, "val": those to compare with, or None}, the checksum of both files); datasets: the library"""
+    sets, data_hash = {}, hashlib.sha256()
+    for part in ("train", "val"):
+        path = "%s/%s.jsonl" % (a.data, part)
+        if not os.path.isfile(path):
+            die("%s not found: run \"lora prepare\" first" % path)
+        data_hash.update(open(path, "rb").read())
+        rows, long, odd = examples(tok, path, a.max_length)
+        print("%-8s: %d examples%s%s" % (part, len(rows), ", %d longer than --max-length left out" % long if long else "",
+                                         ", %d left out, the chat template cannot show them as a next answer" % odd if odd else ""))
+        sets[part] = datasets.Dataset.from_list(rows) if rows else None
+    if sets["train"] is None:
+        die("no example to train on")
+    return sets, data_hash
+
+
+def main(argv):
+    a = options(argv)
     try:
         import torch
         import transformers
@@ -107,18 +128,7 @@ def main(argv):
     import trl
     transformers.set_seed(a.seed)
     tok = transformers.AutoTokenizer.from_pretrained(a.base)
-    sets, data_hash = {}, hashlib.sha256()
-    for part in ("train", "val"):
-        path = "%s/%s.jsonl" % (a.data, part)
-        if not os.path.isfile(path):
-            die("%s not found: run \"lora prepare\" first" % path)
-        data_hash.update(open(path, "rb").read())
-        rows, long, odd = examples(tok, path, a.max_length)
-        print("%-8s: %d examples%s%s" % (part, len(rows), ", %d longer than --max-length left out" % long if long else "",
-                                         ", %d left out, the chat template cannot show them as a next answer" % odd if odd else ""))
-        sets[part] = datasets.Dataset.from_list(rows) if rows else None
-    if sets["train"] is None:
-        die("no example to train on")
+    sets, data_hash = read_sets(tok, a, datasets)
 
     cuda = torch.cuda.is_available()
     if not cuda:

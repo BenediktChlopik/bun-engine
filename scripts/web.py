@@ -67,7 +67,7 @@ def cli(args):
 
 def table_from():
     """the files the tool's "version" is made of: the tool, its parts in scripts/cli/ (a new one counts at once), the pool, the page and this server"""
-    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py")) + [ROOT + "/scripts/pool/pools.py", PAGE, SELF]
+    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py")) + [PAGE, SELF]
 
 
 def table():
@@ -130,98 +130,101 @@ def command(body, known):
     return words + args + flags + extra, c["reads"], None
 
 
-def handler(key, lan=False):
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        timeout = 60
+class Handler(BaseHTTPRequestHandler):
+    """the page, /health, /api/spec, /api/state and /api/run. key and lan are those of the server: handler() sets them"""
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    key, lan = "", False
 
-        def log_message(self, *a):
-            pass
+    def log_message(self, *a):
+        pass
 
-        def send(self, code, kind, data):
-            self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                                        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-            self.end_headers()
-            self.wfile.write(data)
+    def send(self, code, kind, data):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                                    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
 
-        def answer(self, code, value):
-            self.send(code, "application/json", json.dumps(value).encode())
+    def answer(self, code, value):
+        self.send(code, "application/json", json.dumps(value).encode())
 
-        def refuse(self, code, text):
-            self.close_connection = True  # an unread body must not be taken for the next request
-            self.answer(code, {"error": text})
+    def refuse(self, code, text):
+        self.close_connection = True  # an unread body must not be taken for the next request
+        self.answer(code, {"error": text})
 
-        def local(self):
-            """the name the browser used has to be this PC; a foreign name that resolves to its address is turned away"""
+    def local(self):
+        """the name the browser used has to be this PC; a foreign name that resolves to its address is turned away"""
+        try:
+            host = urlsplit("//" + self.headers.get("Host", "")).hostname
+        except ValueError:
+            return False
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return True
+        # --lan: the address of this PC that was asked, or its name
+        return self.lan and at_home(self.client_address[0]) and (host == self.connection.getsockname()[0] or host in NAMES)
+
+    def allowed(self):
+        return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), self.key.encode())
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if not self.local():
+            return self.refuse(403, "open this page with the link that \"bun-engine web\" prints")
+        if url.path == "/health":
+            return self.answer(200, {"status": "ok"})
+        if url.path == "/":
+            with open(PAGE, "rb") as f:
+                return self.send(200, "text/html; charset=utf-8", f.read())
+        if not self.allowed():
+            return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
+        if url.path == "/api/spec":
             try:
-                host = urlsplit("//" + self.headers.get("Host", "")).hostname
-            except ValueError:
-                return False
-            if host in ("127.0.0.1", "localhost", "::1"):
-                return True
-            # --lan: the address of this PC that was asked, or its name
-            return lan and at_home(self.client_address[0]) and (host == self.connection.getsockname()[0] or host in NAMES)
-
-        def allowed(self):
-            return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), key.encode())
-
-        def do_GET(self):
-            url = urlsplit(self.path)
-            if not self.local():
-                return self.refuse(403, "open this page with the link that \"bun-engine web\" prints")
-            if url.path == "/health":
-                return self.answer(200, {"status": "ok"})
-            if url.path == "/":
-                with open(PAGE, "rb") as f:
-                    return self.send(200, "text/html; charset=utf-8", f.read())
-            if not self.allowed():
-                return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
-            if url.path == "/api/spec":
-                try:
-                    return self.answer(200, table())
-                except (OSError, RuntimeError, ValueError) as e:
-                    return self.refuse(500, str(e))
-            if url.path == "/api/state":
-                code, out = cli(["status", "--json"])
-                if code:
-                    return self.refuse(500, out)
-                return self.send(200, "application/json", out.encode())
-            self.refuse(404, "not here")
-
-        def do_POST(self):
-            if not self.local() or not self.allowed():
-                return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
-            n = self.headers.get("Content-Length", "")
-            if self.path != "/api/run" or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > 65536:
-                return self.refuse(400, "not a command")
-            try:
-                body = json.loads(self.rfile.read(int(n)))
-                if not isinstance(body, dict):
-                    raise ValueError
-            except ValueError:
-                return self.refuse(400, "not a JSON object")
-            try:
-                args, reads, why = command(body, table())
+                return self.answer(200, table())
             except (OSError, RuntimeError, ValueError) as e:
                 return self.refuse(500, str(e))
-            if why:
-                return self.refuse(400, why)
-            if reads:  # a log can be read while another command runs
-                return self.ran(args)
-            with ONE_AT_A_TIME:  # answered inside, so that a restart after an update cannot swallow the answer
-                self.ran(args)
+        if url.path == "/api/state":
+            code, out = cli(["status", "--json"])
+            if code:
+                return self.refuse(500, out)
+            return self.send(200, "application/json", out.encode())
+        self.refuse(404, "not here")
 
-        def ran(self, args):
-            code, out = cli(args)
-            self.answer(200, {"code": code, "command": "bun-engine " + shlex.join(args), "output": out})
+    def do_POST(self):
+        if not self.local() or not self.allowed():
+            return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
+        n = self.headers.get("Content-Length", "")
+        if self.path != "/api/run" or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > 65536:
+            return self.refuse(400, "not a command")
+        try:
+            body = json.loads(self.rfile.read(int(n)))
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.refuse(400, "not a JSON object")
+        try:
+            args, reads, why = command(body, table())
+        except (OSError, RuntimeError, ValueError) as e:
+            return self.refuse(500, str(e))
+        if why:
+            return self.refuse(400, why)
+        if reads:  # a log can be read while another command runs
+            return self.ran(args)
+        with ONE_AT_A_TIME:  # answered inside, so that a restart after an update cannot swallow the answer
+            self.ran(args)
 
-    return Handler
+    def ran(self, args):
+        code, out = cli(args)
+        self.answer(200, {"code": code, "command": "bun-engine " + shlex.join(args), "output": out})
+
+
+def handler(key, lan=False):
+    return type("Handler", (Handler,), {"key": key, "lan": lan})
 
 
 def follow_updates(stamp):

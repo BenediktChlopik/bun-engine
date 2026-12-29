@@ -383,171 +383,183 @@ class Diet:
 
 # ---- the server
 
-def server(address, port, url, diet, open_door, ahead=True):
-    to = urllib.parse.urlsplit(url)
-    if to.scheme not in ("http", "https") or not to.hostname:
-        die("--url looks like http://127.0.0.1:8000/v1")
-    base = to.path.rstrip("/").removesuffix("/v1")
-    connect = lambda: (http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection)(to.hostname, to.port, timeout=3600)
-    reading, one_at_a_time = {}, threading.Lock()  # "up": the connection over which the model reads a version ahead, "many": it takes several chats at once
+class Model:
+    """the model's server behind the diet: where it is, and the reading ahead, which stops as soon as somebody asks"""
 
-    def asks_now():
+    def __init__(self, url, diet, ahead=True):
+        to = urllib.parse.urlsplit(url)
+        if to.scheme not in ("http", "https") or not to.hostname:
+            die("--url looks like http://127.0.0.1:8000/v1")
+        self.url, self.to, self.diet, self.ahead = url, to, diet, ahead
+        self.base = to.path.rstrip("/").removesuffix("/v1")
+        self.reading, self.one_at_a_time = {}, threading.Lock()  # "up": the connection over which the model reads a version ahead, "many": it takes several chats at once
+
+    def connect(self):
+        return (http.client.HTTPSConnection if self.to.scheme == "https" else http.client.HTTPConnection)(self.to.hostname, self.to.port, timeout=3600)
+
+    def asks_now(self):
         """somebody wants an answer: a model that takes one chat at a time stops to read ahead. What it has read stays with it"""
-        up = reading.get("up")
-        if up and not reading.get("many"):
-            reading["stopped"] = True
+        up = self.reading.get("up")
+        if up and not self.reading.get("many"):
+            self.reading["stopped"] = True
             try:
                 up.sock.shutdown(socket.SHUT_RDWR)
             except (OSError, AttributeError):
                 pass
 
-    def read_ahead(path, headers, body, messages):
+    def read_ahead(self, path, headers, body, messages):
         """after an answer: the next version of the chat, before it is needed"""
-        if not ahead or not one_at_a_time.acquire(blocking=False):
+        if not self.ahead or not self.one_at_a_time.acquire(blocking=False):
             return
         up = None
         try:
-            plan = diet.prepare(messages)
-            if not plan or reading.get("asking"):
+            plan = self.diet.prepare(messages)
+            if not plan or self.reading.get("asking"):
                 return
             mark, layout, less = plan
-            if "many" not in reading:
-                up = connect()
-                up.request("GET", base + "/props", None, {k: v for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")})
+            if "many" not in self.reading:
+                up = self.connect()
+                up.request("GET", self.base + "/props", None, {k: v for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")})
                 r = up.getresponse()
                 data = r.read()
-                reading["many"] = r.status == 200 and (json.loads(data).get("total_slots") or 1) > 1
+                self.reading["many"] = r.status == 200 and (json.loads(data).get("total_slots") or 1) > 1
                 up.close()
-            t0, reading["stopped"] = time.monotonic(), False
-            up = connect()
+            t0, self.reading["stopped"] = time.monotonic(), False
+            up = self.connect()
             up.connect()
-            reading["up"] = up
-            if reading.get("asking") and not reading["many"]:
+            self.reading["up"] = up
+            if self.reading.get("asking") and not self.reading["many"]:
                 return
             for k in ("max_completion_tokens", "stream_options", "n"):
                 body.pop(k, None)
-            up.request("POST", base + path, json.dumps(dict(body, messages=less, max_tokens=1, stream=False)).encode(), headers)
+            up.request("POST", self.base + path, json.dumps(dict(body, messages=less, max_tokens=1, stream=False)).encode(), headers)
             r = up.getresponse()
             r.read()
-            if r.status == 200 and not reading["stopped"]:
-                diet.store(diet.ready, mark, layout)
+            if r.status == 200 and not self.reading["stopped"]:
+                self.diet.store(self.diet.ready, mark, layout)
                 print("diet    : the next version of this chat is ready, read ahead in %.0f s" % (time.monotonic() - t0), flush=True)
         except (OSError, http.client.HTTPException, ValueError, AttributeError):
             pass  # stopped, or the model is gone: the next version is put together when it is needed
         finally:
-            reading.pop("up", None)
+            self.reading.pop("up", None)
             if up:
                 up.close()
-            one_at_a_time.release()
+            self.one_at_a_time.release()
 
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
-        timeout = 600
 
-        def setup(self):
-            users.watch_peer(self.request)
-            super().setup()
+class Handler(BaseHTTPRequestHandler):
+    """the model's API with shortened chats. model and open_door are those of the server: server() sets them"""
+    protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
+    timeout = 600
+    model, open_door = None, False
 
-        def log_message(self, *a):
+    def setup(self):
+        users.watch_peer(self.request)
+        super().setup()
+
+    def log_message(self, *a):
+        pass
+
+    def refuse(self, code, text):
+        data = json.dumps({"error": {"message": text, "type": "invalid_request_error" if code < 500 else "server_error"}}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self):
+        return self.open_door or front.key_name(self.headers, users.load_keys()) is not None
+
+    def shut(self):
+        """True, and the refusal sent, for what this server does not pass on: a web page of another site while no key is asked for, and
+        everything of the engine but its API (to the engine we look like its owner at the PC itself)"""
+        return front.shut(self, self.open_door, api_only=True, refuse=type(self).refuse)
+
+    def do_GET(self):
+        if self.shut():
+            return
+        if self.path == "/health":
+            data = json.dumps({"status": "ok", "diet": {"budget": self.model.diet.budget, "waiting": len(self.model.diet.memory.waiting)}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            return self.wfile.write(data)
+        if not self.allowed():
+            return self.refuse(401, "unknown key")
+        self.relay("GET", None)
+
+    def do_POST(self):
+        if self.shut():
+            return
+        if not self.allowed():
+            return self.refuse(401, "unknown key")
+        n = self.headers.get("Content-Length", "")
+        if not n.isdigit() or int(n) > users.MAX_BODY:
+            return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
+        data, sent, messages, counted = self.rfile.read(int(n)), 0, None, False
+        if self.path.split("?")[0].endswith("/chat/completions"):
+            try:
+                body = json.loads(data)
+                messages = body["messages"]
+                t0 = time.monotonic()
+                with self.model.diet.lock:
+                    self.model.reading["asking"] = self.model.reading.get("asking", 0) + 1
+                counted = True
+                self.model.asks_now()
+                less, what = self.model.diet.shorten(messages)
+                if less is not messages:
+                    data = json.dumps(dict(body, messages=less)).encode()
+                sent = sum(len(text_of(m)) for m in less) + len(json.dumps(body.get("tools") or ""))
+                print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
+            except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
+                messages = None
+        try:
+            self.relay("POST", data, sent)
+        finally:
+            if counted:
+                with self.model.diet.lock:
+                    self.model.reading["asking"] -= 1
+        if messages:  # while the model has nothing to do and the user reads
+            self.model.diet.memory.want(pieces_of(messages, self.model.diet.lead(messages)))
+            self.close_now()
+            self.model.read_ahead(self.path, self.passed_on(), body, messages)
+
+    def close_now(self):
+        """the client has its answer; what follows is not its business"""
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+        except OSError:
             pass
 
-        def refuse(self, code, text):
-            data = json.dumps({"error": {"message": text, "type": "invalid_request_error" if code < 500 else "server_error"}}).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+    def passed_on(self):
+        return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
+            | front.forwarded(self.client_address[0])
 
-        def allowed(self):
-            return open_door or front.key_name(self.headers, users.load_keys()) is not None
+    def relay(self, method, data, sent=0):
+        up, tail = self.model.connect(), [b""]
 
-        def shut(self):
-            """True, and the refusal sent, for what this server does not pass on: a web page of another site while no key is asked for, and
-            everything of the engine but its API (to the engine we look like its owner at the PC itself)"""
-            return front.shut(self, open_door, api_only=True, refuse=type(self).refuse)
+        def piece(chunk):
+            tail[0] = (tail[0] + chunk)[-4096:]
 
-        def do_GET(self):
-            if self.shut():
-                return
-            if self.path == "/health":
-                data = json.dumps({"status": "ok", "diet": {"budget": diet.budget, "waiting": len(diet.memory.waiting)}}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                return self.wfile.write(data)
-            if not self.allowed():
-                return self.refuse(401, "unknown key")
-            self.relay("GET", None)
+        try:
+            status = front.pass_back(self, up, method, self.model.base + self.path, data, self.passed_on(), piece)
+            used = re.findall(rb'"prompt_tokens"\s*:\s*(\d+)', tail[0])
+            if sent and used and status == 200:
+                self.model.diet.learn(sent, int(used[-1]))
+        except front.NoAnswer as e:
+            self.refuse(502, "no answer from the model at %s (%s)" % (self.model.url, e))
+        finally:
+            up.close()
 
-        def do_POST(self):
-            if self.shut():
-                return
-            if not self.allowed():
-                return self.refuse(401, "unknown key")
-            n = self.headers.get("Content-Length", "")
-            if not n.isdigit() or int(n) > users.MAX_BODY:
-                return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
-            data, sent, messages, counted = self.rfile.read(int(n)), 0, None, False
-            if self.path.split("?")[0].endswith("/chat/completions"):
-                try:
-                    body = json.loads(data)
-                    messages = body["messages"]
-                    t0 = time.monotonic()
-                    with diet.lock:
-                        reading["asking"] = reading.get("asking", 0) + 1
-                    counted = True
-                    asks_now()
-                    less, what = diet.shorten(messages)
-                    if less is not messages:
-                        data = json.dumps(dict(body, messages=less)).encode()
-                    sent = sum(len(text_of(m)) for m in less) + len(json.dumps(body.get("tools") or ""))
-                    print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
-                except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
-                    messages = None
-            try:
-                self.relay("POST", data, sent)
-            finally:
-                if counted:
-                    with diet.lock:
-                        reading["asking"] -= 1
-            if messages:  # while the model has nothing to do and the user reads
-                diet.memory.want(pieces_of(messages, diet.lead(messages)))
-                self.close_now()
-                read_ahead(self.path, self.passed_on(), body, messages)
 
-        def close_now(self):
-            """the client has its answer; what follows is not its business"""
-            try:
-                self.wfile.flush()
-                self.connection.shutdown(socket.SHUT_WR)
-            except OSError:
-                pass
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
 
-        def passed_on(self):
-            return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
-                | front.forwarded(self.client_address[0])
 
-        def relay(self, method, data, sent=0):
-            up, tail = connect(), [b""]
-
-            def piece(chunk):
-                tail[0] = (tail[0] + chunk)[-4096:]
-
-            try:
-                status = front.pass_back(self, up, method, base + self.path, data, self.passed_on(), piece)
-                used = re.findall(rb'"prompt_tokens"\s*:\s*(\d+)', tail[0])
-                if sent and used and status == 200:
-                    diet.learn(sent, int(used[-1]))
-            except front.NoAnswer as e:
-                self.refuse(502, "no answer from the model at %s (%s)" % (url, e))
-            finally:
-                up.close()
-
-    class Server(ThreadingHTTPServer):
-        daemon_threads = True
-
-    return Server((address, port), Handler)
+def server(address, port, url, diet, open_door, ahead=True):
+    return Server((address, port), type("Handler", (Handler,), {"model": Model(url, diet, ahead), "open_door": open_door}))
 
 
 def embedding(port):

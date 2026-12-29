@@ -17,7 +17,6 @@ The first build also installs a git pre-commit hook, so that a commit holds the 
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 

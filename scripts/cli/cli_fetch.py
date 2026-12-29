@@ -34,6 +34,44 @@ def check_sha256(file, wanted):
     say("checksum ok: " + file)
 
 
+def fetch_deepseek(get, verify_only):
+    """the files of DeepSeek, if the disk has room for what is still missing"""
+    from launchlib import DEEPSEEK_DIR, DEEPSEEK_FILES, DEEPSEEK_REPO
+    if not verify_only:
+        os.makedirs(DEEPSEEK_DIR, exist_ok=True)
+        have = lambda file: os.path.getsize(DEEPSEEK_DIR + "/" + file) if os.path.isfile(DEEPSEEK_DIR + "/" + file) else 0
+        need, free = sum(max(size - have(file), 0) for file, size, _ in DEEPSEEK_FILES), shutil.disk_usage(DEEPSEEK_DIR).free
+        if need > free:
+            die("DeepSeek needs %.0f GB more in %s, only %.0f GB are free" % (need / 1e9, DEEPSEEK_DIR, free / 1e9))
+    for file, _, wanted in DEEPSEEK_FILES:
+        get(DEEPSEEK_REPO, file, DEEPSEEK_DIR)
+        check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
+
+
+def fetch_loops(verify_only):
+    """the two loop adapters, each with the file that names its checksum"""
+    for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
+        folder = "%s/models/loops/%s" % (ROOT, n)
+        for file in ("loop_adapter_mlx.json", "loop_adapter_mlx.safetensors"):
+            if not verify_only and not os.path.isfile(folder + "/" + file):
+                fetch("sliderforthewin/Looped-Qwen4-35B-A3B", "sushi/default_t%s/%s" % (n, file), folder, "1574631bdf25566d969a65292cc41234da4228c8")
+        check_sha256(folder + "/loop_adapter_mlx.safetensors", wanted)
+        with open(folder + "/loop_adapter_mlx.json") as f:
+            if json.load(f).get("sha256") != wanted:
+                die("the two files in %s do not belong together: delete them and download them again" % folder)
+
+
+def fetch_glimmer15_tokenizer(get):
+    """the tokenizer of Meta's packed repository, for the engine of "glimmer15 build" """
+    folder = MUSE_DIR + "/packed-int4"
+    for file in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+        get("meta-models/Muse-Glimmer-1.5-30B-INT4", file, folder)
+    check_sha256(folder + "/tokenizer.json", "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d")
+    for file, wanted in (("tokenizer_config.json", "1423a32f774322ffa8d7158c45783a7f3c2bc66a"), ("chat_template.jinja", "57cf3bfd886ecc129d2a8e529c76fb7c83942915")):
+        if output(["git", "hash-object", folder + "/" + file]) != wanted:
+            die("wrong checksum: delete %s/%s and download it again" % (folder, file))
+
+
 def download(args):
     cards()
     name = args[0] if args else ""
@@ -64,13 +102,7 @@ def download(args):
         check_sha256(args[2] if len(args) > 2 and args[2] else MUSE_DIR + "/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf", "53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff")
     elif name == "muse-glimmer15":  # the engine of "glimmer15 build": muse-fast's model file, and the tokenizer of Meta's packed repo
         muse_fast_file()
-        folder = MUSE_DIR + "/packed-int4"
-        for file in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
-            get("meta-models/Muse-Glimmer-1.5-30B-INT4", file, folder)
-        check_sha256(folder + "/tokenizer.json", "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d")
-        for file, wanted in (("tokenizer_config.json", "1423a32f774322ffa8d7158c45783a7f3c2bc66a"), ("chat_template.jinja", "57cf3bfd886ecc129d2a8e529c76fb7c83942915")):
-            if output(["git", "hash-object", folder + "/" + file]) != wanted:
-                die("wrong checksum: delete %s/%s and download it again" % (folder, file))
+        fetch_glimmer15_tokenizer(get)
     elif name == "muse-dflash":
         fetch("meta-models/Muse-Glimmer-1.5-30B-GGUF", "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", MUSE_DIR)
     elif name == "muse-fast":  # both Apache 2.0
@@ -78,16 +110,7 @@ def download(args):
         get("ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM", os.path.basename(MUSE_DRAFT_SMALL))
         check_sha256(MUSE_DRAFT_SMALL, "e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f")
     elif name == "deepseek":  # for "rusting run --deepseek"
-        from launchlib import DEEPSEEK_DIR, DEEPSEEK_FILES, DEEPSEEK_REPO
-        if not verify_only:
-            os.makedirs(DEEPSEEK_DIR, exist_ok=True)
-            have = lambda file: os.path.getsize(DEEPSEEK_DIR + "/" + file) if os.path.isfile(DEEPSEEK_DIR + "/" + file) else 0
-            need, free = sum(max(size - have(file), 0) for file, size, _ in DEEPSEEK_FILES), shutil.disk_usage(DEEPSEEK_DIR).free
-            if need > free:
-                die("DeepSeek needs %.0f GB more in %s, only %.0f GB are free" % (need / 1e9, DEEPSEEK_DIR, free / 1e9))
-        for file, _, wanted in DEEPSEEK_FILES:
-            get(DEEPSEEK_REPO, file, DEEPSEEK_DIR)
-            check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
+        fetch_deepseek(get, verify_only)
     elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
         get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
         check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
@@ -96,15 +119,7 @@ def download(args):
         get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)
         check_sha256(folder + "/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", "100ba4d5f1bcc919d419416a03ae137d26d902785e11f52207d28cbfbf97c637")
     elif name == "loops":  # Looped-Qwen4 2.2 (MIT), for "rusting run --loops 2|3"
-        for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
-            folder = "%s/models/loops/%s" % (ROOT, n)
-            for file in ("loop_adapter_mlx.json", "loop_adapter_mlx.safetensors"):
-                if not verify_only and not os.path.isfile(folder + "/" + file):
-                    fetch("sliderforthewin/Looped-Qwen4-35B-A3B", "sushi/default_t%s/%s" % (n, file), folder, "1574631bdf25566d969a65292cc41234da4228c8")
-            check_sha256(folder + "/loop_adapter_mlx.safetensors", wanted)
-            with open(folder + "/loop_adapter_mlx.json") as f:
-                if json.load(f).get("sha256") != wanted:
-                    die("the two files in %s do not belong together: delete them and download them again" % folder)
+        fetch_loops(verify_only)
     elif name == "vision":  # Qwen4's image reader, for "rusting run"
         folder = ROOT + "/models/vision"
         if not verify_only and not os.path.isfile(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf"):

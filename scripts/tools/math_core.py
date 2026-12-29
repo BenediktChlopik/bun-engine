@@ -967,7 +967,7 @@ def series_sum(f, n, a, b):
 
 def line(us, vs):
     """v = a + b u, least squares"""
-    n, mu, mv = len(us), sum(us) / len(us), sum(vs) / len(vs)
+    mu, mv = sum(us) / len(us), sum(vs) / len(vs)
     spread = sum((u - mu) ** 2 for u in us)
     b = sum((u - mu) * (v - mv) for u, v in zip(us, vs)) / spread if spread else 0
     return mv - b * mu, b

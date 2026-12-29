@@ -74,37 +74,24 @@ def run_ud(quant, args):
     become([BANTAM + "/run.sh", "--quant", quant, *ours, "--", *extra])
 
 
-def llama_run(args):
-    """llama.cpp with Bantam's planner on the GPU; --quant UD-...: an ordinary quant, else AitherZeal with its experts on the boards"""
-    cards()
-    for i in range(len(args) - 1):
-        if args[i] == "--":
-            break
-        if args[i] == "--quant" and args[i + 1] != QUANT:
-            run_ud(args[i + 1], args[:i] + args[i + 2:])
-    n_cards = cards()
-    if not check_plugin(quiet=True):
-        sys.exit(1)
-    if not os.path.isfile(gguf_model()):
-        die("model not found: %s (set MODEL=...)" % gguf_model())
-    if not os.path.isfile(TRUNK):
-        die("no trunk file yet: bun-engine split-model")
-    fpga, hot = "", ""
-    if n_cards:
-        if not os.path.isdir(images()):
-            die("no expert images in %s: CARDS=%d bun-engine pack" % (images(), n_cards))
-        fpga = "--fpga --fpga-cards %d --fpga-images %s --fpga-chunks 32" % (n_cards, images())
-        if n_cards == 1:  # one board: the CPU computes 4 of the 8 chosen experts meanwhile
-            fpga += " --fpga-moe-host-share " + env("CPU_EXPERTS", "4")
-        hot = hotness()
-        if re.search(r"\s", images()):
-            die("the image path must not contain spaces: " + images())
-    else:
+def board_settings(n_cards):
+    """(the plugin's settings for the boards, the file that ranks the experts); ("", "") without a board: the experts run on the CPU"""
+    if not n_cards:
         say("warning : no FPGA board (CARDS=0): the experts run on the CPU")
-    binary = llama_bin()
-    os.environ.update(GGML_BACKEND_PATH=PLUGIN, BUN_ENGINE_EXPERTS=gguf_model(), BUN_ENGINE_FPGA=fpga, BUN_ENGINE_HOTNESS=hot,
-                      BUN_ENGINE_THREADS=threads(), BUN_ENGINE_SPIN_US=env("BUN_ENGINE_SPIN_US", "2000"),  # llama.cpp computes no experts on the CPU
-                      Q4_MODELS=RUNS + "/models", Q4_BIN=binary)
+        return "", ""
+    if not os.path.isdir(images()):
+        die("no expert images in %s: CARDS=%d bun-engine pack" % (images(), n_cards))
+    fpga = "--fpga --fpga-cards %d --fpga-images %s --fpga-chunks 32" % (n_cards, images())
+    if n_cards == 1:  # one board: the CPU computes 4 of the 8 chosen experts meanwhile
+        fpga += " --fpga-moe-host-share " + env("CPU_EXPERTS", "4")
+    hot = hotness()
+    if re.search(r"\s", images()):
+        die("the image path must not contain spaces: " + images())
+    return fpga, hot
+
+
+def aitherzeal_words(args):
+    """(the words for Bantam, the words behind "--", was --dry-run among them); what AitherZeal cannot do is refused"""
     ours, extra, dry, i = [], [], False, 0
     refused = {"--mtp": "AitherZeal ships without a draft head (MTP); --mtp needs --quant UD-IQ3_XXS or another Unsloth quant",
                "--dflash": "AitherZeal has no DFlash2 draft model; --dflash needs --quant UD-IQ3_XXS or another Unsloth quant",
@@ -123,11 +110,12 @@ def llama_run(args):
         else:
             ours.append(word)
         i += 1
-    # no expert ever goes to VRAM; the -ot rule matches nothing, it makes llama.cpp read GGML_BACKEND_PATH
-    extra = ["-ot", "^bun-engine-load-hook$=CPU", "--moe-cache-mib", "0"] + extra
+    return ours, extra, dry
 
-    # Bantam plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
-    # it still leaves the borrowed amount free, otherwise plan without borrowing.
+
+def lend_cache_memory(ours, extra):
+    """Bantam plans ~1000 MiB of VRAM for its expert cache, which is unused here. Offer it that much more; keep the plan only if
+    it still leaves the borrowed amount free, otherwise plan without borrowing."""
     display, credit = int(env("Q4_DISPLAY_MIB", "500")), 1000
 
     def plan(mib):
@@ -144,11 +132,10 @@ def llama_run(args):
         os.environ["Q4_DISPLAY_MIB"] = str(display)
         if "plan    :" not in plan(display):
             die("Bantam found no memory plan for this GPU: try a smaller context, e.g. --ctx 131072")
-    where = "%d FPGA board(s), %s" % (n_cards, images()) if fpga else "CPU, %s threads" % threads()
-    say("experts : %s; everything else: Bantam on the GPU" % where)
-    if dry:
-        ours.append("--dry-run")
-    # Bantam does not know the size of our experts: drop its (harmless) complaints about them
+
+
+def drop_complaints():
+    """Bantam does not know the size of our experts: drop its (harmless) complaints about them, from what this process prints from now on"""
     quiet = (r"/^warning : AitherZeal experts do not fit/d; /^  File " + '"<string>"' + r", line 1$/d; /import sys; sys.exit(0 if  <= /d; "
              r"/^ *\^*$/d; /^SyntaxError: invalid syntax$/d")
     pipes = []
@@ -160,6 +147,37 @@ def llama_run(args):
     for write, target in pipes:
         os.dup2(write, target)
         os.close(write)
+
+
+def llama_run(args):
+    """llama.cpp with Bantam's planner on the GPU; --quant UD-...: an ordinary quant, else AitherZeal with its experts on the boards"""
+    cards()
+    for i in range(len(args) - 1):
+        if args[i] == "--":
+            break
+        if args[i] == "--quant" and args[i + 1] != QUANT:
+            run_ud(args[i + 1], args[:i] + args[i + 2:])
+    n_cards = cards()
+    if not check_plugin(quiet=True):
+        sys.exit(1)
+    if not os.path.isfile(gguf_model()):
+        die("model not found: %s (set MODEL=...)" % gguf_model())
+    if not os.path.isfile(TRUNK):
+        die("no trunk file yet: bun-engine split-model")
+    fpga, hot = board_settings(n_cards)
+    binary = llama_bin()
+    os.environ.update(GGML_BACKEND_PATH=PLUGIN, BUN_ENGINE_EXPERTS=gguf_model(), BUN_ENGINE_FPGA=fpga, BUN_ENGINE_HOTNESS=hot,
+                      BUN_ENGINE_THREADS=threads(), BUN_ENGINE_SPIN_US=env("BUN_ENGINE_SPIN_US", "2000"),  # llama.cpp computes no experts on the CPU
+                      Q4_MODELS=RUNS + "/models", Q4_BIN=binary)
+    ours, extra, dry = aitherzeal_words(args)
+    # no expert ever goes to VRAM; the -ot rule matches nothing, it makes llama.cpp read GGML_BACKEND_PATH
+    extra = ["-ot", "^bun-engine-load-hook$=CPU", "--moe-cache-mib", "0"] + extra
+    lend_cache_memory(ours, extra)
+    where = "%d FPGA board(s), %s" % (n_cards, images()) if fpga else "CPU, %s threads" % threads()
+    say("experts : %s; everything else: Bantam on the GPU" % where)
+    if dry:
+        ours.append("--dry-run")
+    drop_complaints()
     small_caches()
     become([BANTAM + "/run.sh", "--quant", QUANT, *ours, "--", *extra])
 

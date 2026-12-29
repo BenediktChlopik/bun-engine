@@ -122,6 +122,82 @@ def usual_engine(name):
     return {"muse": "muse", "embed": "embed", "speak": "speak", "fpga": "fpga", "aitherzeal": "fpga"}.get(name) or (pools_module().STANDARD if name.startswith("qwen") else None)
 
 
+def add_copy(cfg, name, got, extra):
+    """pool add NAME --like OTHER: one more name for the server of that model"""
+    if set(got) - {"like", "off", "no-wait"} or extra:
+        die("--like takes no other settings: the copy runs on the server of that model")
+    m = {"like": got["like"]}
+    if got["like"] not in cfg["pools"]:
+        die("no model \"%s\" to copy" % got["like"])
+    base = {k: v for k, v in cfg["pools"][got["like"]].items() if k != "off"}
+    checked({"gpu_pools": cfg["gpu_pools"], "pools": {got["like"]: base, name: m}})
+    if got.get("off"):
+        m["off"] = True
+    else:
+        cfg["pools"][got["like"]].pop("off", None)
+    cfg["pools"][name] = m
+    say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
+    return apply(cfg, [got["like"]], "no-wait" not in got)
+
+
+def add_elsewhere(cfg, name, got, extra):
+    """pool add NAME --url URL | --among A,B: nothing that runs on this PC"""
+    m = {"among": got["among"].split(",")} if "among" in got else {"url": got["url"], **{k: got[k] for k in ("key", "model") if k in got}}
+    if set(got) - ({"among"} if "among" in got else {"url", "key", "model"}) - {"off", "no-wait"} or extra:
+        die("--among takes no other settings" if "among" in got else "--url takes only --key and --model beside it")
+    if got.get("off"):
+        m["off"] = True
+    cfg["pools"][name] = m
+    checked(cfg)
+    say("added   : %s, %s" % (name, "a name for " + " and ".join(m["among"]) if "among" in m else "the server at " + m["url"]))
+    return apply(cfg, waits="no-wait" not in got)
+
+
+def engine_of(cfg, name, got, extra):
+    """(the engine of a new model, the words for it): what was asked for, else what its name says, and llama.cpp where only that can do it"""
+    if got.get("engine") in ("llama", "llama.cpp"):
+        del got["engine"]
+        got["llama"] = True
+    engine = got.get("engine") or ("strata" if "label" in got else usual_engine(name))  # files of one's own are a matter of Strata's setup
+    if "llama" in got:
+        if "engine" in got or engine not in (None, "muse", pools_module().STANDARD):
+            die("--llama is Qwen4 or Muse on llama.cpp; it goes with no --engine, and not with the name %s" % name)
+        engine = engine if engine == "muse" else "cluster"
+        extra = extra if engine == "muse" else pools_module().llama_args(extra)
+    elif engine == "muse" and "engine" not in got:
+        theirs = [x for x in ("--vram", "--boards") if x[2:] in got or x[2:] in cfg["gpu_pools"].get(got.get("pool"), {})] + engine_choice().foreign(before_dashes(extra), muse=True)
+        if theirs:
+            say("engine  : llama.cpp, because of %s" % " ".join(theirs))
+        else:
+            engine, extra = pools_module().STANDARD, ["--muse"] + extra
+    if not engine:
+        die("which engine? --engine %s; Qwen4 on llama.cpp: --llama" % ", ".join(pools_module().ENGINES))
+    return engine, extra
+
+
+def cards_and_boards(cfg, name, m, engine, got):
+    """where a new model runs: the pool or the cards that were named, else the first card no loaded model is on; the boards of this PC for an engine that wants them"""
+    if engine in ("board", "fpga") and "boards" not in got:
+        found = pools_module().this_pc()[1]
+        if not found and engine == "board":
+            die("%s needs an FPGA board in the pool, and this PC has none; on the CPU: --engine fpga" % name)
+        if found:
+            got["boards"] = str(found)
+    if "pool" in got and "gpus" in got:
+        die("--pool or --gpus, not both")
+    if "pool" in got:
+        if got["pool"] not in cfg["gpu_pools"]:
+            die("no pool \"%s\": bun-engine pool group %s --gpus 0" % (got["pool"], got["pool"]))
+        m["gpus"] = got["pool"]
+    elif "gpus" in got:
+        m["gpus"] = numbers(got["gpus"], "--gpus")
+    elif engine in ("muse", "strata", "rusting", "cluster"):
+        here = list(pools_module().this_pc()[0] or [])
+        busy = set().union(*(cards_of(cfg, other) for other in cfg["pools"].values() if not other.get("off")))
+        if here:  # the first card no loaded model is on; all taken: the first one, and the plan says what to do
+            m["gpus"] = [next((c for c in here if c not in busy), here[0])]
+
+
 @command("pool add", "add a model to the pool and load it: muse, qwen..., a .gguf file", args=[arg("MODEL", hint="muse")],
          options=[opt("like", "NAME", "Copy of (shares that model, as one more user)", hint="qwen"),
                   opt("url", "URL", "A server on another PC", hint="http://192.168.1.20:8080"), opt("key", "KEY", "Key of the pool there", hint="none"),
@@ -146,67 +222,12 @@ def model_add(names, got, extra):
     if name in cfg["pools"]:
         die("there is a model \"%s\" already: bun-engine pool remove %s first" % (name, name))
     if "like" in got:
-        if set(got) - {"like", "off", "no-wait"} or extra:
-            die("--like takes no other settings: the copy runs on the server of that model")
-        m = {"like": got["like"]}
-        if got["like"] not in cfg["pools"]:
-            die("no model \"%s\" to copy" % got["like"])
-        base = {k: v for k, v in cfg["pools"][got["like"]].items() if k != "off"}
-        checked({"gpu_pools": cfg["gpu_pools"], "pools": {got["like"]: base, name: m}})
-        if got.get("off"):
-            m["off"] = True
-        else:
-            cfg["pools"][got["like"]].pop("off", None)
-        cfg["pools"][name] = m
-        say("added   : model %s, a copy of %s%s" % (name, got["like"], ", not loaded" if got.get("off") else ""))
-        return apply(cfg, [got["like"]], "no-wait" not in got)
-    if "url" in got or "among" in got:  # nothing that runs on this PC
-        m = {"among": got["among"].split(",")} if "among" in got else {"url": got["url"], **{k: got[k] for k in ("key", "model") if k in got}}
-        if set(got) - ({"among"} if "among" in got else {"url", "key", "model"}) - {"off", "no-wait"} or extra:
-            die("--among takes no other settings" if "among" in got else "--url takes only --key and --model beside it")
-        if got.get("off"):
-            m["off"] = True
-        cfg["pools"][name] = m
-        checked(cfg)
-        say("added   : %s, %s" % (name, "a name for " + " and ".join(m["among"]) if "among" in m else "the server at " + m["url"]))
-        return apply(cfg, waits="no-wait" not in got)
-    if got.get("engine") in ("llama", "llama.cpp"):
-        del got["engine"]
-        got["llama"] = True
-    engine = got.get("engine") or ("strata" if "label" in got else usual_engine(name))  # files of one's own are a matter of Strata's setup
-    if "llama" in got:
-        if "engine" in got or engine not in (None, "muse", pools_module().STANDARD):
-            die("--llama is Qwen4 or Muse on llama.cpp; it goes with no --engine, and not with the name %s" % name)
-        engine = engine if engine == "muse" else "cluster"
-        extra = extra if engine == "muse" else pools_module().llama_args(extra)
-    elif engine == "muse" and "engine" not in got:
-        theirs = [x for x in ("--vram", "--boards") if x[2:] in got or x[2:] in cfg["gpu_pools"].get(got.get("pool"), {})] + engine_choice().foreign(before_dashes(extra), muse=True)
-        if theirs:
-            say("engine  : llama.cpp, because of %s" % " ".join(theirs))
-        else:
-            engine, extra = pools_module().STANDARD, ["--muse"] + extra
-    if not engine:
-        die("which engine? --engine %s; Qwen4 on llama.cpp: --llama" % ", ".join(pools_module().ENGINES))
+        return add_copy(cfg, name, got, extra)
+    if "url" in got or "among" in got:
+        return add_elsewhere(cfg, name, got, extra)
+    engine, extra = engine_of(cfg, name, got, extra)
     m = {"engine": engine}
-    if engine in ("board", "fpga") and "boards" not in got:
-        found = pools_module().this_pc()[1]
-        if not found and engine == "board":
-            die("%s needs an FPGA board in the pool, and this PC has none; on the CPU: --engine fpga" % name)
-        if found:
-            got["boards"] = str(found)
-    if "pool" in got and "gpus" in got:
-        die("--pool or --gpus, not both")
-    if "pool" in got:
-        if got["pool"] not in cfg["gpu_pools"]:
-            die("no pool \"%s\": bun-engine pool group %s --gpus 0" % (got["pool"], got["pool"]))
-        m["gpus"] = got["pool"]
-    elif "gpus" in got:
-        m["gpus"] = numbers(got["gpus"], "--gpus")
-    elif engine in ("muse", "strata", "rusting", "cluster"):
-        here = list(pools_module().this_pc()[0] or [])
-        busy = set().union(*(cards_of(cfg, other) for other in cfg["pools"].values() if not other.get("off")))
-        if here:  # the first card no loaded model is on; all taken: the first one, and the plan says what to do
-            m["gpus"] = [next((c for c in here if c not in busy), here[0])]
+    cards_and_boards(cfg, name, m, engine, got)
     for key in ("vram", "cores", "boards"):
         if key in got:
             m[key] = numbers(got[key], "--" + key)[0]

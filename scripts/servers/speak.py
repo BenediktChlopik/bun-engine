@@ -233,95 +233,98 @@ class Speaker:
 
 # ---- the server
 
+class Handler(BaseHTTPRequestHandler):
+    """/health, /v1/models, /v1/audio/voices and /v1/audio/speech. speaker is the model that speaks: handler() sets it"""
+    protocol_version = "HTTP/1.1"
+    timeout = 60  # a client that stops reading is dropped, or it would hold the model
+    speaker = None
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, kind, data):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def answer(self, code, value):
+        self.send(code, "application/json", json.dumps(value).encode())
+
+    def refuse(self, code, text):
+        self.close_connection = True  # an unread body must not be taken for the next request
+        self.answer(code, {"error": {"message": text, "type": "invalid_request_error" if code < 500 else "server_error"}})
+
+    def local(self):
+        """the name the client used has to be this PC: a foreign name that resolves to 127.0.0.1 is turned away"""
+        try:
+            return urlsplit("//" + self.headers.get("Host", "")).hostname in ("127.0.0.1", "localhost", "::1")
+        except ValueError:
+            return False
+
+    def do_GET(self):
+        if not self.local():
+            return self.refuse(403, "use http://127.0.0.1")
+        path = urlsplit(self.path).path
+        if path == "/health":
+            return self.answer(200, {"status": "ok"})
+        if path == "/v1/models":
+            return self.answer(200, {"object": "list", "data": [{"id": "neutts-mini-1", "object": "model"}]})
+        if path == "/v1/audio/voices":
+            return self.answer(200, {"voices": [{"id": n, "language": lang, "cloned": cloned} for n, (lang, cloned) in self.speaker.voices.items()]})
+        self.refuse(404, "not here")
+
+    def do_POST(self):
+        if not self.local():
+            return self.refuse(403, "use http://127.0.0.1")
+        n = self.headers.get("Content-Length", "")
+        if urlsplit(self.path).path != "/v1/audio/speech":
+            return self.refuse(404, "not here")
+        # JSON only: a web page elsewhere cannot send that to this PC without asking first, and nothing here says yes
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json" or not n.isdigit() or int(n) > 65536:
+            return self.refuse(400, "send JSON with Content-Type: application/json")
+        began = time.time()
+        try:
+            parts, voice, language, fmt = self.speaker.request(json.loads(self.rfile.read(int(n))))
+            chunks = self.speaker.chunks(parts, voice, language)
+            audio = next(chunks, b"")  # what is wrong with a request shows before the first audio
+        except (ValueError, FileNotFoundError) as e:
+            return self.refuse(400, str(e))
+        except Exception as e:
+            say("speech failed: %s: %s" % (type(e).__name__, e))
+            return self.refuse(500, str(e))
+        if not audio:
+            return self.refuse(500, "the model made no audio")
+        first, size = time.time() - began, len(audio)
+        try:
+            if fmt == "pcm":
+                self.send_response(200)
+                self.send_header("Content-Type", FORMATS[fmt][0])
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                while audio:
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(audio), audio))
+                    audio = next(chunks, b"")
+                    size += len(audio)
+                self.wfile.write(b"0\r\n\r\n")
+            else:
+                pcm = audio + b"".join(chunks)
+                size = len(pcm)
+                self.send(200, FORMATS[fmt][0], encode(pcm, fmt))
+        except Exception as e:  # the client is gone, or the model failed behind the first audio
+            self.close_connection = True  # without the last chunk the client sees that it is cut short
+            say("speech cut short: %s: %s" % (type(e).__name__, e))
+            return
+        finally:
+            chunks.close()
+        # the text itself stays out of the log
+        say("speech: %d characters, %s, %s: %.1f s of audio in %.1f s, the first after %.2f s"
+            % (sum(map(len, parts)), voice or "default voice", language, size / 2 / RATE, time.time() - began, first))
+
+
 def handler(speaker):
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        timeout = 60  # a client that stops reading is dropped, or it would hold the model
-
-        def log_message(self, *a):
-            pass
-
-        def send(self, code, kind, data):
-            self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def answer(self, code, value):
-            self.send(code, "application/json", json.dumps(value).encode())
-
-        def refuse(self, code, text):
-            self.close_connection = True  # an unread body must not be taken for the next request
-            self.answer(code, {"error": {"message": text, "type": "invalid_request_error" if code < 500 else "server_error"}})
-
-        def local(self):
-            """the name the client used has to be this PC: a foreign name that resolves to 127.0.0.1 is turned away"""
-            try:
-                return urlsplit("//" + self.headers.get("Host", "")).hostname in ("127.0.0.1", "localhost", "::1")
-            except ValueError:
-                return False
-
-        def do_GET(self):
-            if not self.local():
-                return self.refuse(403, "use http://127.0.0.1")
-            path = urlsplit(self.path).path
-            if path == "/health":
-                return self.answer(200, {"status": "ok"})
-            if path == "/v1/models":
-                return self.answer(200, {"object": "list", "data": [{"id": "neutts-mini-1", "object": "model"}]})
-            if path == "/v1/audio/voices":
-                return self.answer(200, {"voices": [{"id": n, "language": lang, "cloned": cloned} for n, (lang, cloned) in speaker.voices.items()]})
-            self.refuse(404, "not here")
-
-        def do_POST(self):
-            if not self.local():
-                return self.refuse(403, "use http://127.0.0.1")
-            n = self.headers.get("Content-Length", "")
-            if urlsplit(self.path).path != "/v1/audio/speech":
-                return self.refuse(404, "not here")
-            # JSON only: a web page elsewhere cannot send that to this PC without asking first, and nothing here says yes
-            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json" or not n.isdigit() or int(n) > 65536:
-                return self.refuse(400, "send JSON with Content-Type: application/json")
-            began = time.time()
-            try:
-                parts, voice, language, fmt = speaker.request(json.loads(self.rfile.read(int(n))))
-                chunks = speaker.chunks(parts, voice, language)
-                audio = next(chunks, b"")  # what is wrong with a request shows before the first audio
-            except (ValueError, FileNotFoundError) as e:
-                return self.refuse(400, str(e))
-            except Exception as e:
-                say("speech failed: %s: %s" % (type(e).__name__, e))
-                return self.refuse(500, str(e))
-            if not audio:
-                return self.refuse(500, "the model made no audio")
-            first, size = time.time() - began, len(audio)
-            try:
-                if fmt == "pcm":
-                    self.send_response(200)
-                    self.send_header("Content-Type", FORMATS[fmt][0])
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.end_headers()
-                    while audio:
-                        self.wfile.write(b"%x\r\n%s\r\n" % (len(audio), audio))
-                        audio = next(chunks, b"")
-                        size += len(audio)
-                    self.wfile.write(b"0\r\n\r\n")
-                else:
-                    pcm = audio + b"".join(chunks)
-                    size = len(pcm)
-                    self.send(200, FORMATS[fmt][0], encode(pcm, fmt))
-            except Exception as e:  # the client is gone, or the model failed behind the first audio
-                self.close_connection = True  # without the last chunk the client sees that it is cut short
-                say("speech cut short: %s: %s" % (type(e).__name__, e))
-                return
-            finally:
-                chunks.close()
-            # the text itself stays out of the log
-            say("speech: %d characters, %s, %s: %.1f s of audio in %.1f s, the first after %.2f s"
-                % (sum(map(len, parts)), voice or "default voice", language, size / 2 / RATE, time.time() - began, first))
-
-    return Handler
+    return type("Handler", (Handler,), {"speaker": speaker})
 
 
 def serve(a):
