@@ -1,6 +1,6 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 36 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 37 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
 others showed no gain above a noise of 6 to 8 %. **25 to 36 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
@@ -93,6 +93,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 31 | `STRATA_KEEP_TURNS=1`, set | with `--parallel` the next turn does not read the last reply again (up to now only without `--parallel`). A last message that you change or send again starts where its turn began: two such points a chat, 66 MB each | same bits |
 | 34 | `STRATA_KEEP_THINKING=1`, set | an earlier reply goes into the next prompt with the tokens the model wrote, so none of its [thinking](README.md#preserved-thinking) is read again. 1.9.1 cuts the text anew and reads the whole last reply again if one token comes out differently: over the Messages API after nearly every edit of a coding agent, because it sends the arguments of a tool call sorted by name | same words |
 | 34 | `--keep-thinking` (`STRATA_KEEP_THINKING=2`) | the same for a program that leaves the thinking out: the model sees it again, as Qwen4's template means it. The window fills faster | the model knows more |
+| 37 | `--shelf GB` (`STRATA_SHELF=DIR`, `STRATA_SHELF_GB`) | [what was read stays on the SSD](README.md#chats-on-the-ssd): after a restart, another model in between or too little `--cache-ram` a chat is loaded in place of being read again, and a new chat starts behind a system prompt that any chat had. 1.9.1's own `--prompt-cache` keeps five states and writes each of them whole after every prompt | meant to be the same as if the chat had gone on; **not tried yet** |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -170,6 +171,8 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 21 and 20 | points in a long prompt | with 20 they lie every 8,192 tokens instead of 4,096 |
 | 21 and 31 | points from which a chat goes on | 21 sets them inside a long prompt, 31 behind each turn |
 | 31 and 34 | the last reply on the next turn | 31 keeps its state, 34 makes the next prompt fit it |
+| 37 and 21, 31 | states from which a chat goes on | the longest one counts; 37 is only asked for what the RAM does not have |
+| 37 and 34 | replies after a restart | 37 keeps the replies' own tokens too, for 34 |
 | 31, 33 and 35, 36 | a second PC | with `--rpc` a reply's state is not kept (the other PC has room for one state, and that is the history's) and no chat drafts beside others: `rusting run --rpc` sets neither switch |
 | 24 and 33 | several chats that write | 33 only counts while one chat writes, 24 from two on |
 | 32 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 32 it is 8,192 unless you set it |
@@ -227,6 +230,10 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **34:** three turns of a chat with thinking on the server with the tiny model ([`run.py turns`](tests/standin_cuda/run.py)). For a program that sends the thinking back, the second turn read 50 of 188 tokens: only the new message and the marks
   around it. Without the patch it read 90, because it read the whole short reply again. Over the Messages API: 49 instead of 89. For a program that leaves the thinking out, with `--keep-thinking`: 50 instead of 72. With `--parallel 4` the same numbers. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
+
+- **37:** the files by themselves: a chat that goes on after a restart, at every kind of length, from a shorter state in RAM, with a changed message, behind a shared system prompt; the limit of the folder; damaged, cut and missing files; a disk that takes no more;
+  the replies' tokens after a restart (17 tests of `src/shelf.rs` and `src/replies.rs`, run outside the engine). **What puts them into the engine compiles and has not been run:** neither its test (`cargo test the_shelf_gives_a_chat_back`), nor
+  [`run.py restart`](tests/standin_cuda/run.py), nor a card.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
   kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.

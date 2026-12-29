@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -125,6 +126,19 @@ with tempfile.TemporaryDirectory() as d:
     check("earlier replies keep the model's own tokens", "STRATA_KEEP_THINKING=1" in out, out)
     code, out = rusting("run", "--keep-thinking")
     check("--keep-thinking: also the thinking that a program leaves out", "STRATA_KEEP_THINKING=2" in out, out)
+    check("chats are not kept on the SSD unless asked", "STRATA_SHELF" not in out and "shelf" not in out, out)
+    for name, more, env in (("--shelf", ("--shelf", "1.5"), {}), ("RUSTING_SHELF", (), {"RUSTING_SHELF": "1.5"})):
+        code, out = rusting("run", *more, **env)
+        check(name + ": chats stay on the SSD, with the tokens of their replies", "STRATA_SHELF=%s/state/shelf STRATA_SHELF_GB=1.5" % d in out and "STRATA_KEEP_THINKING=1" in out and "unencrypted" in out, out)
+    code, out = rusting("run", "--shelf", "0", RUSTING_SHELF="5")
+    check("--shelf 0: not this time", "STRATA_SHELF" not in out, out)
+    code, out = rusting("run", "--shelf", "1000000")
+    size = re.search(r"STRATA_SHELF_GB=([\d.]+)", out)
+    check("never the whole disk", size and float(size[1]) <= shutil.disk_usage(d).free / 2**30 - 9 or "too full" in out, out)
+    code, out = rusting("run", "--shelf", "2", "--rpc", "192.168.1.9:7000")
+    check("not over the network", code != 0 and "--shelf do not work with --rpc" in out, out)
+    code, out = rusting("run", "--rpc", "192.168.1.9:7000", RUSTING_SHELF="2")
+    check("... and the variable is passed over there", code == 0 and "STRATA_SHELF" not in out, out)
     code, out = rusting("run", "--", "--prompt-cache", "/tmp/x")
     check("not with a cache on the disk, which outlives the tokens", "KEEP_THINKING" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="15.5")
@@ -313,8 +327,8 @@ with tempfile.TemporaryDirectory() as d:
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
-          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33", "34")]
-          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on"], str(ends) + out)
+          and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33", "34", "37")]
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on", "only with --shelf"], str(ends) + out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)

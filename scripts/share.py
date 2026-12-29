@@ -245,6 +245,7 @@ def current():
 
 
 def run(argv):
+    os.environ.setdefault("STRATA_SHELF_END", "0")  # with --shelf: a game does not wait until the last words are on the SSD
     o = options(argv)
     name, host = "muse" if "--muse" in o.args else ENGINES[o.engine], os.environ.get("Q4_HOST") or "127.0.0.1"
     model = {"engine": o.engine, "gpus": [o.gpu], **({"args": o.args} if o.args else {})}

@@ -45,6 +45,7 @@ import engine_choice  # noqa: E402
 from tune import free_port, run_once  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.pop("RUSTING_SHELF", None)  # reading is what is measured, so nothing may come from the SSD
 OUT = os.environ.get("MEASURE_DIR") or ROOT + "/runs/measure"
 LAUNCH = shlex.split(os.environ.get("MEASURE_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace it
 MODELS = os.environ.get("MEASURE_MODELS") or ROOT + "/models/muse-glimmer-1.5"  # the tests replace it

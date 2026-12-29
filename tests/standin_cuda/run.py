@@ -23,6 +23,10 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py turns ENGINE [-- engine options]
            its server and three turns of a chat with thinking, for a program that sends the thinking back, one that leaves it out, and one that
            speaks the Messages API: how many tokens each turn reads. Compare STRATA_KEEP_THINKING=0, 1 and 2 (patch 34)
+       run.py restart ENGINE [-- engine options]
+           its server with STRATA_SHELF (patch 37): two turns of a chat with a system prompt, then the server ends, and another one goes on with
+           the third turn and with a new chat behind the same system prompt. Beside it the same requests to one server without the shelf:
+           how many tokens each reads, and whether the answers are the same
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -44,6 +48,7 @@ import json
 import os
 import random
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -160,6 +165,34 @@ def turns(program, model, env, options):
             print("%-19s tokens read: turn 1 %s, turn 2 %s, turn 3 %s" % (way, *read))
 
 
+def restart(program, model, env, options):
+    r = random.Random(7)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    system, asked, other = {"role": "system", "content": words(400)}, [words(12), words(6), words(6)], words(9)
+    env = dict(env, STRATA_KEEP_THINKING="1")
+    env.setdefault("STRATA_FIXED_EXPERTS", "1")
+
+    def turn(send, said, text):
+        said.append({"role": "user", "content": text})
+        a = send("/v1/chat/completions", {"messages": said, "max_tokens": 24, "temperature": 0, "ignore_eos": True, "thinking_budget": 16})
+        said.append(a["choices"][0]["message"])
+        return a["timings"]["prompt_n"], a["timings"]["prompt_n"] + a["timings"]["cache_n"], json.dumps(said[-1], sort_keys=True)
+
+    def ask(env, parts):
+        said, got = [system], []
+        for i, part in enumerate(parts):
+            with server(program, model, env, options, "restart%d" % i, 4096) as send:
+                for job in part:
+                    got.append(turn(send, said, asked[job]) if job is not None else turn(send, [system], other))
+        return got
+
+    shutil.rmtree(OUT + "/shelf", ignore_errors=True)
+    one = ask(dict(env), [[0, 1, 2, None]])
+    two = ask(dict(env, STRATA_SHELF=OUT + "/shelf", STRATA_SHELF_EVERY="256"), [[0, 1], [2, None]])
+    for name, a, b in zip(("turn 1", "turn 2", "turn 3", "new chat"), one, two):
+        print("%-8s one server read %d of %d tokens, with a restart before turn 3: %d of %d. %s" % (name, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
+
+
 def pictures(program, model, env, options):
     sys.path.insert(0, HERE)
     import projector
@@ -233,13 +266,13 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
-    if what in ("users", "turns", "pictures"):
+    if what in ("users", "turns", "restart", "pictures"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

@@ -1093,7 +1093,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1191,9 +1191,36 @@ Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in it
 - **What that saves:** 10,000 tokens take about 29 seconds to read on a GTX 1660, 12 on an RTX 2060 and 10 on an RTX 3060, calculated from the speeds in this README. Now the next turn only reads your new message.
 - **`start rusting` does it by itself.** `bin/bun-engine start rusting --keep-thinking` also gives back thinking that your program leaves out. It fills the window faster, and stops when less than an eighth of it is free.
 - **Check:** `bin/bun-engine logs rusting` says for every request `prompt=... tok (... cached)`. Only your new message should be missing in the second number.
-- **After a restart** of the server a chat is read once anew, as before.
+- **After a restart** of the server a chat is read once anew, unless it [stays on the SSD](#chats-on-the-ssd).
 - **The thinking itself does not get faster by this.** To keep it short: `"reasoning_effort": "low"` in a request, or for all of them `start rusting -- --reasoning-effort low` or `-- --thinking-budget 4096`. Answers to hard questions can get worse.
 - Counted with a tiny model on a simulated card, never run on a real one.
+
+###### Chats on the SSD
+
+After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.1 reads the whole chat again. With our [patch 37](RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:
+
+```bash
+bin/bun-engine rusting build                 # once, after the update
+bin/bun-engine start rusting --shelf 8       # up to 8 GB in runs/rusting/shelf. check: "shelf   : what was read stays in ..."
+export RUSTING_SHELF=8                       # or for every start, also of the pool
+```
+
+| Known text | read again on a GTX 1660 | from the SSD |
+|---|---:|---:|
+| system prompt and tools of a coding agent, 20,000 tokens | 1 to 2 minutes | under 1 s |
+| chat of 30,000 tokens | 1.5 to 3 minutes | about 1 s |
+| chat of 160,000 tokens | 7 to 17 minutes | 1 to 4 s |
+
+**Calculated, not measured:** 154 to 366 tok/s ([measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)), a window in 8 bits (10.4 KB a token, half of that in 4 bits) and 66 MB of state, SSDs with 0.5 to 2 GB a second.
+
+- **New text is not read faster.** There the card is the limit; `rusting tune` finds the best settings for it.
+- **A new chat** with the same system prompt starts behind that prompt, also after a restart. If your program writes the time or another changing word at the start of it, everything behind that word is read anew.
+- **What is written:** the window in blocks of 1,024 tokens, each once, and the 66 MB of state when 4,096 tokens are new and at the end. If the PC goes off without a stop, up to 4,096 tokens and the last reply are read again.
+- **Room:** what you did not use for longest goes first, and 10 GB of the disk stay free. Another model file, `--kv` or LoRA starts its own shelf. You can delete the folder while the server is stopped.
+- **The chats lie there unencrypted,** readable for your user. That is one reason why it is off unless you ask for it.
+- **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
+- Not for chats with pictures, not for one model on two PCs, and `rusting tune` and `measure` leave it off.
+- **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
 
 ###### What we built from it
 
@@ -4150,7 +4177,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       `tests/strata_tu11x_check.py` now links the header from two files, so this is caught without a GPU.
 - [ ] **Baseline:** `strata setup`, `strata tune`, `measure qwen`. `tune` tries `STRATA_PROMPT_ATTN_OLD=1` with the ready-made engine; patches
       06 and 07 are only in our own build (`strata build`, then `strata tune --own`).
-- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are thirty-four [patches](patches/rustingstrata/README.md) from five forks, a pull request, sixteen papers, Strata and the engine's own AMD part, each its own
+- [ ] **RustingStrata faster** ([findings](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)): built are thirty-seven [patches](patches/rustingstrata/README.md) from five forks, a pull request, sixteen papers, Strata and the engine's own AMD part, each its own
       switch, and `rusting tune` tries them. Those of the [memory plan for 6 GB](#rusting-patches) are on by default there. **Open: all of it on a card.** `rusting build`, `rusting tune` (a night), `rusting check`; the report lists what each switch gave.
       Then: drop what gives nothing, and turn on by default what helps on both cards. Not built: LiteTopK, loading experts early for CCAMoE, and a fixed set of the most used experts in RAM (needs a higher `ulimit -l`, and Linux keeps what is used often anyway).
 - [ ] **RustingStrata for several users, and faster prompts** ([what is built](#several-users-at-once-and-faster-prompts-which-papers-fit)): six papers as patches 19 to 24, off unless asked. **Open: all of it on a card.** `rusting tune` measures them with 2, 4 and 8 chats.
@@ -4754,6 +4781,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
+  (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
 - **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
 - **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
   It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.

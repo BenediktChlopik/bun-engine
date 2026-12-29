@@ -1,0 +1,1387 @@
+bun-engine: STRATA_SHELF=DIR, what was read of a chat stays on the SSD (src/shelf.rs). 1.9.1 reads a chat again from its first token after a
+restart, after another model, and when --cache-ram had no room for it; its own --prompt-cache keeps the last five states and writes each of them
+whole after every prompt. Here the K/V is cut into blocks of 1024 tokens, a file each, named by a hash of all tokens up to its end: chats with
+the same start share them, and a turn that goes on writes only the new ones. The recurrent state can only be taken up where a copy of it was
+kept, so it is a file of its own, written once 4096 tokens are new (STRATA_SHELF_EVERY), at the end of a system prompt, inside a long prompt,
+when a chat has to leave the RAM and when the server ends (STRATA_SHELF_END=0: not then). A prompt starts from the longest state that fits,
+also behind what the slot or --cache-ram has. STRATA_SHELF_GB (8) is the limit for all models; what was not used for longest goes first. Files
+are written by a thread under another name first, carry their tokens and a checksum for every piece, and one that does not fit is deleted and
+the prompt is read. With STRATA_KEEP_THINKING (patch 34) the replies' own tokens are kept there, too, because the text of a reply alone need not
+give them again. Text prompts on one or more local cards; not for chats with pictures, not with --rpc. Off unless asked.
+The files hold the chats, unencrypted, for the user that runs the server only.
+The idea is Marconi's (arXiv 2411.19379), prefix caching for models with recurrent layers; the code is ours, for RustingStrata 1.9.1 by Vasyl
+Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+Checked: shelf.rs and replies.rs by themselves (17 tests). The rest compiles; its test in src/gpu_model/prefill.rs and "run.py restart"
+have not been run, and nothing has run on a card.
+
+diff --git a/docs/USAGE.md b/docs/USAGE.md
+index db46c4af16c4e9fde0607f9d331643a7c83a6a41..ee5cf41c81e4a8e757775d1aa7cd2648c0d92ab9 100644
+--- a/docs/USAGE.md
++++ b/docs/USAGE.md
+@@ -666,6 +666,12 @@ reports it as `usage.prompt_tokens_details.cached_tokens`.
+   `<model>-<hash>.stratapc` file per model path so switching models keeps each model's cache. Each file is only read
+   by the same model layout, `--kv` and device split; an incompatible or unreadable existing file is left untouched.
+   With `--cache-ram 0` it parks up to 2048 MB per model.
++- `STRATA_SHELF=DIR` (bun-engine) keeps every conversation on the SSD, up to `STRATA_SHELF_GB` (8) for all models. A
++  prompt goes on from there after a restart, a model switch, or when `--cache-ram` had no room for it. Only new rows are
++  written, in blocks of 1024 tokens that conversations with the same start share, and the recurrent state once
++  `STRATA_SHELF_EVERY` (4096) tokens are new and when the server ends (`STRATA_SHELF_END=0`: not then). What was not
++  used for longest is deleted first. The files hold the conversations: only their owner can read the folder. Text
++  prompts of models with an expert cache or on one or more local cards; not with `--rpc`.
+ - With customer keys, each key reuses only its own cached conversations. See [HOSTING.md](HOSTING.md).
+ 
+ ### Slot save and restore
+diff --git a/src/gguf.rs b/src/gguf.rs
+index c043c1faf1ceed271515a30488dbba796ab818af..041466f295ca2c4f05726cc13e868726480b9688 100644
+--- a/src/gguf.rs
++++ b/src/gguf.rs
+@@ -1149,6 +1149,20 @@ fn preload_ple_should_start(enabled: bool, on_net_fs: bool, mapped: u64, len: u6
+     enabled && !on_net_fs && preload_ple_fits(mapped, len, budget)
+ }
+ 
++impl Gguf {
++    /// bun-engine: a number for what is in the files, wherever they lie: their lengths and 64 samples of each.
++    pub fn sample_id(&self) -> u64 {
++        self.files.iter().fold(self.files.len() as u64, |h, (m, _)| {
++            let n = m.0.len();
++            let at = |i: usize| (n.saturating_sub(4096) as u128 * i as u128 / 63) as usize;
++            (0..64).fold(fnv1a64(&[h.to_le_bytes(), (n as u64).to_le_bytes()].concat()), |h, i| {
++                let a = at(i);
++                h.rotate_left(5) ^ crate::shelf::checksum(&m.0[a..(a + 4096).min(n)])
++            })
++        })
++    }
++}
++
+ /// FNV-1a, 64-bit: a stable hash (the std hasher is not stable across versions).
+ pub fn fnv1a64(bytes: &[u8]) -> u64 {
+     let mut h: u64 = 0xcbf29ce484222325;
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9f775907d 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1255,6 +1255,8 @@ pub struct GpuModel<'a> {
+     pub cache_ram: usize,
+     /// Optional disk path for persisting `parked` / `saved` conversation states across restarts (Warm Start).
+     pub prompt_cache_path: Option<std::path::PathBuf>,
++    /// bun-engine: what was read, on the SSD (`open_shelf`).
++    shelf: Option<crate::shelf::Shelf>,
+     ctx: usize,
+     pub pos: usize,
+     /// Scratch name and final row of the latest plain forward. No extra copy during inference.
+@@ -2655,7 +2657,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+@@ -4409,6 +4411,7 @@ impl<'a> GpuModel<'a> {
+             crate::detail!("reply cache: kept {} tokens ({} of reply, {drop} trailing dropped)", ids.len(), fed.len() - drop);
+             (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids, self.owner, self.cvec_enabled());
+             self.reply_kept = true;
++            self.shelf_saved(false, crate::shelf::every());
+             return Ok(());
+         } else { (fed, row) };
+         // The draft head: the entries of the drafts accepted last (made from draft hidden states) are redone from
+@@ -4430,6 +4433,7 @@ impl<'a> GpuModel<'a> {
+         crate::detail!("reply cache: kept {} tokens ({} of reply)", ids.len(), fed.len());
+         (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids, self.owner, self.cvec_enabled());
+         self.reply_kept = true;
++        self.shelf_saved(false, crate::shelf::every());
+         Ok(())
+     }
+ 
+@@ -4736,6 +4740,193 @@ impl<'a> GpuModel<'a> {
+         Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec }))
+     }
+ 
++    /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
++    /// read again. After the settings that a state depends on. Not for chats with images, a sliding window or `--rpc`.
++    pub fn open_shelf(&mut self) -> anyhow::Result<()> {
++        crate::shelf::asked().map_or(Ok(()), |(dir, most)| self.open_shelf_in(&dir, most))
++    }
++
++    pub(super) fn open_shelf_in(&mut self, dir: &std::path::Path, most: u64) -> anyhow::Result<()> {
++        ensure!(self.rpc.is_empty(), "not with --rpc");
++        let lora = self.m.loras.iter().map(|l| {
++            let mut v: Vec<_> = l.entries.iter().map(|(n, e)| (n, e.rank, e.a.iter().chain(&e.b).flatten().map(|x| x.to_bits()).fold(0u32, |h, x| h.rotate_left(5) ^ x))).collect();
++            v.sort_unstable();
++            format!("{} {} {v:?}", l.scale, l.alpha)
++        }).collect::<Vec<_>>();
++        let kv = ["STRATA_KV_K", "STRATA_KV_V"].map(|v| std::env::var(v).unwrap_or_default());
++        let id = crate::gguf::fnv1a64(format!("{} {} {:?} {kv:?} {lora:?}", self.m.w.g.sample_id(), self.prompt_cache_fingerprint(), self.shelf_layout()).as_bytes());
++        let s = crate::shelf::Shelf::open(dir, id, most).with_context(|| dir.display().to_string())?;
++        crate::say!("shelf: chats stay readable in {}, up to {:.1} GB", dir.display(), most as f64 / (1u64 << 30) as f64);
++        self.shelf = Some(s);
++        Ok(())
++    }
++
++    /// The buffers of a state, as the shelf's files hold them.
++    fn shelf_layout(&self) -> crate::shelf::Layout {
++        crate::shelf::Layout(self.parts().map(|q| crate::shelf::Part {
++            slots: q.slot_lens(), kv: q.kv_bufs().iter().map(|(b, r)| b.len() / r).collect(),
++            head: q.head_kv().map_or((0, 0), |(h, k, v)| (k.len() / h.rows, v.len() / h.rows)),
++        }).collect())
++    }
++
++    fn shelf_chain(owner: u64, cvec: bool, ids: &[u32]) -> Vec<u64> { crate::shelf::chain(owner.rotate_left(1) ^ u64::from(cvec), ids) }
++
++    /// Put the state after `ids` on the shelf, if `least` tokens or more are new to it: the saved state of the current slot, whose rows are
++    /// in its K/V, or `pk`. `start`: the state of a system prompt. The files are written by a thread.
++    fn shelf_put(&self, ids: &[u32], owner: u64, cvec: bool, start: bool, least: usize, pk: Option<&Parked>) -> anyhow::Result<()> {
++        use crate::shelf::{BLOCK, blocks, two};
++        let Some(shelf) = &self.shelf else { return Ok(()) };
++        // An image's rows have hashes in place of tokens, and their positions do not count up by one.
++        let n = ids.len();
++        if self.tail().drafts_off.is_some() || ids.iter().any(|&t| t as usize >= self.m.cfg.n_vocab) { return Ok(()); }
++        let hs = Self::shelf_chain(owner, cvec, ids);
++        if !shelf.wants(&hs, least) { return Ok(()); }
++        // Rows a..b of every K/V buffer, and of the draft head's where it has them all.
++        let rows = |a: usize, b: usize| -> anyhow::Result<Vec<Vec<u8>>> {
++            let mut out = vec![];
++            for (i, q) in self.parts().enumerate() {
++                let head = q.head_kv().map(|(h, k, v)| (h, k, v, k.len() / h.rows, v.len() / h.rows));
++                match pk {
++                    None => {
++                        for (buf, r) in q.kv_bufs() { let w = buf.len() / r; out.push(q.gpu.get::<u8>(buf, w * a, w * (b - a))?); }
++                        // The last token's row comes with the next token: `restore_state` puts the head before it.
++                        match head.filter(|(h, ..)| h.drop <= a && b - h.drop <= h.rows && b.min(n - 1) <= h.pos) {
++                            Some((h, k, v, wk, wv)) => for (x, w) in [(k, wk), (v, wv)] { out.push(q.gpu.get::<u8>(x, w * (a - h.drop), w * (b - a))?); },
++                            None => out.extend([vec![], vec![]]),
++                        }
++                    }
++                    Some(p) => {
++                        let c = &p.parts[i];
++                        out.extend(c.kv.iter().map(|d| { let w = d.len() / n; d[w * a..w * b].to_vec() }));
++                        match c.head.as_ref().zip(head).filter(|((d, k, _), (.., wk, _))| *d <= a && k.len() >= wk * (b - d)) {
++                            Some(((d, k, v), (.., wk, wv))) => out.extend([k[wk * (a - d)..wk * (b - d)].to_vec(), v[wv * (a - d)..wv * (b - d)].to_vec()]),
++                            None => out.extend([vec![], vec![]]),
++                        }
++                    }
++                }
++            }
++            Ok(out)
++        };
++        let state = || -> anyhow::Result<Vec<Vec<u8>>> {
++            let mut out = vec![];
++            for (i, q) in self.parts().enumerate() {
++                match pk {
++                    None => {
++                        out.push(two(q.saved_ple_prev));
++                        for b in q.slot() { out.push(q.gpu.get::<u8>(b, 0, b.len())?); }
++                    }
++                    Some(p) => { out.push(two(p.parts[i].ple_prev)); out.extend(p.parts[i].slot.iter().cloned()); }
++                }
++            }
++            out.extend(rows(blocks(n) * BLOCK, n)?);
++            Ok(out)
++        };
++        shelf.put(ids, &hs, start, &mut |i| rows(i * BLOCK, (i + 1) * BLOCK), &mut { state })
++    }
++
++    /// `shelf_put` for the saved state of the current slot. A shelf that fails costs no answer.
++    pub(super) fn shelf_saved(&self, start: bool, least: usize) {
++        if self.shelf.is_none() || self.saved_ids.is_empty() || self.saved_pos != self.saved_ids.len() || self.windowed(self.cur) { return; }
++        if let Err(e) = self.shelf_put(&self.saved_ids, self.saved_owner, self.saved_cvec, start, least, None) { crate::say!("shelf: {e:#}"); }
++    }
++
++    /// `shelf_put` for a parked state, before it is gone.
++    fn shelf_parked(&self, p: &Parked) {
++        if self.shelf.is_none() || !self.parked_fits(p) { return; }
++        if let Err(e) = self.shelf_put(&p.ids, p.owner, p.cvec, p.sys, crate::shelf::LEAST, Some(p)) { crate::say!("shelf: {e:#}"); }
++    }
++
++    /// Everything that only this process has, before it ends or the model goes; waits for the SSD.
++    pub fn shelf_all(&mut self) {
++        if self.shelf.is_none() || !crate::shelf::at_end() { return; }
++        let _more = crate::shelf::hold();
++        let t0 = std::time::Instant::now();
++        let cur = self.cur;
++        for s in 0..self.slots().max(1) { self.use_slot(s); self.shelf_saved(false, crate::shelf::LEAST); }
++        self.use_slot(cur);
++        for p in &self.parked { self.shelf_parked(p); }
++        self.shelf.as_ref().unwrap().settle();
++        crate::detail!("shelf: all written in {:.1} s", t0.elapsed().as_secs_f64());
++    }
++
++    /// After `cache_begin`, which left the current slot at `known` tokens of this prompt: go on from a longer state on the shelf, if there
++    /// is one. Returns the tokens that need not be read.
++    pub(super) fn shelf_begin(&mut self, tokens: &[u32], keep: usize, known: usize) -> anyhow::Result<usize> {
++        if self.shelf.is_none() || keep < known + crate::shelf::LEAST || self.windowed(self.cur) || !self.rpc.is_empty() || self.tail().drafts_off.is_some() { return Ok(known); }
++        let t0 = std::time::Instant::now();
++        let ids = &tokens[..keep];
++        let hs = Self::shelf_chain(self.owner, self.cvec_enabled(), ids);
++        let shelf = self.shelf.take().unwrap();
++        let mut touched = false;
++        let r = match shelf.find(&hs, known + crate::shelf::LEAST - 1) {
++            Some(f) => self.shelf_load(&shelf, &f, ids, &hs, known, &mut touched).map(|()| f.n),
++            None => Ok(known),
++        };
++        self.shelf = Some(shelf);
++        match r {
++            Ok(n) => {
++                if n > known { crate::say!("shelf: {} of {} tokens from the SSD in {:.1} s", n - known, tokens.len(), t0.elapsed().as_secs_f64()); }
++                Ok(n)
++            }
++            Err(e) => {
++                crate::say!("shelf: {e:#}; the prompt is read");
++                if !touched { return Ok(known); }
++                self.reset()?;
++                Ok(0)
++            }
++        }
++    }
++
++    /// The current slot's state becomes `f`. Its rows before `known` are those of `ids` already. `touched`: it is no longer what it was.
++    fn shelf_load(&mut self, shelf: &crate::shelf::Shelf, f: &crate::shelf::Found, ids: &[u32], hs: &[u64], known: usize, touched: &mut bool) -> anyhow::Result<()> {
++        use crate::shelf::{BLOCK, Run, blocks};
++        let (n, last, from) = (f.n, blocks(f.n), known / BLOCK);
++        let layout = self.shelf_layout();
++        let head = self.parts().map(|q| q.head_kv().map_or(0, |(h, ..)| h.win)).max().unwrap_or(0);
++        // The draft head has no rows from before in the order needed: those that it keeps are read, also where the K/V is there.
++        let head_from = if head > 0 { n.saturating_sub(head) / BLOCK } else { last };
++        let mut runs: Vec<Run> = self.parts().map(|_| Run::default()).collect();
++        let mut state = vec![];
++        let lay = &layout;
++        let take = |i: usize, k: usize| i == usize::MAX || if lay.is_head(k) { i >= head_from } else { i >= from };
++        shelf.load(f, ids, hs, from.min(head_from), &take, &mut |i, pieces| {
++            let Some(i) = i else {
++                let ok = lay.state(&pieces).and_then(|(_, rest)| lay.rows(rest, n - last * BLOCK, true)).is_some();
++                ensure!(ok, "a state of another layout");
++                *touched = true;
++                self.branches.retain(|b| b.ids.len() <= known);
++                self.kv_need(self.cur, n)?;
++                // A slot that never saved has no buffers to take the state yet.
++                if self.saved.is_empty() { self.save_state()?; }
++                state = pieces;
++                return Ok(());
++            };
++            let cut = lay.rows(&pieces, BLOCK, i >= from).context("a block of another layout")?;
++            for ((q, (kv, h)), run) in self.parts().zip(cut).zip(&mut runs) {
++                if i >= from { for ((b, r), d) in q.kv_bufs().iter().zip(kv) { q.gpu.put(d, b, b.len() / r * i * BLOCK)?; } }
++                run.add(i * BLOCK, BLOCK, &h[0], &h[1]);
++            }
++            Ok(())
++        })?;
++        let (slots, rest) = layout.state(&state).context("a state of another layout")?;
++        let tail = layout.rows(rest, n - last * BLOCK, true).context("a state of another layout")?;
++        let mut rows = None;
++        let (owner, cvec) = (self.owner, self.cvec_enabled());
++        let mut q = Some(&mut *self);
++        for (((two, slot), (kv, h)), mut run) in slots.into_iter().zip(tail).zip(runs) {
++            let Some(m) = q else { break };
++            for (b, d) in m.slot().iter().zip(slot) { m.gpu.put(d, b, 0)?; }
++            for ((b, r), d) in m.kv_bufs().iter().zip(kv) { m.gpu.put(d, b, b.len() / r * last * BLOCK)?; }
++            run.add(last * BLOCK, n - last * BLOCK, &h[0], &h[1]);
++            if m.mtp.is_some() { rows = run.take(n, head).map(|(d, k, v)| (d, Rows::from(k), Rows::from(v))); }
++            (m.saved_pos, m.saved_ple_prev, m.saved_ids, m.saved_owner, m.saved_cvec) = (n, two, ids[..n].to_vec(), owner, cvec);
++            q = m.next.as_deref_mut();
++        }
++        self.reply_kept = false;
++        self.restore_state()?;
++        self.tail_mut().head_restore(rows)
++    }
++
+     fn insert_parked(&mut self, mut pk: Parked) {
+         // A system-prompt state stays when a longer conversation that starts with it is parked. Only a state of the
+         // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
+@@ -4749,7 +4940,9 @@ impl<'a> GpuModel<'a> {
+         }
+         self.trim_branches();
+         let (mut dropped, mut total) = (0, self.parked_bytes());
+-        while total > self.cache_ram && self.parked.pop().is_some() {
++        while total > self.cache_ram && let Some(p) = self.parked.pop() {
++            self.shelf_parked(&p);
++            drop(p);
+             (dropped, total) = (dropped + 1, self.parked_bytes());
+         }
+         crate::detail!("park: {} states, {total} of {} B, {dropped} evicted", self.parked.len(), self.cache_ram);
+@@ -4778,6 +4971,8 @@ impl<'a> GpuModel<'a> {
+                 self.persist_parked();
+                 return Ok(());
+             }
++            // The reply has no room in RAM.
++            self.shelf_saved(false, crate::shelf::LEAST);
+             self.unstash()?;
+         }
+         self.park()
+@@ -4789,6 +4984,8 @@ impl<'a> GpuModel<'a> {
+         if let Some(pk) = self.snapshot_saved(self.cache_ram)? {
+             self.insert_parked(pk);
+             self.persist_parked();
++        } else {
++            self.shelf_saved(false, crate::shelf::LEAST);
+         }
+         Ok(())
+     }
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 425f8e044e2a6fa2a3eb9a94f09582398baf8742..707c7aada88fd853c5e90a3c4bb3366367f8af14 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -827,12 +827,14 @@ impl GpuModel<'_> {
+         self.reset_shortlist();
+         self.note_short_tokens(tokens);
+         let reused = self.cache_begin(tokens, keep)?;
++        let reused = self.shelf_begin(tokens, keep, reused)?;
+         crate::term::reused(reused);
+         if !self.pf_nested { self.pf_total = tokens.len(); }
+         self.pf_new = tokens.len() - reused;
+         if sys > reused {
+             self.prefill_with(&tokens[reused..sys], between)?;
+             self.stash(&tokens[..sys])?;
++            self.shelf_saved(true, crate::shelf::LEAST);
+         }
+         let from = reused.max(sys);
+         if keep > from {
+@@ -841,12 +843,15 @@ impl GpuModel<'_> {
+             self.prefill_with(&tokens[from..keep], &mut |g| {
+                 if g.pos >= last + *super::CKPT_EVERY && g.pos < keep && !g.mid_wave {
+                     g.save_branch(&tokens[..g.pos])?;
++                    // A long prompt that is cut off is not lost.
++                    if g.saved_pos == g.pos { g.shelf_saved(false, 4 * crate::shelf::every()); }
+                     last = g.pos;
+                 }
+                 between(g)
+             })?;
+             self.save_state()?;
+             (self.saved_ids, self.saved_owner, self.saved_cvec) = (tokens[..keep].to_vec(), self.owner, self.cvec_enabled());
++            self.shelf_saved(false, crate::shelf::every());
+             if let Err(e) = self.sync_saved_to_prompt_cache() {
+                 crate::say!("warning: could not save prompt cache: {e:#}");
+             }
+@@ -2757,6 +2762,73 @@ mod tests {
+         assert!(p.parts.iter().flat_map(|p| p.rows()).all(|r| r.len() == r.all.len()));
+     }
+ 
++    /// bun-engine, `shelf`: another process goes on from a chat that this one has read, with every byte of its state and rows.
++    #[test]
++    fn the_shelf_gives_a_chat_back_after_a_restart() {
++        for k in [0, 2] {
++            let path = write_tiny_mtp_gguf(&format!("shelf{k}"), k);
++            let gg = Gguf::open(&path.0).unwrap();
++            let m = Model::load(&gg).unwrap();
++            let dir = std::env::temp_dir().join(format!("strata_shelf_gm_{}_{k}", std::process::id()));
++            let _ = std::fs::remove_dir_all(&dir);
++            let vocab = m.cfg.n_vocab as u32;
++            let ids: Vec<u32> = (0..2700u32).map(|i| i.wrapping_mul(7919) % vocab).collect();
++            let new = || {
++                let mut gm = GpuModel::load(&m, StubBackend::new(), 4096, 64, 0, k).unwrap();
++                gm.short = 1;
++                gm.cache_ram = 64 << 20;
++                gm.open_shelf_in(&dir, 1 << 30).unwrap();
++                gm
++            };
++            // Bytes that say where they belong: the stub computes nothing.
++            let fill = |gm: &GpuModel, by: u8| for b in gm.slot().into_iter().chain(gm.kv_bufs().into_iter().map(|x| x.0)) {
++                gm.gpu.put(&(0..b.len()).map(|i| (i / 3) as u8 ^ (i >> 9) as u8 ^ by).collect::<Vec<u8>>(), b, 0).unwrap();
++            };
++            let want = {
++                let mut gm = new();
++                gm.save_state().unwrap();
++                gm.kv_need(0, 2700).unwrap();
++                fill(&gm, 1);
++                gm.pos = 2500;
++                (gm.saved_ids, gm.saved_pos, gm.saved_ple_prev) = (ids[..2500].to_vec(), 2500, [5, -1]);
++                if let Some(h) = gm.mtp.as_mut() { h.pos = 2499; }
++                gm.shelf_all();
++                gm.snapshot_saved(usize::MAX).unwrap().unwrap()
++            };
++            let same = |gm: &GpuModel| {
++                let got = gm.snapshot_saved(usize::MAX).unwrap().unwrap();
++                assert_eq!((gm.pos, &got.ids, got.parts[0].ple_prev), (2500, &want.ids, [5, -1]));
++                assert!(got.parts[0].slot == want.parts[0].slot, "the recurrent state");
++                assert!(got.parts[0].kv.iter().zip(&want.parts[0].kv).all(|(a, b)| a[..] == b[..]), "the rows");
++            };
++            let mut gm = new();
++            assert_eq!(gm.shelf_begin(&ids, 2600, 0).unwrap(), 2500);
++            same(&gm);
++            // From tokens that the slot has already: their rows are not touched, the others come from the file.
++            gm.reset().unwrap();
++            gm.kv_need(0, 2700).unwrap();
++            fill(&gm, 1);
++            for (b, r) in gm.kv_bufs() { let w = b.len() / r; gm.gpu.put(&vec![0u8; w * 400], b, w * 2100).unwrap(); }
++            assert_eq!(gm.shelf_begin(&ids, 2600, 1100).unwrap(), 2500);
++            same(&gm);
++            // Whole prompts: nothing is read twice, and another chat or a short gain is read as before.
++            let mut gm = new();
++            assert_eq!(gm.prefill_cached(&ids, 0, 2690).unwrap().1, 2500);
++            assert_eq!(gm.prefill_cached(&ids[1..], 0, 2690).unwrap().1, 0);
++            assert_eq!(gm.shelf_begin(&ids, 2690, 2400).unwrap(), 2400);
++            // A damaged file: the prompt is read.
++            drop(gm);
++            for e in std::fs::read_dir(std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path()).unwrap().flatten() {
++                let mut b = std::fs::read(e.path()).unwrap();
++                let n = b.len();
++                b[n - 1] ^= 1;
++                std::fs::write(e.path(), b).unwrap();
++            }
++            assert_eq!(new().prefill_cached(&ids, 0, 2690).unwrap().1, 0);
++            let _ = std::fs::remove_dir_all(&dir);
++        }
++    }
++
+     #[test]
+     fn prompt_cache_keeps_the_reply_when_cache_ram_holds_one_state() {
+         // `--cache-ram` room for the kept reply's state but not for it and the history before it as well: the reply
+diff --git a/src/lib.rs b/src/lib.rs
+index a2a09d70d00fbd2e6b57d3688d6191559f6a1a46..00c85147a4bf7cd6ff1befcee08551b81f089669 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -37,6 +37,7 @@ pub mod serve;
+ pub mod serve_rules;
+ pub mod run_ahead;
+ pub mod replies;
++pub mod shelf;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/main.rs b/src/main.rs
+index 938ce5b2aa6eec5cf737531d4d0472c88a796f53..4dcec435ae278b9b1ec8c8257c2e602a5d53a243 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -736,6 +736,7 @@ impl Runner<'_> {
+             if let Err(e) = g.sync_saved_to_prompt_cache() {
+                 say!("warning: could not save prompt cache: {e:#}");
+             }
++            g.shelf_all();
+             for p in g.parts() { if let Some(c) = &p.cache { c.save_profile()?; } }
+         }
+         Ok(())
+@@ -1345,6 +1346,7 @@ impl Engine {
+                 say!("warning: could not load prompt cache {}: {e:#}", path.display());
+             }
+         }
++        if let Err(e) = g.open_shelf() { say!("warning: no shelf for chats: {e:#}"); }
+         Ok(Runner::Gpu(Box::new(g)))
+     }
+     /// Connect to the `--rpc` workers and load the first layers on them, split with the local devices `bk` by
+@@ -4127,7 +4129,11 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+                 std::thread::sleep(Duration::from_millis(200));
+                 if !stop.load(Relaxed) { continue; }
+                 let n = oc.load(Relaxed);
+-                if n == 0 { std::thread::sleep(Duration::from_millis(200)); if oc.load(Relaxed) == 0 { std::thread::sleep(Duration::from_secs(3)); say!("stopped"); std::process::exit(0); } }
++                if n == 0 { std::thread::sleep(Duration::from_millis(200)); if oc.load(Relaxed) == 0 {
++                    std::thread::sleep(Duration::from_secs(3));
++                    // bun-engine: what goes to the SSD (`shelf`), up to a minute.
++                    for _ in 0..600 { if !rusting_strata::shelf::busy() { break; } std::thread::sleep(Duration::from_millis(100)); }
++                    say!("stopped"); std::process::exit(0); } }
+                 else { say!("stopping: {n} requests to finish"); std::thread::sleep(Duration::from_secs(5)); }
+             });
+             std::thread::spawn(move || for (i, conn) in listener.incoming().enumerate() {
+diff --git a/src/replies.rs b/src/replies.rs
+index e8e2d6d79b1da5bf4286345842938dabc4a7c688..1020a73f53b8ef5d126d3074ceb211e5911785b8 100644
+--- a/src/replies.rs
++++ b/src/replies.rs
+@@ -22,7 +22,7 @@ pub fn asked() -> u8 {
+     *ASKED
+ }
+ 
+-pub static KEPT: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
++pub static KEPT: LazyLock<Mutex<Replies>> = LazyLock::new(|| Mutex::new(crate::shelf::log_path().map_or_else(Replies::default, |p| Replies::lasting(&p))));
+ 
+ struct Reply {
+     /// Whose it is: the key's number and the model.
+@@ -37,6 +37,25 @@ struct Reply {
+ }
+ 
+ impl Reply {
++    /// The reply as bytes for `shelf::log_add`, and back.
++    fn record(&self) -> Vec<u8> {
++        let mut b: Vec<u8> = [self.of.0, self.of.1, self.at as u64, self.hash, self.full.len() as u64, self.bare.as_ref().map_or(u64::MAX, |t| t.len() as u64)].iter().flat_map(|x| x.to_le_bytes()).collect();
++        b.extend_from_slice(self.full.as_bytes());
++        b.extend_from_slice(self.bare.as_deref().unwrap_or("").as_bytes());
++        self.ids.iter().for_each(|t| b.extend_from_slice(&t.to_le_bytes()));
++        b
++    }
++    fn of_record(b: &[u8]) -> Option<Reply> {
++        let (h, b) = b.split_at_checked(48)?;
++        let w: Vec<u64> = h.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
++        let (full, b) = b.split_at_checked(w[4] as usize)?;
++        let (bare, b) = b.split_at_checked(if w[5] == u64::MAX { 0 } else { w[5] as usize })?;
++        if b.is_empty() || b.len() % 4 != 0 { return None; }
++        let text = |t: &[u8]| String::from_utf8(t.to_vec()).ok();
++        Some(Reply { of: (w[0], w[1]), at: w[2] as usize, hash: w[3], full: text(full)?, bare: if w[5] == u64::MAX { None } else { Some(text(bare)?) },
++            ids: b.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect() })
++    }
++
+     fn bytes(&self) -> usize { self.full.len() + self.bare.as_ref().map_or(0, String::len) + 4 * self.ids.len() }
+ }
+ 
+@@ -45,7 +64,7 @@ impl Reply {
+ pub struct Span { pub from: usize, pub to: usize, pub ids: Arc<[u32]>, /** Its thinking is not in the text. */ pub restored: bool }
+ 
+ #[derive(Default)]
+-pub struct Replies { list: VecDeque<Reply>, bytes: usize }
++pub struct Replies { list: VecDeque<Reply>, bytes: usize, /** Where they outlive the server (`shelf`). */ log: Option<std::path::PathBuf> }
+ 
+ /// FNV-1a, taken up where it was left.
+ fn hash(mut h: u64, text: &[u8]) -> u64 {
+@@ -65,6 +84,22 @@ impl Replies {
+         let Some(full) = part(full).filter(|f| !f.is_empty() && !ids.is_empty()) else { return };
+         let bare = bare.and_then(part).filter(|b| *b != full);
+         let r = Reply { of, at: prompt.len(), hash: hash(SEED, prompt.as_bytes()), full, bare, ids: ids.into() };
++        if let Some(p) = &self.log && let Err(e) = crate::shelf::log_add(p, &r.record()) {
++            crate::say!("shelf: {}: {e}; replies are not written to the SSD anymore", p.display());
++            self.log = None;
++        }
++        self.add(r);
++    }
++
++    /// The replies that an earlier run kept in the file at `path`; new ones are added there.
++    pub fn lasting(path: &std::path::Path) -> Replies {
++        let mut k = Replies::default();
++        for r in crate::shelf::log_read(path, MOST).iter().filter_map(|b| Reply::of_record(b)) { k.add(r); }
++        k.log = Some(path.to_path_buf());
++        k
++    }
++
++    fn add(&mut self, r: Reply) {
+         // The same words in the same place: the later tokens count.
+         if let Some(i) = self.list.iter().position(|x| (x.of, x.at, x.hash) == (r.of, r.at, r.hash) && x.full == r.full) {
+             self.bytes -= self.list.remove(i).unwrap().bytes();
+@@ -182,6 +217,27 @@ mod tests {
+         assert_eq!(k.list.len(), 2);
+     }
+ 
++    /// After a restart the replies are there, with the same tokens; what is not a reply in the file is passed over.
++    #[test]
++    fn they_outlive_the_server() {
++        let p = std::env::temp_dir().join(format!("strata-replies-{}.log", std::process::id()));
++        let _ = std::fs::remove_file(&p);
++        let (one, two) = (chat(&[], "one"), chat(&[("one", "why", "Yes")], "two"));
++        {
++            let mut k = Replies::lasting(&p);
++            k.keep(A, &one, &chat(&[("one", "why", "Yes")], ""), Some(&chat(&[("one", "", "Yes")], "")), &[7, 8]);
++            k.keep(A, &two, &chat(&[("one", "why", "Yes"), ("two", "", "N\u{f6}")], ""), None, &[9]);
++            k.keep(A, &one, &chat(&[("one", "why", "Yes")], ""), Some(&chat(&[("one", "", "Yes")], "")), &[5]);
++        }
++        crate::shelf::log_add(&p, b"something else").unwrap();
++        let k = Replies::lasting(&p);
++        let _ = std::fs::remove_file(&p);
++        assert_eq!(k.list.len(), 2);
++        let s = k.find(A, &chat(&[("one", "why", "Yes"), ("two", "", "N\u{f6}")], "three"), false);
++        assert_eq!(s.iter().map(|s| s.ids.to_vec()).collect::<Vec<_>>(), [vec![5], vec![9]]);
++        assert_eq!(k.find(A, &chat(&[("one", "", "Yes")], "two"), true).len(), 1, "and without the thinking");
++    }
++
+     /// The oldest go first when there is no more room.
+     #[test]
+     fn the_oldest_go_first() {
+diff --git a/src/shelf.rs b/src/shelf.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..48c27e7d9d921db9021bea0bfd2fb63f12167d7b
+--- /dev/null
++++ b/src/shelf.rs
+@@ -0,0 +1,809 @@
++//! bun-engine, `STRATA_SHELF=DIR`: what has been read of a chat lies on the SSD, so that a restart, another model in between or too little
++//! RAM does not cost the time to read it again.
++//!
++//! A chat's K/V only grows at its end. It is cut into blocks of `BLOCK` tokens, a file each, named by a hash over all tokens up to its
++//! end: chats with the same start share the files, and a turn that goes on writes only what is new. The recurrent state has one value
++//! for the whole text before it, so a chat can only go on where a copy of it was kept: a state file, with the rows behind the last whole
++//! block. The idea is Marconi's (arXiv 2411.19379), prefix caching for models with recurrent layers.
++//!
++//! This module knows files and tokens only. What the pieces of a file are is up to `GpuModel` (`gpu_model.rs`, `shelf_put` and
++//! `shelf_begin`). A file is written under another name first, carries the tokens it is for and a checksum for each piece, and is
++//! deleted when either does not fit.
++use std::collections::HashSet;
++use std::fs::File;
++use std::io::{self, Read, Seek, SeekFrom, Write};
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
++use std::sync::{Arc, Condvar, LazyLock, Mutex};
++use std::time::SystemTime;
++
++/// Tokens of a block. A multiple of the four that share a key of the search index.
++pub const BLOCK: usize = 1024;
++/// Of the states inside a chat the first of every `APART` tokens stays, and the last two.
++const APART: usize = 16384;
++/// Bytes that wait for the SSD at most (or one file, if that is larger).
++const WAITING: usize = 192 << 20;
++const MAGIC: &[u8; 8] = b"BUNSHLF1";
++const MORE: &str = "tmp";
++
++/// `STRATA_SHELF=DIR`, `STRATA_SHELF_GB=N` (8).
++pub fn asked() -> Option<(PathBuf, u64)> {
++    let dir = std::env::var_os("STRATA_SHELF").filter(|v| !v.is_empty())?;
++    let gb = std::env::var("STRATA_SHELF_GB").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(8.0);
++    (gb > 0.0).then(|| (dir.into(), (gb * (1u64 << 30) as f64) as u64))
++}
++
++/// Tokens that must be new before a state is written (`STRATA_SHELF_EVERY=N`, 4096). A state of Qwen4 has 66 MB, so not after every
++/// short turn; when a chat leaves the RAM or the server ends, `LEAST` counts.
++pub fn every() -> usize {
++    static N: LazyLock<usize> = LazyLock::new(|| std::env::var("STRATA_SHELF_EVERY").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(4096));
++    *N
++}
++/// Fewer tokens are read again faster than they are worth a state.
++pub const LEAST: usize = 512;
++
++fn mix(a: u64, b: u64) -> u64 {
++    let m = u128::from(a) * u128::from(b);
++    m as u64 ^ (m >> 64) as u64
++}
++
++/// Item `i` is the hash of the tokens `..=i`, with whose chat it is in `seed`.
++pub fn chain(seed: u64, ids: &[u32]) -> Vec<u64> {
++    let mut h = mix(seed ^ 0x9e3779b97f4a7c15, 0xe7037ed1a0b428db);
++    ids.iter().map(|&t| { h = mix(h ^ (u64::from(t) + 0xa0761d6478bd642f), 0x8ebc6af09c88c6e3); h }).collect()
++}
++
++/// Four lanes of eight bytes: several GB a second, so that it does not hold up a fast SSD.
++pub fn checksum(b: &[u8]) -> u64 {
++    const K: [u64; 4] = [0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9, 0x85ebca77c2b2ae63];
++    let mut l = K;
++    let mut it = b.chunks_exact(32);
++    for c in &mut it {
++        for (j, l) in l.iter_mut().enumerate() {
++            let w = u64::from_le_bytes(c[8 * j..8 * j + 8].try_into().unwrap());
++            *l = (*l ^ w).wrapping_mul(K[(j + 1) % 4]).rotate_left(29);
++        }
++    }
++    let mut h = l.iter().fold(b.len() as u64, |h, &x| mix(h ^ x, K[1]));
++    for &x in it.remainder() { h = mix(h ^ u64::from(x), K[0]); }
++    h
++}
++
++/// The whole blocks before position `n`. The draft head's row of the last token is not there yet, so a block ends before it.
++pub fn blocks(n: usize) -> usize { n.saturating_sub(1) / BLOCK }
++
++/// A file's tokens and pieces. `take`: which pieces to read, the others stay empty.
++pub struct Page { pub ids: Vec<u32>, pub pieces: Vec<Vec<u8>> }
++
++fn advise(f: &File, what: i32) {
++    #[cfg(target_os = "linux")]
++    {
++        use std::os::fd::AsRawFd;
++        unsafe extern "C" { fn posix_fadvise(fd: i32, at: i64, len: i64, what: i32) -> i32; }
++        // SAFETY: a hint for an open file.
++        unsafe { posix_fadvise(f.as_raw_fd(), 0, 0, what); }
++    }
++    #[cfg(not(target_os = "linux"))]
++    let _ = (f, what);
++}
++/// POSIX_FADV_DONTNEED: the RAM is for the experts, not for a copy of this file.
++const FORGET: i32 = 4;
++
++fn write_file(path: &Path, ids: &[u32], pieces: &[Vec<u8>]) -> io::Result<()> {
++    static N: AtomicU64 = AtomicU64::new(0);
++    let tmp = path.with_file_name(format!("{}-{}.{MORE}", std::process::id(), N.fetch_add(1, Relaxed)));
++    let mut head = Vec::with_capacity(32 + 4 * ids.len() + 16 * pieces.len());
++    head.extend_from_slice(MAGIC);
++    head.extend_from_slice(&(ids.len() as u32).to_le_bytes());
++    head.extend_from_slice(&(pieces.len() as u32).to_le_bytes());
++    ids.iter().for_each(|t| head.extend_from_slice(&t.to_le_bytes()));
++    for p in pieces {
++        head.extend_from_slice(&(p.len() as u64).to_le_bytes());
++        head.extend_from_slice(&checksum(p).to_le_bytes());
++    }
++    let sum = checksum(&head);
++    head.extend_from_slice(&sum.to_le_bytes());
++    let run = || -> io::Result<()> {
++        let mut o = std::fs::OpenOptions::new();
++        o.write(true).create_new(true);
++        #[cfg(unix)]
++        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
++        let mut f = o.open(&tmp)?;
++        f.write_all(&head)?;
++        for p in pieces { f.write_all(p)?; }
++        f.sync_data()?;
++        advise(&f, FORGET);
++        std::fs::rename(&tmp, path)
++    };
++    let r = run();
++    if r.is_err() { let _ = std::fs::remove_file(&tmp); }
++    r
++}
++
++fn bad(what: &str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, what) }
++
++pub fn read_file(path: &Path, take: impl Fn(usize) -> bool) -> io::Result<Page> {
++    let mut f = File::open(path)?;
++    let size = f.metadata()?.len();
++    let mut a = [0u8; 16];
++    f.read_exact(&mut a)?;
++    let num = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap()) as usize;
++    let (n, k) = (num(&a[8..12]), num(&a[12..16]));
++    let rest = 4 * n as u64 + 16 * k as u64 + 8;
++    if a[..8] != *MAGIC || 16 + rest > size { return Err(bad("not a page of the shelf")); }
++    let mut head = a.to_vec();
++    head.resize(16 + rest as usize, 0);
++    f.read_exact(&mut head[16..])?;
++    let (body, sum) = head.split_at(head.len() - 8);
++    if checksum(body).to_le_bytes() != *sum { return Err(bad("damaged")); }
++    let ids: Vec<u32> = body[16..16 + 4 * n].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
++    let word = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
++    let list: Vec<(u64, u64)> = body[16 + 4 * n..].chunks_exact(16).map(|b| (word(&b[..8]), word(&b[8..]))).collect();
++    if list.iter().try_fold(16 + rest, |s, p| s.checked_add(p.0)) != Some(size) { return Err(bad("cut short")); }
++    let mut pieces = vec![];
++    for (i, &(len, sum)) in list.iter().enumerate() {
++        if !take(i) {
++            f.seek(SeekFrom::Current(len as i64))?;
++            pieces.push(vec![]);
++            continue;
++        }
++        let mut p = vec![0u8; len as usize];
++        f.read_exact(&mut p)?;
++        if checksum(&p) != sum { return Err(bad("damaged")); }
++        pieces.push(p);
++    }
++    advise(&f, FORGET);
++    Ok(Page { ids, pieces })
++}
++
++/// A file's place in its chat, from its name.
++#[derive(Clone, Copy, Debug, PartialEq)]
++enum Name { Rows { hash: u64, i: usize }, State { hash: u64, n: usize, start: bool } }
++
++impl Name {
++    fn read(s: &str) -> Option<Name> {
++        let mut p = s.strip_suffix(".shelf")?.split('-');
++        let (kind, hash, n) = (p.next()?, u64::from_str_radix(p.next()?, 16).ok()?, p.next()?.parse().ok()?);
++        if p.next().is_some() { return None; }
++        Some(match kind { "r" => Name::Rows { hash, i: n }, "s" => Name::State { hash, n, start: false }, "p" => Name::State { hash, n, start: true }, _ => return None })
++    }
++    fn file(&self) -> String {
++        match self {
++            Name::Rows { hash, i } => format!("r-{hash:016x}-{i}.shelf"),
++            Name::State { hash, n, start } => format!("{}-{hash:016x}-{n}.shelf", if *start { "p" } else { "s" }),
++        }
++    }
++    /// Twice the last token it is for; a state goes before the rows it needs.
++    fn end(&self) -> usize { match self { Name::Rows { i, .. } => 2 * (i + 1) * BLOCK, Name::State { n, .. } => 2 * n + 1 } }
++}
++
++enum Job { Write(PathBuf, Vec<u32>, Vec<Vec<u8>>), Used(Vec<PathBuf>), Drop(Vec<PathBuf>), Trim }
++
++#[derive(Default)]
++struct Flight { bytes: Mutex<usize>, less: Condvar, failed: AtomicBool }
++
++/// Files that wait to be written, over all shelves of this process: the server ends when there are none.
++static BUSY: AtomicUsize = AtomicUsize::new(0);
++pub fn busy() -> bool { BUSY.load(Relaxed) > 0 }
++/// `busy` as long as it lives: more files are to come.
++pub struct Hold;
++pub fn hold() -> Hold { BUSY.fetch_add(1, Relaxed); Hold }
++impl Drop for Hold { fn drop(&mut self) { BUSY.fetch_sub(1, Relaxed); } }
++
++/// `STRATA_SHELF_END=0`: the end of the server does not wait for what is not written yet, because the card is wanted at once.
++pub fn at_end() -> bool { std::env::var_os("STRATA_SHELF_END").is_none_or(|v| v != "0") }
++
++/// What the pieces of a file are, for each part of a model that is split over devices.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Part {
++    /// The lengths of the buffers with the recurrent state.
++    pub slots: Vec<usize>,
++    /// Bytes of a row in each K/V buffer.
++    pub kv: Vec<usize>,
++    /// The same for a draft head whose rows are not positions, K and V. Its rows may be missing: it then starts with fewer.
++    pub head: (usize, usize),
++}
++
++/// The pieces of `rows` rows: the K/V buffers part by part, each followed by the head's K and V. In a state file the position ring's two
++/// numbers and the recurrent buffers come before them.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Layout(pub Vec<Part>);
++
++impl Layout {
++    /// Whether piece `k` of a block belongs to a draft head.
++    pub fn is_head(&self, mut k: usize) -> bool {
++        for p in &self.0 {
++            if k < p.kv.len() + 2 { return k >= p.kv.len(); }
++            k -= p.kv.len() + 2;
++        }
++        false
++    }
++
++    /// Cut the pieces of `rows` rows into those of each part: its K/V and its head. None if they are not what this model has; `kv`:
++    /// they were read, else empty is right.
++    pub fn rows<'a>(&self, mut p: &'a [Vec<u8>], rows: usize, kv: bool) -> Option<Vec<(&'a [Vec<u8>], &'a [Vec<u8>])>> {
++        let mut out = vec![];
++        for q in &self.0 {
++            let (a, rest) = p.split_at_checked(q.kv.len())?;
++            let (h, rest) = rest.split_at_checked(2)?;
++            let fit = a.iter().zip(&q.kv).all(|(d, w)| d.len() == if kv { w * rows } else { 0 });
++            let head = h[0].len() == q.head.0 * rows && h[1].len() == q.head.1 * rows || h[0].is_empty() && h[1].is_empty();
++            if !fit || !head { return None; }
++            out.push((a, h));
++            p = rest;
++        }
++        p.is_empty().then_some(out)
++    }
++
++    /// The same for a state file: each part's two numbers and recurrent buffers, and behind them the pieces for `rows`.
++    pub fn state<'a>(&self, mut p: &'a [Vec<u8>]) -> Option<(Vec<([i64; 2], &'a [Vec<u8>])>, &'a [Vec<u8>])> {
++        let mut out = vec![];
++        for q in &self.0 {
++            let (a, rest) = p.split_at_checked(1)?;
++            let (s, rest) = rest.split_at_checked(q.slots.len())?;
++            let two: &[u8; 16] = a[0].as_slice().try_into().ok()?;
++            if s.iter().zip(&q.slots).any(|(d, &n)| d.len() != n) { return None; }
++            out.push(([i64::from_le_bytes(two[..8].try_into().unwrap()), i64::from_le_bytes(two[8..].try_into().unwrap())], s));
++            p = rest;
++        }
++        Some((out, p))
++    }
++}
++
++pub fn two(x: [i64; 2]) -> Vec<u8> { x.iter().flat_map(|v| v.to_le_bytes()).collect() }
++
++/// The rows of a draft head as the blocks hand them over. Only a run without a gap counts, up to where the state is.
++#[derive(Default)]
++pub struct Run { start: usize, end: usize, k: Vec<u8>, v: Vec<u8> }
++
++impl Run {
++    pub fn add(&mut self, at: usize, rows: usize, k: &[u8], v: &[u8]) {
++        if k.is_empty() { *self = Run::default(); return; }
++        if self.end != at || self.k.is_empty() { *self = Run { start: at, end: at, ..Default::default() }; }
++        self.k.extend_from_slice(k);
++        self.v.extend_from_slice(v);
++        self.end += rows;
++    }
++
++    /// The positions before the rows, and the rows up to `end`, at most `most`.
++    pub fn take(mut self, end: usize, most: usize) -> Option<(usize, Vec<u8>, Vec<u8>)> {
++        if self.k.is_empty() || self.end != end || most == 0 { return None; }
++        let rows = end - self.start;
++        let cut = rows.saturating_sub(most);
++        for b in [&mut self.k, &mut self.v] { let w = b.len() / rows; b.drain(..w * cut); }
++        Some((self.start + cut, self.k, self.v))
++    }
++}
++
++/// Where a prompt can go on: after `n` of its tokens, `start`: the state of a system prompt.
++#[derive(Clone, Debug)]
++pub struct Found { pub n: usize, pub path: PathBuf }
++
++/// The shelf of one model with one kind of window.
++pub struct Shelf {
++    all: PathBuf,
++    dir: PathBuf,
++    most: u64,
++    tx: Option<std::sync::mpsc::Sender<Job>>,
++    thread: Option<std::thread::JoinHandle<()>>,
++    flight: Arc<Flight>,
++    /// Files on their way, which `read_dir` does not show yet.
++    soon: Arc<Mutex<HashSet<String>>>,
++}
++
++impl Shelf {
++    /// `id`: the model, its adapters and the layout of its buffers. `most`: bytes for all models together.
++    pub fn open(all: &Path, id: u64, most: u64) -> io::Result<Shelf> {
++        let dir = all.join(format!("{id:016x}"));
++        let mut b = std::fs::DirBuilder::new();
++        b.recursive(true);
++        #[cfg(unix)]
++        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
++        b.create(&dir)?;
++        // What a crash left half written.
++        for e in std::fs::read_dir(&dir)?.flatten() {
++            let old = || e.metadata().ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_secs() > 3600);
++            if e.path().extension().is_some_and(|x| x == MORE) && old() == Some(true) { let _ = std::fs::remove_file(e.path()); }
++        }
++        let (tx, rx) = std::sync::mpsc::channel::<Job>();
++        let flight = Arc::new(Flight::default());
++        let soon = Arc::new(Mutex::new(HashSet::new()));
++        let (fl, sn, root) = (flight.clone(), soon.clone(), all.to_path_buf());
++        let thread = std::thread::Builder::new().name("strata-shelf".into()).spawn(move || for job in rx {
++            match job {
++                Job::Write(path, ids, pieces) => {
++                    let size: usize = pieces.iter().map(Vec::len).sum();
++                    if !fl.failed.load(Relaxed) && let Err(e) = write_file(&path, &ids, &pieces) {
++                        fl.failed.store(true, Relaxed);
++                        crate::say!("shelf: {}: {e}; chats are not written to the SSD anymore", path.display());
++                    }
++                    drop(pieces);
++                    if let Some(n) = path.file_name().and_then(|n| n.to_str()) { sn.lock().unwrap().remove(n); }
++                    *fl.bytes.lock().unwrap() -= size;
++                    fl.less.notify_all();
++                }
++                Job::Used(paths) => {
++                    // One time for all of them: `trim` takes the end of a chat before its start.
++                    let t = std::fs::FileTimes::new().set_modified(SystemTime::now());
++                    for p in paths { if let Ok(f) = File::options().append(true).open(p) { let _ = f.set_times(t); } }
++                }
++                Job::Drop(paths) => for p in paths { let _ = std::fs::remove_file(p); },
++                Job::Trim => trim(&root, most),
++            }
++            BUSY.fetch_sub(1, Relaxed);
++        })?;
++        Ok(Shelf { all: all.to_path_buf(), dir, most, tx: Some(tx), thread: Some(thread), flight, soon })
++    }
++
++    pub fn dir(&self) -> &Path { &self.all }
++    pub fn most(&self) -> u64 { self.most }
++
++    fn send(&self, job: Job) {
++        BUSY.fetch_add(1, Relaxed);
++        if self.tx.as_ref().is_none_or(|t| t.send(job).is_err()) { BUSY.fetch_sub(1, Relaxed); }
++    }
++
++    fn names(&self) -> Vec<Name> {
++        // First those on their way: a file that lands in between is in both lists, not in none.
++        let mut v: HashSet<String> = self.soon.lock().unwrap().clone();
++        if let Ok(d) = std::fs::read_dir(&self.dir) { v.extend(d.flatten().filter_map(|e| e.file_name().into_string().ok())); }
++        v.iter().filter_map(|s| Name::read(s)).collect()
++    }
++
++    fn path(&self, n: Name) -> PathBuf { self.dir.join(n.file()) }
++    fn rows(&self, hs: &[u64], i: usize) -> PathBuf { self.path(Name::Rows { hash: hs[(i + 1) * BLOCK - 1], i }) }
++
++    /// The states of the prompt whose `chain` is `hs`, the longest first: length, whether it is one of a system prompt.
++    fn states(&self, hs: &[u64], names: &[Name]) -> Vec<(usize, bool)> {
++        let mut v: Vec<_> = names.iter().filter_map(|x| match *x {
++            Name::State { hash, n, start } if n > 0 && n <= hs.len() && hs[n - 1] == hash => Some((n, start)), _ => None }).collect();
++        v.sort_unstable_by(|a, b| b.cmp(a));
++        v
++    }
++
++    /// The longest state that the prompt goes on from, longer than `floor`, with all its rows there.
++    pub fn find(&self, hs: &[u64], floor: usize) -> Option<Found> {
++        let names = self.names();
++        let rows: HashSet<(u64, usize)> = names.iter().filter_map(|x| match *x { Name::Rows { hash, i } => Some((hash, i)), _ => None }).collect();
++        let whole = (0..blocks(hs.len())).take_while(|&i| rows.contains(&(hs[(i + 1) * BLOCK - 1], i))).count();
++        let (n, start) = self.states(hs, &names).into_iter().find(|s| blocks(s.0) <= whole)?;
++        (n > floor).then(|| Found { n, path: self.path(Name::State { hash: hs[n - 1], n, start }) })
++    }
++
++    /// Read a found state and its rows from block `from` on, and hand them over in order: the state first, then the blocks. A thread
++    /// reads ahead while `put` copies. The tokens of every file are compared with `ids`. An error leaves the rest unread.
++    pub fn load(&self, f: &Found, ids: &[u32], hs: &[u64], from: usize, take: &(dyn Fn(usize, usize) -> bool + Sync),
++        put: &mut dyn FnMut(Option<usize>, Vec<Vec<u8>>) -> anyhow::Result<()>) -> anyhow::Result<()> {
++        let page = |path: &Path, want: &[u32], i: usize| -> anyhow::Result<Vec<Vec<u8>>> {
++            let r = read_file(path, |k| take(i, k)).and_then(|p| if p.ids == want { Ok(p.pieces) } else { Err(bad("other tokens")) });
++            r.map_err(|e| {
++                if e.kind() == io::ErrorKind::InvalidData || e.kind() == io::ErrorKind::UnexpectedEof { self.send(Job::Drop(vec![path.to_path_buf()])); }
++                anyhow::anyhow!("{}: {e}", path.display())
++            })
++        };
++        // A state just written may still be on its way.
++        self.settle();
++        put(None, page(&f.path, &ids[..f.n], usize::MAX)?)?;
++        let last = blocks(f.n);
++        std::thread::scope(|s| {
++            let (tx, rx) = std::sync::mpsc::sync_channel(2);
++            let page = &page;
++            s.spawn(move || for i in from..last {
++                let r = page(&self.rows(hs, i), &ids[i * BLOCK..(i + 1) * BLOCK], i);
++                let end = r.is_err();
++                if tx.send((i, r)).is_err() || end { break; }
++            });
++            for (i, r) in rx { put(Some(i), r?)?; }
++            anyhow::Ok(())
++        })?;
++        self.used(hs, f);
++        Ok(())
++    }
++
++    fn used(&self, hs: &[u64], f: &Found) {
++        self.send(Job::Used((0..blocks(f.n)).map(|i| self.rows(hs, i)).chain([f.path.clone()]).collect()));
++    }
++
++    /// Whether the state after all of `hs` should be written: `least` tokens or more are new. `start`: that of a system prompt.
++    pub fn wants(&self, hs: &[u64], least: usize) -> bool {
++        if self.flight.failed.load(Relaxed) || hs.len() < LEAST { return false; }
++        let near = self.find(hs, 0);
++        if let Some(f) = near.as_ref().filter(|f| f.n == hs.len()) { self.used(hs, f); return false; }
++        hs.len() - near.map_or(0, |f| f.n) >= least
++    }
++
++    fn write(&self, name: Name, ids: &[u32], pieces: Vec<Vec<u8>>) {
++        let size: usize = pieces.iter().map(Vec::len).sum();
++        let mut b = self.flight.bytes.lock().unwrap();
++        while *b > 0 && *b + size > WAITING { b = self.flight.less.wait(b).unwrap(); }
++        *b += size;
++        drop(b);
++        self.soon.lock().unwrap().insert(name.file());
++        self.send(Job::Write(self.path(name), ids.to_vec(), pieces));
++    }
++
++    /// Write the state after `ids` and the rows that are not there. `rows(i)`: the pieces of block `i`, `state`: those of the state.
++    pub fn put(&self, ids: &[u32], hs: &[u64], start: bool, rows: &mut dyn FnMut(usize) -> anyhow::Result<Vec<Vec<u8>>>,
++        state: &mut dyn FnMut() -> anyhow::Result<Vec<Vec<u8>>>) -> anyhow::Result<()> {
++        let names = self.names();
++        let there: HashSet<(u64, usize)> = names.iter().filter_map(|x| match *x { Name::Rows { hash, i } => Some((hash, i)), _ => None }).collect();
++        for i in 0..blocks(ids.len()) {
++            let hash = hs[(i + 1) * BLOCK - 1];
++            if !there.contains(&(hash, i)) { self.write(Name::Rows { hash, i }, &ids[i * BLOCK..(i + 1) * BLOCK], rows(i)?); }
++        }
++        let n = ids.len();
++        let new = Name::State { hash: hs[n - 1], n, start };
++        self.write(new, ids, state()?);
++        self.used(hs, &Found { n, path: self.path(new) });
++        let old: Vec<PathBuf> = surplus(&self.states(&hs[..n - 1], &names)).into_iter().map(|n| self.path(Name::State { hash: hs[n - 1], n, start: false })).collect();
++        if !old.is_empty() { self.send(Job::Drop(old)); }
++        self.send(Job::Trim);
++        Ok(())
++    }
++
++    /// Wait until everything is written.
++    pub fn settle(&self) {
++        let mut b = self.flight.bytes.lock().unwrap();
++        while *b > 0 { b = self.flight.less.wait(b).unwrap(); }
++    }
++}
++
++impl Drop for Shelf {
++    fn drop(&mut self) {
++        self.tx = None;
++        if let Some(t) = self.thread.take() { let _ = t.join(); }
++    }
++}
++
++/// Which earlier states of a chat go when a new one was written (`v`: lengths, the longest first, and whether it is a system prompt's).
++/// The last one stays, for a reply that is asked again, and the first of every `APART` tokens, for a chat that is changed further back.
++fn surplus(v: &[(usize, bool)]) -> Vec<usize> {
++    let own: Vec<usize> = v.iter().filter(|s| !s.1).map(|s| s.0).collect();
++    own.iter().enumerate().filter(|&(k, &n)| k > 0 && own.get(k + 1).is_some_and(|&m| m / APART == n / APART)).map(|(_, &n)| n).collect()
++}
++
++/// Delete what was not used for longest until all shelves together have `most` bytes: of a chat its end first.
++fn trim(all: &Path, most: u64) {
++    let mut files = vec![];
++    for d in std::fs::read_dir(all).into_iter().flatten().flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
++        for e in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
++            let Some(name) = e.file_name().to_str().and_then(Name::read) else { continue };
++            let Ok(m) = e.metadata() else { continue };
++            files.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), std::cmp::Reverse(name.end()), m.len(), e.path()));
++        }
++    }
++    let mut total: u64 = files.iter().map(|f| f.2).sum();
++    if total <= most { return; }
++    files.sort_unstable();
++    for (_, _, len, path) in files {
++        if total <= most { break; }
++        if std::fs::remove_file(path).is_ok() { total -= len; }
++    }
++}
++
++/// `STRATA_KEEP_THINKING` with a shelf: the replies' own tokens outlive the server too, or the state would not fit the text that comes
++/// back. Records in one file: length, checksum, bytes.
++pub fn log_path() -> Option<PathBuf> { asked().map(|(d, _)| d.join("replies.log")) }
++
++pub fn log_add(path: &Path, record: &[u8]) -> io::Result<()> {
++    if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
++    let mut o = std::fs::OpenOptions::new();
++    o.append(true).create(true);
++    #[cfg(unix)]
++    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
++    let mut b = Vec::with_capacity(16 + record.len());
++    b.extend_from_slice(&(record.len() as u64).to_le_bytes());
++    b.extend_from_slice(&checksum(record).to_le_bytes());
++    b.extend_from_slice(record);
++    o.open(path)?.write_all(&b)
++}
++
++/// The last records of the file, up to `most` bytes, in order. A file that is damaged or twice as long is written anew.
++pub fn log_read(path: &Path, most: usize) -> Vec<Vec<u8>> {
++    let Ok(all) = std::fs::read(path) else { return vec![] };
++    let (mut at, mut v) = (0, Vec::<&[u8]>::new());
++    while let Some(h) = all.get(at..at + 16) {
++        let (len, sum) = (u64::from_le_bytes(h[..8].try_into().unwrap()) as usize, u64::from_le_bytes(h[8..].try_into().unwrap()));
++        let Some(r) = at.checked_add(16).and_then(|a| all.get(a..a.checked_add(len)?)) else { break };
++        if checksum(r) != sum { break; }
++        v.push(r);
++        at += 16 + len;
++    }
++    let mut room = most;
++    let keep = v.iter().rev().take_while(|r| { let ok = r.len() <= room; room = room.saturating_sub(r.len()); ok }).count();
++    let v: Vec<Vec<u8>> = v[v.len() - keep..].iter().map(|r| r.to_vec()).collect();
++    if at != all.len() || all.len() > 2 * most {
++        let tmp = path.with_extension(MORE);
++        let _ = std::fs::remove_file(&tmp);
++        if v.iter().try_for_each(|r| log_add(&tmp, r)).is_ok() && !v.is_empty() { let _ = std::fs::rename(&tmp, path); } else { let _ = std::fs::remove_file(path); }
++    }
++    v
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct Dir(PathBuf);
++    impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
++    fn dir(name: &str) -> Dir {
++        let d = std::env::temp_dir().join(format!("strata-shelf-{name}-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&d);
++        Dir(d)
++    }
++
++    /// A model for the tests: a row is a hash of the tokens up to it, the state one of all tokens.
++    struct Chat { rows: Vec<u64>, state: u64 }
++    fn read(chat: &mut Chat, ids: &[u32]) {
++        for &t in ids {
++            chat.state = mix(chat.state ^ u64::from(t), 0x9e3779b97f4a7c15) + 1;
++            chat.rows.push(chat.state ^ 77);
++        }
++    }
++    fn fresh(ids: &[u32]) -> Chat { let mut c = Chat { rows: vec![], state: 1 }; read(&mut c, ids); c }
++    fn raw(v: &[u64]) -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() }
++    fn cooked(v: &[u8]) -> Vec<u64> { v.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect() }
++    fn text(n: usize, seed: u32) -> Vec<u32> { (0..n as u64).map(|i| (mix(i + 1, 0x9e3779b97f4a7c15 ^ (u64::from(seed) << 32)) >> 44) as u32).collect() }
++
++    fn put(s: &Shelf, ids: &[u32], start: bool, least: usize) -> (bool, usize) {
++        let (c, hs, mut n) = (fresh(ids), chain(0, ids), 0);
++        if !s.wants(&hs, least) { return (false, 0); }
++        let tail = blocks(ids.len()) * BLOCK;
++        s.put(ids, &hs, start, &mut |i| { n += 1; Ok(vec![raw(&c.rows[i * BLOCK..(i + 1) * BLOCK]), vec![i as u8]]) }, &mut || Ok(vec![raw(&[c.state]), raw(&c.rows[tail..])])).unwrap();
++        (true, n)
++    }
++
++    /// Go on with `ids` from what the slot has (`known` tokens) and the shelf; returns how many tokens were not read.
++    fn go_on(s: &Shelf, ids: &[u32], known: usize) -> anyhow::Result<usize> {
++        let hs = chain(0, ids);
++        let mut c = fresh(&ids[..known]);
++        let Some(f) = s.find(&hs, known) else { return Ok(known) };
++        c.rows.resize(f.n, 0);
++        let from = known / BLOCK;
++        s.load(&f, ids, &hs, from, &|_, _| true, &mut |i, p| {
++            match i {
++                None => { c.state = cooked(&p[0])[0]; c.rows[blocks(f.n) * BLOCK..].copy_from_slice(&cooked(&p[1])); }
++                Some(i) => c.rows[i * BLOCK..(i + 1) * BLOCK].copy_from_slice(&cooked(&p[0])),
++            }
++            Ok(())
++        })?;
++        let n = f.n;
++        read(&mut c, &ids[n..]);
++        let want = fresh(ids);
++        assert!(c.state == want.state && c.rows == want.rows, "not the state that reading gives");
++        Ok(n)
++    }
++
++    #[test]
++    fn a_chat_goes_on_after_a_restart() {
++        let d = dir("restart");
++        let ids = text(20_000, 1);
++        {
++            let s = Shelf::open(&d.0, 7, 1 << 30).unwrap();
++            assert_eq!(go_on(&s, &ids[..5000], 0).unwrap(), 0);
++            assert_eq!(put(&s, &ids[..5000], false, 4096), (true, 4));
++            // Too little is new, then enough: only the new blocks are written.
++            assert_eq!(put(&s, &ids[..7000], false, 4096), (false, 0));
++            assert_eq!(put(&s, &ids[..7000], false, LEAST), (true, 2));
++            assert_eq!(put(&s, &ids[..7000], false, 1), (false, 0), "it is there");
++        }
++        let s = Shelf::open(&d.0, 7, 1 << 30).unwrap();
++        assert_eq!(go_on(&s, &ids[..9000], 0).unwrap(), 7000);
++        // From a shorter state in the slot only the later blocks are read; a longer one stays.
++        assert_eq!(go_on(&s, &ids[..9000], 5000).unwrap(), 7000);
++        assert_eq!(go_on(&s, &ids[..9000], 8000).unwrap(), 8000);
++        // The last message was changed: the state before it.
++        let mut other = ids[..9000].to_vec();
++        other[6500] += 1;
++        assert_eq!(go_on(&s, &other, 0).unwrap(), 5000);
++        // Another key, another model or window: nothing.
++        assert!(s.find(&chain(1, &ids), 0).is_none());
++        assert!(Shelf::open(&d.0, 8, 1 << 30).unwrap().find(&chain(0, &ids), 0).is_none());
++    }
++
++    /// The end of a block, one token before and after it.
++    #[test]
++    fn every_length() {
++        let d = dir("lengths");
++        let s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++        for (k, n) in [LEAST, BLOCK - 1, BLOCK, BLOCK + 1, 2 * BLOCK, 3 * BLOCK + 5].into_iter().enumerate() {
++            let ids = text(n + 9, 100 + k as u32);
++            assert_eq!(put(&s, &ids[..n], false, 1), (true, (n - 1) / BLOCK));
++            assert_eq!(go_on(&s, &ids, 0).unwrap(), n);
++            assert_eq!(go_on(&s, &ids[..n], 0).unwrap(), n);
++        }
++        assert!(!s.wants(&chain(0, &text(LEAST - 1, 5)), 1), "too short to be worth a state");
++    }
++
++    /// Two chats with one system prompt share its rows and start from its state.
++    #[test]
++    fn a_system_prompt_is_shared() {
++        let d = dir("system");
++        let s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++        let sys = text(6000, 3);
++        let chat = |k: u32| [&sys[..], &text(8000, k)].concat();
++        assert_eq!(put(&s, &sys, true, LEAST), (true, 5));
++        assert_eq!(put(&s, &chat(8), false, 1), (true, 13 - 5));
++        assert_eq!(go_on(&s, &chat(9), 0).unwrap(), 6000);
++        // Many turns do not push it out.
++        for n in (8000..14_000).step_by(1000) { put(&s, &chat(8)[..n], false, 1); }
++        s.settle();
++        assert_eq!(go_on(&s, &chat(9), 0).unwrap(), 6000);
++    }
++
++    #[test]
++    fn a_long_chat_keeps_a_few_states() {
++        let d = dir("few");
++        let s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++        let ids = text(70_000, 4);
++        for n in (4000..=70_000).step_by(4000) { assert!(put(&s, &ids[..n], false, 4000).0); }
++        s.settle();
++        let left = || { let hs = chain(0, &ids); s.states(&hs, &s.names()).iter().map(|x| x.0).collect::<Vec<_>>() };
++        // The deletions are behind the last write.
++        for _ in 0..200 { if left().len() < 7 { break; } std::thread::sleep(std::time::Duration::from_millis(10)); }
++        assert_eq!(left(), [68_000, 64_000, 52_000, 36_000, 20_000, 4000]);
++        // A chat that is changed near its start goes on from there.
++        let mut other = ids.clone();
++        other[21_000] += 1;
++        assert_eq!(go_on(&s, &other, 0).unwrap(), 20_000);
++        assert_eq!(surplus(&[(9, false)]), [0usize; 0]);
++        assert_eq!(surplus(&[(900, false), (800, true), (700, false), (600, false)]), [700]);
++    }
++
++    /// The chat that was not used for longest goes first, its end before its start.
++    #[test]
++    fn the_limit_holds() {
++        let d = dir("limit");
++        // Rows of 8 bytes: a block has about 12 KB with its tokens.
++        let most = 200_000;
++        let s = Shelf::open(&d.0, 1, most).unwrap();
++        let tick = || { s.send(Job::Trim); while busy() { std::thread::sleep(std::time::Duration::from_millis(2)); } std::thread::sleep(std::time::Duration::from_millis(20)); };
++        let chats: Vec<_> = (0..4).map(|k| text(6000, 50 + k)).collect();
++        for c in &chats[..2] { put(&s, c, false, 1); tick(); }
++        assert_eq!(go_on(&s, &chats[0], 0).unwrap(), 6000);
++        tick();
++        put(&s, &chats[2], false, 1);
++        tick();
++        let size = || std::fs::read_dir(&s.dir).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum::<u64>();
++        assert!(size() <= most, "{} bytes", size());
++        assert_eq!((go_on(&s, &chats[0], 0).unwrap(), go_on(&s, &chats[1], 0).unwrap(), go_on(&s, &chats[2], 0).unwrap()), (6000, 0, 6000));
++        // Another model counts too.
++        let t = Shelf::open(&d.0, 2, most).unwrap();
++        put(&t, &chats[3], false, 1);
++        drop(t);
++        let all: u64 = std::fs::read_dir(&d.0).unwrap().flatten().flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten()).map(|e| e.metadata().unwrap().len()).sum();
++        assert!(all <= most, "{all} bytes");
++    }
++
++    /// Damaged, cut short, for other tokens or gone: an error, the file goes, and the next time nothing is found where it was needed.
++    #[test]
++    fn damaged_files_are_not_used() {
++        let ids = text(5000, 6);
++        let hs = chain(0, &ids);
++        for (k, what) in ["state", "rows", "short", "tokens", "gone"].into_iter().enumerate() {
++            let d = dir(&format!("damaged{k}"));
++            let s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++            put(&s, &ids[..4000], false, 1);
++            s.settle();
++            let state = s.find(&hs, 0).unwrap().path;
++            let victim = if what == "state" { state.clone() } else { s.rows(&hs, 1) };
++            let mut b = std::fs::read(&victim).unwrap();
++            match what {
++                "short" => b.truncate(b.len() - 100),
++                "tokens" => { write_file(&victim, &ids[..BLOCK], &[vec![1], vec![2]]).unwrap(); b = std::fs::read(&victim).unwrap(); }
++                _ => { let n = b.len(); b[n - 9] ^= 1; }
++            }
++            let f = s.find(&hs, 0).unwrap();
++            if what == "gone" { std::fs::remove_file(&victim).unwrap(); } else { std::fs::write(&victim, b).unwrap(); }
++            let mut seen = vec![];
++            let r = s.load(&f, &ids, &hs, 0, &|_, _| true, &mut |i, _| { seen.push(i); Ok(()) });
++            assert!(r.is_err(), "{what}");
++            assert!(!seen.contains(&Some(1)), "{what}: a damaged block was handed over");
++            while busy() { std::thread::sleep(std::time::Duration::from_millis(2)); }
++            assert!(!victim.exists(), "{what}");
++            assert_eq!(go_on(&s, &ids, 0).unwrap(), 0, "{what}");
++            // Written again, it is whole again.
++            assert!(put(&s, &ids[..4000], false, 1).0);
++            assert_eq!(go_on(&s, &ids, 0).unwrap(), 4000, "{what}");
++        }
++    }
++
++    /// Pieces that are not asked for stay on the SSD, whatever is in them.
++    #[test]
++    fn single_pieces() {
++        let d = dir("pieces");
++        std::fs::create_dir_all(&d.0).unwrap();
++        let p = d.0.join("x.shelf");
++        write_file(&p, &[1, 2, 3], &[vec![1; 100], vec![], vec![2; 50]]).unwrap();
++        let mut b = std::fs::read(&p).unwrap();
++        let n = b.len();
++        b[n - 150] ^= 1;
++        std::fs::write(&p, b).unwrap();
++        let r = read_file(&p, |i| i > 0).unwrap();
++        assert_eq!((r.ids, r.pieces), (vec![1, 2, 3], vec![vec![], vec![], vec![2; 50]]));
++        assert!(read_file(&p, |_| true).is_err());
++        assert!(read_file(&d.0.join("none"), |_| true).is_err());
++    }
++
++    /// A disk that takes no more: the chats go on without it.
++    #[test]
++    fn a_full_disk_stops_the_writing_only() {
++        let d = dir("full");
++        let s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++        std::fs::remove_dir_all(&s.dir).unwrap();
++        let ids = text(3000, 9);
++        assert!(put(&s, &ids, false, 1).0);
++        s.settle();
++        assert!(!s.wants(&chain(0, &ids), 1));
++        assert_eq!(go_on(&s, &ids, 0).unwrap(), 0);
++    }
++
++    #[test]
++    fn the_log_of_replies() {
++        let d = dir("log");
++        let p = d.0.join("replies.log");
++        assert!(log_read(&p, 100).is_empty());
++        for i in 0..10u8 { log_add(&p, &[i; 30]).unwrap(); }
++        // The last ones that fit; the file is more than twice as long and shrinks.
++        assert_eq!(log_read(&p, 100), [vec![7u8; 30], vec![8; 30], vec![9; 30]]);
++        assert_eq!(std::fs::metadata(&p).unwrap().len(), 3 * 46);
++        // A record that a crash cut off: those before it count, and the next one is read again.
++        let mut b = std::fs::read(&p).unwrap();
++        b.truncate(b.len() - 5);
++        std::fs::write(&p, b).unwrap();
++        assert_eq!(log_read(&p, 100).len(), 2);
++        log_add(&p, b"next").unwrap();
++        assert_eq!(log_read(&p, 100), [vec![7u8; 30], vec![8; 30], b"next".to_vec()]);
++    }
++
++    #[test]
++    fn pieces_of_a_split_model() {
++        let l = Layout(vec![Part { slots: vec![3, 0], kv: vec![4, 2], head: (0, 0) }, Part { slots: vec![5], kv: vec![1], head: (2, 6) }]);
++        assert_eq!((0..9).filter(|&k| l.is_head(k)).collect::<Vec<_>>(), [2, 3, 5, 6]);
++        let of = |n: &[usize]| n.iter().map(|&n| vec![7u8; n]).collect::<Vec<_>>();
++        let ten = of(&[40, 20, 0, 0, 10, 20, 60]);
++        let r = l.rows(&ten, 10, true).unwrap();
++        assert_eq!((r.len(), r[0].0.len(), r[0].1[0].len(), r[1].0[0].len(), r[1].1[1].len()), (2, 2, 0, 10, 60));
++        assert!(l.rows(&of(&[40, 20, 0, 0, 10, 0, 0]), 10, true).is_some(), "the head's rows may be missing");
++        assert!(l.rows(&of(&[0, 0, 0, 0, 0, 20, 60]), 10, false).is_some(), "or the others, if they were not asked for");
++        for no in [&[40, 20, 0, 0, 10, 20][..], &[40, 20, 0, 0, 10, 20, 60, 1], &[40, 20, 0, 0, 10, 20, 0], &[40, 19, 0, 0, 10, 20, 60], &[], &[0, 0, 0, 0, 0, 0, 0]] {
++            assert!(l.rows(&of(no), 10, true).is_none(), "{no:?}");
++        }
++        let mut s = vec![two([1, -1]), vec![0; 3], vec![], two([2, 3]), vec![0; 5]];
++        s.extend(ten);
++        let (st, rest) = l.state(&s).unwrap();
++        assert_eq!((st[0].0, st[1].0, st[0].1.len(), st[1].1[0].len(), rest.len()), ([1, -1], [2, 3], 2, 5, 7));
++        assert!(l.rows(rest, 10, true).is_some());
++        s[1].push(0);
++        assert!(l.state(&s).is_none() && l.state(&s[..2]).is_none());
++    }
++
++    #[test]
++    fn a_draft_heads_rows() {
++        let row = |a: usize, b: usize, w: usize| (a..b).flat_map(|i| vec![i as u8; w]).collect::<Vec<u8>>();
++        let run = |list: &[(usize, usize, bool)]| {
++            let mut r = Run::default();
++            for &(a, b, there) in list { if there { r.add(a, b - a, &row(a, b, 2), &row(a, b, 1)); } else { r.add(a, b - a, &[], &[]); } }
++            r
++        };
++        let whole = [(0, 4, true), (4, 8, true), (8, 9, true)];
++        assert_eq!(run(&whole).take(9, 100), Some((0, row(0, 9, 2), row(0, 9, 1))));
++        assert_eq!(run(&whole).take(9, 3), Some((6, row(6, 9, 2), row(6, 9, 1))));
++        assert_eq!(run(&[(0, 4, true), (4, 8, false), (8, 9, true)]).take(9, 100), Some((8, row(8, 9, 2), row(8, 9, 1))), "only behind the gap");
++        assert_eq!(run(&[(0, 4, true), (8, 9, true)]).take(9, 100), Some((8, row(8, 9, 2), row(8, 9, 1))));
++        assert_eq!(run(&[(0, 4, true), (4, 8, false)]).take(8, 100), None);
++        assert_eq!(run(&whole).take(10, 100), None);
++        assert_eq!(run(&[]).take(0, 100), None);
++    }
++
++    #[test]
++    fn names() {
++        for n in [Name::Rows { hash: 5, i: 12 }, Name::State { hash: u64::MAX, n: 9, start: true }, Name::State { hash: 0, n: 100_000, start: false }] {
++            assert_eq!(Name::read(&n.file()), Some(n));
++        }
++        for s in ["", "x-5-1.shelf", "r-5.shelf", "r-5-1-2.shelf", "12-3.tmp", "r-zz-1.shelf"] { assert_eq!(Name::read(s), None); }
++        let (a, b) = (chain(0, &[1, 2, 3]), chain(0, &[1, 2, 4]));
++        assert!(a[..2] == b[..2] && a[2] != b[2] && chain(1, &[1]) != chain(0, &[1]) && chain(0, &[0, 0]) != chain(0, &[0]));
++        assert!(checksum(&[0; 40]) != checksum(&[0; 41]) && checksum(&[0; 64]) != checksum(&[0; 32]));
++    }
++}

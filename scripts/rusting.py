@@ -55,6 +55,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
+                     or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
+                     your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
        --tail-skip N   leaves out CPU experts that every token ranks at N or lower (answers change a little)
        --short N       prompts below N tokens go word by word (32)
        --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
@@ -111,7 +114,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--keep-thinking", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--keep-thinking", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -138,6 +141,7 @@ RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KE
 # the history ended, because the other PC cannot hold a reply's state beside it: a reply whose thoughts the next prompt leaves out would
 # make both read the whole chat again (35)
 RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
+SHELF_FREE = 10  # GB of the disk that --shelf does not touch
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
 # our option: the engine's, where it takes a value; and those that are only on or off
@@ -281,6 +285,7 @@ def run_parser(what):
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--shelf", type=float, metavar="GB")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     for flag in VALUES:
         ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip", "--short") else str)
@@ -293,6 +298,25 @@ def settings(a):
     if any("=" not in x for x in a.set):
         die("--set wants NAME=VALUE")
     return dict(x.split("=", 1) for x in a.set)
+
+
+def shelf(wanted):
+    """what the engine reads about --shelf GB ({}: none), and what to say about it"""
+    if wanted is None:
+        try:
+            wanted = float(os.environ.get("RUSTING_SHELF") or 0)
+        except ValueError:
+            die("RUSTING_SHELF wants a number of GB")
+    if wanted <= 0:
+        return {}, ""
+    folder = there = STATE + "/shelf"
+    have = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(folder) for f in files) / 2**30
+    while not os.path.isdir(there):
+        there = os.path.dirname(there)
+    fits = min(wanted, have + shutil.disk_usage(there).free / 2**30 - SHELF_FREE)
+    if fits < 1:
+        return {}, "off, the disk is too full (%d GB of it stay free)" % SHELF_FREE
+    return {"STRATA_SHELF": folder, "STRATA_SHELF_GB": "%.1f" % fits}, "what was read stays in %s, up to %.1f GB. The chats lie there unencrypted" % (folder, fits)
 
 
 def usual_card(found):
@@ -423,8 +447,8 @@ def start(argv, what):
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
-    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or (a.parallel or 1) > 1):
-        die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp and --parallel are for Qwen4, not for --deepseek")
+    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
+        die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
     muses = getattr(a, "muse", False)
     if muses:
         wrong = [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
@@ -435,8 +459,8 @@ def start(argv, what):
     rpc = getattr(a, "rpc", None) and not ds  # DeepSeek takes --rpc as it is
     if rpc and muses:
         die("--rpc is for Qwen4 and --deepseek, not for --muse")
-    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.vision not in (None, "off")):
-        die("pictures, --boards, --loops, --fast, --bridge and --specfit do not work with --rpc")
+    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf or a.vision not in (None, "off")):
+        die("pictures, --boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     found = cards()
@@ -525,6 +549,8 @@ def start(argv, what):
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
+        kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
+        mine.update(kept)
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:
@@ -539,6 +565,8 @@ def start(argv, what):
     if what == "run" and qwen:
         print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
+    if what == "run" and shelf_says:
+        print("shelf   : " + shelf_says)
     if mine:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
     if "STRATA_ALLOWED_HOSTS" in mine:
