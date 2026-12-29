@@ -60,6 +60,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --draft-min-p P   Strata's rule for drafts: another one only while the draft layer gave the one before at least the probability P (0.5 is
                      Strata's value). Sets STRATA_DRAFT_MIN_P=P (patch 40) and, without --mtp, 3 MTP drafts. In Strata 3 drafts took an RTX 3060
                      from 61 to 71-86 tok/s; not measured here. "rusting tune" tries 0.5, 0.8 and 0.3 and keeps what is faster
+       --draft-skip A-B   drafts by the model itself that leave out its layers A to B (counted from 0; "20-35" keeps the first 20 and the last 4
+                     of Qwen4's 40) and take only experts on the card; the check after them runs every layer, so the answers stay. Instead of
+                     the draft head: sets STRATA_DRAFT_SKIP=A-B (patch 42), STRATA_CACHE_DRAFT=2 unless you set it, and no --mtp. The form of an
+                     early exit that needs no training (SWIFT, CLaSp); those papers measured 1.3 to 1.7 times on Llama. Never run on a card:
+                     "rusting tune" tries three ranges and keeps one only where it writes faster than the draft head
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
@@ -70,8 +75,13 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
        --endless       a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most and gives the rest back,
-                     beside the chat (patch 41, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
+                     beside the chat (patch 44, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
                      such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
+       --loop-guard X  replies that go round in circles (patch 43): text that repeats itself, and the same tool call with the same result three
+                     times. log (what "run" sets): only a line in the log. act: the thinking is closed, an answer ends, the repeated call
+                     cannot come out again. redraw: thinking that loops first starts again with another seed. off. A request can ask for its
+                     own with "loop_guard". Never run on a card
+       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 43; X = 1 is a guess, 0 to 5, off by default)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
@@ -105,6 +115,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      prompt take the time
        bin/bun-engine rusting check [run options]
                      do the settings of start-tuned.sh leave the answers unchanged? (three texts, up to four starts)
+       bin/bun-engine rusting ahead [--port 8081] [--engine http://127.0.0.1:8080] [--files FOLDER]... [--quiet]
+                     a small server in front of the running engine: while a tool of a coding agent runs, the engine already reads the result
+                     where it can be known (a file inside FOLDER, a tool that answers the same when asked the same). Point the program at port
+                     8081. Stops guessing by itself when guesses are wrong, and GET /ahead says what it brought. Never run against the engine,
+                     only against a stand-in: scripts/read_ahead.py
        bin/bun-engine rusting load [--port N] [--fill N] [--tokens N]
                      how busy this PC is while a server that runs already reads a prompt and writes: card, CPU, RAM, SSD, the experts on the
                      card, and one chat against several at once ("start qwen --users 4"). A minute or two (benchmarks/load.py)
@@ -151,7 +166,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--endless", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--keep-thinking", "--endless", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -394,8 +409,11 @@ def run_parser(what):
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--draft-min-p", type=float, metavar="P")
+    ap.add_argument("--draft-skip", metavar="A-B")
     ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--endless", action="store_true")
+    ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
+    ap.add_argument("--count-term", type=float, metavar="X")
     ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
@@ -405,6 +423,12 @@ def run_parser(what):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--no-prefill-cpu", action="store_true")
     return ap
+
+
+def skip_range(text):
+    """A and B of --draft-skip A-B, None if it is not such a range"""
+    a, _, b = text.partition("-")
+    return (int(a), int(b)) if a.strip().isdigit() and b.strip().isdigit() and 1 <= int(a) <= int(b) else None
 
 
 def settings(a):
@@ -477,7 +501,7 @@ def join_free(a, found):
     """one chat of Qwen4 on one card would leave the other cards of the PC idle: sets a.cards to free_cards() and says whether it did. Only for
     what was tried with two simulated cards: one chat, no boards, no loops, no other PC, no drafts by the experts (those are for one card)"""
     other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops
-    if other or (a.parallel or 1) > 1 or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a)):
+    if other or (a.parallel or 1) > 1 or getattr(a, "draft_skip", None) or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a)):
         return False
     joined = free_cards(a, found)
     a.cards = joined or a.cards
@@ -648,6 +672,9 @@ def start(argv, what):
         die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
     if getattr(a, "endless", False) and a.deepseek:
         die("--endless is for Qwen4, not for --deepseek")
+    skip = getattr(a, "draft_skip", None)
+    if skip is not None and (not skip_range(skip) or bridge or specfit or sure is not None or a.mtp or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
+        die("--draft-skip is A-B with 1 <= A <= B for one chat of Qwen4 (20-35), and not with --mtp, --bridge, --specfit, --draft-min-p, --parallel, --rpc or --deepseek")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
@@ -665,8 +692,8 @@ def start(argv, what):
     rpc = getattr(a, "rpc", None) and not ds  # DeepSeek takes --rpc as it is
     if rpc and muses:
         die("--rpc is for Qwen4 and --deepseek, not for --muse")
-    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf or a.vision not in (None, "off")):
-        die("pictures, --boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
+    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf):
+        die("--boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     found = cards()
@@ -713,7 +740,7 @@ def start(argv, what):
     if what == "run":
         if a.fast or bridge:
             want["--spec-type"] = "ngram-mod"
-        own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
+        own_drafts = bool(skip) or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
         slots = slot_drafts(size, many, usual, a.plain) and not rpc  # with a worker no chat drafts beside others
         if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or sure or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
             want["--mtp"] = "4" if specfit else "3" if sure else "1"
@@ -725,7 +752,7 @@ def start(argv, what):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
-        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), "--rpc" if rpc else None)
+        theirs = next((x for x in extra if x.split("=")[0] == "--mmproj"), None)
         reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
             cmd += ["--mmproj", reader]
@@ -751,6 +778,10 @@ def start(argv, what):
                 mine["STRATA_MTP_WINDOW"] = LONG_ENV["STRATA_MTP_WINDOW"]
         if sure:
             mine["STRATA_DRAFT_MIN_P"] = "%g" % sure
+        if skip:
+            mine["STRATA_DRAFT_SKIP"] = "%d-%d" % skip_range(skip)
+            if "STRATA_CACHE_DRAFT" not in env:
+                mine["STRATA_CACHE_DRAFT"] = "2"
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
         given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
@@ -779,10 +810,17 @@ def start(argv, what):
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
+        # Replies that go in circles (43): counting them changes nothing; doing something about them is asked for by name
+        if qwen and "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
+            mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
+        if qwen and a.count_term:
+            mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
         kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
         mine.update(kept)
         if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)
             mine["STRATA_DROP_GONE"] = "1"
+        if not a.plain and qwen and "STRATA_CPU_STATS" not in env:  # the server's statistics also tell what the CPU really computed, for "rusting load" (41)
+            mine["STRATA_CPU_STATS"] = "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:
@@ -800,10 +838,10 @@ def start(argv, what):
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:
-        print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
+        print("pictures: " + ("as behind \"--\"" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and a.endless:
-        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 41, never run)")
+        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 44)")
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
     if ram_says:
@@ -850,6 +888,9 @@ if __name__ == "__main__":
     elif what == "model" and len(rest) < 2:  # for "cluster --rusting" on another PC; NAME: as "run --model NAME"
         use_model(rest[0] if rest else None)
         print(model())
+    elif what == "ahead":
+        import read_ahead
+        read_ahead.main(rest)
     elif what in ("tune", "check"):
         import rusting_tune
         getattr(rusting_tune, what)(rest)

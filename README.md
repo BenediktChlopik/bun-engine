@@ -39,7 +39,7 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](#embeddings-for-search-in-your-own-files) on the CPU,
   port 8081 (untested with the real model)
 - **Long chats in a small window:** `start diet` in front of a running model finds the passages that fit the question; `start rusting --endless` lets a chat outgrow its window:
-  [chats without an end](#chats-without-an-end) (neither has run yet)
+  [chats without an end](#chats-without-an-end) (tried with stand-ins only)
 - **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](#speech-text-to-speech) on the CPU, port 8082
   (untested with the real model)
 - **Muse Glimmer 30B:** `download muse`, then `start muse`, or `start muse --llama` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
@@ -1150,7 +1150,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [a program hangs up](#a-program-hangs-up), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [replies in circles](#replies-that-go-in-circles), [a program hangs up](#a-program-hangs-up), [early exit, router, reading ahead](#early-exit-router-reading-ahead-what-works-without-training), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1292,6 +1292,35 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 - Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
 - **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
 
+###### Replies that go in circles
+
+A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
+a loop. Our [patch 43](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+
+| What goes in circles | How it is noticed | With `--loop-guard act` |
+|---|---|---|
+| the thinking repeats itself | one block 4 times back to back over 256 tokens, or 90 % of the last 2,048 tokens as before (also a loop with a counter in it) | the thinking is closed, the answer follows |
+| the answer repeats itself | the same over 1,024 tokens, or 95 % of the last 8,192 | the answer ends as at its token limit (`length`) |
+| a tool call repeats itself inside, such as a file full of zeros | only word for word, over 4,096 tokens | ends too |
+| the agent makes the same call for the same result, 3 times since your last message and without a change in between | from the chat that the program sends | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
+| the thinking turns in other words | words of doubt ("wait", "maybe") and how unsure the model is | nothing: no cheap rule is proven. `--thinking-budget` is the brake |
+
+```bash
+bin/bun-engine start rusting                        # counts loops, changes no answer (log)
+bin/bun-engine logs --day                           # after a day: the lines "circles  :" and "thinking :"
+bin/bun-engine start rusting --loop-guard act       # does something about them
+bin/bun-engine start rusting --loop-guard redraw    # looping thinking first starts again with another seed; the second loop is closed
+```
+
+- **Count first.** If one reply in fifty really loops, a rule that is wrong once in a hundred is wrong at every third alarm. `log` shows on your own chats whether it is right.
+- **`redraw` throws the thinking away,** up to all that was written so far, and writes it again. It brought 104 instead of 89 of 130 coding tasks with a model cut down hard ([2611.20419](https://arxiv.org/abs/2611.20419)), at the price of
+  time. A program that reads along sees both tries, and its next turn reads that reply again.
+- **For one request:** `"loop_guard": "act"` (or `"redraw"`, `"log"`, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
+- **`--count-term 1`** (`"count_multiplier": 1`): a penalty against loops of short lines, as in lists and JSON, which DRY lets through. Alone it cost next to no accuracy in the paper ([2610.24715](https://arxiv.org/html/2610.24715)); DRY cost a small
+  thinking model 14 points in maths. How strong it was there we did not find: 1 is a guess, so it is off.
+- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. Muse and DeepSeek have no guard.
+- Off: `start rusting --loop-guard off`.
+
 ###### A program hangs up
 
 You close the chat window, or a coding agent gives up after some minutes and asks again. RustingStrata 1.9.1 keeps the lost request in the queue until its turn, and a prompt that is being read is read to its end for nobody. With our [patch 39](RUSTING_PATCHES.md):
@@ -1310,6 +1339,30 @@ You close the chat window, or a coding agent gives up after some minutes and ask
 - **Check:** `bin/bun-engine logs rusting` says `the client left after 4 s in the queue` or `the client left: 12288 of 30000 prompt tokens read`.
 - **Still read to the end:** prompts with pictures, Muse and DeepSeek, one model on two cards or two PCs. Waiting requests leave the queue there too.
 - Tried with a tiny model on a simulated card, never on a real one: the other chats get the same answers as if nobody had hung up.
+
+###### Early exit, router, reading ahead: what works without training
+
+Three ideas from papers, each in the form that needs no training (29 December 2026). **None has run on a card or with the real engine; no speed is promised.**
+
+| Idea | What is built | Switch | Answers |
+|---|---|---|---|
+| **Early exit.** Easy words do not need every layer | the model drafts by itself without its middle layers and with only the experts on the card; the check afterwards runs every layer ([SWIFT](https://arxiv.org/abs/2410.06916), [CLaSp](https://arxiv.org/abs/2505.24196); on Llama up to 1.7 times) | `rusting run --draft-skip 20-35` (patch 42), in place of the draft head | same |
+| **A router that knows the card** | experts on the card are preferred only for the weaker places; the model's two strongest choices stay, wherever they lie ([cache prior](https://arxiv.org/abs/2412.00099)) | `--set STRATA_ROUTE_NEAR=1.5,2` (patch 42) | change |
+| **Reading while a tool runs** | a small server in front of the engine lets it read the tool's result before the program sends it ([Sleep-time Compute](https://arxiv.org/abs/2504.13171), [PASTE](https://arxiv.org/abs/2603.18897)) | `rusting ahead` | same |
+
+- **Leaving at half the layers is not possible with Qwen4:** a layer in the middle can only be read as words after training for it ([LayerSkip](https://arxiv.org/abs/2404.16710)), and no such Qwen4 was found. So the middle is
+  skipped and the end stays. Qwen4's own draft head may well be faster; `rusting tune` compares both and keeps a range only where it writes faster.
+- **The router** changes answers, so `rusting tune` only tells what it would give.
+
+```bash
+bin/bun-engine start rusting                                      # the engine, port 8080
+bin/bun-engine rusting ahead --files ~/project                    # port 8081: point the coding agent at http://127.0.0.1:8081/v1
+curl -s http://127.0.0.1:8081/ahead                               # guesses right and wrong, seconds to the first word after each
+```
+
+`rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
+It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
 ###### What we built from it
 
@@ -1398,7 +1451,7 @@ bin/bun-engine pool reload                                                  # ch
 ##### Qwen4 as one model on two PCs
 
 For a laptop with the RTX 2060 that has the model on its SSD, and a server with the GTX 1660 that starts everything. Both run RustingStrata with
-[our patches 29, 35, 36 and 38](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
+[our patches 29, 35, 36, 38, 44 and 45](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
 **Checked with a tiny Qwen4 on one PC only** (a simulated GTX 1660, the same bits as two cards in one PC): never with the real model, on a card or between two PCs.
 **No tok/s is measured.**
 
@@ -1469,8 +1522,10 @@ bin/bun-engine start rusting --model abliterated
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
   own SSD instead (a file that holds only the n-gram table is not needed there).
 - **Wired Ethernet, not Wi-Fi:** a piece of 512 tokens is 16 MB on its way back.
-- **Chats longer than the window:** `--endless` ([how, and what it costs](#endless-window); not compiled yet).
-- **Not with it:** pictures, saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
+- **Chats longer than the window:** `--endless` ([how, and what it costs](#endless-window)).
+- <a id="pictures-on-two-pcs"></a>**Pictures** ([patch 45](RUSTING_PATCHES.md)): `bin/bun-engine download vision` on the PC with the model files, the laptop; it reads the picture and hands the server its rows. The start then finds the
+  file by itself, `-- --vision off` leaves it out. A chat with a picture writes without drafts and without guesses, so slower than one with text alone. Checked on a simulated card with made-up pictures, **never with the real file or on two PCs.**
+- **Not with it:** saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
 - By hand, without SSH: the engine's `rpc-worker` on one PC and `bin/bun-engine rusting run --rpc HOST:PORT` on the other; both need the same `--kv`. The connection is then not encrypted.
@@ -1771,7 +1826,7 @@ little better with a one-line instruction in front, as the model page shows.
 
 #### Chats without an end
 
-Two ways, alone or together. **Neither has run yet:** the first is a script without a test run, the second a patch that is not even compiled.
+Two ways, alone or together. **Neither has run with the real model:** the diet was tried with stand-ins for both models, the endless window with a tiny Qwen4 on a simulated card, on one PC and as a cluster. How good the answers are afterwards, and how fast, nobody has measured.
 
 | | [Context diet](#context-diet) (`start diet`) | Endless window (`start rusting --endless`) |
 |---|---|---|
@@ -1807,12 +1862,12 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 ##### Endless window
 
 ```bash
-bin/bun-engine rusting build                              # once: patch 41 is new; in the cluster the other PC gets the build by itself
+bin/bun-engine rusting build                              # once: patch 44 is new; in the cluster the other PC gets the build by itself
 bin/bun-engine start rusting --endless                    # one PC
 bin/bun-engine cluster --rusting me@laptop --endless      # the cluster, typed on the server
 ```
 
-[Patch 41](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is three quarters full, each of these
+[Patch 44](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is three quarters full, each of these
 layers keeps the blocks that were looked at most, lately above all, the system prompt and the latest eighth, and frees the rest, down to half a window.
 
 **It runs beside the chat.** Nothing is summarized, and nothing is read again:
@@ -1826,6 +1881,7 @@ layers keeps the blocks that were looked at most, lately above all, the system p
 A chat waits only if its window is full before that ends, which takes a quarter of the window in one go without a pause. The times are calculated from the sizes, **nothing is measured.**
 
 - **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
+- **Checked on the simulated card:** which blocks stay and that they stay whole, a prompt of two windows, a chat put aside and taken back, and the cluster gives the same bits as two cards in one PC.
 - **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
 - **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
 - Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
@@ -3020,7 +3076,8 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 - **One chat cannot load the PC** (measured). A token passes 40 layers one after the other, and in each the card and the CPU take turns. On gredo11dev's RTX 2060 ([#45](#rtx-2060-measured)) one chat
   writes 36.0 tok/s and 8 chats at once 129.1 together: **one chat uses about 28 %** of what that PC writes with eight.
 - **`nvidia-smi` and `htop` show about 100 % all the same** (read in the source, not measured). While the card waits for the CPU, its kernel asks for a flag in a loop, and the CPU threads do the same while
-  they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, and the watts in `nvidia-smi`.
+  they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, the watts in `nvidia-smi`, and since 29 December the engine's own
+  clock: it counts the seconds in which the CPU really computed experts ([patch 41](RUSTING_PATCHES.md), after `bin/bun-engine rusting build`), and `rusting load` prints them as "CPU work".
 - **Video memory of a GTX 1660 at 256K** (simulated with the real model's shapes; 250 MB held by other programs, window in 4 bits in RAM): at most 5,321 of 5,894 MB are taken. At rest 574 MB are free: the
   512 MB that the engine keeps as a margin (`--vram-margin`) and 62 MB. On the card are 2,125 MB of weights that every token needs and 1,722 of the 10,496 experts (2,291 MB). `rusting tune` tries a
   margin of 256 MB, about 190 more experts; the start keeps 512, because a long prompt must not run out of memory.
@@ -3049,7 +3106,7 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 **See it on your PC** (a minute or two, changes nothing; tried with a stand-in server only):
 
 ```bash
-bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prompt of 4,000 tokens, writes 200: card (watts, memory), CPU, SSD, experts on the card
+bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prompt of 4,000 tokens, writes 200: card (watts, memory), CPU, SSD, experts on the card, and "CPU work": the share of the time the CPU really computed
 bin/bun-engine stop && bin/bun-engine start qwen --users 4 && bin/bun-engine rusting load   # also four chats at once: one chat's share of what the PC can write
 ```
 
@@ -4609,7 +4666,8 @@ Measured by gredo11dev on a GTX 1660 with 31 GiB of RAM on 27 December ([#23](ht
 Open are the GTX 1660 with 16 GB of RAM, and a full window.
 
 - [ ] **How busy is the real PC, and does the CPU's help pay off?** `bin/bun-engine rusting load` with `start qwen` and with `start qwen --users 4`, and reading with and without
-      `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone.
+      `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone. Its line "CPU work" says how much of a token's time and of a
+      prompt's time the CPU really computes (after `rusting build`). Nobody has measured that share on a card yet.
 - [ ] **Both engines on the same new prompt**, freshly started: `measure rusting --only =plain --fill 22500` and `measure qwen --only =strata --fill 22500`
       ([commands](#rustingstrata-the-third-engine)). This decides which engine to work on for reading.
 - [ ] **Does a GTX 16 read long prompts faster piece by piece with Strata?** `strata run` sets it since 29 December, from a server log: 146 tok/s from two pieces of a prompt on, 303 below
@@ -5176,7 +5234,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5197,7 +5255,15 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-29
 
 - **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
-  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 41), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. **Not tested, the patch not compiled.** After the update: `rusting build`.
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 44), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. Tried with stand-ins and on a simulated card only. After the update: `rusting build`.
+- **[Pictures with Qwen4 on two PCs](#pictures-on-two-pcs)** (patch 45): `cluster --rusting` takes photos and screenshots once the image reader is on the laptop. Simulated card only.
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+  `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
+- **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
+  Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
+- **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
+  `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
+  Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,
@@ -5210,6 +5276,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
   shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
 - **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,
   same RAM, `--chat-cache plain` leaves them out). `strata tune` tries the other way of reading on small cards.
+- **[`rusting load`](#hardware-load) tells what the CPU really computes** (RustingStrata [patch 41](RUSTING_PATCHES.md), `STRATA_CPU_STATS=1`, set by `rusting run`): the engine counts the seconds in which the CPU computed experts, for tokens and for prompts, and
+  `rusting load` prints their share as "CPU work". `htop` shows 100 % either way, because waiting for the card looks like work there. Run with a tiny model on a simulated card. After the update: `rusting build`.
 - **`rusting tune` judges by what the PC's figures jump by** ([single tries of the RTX 2060](#rtx-2060-measured)): a gain and a loss count only beyond what two runs of one setting differ by, and another way to draft is judged by
   writing. The laptop's run had not kept two drafts (41.4 against 36.0 tok/s), SpecFit (43.0) and prompts layer by layer (a long prompt at 531 against 416 tok/s). Below 24 GB of RAM the model file in huge pages is not tried
   any more (8.5 tok/s there). Checked with stand-ins.

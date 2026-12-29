@@ -31,6 +31,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server, where a program hangs up while its long prompt is being read, and another one while it waits (patch 39). Says how long the
            next chat waited and how much of the long prompt the second try still read. The same answers as with ONLY=calm, where nobody
            hangs up, = the same results. Compare STRATA_DROP_GONE=0 and 1
+       run.py long ENGINE [-- engine options]
+           its server with STRATA_ENDLESS and a window of 768 tokens (patch 44): four turns of a chat that grows past it, and a new chat.
+           Says how long the chat got, how much each turn read and what the engine gave back. CLUSTER=1: the first layers on a worker
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -198,6 +201,32 @@ def restart(program, model, env, options):
         print("%-8s one server read %d of %d tokens, with a restart before turn 3: %d of %d. %s" % (name, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
 
 
+def long(program, model, env, options):
+    r = random.Random(5)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    env.update(STRATA_ENDLESS="1", STRATA_WARMUP="0")
+    env.setdefault("STRATA_MTP_WINDOW", "32768")
+    env.setdefault("STRATA_RPC_HISTORY", "1")  # as "rusting run --rpc" sets it: the words of this model do not come back as the tokens it wrote
+    with server(program, model, env, options, "long", 768, cluster=os.environ.get("CLUSTER") == "1") as send:
+        chat, most = [{"role": "system", "content": words(12)}], 0
+        for i, n in enumerate((110, 35, 30, 30, 0)):
+            if not n:  # another chat
+                chat, n = chat[:1], 10
+            chat.append({"role": "user", "content": words(n)})
+            t, a = time.time(), send("/v1/chat/completions", {"messages": chat, "max_tokens": 24, "temperature": 1.5, "top_k": 0, "top_p": 1, "seed": 7 + i, "ignore_eos": True,
+                                                              "chat_template_kwargs": {"enable_thinking": False}})
+            m, use = a["choices"][0]["message"], a["timings"]
+            size = use["prompt_n"] + use["cache_n"] + use["predicted_n"]
+            most = max(most, size)
+            print("turn %d: %4d tokens, %4d of them new, %2d written, %3.0f s  %s" % (i + 1, size, use["prompt_n"], use["predicted_n"], time.time() - t, json.dumps(m["content"])[:60]), flush=True)
+            chat.append({"role": "assistant", "content": m["content"]})
+    lines = [x.rstrip() for x in open(OUT + "/long.log") if "endless" in x or "error" in x.lower()]
+    print("\n".join(lines))
+    ok = most > 768 and sum("window" in x and "->" in x for x in lines) and not any("error" in x.lower() for x in lines)
+    print("a chat of %d tokens in a window of 768: %s" % (most, "ok" if ok else "NOT as expected"))
+    sys.exit(not ok)
+
+
 def gone(program, model, env, options):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
@@ -326,13 +355,13 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "gone", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "gone", "long", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
-    if what in ("users", "turns", "restart", "gone", "pictures"):
+    if what in ("users", "turns", "restart", "gone", "long", "pictures"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

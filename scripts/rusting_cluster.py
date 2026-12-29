@@ -26,7 +26,7 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
-                     beside the chat (patch 41, README.md "Endless window"; never run)
+                     beside the chat (patch 44, README.md "Endless window"; never run)
      DeepSeek:
        --layers N    layers for this PC: 1, 2, 8, 14 or 20 of 40 (default: what fits its RAM and card)
 Both PCs: the same commit of this repository, "bin/bun-engine rusting build", wired Ethernet. This PC: sshfs, and an SSH key for the

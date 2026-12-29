@@ -1,17 +1,17 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 40 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 45 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 40 have not run on a real card, and 40 is not even compiled yet.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 45 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, and 43, which by itself only counts replies that go in circles.
   Always on: 13, 18, 26 and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24, 32 and 40 (made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
-- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36 and 38 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
+- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38 and 45 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 - **Not a patch, but set by `rusting run` since 29 December,** so that nothing idles ([what was found](README.md#hardware-load)): below 24 GB the engine's own `--prefill-cpu` (the CPU computes a part of a prompt's
   experts; off: `--no-prefill-cpu`), and one chat takes every free small card of the PC (one card: `--main N`). Not measured on a card.
@@ -98,7 +98,11 @@ bin/bun-engine rusting tune                                       # tries them a
 | 37 | `--shelf GB` (`STRATA_SHELF=DIR`, `STRATA_SHELF_GB`) | [what was read stays on the SSD](README.md#chats-on-the-ssd): after a restart, another model in between or too little `--cache-ram` a chat is loaded in place of being read again, and a new chat starts behind a system prompt that any chat had. 1.9.1's own `--prompt-cache` keeps five states and writes each of them whole after every prompt | meant to be the same as if the chat had gone on; **not tried yet** |
 | 39 | `STRATA_DROP_GONE=1`, set | [a program that hangs up](README.md#a-program-hangs-up) leaves the queue within half a second, and its prompt is no longer read to the end: the next chat starts behind the piece being read. What was read stays for a second try. 1.9.1 keeps the place and reads the whole prompt for nobody | same |
 | 40 | `STRATA_DRAFT_MIN_P=0.5` (`rusting run --draft-min-p 0.5`, with 3 drafts) | Strata's rule for drafts: a further one only while the draft layer was at least that sure of the one before. 1.9.1 drafts more than one only after 11 hits in 12 steps while experts lie on the CPU. In Strata 3 drafts took an RTX 3060 from 61 to 71-86 tok/s with this model ([what else we looked at](README.md#strata-for-the-3060)). Not for `--parallel`, `--rpc`, `--specfit` or `--bridge` |
-| 41 | `STRATA_ENDLESS=1` (`rusting run --endless`) | [a chat may outgrow its window](README.md#chats-without-an-end): at three quarters each attention layer keeps the blocks that were picked most, lately above all, down to half a window; the work is done in small pieces behind the tokens and while the card waits. Changes answers from then on: what nothing looked at lately is gone. Qwen4, also on several cards and over `--rpc`: `cluster --rusting PC --endless` (protocol 8: both PCs need the same build). **Not compiled yet** |
+| 41 | `STRATA_CPU_STATS=1`, set with Qwen4 | the server's statistics (`GET /api/stats`) tell what the CPU really computed: the seconds for the tokens it wrote (`cpu_secs`) and for prompts with `--prefill-cpu` (`cpu_prefill_secs`). `htop` counts the CPU's waiting for the card as work; [`rusting load`](README.md#hardware-load) prints the share from these two as "CPU work" | same |
+| 42 | `STRATA_DRAFT_SKIP=20-35` (`rusting run --draft-skip 20-35`, with `STRATA_CACHE_DRAFT=2` of patch 08) | the drafts of patch 08 also leave out these layers; the first and the last two always run, and the check runs all ([why not simply stop halfway](README.md#early-exit-router-reading-ahead-what-works-without-training)). In place of the draft head. Compiled, **never run**; `rusting tune` tries 20-35 and, only if that is the fastest so far, 12-35 and 28-35 |
+| 43 | `STRATA_LOOP_GUARD=log`, set by `rusting run` for Qwen4; `act` or `redraw` by `--loop-guard`: [replies that go in circles](README.md#replies-that-go-in-circles). Text that repeats itself, also nearly, and the same tool call with the same result are noticed; `act` closes the thinking, ends an answer and refuses the call, `redraw` starts looping thinking again with another seed. `STRATA_COUNT_TERM=X` (`--count-term X`): a penalty for loops of short lines, which DRY lets through. 1.9.1 has penalties and a thinking budget, but notices no loop | `log`: same; the others change only a reply that loops |
+| 44 | `STRATA_ENDLESS=1` (`rusting run --endless`) | [a chat may outgrow its window](README.md#chats-without-an-end): at three quarters each attention layer keeps the blocks that were picked most, lately above all, down to half a window; the work is done in small pieces behind the tokens and while the card waits. Changes answers from then on: what nothing looked at lately is gone. Qwen4, also on several cards and over `--rpc`: `cluster --rusting PC --endless` (both PCs need the same build) |
+| 45 | none: takes effect with a picture in the chat | [pictures in `cluster --rusting`](README.md#pictures-on-two-pcs): the PC with the image reader hands the other one the picture's rows and positions. A chat with a picture writes without drafts and without the guesses of 38 | those of one PC with two cards |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -106,6 +110,7 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|
 | 07 | `STRATA_COPRUNE=1` | weak experts that are not on the card are left out while drafts are checked |
 | 08 | `STRATA_ROUTE_NEAR=1.5` | experts on the card are preferred |
+| 42 | `STRATA_ROUTE_NEAR=1.5,2` | the same, but the two experts that the router rates highest are taken wherever they lie. The kernel is checked on the CPU, the engine was not run with it |
 
 **With FPGA boards**
 
@@ -243,6 +248,15 @@ A wrong token is one that the model, asked again without any shortcut, would not
   `rusting run` sets on 6 GB, with that and the shelf of 37, and with four chats and 19, 20, 21 and 33. A connection cut by the firewall was noticed after 121 seconds, also behind the pool's address.
   All 724 library tests and the server's 128 pass with all 39 patches, that of 37 (`the_shelf_gives_a_chat_back`) among them.
 
+- **41:** the server with the tiny model on a simulated card of 650 MB, which holds a part of the experts. The build with all 41 patches: with the switch the statistics have both figures; without it they have
+  neither, and the record is the one of 1.9.1. Measured in the build before, with 01 to 39 and this patch: one request of 497 prompt tokens and 24 written ones, with `--prefill-cpu`: `cpu_prefill_secs` went from 0.42 to 0.79
+  and `cpu_secs` from 0.03 to 0.16; without `--prefill-cpu` `cpu_prefill_secs` stayed at 0 and `cpu_secs` went from 0.03 to 0.19. `rusting load` was tried with a stand-in server that tells these figures and with one that
+  does not ([`load_check.py`](tests/bantam/load_check.py)). Not run: a real card, and the engine's own tests with 41 patches. The patch adds up times that the engine measures anyway and computes nothing else.
+
+- **44:** the tiny model on a simulated card, a window of 768 tokens in 4 bits in RAM. One PC: which blocks stay, that each is there once and that K, V and search keys belong together, a chat put aside and taken back (the same bits), a prompt of two windows
+  (`a_chat_outgrows_its_window`). With half of the layers on a worker: the same bits as two cards in one PC for a prompt longer than the window, the next turn, drafts, and two chats that share steps; and a squeeze beside a guess, with the work done while a machine waits (`qwen4_rpc_endless`).
+  Never with the real model, so neither the time nor the answers after a squeeze are known.
+- **45:** the same model with drawn rows as pictures, layers on a worker against two cards in one PC: one and two pictures, the next turn, a picture beside a chat that writes (`qwen4_rpc_pictures`). Never with the real image reader over a network.
 - **38:** a chat with the first layers on a worker, with the settings of `rusting run --rpc` on 6 GB: right and wrong guesses (prescribed ones), a state saved while a guess is with the worker, the next turn, changes between guesses and drafts:
   the bits of plain steps (`qwen4_rpc_guess` in the engine's `tests/rpc.rs`). The tests of 35 and 36 for the history and for several chats and 614 library tests pass with it. Not run again: the long comparison of 29 and 35, and the server with a second process.
 - **37:** the files by themselves: a chat that goes on after a restart, at every kind of length, from a shorter state in RAM, with a changed message, behind a shared system prompt; the limit of the folder; damaged, cut and missing files; a disk that takes no more;

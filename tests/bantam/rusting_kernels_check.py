@@ -64,12 +64,12 @@ def main():
         with open(d + "/all.h", "w") as f:
             f.write(prepare(ROOT + "/third_party/rustingstrata"))
         builds = [subprocess.Popen([cxx, "-std=c++20", "-O1", "-march=native", "-w", "-fpermissive", "-I" + d, "-I" + HERE, HERE + "/kernels.cpp", "-o", d + "/" + name, *flags])
-                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]))]
+                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2"]))]
         failed = any([b.wait() for b in builds])
         print("%s compiled with g++" % ("FAIL" if failed else "ok  "))
         if failed:
             return 1
-        for name in ("rtx20", "gtx16"):
+        for name in ("rtx20", "gtx16", "top2"):  # top2: STRATA_ROUTE_NEAR=F,2, the two strongest experts stay the model's choice
             r = subprocess.run([d + "/" + name, d + "/%s.bin" % name], capture_output=True, text=True)
             print("%s %s:\n%s" % ("FAIL" if r.returncode else "ok  ", name, "".join("       %s\n" % x for x in r.stdout.splitlines())), end="")
             failed |= r.returncode != 0
