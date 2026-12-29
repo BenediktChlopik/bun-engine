@@ -155,8 +155,11 @@ From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/is
 | as set up | 34.3 | 218 |
 | **tuned** | **36.0** | **275** |
 | tuned, behind a long prompt | 30.8 | 416 (the long prompt itself) |
-| 8 chats at once, together | 129.1 | a short message waits 25.3 s behind a long prompt |
+| 8 chats at once, their own speeds added up ([not a total](#chats-added-up)) | 129.1 | a short message waits 25.3 s behind a long prompt |
 
+- <a id="chats-added-up"></a>**129.1 is not what eight chats write together** (found on 29 December). `rusting tune` added up the speeds of the single chats, and each chat's clock starts with its own first word. Chats that write one after the other
+  then count as if they wrote at once. That it happened shows in the same log: 8 chats with at most 2 in a step gave 123.7, with up to 8 in a step 127.6. 129.1 is only an upper limit, and so are 71.4 for four chats and 42.7 for two. In our rough replay of the three sums the real total of
+  eight is 30 to 75 tok/s; others measured [1.0 to 1.3 times a queue](../research_notes/rustingstrata_three_cards/06-several-users.md). `rusting tune` and `rusting load` count by the clock now; not measured again yet.
 - **The goal of 30 tok/s writing and 300 reading is reached** by the figures behind a long prompt. `rusting check`: 3 of 3 answers unchanged.
 - **Patches:** 02, 12, 14 and 16 stay on; 20 and 21 were slower elsewhere; 01, 03 to 11, 15, 19 and 22 to 24 were not kept, though SpecFit (01) and LuckySpec (07) wrote clearly faster in their one start ([below](#rtx-2060-tries)). The same setting twice differed by 6.3 to 8.3 %, with
   3.9 to 4.9 GiB of swap in use, so smaller gains could not be seen. That is no proof that a patch does nothing, nor that one that stayed on helps.

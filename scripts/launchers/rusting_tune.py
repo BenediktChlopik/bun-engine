@@ -17,7 +17,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/benchmarks")
 
 import rusting as R
-from bench_tps import ask, lines
+from bench_tps import ask, lines, total_speed
 import math_bench
 from rusting import die, say
 from strata_tune import joined, TEXTS
@@ -182,11 +182,12 @@ def together(fill):
     """what several users notice. As many chats as the server takes write at the same time; then one of them reads a prompt of `fill` tokens while
     another sends a short message, and a third asks about the same text"""
     def then(url, c):
-        n, got = int(c["args"].get("--parallel") or 1), {}
+        n, got, came = int(c["args"].get("--parallel") or 1), {}, {}
 
         def one(i):
             try:
                 got[i] = ask(url, "Chat %d of %d. Tell the story of a lighthouse keeper on island number %d, with every detail." % (i + 1, n, 7 * i + 3), 128)
+                came[i] = time.time()
             except Exception as e:
                 got[i] = {"error": e}
 
@@ -198,7 +199,7 @@ def together(fill):
         failed = [r["error"] for r in got.values() if "error" in r]
         if failed:
             raise RuntimeError("with %d chats at once: %s" % (n, failed[0]))
-        out = {"all": sum(r["predicted_per_second"] for r in got.values())}
+        out = {"all": total_speed([(came[i], r) for i, r in got.items()])}
         if fill >= 2048:
             text = "Log of today.\n" + lines(fill // 16) + "Say OK."
             slow = threading.Thread(target=lambda: got.update(long=ask(url, text, 1, True)))

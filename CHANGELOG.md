@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **Corrected: eight chats do not write 129 tok/s together** on the RTX 2060. `rusting tune` had [added up the speeds of the single chats](docs/results.md#chats-added-up). So the statement that one chat uses only 28 % of that PC was wrong, too. `rusting tune` and `rusting load` now count by the clock; the real total has to be measured again.
+- **[Estimates for the cluster's free computing time](docs/plan.md#cluster-estimates)** in the plan, as a basis for research.
 - **[Where the whole cluster is still free](docs/speed.md#free-cluster):** laptop and server were free 28 of 44.8 logged hours; there is no log of the RTX 3060 yet.
 - **The repository was put in order.** What it does is the same, with one exception: the old words `build`, `build-fast`, `build-host`, `build-glimmer15`, `tune`, `check`, `board`, `start host` and `model ...` are gone, and whoever types one is told what it is now (`llama build`, `fpga build`, `pool add`, ...).
   `scripts/` has [a folder per theme](scripts/README.md), `bin/bun-engine` is 18 lines with its code in `scripts/cli/`, and `tests/bantam` is `tests/checks`.
@@ -23,10 +25,10 @@ One line per change; every single commit is in the [history](https://github.com/
 **Engine and speed**
 
 - **[RustingStrata is the standard engine](docs/plan.md#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](docs/rustingstrata.md#rusting-muse) has never run.
-- **[First numbers from an RTX 2060](docs/results.md#rtx-2060-measured)** ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): 36 tok/s writing, 275 reading, 416 for a long prompt, 129 with eight chats.
+- **[First numbers from an RTX 2060](docs/results.md#rtx-2060-measured)** ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): 36 tok/s writing, 275 reading, 416 for a long prompt.
 - **[A day of a coding agent](docs/results.md#gtx-1660-server-day)** on the GTX 1660 ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), [raw logs](logs/2026-12-29/INDEX.md)): 79 % of the time was reading. `logs --day` counts the same for your log.
-- **[Where the time goes](docs/speed.md#bottlenecks)** on 6 GB and 16 GB of RAM, in order, and [is the hardware fully used?](docs/speed.md#hardware-load) No: one chat uses about 28 % of what the RTX 2060 PC can write.
-- **[Where and when resources are still free](docs/speed.md#free-resources),** from the logs: a coding agent's server had nothing to do for about 14 of 21.6 hours, one chat leaves 72 % of an RTX 2060 PC's writing unused, video memory is full.
+- **[Where the time goes](docs/speed.md#bottlenecks)** on 6 GB and 16 GB of RAM, in order, and [is the hardware fully used?](docs/speed.md#hardware-load) No.
+- **[Where and when resources are still free](docs/speed.md#free-resources),** from the logs: a coding agent's server had nothing to do for about 14 of 21.6 hours, video memory is full.
 - **Less idles:** the CPU helps to read a prompt, and a free second card joins by itself. `rusting load` shows what card and CPU really do (patch 41). Not run.
 - **[`rusting tune`](docs/rustingstrata.md) is shorter** (about 75 instead of 110 starts), writes every gain at once, stops with `--minutes N`, and counts only gains above the PC's own noise. New in it: Strata's draft rule (patch 40), DFlash2, `--shelf`, a build for every CPU. Checked with a stand-in.
 - **[A model larger than the RAM](RUSTING_PATCHES.md):** the SSD is asked early for the experts a prompt needs, and a title or summary no longer pushes a long chat out of the RAM (patch 49, on by itself). Simulated.

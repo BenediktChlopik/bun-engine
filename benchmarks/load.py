@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bench_tps import ask, lines  # noqa: E402
+from bench_tps import ask, lines, total_speed  # noqa: E402
 
 SMI = ["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,memory.total,power.draw,power.limit", "--format=csv,noheader,nounits", "-lms", "500"]
 STORY = "Chat %d. Tell the story of a lighthouse keeper on island number %d, with every detail."
@@ -158,13 +158,13 @@ def report(url, fill, tokens, say=print):
     if b and b[0] > a[0]:
         say("drafts  : %d of %d were right" % (b[1] - a[1], b[0] - a[0]))
     if slots > 1:
-        speeds, w = {}, Watch()
+        came, w = [], Watch()
 
         def one(i):
             try:
-                speeds[i] = ask(url, STORY % (stamp + i + 1, 7 * i + 3), tokens)["predicted_per_second"]
+                t = ask(url, STORY % (stamp + i + 1, 7 * i + 3), tokens)
+                came.append((time.time(), t))
             except (OSError, ValueError, KeyError) as e:
-                speeds[i] = 0
                 say("chat %d failed: %s" % (i + 1, e))
 
         threads = [threading.Thread(target=one, args=(i,)) for i in range(slots)]
@@ -173,7 +173,7 @@ def report(url, fill, tokens, say=print):
         for th in threads:
             th.join()
         many = w.stop()
-        got["all"] = sum(speeds.values())
+        got["all"] = total_speed(came)
         say("%d chats : %.1f tok/s together" % (slots, got["all"]))
         say("\n".join(pc(many)))
     mem = proc("/proc/meminfo", r"^(MemTotal|MemAvailable|SwapTotal|SwapFree):\s+(\d+)")

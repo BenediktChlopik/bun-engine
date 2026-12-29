@@ -16,7 +16,7 @@
 | Card | RAM | Engine | Writes | Reads a new prompt | 16,000 tokens are read in |
 |---|---:|---|---:|---:|---:|
 | **RTX 2060** 6 GB (laptop) | **15.4 GB** | RustingStrata 1.9.1, patches 01-24, tuned | **36**, 31 behind a long prompt | **275**, a prompt of 22,500 tokens at **416** | 40 to 60 s |
-| the same, 8 chats at once | 15.4 GB | the same | **129** together | a short message waits 25 s behind a long prompt | |
+| the same, 8 chats at once | 15.4 GB | the same | total not known; the chats' own speeds [add up to 129](docs/results.md#chats-added-up) | a short message waits 25 s behind a long prompt | |
 | **GTX 1660** 6 GB (server) | 31 GiB | Strata, our build, tuned | **33-34** | **154**; up to 5,600 new tokens at 303 | 1:45 min |
 | the same | 31 GiB | RustingStrata 1.9.0, without our patches | 28-32 | 343-366, perhaps partly from the cache | 45 s, if so |
 | GTX 1660 | 16 GB | any | **not measured** | **not measured** | |

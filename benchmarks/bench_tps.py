@@ -74,6 +74,13 @@ def ask_stream(url, body, key):
             "predicted_ms": 1000 * (last - first), "predicted_per_second": (n - 1) / max(last - first, 1e-6), "finish_reason": reason}
 
 
+def total_speed(replies):
+    """tok/s of several chats together, by the clock: replies = [(time.time() when the answer was there, its timings)]. All their tokens over the time from
+    the first word of any chat to the last word of all. Adding up the chats' own speeds would count those that write one after the other as if at once"""
+    spans = [(end - t["predicted_n"] / t["predicted_per_second"], end, t["predicted_n"]) for end, t in replies if t.get("predicted_per_second", 0) > 0]
+    return sum(n for _, _, n in spans) / max(max(end for _, end, _ in spans) - min(start for start, _, _ in spans), 1e-6) if spans else 0.0
+
+
 def record(runs, url, phase, text, t, counted=True):
     """keep one request for --json"""
     if runs is not None:

@@ -7,7 +7,7 @@
 | Model | Card | Engine | Output | Input | Status |
 |---|---|---|---:|---:|---|
 | **Qwen4** UD-IQ3_XXS, 256K | **RTX 2060** | RustingStrata 1.9.1, patches 01-24, tuned | **36**, 31 behind a long prompt | **275**, a long prompt **416** | [measured by a user](results.md#rtx-2060-measured), 15.4 GB RAM |
-| the same, 8 chats together | RTX 2060 | the same, `--parallel 8` | 129 | — | the same laptop |
+| the same, 8 chats together | RTX 2060 | the same, `--parallel 8` | below 129 | — | the same laptop; [the chats' speeds added up, not a total](results.md#chats-added-up) |
 | **Qwen4**, 256K | **GTX 1660** | Strata, our build, tuned | **33-34** | **154** (16K tokens) | [measured by a user](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), 31 GiB RAM |
 | **Qwen4**, 256K | **GTX 1660** | RustingStrata 1.9.0 | **28-32** | 343-366 (22.5K tokens; perhaps partly from the cache) | the same PC, without our patches |
 | Qwen4 UD-IQ2_XXS (smaller file) | GTX 1660 SUPER | RustingStrata | 46.8, with a draft 54.1 | — | [reported by its testers](https://github.com/BenediktChlopik/bun-engine/blob/151837594e5508f46c89f0c30aa9cefa87aabdcd/third_party/rustingstrata/docs/SUPPORTED_GPUS.md), 32 GB RAM |
@@ -111,8 +111,8 @@ By llama.cpp's memory estimate even [256K fits](muse.md#one-rtx-3060-and-iq3_xxs
 | a prompt is read | computes or takes in experts the whole time (probably the copying sets the pace, [calculated](#free-resources)) | **was almost idle:** it only copied experts to the card. Now it computes a part of them |
 | nobody asks | idle | idle |
 
-- **One chat cannot load the PC** (measured). A token passes 40 layers one after the other, and in each the card and the CPU take turns. On gredo11dev's RTX 2060 ([#45](results.md#rtx-2060-measured)) one chat
-  writes 36.0 tok/s and 8 chats at once 129.1 together: **one chat uses about 28 %** of what that PC writes with eight.
+- **One chat cannot load the PC** (read in the source). A token passes 40 layers one after the other, and in each the card and the CPU take turns. How much that leaves unused is not known. Until 29 December this page said that one chat uses about 28 % of an RTX 2060 PC; that was wrong,
+  because [the 129 tok/s of eight chats are not a total](results.md#chats-added-up). On other PCs several chats wrote only 1.0 to 1.3 times as much as one after the other, so one chat uses about 75 to 100 % of what a PC can write.
 - **`nvidia-smi` and `htop` show about 100 % all the same** (read in the source, not measured). While the card waits for the CPU, its kernel asks for a flag in a loop, and the CPU threads do the same while
   they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, the watts in `nvidia-smi`, and since 29 December the engine's own
   clock: it counts the seconds in which the CPU really computed experts ([patch 41](../RUSTING_PATCHES.md), after `bin/bun-engine rusting build`), and `rusting load` prints them as "CPU work".
@@ -148,7 +148,7 @@ bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prom
 bin/bun-engine stop && bin/bun-engine start qwen --users 4 && bin/bun-engine rusting load   # also four chats at once: one chat's share of what the PC can write
 ```
 
-**What stays:** while it writes, one chat alone uses under a third of what the PC can do (on that RTX 2060). Ways to use the rest: several chats at once ([`start qwen --users 4`](results.md#rtx-2060-measured)), one model on each card
+**What stays:** card and CPU take turns while one chat writes. Ways to use a part of the rest: several chats at once ([`start qwen --users 4`](rusting-research.md#several-users-on-one-card), up to a third more on other PCs), one model on each card
 (`pool mode per-card`), and the MTP draft that is on anyway (40.2 against 35.9 tok/s on that RTX 2060, at a 16K window).
 
 <a id="free-resources"></a>
@@ -162,7 +162,7 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](../logs/2026-12-29/IND
 |---|---|---|---|---|
 | **Nobody asks** | everything | GTX 1660, a coding agent's day: **about 14 of 21.6 hours** (measured) | nothing | [`night` and `later`](quiet-hours.md): `rusting tune` in slices, and tasks for the model; [a second task for the model](pools.md#two-qwen4-talk-with-each-other) |
 | **Short pauses of an agent** (a tool runs, you type) | everything | the same day: 200 pauses below 30 minutes, **1.6 hours** together (measured) | nothing | [`rusting ahead`](rusting-research.md#early-exit-router-reading-ahead-what-works-without-training) reads a tool's result early; [reading behind the answer](long-chats.md#dropped-thinking) is on by itself |
-| **One chat writes** | card, CPU, RAM speed, PCIe, in turns | RTX 2060: **72 %** of what 8 chats write together (measured). GTX 1660: about 1.8 GB/s from RAM and 2.7 GB/s over PCIe are needed (calculated), a fraction of what both can do | nothing for long: card and CPU wait for each other | [`--users 4`](rusting-research.md#several-users-on-one-card), drafts |
+| **One chat writes** | card, CPU, RAM speed, PCIe, in turns | Up to a quarter of what several chats write together (measured by others on an RTX 3060). GTX 1660: about 1.8 GB/s from RAM and 2.7 GB/s over PCIe are needed (calculated), a fraction of what both can do | nothing for long: card and CPU wait for each other | [`--users 4`](rusting-research.md#several-users-on-one-card), drafts |
 | **A long prompt is read** | the card's computing | RTX 2060: about **42 %** of the time in pieces of 1,024 tokens, 15 % in pieces of 4,096 (calculated) | PCIe, about 11 GB/s | bigger pieces (4,096 is the RTX 2060's start setting now, 2,048 the GTX 1660's); [the CPU helps](#hardware-load) |
 | **Always** | video memory | 568 MB at rest, 512 of them the margin on purpose (simulated) | 90 % | hardly anything: a window of 32K instead of 256K makes room for 79 more experts, 1,826 instead of 1,747 |
 | **Always, 16 GB of RAM** | RAM: none | the laptop had 3.9 to 4.9 GiB in swap (measured) | full | the only way to more is [the second PC](two-pcs.md#qwen4-as-one-model-on-two-pcs) |
@@ -178,7 +178,7 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](../logs/2026-12-29/IND
 **What to try first, by what it could bring:**
 
 1. **An agent alone:** `start rusting --shelf 8` and `rusting ahead`. They aim at the reading, the largest part.
-2. **Several tasks or people:** `start qwen --users 4`. On the RTX 2060 four chats wrote 71 tok/s together and eight 129, instead of 36. Each chat is slower then: 18 and 16 tok/s. A short message waited 20 to 30 seconds behind a long prompt; [patch 50](quiet-hours.md#quiet-times) removes the cause (never run on a card).
+2. **Several tasks or people:** `start qwen --users 4`. On an RTX 3060 four chats wrote 1.2 to 1.3 times as much as one after the other (others); for 6 GB nobody has a figure. Each chat is slower then: 18 and 16 tok/s with four and eight on the RTX 2060. A short message waited 20 to 30 seconds behind a long prompt; [patch 50](quiet-hours.md#quiet-times) removes the cause (never run on a card).
 3. **Long new prompts on the RTX 2060:** pieces of 4,096 tokens read 605 instead of 416 tok/s, and in that one start wrote 27.9 instead of 30.8 behind the prompt. Even bigger ones bring little: about 655 at 8,192, never more than about 710 (calculated).
 4. **Not worth it:** a smaller margin of video memory (29.7 instead of 35.7 tok/s in its one start), 16 CPU threads (29.6), a smaller window for the sake of more experts.
 
@@ -195,7 +195,7 @@ Analysed on 29 December 2026 from the logs of the two PCs that have one. **Not m
 | both logs together | 44.8 h | **28.0 h (63 %)** | 16.7 h |
 
 - **Both days' work would fill about a quarter of three PCs** (16.7 of 72 hours a day, calculated at the speeds of the logs).
-- **One chat uses one PC.** The others stand still meanwhile, and of its own PC it uses about 28 % while it writes (RTX 2060, measured; the other two cards: unknown). [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) also leaves about a third of both cards free (calculated).
+- **One chat uses one PC.** The others stand still meanwhile, so 53 to 74 % of what the three PCs could write is unused ([estimated](plan.md#cluster-estimates)). [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) also leaves about a third of both cards free (calculated).
 - **Free and waiting at once:** on the server 40 requests stood in line for 72 minutes. Replayed with a second PC of the same speed, nobody waits. The replay does not count that a chat has to be read anew when it changes the PC.
   The agent there sends its tasks to a fixed PC (`fast` to the laptop, `deep` to the server), so one can wait while the other is free.
 - **Work for nothing:** the laptop spent 2.3 of its 9.5 hours on 86 requests that the program broke off, half of it reading; the server 74 minutes on 13. Together about a fifth of the working time.
@@ -213,7 +213,7 @@ Analysed on 29 December 2026 from the logs of the two PCs that have one. **Not m
 
 - **The day:** `logs/2026-12-29/tower/docker-bun-qwen4.log`, 27 December 22:43 to 28 December 20:22, 325 requests. It covers more than [`run.log`](results.md#gtx-1660-server-day), so its figures differ a little. The engine worked 34 to 37 % of that
   time; the range comes from 85 minutes of requests whose end has no time in the log. Four pauses of more than 30 minutes make up 12.8 hours, among them the night. Reading, writing and hung-up programs: `bin/bun-engine logs --day` on that file.
-- **One chat:** 36.0 of 129.1 tok/s, [RTX 2060](results.md#rtx-2060-measured).
+- **One chat against several:** measured by others, [collected here](../research_notes/rustingstrata_three_cards/06-several-users.md). The 129.1 tok/s of the RTX 2060 [are not a total](results.md#chats-added-up).
 - **RAM and PCIe while writing:** a token needs 8 experts in each of 40 layers, about 1.33 MB each. In the median request 68.8 % of them were on the card, 18.6 % came over PCIe and the rest, about 40, was computed by the CPU; at 34 tok/s.
 - **Reading:** a prompt of 22,500 tokens at 416 tok/s in pieces of up to 1,024 and at 605 in pieces of up to 4,096 means 1.03 seconds for each piece, whatever its size, and 1.4 ms for each token. For pieces of 512 that gives 1.74 seconds;
   1.84 were measured. The fixed second fits what must be copied: the experts that are not on the card are about 11.4 GB, so 11 GB/s, about what PCIe 3.0 x16 does. Each speed is one start on a laptop whose runs differ by 6 to 8 %.

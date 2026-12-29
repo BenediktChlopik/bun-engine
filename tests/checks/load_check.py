@@ -2,6 +2,7 @@
 """benchmarks/load.py ("rusting load") with a stand-in server and nvidia-smi: what it asks, reads and says. No GPU, no model."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT + "/benchmarks")
+import bench_tps  # noqa: E402
+
 failed = []
 
 
@@ -87,8 +91,10 @@ with tempfile.TemporaryDirectory() as d:
     s.shutdown()
     s, seen = server(4)
     code, out = load("--port", str(s.server_address[1]), "--fill", "1000", "--tokens", "40")
-    check("a server for four chats: they write at once", code == 0 and "4 chats : 80.0 tok/s together" in out and len([t for t, n in seen["asked"] if n == 40]) == 5, out)
-    check("... and one chat's share of the PC", "one chat alone writes 30.0 tok/s, 4 at once 80.0 together: a single chat uses about 38 %" in out, out)
+    check("a server for four chats: they write at once", code == 0 and (m := re.search(r"4 chats : ([\d.]+) tok/s together", out)) and 76 < float(m[1]) <= 80 and len([t for t, n in seen["asked"] if n == 40]) == 5, out)
+    check("... and one chat's share of the PC", re.search(r"one chat alone writes 30.0 tok/s, 4 at once [\d.]+ together: a single chat uses about (38|39) %", out), out)
+    ten = {"predicted_n": 100, "predicted_per_second": 10.0}
+    check("chats together are counted by the clock: at once 20 tok/s, one after the other 10, not 20", [round(bench_tps.total_speed(x), 1) for x in ([(50, ten), (50, ten)], [(50, ten), (60, ten)], [])] == [20.0, 10.0, 0.0])
     s.shutdown()
     s, seen = server(1, clock=False)
     code, out = load("--port", str(s.server_address[1]), "--tokens", "20")
