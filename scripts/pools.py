@@ -392,13 +392,25 @@ def copies_of(cfg):
 
 
 class Spread:
-    """Who answers for a name that stands for several servers: the one that has read the most of this chat, unless it would sooner be read anew
-    than the replies end that run there; without such a one the free one, in the order of the list."""
+    """Who answers for a name that stands for several servers: the one that will be done first, by our estimate. That counts what it has to read of
+    this chat (nothing it has read before), the replies that run there, and how fast it reads and writes, measured on its own streamed answers.
+    So an RTX 3060 beside a GTX 1660 gets more of the chats, also a second one while the first is written, if that is still sooner. Before
+    anything is measured all count as equally fast, and the order of the list decides."""
     READS = 1000  # characters a second: about 300 tokens, what a 6 GB card reads
-    REPLY = 20  # seconds that one running reply takes
+    WRITES = 100  # characters a second: about 30 tokens
+    REPLY = 2000  # characters of a usual reply: 20 seconds at WRITES
+    LEAST = 4000, 400  # characters: less read or written says nothing about the speed
+    WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
-    def __init__(self):
-        self.lock, self.busy, self.seen = threading.Lock(), collections.Counter(), {}
+    def __init__(self, file=None):
+        """file: keeps the speeds for the next start"""
+        self.lock, self.busy, self.seen, self.file = threading.Lock(), collections.Counter(), {}, file
+        self.speed = {}  # {server: [characters read a second, written a second]}
+        try:
+            with open(file or os.devnull) as f:
+                self.speed = {str(n): [float(r), float(w)] for n, (r, w) in json.load(f).items() if r > 0 and w > 0}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
 
     @staticmethod
     def marks(body):
@@ -418,7 +430,30 @@ class Spread:
 
     def order(self, names, marks):
         with self.lock:
-            return sorted(names, key=lambda n: self.busy[n] * self.REPLY + (marks[-1][1] - self.known(n, marks)) / self.READS)
+            def takes(n):
+                reads, writes = self.speed.get(n, (self.READS, self.WRITES))
+                return (self.busy[n] + 1) * self.REPLY / writes + (marks[-1][1] - self.known(n, marks)) / reads
+            return sorted(names, key=takes)
+
+    def watch(self, name, marks):
+        """a Stopwatch for an answer that starts now, or None: only a server that does nothing else shows how fast it is"""
+        with self.lock:
+            return Stopwatch(self, name, marks[-1][1] - self.known(name, marks)) if not self.busy[name] else None
+
+    def learn(self, name, which, value):
+        """one measured speed (which: 0 reading, 1 writing); a third of it counts, so that one odd answer does not decide"""
+        usual = (self.READS, self.WRITES)[which]
+        value = min(max(value, usual / 20), usual * 50)
+        with self.lock:
+            now = self.speed.setdefault(name, [self.READS, self.WRITES])
+            now[which] += (value - now[which]) / 3
+            if self.file:
+                try:
+                    with open(self.file + ".new", "w") as f:
+                        json.dump(self.speed, f)
+                    os.replace(self.file + ".new", self.file)
+                except OSError:
+                    pass
 
     def begin(self, name, marks):
         with self.lock:
@@ -432,6 +467,44 @@ class Spread:
     def end(self, name):
         with self.lock:
             self.busy[name] -= 1
+
+
+NO_REST = "the answer broke off on the other PC and cannot be continued: ask again"
+
+
+def cut_off(line):
+    """is this line of a stream the pool of another PC saying that its model is gone (Handler.fail)?"""
+    if not line.startswith(b'data: {"error"'):
+        return False
+    try:
+        return json.loads(line[5:])["error"].get("code") == 503
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+class Stopwatch:
+    """how fast one server reads and writes, from the pieces of a streamed answer"""
+
+    def __init__(self, spread, name, unread):
+        self.spread, self.name, self.unread, self.start, self.first, self.written = spread, name, unread, time.monotonic(), None, 0
+
+    def add(self, piece):
+        words = sum(map(len, Spread.WORDS.findall(piece)))
+        if not words:
+            return
+        if self.first is None:  # what comes before the first word is reading
+            self.first = time.monotonic()
+        else:
+            self.written += words
+
+    def end(self):
+        """the answer is complete"""
+        if self.first is None:
+            return
+        took = self.first - self.start, time.monotonic() - self.first
+        for which, much in enumerate((self.unread, self.written)):
+            if much >= Spread.LEAST[which] and took[which] > 0:
+                self.spread.learn(self.name, which, much / took[which])
 
 
 def connect(where, timeout=3600):
@@ -463,12 +536,12 @@ def remotes_of(cfg):
     return {n: p["remote"] for n, p in cfg["pools"].items() if p.get("remote") and not p.get("off")}
 
 
-def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None):
+def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None):
     """one address for all pools; ports: {name: port, or an entry of servers_of()}, alive: {name: bool}, off: names that are not loaded, like: {copy: model},
     far: {name: remote.Remote}, ready: names that answer, running: {name: requests at work}, among: {name: the names behind it}. up() changes them while
-    it serves. only: every request is for this model; about(): more for /health"""
+    it serves. speeds: a file that keeps how fast they are. only: every request is for this model; about(): more for /health"""
     like, far, running, among = [{} if x is None else x for x in (like, far, running, among)]
-    counting, spread = threading.Lock(), Spread()
+    counting, spread = threading.Lock(), Spread(speeds)
 
     def count(name, n):
         with counting:
@@ -552,37 +625,40 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
                 except (TypeError, ValueError):
                     return self.refuse(400, "not a chat")
                 servers = spread.order(list(dict.fromkeys(copies.get(n, n) for n in groups[name] if n in known and (now.get(n) or there(n)))), marks)
+            started = False
             for i, server in enumerate(servers):
+                watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
                 if marks:
                     spread.begin(server, marks)
                 try:
-                    if self.turn(server, known[server], name, body, data, i + 1 < len(servers)):
-                        return
+                    left = self.turn(server, known[server], name, body, data, i + 1 < len(servers), started, watch)
                 finally:
                     if marks:
                         spread.end(server)
-            self.refuse(503, "the pool %s is not running" % name)
+                if not left:
+                    return
+                if left[0] is not body:
+                    data = json.dumps(left[0]).encode()
+                body, started = left
+            self.fail(started, "the pool %s is not running" % name)
 
-        def turn(self, server, where, name, body, data, more):
-            """the request goes to this server, or first to the other PC that has the same model. False: nothing was sent, and there are more servers to ask"""
-            other, started = far.get(server), False
-            if other and self.path.split("?")[0] in remote.TEXT and other.first(body, running.get(server, 0) if server in ready else None):
+        def turn(self, server, where, name, body, data, more, started, watch=None):
+            """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
+            (request, has the client got a part of the answer?). more: there is a next one"""
+            other = far.get(server)
+            if other and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, running.get(server, 0) if server in ready else None):
                 left = other.answer(self, self.path, body)
                 if not left:
-                    return True
+                    return None
                 body, started = left
                 if body is None:
-                    self.fail(started, "the answer broke off on the other PC and cannot be continued: ask again")
-                    return True
-                data = json.dumps(body).encode()
+                    return self.fail(started, NO_REST)
+                data, watch = json.dumps(body).encode(), None
             if not alive.get(server):
-                if more and not started:
-                    return False
-                self.fail(started, "the pool %s is not running" % name)
-                return True
+                return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
             count(server, 1)
             try:
-                return self.relay(server, where, data, started, name, body, more)
+                return self.relay(server, where, data, started, name, body, more, watch)
             finally:
                 count(server, -1)
 
@@ -599,42 +675,82 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             except OSError:
                 pass
 
-        def relay(self, server, where, data, started, name, body, more):
-            """the answer of that server goes to the client. False: it is not there, nothing was sent, and there are more servers to ask"""
+        def relay(self, server, where, data, started, name, body, more, watch=None):
+            """the answer of that server goes to the client. None: done; else as turn(): it is not there, or its answer broke off (a game on that PC,
+            the network) and the next server goes on with it"""
             headers = {"Content-Type": "application/json"}
             if not isinstance(where, int):  # on another PC: its key, its name for the model
                 if where[3]:
                     headers["Authorization"] = "Bearer " + where[3]
                 if where[4]:
                     data = json.dumps(dict(body, model=":".join([where[4]] + str(body.get("model") or "").split(":")[1:]))).encode()
-            upstream = None
+            upstream, half = None, b""
+            # what the client has got of a streamed answer, so that another server can go on with it
+            heard = remote.Heard(self.path.split("?")[0]) if more and body.get("stream") is True and self.path.split("?")[0] in remote.TEXT else None
+
+            def send(work, *a):
+                try:
+                    work(*a)
+                except OSError:
+                    raise remote.ClientGone
+
             try:
                 upstream = connect(where)
                 upstream.request("POST", self.path, data, headers)
                 r = users.answer_for(self.connection, upstream)
                 if not r:
-                    return True
+                    return None
+                if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
+                    return body, started
                 if started and r.status != 200:
-                    self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
-                    return True
+                    return self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
+                if r.status != 200:
+                    heard = watch = None
                 if not started:
-                    self.head(r.getheader("Content-Type", "application/json"), r.status)
+                    send(self.head, r.getheader("Content-Type", "application/json"), r.status)
                     started = True
                 while chunk := r.read1(65536):
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
-            except (OSError, http.client.HTTPException) as e:
-                if started and isinstance(e, (BrokenPipeError, ConnectionResetError)):
-                    return True  # the client is gone; closing our side stops the engine's answer
-                if not started and not isinstance(where, int):
+                    if heard:  # whole lines only: a line that breaks off could not be completed by another server
+                        *lines, half = (half + chunk).split(b"\n")
+                        chunk = b""
+                        for line in lines:
+                            if cut_off(line):
+                                raise OSError("its model is gone")
+                            heard.add(line + b"\n")
+                            heard.done |= line.startswith((b'data: {"error"', b"event: error"))  # its own error: another server would say the same
+                            chunk += line + b"\n"
+                    send(self.wfile.write, chunk)
+                    send(self.wfile.flush)
+                    if watch:
+                        watch.add(chunk)
+                if heard and half:  # no line end behind the last line
+                    heard.add(half)
+                    if heard.done:
+                        send(self.wfile.write, half)
+                if heard and not heard.done:
+                    raise OSError("the answer broke off")
+                if watch:
+                    watch.end()
+            except remote.ClientGone:
+                return None  # closing our side stops the engine's answer
+            except (OSError, http.client.HTTPException):
+                if heard and heard.done:
+                    return None
+                if not isinstance(where, int) and not (heard and heard.steps):
                     alive[server] = False  # until it answers again (up)
                 if more and not started:
-                    return False
+                    return body, False
+                if heard:
+                    rest = heard.rest(body)
+                    if rest is None:
+                        return self.fail(True, NO_REST)
+                    print("%-8s: broke off, the next one goes on" % server, flush=True)
+                    return rest, True
                 self.fail(started, "the pool %s does not answer yet" % name)
             finally:
                 if upstream:
                     upstream.close()
-            return True
+            return None
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
@@ -691,7 +807,7 @@ def up(cfg, jobs, path, llama=False):
     elsewhere = servers_of(cfg)
     ports.update(elsewhere)
     alive.update(dict.fromkeys(elsewhere, False))
-    door = gate((host, port), ports, alive, open_door, off, like, far, ready, among=among)  # first, so that a busy port shows before a model is loaded
+    door = gate((host, port), ports, alive, open_door, off, like, far, ready, among=among, speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded
 
     def look():
         """do the servers on other PCs answer?"""

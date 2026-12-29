@@ -449,7 +449,7 @@ def pool_checks(d, env, cli):
                 '*index,memory.total*) printf "0, 6144\\n1, 6144\\n";; *) exit 1;; esac\n')
     r = cli("pool", "mode", "per-card", "--engine", "rusting")
     check("pool mode per-card --engine rusting: Qwen4 on every card, each its own server", r.returncode == 0
-          and [(n, m["engine"], m["gpus"]) for n, m in cfg()["pools"].items()] == [("qwen", "rusting", [0]), ("qwen2", "rusting", [1])], out(r))
+          and [(n, m["engine"], m["gpus"]) for n, m in cfg()["pools"].items() if n != "all"] == [("qwen", "rusting", [0]), ("qwen2", "rusting", [1])] and cfg()["pools"]["all"] == {"among": ["qwen", "qwen2"]}, out(r))
     r = cli("pool", "mode", "bundled", "--engine", "rusting")
     check("pool mode bundled --engine rusting: one Qwen4 on all cards, the GTX 16 first", r.returncode == 0 and cfg()["pools"] == {"qwen": {"engine": "rusting", "gpus": [1, 0]}}, out(r))
     before = cfg()

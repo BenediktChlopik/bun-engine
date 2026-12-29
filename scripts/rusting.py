@@ -57,6 +57,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      --loops, --fast, --bridge or --specfit. Never run on two PCs
        --specfit     SpecFit, chain form: each step checks only as many drafts as are likely to pay off. Sets STRATA_SPECFIT=1,
                      STRATA_MTP_ADAPT=0 (else the engine's own rule mostly allows one) and, without --mtp, 4 MTP drafts. Not measured.
+       --draft-min-p P   Strata's rule for drafts: another one only while the draft layer gave the one before at least the probability P (0.5 is
+                     Strata's value). Sets STRATA_DRAFT_MIN_P=P (patch 40) and, without --mtp, 3 MTP drafts. In Strata 3 drafts took an RTX 3060
+                     from 61 to 71-86 tok/s; not measured here
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
@@ -145,7 +148,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--keep-thinking", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -181,6 +184,7 @@ CARD_REST, SYSTEM_RAM, WINDOW_COUNTED = 1.8, 1.5, 65536
 KV_BYTES = {"q4": 5200, "q8": 10400, "f16": 20800}
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
+TOGETHER = 20000  # MiB of all cards of one model: see window_size
 # our option: the engine's, where it takes a value; and those that are only on or off
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
           "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
@@ -386,6 +390,7 @@ def run_parser(what):
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--specfit", action="store_true")
+    ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
@@ -423,6 +428,20 @@ def shelf(wanted):
     return {"STRATA_SHELF": folder, "STRATA_SHELF_GB": "%.1f" % fits}, "what was read stays in %s, up to %.1f GB. The chats lie there unencrypted" % (folder, fits)
 
 
+def slow_first(c):
+    """the order of the cards for one model on several: the last one also computes the output and the drafts, so the fastest goes last. A GTX 16
+    first, then by memory: GTX 1660, RTX 2060, RTX 3060"""
+    return "GTX 16" not in c[1].upper(), c[2]
+
+
+def window_size(use):
+    """MiB of the card that decides where a long window lies (long_window). For one model on several cards usually the smallest one. But from TOGETHER
+    MiB on, such as a GTX 1660, an RTX 2060 and an RTX 3060, they hold nearly the whole model beside a window in 8 bits, and each card only
+    keeps the window of its own layers: then as on a card of 12 GB, not in RAM"""
+    size = min((c[2] for c in use), default=0)
+    return max(size, SMALL + 1) if len(use) > 1 and 0 < size <= SMALL and sum(c[2] for c in use) >= TOGETHER else size
+
+
 def usual_card(found):
     return next((c[0] for c in found if "GTX 16" in c[1].upper()), found[0][0])
 
@@ -447,8 +466,7 @@ def free_cards(a, found, used=None):
         return None
     used = in_use() if used is None else used
     join = [c for c in found if c[0] == first or JOIN <= c[2] < LARGE and used.get(c[0], BUSY) < BUSY]
-    # the last card also computes the output and the drafts: the faster one, so a GTX 16 goes first (as "all")
-    return ",".join(str(c[0]) for c in sorted(join, key=lambda c: "GTX 16" not in c[1].upper())) if len(join) > 1 else None
+    return ",".join(str(c[0]) for c in sorted(join, key=slow_first)) if len(join) > 1 else None
 
 
 def join_free(a, found):
@@ -473,8 +491,8 @@ def picked(a, found):
     if a.cards is None:
         main = a.main if a.main is not None else usual_card(found) if found else None
         numbers = [] if main is None else [main]
-    elif a.cards == "all":  # the last card also computes the output and the drafts: the faster one, so a GTX 16 goes first
-        numbers = [c[0] for c in sorted(found, key=lambda c: "GTX 16" not in c[1].upper())]
+    elif a.cards == "all":
+        numbers = [c[0] for c in sorted(found, key=slow_first)]
     elif re.fullmatch(r"\d+(,\d+)*", a.cards) and len(set(a.cards.split(","))) == len(a.cards.split(",")):
         numbers = [int(x) for x in a.cards.split(",")]
     else:
@@ -621,6 +639,9 @@ def start(argv, what):
     a = run_parser(what).parse_args(argv[:cut])
     use_model(a.model)
     bridge, specfit = (a.bridge, a.specfit) if what == "run" else (False, False)
+    sure = getattr(a, "draft_min_p", None)
+    if sure is not None and (not 0 < sure <= 1 or bridge or specfit or a.mtp == 0 or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
+        die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
@@ -673,11 +694,12 @@ def start(argv, what):
         cmd += ["--ple", deepseek()[1]]  # its Engram table is a file of its own
     want = {"--kv": "q4"} if a.fast else {}
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
+    lies = window_size(use)
     many = max(a.parallel or 1, 1) if what == "run" else 1
     qwen = not ds and not muses  # our switches and the drafts are made for it
     if muses:
         want["--vram-margin"] = str(MUSE_MARGIN)
-    usual = () if not qwen else long_window(a.ctx * many, size, a.plain or what == "calibrate" and size <= SMALL)
+    usual = () if not qwen else long_window(a.ctx * many, lies, a.plain or what == "calibrate" and lies <= SMALL)
     for flag, value in rpc_pieces(usual, RPC_CHUNK) if rpc and not a.plain else usual:
         if what == "calibrate" and flag == "--chunk":
             flag = "--chunk-values"  # it has no --chunk: it searches these sizes
@@ -687,8 +709,8 @@ def start(argv, what):
             want["--spec-type"] = "ngram-mod"
         own_drafts = "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
         slots = slot_drafts(size, many, usual, a.plain) and not rpc  # with a worker no chat drafts beside others
-        if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
-            want["--mtp"] = "4" if specfit else "1"
+        if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or sure or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
+            want["--mtp"] = "4" if specfit else "3" if sure else "1"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
             if value is not None:
@@ -717,13 +739,15 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
             if "STRATA_MTP_ADAPT" not in env:  # its rule (all drafts only after 11 right ones of 12) would decide before SpecFit does
                 mine["STRATA_MTP_ADAPT"] = "0"
+        if sure:
+            mine["STRATA_DRAFT_MIN_P"] = "%g" % sure
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
         given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
         if muses:
             mine.update(muse_env(a, use, env))
         if not a.plain and qwen:
-            mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
+            mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and lies > SMALL, given("--kv-host")).items() if k not in env})
         if rpc:
             mine = {k: v for k, v in mine.items() if k not in RPC_OFF}
             mine.update({} if a.plain else {k: v for k, v in dict(RPC_ENV, **(RPC_ONE if many == 1 else {})).items() if k not in env})

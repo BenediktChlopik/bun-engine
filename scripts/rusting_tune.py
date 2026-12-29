@@ -466,7 +466,7 @@ def opening(a, first):
         first["args"]["--cards"] = a.cards  # every try on the same cards, whatever a program holds of them by then
         a.joined = [c[:2] for c in found if str(c[0]) in a.cards.split(",")]
     use = R.picked(a, found) or die("nvidia-smi finds no card")
-    card = use[0] if len(use) == 1 else (",".join(str(c[0]) for c in use), " + ".join(c[1] for c in use), min(c[2] for c in use))
+    card = use[0] if len(use) == 1 else (",".join(str(c[0]) for c in use), " + ".join(c[1] for c in use), R.window_size(use))
     if a.dry_run:
         say("the first of the tries:\nbin/bun-engine rusting run %s" % shlex.join(command(first)))
         raise SystemExit(0)
@@ -813,8 +813,8 @@ def together(fill):
     return then
 
 
-ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
-ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM")
+ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
+ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
 
 
 def chats_at_once(t, card, fill):
@@ -828,7 +828,7 @@ def chats_at_once(t, card, fill):
     if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card
         first["args"].pop("--cards", None)
     drafts = 0 if "STRATA_CACHE_DRAFT" in best["set"] else 1 if best["args"].get("--mtp") is None else best["args"]["--mtp"]  # what is best for a single chat
-    kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB") if k in best["set"]}
+    kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_DRAFT_MIN_P") if k in best["set"]}
     usual = R.slot_drafts(card[2], first["args"]["--parallel"], usual_options(a, card), a.plain)
     if a.mtp is not None:
         first["args"]["--mtp"] = a.mtp
@@ -888,7 +888,7 @@ def far_away(t, card, far):
 def drafts_again(t, card):
     """drafts were tried first; the switches chosen since then can turn the result round (asked for in issue #45)"""
     a = t.a
-    if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit:
+    if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit or a.draft_min_p:
         return
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
         t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, key="gen")
@@ -939,13 +939,15 @@ def tries(t, card, fill):
             t.go(GROW[0], env=GROW[1])
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
-    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
+    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit or a.draft_min_p):
         if one_draft(a, card):  # it starts with one
             t.go("drafts: none", {"--mtp": 0})
         head = WRITES if one_draft(a, card) else {}  # the draft head is there already: more drafts take no more of the card
         for n in (1, 2) if a.quick else (1, 2, 3):
             if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}, **head) and n > 1:
                 break
+        for p in ("0.5",) if a.quick else ("0.5", "0.8"):  # Strata starts with 3 and 0.5 on every NVIDIA card
+            t.go("drafts: up to 3, the next only if the last was %s sure (Strata's rule, patch 40)" % p, {"--mtp": 3}, {"STRATA_DRAFT_MIN_P": p}, **head)
         if not a.quick:
             t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
         t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None}, **WRITES)
@@ -1148,7 +1150,7 @@ def answers(url, _):
     return {"answers": out}
 
 
-DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--fast")
+DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--fast")
 
 
 def check(argv):

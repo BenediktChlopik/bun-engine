@@ -1,0 +1,88 @@
+bun-engine: STRATA_DRAFT_MIN_P=P (0 to 1), Strata's `--spec-min-p`: the first draft of a step always, another one only while the draft head
+gave the one before at least the probability P. So `--mtp 3` checks three drafts where the text is easy and one where it is not.
+1.9.1 decides by recent hits instead: with a part of the experts on the CPU all drafts only after 11 steps of 12 with a hit, else one. With P
+set that rule is off; the pause after many misses stays. SpecFit and DraftBridge (patches 01, 08) have rules of their own and come first.
+Why: Strata's authors measured this model as Unsloth GGUF on an RTX 3060 12 GB with P = 0.5: 61 tok/s without drafts, 71 with 3 (small draft
+layer) and 86 with 3 (BF16 draft layer), 69 with 4 (terminal/strata_control/qwen4_fit.py, "MTP_SPEC_DEFAULT", at 464a7bd). It is their engine
+and their draft layer: what it gives here is not measured.
+The probability of a draft (`specfit::top_share`, also used by SpecFit and DraftBridge) no longer takes the exponential of scores that cannot
+count. It can differ in the fifth decimal place.
+Every draft is checked by the model as before, so what is written keeps its distribution. Off unless asked; `rusting run --draft-min-p` sets it.
+The idea is Strata's (MIT, LICENSE-Strata in patches/strata), the code ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License
+1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Compiled with
+patches 01 to 39, unit tests of the rule pass (cargo test --lib specfit); never run on a card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 0b5f2aa..5e5ee46 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -6558,14 +6558,16 @@ impl<'a> GpuModel<'a> {
+             return Ok((vec![t], next, 0));
+         }
+         let is_eagle = h.eagle.is_some();
+-        let k_eff = if adaptive {
++        // bun-engine: DraftBridge (`draftbridge.rs`) and SpecFit's chain form (`specfit.rs`), both off unless asked.
++        let bridge = bridge && self.ngram.is_some();
++        let specfit = std::env::var_os("STRATA_SPECFIT").is_some_and(|v| v == "1");
++        // bun-engine: Strata's `--spec-min-p`. It decides draft by draft, so the rule by recent hits does not shorten the chain too.
++        let min_p = if bridge || specfit || is_eagle { 0.0 } else { crate::specfit::min_p() };
++        let k_eff = if adaptive && min_p == 0.0 {
+             adaptive_draft_len(k, hits12, hits6, partially_resident, is_eagle)
+         } else {
+             k
+         };
+-        // bun-engine: DraftBridge (`draftbridge.rs`) and SpecFit's chain form (`specfit.rs`), both off unless asked.
+-        let bridge = bridge && self.ngram.is_some();
+-        let specfit = std::env::var_os("STRATA_SPECFIT").is_some_and(|v| v == "1");
+         // the longest chain that can be rolled back and still fits the window
+         let most = (if self.has_delta() { self.nsnap } else { self.tmax() - 1 }).min(self.tmax() - 1).min(self.ctx.saturating_sub(self.pos + 1));
+         let mut toks = vec![t];
+@@ -6586,6 +6588,7 @@ impl<'a> GpuModel<'a> {
+                 if bridge || specfit { p.push(self.draft_share()?); }
+                 toks.push(d);
+                 if specfit && !bridge && i + 1 < k_eff && !self.tail().mtp.as_ref().unwrap().costs.deeper(&p) { break; }
++                if min_p > 0.0 && i + 1 < k_eff && self.draft_share()? < min_p { break; }
+             }
+         }
+         let draft_secs = drafted.then(|| t_draft.elapsed().as_secs_f64());
+diff --git a/src/specfit.rs b/src/specfit.rs
+index df3baf8..87e4c14 100644
+--- a/src/specfit.rs
++++ b/src/specfit.rs
+@@ -55,13 +55,22 @@ pub fn select(pool: &[Node], root: &[u64], lat: &Latency) -> Vec<usize> {
+     best.map_or_else(Vec::new, |b| b.4)
+ }
+ 
+-/// The probability of the best of `scores` (logits): softmax at the maximum.
++/// The probability of the best of `scores` (logits): softmax at the maximum. Scores 24 below it are left out: even 200,000 of
++/// them would add less than 0.00001, and the exponential of each would take longer than all the rest.
+ pub fn top_share(scores: &[f32]) -> f64 {
+     let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+-    let sum: f64 = scores.iter().map(|&s| f64::from(s - max).exp()).sum();
++    let sum: f64 = scores.iter().filter(|&&s| s > max - 24.0).map(|&s| f64::from(s - max).exp()).sum();
+     if sum > 0.0 { 1.0 / sum } else { 0.0 }
+ }
+ 
++/// `STRATA_DRAFT_MIN_P=P` (above 0, at most 1), the rule of Strata's `--spec-min-p` (MIT, code ours): the first draft of a step
++/// always, another one only while the draft head gave the one before at least the probability P. 0: off.
++pub fn min_p() -> f64 {
++    static V: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| min_p_asked(std::env::var("STRATA_DRAFT_MIN_P").ok().as_deref()));
++    *V
++}
++fn min_p_asked(v: Option<&str>) -> f64 { v.and_then(|v| v.trim().parse::<f64>().ok()).filter(|p| *p > 0.0 && *p <= 1.0).unwrap_or(0.0) }
++
+ /// How many drafts of a chain to verify: `p` their probabilities one after the other, `time[n]` what a verify with `n`
+ /// drafts takes (`None`: not measured). The whole chain while its own time is unknown. Ties: the shorter one.
+ pub fn chain_cut(p: &[f64], time: &[Option<f64>]) -> usize {
+@@ -204,6 +213,11 @@ mod tests {
+     fn probability_of_the_best() {
+         assert!((top_share(&[1.0, 1.0]) - 0.5).abs() < 1e-9);
+         assert!(top_share(&[50.0, 1.0, 1.0]) > 0.999);
++        let mut many = vec![-30.0f32; 200_000];
++        many[7] = 1.0;
++        many[8] = 0.0;
++        assert!((top_share(&many) - 0.731_058_578).abs() < 1e-5, "what is far below the best does not count");
++        assert_eq!([None, Some("0.5"), Some("1"), Some("0"), Some("1.5"), Some("x")].map(min_p_asked), [0.0, 0.5, 1.0, 0.0, 0.0, 0.0]);
+     }
+ 
+     #[test]

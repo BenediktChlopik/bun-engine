@@ -1703,6 +1703,8 @@ def pool_mode(names, got, extra):
     if "engine" in got:  # Qwen4 alone
         order = order[::-1] if mode == "bundled" else order
         cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": order}} if mode == "bundled" else {"qwen%s" % (i + 1 if i else ""): {"engine": "rusting", "gpus": [n]} for i, n in enumerate(order)}
+        if mode == "per-card":  # one name for all of them, the fastest first
+            cfg["pools"]["all"] = {"among": list(cfg["pools"])}
     else:
         cfg["pools"] = mode_pools(mode, order, "llama" in got)
     cfg["gpu_pools"] = {}
@@ -1712,6 +1714,9 @@ def pool_mode(names, got, extra):
         say("kept    : the pool file from before as %s.bak" % rel(POOLS))
     say("mode    : %s" % mode)
     for name, m in cfg["pools"].items():
+        if "among" in m:
+            say("          %-5s whichever of %s will be done first" % (name, ", ".join(m["among"])))
+            continue
         say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine pool switch %s)" % name if m.get("off") else ""))
     say("engine  : %s" % ("llama.cpp" if "llama" in got else "RustingStrata (llama.cpp instead: pool mode %s --llama)" % mode))
     note_missing(cfg["pools"].values())
