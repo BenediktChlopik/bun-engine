@@ -59,7 +59,10 @@ seen = []
 
 class Model(Quiet):
     def do_POST(self):
-        body = self.body()
+        try:
+            body = self.body()
+        except ValueError:
+            return self.answer({"error": {"message": "no JSON"}}, 400)
         seen.append(body)
         said = sum(len(json.dumps(m)) for m in body.get("messages", []))
         if not body.get("stream"):
