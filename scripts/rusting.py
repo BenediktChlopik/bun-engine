@@ -59,7 +59,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      STRATA_MTP_ADAPT=0 (else the engine's own rule mostly allows one) and, without --mtp, 4 MTP drafts. Not measured.
        --draft-min-p P   Strata's rule for drafts: another one only while the draft layer gave the one before at least the probability P (0.5 is
                      Strata's value). Sets STRATA_DRAFT_MIN_P=P (patch 40) and, without --mtp, 3 MTP drafts. In Strata 3 drafts took an RTX 3060
-                     from 61 to 71-86 tok/s; not measured here
+                     from 61 to 71-86 tok/s; not measured here. "rusting tune" tries 0.5, 0.8 and 0.3 and keeps what is faster
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"

@@ -936,7 +936,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | What it tries | kept or only told |
   |---|---|
-  | no, 2 or 3 MTP drafts (it starts with one), up to 3 while the draft layer is sure ([Strata's rule](#strata-for-the-3060)), drafts from the text, DraftBridge, SpecFit | kept if faster |
+  | no, 2 or 3 MTP drafts (it starts with one), up to 3 while the draft layer is 50 or 80 % sure ([Strata's rule](#strata-for-the-3060); 30 % too if 50 was the better one, and 50 once more at the end with the settings found since), drafts from the text, DraftBridge, SpecFit | kept if faster |
   | prompts in pieces of up to 1024, 2048 or 4096 tokens that borrow the experts' room (our patch 16), or always 512, 1024 or 2048 in a buffer of their own, the engine's own way: on a GTX 1660 SUPER with 16 GB of RAM [2048 read 550 tok/s and wrote 53](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file | kept if faster |
   | the build for every CPU with AVX2 against the one for this PC's CPU, if you made it: `bin/bun-engine rusting build --any-cpu`, about 5 minutes. On an i5-10400 it [wrote 22 % faster](https://github.com/nicoloproietti/qwen4-gtx1660); unknown for a Ryzen | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
@@ -962,7 +962,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   At the end it runs the best setting as a server in use, as [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) did: an unseen prompt of 16,000 tokens, then the next turn of the same chat with 2,800 new ones. It
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). For an RTX 2060 there are none yet.
-  `--quick` tries what gained there: 1 and 2 drafts, DraftBridge, experts that change places later, 85 MB of the window on the card. **With less than 24 GB of RAM** both runs start from the bigger prompt pieces that `rusting run` sets, not from the 512 tokens that were best with 31 GiB, `--quick` also lets experts change places four times as often (+3 % on a GTX 1660 SUPER with 16 GB), and no run tries to keep the experts in the file cache. `--fill 70000` measures behind as long a prompt.
+  `--quick` tries what gained there: 1 and 2 drafts, up to 3 while the draft layer is 50 % sure, DraftBridge, experts that change places later, 85 MB of the window on the card. **With less than 24 GB of RAM** both runs start from the bigger prompt pieces that `rusting run` sets, not from the 512 tokens that were best with 31 GiB, `--quick` also lets experts change places four times as often (+3 % on a GTX 1660 SUPER with 16 GB), and no run tries to keep the experts in the file cache. `--fill 70000` measures behind as long a prompt.
 
   | every other setting of the engine that can matter on this card: how prompts place and copy experts, prompts [layer by layer](#several-users-at-once-and-faster-prompts-which-papers-fit), kernel shapes, how the CPU waits for the card, huge pages, the CPU's part of a window in RAM | kept if faster, only told where answers change a little |
   | at the end 2, 4 and 8 chats at once with patches 19, 21, 22, 24 and 31: total speed, how long a short message waits behind a long prompt, a second question about the same text | written to `runs/rusting/start-tuned-users.sh`; `start rusting --users N` uses it |
@@ -1217,7 +1217,7 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 
   | in Strata | its figures on an RTX 3060 | in RustingStrata |
   |---|---|---|
-  | up to 3 drafts, the next only while the last was 50 % sure | this model: 61 tok/s without, 71 with its small draft layer, 86 with the large one; 4 drafts only 69 | **new, patch 40:** `rusting run --draft-min-p 0.5` or `rusting tune`. Until now more than one draft was rare: only after 11 hits in 12 steps |
+  | up to 3 drafts, the next only while the last was 50 % sure | this model: 61 tok/s without, 71 with its small draft layer, 86 with the large one; 4 drafts only 69 | **new, patch 40:** `rusting tune` (also `--quick`) tries it and keeps it if this card writes faster with it; by hand `rusting run --draft-min-p 0.5`. Until now more than one draft was rare: only after 11 hits in 12 steps |
   | the CPU helps to read short prompts (below 1,024 tokens) | 28 % less time at 512 tokens, 20 to 26 % at 1,000 | there: `--prefill-cpu`, on by itself |
   | experts on the card preferred (`STRATA_ROUTE_PRIOR=1.5`) | stories +15 %, code +37 %, but 4.5 instead of 5.6 of 10 agent tasks solved | there, off: `--set STRATA_ROUTE_NEAR=1.5`. For chats, not for a coding agent |
   | weak missing experts left out | +10 to 24 % writing; off since its version 0.2.17, because answers change | there, off: `--tail-skip 6` |
@@ -5179,6 +5179,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
   and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 42) lets a chat outgrow its window. **Not tested, the patch not compiled.** After the update: `rusting build`.
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
+- **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,
+  `start rusting` uses it by itself. Checked with made-up speeds only; no tuner run yet.
 - **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). Compiled and unit-tested, **not measured on a card.**
 - **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
   fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
