@@ -54,7 +54,7 @@ request 8: loop guard: thinking loops at token 4096 (period 61, nearly the same)
 request 9: loop guard: thinking 2048+ tok, words of doubt 3.0 in 1000, last 2048 3.0
 """
 lp = server_day.loops(CIRCLES)
-check("RustingStrata: loops are counted (patch 41)", lp == {"replies": 1, "where": {"thinking": 1, "answer": 1}, "acted": 3, "calls": 1, "thinking": [[3840, 4.2, 11.0], [2048, 3.0, 3.0]]}, lp)
+check("RustingStrata: loops are counted (patch 42)", lp == {"replies": 1, "where": {"thinking": 1, "answer": 1}, "acted": 3, "calls": 1, "thinking": [[3840, 4.2, 11.0], [2048, 3.0, 3.0]]}, lp)
 said = "\n".join(server_day.report(dict(f, loops=lp)))
 check("... and told", "circles  : 1 replies repeated themselves (thinking 1, answer 1); 1 requests" in said and "in 1 of them words of doubt" in said, said)
 check("... only where there are any", "circles" not in "\n".join(server_day.report(dict(f, loops=server_day.loops(RUSTING)))))

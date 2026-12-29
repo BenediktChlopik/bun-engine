@@ -69,11 +69,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
-       --loop-guard X  replies that go round in circles (patch 41): text that repeats itself, and the same tool call with the same result three
+       --loop-guard X  replies that go round in circles (patch 42): text that repeats itself, and the same tool call with the same result three
                      times. log (what "run" sets): only a line in the log. act: the thinking is closed, an answer ends, the repeated call
                      cannot come out again. redraw: thinking that loops first starts again with another seed. off. A request can ask for its
                      own with "loop_guard". Never run on a card
-       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 41; X = 1 is a guess, 0 to 5, off by default)
+       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 42; X = 1 is a guess, 0 to 5, off by default)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
@@ -776,7 +776,7 @@ def start(argv, what):
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
-        # Replies that go in circles (41): counting them changes nothing; doing something about them is asked for by name
+        # Replies that go in circles (42): counting them changes nothing; doing something about them is asked for by name
         if qwen and "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
         if qwen and a.count_term:

@@ -1293,7 +1293,7 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 ###### Replies that go in circles
 
 A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
-a loop. Our [patch 41](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+a loop. Our [patch 42](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
 
 | What goes in circles | How it is noticed | With `--loop-guard act` |
 |---|---|---|
@@ -5149,7 +5149,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
-- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 41): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 42): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
   `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
 - **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
   Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
