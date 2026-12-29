@@ -357,6 +357,12 @@ def engines():
     return engines
 
 
+def qwen4_files():
+    sys.path.insert(0, ROOT + "/scripts")
+    import qwen4_files
+    return qwen4_files
+
+
 def boards_source(folder):
     """the source of bun-engine's own engine, fetched and patched, to be built in that folder"""
     e = engines()
@@ -835,6 +841,8 @@ def download(args):
         check_sha256(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf", "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")
     elif name == "dflash2":  # small draft model for --dflash
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
+    elif name in qwen4_files().FILES:  # a file of Qwen4 that is not Unsloth's, with its n-gram table beside it: "start rusting --model NAME"
+        qwen4_files().download(name, fetch, say, die, verify_only)
     else:
         call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=BANTAM)
 
@@ -914,6 +922,10 @@ bun-engine run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (
     too; MTP_N = drafted tokens per step (default 1)
 bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned by "cluster" (--ctx default 16384)""",
     "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
+abliterated      Qwen4 that refuses less (by SC117, Apache 2.0): the GSQ-RCO IQ3_XXS file, 15.5 GB, checksum checked, and the n-gram table
+                 (11.5 GB) unless one is on this PC already. abliterated-iq3s: 16.6 GB, abliterated-iq2s: 13.4 GB (2 bits).
+                 Then "start rusting --model abliterated"; on two PCs "cluster --rusting OTHER_PC --model abliterated --download",
+                 which fetches it on the other PC. Never run here
 dflash2          a small draft model for "cluster --dflash" (instead of --mtp)
 vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"

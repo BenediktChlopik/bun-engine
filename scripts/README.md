@@ -18,6 +18,7 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
+| [`qwen4_files.py`](qwen4_files.py) | files of Qwen4 that are not Unsloth's quants (`download abliterated`, `--model abliterated`): where they come from, their checksums, the n-gram table beside them |
 | [`rusting_cluster.py`](rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`engine_choice.py`](engine_choice.py) | which engine `start` takes: the one that measured faster on these cards |

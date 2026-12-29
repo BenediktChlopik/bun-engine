@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """One model on two PCs with RustingStrata, started from the PC without the model files.
 
-usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (the file of "rusting run")
+usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (the file of "rusting run"; --model NAME: another one)
        bin/bun-engine cluster --deepseek [USER@]OTHER_PC [options]      DeepSeek V4.1 Flash ("bin/bun-engine download deepseek" there)
        The other PC has the model on its SSD, computes the last layers and the answers. This PC computes the first layers with its card
        and RAM, and reads their weights from the other PC over the network, once. Everything goes through SSH: no port is opened, and
        the API is on this PC (Q4_HOST, 127.0.0.1).
        --repo DIR    this repository on the other PC, from its home folder on (bun-engine)
        --dir DIR     the model's folder on the other PC (default: where its "rusting run" finds the model; DeepSeek: models/deepseek)
-       --copy DIR    a copy of the model files on this PC, to read from instead of over the network (Qwen4: 28 GB, less without a
-                     file that holds only the n-gram table; DeepSeek: the five model files, 104 GB, without the Engram table)
+       --copy DIR    a copy of the model files on this PC, to read from instead of over the network (Qwen4: both files, 27 or 28 GB: the
+                     engine opens the one with the n-gram table too; DeepSeek: the five model files, 104 GB, without the Engram table)
        --main N      this PC's card, as nvidia-smi counts        --port N   of the API (8080)
        --ctx N       window of a chat in tokens (Qwen4 262144, DeepSeek 32768)   --dry-run  only show the commands, ask the other PC nothing
        -- OPTIONS    after all of these: more options for "rusting run" on the other PC, such as --set NAME=VALUE
      Qwen4:
+       --model NAME  another file than UD-IQ3_XXS, as "rusting run --model" takes it: a quant of Unsloth, or "abliterated" (Qwen4 that
+                     refuses less, by SC117: a GSQ-RCO IQ3_XXS file of 15.5 GB, which leaves both PCs more RAM)
+       --download    fetch that file on the other PC first if it is not there ("bin/bun-engine download NAME" through SSH; it asks before,
+                     --yes: it does not). The files go to the other PC's disk, none to this one's. Not with --dir
        --users N     chats at once (2), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
@@ -39,6 +43,7 @@ import time
 import urllib.request
 
 import binaries
+import qwen4_files
 import rusting
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
@@ -60,6 +65,9 @@ def parser(deepseek):
         ap.add_argument("--layers", type=int, choices=(1, 2, 8, 14, 20))
     else:
         ap.add_argument("--users", type=int, default=2)
+        ap.add_argument("--model")
+        ap.add_argument("--download", action="store_true")
+        ap.add_argument("--yes", action="store_true")
         ap.add_argument("--kv", choices=("q4", "q8", "f16"))
         ap.add_argument("--split")
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
@@ -84,7 +92,7 @@ def ssh(a, script, forward):
 
 def ask(a):
     """what the other PC says about itself: {"commit", "model", "card": its name, "mib": of its memory, "ram": GiB}"""
-    line = ("echo commit=$(git rev-parse HEAD); echo model=$(bin/bun-engine rusting model); "
+    line = ("echo commit=$(git rev-parse HEAD); echo model=$(bin/bun-engine rusting model%s); " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
             "python3 scripts/binaries.py here rusting 2>/dev/null; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
@@ -101,7 +109,25 @@ def ask(a):
 
 
 def mounting(a, folder, here):
-    return None if a.copy else ["sshfs", "%s:%s" % (a.other, folder), here, "-o", "ro,reconnect,kernel_cache,ServerAliveInterval=15"]
+    # follow_symlinks: the n-gram table is often a link to a file in another folder (Bantam's layout for every UD quant), and the engine opens it
+    return None if a.copy else ["sshfs", "%s:%s" % (a.other, folder), here, "-o", "ro,reconnect,kernel_cache,follow_symlinks,ServerAliveInterval=15"]
+
+
+def fetch_there(a):
+    """--download: the model's files go to the other PC, which keeps them; nothing of them is stored on this one"""
+    name = a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))
+    line = "bin/bun-engine download " + shlex.quote(name)
+    if a.dir:
+        rusting.die("--download puts the model where the other PC's \"rusting run\" looks for it: not together with --dir")
+    print("download: on %s, in its folder %s: %s" % (a.other, a.repo, line), flush=True)
+    if a.dry_run:
+        return
+    if not a.yes:
+        sys.stdin.isatty() or rusting.die("--download asks before it fetches up to 28 GB; without a terminal add --yes")
+        if input("          fetch it there, if it is not there yet? [y/N] ").strip().lower() not in ("y", "yes"):
+            rusting.die("nothing fetched")
+    if subprocess.call(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL):
+        rusting.die("the download on the other PC failed (above): nothing was started")
 
 
 def qwen(a, use):
@@ -109,6 +135,9 @@ def qwen(a, use):
     if a.users < 1 or a.chunk < 64:
         rusting.die("--users is 1 or more, --chunk 64 or more")
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
+    rusting.use_model(a.model)
+    if a.download:
+        fetch_there(a)
     said = {} if a.dry_run else ask(a)
     if said.get("commit") and said["commit"] != commit():
         print("warning : the other PC has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (said["commit"][:7], commit()[:7]), flush=True)
@@ -134,12 +163,14 @@ def qwen(a, use):
     run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
+    run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
     run += a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     script = first + there(a, started(run))
     return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "ssh": ssh(a, script, True),
-            "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download UD-IQ3_XXS\" there), or --dir right?" % (a.copy or folder)}
+            "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
+                       % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
 
 
 def deepseek(a, use):
