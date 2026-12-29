@@ -2,22 +2,15 @@
 """scripts/door.py between made-up programs and a stand-in for the engine: what goes through unchanged, a request that comes while the engine loads or is away, an engine
 that dies before and after its first byte, a program that hangs up, tasks of "later" that give way, and who gets in. No engine, no model, no network beyond 127.0.0.1."""
 import contextlib
-import http.client
-import http.server
 import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ["DOOR_BEAT"] = "0.4"
-os.environ.pop("Q4_HOST", None)
-sys.path.insert(0, ROOT + "/scripts")
-import door as D  # noqa: E402
+from quiet_standin import D, ROOT, Engine, aside, ask, front_door, until
 
 failed = []
 
@@ -26,119 +19,6 @@ def check(name, ok, note=""):
     print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + str(note)), flush=True)
     if not ok:
         failed.append(name)
-
-
-def until(done, seconds=10):
-    end = time.monotonic() + seconds
-    while not done() and time.monotonic() < end:
-        time.sleep(0.02)
-    return done()
-
-
-class Engine:
-    """a stand-in: `state` is what /health says; `deaths`: how the next requests end ("before", "head", "middle"); asked: every request that arrived"""
-
-    def __init__(self):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
-        self.state, self.deaths, self.asked, self.pace, self.left, self.server, self.recent, self.busy, self.stats = "ok", [], [], 0, 0, None, [], 0, True
-
-    def up(self):
-        me = self
-
-        class H(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *a):
-                pass
-
-            def answer(self, code, body, kind="application/json"):
-                data = body if isinstance(body, bytes) else json.dumps(body).encode()
-                self.send_response(code)
-                self.send_header("Content-Type", kind)
-                self.send_header("X-Engine", "stand-in")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def do_GET(self):
-                if self.path == "/health":
-                    return self.answer(200 if me.state == "ok" else 503, {"status": me.state, "waiting": 0})
-                if self.path == "/api/stats":
-                    return self.answer(200, {"state": "generating" if me.busy else "idle", "busy": me.busy, "live_prompt": 0, "recent": me.recent}) if me.stats else self.answer(401, {})
-                self.answer(200, {"data": [{"id": "m"}]})
-
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                me.asked.append((self.path, dict(self.headers.items()), body))
-                death = me.deaths.pop(0) if me.deaths else None
-                if death == "before":
-                    self.close_connection = True
-                    return self.connection.shutdown(socket.SHUT_RDWR)
-                if body.get("no"):
-                    return self.answer(400, {"error": {"message": "no such thing"}})
-                if not body.get("stream"):
-                    return self.answer(200, {"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]})
-                me.busy += 1
-                try:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.end_headers()
-                    for i in range(body.get("pieces", 3)):
-                        if death == "middle" and i == 1:
-                            self.close_connection = True
-                            return self.connection.shutdown(socket.SHUT_RDWR)
-                        piece = b"data: %s\n\n" % json.dumps({"choices": [{"delta": {"content": "w%d " % i}}]}).encode()
-                        self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
-                        time.sleep(me.pace)
-                    piece = b"data: [DONE]\n\n"
-                    self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(piece), piece))
-                except OSError:
-                    me.left += 1
-                finally:
-                    me.busy -= 1
-
-        class S(http.server.ThreadingHTTPServer):
-            daemon_threads, allow_reuse_address = True, True
-
-            def handle_error(self, *a):
-                pass
-
-        self.server = S(("127.0.0.1", self.port), H)
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-        return self
-
-    def down(self):
-        self.server.shutdown()
-        self.server.server_close()
-
-
-def front_door(engine, wait=20, open_door=True):
-    s = D.Door(("127.0.0.1", 0), ("127.0.0.1", engine.port), wait, open_door)
-    threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-    return s
-
-
-def ask(port, body=None, path="/v1/chat/completions", method=None, **headers):
-    """(status, headers, bytes, seconds, did it break off?)"""
-    c, began = http.client.HTTPConnection("127.0.0.1", port, timeout=30), time.monotonic()
-    c.request(method or ("GET" if body is None else "POST"), path, None if body is None else json.dumps(body), {k.replace("_", "-"): v for k, v in headers.items()})
-    r = c.getresponse()
-    try:
-        data, broken = r.read(), False
-    except http.client.IncompleteRead as e:
-        data, broken = e.partial, True
-    c.close()
-    return r.status, dict(r.getheaders()), data, time.monotonic() - began, broken
-
-
-def aside(f, *a, **k):
-    got = []
-    t = threading.Thread(target=lambda: got.append(f(*a, **k)), daemon=True)
-    t.start()
-    return t, got
 
 
 CHAT = {"messages": [{"role": "user", "content": "hi ü"}]}
@@ -180,6 +60,11 @@ check("while it loads the requests wait, and the engine gets none of them", wait
 check("... /health says that the door takes requests", h[0] == 200 and json.loads(h[2])["status"] == "ok" and json.loads(h[2])["door"]["engine"] == "loading", h)
 check("... then each is sent once and answered", plain[0][0] == 200 and b"hello" in plain[0][2] and listed[0][0] == 200 and len(e.asked) == n + 2, plain)
 check("... the streamed one got comment lines meanwhile, then the same stream", streamed[0][0] == 200 and streamed[0][2].startswith(b": waiting\n\n" * 2) and streamed[0][2].endswith(direct[2]), streamed)
+
+e.state = "degraded"
+got = ask(port, CHAT)
+e.state = "ok"
+check("an engine whose last request failed (\"degraded\", also 503) gets the next one, or it would never recover", got[0] == 200, got)
 
 with out:
     e.down()

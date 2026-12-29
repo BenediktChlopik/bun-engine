@@ -53,12 +53,12 @@ def split(url):
     return got.hostname, got.port or 80
 
 
-def engine_state(engine):
-    """"ok", "loading" (it answers 503), "away" (nobody listens) or "busy" (somebody listens but does not answer in time: it gets the request all the same)"""
+def engine_health(engine):
+    """(what engine_state says, the engine's answer to /health)"""
     try:
         s = socket.create_connection(engine, timeout=2)
     except OSError:
-        return "away"
+        return "away", {}
     try:
         with s:
             s.sendall(b"GET /health HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n" % (engine[0].encode(), engine[1]))
@@ -66,20 +66,25 @@ def engine_state(engine):
             while part := s.recv(65536):
                 got += part
     except TimeoutError:
-        return "busy"
+        return "busy", {}
     except OSError:
-        return "away"
+        return "away", {}
     head, _, body = got.partition(b"\r\n\r\n")
     status = head.split(b" ", 2)[1:2]
     if not status:
-        return "away"
-    if status == [b"503"]:
-        return "loading"
+        return "away", {}
     try:
         say = json.loads(body[body.index(b"{"):body.rindex(b"}") + 1])
-        return "loading" if say.get("status") == "loading" or say.get("loaded", True) is False else "ok"
-    except (ValueError, AttributeError):
-        return "ok"  # a server without a /health of its own is there all the same
+    except ValueError:
+        say = {}  # a server without a /health of its own is there all the same
+    # "degraded" comes with 503 too: RustingStrata's last request failed (no video memory), and only the next one that works ends that, so it has to be sent
+    ready = say.get("status") == "degraded" or status != [b"503"] and say.get("status") != "loading" and say.get("loaded", True) is not False
+    return "ok" if ready else "loading", say
+
+
+def engine_state(engine):
+    """"ok", "loading" (it answers 503), "away" (nobody listens) or "busy" (somebody listens but does not answer in time: it gets the request all the same)"""
+    return engine_health(engine)[0]
 
 
 class Door(http.server.ThreadingHTTPServer):
