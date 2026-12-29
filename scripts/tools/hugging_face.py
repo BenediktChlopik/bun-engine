@@ -8,10 +8,12 @@ Qwen4 files have a second part, the n-gram table of 11.5 GB, which is the same f
 Files go to models/hf/OWNER--REPO/NAME, those of Unsloth to the place where the rest of this tool looks for them.
 """
 import glob
+import http.client
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -23,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
 import qwen4_files  # noqa: E402
+from launchlib import model_places  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SITE = os.environ.get("HF_ENDPOINT") or "https://huggingface.co"  # the checks: a stand-in on this PC
@@ -78,6 +81,46 @@ def ask(repo, revision):
         die("Hugging Face does not answer: %s" % getattr(e, "reason", e))
 
 
+def first_value(data):
+    """the architecture out of the first bytes of a GGUF file, "" if it is not among them. It is the first entry of nearly every file"""
+    plain = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}  # bytes of the types that are one number
+    try:
+        magic, _, _, entries = struct.unpack_from("<4sIQQ", data)
+        at = 24
+        for _ in range(entries if magic == b"GGUF" else 0):
+            size, = struct.unpack_from("<Q", data, at)
+            key, at = data[at + 8:at + 8 + size], at + 8 + size
+            kind, = struct.unpack_from("<I", data, at)
+            at += 4
+            if kind == 8:
+                size, = struct.unpack_from("<Q", data, at)
+                if key == b"general.architecture" and at + 8 + size <= len(data):
+                    return data[at + 8:at + 8 + size].decode(errors="replace")
+                at += 8 + size
+            elif kind in plain:
+                at += plain[kind]
+            else:  # a list: what comes before it is all that this looks at
+                break
+    except struct.error:
+        pass
+    return ""
+
+
+def architecture(repo, commit, got, every):
+    """what kind of model it is. Hugging Face does not say it for every repository; then the beginning of the file does, and if that cannot be read, its name"""
+    said = (got.get("gguf") or {}).get("architecture")
+    if said or not every:
+        return said or ""
+    path = every[0]["files"][0]["path"]
+    try:
+        url = "%s/%s/resolve/%s/%s" % (SITE, repo, commit, urllib.parse.quote(path))
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bun-engine", "Range": "bytes=0-65535"}), timeout=30) as r:
+            said = first_value(r.read(65536))
+    except (OSError, http.client.HTTPException):
+        said = ""
+    return said or (QWEN4 if re.search(r"qwen4-35b-a3b", path, re.I) else "")
+
+
 def labels(paths):
     """short names for builds: their folders if each has one of its own, else what the file names do not have in common"""
     folders, names = [os.path.basename(os.path.dirname(p)) for p in paths], [os.path.basename(p) for p in paths]
@@ -114,6 +157,17 @@ def place(repo, name):
     return "%s/%s/%s" % (STORE, repo.replace("/", "--"), re.sub(r"[^\w.-]", "_", name))
 
 
+def home(repo, b):
+    """(the folder of a build, the word for "--model" that starts it from there)"""
+    first = os.path.basename(b["files"][0]["path"])
+    if repo == UNSLOTH:
+        return place(repo, b["name"]), b["name"]
+    name = next((n for n, f in qwen4_files.FILES.items() if first == qwen4_files.NAME % (f[0], 1)), None) if repo == qwen4_files.REPO else None
+    if name:  # where "download abliterated" puts it, and where a second PC looks for it
+        return qwen4_files.folder(name), name
+    return place(repo, b["name"]), place(repo, b["name"]) + "/" + first
+
+
 def free(folder):
     """bytes that are free where a folder is, or will be"""
     if os.environ.get("BUN_ENGINE_FREE_GIB"):  # the checks: another PC's disk
@@ -124,7 +178,8 @@ def free(folder):
 
 
 def written(path):
-    """bytes of a file that are on the disk; a running download leaves holes"""
+    """bytes of a file that are on the disk; a running download leaves holes, or is still called .part"""
+    path = path if os.path.exists(path) else path + ".part"
     try:
         return min(os.stat(path).st_blocks * 512, os.path.getsize(path))
     except OSError:
@@ -132,16 +187,17 @@ def written(path):
 
 
 def look(link):
-    """{"repo", "commit", "architecture", "qwen4", "login", "free", "builds": [{"name", "bytes", "fetch": bytes still missing here, "here", "best"}]}"""
+    """{"repo", "commit", "architecture", "qwen4", "login", "free", "builds": [{"name", "model": the word for --model, "bytes", "fetch": bytes still missing here, "here", "best"}]}"""
     repo, revision, path, wanted = parse(link)
     got = ask(repo, revision)
-    arch = (got.get("gguf") or {}).get("architecture") or ""
-    out = [b for b in builds(got.get("siblings") or []) if not path or any(f["path"] == path or f["path"].startswith(path + "/") for f in b["files"])]
+    every = builds(got.get("siblings") or [])
+    arch = architecture(repo, got.get("sha") or revision, got, every)
+    out = [b for b in every if not path or any(f["path"] == path or f["path"].startswith(path + "/") for f in b["files"])]
     if wanted:
         out = [b for b in out if b["name"].lower() == wanted.lower()] or out
     table = table_here()
     for b in out:
-        folder = place(repo, b["name"])
+        folder, b["model"] = home(repo, b)
         there = [folder + "/" + os.path.basename(f["path"]) for f in b["files"]]
         b["bytes"] = sum(f["bytes"] for f in b["files"])
         lacks = arch == QWEN4 and b["parts"] == 2 and len(b["files"]) == 1  # only the first part: the table is Unsloth's
@@ -149,7 +205,8 @@ def look(link):
         b["bytes"] += qwen4_files.TABLE[2] if lacks else 0
         b["fetch"] = sum(max(f["bytes"] - written(t), 0) for f, t in zip(b["files"], there) if not qwen4_files.whole(t) and not (table and f["sha256"] == qwen4_files.TABLE[3]))
         b["fetch"] += qwen4_files.TABLE[2] if lacks and not table else 0
-        b["here"] = all(qwen4_files.whole(t) for t in there)
+        b["here"] = all(qwen4_files.whole(t) for t in there) and (not lacks or os.path.exists(there[0].replace("-00001-of-", "-00002-of-")))
+        b["fetch"] = 0 if b["here"] else b["fetch"]
         b["best"] = b["name"] == USUAL
     return {"repo": repo, "commit": got.get("sha") or revision, "architecture": arch, "qwen4": arch == QWEN4, "login": bool(got.get("gated")),
             "free": free(place(repo, "x")), "builds": sorted(out, key=lambda b: b["bytes"])}
@@ -168,8 +225,53 @@ def pick(found, name):
     return next((b for b in every if b["best"]), None) or die("which one? --file NAME, one of: %s" % ", ".join(b["name"] for b in every))
 
 
+def far(now, size, speed, file):
+    """how far a download is, in the form that a job reads (cli_jobs.py)"""
+    print("\r[%.2f/%.2f GB%s] %s   " % (now / 1e9, size / 1e9, ", about %d min left" % ((size - now) / speed / 60 + 1) if speed > 0 else "", os.path.basename(file)), end="", flush=True)
+
+
+def fetch_plain(url, file, size=0):
+    """one file without aria2c, over one connection: goes on where a stopped download was, and tries again when the line breaks"""
+    part, fails, began, looked = file + ".part", 0, time.time(), 0
+    first = have = os.path.getsize(part) if os.path.exists(part) else 0
+    while not size or have < size:
+        before = have
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bun-engine", "Range": "bytes=%d-" % have}), timeout=60) as r:
+                if r.status != 206:  # this server only sends whole files
+                    have = 0
+                size = size or have + int(r.headers.get("Content-Length") or 0)
+                with open(part, "r+b" if have else "wb") as f:
+                    f.seek(have)
+                    while block := r.read(1 << 20):
+                        f.write(block)
+                        have += len(block)
+                        if time.time() - looked > 2:
+                            looked = time.time()
+                            far(have, size, max(have - first, 0) / max(looked - began, 1), file)
+            if have >= size:
+                break
+        except urllib.error.HTTPError as e:
+            if e.code == 416 and have:  # nothing is left to send
+                break
+            if e.code < 500 and e.code != 429:
+                die("Hugging Face answers with error %d for %s" % (e.code, os.path.basename(file)))
+        except (OSError, http.client.HTTPException):
+            pass
+        fails = 0 if have > before else fails + 1
+        if fails > 6:
+            die("the download stopped, Hugging Face does not answer any more. The same command goes on from here")
+        time.sleep(min(2 ** fails, 30) * float(os.environ.get("BUN_ENGINE_LOOK", 2)) / 2)
+    far(have, size, 0, file)
+    print(flush=True)
+    os.replace(part, file)
+
+
 def fetch(url, file, size):
-    """one file with aria2c, which goes on where a stopped download was; says how far it is"""
+    """one file with aria2c, which goes on where a stopped download was; says how far it is. Without aria2c: fetch_plain"""
+    if not shutil.which("aria2c") or os.path.exists(file + ".part"):
+        print("note    : without aria2c, over one connection; with it downloads are faster", flush=True)
+        return fetch_plain(url, file, size)
     command = ["aria2c", "-x16", "-s16", "-k4M", "--file-allocation=none", "--console-log-level=error", "--summary-interval=0", "--show-console-readout=false",
                "--auto-file-renaming=false", "--continue=true", "-d", os.path.dirname(file), "-o", os.path.basename(file), url]
     p, began, first = subprocess.Popen(command, stdin=subprocess.DEVNULL), time.time(), written(file)
@@ -177,7 +279,7 @@ def fetch(url, file, size):
         while p.poll() is None:
             now, took = written(file), time.time() - began
             speed = (now - first) / took if took > 4 else 0
-            print("\r[%.2f/%.2f GB%s] %s   " % (now / 1e9, size / 1e9, ", about %d min left" % ((size - now) / speed / 60 + 1) if speed > 0 else "", os.path.basename(file)), end="", flush=True)
+            far(now, size, speed, file)
             time.sleep(float(os.environ.get("BUN_ENGINE_LOOK", 2)))
     finally:
         if p.poll() is None:
@@ -202,17 +304,16 @@ def add_part(f, repo, commit, folder, table):
     if f["sha256"]:
         print("checking: " + os.path.basename(file), flush=True)
         if qwen4_files.sha256(file) != f["sha256"]:
-            die("wrong checksum: delete %s and download it again" % file)
+            os.replace(file, file + ".wrong")  # so that nothing starts it
+            die("wrong checksum: the file is now called %s.wrong. Delete it and download it again" % file)
         print("checksum ok: " + os.path.basename(file), flush=True)
 
 
 def get(link, name=""):
     """fetches a build; returns its first file"""
-    if not shutil.which("aria2c"):
-        die("install aria2c, it does the downloads")
     found = look(link)
     b = pick(found, name)
-    repo, folder = found["repo"], place(found["repo"], b["name"])
+    repo, (folder, word) = found["repo"], home(found["repo"], b)
     if found["login"]:
         die("the owner of %s wants a login first. Fetch it yourself (https://huggingface.co/%s), then: bin/bun-engine start qwen --model FILE" % (repo, repo))
     if b["fetch"] > found["free"]:
@@ -220,9 +321,12 @@ def get(link, name=""):
     if len(b["files"]) < b["parts"] and not b["table"]:
         die("%s has only %d of its %d parts there" % (b["name"], len(b["files"]), b["parts"]))
     os.makedirs(folder, exist_ok=True)
+    first = folder + "/" + os.path.basename(b["files"][0]["path"])
+    if word == first:  # written before the download, so that a stopped one is on the list too
+        with open(folder + "/" + NOTE, "w") as f:
+            json.dump({"repo": repo, "commit": found["commit"], "name": b["name"], "architecture": found["architecture"], "first": os.path.basename(first), "bytes": b["bytes"]}, f, indent=1)
     for f in b["files"]:
         add_part(f, repo, found["commit"], folder, table_here())
-    first = folder + "/" + os.path.basename(b["files"][0]["path"])
     if b["table"]:
         source, path, size, sha = qwen4_files.TABLE
         second = first.replace("-00001-of-", "-00002-of-")
@@ -233,41 +337,80 @@ def get(link, name=""):
                 os.replace(folder + "/" + os.path.basename(path), second)
             else:
                 add_part({"path": os.path.basename(second), "bytes": size, "sha256": sha}, source, "main", folder, table)
-    with open(folder + "/" + NOTE, "w") as f:
-        json.dump({"repo": repo, "commit": found["commit"], "name": b["name"], "architecture": found["architecture"], "first": os.path.basename(first), "bytes": b["bytes"]}, f, indent=1)
     if found["qwen4"]:
-        print("ready   : bin/bun-engine start qwen --model %s" % (b["name"] if repo == UNSLOTH else first))
+        print("ready   : bin/bun-engine start qwen --model %s" % word)
     else:
         print("ready   : %s\nnote    : it is no Qwen4 but \"%s\". To try it on llama.cpp: bin/bun-engine start %s" % (first, found["architecture"] or "unknown", first))
     return first
 
 
+def elsewhere():
+    """first parts of Qwen4 files in the other folders where "start" looks for them (launchlib.model_places). Looked up once a minute: "status" asks
+    every two seconds, and such a folder can hold a lot"""
+    note = (os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli") + "/models-elsewhere.json"
+    places = [p for p in model_places() if os.path.realpath(p) not in (ROOT, ROOT + "/models", os.path.realpath(os.path.dirname(place(UNSLOTH, "x"))))]
+    try:
+        with open(note) as f:
+            known = json.load(f)
+        if time.time() - known["time"] < 60 and known["places"] == places:
+            return known["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    found = []
+    for top in places:
+        for folder, inside, files in os.walk(top):  # Hugging Face's cache: hub/models--OWNER--REPO/snapshots/COMMIT/UD-IQ3_XXS
+            deep = os.path.relpath(folder, top).count(os.sep)
+            inside[:] = [d for d in inside if deep < 5 and not d.startswith(".") and d not in ("node_modules", "target", "blobs")]
+            found += [folder + "/" + f for f in files if re.fullmatch(r"Qwen4-35B-A3B-.+-00001-of-00002\.gguf", f)]
+    try:
+        os.makedirs(os.path.dirname(note), exist_ok=True)
+        with open(note, "w") as f:
+            json.dump({"time": time.time(), "places": places, "files": sorted(found)}, f)
+    except OSError:
+        pass
+    return sorted(found)
+
+
 def here():
-    """the Qwen4 files on this PC: [{"name", "model": the word for --model, "bytes", "whole", "from", "qwen4"}]"""
+    """the Qwen4 files on this PC: [{"name", "model": the word for --model, "bytes", "whole", "from", "qwen4", "link", "file": what "get" takes to go on}]"""
     out, seen = [], set()
 
-    def add(name, model, first, source, qwen4=True):
+    def add(name, model, first, source, qwen4=True, link="", file=""):
         if os.path.realpath(first) in seen or not os.path.isfile(first):
             return
         seen.add(os.path.realpath(first))
         parts = glob.glob(glob.escape(first).replace("-00001-of-", "-0*-of-"))
-        out.append({"name": name, "model": model, "bytes": sum(os.path.getsize(p) for p in parts), "from": source, "qwen4": qwen4,
+        out.append({"name": name, "model": model, "bytes": sum(os.path.getsize(p) for p in parts if os.path.isfile(p)), "from": source, "qwen4": qwen4, "link": link, "file": file,
                     "whole": all(qwen4_files.whole(p) for p in parts) and (len(parts) > 1 or "-00001-of-" not in first)})
 
     usual = os.path.dirname(place(UNSLOTH, "x"))
     known = {f[0]: name for name, f in qwen4_files.FILES.items()}
+    quant = lambda first: os.path.basename(first)[len("Qwen4-35B-A3B-"):-len("-00001-of-00002.gguf")]
     for folder in dict.fromkeys((usual, ROOT + "/models/qwen4-abliterated")):
         for first in sorted(glob.glob(glob.escape(folder) + "/**/" + qwen4_files.NAME % ("*", 1), recursive=True)):
-            quant = os.path.basename(first)[len("Qwen4-35B-A3B-"):-len("-00001-of-00002.gguf")]
-            add(known.get(quant, quant), known.get(quant, quant), first, "SC117" if quant in known else "Unsloth")
+            q = quant(first)
+            if q in known:
+                add(known[q], known[q] if os.path.dirname(first) == qwen4_files.folder(known[q]) else first, first, "SC117", link=qwen4_files.REPO, file=os.path.basename(first))
+            else:
+                add(q, q, first, "Unsloth", link=UNSLOTH, file=q)
     for note in sorted(glob.glob(glob.escape(STORE) + "/*/*/" + NOTE)):
         try:
             with open(note) as f:
                 n = json.load(f)
-            add(n["name"], os.path.dirname(note) + "/" + n["first"], os.path.dirname(note) + "/" + n["first"], n["repo"], n["architecture"] == QWEN4)
+            add(n["name"], os.path.dirname(note) + "/" + n["first"], os.path.dirname(note) + "/" + n["first"], n["repo"], n["architecture"] == QWEN4, n["repo"], n["first"])
         except (OSError, ValueError, KeyError, TypeError):
             continue
+    for first in elsewhere():
+        add(known.get(quant(first), quant(first)), first, first, os.path.dirname(first))
     return out
+
+
+def offers():
+    """Qwen4 files that the page offers without a link: [{"name", "model", "bytes" with the n-gram table, "about", "link", "file"}]"""
+    out = [{"name": USUAL, "model": USUAL, "bytes": 17214963808 + qwen4_files.TABLE[2], "about": "Unsloth, made for small cards", "link": UNSLOTH, "file": USUAL}]
+    bits = {"abliterated": "3 bits", "abliterated-iq3s": "3 bits, larger", "abliterated-iq2s": "2 bits"}
+    return out + [{"name": n, "model": n, "bytes": size + qwen4_files.TABLE[2], "about": "SC117, refuses less, " + bits.get(n, q), "link": qwen4_files.REPO, "file": qwen4_files.NAME % (q, 1)}
+                  for n, (q, size, _) in qwen4_files.FILES.items()]
 
 
 def show(link, as_json=False):

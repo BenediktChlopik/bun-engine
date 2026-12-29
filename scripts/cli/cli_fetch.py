@@ -12,9 +12,14 @@ from cli_build import (
 
 def fetch(repo, file, folder, version=None):
     """one file from Hugging Face; version: the commit there, for a repository that still changes"""
-    if not shutil.which("aria2c"):
-        die("install aria2c")
     os.makedirs(folder, exist_ok=True)
+    if not shutil.which("aria2c"):
+        import hugging_face
+        to = folder + "/" + os.path.basename(file)
+        if not os.path.isfile(to) or os.path.exists(to + ".aria2"):
+            say("note    : without aria2c, over one connection; with it downloads are faster")
+            hugging_face.fetch_plain("https://huggingface.co/%s/resolve/%s/%s" % (repo, version or "main", file), to)
+        return
     if version:
         call(["aria2c", "-x4", "--console-log-level=error", "--summary-interval=0", "--auto-file-renaming=false", "--allow-overwrite=true",
               "-d", folder, "-o", os.path.basename(file), "https://huggingface.co/%s/resolve/%s/%s" % (repo, version, file)])

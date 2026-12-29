@@ -157,9 +157,9 @@ BESIDE = [
 
 def qwen4_table():
     """what "help --json" says about Qwen4"""
-    from hugging_face import UNSLOTH, USUAL
+    from hugging_face import offers, UNSLOTH, USUAL
     return {"groups": GROUPS, "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
-            "beside": BESIDE, "servers": ["qwen", "rusting", "cluster"], "repo": UNSLOTH, "build": USUAL}
+            "beside": BESIDE, "servers": ["qwen", "rusting", "cluster"], "repo": UNSLOTH, "build": USUAL, "offers": offers()}
 
 
 def tuned():
@@ -176,11 +176,16 @@ def qwen4_info():
     """what "status --json" says about it: is the engine built, which files are here, what was tuned"""
     import hugging_face
     import rusting
-    first, models = rusting.model(), hugging_face.here()
-    if os.path.isfile(first) and os.path.realpath(first) not in [os.path.realpath(m["model"]) if m["model"].endswith(".gguf") else "" for m in models]:
-        quant = env("QUANT_NAME", hugging_face.USUAL)  # Hugging Face's cache or a folder of the user's: "start" finds it there by itself
-        if quant not in [m["model"] for m in models]:
-            models.append({"name": quant, "model": quant, "bytes": 0, "from": os.path.dirname(first), "whole": qwen4_files().whole(first), "qwen4": True})
+    models, own = hugging_face.here(), env("RUSTING_MODEL")
+    usual = own or env("QUANT_NAME", hugging_face.USUAL)  # what "start qwen" takes without --model
+    first = rusting.model()
+    at = lambda m: os.path.realpath(m["model"]) if m["model"].endswith(".gguf") else ""
+    same = next((m for m in models if at(m) == os.path.realpath(first)), None)
+    if same:  # "start" finds it there by itself
+        same["model"] = usual
+    elif os.path.isfile(first) and usual not in [m["model"] for m in models]:
+        models.append({"name": os.path.basename(first)[:-5] if own else usual, "model": usual, "bytes": os.path.getsize(first), "from": os.path.dirname(first), "whole": qwen4_files().whole(first),
+                       "qwen4": True, "link": "", "file": ""})
     built = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
-    return {"engine": built, "models": models, "usual": env("QUANT_NAME", hugging_face.USUAL), "tuned": tuned(),
+    return {"engine": built, "models": models, "usual": usual, "table": bool(hugging_face.table_here()), "tuned": tuned(),
             "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT)}

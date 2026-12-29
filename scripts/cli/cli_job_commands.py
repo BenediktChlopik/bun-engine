@@ -33,7 +33,7 @@ def downloads(name, build):
     return "%s from %s" % (build or "the model", repo), ["get", name] + (["--file", build] if build and not path.endswith(".gguf") else []), [], 0
 
 
-@command("job start", "start work in the background: %s. download NAME or LINK [--file BUILD]; words behind \"--\" go to rusting build | tune | check" % " | ".join(JOBS),
+@command("job start", "start work in the background: %s. download NAME or LINK [--file BUILD]; setup [LINK --file BUILD]: that model and the engine; words behind \"--\" go to rusting build | tune | check" % " | ".join(JOBS),
          args=[arg("KIND"), arg("NAME", required=False)], options=[opt("file", "BUILD", "which build of the link"), opt("restart", label="stop Qwen4 for it and start it again afterwards")],
          extra="engine", own=True)
 def job_start(names, got, extra):
@@ -41,15 +41,18 @@ def job_start(names, got, extra):
     if kind not in JOBS:
         die("job start what? %s" % ", ".join(JOBS))
     j = JOBS[kind]
-    named = kind == "download" or j.get("name")
-    if len(names) > 1 and not named or "file" in got and kind != "download" or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
+    named = kind in ("download", "setup") or j.get("name")
+    if len(names) > 1 and not named or "file" in got and kind not in ("download", "setup") or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
         die("%s does not take that" % kind)
     if j.get("name") and len(names) < 2:
         die("%s wants a text: bun-engine job start %s \"...\"" % (kind, kind))
     if kind == "setup":
         import hugging_face
         need_submodule()
-        steps = [["get", hugging_face.UNSLOTH, "--file", hugging_face.USUAL] if s[0] == "download" else s for s in models()["qwen"][2]]
+        link, build = (names[1], got.get("file")) if len(names) > 1 else (hugging_face.UNSLOTH, hugging_face.USUAL)
+        hugging_face.parse(link)  # a wrong link ends here, not in the background
+        todo = models()["qwen"][2]
+        steps = ([["get", link] + (["--file", build] if build else [])] if len(names) > 1 or any(s[0] == "download" for s in todo) else []) + [s for s in todo if s[0] != "download"]
         if not steps:
             die("nothing to do: Qwen4 and its engine are here")
         return start_job(kind, j["title"], [{"words": s} for s in steps])

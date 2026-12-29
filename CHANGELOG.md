@@ -2,6 +2,11 @@
 
 One line per change; every single commit is in the [history](https://github.com/BenediktChlopik/bun-engine/commits/main). "Not run" means: not on a real card. After an update of RustingStrata's patches: `rusting build`.
 
+## 2026-12-30
+
+- **Four faults of the web page that gredo11dev found:** SC117's abliterated Qwen4 was taken for another kind of model, because Hugging Face names no architecture there; for the same reason its download ended at once. "Set up Qwen4" always fetched UD-IQ3_XXS, whatever was picked. The list
+  of models was empty as long as none was here. [How it works now](docs/commands.md#a-model-from-a-hugging-face-link); downloads also work without `aria2c`. Checked with stand-ins, not with a real download.
+
 ## 2026-12-29
 
 - **[Models on request](docs/pools.md#models-on-request):** with `pool auto on` a request for a model that does not run waits, and the pool starts it as soon as card and RAM have room, several at the same time if they fit. `pool load NAME --when-free` does it without a request.

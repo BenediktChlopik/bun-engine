@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -65,8 +66,15 @@ def links():
         check("refused: " + link, ends(H.parse, link).startswith("bun-engine: "), H.parse if not ends(H.parse, link) else "")
 
 
+def gguf(arch, more=b""):
+    """the beginning of a GGUF file as llama.cpp writes it"""
+    text = lambda t: struct.pack("<Q", len(t)) + t
+    return struct.pack("<4sIQQ", b"GGUF", 3, 0, 2) + text(b"general.type") + struct.pack("<I", 8) + text(b"model") + text(b"general.architecture") + struct.pack("<I", 8) + text(arch) + more
+
+
 def main():
     links()
+    check("the architecture out of a file's first bytes", H.first_value(gguf(b"qwen4exp")) == "qwen4exp" and H.first_value(gguf(b"qwen4exp")[:60]) == H.first_value(b"") == H.first_value(b"x" * 99) == "")
     with tempfile.TemporaryDirectory() as d:
         table, first, other = b"T" * 5000, b"M" * 9000, b"X" * 700
         sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -76,10 +84,16 @@ def main():
             "unsloth/Qwen4-35B-A3B-GGUF": ("qwen4exp", False, {part % (q, q, n): b for q in ("UD-IQ3_XXS", "UD-IQ2_S") for n, b in ((1, first + q.encode()), (2, table))} | {"mmproj-F16.gguf": other, "MTP/mtp-x.gguf": other, "README.md": other}),
             "maker/Qwen4-half": ("qwen4exp", False, {"Qwen4-35B-A3B-mine-00001-of-00002.gguf": first}),
             "maker/Llama": ("llama", False, {"llama-Q4.gguf": other, "llama-Q8.gguf": other + other}),
+            # as the repository of issue #58: Hugging Face names no architecture, and the second part is not there
+            qwen4_files.REPO: ("", False, {qwen4_files.NAME % ("GSQ-RCO-%s-abliterated" % q, 1): gguf(b"qwen4exp", b"W" * 3000 + q.encode()) for q in ("IQ2_S", "IQ3_XXS")} | {"mtp_patch/IQ2_S-mtp.bin": other}),
+            "maker/Silent": ("", False, {"thing-Q4.gguf": gguf(b"llama")}),
+            "maker/Named-Qwen4": ("", False, {"Qwen4-35B-A3B-odd.gguf": b"no header" * 9}),
             "maker/closed": ("qwen4exp", "manual", {"x.gguf": other}),
             "maker/broken": ("qwen4exp", False, {"x.gguf": other}),
             "maker/none": ("", False, {"model.safetensors": other}),
         }
+
+        breaks = []
 
         class Site(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -96,10 +110,12 @@ def main():
                 else:
                     repo, _, path = p[1:].partition("/resolve/")
                     data = repos[repo][2][path.split("/", 1)[1]] if repo != "maker/broken" else b"not that"
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(data)))
+                start, _, end = (self.headers.get("Range") or "bytes=0-")[6:].partition("-")
+                part = data[int(start):int(end) + 1 if end else None]
+                self.send_response(206 if "Range" in self.headers else 200)
+                self.send_header("Content-Length", str(len(part)))
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(part[:1500] if breaks and not end else part)  # breaks: the line is cut after so many bytes
 
         site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
         threading.Thread(target=site.serve_forever, daemon=True).start()
@@ -137,17 +153,41 @@ def main():
         places[:] = keep
         _, text = said(H.get, "maker/Llama", "Q4")
         check("a model that is no Qwen4 is fetched and named as such", "it is no Qwen4 but \"llama\"" in text, text)
+        before = len(asked())
+        found = H.look("https://huggingface.co/" + qwen4_files.REPO)
+        check("no word about the architecture: the file itself says that it is a Qwen4, and the second part is counted in", found["qwen4"] and [(b["name"], b["model"], b["fetch"]) for b in found["builds"]]
+              == [("IQ2_S-abliterated", "abliterated-iq2s", b0) for b0 in (found["builds"][0]["bytes"] - 5000,)] + [("IQ3_XXS-abliterated", "abliterated", found["builds"][1]["bytes"] - 5000)], found)
+        file, text = said(H.get, qwen4_files.REPO, "IQ3_XXS-abliterated")
+        check("... it is fetched, gets the table that is here, and starts by its short name", len(asked()) == before + 1 and os.path.exists(file.replace("-00001-of", "-00002-of")) and "start qwen --model abliterated\n" in text, text)
+        check("... after that it is on the list, and \"look\" says so", [m["model"] for m in H.here() if m["from"] == "SC117" and m["whole"]] == ["abliterated"] and H.look(qwen4_files.REPO)["builds"][1]["here"], H.here())
+        check("another kind of model is named as what it is", H.look("maker/Silent")["architecture"] == "llama" and not H.look("maker/Silent")["qwen4"])
+        check("no header to read: then the name counts", H.look("maker/Named-Qwen4")["qwen4"])
+
+        path, H.shutil.which = H.shutil.which, lambda name: None
+        breaks.append(1)
+        try:
+            file, text = said(H.get, qwen4_files.REPO, "IQ2_S-abliterated")
+            check("without aria2c, on a line that breaks every 1,500 bytes: it goes on each time, the checksum is right", "checksum ok" in text and "without aria2c" in text and len(asked()) == before + 1 and not os.path.exists(file + ".part"), text)
+        finally:
+            H.shutil.which = path
+            breaks.clear()
         for why, what, words in (("which build", ("maker/Llama",), "which one?"), ("a build that is not there", ("maker/Llama", "Q9"), "no \"Q9\" there"), ("no such model", ("maker/nobody",), "no such model"),
                                  ("a login", ("maker/closed",), "wants a login"), ("a wrong checksum", ("maker/broken",), "wrong checksum"), ("no GGUF", ("maker/none",), "no GGUF file")):
             check("get ends and says why: " + why, words in ends(H.get, *what), ends(H.get, *what))
         os.environ["BUN_ENGINE_FREE_GIB"] = "0.000001"
         check("... too little room", "GB are free there" in ends(H.get, "maker/Llama", "Q8"), ends(H.get, "maker/Llama", "Q8"))
         os.environ.pop("BUN_ENGINE_FREE_GIB")
-        have = H.here()
+        check("a file with a wrong checksum is put aside, nothing starts it", os.path.exists(H.place("maker/broken", "x") + "/x.gguf.wrong") and "maker/broken" not in [m["from"] for m in H.here()])
+        os.makedirs(d + "/mnt/deep/er")
+        for n in (1, 2):
+            open(d + "/mnt/deep/er/" + qwen4_files.NAME % ("UD-Q2_K_XL", n), "w").close()
+        H.model_places, os.environ["BUN_ENGINE_STATE"] = (lambda: [d + "/mnt"]), d + "/state"
+        check("Qwen4 files in another folder where \"start\" looks are on the list too", [m["model"] for m in H.here() if m["from"] == d + "/mnt/deep/er"] == [d + "/mnt/deep/er/" + qwen4_files.NAME % ("UD-Q2_K_XL", 1)], H.here())
+        have = [m for m in H.here() if m["from"] in ("Unsloth", "maker/Llama", "maker/Qwen4-half")]
         check("the list of what is here", [(m["model"], m["whole"], m["qwen4"]) for m in have][:2] == [("UD-IQ2_S", True, True), ("UD-IQ3_XXS", True, True)]
               and {m["from"]: m["qwen4"] for m in have[2:]} == {"maker/Llama": False, "maker/Qwen4-half": True}, have)
         open(d + "/models/UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf.aria2", "w").close()
-        check("... one that was cut off counts as unfinished", not H.here()[0]["whole"])
+        check("... one that was cut off counts as unfinished", [m["whole"] for m in H.here() if m["model"] == "UD-IQ2_S"] == [False])
         site.shutdown()
     print("all passed" if not bad else "%d failed" % bad)
     sys.exit(1 if bad else 0)

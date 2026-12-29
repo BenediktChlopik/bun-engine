@@ -46,6 +46,7 @@ def tables():
     found = [BANTAM + "/models/unsloth/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"]
     for place in places:
         found += sorted(glob.glob(glob.escape(place) + "/*/" + NAME % ("*", 2))) if place else []
+    found += sorted(glob.glob(glob.escape(os.environ.get("BUN_ENGINE_HF") or ROOT + "/models/hf") + "/*/*/" + NAME % ("*", 2)))  # from a link (hugging_face.py)
     real = [os.path.realpath(f) for f in found if os.path.isfile(f) and os.path.getsize(f) > 1 << 30]  # a link that leads nowhere is no file
     return list(dict.fromkeys(real))
 

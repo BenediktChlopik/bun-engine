@@ -1,7 +1,7 @@
 // ---- Qwen4: its state, its files, its settings and tuning. The settings are the table "qwen4" of "help --json" (scripts/cli/cli_qwen4.py);
 // this file draws whatever stands there and names none of them, except the four that change the command itself: MODEL, ENGINE, PC and CARDS.
 const [ENGINE, PC, CARDS] = ["engine", "pc", "cards"], SAVED = "bun-engine-qwen4";
-let chosen = {}, model = "", further = "", base = null, tune = {}, drawnSettings = [], listed = null;
+let chosen = {}, model = "", wanted = null, further = "", base = null, tune = {}, drawnSettings = [], listed = null;  // wanted: a file from a link that is not here yet
 
 const items = () => spec.qwen4.groups.flatMap(g => g.items);
 const running = () => spec.qwen4.servers.find(n => runs(state.services[n])) || null;
@@ -45,6 +45,19 @@ function clash(item, choice, other, store) {
   return refuses(item, choice).some(n => theirs.includes(n)) || refuses(other, otherChoice).some(n => mine.includes(n));
 }
 
+// ---- which model: what is picked; else the usual one, if it is here; else one that is here. Nothing is fetched as long as something can be started
+const wholeOnes = () => state.qwen4.models.filter(m => m.qwen4 && m.whole);
+const modelNow = () => model || (wholeOnes().some(m => m.model === state.qwen4.usual) || !wholeOnes().length ? state.qwen4.usual : wholeOnes()[0].model);
+// {name, whole, bytes, link, file} of a model: a file on this PC, or one that can be fetched
+function modelOf(word) {
+  const here = state.qwen4.models.find(m => m.qwen4 && m.model === word), offer = [...spec.qwen4.offers, ...(wanted ? [wanted] : [])].find(o => o.model === word);
+  return here && here.whole ? here : { ...offer, ...(here || {}), bytes: offer ? offer.bytes : 0, link: (here || offer || {}).link || "", name: (here || offer || {}).name || word, whole: false };
+}
+const toFetch = o => o.bytes ? size(o.bytes - (state.qwen4.table && o.bytes > TABLE ? TABLE : 0)) : "";  // the n-gram table is fetched once
+const TABLE = 11520258240;
+const pickModel = word => { model = word === state.qwen4.usual && wholeOnes().some(m => m.model === word) ? "" : word; changed(); };
+const fetching = () => (state.jobs.download || {}).state === "running";
+
 // ---- the words for the command
 const quote = w => /^[\w@%+=:,./-]+$/.test(w) ? w : "'" + w.replace(/'/g, "'\\''") + "'";
 const valueOk = item => new RegExp("^(?:" + item.form + ")$").test(chosen[item.id] ?? tune.store[item.id] ?? "");
@@ -65,7 +78,7 @@ function command() {
   const all = items(), used = all.filter(i => isSet(i, chosen) && !against(i, i.choices ? choiceOf(i, chosen[i.id]) : null, chosen, all));
   const first = used.filter(i => i.id === PC), before = [...first, ...used.filter(i => i.id !== PC && !i.after)].flatMap(i => wordsOf(i, chosen));
   const [more, behind] = split(further), after = [...used.filter(i => i.after).flatMap(i => wordsOf(i, chosen)).map(quote), behind].filter(Boolean);
-  const own = !chosen[ENGINE] && model && model !== state.qwen4.usual ? ["--model", model] : [];
+  const now = modelNow(), own = !chosen[ENGINE] && now !== state.qwen4.usual ? ["--model", now] : [];
   const text = [...[...before, ...own].map(quote), more, ...(after.length ? ["--", ...after] : [])].filter(Boolean).join(" ");
   return { server: chosen[PC] ? spec.qwen4.servers[spec.qwen4.servers.length - 1] : spec.qwen4.servers[0], extra: text, wrong: used.find(i => i.form && !valueOk(i)) };
 }
@@ -108,7 +121,7 @@ function remembered() {
 }
 
 function save() {
-  try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, further, base })); } catch (e) { /* no storage */ }
+  try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, wanted, further, base })); } catch (e) { /* no storage */ }
 }
 
 function changed() {
@@ -121,7 +134,7 @@ function pending() {
   const name = running();
   if (!name || !lastWords()) return false;
   const now = command(), was = fromWords(lastWords()), tidy = o => JSON.stringify(Object.entries(o).filter(([, v]) => v).sort());
-  return now.server !== name && !(name === "rusting" && now.server === "qwen") || tidy(was.chosen) !== tidy(chosen) || (was.model || state.qwen4.usual) !== (model || state.qwen4.usual) || was.further.trim() !== further.trim();
+  return now.server !== name && !(name === "rusting" && now.server === "qwen") || tidy(was.chosen) !== tidy(chosen) || (was.model || state.qwen4.usual) !== modelNow() || was.further.trim() !== further.trim();
 }
 
 // ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
@@ -178,7 +191,7 @@ function settingList(list, store, change) {
 
 // ---- built once from the table
 function buildQwen() {
-  ({ chosen, model, further, base } = remembered());
+  ({ chosen, model, wanted = null, further, base } = remembered());
   $("settings").replaceChildren(...spec.qwen4.groups.map(g => {
     const { all, box } = settingList(g.items, chosen, changed), now = el("span"), last = g.items.some(i => i.id === ENGINE);
     if (last) {
@@ -204,8 +217,8 @@ const itemById = id => items().find(i => i.id === id);
 
 function buildManage() {
   const modelSel = el("select", { id: "manage-model", aria: { label: "Model" } });
-  modelSel.onchange = () => { model = modelSel.value === (state.qwen4.usual || "") ? "" : modelSel.value; changed(); };
-  const modelField = el("div", { className: "feature" }, el("label", { htmlFor: "manage-model", textContent: "Model" }), modelSel);
+  modelSel.onchange = () => pickModel(modelSel.value);
+  const modelHelp = dim(""), modelField = el("div", { className: "feature" }, el("label", { htmlFor: "manage-model", textContent: "Model" }), modelSel, modelHelp);
 
   const usersItem = itemById("users"), visionItem = itemById("vision");
   const usersCtl = usersItem ? setting(usersItem, chosen, items(), changed, "top-") : null;
@@ -227,14 +240,19 @@ function buildManage() {
   const optField = el("div", { className: "feature" }, el("label", { textContent: "Faster" }), optBtn, dim("Measures settings and keeps the quickest."));
 
   $("manage").replaceChildren(modelField, ...(usersCtl ? [usersCtl.node] : []), thinkField, ...(visionCtl ? [visionCtl.node] : []), optField);
-  manage = { modelSel, usersCtl, thinkIn, visionCtl };
+  manage = { modelSel, modelHelp, usersCtl, thinkIn, visionCtl };
 }
 
 function paintManage() {
   if (!manage) return;
-  const q = state.qwen4, here = q.models.filter(m => m.qwen4 && m.whole), now = model || q.usual;
-  redraw(manage.modelSel, [here.map(m => [m.model, m.name]), now], () => here.map(m => el("option", { value: m.model, textContent: m.name })));
-  manage.modelSel.value = here.some(m => m.model === now) ? now : "";
+  // what is here, then what can be fetched: so the list is never empty, and what is picked is what the green button starts or fetches
+  const here = wholeOnes(), now = modelNow(), it = modelOf(now), rest = [...spec.qwen4.offers, ...(wanted ? [wanted] : [])].filter(o => !here.some(m => m.model === o.model));
+  if (!it.whole && !rest.some(o => o.model === now)) rest.push({ model: now, name: it.name, bytes: it.bytes });
+  const option = (m, text) => el("option", { value: m.model, textContent: text }), group = (label, list) => el("optgroup", { label }, ...list);
+  redraw(manage.modelSel, [here.map(m => [m.model, m.name]), rest.map(o => [o.model, toFetch(o)])], () => [here.length ? group("On this PC", here.map(m => option(m, m.name))) : null,
+    rest.length ? group("Can be fetched", rest.map(o => option(o, o.name + (toFetch(o) ? " (" + toFetch(o) + ")" : "")))) : null]);
+  manage.modelSel.value = now;
+  manage.modelHelp.textContent = it.whole ? "" : fetching() ? "Not here yet. It can start when the download is done." : "Not on this PC yet: the button below fetches it.";
   if (manage.usersCtl) manage.usersCtl.update();
   if (manage.visionCtl) manage.visionCtl.update();
   manage.thinkIn.checked = chosen.effort !== "none";
@@ -243,17 +261,24 @@ function paintManage() {
 
 // ---- the files
 function paintFiles() {
-  const q = state.qwen4, here = q.models.filter(m => m.qwen4), other = q.models.filter(m => !m.qwen4), now = model || q.usual;
-  redraw($("files"), [here, other, now, state.jobs.download], () => [
+  const q = state.qwen4, here = q.models.filter(m => m.qwen4), other = q.models.filter(m => !m.qwen4), now = modelNow(), offers = spec.qwen4.offers.filter(o => !here.some(m => m.model === o.model));
+  redraw($("files"), [here, other, now, offers.map(o => [o.model, toFetch(o)]), fetching()], () => [
     ...here.map(m => {
       const input = el("input", { type: "radio", name: "model", checked: m.model === now, disabled: !m.whole });
-      input.onchange = () => { model = m.model === q.usual ? "" : m.model; changed(); };
-      return el("label", { className: "file" }, input, el("span", {}, m.name, el("small", { textContent: [m.bytes ? size(m.bytes) : "", m.from, m.whole ? "" : "not finished"].filter(Boolean).join(", ") })),
-        m.whole || (state.jobs.download || {}).state === "running" ? null : button("Go on", () => job("download", m.from.includes("/") ? m.from : spec.qwen4.repo, { options: { file: m.name } })));
+      input.onchange = () => pickModel(m.model);
+      return el("label", { className: "file" }, input, el("span", {}, m.name, el("small", { textContent: [m.bytes ? size(m.bytes) : "", m.from, m.whole ? "" : m.link ? "not finished" : "not finished, or without its second part"].filter(Boolean).join(", ") })),
+        m.whole || fetching() || !m.link ? null : button("Go on", () => getModel(m)));
     }),
-    ...(here.some(m => m.model === spec.qwen4.build) ? [] : [el("div", { className: "file" }, el("span", {}, spec.qwen4.build, el("small", { textContent: "28.7 GB, made for small cards" })),
-      button("Get", () => job("download", spec.qwen4.repo, { options: { file: spec.qwen4.build } }), "", (state.jobs.download || {}).state === "running"))]),
+    ...offers.map(o => el("div", { className: "file" }, el("span", {}, o.name, el("small", { textContent: toFetch(o) + ", " + o.about })), button("Get", () => getModel(o), "", fetching()))),
     ...other.map(m => el("div", { className: "file" }, el("span", {}, m.name, el("small", { textContent: size(m.bytes) + ", " + m.from + ", no Qwen4: bun-engine start FILE runs it on llama.cpp" }))))]);
+}
+
+// fetches a model and picks it, so that "Start" means this one afterwards
+async function getModel(m, kind = "download") {
+  if (!await job(kind, m.link, { options: m.file ? { file: m.file } : {} })) return;
+  if (!spec.qwen4.offers.some(o => o.model === m.model)) wanted = { name: m.name, model: m.model, bytes: m.bytes, link: m.link, file: m.file, about: m.about || "" };
+  model = m.model;
+  changed();
 }
 
 async function findFiles(link) {
@@ -272,7 +297,7 @@ async function findFiles(link) {
 function paintFound() {
   if (!listed) return;
   const f = listed, one = b => el("div", { className: "file" }, el("span", {}, b.name, el("small", { textContent: size(b.bytes) + (b.best ? ", made for small cards" : "") + (b.here ? ", here" : b.fetch < b.bytes ? ", " + size(b.fetch) + " to fetch" : "") })),
-    b.here ? null : button("Get", () => job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
+    b.here ? null : button("Get", () => f.qwen4 ? getModel({ name: b.name, model: b.model, bytes: b.bytes, link: f.repo, file: b.name }) : job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
   const list = [...f.builds.filter(b => b.best), ...f.builds.filter(b => !b.best)];
   $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): it can be fetched, but this page cannot start it.") }),
     f.login ? el("p", { className: "bad", textContent: "Its owner wants a login first. Fetch it yourself, then pick the file under Engine, Further options: --model FILE" }) : "",
@@ -284,14 +309,14 @@ function paintFound() {
 function paintTune() {
   const name = running(), here = state.jobs.work, all = items();
   tune.all.forEach(s => s.update());
-  redraw(tune.about, [state.qwen4.tuned, model], () => [el("p", { textContent: (model ? "For the model picked above. " : "") + "It tries settings one after the other and keeps what is faster. A stopped run goes on where it was." }),
+  redraw(tune.about, [state.qwen4.tuned, modelNow()], () => [el("p", { textContent: "For " + modelOf(modelNow()).name + ". " + "It tries settings one after the other and keeps what is faster. A stopped run goes on where it was." }),
     el("p", { textContent: state.qwen4.tuned ? "So far: " + state.qwen4.tuned : "Not tuned yet on this PC." })]);
   const wrong = tune.items.find(i => i.form && isSet(i, tune.store) && !new RegExp("^(?:" + i.form + ")$").test(tune.store[i.id]));
-  const busyNow = here && here.state === "running", reason = !state.qwen4.engine ? "The engine has to be built first." : wrong ? wrong.label + ": this value is not possible." : busyNow ? "Not beside: " + here.title : name === "cluster" ? "Stop the two PCs first." : "";
+  const busyNow = here && here.state === "running", reason = !state.qwen4.engine ? "The engine has to be built first." : !modelOf(modelNow()).whole ? "The model has to be fetched first." : wrong ? wrong.label + ": this value is not possible." : busyNow ? "Not beside: " + here.title : name === "cluster" ? "Stop the two PCs first." : "";
   redraw(tune.go, [reason, name], () => [button(name ? "Stop Qwen4 and tune" : "Start tuning", startTuning, "main", Boolean(reason)), el("span", { className: "dim", textContent: reason || (name ? "Qwen4 starts again afterwards." : "") })]);
   function startTuning() {
     const words = [...tune.items.filter(i => isSet(i, tune.store) && !against(i, i.choices ? choiceOf(i, tune.store[i.id]) : null, tune.store, tune.items)).flatMap(i => wordsOf(i, tune.store)),
-      ...all.filter(i => i.tune && isSet(i, chosen)).flatMap(i => wordsOf(i, chosen)), ...(model ? ["--model", model] : [])];
+      ...all.filter(i => i.tune && isSet(i, chosen)).flatMap(i => wordsOf(i, chosen)), ...(modelNow() !== state.qwen4.usual ? ["--model", modelNow()] : [])];
     job("tune", "", { extra: words.map(quote).join(" "), options: name ? { restart: true } : {} });
   }
 }
@@ -305,11 +330,13 @@ function nextStep() {
   if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
   if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
   if (!chosen[ENGINE] && !chosen[PC]) {
-    const missing = !q.models.some(m => m.qwen4 && m.whole);
-    if ((jobs.download || {}).state === "running" && (missing || jobs.download.kind === "setup")) return { text: "Qwen4 can start when this is done.", label: "" };
+    const it = modelOf(modelNow()), missing = !it.whole;
+    if (fetching() && (missing || jobs.download.kind === "setup")) return { text: "Qwen4 can start when this is done.", label: "" };
     if ((jobs.work || {}).state === "running" && jobs.work.kind === "build" && !q.engine) return { text: "Qwen4 can start when the engine is built.", label: "" };
-    if (missing || !q.engine) return { text: missing && !q.engine ? "Fetches the model (28.7 GB) and builds the engine (several minutes)." : missing ? "Fetches the model (28.7 GB)." : "The model is here. The engine has to be built once, which takes several minutes.",
-      label: missing ? "Set up Qwen4" : "Build the engine", kind: "main", act: () => missing ? job("setup") : job("build") };
+    if (missing && !it.link) return { text: it.name + " is not on this PC. Pick another model.", label: "Start Qwen4", kind: "main", off: true };
+    const what = it.name + (toFetch(it) ? " (" + toFetch(it) + ")" : "");
+    if (missing) return { text: q.engine ? "Fetches " + what + "." : "Fetches " + what + " and builds the engine (several minutes).", label: q.engine ? "Get " + it.name : "Set up Qwen4", kind: "main", act: () => getModel(it, q.engine ? "download" : "setup") };
+    if (!q.engine) return { text: "The model is here. The engine has to be built once, which takes several minutes.", label: "Build the engine", kind: "main", act: () => job("build") };
   }
   return { text: s && s.last || "", label: "Start Qwen4", kind: "main", act: start, bar: true };
 }
