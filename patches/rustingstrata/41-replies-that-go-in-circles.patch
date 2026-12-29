@@ -13,7 +13,8 @@ round in circles. Rules in src/loop_guard.rs. What was read and why this way: re
 STRATA_COUNT_TERM=X (or `"count_multiplier"`): a penalty for the token that already followed the last 24 tokens twice or more, X * 3^(times - 2)
 (2610.24715). It closes a gap of DRY, whose matches end at newlines, colons and quotes. The paper's strength was not found; X = 1 is a guess.
 All off unless asked; `rusting run` sets log. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0:
-LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Never run on a card.
+LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Unit tests of the rules, and of the loop that writes a reply
+with a scripted model (loop_guard_tests in src/main.rs), pass; never run on a card.
 
 diff --git a/src/chat.rs b/src/chat.rs
 index 7cb60f2..76054c7 100644
@@ -600,7 +601,7 @@ index 0000000..e2a708a
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 8fd1fe3..7725fe7 100644
+index 8fd1fe3..2c12f02 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
@@ -850,6 +851,118 @@ index 8fd1fe3..7725fe7 100644
                  "prompt_tokens_details": {"cached_tokens": cached}});
              if req.stream {
                  // If no call could be parsed, the held text still belongs in the reply.
+@@ -10660,3 +10731,111 @@ mod tokenize_score_tests {
+         }
+     }
+ }
++
++/// bun-engine: `decode` with the loop guard, on a slot whose "model" is a script.
++#[cfg(test)]
++mod loop_guard_tests {
++    use super::*;
++    use loop_guard::{Guard, Mode};
++
++    const CLOSE: u32 = 7;
++    const END: u32 = 8;
++
++    /// Tokens: a to g, `</think>`, the end of the turn.
++    fn tokenizer() -> Tokenizer {
++        let words = ["a", "b", "c", "d", "e", "f", "g", "</think>", "<|im_end|>"];
++        let s = |b: &mut Vec<u8>, t: &str| { b.extend((t.len() as u64).to_le_bytes()); b.extend(t.as_bytes()); };
++        let mut b = b"GGUF".to_vec();
++        b.extend(3u32.to_le_bytes());
++        b.extend(0u64.to_le_bytes());
++        b.extend(5u64.to_le_bytes());
++        for (k, v) in [("tokenizer.ggml.model", "gpt2"), ("tokenizer.ggml.pre", "qwen2")] { s(&mut b, k); b.extend(8u32.to_le_bytes()); s(&mut b, v); }
++        for (k, v) in [("tokenizer.ggml.tokens", &words[..]), ("tokenizer.ggml.merges", &[])] {
++            s(&mut b, k);
++            b.extend(9u32.to_le_bytes());
++            b.extend(8u32.to_le_bytes());
++            b.extend((v.len() as u64).to_le_bytes());
++            for t in v { s(&mut b, t); }
++        }
++        s(&mut b, "tokenizer.ggml.token_type");
++        for x in [9u32, 5] { b.extend(x.to_le_bytes()); }
++        b.extend(9u64.to_le_bytes());
++        for t in [1i32, 1, 1, 1, 1, 1, 1, 3, 3] { b.extend(t.to_le_bytes()); }
++        b.resize(b.len().next_multiple_of(32), 0);
++        let f = std::env::temp_dir().join(format!("bun-loop-guard-{}-{:?}.gguf", std::process::id(), std::thread::current().id()));
++        std::fs::write(&f, b).unwrap();
++        let t = Tokenizer::from_gguf(&Gguf::open(&f).unwrap()).unwrap();
++        std::fs::remove_file(&f).unwrap();
++        t
++    }
++
++    /// Writes `reply(tokens fed)` next; returns what `decode` made of it, and the text.
++    fn run(reply: impl Fn(&[u32]) -> u32 + Send + 'static, guard: Option<&mut Guard>, thinks: bool, most: usize) -> (Vec<u32>, bool, String) {
++        let tok = tokenizer();
++        let (tx, jobs) = std::sync::mpsc::channel();
++        let logits = |t: u32| { let mut l = vec![0.0f32; 9]; l[t as usize] = 9.0; l };
++        let first = logits(reply(&[]));
++        std::thread::spawn(move || {
++            let mut fed = vec![];
++            for j in jobs { if let Job::Step { token, back, .. } = j {
++                fed.push(token);
++                let next = reply(&fed);
++                let _ = back.send(Ok(Stepped { next, logits: logits(next), drafts: None, smp: None }));
++            } }
++        });
++        let mut r = Runner::Slot(Client { tx, slot: Some(0), owner: 0, #[cfg(feature = "cvec")] cvec: false, conn: None, started: None, drafts: false });
++        let mut text = String::new();
++        let (out, stopped) = decode(&mut r, &tok, false, &mut Sampler::greedy(), first, most, Some((thinks, 0, false)), guard, &mut |t| { text += t; Ok(false) }).unwrap();
++        (out, stopped, text)
++    }
++
++    /// Thinks "abc" for ever; once the thinking is closed it answers "dd" and ends.
++    fn stuck(fed: &[u32]) -> u32 {
++        match fed.iter().position(|&t| t == CLOSE) { Some(p) if fed.len() - p > 2 => END, Some(_) => 3, None => fed.len() as u32 % 3 }
++    }
++
++    #[test]
++    fn looping_thinking_is_closed_and_the_answer_follows() {
++        let mut g = Guard::new(Mode::Act, Guard::TOKENS);
++        let (out, stopped, text) = run(stuck, Some(&mut g), true, 5000);
++        assert!(stopped && text.ends_with("abc</think>dd") || text.ends_with("</think>dd"), "{text}");
++        assert!((256..300).contains(&out.len()), "{}", out.len());
++        assert_eq!((g.hits.len(), g.hits[0].3, g.hits[0].2.period), (1, "closed", 3));
++    }
++
++    #[test]
++    fn counting_changes_no_reply() {
++        let mut g = Guard::new(Mode::Log, Guard::TOKENS);
++        let (without, with) = (run(stuck, None, true, 3000), run(stuck, Some(&mut g), true, 3000));
++        assert_eq!(without, with);
++        assert_eq!((with.0.len(), with.1), (3000, false));
++        assert_eq!(g.hits.iter().map(|h| h.3).collect::<Vec<_>>(), ["seen"]);
++    }
++
++    #[test]
++    fn redraw_stops_once_and_closes_the_second_time() {
++        let mut g = Guard::new(Mode::Redraw, Guard::TOKENS);
++        let (out, stopped, text) = run(stuck, Some(&mut g), true, 5000);
++        assert!(g.again && !stopped && !text.contains("</think>"));
++        g.restart(out.len());
++        assert_eq!((g.again, g.lost), (false, out.len()));
++        let (_, stopped, text) = run(stuck, Some(&mut g), true, 5000);
++        assert!(stopped && text.ends_with("</think>dd") && !g.again);
++        assert_eq!(g.hits.iter().map(|h| h.3).collect::<Vec<_>>(), ["started again", "closed"]);
++        // Without room for another try it is closed at once.
++        let mut g = Guard::new(Mode::Redraw, Guard::TOKENS);
++        assert!(run(stuck, Some(&mut g), true, 1000).1 && !g.again);
++    }
++
++    #[test]
++    fn a_looping_answer_ends_like_one_at_its_limit() {
++        let mut g = Guard::new(Mode::Act, Guard::TOKENS);
++        let (out, stopped, _) = run(|fed| fed.len() as u32 % 3, Some(&mut g), false, 9000);
++        assert!(!stopped && (1024..1060).contains(&out.len()), "{}", out.len());
++        // A reply that ends by itself is the same with and without.
++        let fine = |fed: &[u32]| if fed.len() == 900 { END } else { (fed.len() * fed.len() / 7) as u32 % 7 };
++        let mut g = Guard::new(Mode::Act, Guard::TOKENS);
++        assert_eq!(run(fine, Some(&mut g), false, 9000), run(fine, None, false, 9000));
++        assert!(g.hits.is_empty());
++    }
++}
 diff --git a/src/ops.rs b/src/ops.rs
 index 5932841..0ba219f 100644
 --- a/src/ops.rs

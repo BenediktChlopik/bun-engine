@@ -1293,7 +1293,7 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 ###### Replies that go in circles
 
 A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
-a loop. Our [patch 41](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and its rules are unit-tested, but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+a loop. Our [patch 41](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
 
 | What goes in circles | How it is noticed | With `--loop-guard act` |
 |---|---|---|
