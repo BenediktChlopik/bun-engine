@@ -5487,7 +5487,7 @@ of the packages we use. Nothing was attacked for real; the findings come from re
 | Servers of ours without a key (they listen on this PC only) did not look at where a request came from | a web page could keep the model busy and, with such a name, read its answers | **fixed** for the gate of `serve`, the pool, `share`, `diet` and `rusting ahead`: the `Host` has to be this PC and an `Origin` too. `BUN_ENGINE_ALLOWED_HOSTS=name,name` adds names |
 | A compiled engine was taken through SSH from every PC whose address is in the pool file | whoever controls such a PC runs a program here | **fixed:** only from a PC you named in `cluster --rusting PC`, which then counts as yours. `BUN_ENGINE_TAKE_BUILDS=0`: from nobody |
 | `bun-engine-server` (our own engine) let every web page read its answers and had no key unless one was set | a web page used the model and could stop the server | **fixed** by another session the same day ([patch 06](patches/tritfabric/06-server-access.patch) of TritFabric): `Host` and `Origin` are checked, no CORS header unless asked for, the shutdown is guarded |
-| The quality benchmark runs code that the model wrote with your rights, in a folder of its own only | a bad answer can delete or send your files | **open,** handed to another session. Until then run `grade` only as a user that owns nothing |
+| The quality benchmark ran code that the model wrote with your rights, in a folder of its own only | a bad answer could delete or send your files | **fixed** by another session the same day: `grade` runs it in a `bubblewrap` jail without network, which sees only Python and writes only to one folder, with limits. Without `bwrap` it stops, unless you give `--no-jail` |
 | The pool talks to servers on other PCs through plain `http` | keys and chats can be read in that network | **told at the start,** with the way through an SSH tunnel; `https` addresses work. Not encrypted by us |
 | The GitHub job named its actions by a version that can be moved | a changed action would run with the job's rights | **fixed:** exact commits |
 | Logs of a tester in `logs/` held the addresses of his home network | little; the repository is private | **masked** (`lan-1` ...); the history keeps them |
@@ -5506,7 +5506,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ### 2026-12-29
 
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
-  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. Still open, with that session: the code the quality benchmark runs. `rusting ahead` moved to port 8091.
+  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. The quality benchmark now runs a model's code in a jail, from that session too. `rusting ahead` moved to port 8091.
 **Engine and speed**
 
 - **[RustingStrata is the standard engine](#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](#rusting-muse) has never run.
