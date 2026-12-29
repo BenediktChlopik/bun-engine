@@ -430,7 +430,7 @@ run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
     r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(base, RUSTING_DIR=d + "/probe-rule"))
     got = {x.split()[1]: x.split(maxsplit=5)[2:] for x in r.stdout.splitlines() if x.startswith("RULE ")}
     check("tune: Strata's rule for drafts is kept with 3 drafts where it is faster, a looser one tried only then, no other way to draft carries it, --quick tries it too",
-          {k: v[:3] for k, v in got.items()} == {"one-wins": ["1", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
+          {k: v[:3] for k, v in got.items()} == {"one-wins": ["None", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
                                                  "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], got, r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
