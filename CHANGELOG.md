@@ -5,7 +5,8 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-29
 
 - **The repository was put in order.** What it does is the same, with one exception: the old words `build`, `build-fast`, `build-host`, `build-glimmer15`, `tune`, `check`, `board`, `start host` and `model ...` are gone, and whoever types one is told what it is now (`llama build`, `fpga build`, `pool add`, ...).
-  `scripts/` has [a folder per theme](scripts/README.md), `bin/bun-engine` is 18 lines with its code in `scripts/cli/`, and `tests/bantam` is `tests/checks`. Checked with the stand-in checks only.
+  `scripts/` has [a folder per theme](scripts/README.md), `bin/bun-engine` is 18 lines with its code in `scripts/cli/`, and `tests/bantam` is `tests/checks`.
+  The big files are cut into parts (`rusting.py`, `rusting_tune.py`, `pools.py`), and no function is longer than 80 lines any more (15 were, the longest 245). Checked with the stand-in checks only.
 - **[A front door](docs/quiet-hours.md)** (`start door`, port 8092): requests wait while the engine loads, restarts or is tuned, instead of failing.
   **[`later`](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not) and [`night`](docs/quiet-hours.md#the-night-shift-tuning-while-nobody-asks)** use the hours in which nobody asks: tasks for the model that give way to every real request, and `rusting tune` in slices. Checked with stand-ins, not with an engine.
 - **[Quiet times are used in the engine too](docs/quiet-hours.md#quiet-times):** a short message is answered while a long prompt is read (patch 50; before, it was not even looked at), experts are read into the RAM while nobody asks, and `start rusting --smooth` keeps resting chats on the SSD instead of in RAM (patch 51). Not run on a card.

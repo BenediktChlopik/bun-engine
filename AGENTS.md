@@ -93,6 +93,11 @@
   Every name is there once: a script imports another by its plain name, and `scripts/script_folders.py` puts the folders on the import path. At the top of
   `scripts/` is only what something outside this checkout calls by its path (the git hook `engines.py`, the service of `web.py`, the GitHub job
   `update_engine.py`, `binaries.py` on another PC, the shell scripts): those keep their place.
+  Size: no function above 80 lines (`tests/checks/size_check.py` fails on one), and a file that passes about 1,000 lines is
+  cut into parts beside it that carry its name in front (`rusting_options.py`, `pools_plan.py`); `math_core.py` stays one file, because it runs as a process of
+  its own. The file itself stays what is started and imported and passes on the names others take from it
+  (`rusting.NAME`). A name that a check replaces in a file (`T.running = ...`) stays in that file with everything that calls it. A long function
+  becomes named steps; where they share many values, one small object carries them (`Run` in `rusting.py`, `Search` in `strata_tune.py`).
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
   (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `scripts/tools/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/checks/ports_check.py`).
@@ -131,7 +136,7 @@
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   **Nothing idles** (the owner's wish of 29 December 2026; [what was found](docs/speed.md#hardware-load)): below 24 GB `rusting run` also sets the engine's own `--prefill-cpu`, so that the CPU computes a part of a
   prompt's experts instead of only copying (`--no-prefill-cpu`: off; answers can differ a little with it, also between two runs, so `rusting check` runs without), and one chat takes every free small card of
-  the PC (`free_cards` in `scripts/launchers/rusting.py`; `--main N`: one). Neither is measured on a card; `rusting tune` compares both with the old way. One chat still uses only about a third of the PC while it
+  the PC (`free_cards` in `scripts/launchers/rusting_options.py`; `--main N`: one). Neither is measured on a card; `rusting tune` compares both with the old way. One chat still uses only about a third of the PC while it
   writes: do not promise more.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.

@@ -6,6 +6,9 @@ what measures or estimates is in [`../benchmarks`](../benchmarks).
 Every name is there once, whichever folder it is in: a script imports another by its plain name (`import ports`). [`script_folders.py`](script_folders.py)
 makes that work; a script in a folder starts with the two lines its docstring shows. A new script goes into the folder of its theme.
 
+A big script is cut into parts that lie beside it and carry its name in front (`rusting_options.py`). The script itself stays what is started and
+imported: it passes on the names that others take from it. A name that a check replaces in a file stays in that file with everything that calls it.
+
 ## Here at the top
 
 What something outside this checkout calls by its path: a git hook in every clone, a systemd unit, the GitHub job, another PC of the pool.
@@ -51,8 +54,13 @@ Plan, start and tune an engine.
 
 | Script | Purpose |
 |---|---|
-| [`rusting.py`](launchers/rusting.py) | build, run and check RustingStrata, the standard engine |
-| [`rusting_tune.py`](launchers/rusting_tune.py) | `rusting tune` and `rusting check`, and the report to send back |
+| [`rusting.py`](launchers/rusting.py) | build, run and check RustingStrata, the standard engine: the words of the command line, and `start()`, which puts the command and its environment together |
+| [`rusting_files.py`](launchers/rusting_files.py) | its part: where the engine, its builds and the model files are, the cards of this PC, building |
+| [`rusting_options.py`](launchers/rusting_options.py) | its part: the options of `rusting run`, the engine's switches, which of them a card and its RAM get |
+| [`rusting_tune.py`](launchers/rusting_tune.py) | `rusting tune` and `rusting check`: the run itself, one group of tries after the other |
+| [`rusting_tune_tables.py`](launchers/rusting_tune_tables.py) | its part: what is tried, in tables |
+| [`rusting_tune_tries.py`](launchers/rusting_tune_tries.py) | its part: the settings a run starts from, the start files, the class that measures and keeps the best |
+| [`rusting_tune_steps.py`](launchers/rusting_tune_steps.py) | its part: single steps, the report to send back, the questions of mathematics |
 | [`rusting_cluster.py`](launchers/rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
 | [`strata.py`](launchers/strata.py) | set up, run and tune Strata |
 | [`strata_tune.py`](launchers/strata_tune.py) | `strata tune` and `strata check` |
@@ -95,7 +103,9 @@ Several models behind one address.
 
 | Script | Purpose |
 |---|---|
-| [`pools.py`](pool/pools.py) | several models behind one address, each on its own GPUs, boards and cores |
+| [`pools.py`](pool/pools.py) | several models behind one address, each on its own GPUs, boards and cores: starting and ending their servers, the words of the command line |
+| [`pools_plan.py`](pool/pools_plan.py) | its part: the pool file read and checked against this PC, the command of every model's server |
+| [`pools_server.py`](pool/pools_server.py) | its part: the one address in front of the models |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`talk.py`](pool/talk.py) | `pool talk`: two models of the pool talk with each other, and JEPA listens in between |
 

@@ -123,7 +123,7 @@ By llama.cpp's memory estimate even [256K fits](muse.md#one-rtx-3060-and-iq3_xxs
 - **RAM and SSD:** full by design. The experts alone take about 14 GB, so with 16 GB of RAM a part of them comes from the SSD ([row 3 above](#bottlenecks)).
 - **A second card in the same PC was idle:** `start qwen` took one card.
 
-**Changed on 29 December** (in `scripts/launchers/rusting.py`, no new patch; checked without a card only):
+**Changed on 29 December** (in `scripts/launchers/rusting.py` and its part `rusting_options.py`, no new patch; checked without a card only):
 
 | What idled | Now | The old way |
 |---|---|---|

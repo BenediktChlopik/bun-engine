@@ -1,6 +1,6 @@
 # Knowledge Handoff
 
-Stand: 29. Dezember 2026, 11 Uhr. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
+Stand: 29. Dezember 2026, 13 Uhr. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
 die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](docs/README.md). Hier steht, was man daraus nicht sofort sieht.
 
 ## In fünf Sätzen
@@ -10,6 +10,17 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 - **RTX 2060:** Ziel laut einem Nutzer hinter einem langen Prompt erreicht (31 / 416 tok/s). **GTX 1660:** Schreiben ja (33-34), Lesen neuer Prompts nein (154, mit Strata).
 - Wir selbst haben nie auf einer Karte gemessen. Alle echten Zahlen kommen von gredo11dev.
 - Es ist kein Issue offen. Als Nächstes fehlen vor allem Messungen, nicht Code.
+
+## Aufbau seit dem Umbau vom 29. Dezember
+
+- `bin/bun-engine` ist nur noch der Einstieg (18 Zeilen). Sein Code liegt in `scripts/cli/`, die Liste steht im Docstring von `scripts/cli/cli_base.py`.
+- `scripts/` hat einen Ordner je Thema ([Liste](scripts/README.md)). Große Dateien haben Teile neben sich: `rusting_files.py`, `rusting_options.py`,
+  `rusting_tune_tables.py`, `rusting_tune_tries.py`, `rusting_tune_steps.py`, `pools_plan.py`, `pools_server.py`.
+- Die Regeln dazu stehen in [AGENTS.md](AGENTS.md) unter Layout: keine Funktion über 80 Zeilen (`tests/checks/size_check.py`), in `scripts/cli/` kein Import rückwärts.
+- **Falle:** Prüfungen ersetzen Namen in Modulen (`T.running = ...`, `pools_plan.ram_gib = ...`). So ein Name bleibt in der Datei, in der er ersetzt wird, samt allem, was ihn aufruft.
+- Patch-Dateien nennen in Kommentaren noch `tests/bantam`. Das ist Absicht: ein geänderter Patch hieße neu bauen und neu tunen.
+- Die alten Wörter (`build`, `build-host`, `tune`, `check`, `board`, `start host`, `model ...`) gibt es nicht mehr; wer eins tippt, bekommt das neue genannt.
+- Geprüft ist der Umbau nur ohne Karte: alle Prüfungen, die Hilfetexte aller Skripte Wort für Wort, und `rusting run` druckt für 2.841 Kombinationen von Optionen dasselbe wie vorher.
 
 ## Was gemessen ist
 
@@ -35,7 +46,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 | Issue | Ergebnis | Wo |
 |---|---|---|
-| #46, 403 im LAN | Launcher gibt der Engine die eigenen Namen und Adressen mit. Am Server geprüft: vorher 403, nachher 200, fremder Name weiter 403 | `own_names`, `network` in `scripts/launchers/rusting.py` |
+| #46, 403 im LAN | Launcher gibt der Engine die eigenen Namen und Adressen mit. Am Server geprüft: vorher 403, nachher 200, fremder Name weiter 403 | `own_names`, `network` in `scripts/launchers/rusting_options.py` |
 | #45, RTX 2060 | Zahlen in [docs/results.md](docs/results.md#rtx-2060-measured). `measure rusting` nimmt das getunte Fenster statt 16.384 Tokens; das war wohl der Grund, warum `mtp 1` (40,2) schneller aussah als getunt (35,4) | `benchmarks/measure.py` |
 | #43, Lesen „hängt“ | Kein Hänger: Die Engine meldet nur ganze Stücke. Die Anzeige läuft jetzt weiter, das Lesen ist gleich schnell | `patches/strata/10-reading-progress.patch` |
 | #42, llama.cpp-Update | 03, 04 und 12 bis 15 von Hand angepasst, 16 automatisch | `patches/llama.cpp/` |
