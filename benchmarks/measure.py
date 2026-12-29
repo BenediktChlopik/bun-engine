@@ -216,7 +216,8 @@ def rusting_settings(ctx, fill=None):
             s("fast", "--fast"),
             s("fast, bridge", "--fast", "--bridge"),
             s("mtp 4", "--mtp", "4"),
-            s("mtp 4, specfit", "--mtp", "4", "--specfit")]
+            s("mtp 4, specfit", "--mtp", "4", "--specfit"),
+            s("mtp 3 while sure", "--draft-min-p", "0.5")]
 
 
 def command(what, args, extra, port=()):

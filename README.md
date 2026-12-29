@@ -934,7 +934,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | What it tries | kept or only told |
   |---|---|
-  | no, 2 or 3 MTP drafts (it starts with one), drafts from the text, DraftBridge, SpecFit | kept if faster |
+  | no, 2 or 3 MTP drafts (it starts with one), up to 3 while the draft layer is sure ([Strata's rule](#strata-for-the-3060)), drafts from the text, DraftBridge, SpecFit | kept if faster |
   | prompts in pieces of up to 1024, 2048 or 4096 tokens that borrow the experts' room (our patch 16), or always 512, 1024 or 2048 in a buffer of their own, the engine's own way: on a GTX 1660 SUPER with 16 GB of RAM [2048 read 550 tok/s and wrote 53](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file | kept if faster |
   | the build for every CPU with AVX2 against the one for this PC's CPU, if you made it: `bin/bun-engine rusting build --any-cpu`, about 5 minutes. On an i5-10400 it [wrote 22 % faster](https://github.com/nicoloproietti/qwen4-gtx1660); unknown for a Ryzen | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
@@ -1056,6 +1056,18 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | [Embedding adapter](https://huggingface.co/tensorninja2/qwen4-35b-a3b-embedding-1) | search in files | not checked | no, only for the engine NInfer. Use [`embed`](#embeddings-for-search-in-your-own-files) |
   | [Japanese adapter](https://huggingface.co/tak633b/qwen4-35b-a3b-ja-memt-lora) (LoRA) | Japanese, experimental | 23 MB | would need converting, not tried |
 
+- <a id="rusting-three-cards"></a>**An RTX 3060 beside the GTX 1660 and the RTX 2060 in one PC:** the same two ways, for three cards.
+
+  ```bash
+  bin/bun-engine pool mode per-card --engine rusting     # a Qwen4 on each card, "all" is one name for them. Check: "all   whichever of ..."
+  bin/bun-engine start pool                              # requests with "model": "all"
+  bin/bun-engine start rusting --gpu all                 # or: one Qwen4 over all three. Check: "cards   : ... GTX 1660, ... RTX 2060, ... RTX 3060"
+  ```
+
+  - **One on each** answers three chats at once. It wants more than 16 GB of RAM: the pool warns below 24 GB.
+  - **One over all three** suits 16 GB of RAM: the cards have 24 GB together, by our estimate room for nearly the whole model with its window. So the window then lies on the cards in 8 bits,
+    each card holding that of its own layers, and not in RAM as with the two small ones. The RTX 3060 comes last, because the last card also computes the output and the drafts.
+  - Cards in different PCs: [next to each other through the network](#rusting-three-pcs). **Never run with three cards;** only the plan and the commands were checked.
 - <a id="rusting-two-cards"></a>**An RTX 2060 and a GTX 1660 in one PC: one model on each, or one model on both.**
 
   | | One model on each card | One model on both cards |
@@ -1199,6 +1211,19 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 
 - **One draft per step.** On a GTX 1660 SUPER it wrote 54.1 instead of 46.8 tok/s in a short chat and 48.6 instead of 45.4 behind 28,000 tokens ([#321](https://github.com/RustingStudio/RustingStrata/pull/321), 32K window). On a GTX 1660 with our file at 256K it brought 0 to 9 % ([#23](https://github.com/BenediktChlopik/bun-engine/issues/23)).
 - **Two drafts only on the RTX 3060, and only after a test.** A data-centre card held to 12 GB gained 31 % with one and 42 % with two ([#592](https://github.com/RustingStudio/RustingStrata/pull/592)). The developers' own RTX 3060 fell from 61 to 37 tok/s with the second one, with an older model file ([docs](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/BENCHMARKS.md)).
+- <a id="strata-for-the-3060"></a>**What Strata does on an RTX 3060, and what we took** (its source and notes at `464a7bd`, read on 29 December; the figures are its authors', with this model or its larger sibling):
+
+  | in Strata | its figures on an RTX 3060 | in RustingStrata |
+  |---|---|---|
+  | up to 3 drafts, the next only while the last was 50 % sure | this model: 61 tok/s without, 71 with its small draft layer, 86 with the large one; 4 drafts only 69 | **new, patch 40:** `rusting run --draft-min-p 0.5` or `rusting tune`. Until now more than one draft was rare: only after 11 hits in 12 steps |
+  | the CPU helps to read short prompts (below 1,024 tokens) | 28 % less time at 512 tokens, 20 to 26 % at 1,000 | there: `--prefill-cpu`, on by itself |
+  | experts on the card preferred (`STRATA_ROUTE_PRIOR=1.5`) | stories +15 %, code +37 %, but 4.5 instead of 5.6 of 10 agent tasks solved | there, off: `--set STRATA_ROUTE_NEAR=1.5`. For chats, not for a coding agent |
+  | weak missing experts left out | +10 to 24 % writing; off since its version 0.2.17, because answers change | there, off: `--tail-skip 6` |
+  | the card computes a part of the missing experts from RAM | +30 % once that part fell from 55 to 20 % | there as `--host-share`, but only with the whole file in locked RAM (`--arena`), and slower in every measurement of its authors. Not taken |
+  | a set of kernels for RTX 30 | +10 % together, most of them 0 to 3 % each | not taken: they hang on Strata's own data layout. `STRATA_HC_FUSE` (patch 30) goes the same way |
+  | our three Strata patches for RTX 30 (01 to 03) | none measured on an RTX 3060 | not taken: 01 does nothing for 3-bit files, 03 was only measured on an RTX 3090 |
+
+  **Nothing of this is measured in RustingStrata,** and patch 40 is not compiled yet. One draft stays the default until somebody has measured it.
 - **Test drafts at your usual temperature.** Those runs always took the most likely word, and then more drafts are right.
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.
 - **Code.** An engine that stops drafting when it is unsure wrote 119 instead of 69 tok/s on an RTX 3060, and 93 instead of 72 in chats ([field reports](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/field-reports.md)). `--specfit` does the same here. Nobody has run it.
@@ -1325,7 +1350,7 @@ Of the 15 claims that the report rests on, one agent went back to every source: 
 
 </details>
 
-<a id="rusting-two-pcs"></a>**An RTX 2060 in a laptop and a GTX 1660 in a server, 16 GB of RAM each: one server on each PC, one address for both.** Two chats then write at the same time, each with its own card, drafts and 256K window; together that is about the sum of both cards.
+<a id="rusting-two-pcs"></a>**An RTX 2060 in a laptop and a GTX 1660 in a server, 16 GB of RAM each: one server on each PC, one address for both** ([with an RTX 3060 as the third](#rusting-three-pcs))**.** Two chats then write at the same time, each with its own card, drafts and 256K window; together that is about the sum of both cards.
 
 ```bash
 # laptop: open it to the network (trusted LAN only: no key, no encryption). Charger plugged in, cable instead of Wi-Fi if you can
@@ -1346,6 +1371,26 @@ curl http://127.0.0.1:8000/v1/models                               # check: qwen
 - **One model over both PCs** is the other way: [next section](#qwen4-as-one-model-on-two-pcs). Each PC then holds only its part of the model, both cards read every prompt together, and with two chats both
   write all the time. 1.9.1 refuses it for Qwen4 ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)); [our patches 29, 35 and 36](patches/rustingstrata/README.md) build it.
 - Tested with stand-in servers only, never on two PCs.
+
+<a id="rusting-three-pcs"></a>**An RTX 3060 in a third PC beside them.** The server with the GTX 1660 keeps the pool. All three run the same Qwen4 on RustingStrata.
+
+```bash
+# PC with the RTX 3060, if somebody plays on it: the model leaves the card for a game
+bin/bun-engine users add server                                # prints a key
+Q4_HOST=192.168.1.30 bin/bun-engine start share                # this PC's own address; check: "ready   :"
+# ... or, if nobody plays there: Q4_HOST=0.0.0.0 bin/bun-engine start rusting     (port 8080, no key)
+
+# server, after the steps for two PCs above
+bin/bun-engine pool add gaming --url http://192.168.1.30:8100 --key KEY     # without share: http://192.168.1.30:8080 and no --key
+bin/bun-engine pool add all --among gaming,laptop,qwen                      # the fastest first
+bin/bun-engine pool reload                                                  # check: "bin/bun-engine pool" shows all of them
+```
+
+- **`"model": "all"`** goes to the card that will be done first by our estimate: what it still has to read of the chat, the replies that already run there, and how fast it reads and writes. The pool
+  measures that on its own streamed answers. At the start all count as equal and the order of the list decides; after a few answers the RTX 3060 gets most chats, sometimes a second one while it still writes the first.
+- **A game on the 3060:** a new request goes to the laptop or the server instead. An answer that is cut off by the game ends with an error, ask again. If answers should go on by themselves, use
+  [`pool remote qwen ADDRESS`](#the-gaming-pc-helps-while-nobody-plays) for the 3060 and `--among qwen,laptop`; then the 3060 takes the server's chats first.
+- The weighing was checked as a calculation; **never run with three PCs.**
 
 ##### Qwen4 as one model on two PCs
 
@@ -4488,7 +4533,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
-- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 39, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
+- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 40, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
       same window without swap. `rusting tune` tries them; then drop what gives nothing. **The RTX 2060 again, with the swap emptied:** the tuner judges differently since 29 December, so two drafts, SpecFit,
       prompts layer by layer and the CPU's help can be kept where they pay ([what the last run threw out](#rtx-2060-measured)). Not built: LiteTopK, and loading experts early for CCAMoE.
 - [ ] **RustingStrata on this PC** (GTX 1660, 16 GB): `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
@@ -5049,6 +5094,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
+  chats; a PC whose card is taken by a game is skipped; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
+- **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). **Not compiled yet, not measured.**
 - **[A day of a coding agent on the GTX 1660, from the raw logs](#gtx-1660-server-day)** ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), gredo11dev; Strata, 31 GiB of RAM): 79 % of the time was reading prompts. Prompts of two pieces or more were read at 146 tok/s,
   shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
 - **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,

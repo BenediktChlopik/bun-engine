@@ -392,13 +392,19 @@ def copies_of(cfg):
 
 
 class Spread:
-    """Who answers for a name that stands for several servers: the one that has read the most of this chat, unless it would sooner be read anew
-    than the replies end that run there; without such a one the free one, in the order of the list."""
+    """Who answers for a name that stands for several servers: the one that will be done first, by our estimate. That counts what it has to read of
+    this chat (nothing it has read before), the replies that run there, and how fast it reads and writes, measured on its own streamed answers.
+    So an RTX 3060 beside a GTX 1660 gets more of the chats, also a second one while the first is written, if that is still sooner. Before
+    anything is measured all count as equally fast, and the order of the list decides."""
     READS = 1000  # characters a second: about 300 tokens, what a 6 GB card reads
-    REPLY = 20  # seconds that one running reply takes
+    WRITES = 100  # characters a second: about 30 tokens
+    REPLY = 2000  # characters of a usual reply: 20 seconds at WRITES
+    LEAST = 4000, 400  # characters: less read or written says nothing about the speed
+    WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
     def __init__(self):
         self.lock, self.busy, self.seen = threading.Lock(), collections.Counter(), {}
+        self.speed = {}  # {server: [characters read a second, written a second]}
 
     @staticmethod
     def marks(body):
@@ -418,7 +424,23 @@ class Spread:
 
     def order(self, names, marks):
         with self.lock:
-            return sorted(names, key=lambda n: self.busy[n] * self.REPLY + (marks[-1][1] - self.known(n, marks)) / self.READS)
+            def takes(n):
+                reads, writes = self.speed.get(n, (self.READS, self.WRITES))
+                return (self.busy[n] + 1) * self.REPLY / writes + (marks[-1][1] - self.known(n, marks)) / reads
+            return sorted(names, key=takes)
+
+    def watch(self, name, marks):
+        """a Stopwatch for an answer that starts now, or None: only a server that does nothing else shows how fast it is"""
+        with self.lock:
+            return Stopwatch(self, name, marks[-1][1] - self.known(name, marks)) if not self.busy[name] else None
+
+    def learn(self, name, which, value):
+        """one measured speed (which: 0 reading, 1 writing); a third of it counts, so that one odd answer does not decide"""
+        usual = (self.READS, self.WRITES)[which]
+        value = min(max(value, usual / 20), usual * 50)
+        with self.lock:
+            now = self.speed.setdefault(name, [self.READS, self.WRITES])
+            now[which] += (value - now[which]) / 3
 
     def begin(self, name, marks):
         with self.lock:
@@ -432,6 +454,31 @@ class Spread:
     def end(self, name):
         with self.lock:
             self.busy[name] -= 1
+
+
+class Stopwatch:
+    """how fast one server reads and writes, from the pieces of a streamed answer"""
+
+    def __init__(self, spread, name, unread):
+        self.spread, self.name, self.unread, self.start, self.first, self.written = spread, name, unread, time.monotonic(), None, 0
+
+    def add(self, piece):
+        words = sum(map(len, Spread.WORDS.findall(piece)))
+        if not words:
+            return
+        if self.first is None:  # what comes before the first word is reading
+            self.first = time.monotonic()
+        else:
+            self.written += words
+
+    def end(self):
+        """the answer is complete"""
+        if self.first is None:
+            return
+        took = self.first - self.start, time.monotonic() - self.first
+        for which, much in enumerate((self.unread, self.written)):
+            if much >= Spread.LEAST[which] and took[which] > 0:
+                self.spread.learn(self.name, which, much / took[which])
 
 
 def connect(where, timeout=3600):
@@ -553,17 +600,18 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
                     return self.refuse(400, "not a chat")
                 servers = spread.order(list(dict.fromkeys(copies.get(n, n) for n in groups[name] if n in known and (now.get(n) or there(n)))), marks)
             for i, server in enumerate(servers):
+                watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
                 if marks:
                     spread.begin(server, marks)
                 try:
-                    if self.turn(server, known[server], name, body, data, i + 1 < len(servers)):
+                    if self.turn(server, known[server], name, body, data, i + 1 < len(servers), watch):
                         return
                 finally:
                     if marks:
                         spread.end(server)
             self.refuse(503, "the pool %s is not running" % name)
 
-        def turn(self, server, where, name, body, data, more):
+        def turn(self, server, where, name, body, data, more, watch=None):
             """the request goes to this server, or first to the other PC that has the same model. False: nothing was sent, and there are more servers to ask"""
             other, started = far.get(server), False
             if other and self.path.split("?")[0] in remote.TEXT and other.first(body, running.get(server, 0) if server in ready else None):
@@ -582,7 +630,7 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
                 return True
             count(server, 1)
             try:
-                return self.relay(server, where, data, started, name, body, more)
+                return self.relay(server, where, data, started, name, body, more, None if started else watch)
             finally:
                 count(server, -1)
 
@@ -599,7 +647,7 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             except OSError:
                 pass
 
-        def relay(self, server, where, data, started, name, body, more):
+        def relay(self, server, where, data, started, name, body, more, watch=None):
             """the answer of that server goes to the client. False: it is not there, nothing was sent, and there are more servers to ask"""
             headers = {"Content-Type": "application/json"}
             if not isinstance(where, int):  # on another PC: its key, its name for the model
@@ -617,12 +665,18 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
                 if started and r.status != 200:
                     self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
                     return True
+                if not started and more and r.status in (429, 502, 503):  # its model is not there (a game on that PC, still loading) or it is full
+                    return False
                 if not started:
                     self.head(r.getheader("Content-Type", "application/json"), r.status)
                     started = True
                 while chunk := r.read1(65536):
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                    if watch:
+                        watch.add(chunk)
+                if watch and r.status == 200:
+                    watch.end()
             except (OSError, http.client.HTTPException) as e:
                 if started and isinstance(e, (BrokenPipeError, ConnectionResetError)):
                     return True  # the client is gone; closing our side stops the engine's answer

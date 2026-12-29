@@ -184,6 +184,23 @@ check("among: the first one, and while it writes the next one", s.order(["a", "b
 check("among: a long chat goes on where it was read, also behind a reply that runs there; the system prompt alone does not bind",
       s.order(["b", "a"], more) == ["a", "b"] and pools.Spread.marks({"system": "s"})[1:] == [])
 s.end("a")
+f, short = pools.Spread(), pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}]})
+for _ in range(9):  # an RTX 3060 beside two cards of 6 GB
+    f.learn("3060", 0, 3000), f.learn("3060", 1, 280)
+check("among: the faster card first, also behind one reply that runs there, but not behind two; a long new chat goes where it is read faster",
+      f.order(["1660", "3060"], short)[0] == "3060" and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "3060"
+      and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "1660" and f.order(["1660", "3060"], long)[0] == "3060")
+w = pools.Spread().watch("a", long)
+w.start -= 10
+w.add(b'data: {"choices": [{"delta": {"role": "assistant", "content": ""}}]}')
+early = w.first
+w.add(b'data: {"choices": [{"delta": {"content": "x"}}]}')
+w.first -= 5
+w.start -= 5
+w.add(b'data: {"choices": [{"delta": {"content": "%s"}}]}' % (b"y" * 1000))
+w.end()
+check("among: how fast a server reads and writes comes from its streamed answer, from the first word on", early is None and 2000 < w.spread.speed["a"][0] < 2100 and 130 < w.spread.speed["a"][1] < 136, w.spread.speed)
+check("among: a server that already writes is not measured", (f.watch("3060", short), f.watch("1660", short) is not None) == (None, True))
 check("among: a short chat does not wait", (s.begin("b", other), s.order(["b", "a"], pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}, {"role": "user", "content": "you"}]})))[1] == ["a", "b"])
 
 

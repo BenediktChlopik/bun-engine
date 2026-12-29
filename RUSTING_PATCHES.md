@@ -1,13 +1,13 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 39 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 40 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 39 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 40 have not run on a real card, and 40 is not even compiled yet.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39.
   Always on: 13, 18, 26 and the first half of 31.
-- **Off until you ask:** 01, 03 to 11, 19 to 24 and 32. `rusting tune` tries every one that fits the card and keeps what is faster.
+- **Off until you ask:** 01, 03 to 11, 19 to 24, 32 and 40 (made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
@@ -97,6 +97,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 34 | `--keep-thinking` (`STRATA_KEEP_THINKING=2`) | the same for a program that leaves the thinking out: the model sees it again, as Qwen4's template means it. The window fills faster | the model knows more |
 | 37 | `--shelf GB` (`STRATA_SHELF=DIR`, `STRATA_SHELF_GB`) | [what was read stays on the SSD](README.md#chats-on-the-ssd): after a restart, another model in between or too little `--cache-ram` a chat is loaded in place of being read again, and a new chat starts behind a system prompt that any chat had. 1.9.1's own `--prompt-cache` keeps five states and writes each of them whole after every prompt | meant to be the same as if the chat had gone on; **not tried yet** |
 | 39 | `STRATA_DROP_GONE=1`, set | [a program that hangs up](README.md#a-program-hangs-up) leaves the queue within half a second, and its prompt is no longer read to the end: the next chat starts behind the piece being read. What was read stays for a second try. 1.9.1 keeps the place and reads the whole prompt for nobody | same |
+| 40 | `STRATA_DRAFT_MIN_P=0.5` (`rusting run --draft-min-p 0.5`, with 3 drafts) | Strata's rule for drafts: a further one only while the draft layer was at least that sure of the one before. 1.9.1 drafts more than one only after 11 hits in 12 steps while experts lie on the CPU. In Strata 3 drafts took an RTX 3060 from 61 to 71-86 tok/s with this model ([what else we looked at](README.md#strata-for-the-3060)). Not for `--parallel`, `--rpc`, `--specfit` or `--bridge` |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
