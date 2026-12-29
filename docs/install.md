@@ -43,7 +43,7 @@ sudo apt-get install -y clang lld cmake ninja-build git python3 python3-pip curl
 
 ## NixOS
 
-For Strata and Muse on NVIDIA cards (sections 0, 1b, 2, 7a, RTX 3060). `shell.nix` was only evaluated; **of the present state nothing has run on a NixOS machine with a card.** A user ran an earlier Muse setup on
+For Strata and Muse on NVIDIA cards (the sections up to Get the source, [Strata](strata.md), [RTX 3060](pools.md#rtx-3060-12-gb-qwen4-and-muse)). `shell.nix` was only evaluated; **of the present state nothing has run on a NixOS machine with a card.** A user ran an earlier Muse setup on
 NixOS 25.05 with an RTX 3060 on 25 December ([figures](results.md#12-muse-glimmer-30b-on-an-rtx-3060-25-december)) and built the engine there. The FPGA
 sections are not covered. Ask the human before changing the system configuration.
 
@@ -306,12 +306,12 @@ together. If 8,192 does not start, it goes on with 4,096.
 |---|---|
 | Qwen4-35B-A3B UD-IQ3_XXS on a GTX 1660 (main path) | [Qwen4 on a GTX 1660](#qwen4-on-a-gtx-1660-16-gb-ram-256k-window) |
 | Qwen4 and Muse in one pool | [Qwen4 on a GTX 1660](#qwen4-on-a-gtx-1660-16-gb-ram-256k-window), then [the pool](#pool-qwen-muse) |
-| Qwen4 on other NVIDIA GPUs | sections 0, 1b, 2, then [7a (Strata)](strata.md#install-and-tune). Skip 3-6 |
+| Qwen4 on other NVIDIA GPUs | [rules](#ground-rules-for-the-agent), [requirements](#requirements), [source](#get-the-source), then [Strata](strata.md#install-and-tune) |
 | One RTX 3060 12 GB alone | [one RTX 3060 alone](#one-rtx-3060-alone-12-gb) |
-| Both models with an RTX 3060 12 GB (not this PC's card any more) | sections 0, 1b, 2, then [RTX 3060](pools.md#rtx-3060-12-gb-qwen4-and-muse) |
-| Muse Glimmer 30B (ternary) | sections 0, 1b, 2, then [Muse, ternary](#muse-ternary) |
-| Ternary AitherZeal (secondary) | sections 3-6 |
-| Any other ternary GGUF from Hugging Face | sections 0, 1b, 2, then `bin/bun-engine ternary` ([docs/ternary.md](ternary.md)). Ask before downloading |
+| Both models with an RTX 3060 12 GB (not this PC's card any more) | [rules](#ground-rules-for-the-agent), [requirements](#requirements), [source](#get-the-source), then [RTX 3060](pools.md#rtx-3060-12-gb-qwen4-and-muse) |
+| Muse Glimmer 30B (ternary) | [rules](#ground-rules-for-the-agent), [requirements](#requirements), [source](#get-the-source), then [Muse, ternary](#muse-ternary) |
+| Ternary AitherZeal (secondary) | [fpga.md](fpga.md) |
+| Any other ternary GGUF from Hugging Face | [rules](#ground-rules-for-the-agent), [requirements](#requirements), [source](#get-the-source), then `bin/bun-engine ternary` ([docs/ternary.md](ternary.md)). Ask before downloading |
 
 ### Model download pages
 
