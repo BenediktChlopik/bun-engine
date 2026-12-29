@@ -8,6 +8,7 @@
 | [`commands.md`](commands.md) | The command line and the web page, also as a systemd service. |
 | [`rustingstrata.md`](rustingstrata.md), [`llama-cpp.md`](llama-cpp.md), [`strata.md`](strata.md), [`fpga.md`](fpga.md) | The four engines: set up, tune, options. |
 | [`long-chats.md`](long-chats.md) | Kept thinking, chats on the SSD or longer than the window, going in circles, a program that hangs up. |
+| [`quiet-hours.md`](quiet-hours.md) | An address that is always there, tasks for later, tuning at night, when nothing was to do. |
 | [`pools.md`](pools.md), [`two-pcs.md`](two-pcs.md) | Several models behind one address; several PCs, one model on two PCs, a gaming PC that helps. |
 | [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
 | [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |

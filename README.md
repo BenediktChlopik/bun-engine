@@ -68,6 +68,7 @@ All run as `bin/bun-engine <command>`.
 | A gaming PC's RTX 3060 helps while nobody plays | there `start share`, here `pool remote qwen ADDRESS` | [how](docs/two-pcs.md#the-gaming-pc-helps-while-nobody-plays) |
 | Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit) |
 | A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](docs/long-chats.md#preserved-thinking), [circles](docs/long-chats.md#replies-that-go-in-circles) |
+| Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night` | [quiet hours](docs/quiet-hours.md) |
 | Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](docs/long-chats.md#chats-on-the-ssd) |
 | Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](docs/long-chats.md#chats-without-an-end) |
 | Pictures in the chat | `download vision`, then `start qwen` | [how](docs/rustingstrata.md#rusting-vision) |
@@ -150,7 +151,7 @@ CARDS=0 bun-engine muse --fast --ctx 16384
 |---|---|
 | **Set up** | [Installation, step by step](docs/install.md) · [commands and the web page](docs/commands.md) · [pool: several models](docs/pools.md) · [several PCs](docs/two-pcs.md) |
 | **Engines** | [RustingStrata](docs/rustingstrata.md), the standard, and [its patches](RUSTING_PATCHES.md) · [llama.cpp](docs/llama-cpp.md) · [Strata](docs/strata.md) · [FPGA boards and our own engine](docs/fpga.md) |
-| **Use** | [Long chats](docs/long-chats.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [questions and answers](docs/faq.md) |
+| **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [questions and answers](docs/faq.md) |
 | **Speed** | [Figures, estimates, bottlenecks](docs/speed.md) · [every measured result](docs/results.md) · [how to measure](docs/benchmarking.md) · [testers' hardware](SPECIFICATIONS.md) |
 | **Research** | [Small cards](docs/rusting-research.md) · [forks](docs/forks.md) · [papers](docs/papers.md) · [reports](reports/) · [notes](research_notes/) |
 | **The project** | [Plan](docs/plan.md) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |

@@ -4,6 +4,9 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[A front door](docs/quiet-hours.md)** (`start door`, port 8092): requests wait while the engine loads, restarts or is tuned, instead of failing.
+  **[`later`](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not) and [`night`](docs/quiet-hours.md#the-night-shift-tuning-while-nobody-asks)** use the hours in which nobody asks: tasks for the model that give way to every real request, and `rusting tune` in slices. Checked with stand-ins, not with an engine.
+- **`logs --day` also says [when nothing was to do](docs/quiet-hours.md#when-was-nothing-to-do):** 14.4 of 21.6 hours on the GTX 1660's day.
 - **The README is a first page now** (13 instead of 475 KB): speeds, the commands for each wish, how to start, and [where things are](README.md#where-things-are). Everything else moved unchanged into [docs/](docs/README.md), one file per subject.
 - **[`bin/bun-engine fieldtest`](docs/plan.md#fieldtest):** the measurements that are missing most, with one command and one file to send back. Checked with a stand-in.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](docs/fpga.md#rustingstrata-the-third-engine)).

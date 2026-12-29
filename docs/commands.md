@@ -56,6 +56,7 @@ bun-engine bench                  # tok/s of the running server
 | `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](long-chats.md#context-diet)) | `llama build`, `download embed`, a model that runs |
+| `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)) | nothing; the engine may come later |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.

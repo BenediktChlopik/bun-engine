@@ -160,7 +160,7 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](../logs/2026-12-29/IND
 
 | When | Free | How much | Taken | What uses it |
 |---|---|---|---|---|
-| **Nobody asks** | everything | GTX 1660, a coding agent's day: **about 14 of 21.6 hours** (measured) | nothing | [`rusting tune --minutes N`](rustingstrata.md) at night, with the server stopped; [a second task for the model](pools.md#two-qwen4-talk-with-each-other) |
+| **Nobody asks** | everything | GTX 1660, a coding agent's day: **about 14 of 21.6 hours** (measured) | nothing | [`night` and `later`](quiet-hours.md): `rusting tune` in slices, and tasks for the model; [a second task for the model](pools.md#two-qwen4-talk-with-each-other) |
 | **Short pauses of an agent** (a tool runs, you type) | everything | the same day: 200 pauses below 30 minutes, **1.6 hours** together (measured) | nothing | [`rusting ahead`](rusting-research.md#early-exit-router-reading-ahead-what-works-without-training) reads a tool's result early; [reading behind the answer](long-chats.md#dropped-thinking) is on by itself |
 | **One chat writes** | card, CPU, RAM speed, PCIe, in turns | RTX 2060: **72 %** of what 8 chats write together (measured). GTX 1660: about 1.8 GB/s from RAM and 2.7 GB/s over PCIe are needed (calculated), a fraction of what both can do | nothing for long: card and CPU wait for each other | [`--users 4`](rusting-research.md#several-users-on-one-card), drafts |
 | **A long prompt is read** | the card's computing | RTX 2060: about **42 %** of the time in pieces of 1,024 tokens, 15 % in pieces of 4,096 (calculated) | PCIe, about 11 GB/s | bigger pieces (4,096 is the RTX 2060's start setting now, 2,048 the GTX 1660's); [the CPU helps](#hardware-load) |
