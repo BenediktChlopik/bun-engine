@@ -1459,7 +1459,8 @@ bin/bun-engine rusting ahead --files ~/project                    # port 8091: p
 curl -s http://127.0.0.1:8091/ahead                               # guesses right and wrong, seconds to the first word after each
 ```
 
-It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). [`diet`](#chats-without-an-end) reads ahead in its own way (the next, shortened version of the chat): use one of the two in
+front of an engine; the two behind each other are not tried. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
 A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
 It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 

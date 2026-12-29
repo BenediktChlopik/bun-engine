@@ -14,7 +14,6 @@ serve starts "cluster" (--muse: "muse") with N slots on a local port and a gate 
 Plain HTTP: keys and chats can be read in the network. Use it in a trusted LAN or behind a VPN / HTTPS proxy.
 """
 import collections
-import hmac
 import http.client
 import json
 import os
@@ -31,6 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import ports  # noqa: E402  every standard port, in one place (this folder)
+import front  # noqa: E402  what the servers in front of an engine share
+from front import FOREIGN, MAX_BODY, answer_for, forwarded, gone, passes, this_pc, watch_peer  # noqa: E402,F401  (also for those who ask users.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
@@ -38,67 +39,7 @@ LAUNCH = os.environ.get("USERS_LAUNCH", "").split() or [ROOT + "/bin/bun-engine"
 # everything else stays closed: /slots, for example, shows the chats of the others
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")
 READ = ("/v1/models", "/health")
-MAX_BODY = 64 * 2**20
 MAX_WAITING = 8  # per person
-
-
-def watch_peer(connection):
-    """a client that went away without hanging up (power, cable, WLAN) counts as gone after about two minutes"""
-    for level, name, value in ((socket.SOL_SOCKET, "SO_KEEPALIVE", 1), (socket.IPPROTO_TCP, "TCP_KEEPIDLE", 60), (socket.IPPROTO_TCP, "TCP_KEEPINTVL", 15),
-                               (socket.IPPROTO_TCP, "TCP_KEEPCNT", 4), (socket.IPPROTO_TCP, "TCP_USER_TIMEOUT", 120000)):
-        if hasattr(socket, name):
-            connection.setsockopt(level, getattr(socket, name), value)
-
-
-def gone(connection):
-    """did the client hang up?"""
-    try:  # select first: recv would wait for the socket's timeout
-        return bool(select.select([connection], [], [], 0)[0]) and connection.recv(1, socket.MSG_PEEK) == b""
-    except (OSError, ValueError):
-        return True
-
-
-def answer_for(connection, upstream):
-    """the answer of the server behind us. None: the client hung up before it began; closing upstream then ends the work there"""
-    end = time.monotonic() + (upstream.sock.gettimeout() or 7200)
-    while not select.select([upstream.sock], [], [], 1)[0]:
-        if gone(connection):
-            return None
-        if time.monotonic() > end:
-            raise TimeoutError("no answer")
-    return upstream.getresponse()
-
-
-FOREIGN = "this server answers programs on this PC, not a web page of another site: use http://127.0.0.1, or make keys (bin/bun-engine users add NAME)"
-
-
-def this_pc(headers):
-    """Is this a program on this PC, and not a web page of another site open in a browser here? For a server that asks for no key, because it
-    listens on this PC only: a browser reaches that too. The Host has to name this PC (a foreign name that points at 127.0.0.1 is how such a page
-    reads the answers: DNS rebinding), and an Origin, which a browser adds to what a page sends, has to be of this PC as well.
-    BUN_ENGINE_ALLOWED_HOSTS=name,name: further names of this PC, for a tunnel or a container that reaches it by another one"""
-    more = {x.strip().lower() for x in os.environ.get("BUN_ENGINE_ALLOWED_HOSTS", "").split(",") if x.strip()}
-
-    def local(netloc):
-        try:
-            return (urlsplit("//" + netloc).hostname or "").rstrip(".") in {"127.0.0.1", "localhost", "::1"} | more
-        except ValueError:
-            return False
-
-    host, origin = headers.get("Host"), headers.get("Origin")  # no Host at all: an old program, not a browser
-    return (host is None or local(host)) and (origin is None or (origin.startswith(("http://", "https://")) and local(origin.split("//", 1)[1])))
-
-
-def passes(path):
-    """May a server of ours in front of an engine pass this on? Only the API. To the engine a request from such a server looks like one of its
-    owner at the PC itself, and its own pages (tools, the sandbox that runs commands, saved chats) are for the owner alone"""
-    p = path.split("?")[0]
-    return p in ("/health", "/props") or p.startswith("/v1/")
-
-
-def forwarded(client):
-    """the header that tells an engine a request came through a server: RustingStrata then keeps its owner's pages shut"""
-    return {"X-Forwarded-For": client}
 
 
 def load_keys():
@@ -182,56 +123,24 @@ def gate(address, backend_port, slots, open_door):
             pass
 
         def refuse(self, code, text):
-            body = json.dumps({"error": {"code": code, "message": text, "type": "gate"}}).encode()
-            self.close_connection = True
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Connection", "close")
-            self.end_headers()
-            self.wfile.write(body)
+            front.refuse(self, code, text, "gate", code_too=True)
 
         def person(self):
-            if open_door:
-                return self.client_address[0]
-            given = self.headers.get("x-api-key") or re.sub(r"^Bearer\s+", "", self.headers.get("Authorization", ""), flags=re.I)
-            name = None
-            for key, n in load_keys().items():  # read again each time: "users add / remove" work while the server runs
-                if hmac.compare_digest(key.encode(), given.encode()):
-                    name = n
-            return name
+            return self.client_address[0] if open_door else front.key_name(self.headers, load_keys())  # read again each time: "users add / remove" work while the server runs
 
         def relay(self, body):
             c = http.client.HTTPConnection("127.0.0.1", backend_port, timeout=7200)
-            started = False
             try:
-                c.request(self.command, self.path, body, {"Content-Type": "application/json"} if body is not None else {})
-                r = answer_for(self.connection, c)
-                self.close_connection = True
-                if not r:
-                    return
-                self.send_response(r.status)
-                self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
-                self.send_header("Connection", "close")
-                self.end_headers()
-                started = True
-                while True:
-                    part = r.read1(65536)
-                    if not part:
-                        break
-                    self.wfile.write(part)
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # the client left: closing the connection below stops the generation too
-            except (OSError, http.client.HTTPException):
-                if not started:
-                    self.refuse(502, "the model server does not answer")
+                front.pass_back(self, c, self.command, self.path, body, {"Content-Type": "application/json"} if body is not None else {})
+            except front.NoAnswer:
+                self.refuse(502, "the model server does not answer")
             finally:
-                c.close()
+                c.close()  # the client left: closing the connection stops the generation too
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if open_door and not this_pc(self.headers):
-                return self.refuse(403, FOREIGN)
+            if front.shut(self, open_door, refuse=type(self).refuse):
+                return
             if path not in READ:
                 return self.refuse(404, "not available here")
             if path != "/health" and not self.person():
@@ -239,8 +148,8 @@ def gate(address, backend_port, slots, open_door):
             self.relay(None)
 
         def do_POST(self):
-            if open_door and not this_pc(self.headers):
-                return self.refuse(403, FOREIGN)
+            if front.shut(self, open_door, refuse=type(self).refuse):
+                return
             who = self.person()
             if not who:
                 return self.refuse(401, "unknown key")

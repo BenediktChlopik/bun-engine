@@ -53,7 +53,7 @@ check("a reply can come back with or without its thinking, with null or empty te
       and {m["tool_calls"][0]["function"]["arguments"] for m in ways.values()} == {'{"path":"a.py"}', '{"path": "a.py"}'})
 
 
-U = A.users
+U = A.front
 ok_from = [{}, {"Host": "127.0.0.1:8080"}, {"Host": "localhost"}, {"Host": "[::1]:8080"}, {"Host": "LOCALHOST.:8080"}, {"Host": "127.0.0.1", "Origin": "http://localhost:3000"}]
 no_from = [{"Host": "evil.example"}, {"Host": "127.0.0.1.evil.example"}, {"Host": ""}, {"Host": "192.168.1.5:8080"}, {"Host": "127.0.0.1", "Origin": "https://evil.example"},
            {"Host": "127.0.0.1", "Origin": "null"}, {"Host": "127.0.0.1", "Origin": "http://127.0.0.1.evil.example"}, {"Origin": "https://evil.example"}]
@@ -65,6 +65,30 @@ del os.environ["BUN_ENGINE_ALLOWED_HOSTS"]
 check("in front of an engine only its API goes on, never its owner's pages",
       all(U.passes(p) for p in ("/v1/chat/completions", "/v1/models?x=1", "/v1/messages", "/health", "/props"))
       and not any(U.passes(p) for p in ("/", "/api/sandbox/run", "/api/chats", "/api/chat?id=1", "/api/mcp/call", "/v1", "/v2/x", "/healthz", "//v1/x", "/slots")))
+
+
+keys = {"tf-anna-key": "anna", "tf-ben-key": "ben"}
+check("a key is found in x-api-key or after Bearer, whoever it belongs to; none, a wrong one and a part of one are nobody's",
+      [U.key_name(h, keys) for h in ({"x-api-key": "tf-ben-key"}, {"Authorization": "Bearer tf-anna-key"}, {"Authorization": "bearer  tf-anna-key "}, {}, {"x-api-key": "tf-ben"},
+                                     {"Authorization": "Bearer "}, {"Authorization": "tf-anna-key x"})] == ["ben", "anna", "anna", None, None, None, None]
+      and U.key_name({"x-api-key": ""}, {}) is None)
+
+
+class Asked:
+    """a request as a server's handler holds it, for shut()"""
+
+    def __init__(self, path, **headers):
+        self.path, self.headers, self.sent = path, headers, []
+
+
+def said(handler, code, text):
+    handler.sent.append(code)
+
+
+shut = lambda path, door, api, **h: (lambda a: (U.shut(a, door, api, refuse=said), a.sent))(Asked(path, **h))
+check("the one rule of every server in front of an engine: a foreign page is shut out where no key is asked, the engine's own pages where every path would go on",
+      [shut("/v1/models", True, True, Host="127.0.0.1"), shut("/v1/models", True, True, Host="evil.example"), shut("/api/chats", True, True, Host="localhost"),
+       shut("/api/chats", False, False, Host="evil.example"), shut("/api/chats", False, True)] == [(False, []), (True, [403]), (True, [404]), (False, []), (True, [404])])
 
 
 # --- a stand-in for the engine ------------------------------------------------------------------------------------------------------
@@ -270,7 +294,7 @@ with tempfile.TemporaryDirectory() as d:
         check("%s does not go through: only the API does" % path, (code == 404 and not asked) if "v1" not in path else all(a["path"] == path for a in asked), (code, asked))
     code, asked = raw("POST", "/v1/chat/completions", Origin="http://localhost:3000")
     check("a page of this PC itself may ask", code == 200 and len(asked) == 1, (code, asked))
-    code, asked = raw("POST", "/v1/chat/completions", **{"Content-Length": str(A.users.MAX_BODY + 1)})
+    code, asked = raw("POST", "/v1/chat/completions", **{"Content-Length": str(A.front.MAX_BODY + 1)})
     check("a body beyond the limit is refused before it is read", code == 413 and not asked, (code, asked))
     check("a chat request arrives unchanged, with its key and for the engine's address; the gzip wish stays here", got["body"] == body and got["key"] == "Bearer secret-key-123"
           and got["host"] == "127.0.0.1:%d" % engine.server_address[1] and p.msgs[-1] == {"role": "assistant", "content": "hello there", "reasoning_content": "let me see"}, got)

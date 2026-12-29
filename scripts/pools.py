@@ -44,7 +44,6 @@ Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users a
 """
 import collections
 import hashlib
-import hmac
 import http.client
 import json
 import os
@@ -65,6 +64,7 @@ import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
 import engine_choice  # noqa: E402  the settings of Qwen4 on llama.cpp
 import remote  # noqa: E402  the same model on another PC
 import users  # noqa: E402  keys, free_port(), hung-up clients
+import front  # noqa: E402  what the servers in front of an engine share
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
@@ -587,15 +587,12 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
 
         def allowed(self):
-            if open_door:
-                return True
-            given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-            return any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
+            return open_door or front.key_name(self.headers, users.load_keys()) is not None
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if open_door and not users.this_pc(self.headers):
-                return self.refuse(403, users.FOREIGN)
+            if front.shut(self, open_door, refuse=type(self).refuse):
+                return
             if path == "/health":
                 return self.answer(200, {"status": "ok", **about(), "pools": answering()})
             if not self.allowed():
@@ -605,8 +602,8 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in answering().items() if on or there(n)]})
 
         def do_POST(self):
-            if open_door and not users.this_pc(self.headers):
-                return self.refuse(403, users.FOREIGN)
+            if front.shut(self, open_door, refuse=type(self).refuse):
+                return
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             if self.path.split("?")[0] not in GENERATE:
