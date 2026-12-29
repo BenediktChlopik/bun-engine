@@ -15,6 +15,8 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
         --small-draft  the draft layer out of the model file (0.4 GB less on the card)      --draft-q4   its word table in 4 bits
         --kv X         int8 | q4_0 | fp16                   --kv-resident N   tokens of the window that stay on the card (32768; 8192 with 8 GB or less)
         --prefill N    tokens of a prompt read at once (default: what the setup chose; auto: the engine decides)
+                       A GTX 16 reads long prompts piece by piece too (issue #48). Strata's own way on a small card, layer by layer from two
+                       pieces on: --set STRATA_PREFILL_LAYER_MAJOR=1
         --parallel N   requests at the same time            --set NAME=VALUE  a setting of the engine (environment)
         --ram X        where the experts wait that are not on the card: file (usual: in the model file, which Linux caches in the RAM that
                        is free and gives up when a program needs it) | N (the most used N GiB fixed in RAM, the rest in the file) |
@@ -30,7 +32,8 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
 tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed switches one after the other, keep what is faster,
         write runs/strata/start-tuned.sh. With a window of 64K or more also behind a long prompt (--fill, 70000 tokens, less if the window is smaller; 0 = never)
         Exact switches are also kept when only prompts get 10 % faster. A GTX 16 as main card gets a few tries of its own.
-        On a card of 8 GB or less also with 16384 or 4096 tokens of the window on the card instead of 8192 (less there: more room for experts).
+        On a card of 8 GB or less also with 16384 or 4096 tokens of the window on the card instead of 8192 (less there: more room for experts),
+        and with the other way of reading long prompts (layer by layer, or piece by piece).
         --quick: only the tries that mattered on a GTX 1660 (issue #30). Every gain is measured a second time before it counts.
         A stopped run (Ctrl-C) goes on with the same command; --fresh starts over.
         One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
@@ -308,6 +311,21 @@ def resident(a, gpus, main):
     return 8192 if next((g[2] for g in gpus if g[0] == main), 0) <= SMALL_CARD else 32768
 
 
+def reading(name):
+    """environment for reading prompts on the card that computes. On one small card Strata reads a prompt of two pieces or more layer by layer (its small-card
+    rule, measured on RTX 50 cards: engine/include/strata/core/sm120_series.hpp). A user's GTX 1660 read every such prompt at 146-152 tok/s, and the shorter
+    ones, which go piece by piece, at 300-340 (issue #48: 46 and 33 requests of one server log). So a GTX 16 goes on piece by piece. Read from logs and
+    source, the switch itself has not been run; "tune" tries the other way, and a value of your own (--set, or exported) wins"""
+    return {"STRATA_PREFILL_LAYER_MAJOR": "0"} if gtx16(name) and "STRATA_PREFILL_LAYER_MAJOR" not in os.environ else {}
+
+
+def other_reading(name):
+    """what "tune" tries against reading(): (label, environment). It needs a prompt of two pieces or more to show"""
+    if gtx16(name):
+        return "long prompts layer by layer (Strata's way on a small card)", {"STRATA_PREFILL_LAYER_MAJOR": "1"}
+    return "long prompts piece by piece (as on a GTX 16)", {"STRATA_PREFILL_LAYER_MAJOR": "0"}
+
+
 def ram_options(a):
     """(engine options, environment) that leave the RAM to other programs; nothing with --ram all. Options behind "--" win"""
     if a.ram == "all":  # Strata's own way: a page-locked copy of all experts, the whole window locked from the start
@@ -348,6 +366,7 @@ def configure(base, a, gpus):
     options, settings = ram_options(a)
     change.update(options)
     env.update(settings)
+    env.update(reading(next((g[1] for g in gpus if g[0] == main), "")))
     cfg.pop("qwen4_draft_vocab", None)
     if a.draft == "off":
         cfg.update(mtp=False, drafting="off")
@@ -507,6 +526,8 @@ def run(argv):
     if a.label:
         say("model   : your own files \"%s\"" % a.label)
     say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
+    if cfg.get("env", {}).get("STRATA_PREFILL_LAYER_MAJOR") == "0" and "STRATA_PREFILL_LAYER_MAJOR=0" not in a.set:
+        say("prompts : read piece by piece, long ones too (a GTX 16; Strata's own way, layer by layer from two pieces on: --set STRATA_PREFILL_LAYER_MAJOR=1)")
     say("ram     : " + ram_text(a))
     if ram_gib() < 24:
         say("warning : %.0f GB of RAM; the experts take %d GB, what does not fit is read from the SSD (offloading, slower)" % (ram_gib(), EXPERTS_GIB))

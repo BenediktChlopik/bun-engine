@@ -51,6 +51,9 @@ def serve(argv):
         reads = 137 + 60 * (env.get("STRATA_BF16_F32") == "1") + 20 * (env.get("STRATA_BF16_TC") == "1") + 80 * ("--own" in os.environ["SLOW_PROMPTS"] and cfg["exe"].endswith("own/build/strata"))
         reads += 15 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1") + 25 * (value("--prefill") == "8192")
         gen -= 9 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1")  # reads faster but writes slower: must not be kept
+        reads -= 40 * (env.get("STRATA_PREFILL_LAYER_MAJOR") == "1")  # layer by layer, as the GTX 1660 of issue 48: slower
+    if os.environ.get("WALK_SLOW") and env.get("STRATA_PREFILL_LAYER_MAJOR") != "0":  # another small card that reads long prompts faster piece by piece
+        reads /= 2
     if env.get("STRATA_PREFILL_TIMING"):
         print("strata prefill timing: 8000 tokens, GPU timeline 58000 ms, wall 59000 ms, host staging 12 ms: hc read: down+silu 32000 (55.2%) gdn 26000 (44.8%)", flush=True)
     changed = env.get("STRATA_EXP_MODE") == "8" and os.environ.get("BREAK") == "1"
@@ -151,6 +154,15 @@ def main():
         check("RAM: a small window is on the card alone", "--mmap-experts" in a and not set(LAZY) & set(c["env"]), c)
         c, a = config("--set", "STRATA_KV_HOST_LAZY=0", "--", "--conversation-cache-mib", "4096")
         check("RAM: your own options win", a.count("--conversation-cache-mib") == 1 and opt(a, "--conversation-cache-mib") == "4096" and c["env"]["STRATA_KV_HOST_LAZY"] == "0", c)
+        c, a = config(ALONE="1")
+        out = strata("run", "--dry-run", ALONE="1").stdout
+        check("a GTX 16 reads long prompts piece by piece too, and says so (issue 48)", c["env"].get("STRATA_PREFILL_LAYER_MAJOR") == "0" and "prompts : read piece by piece" in out, (c, out))
+        c, _ = config("--set", "STRATA_PREFILL_LAYER_MAJOR=1", ALONE="1")
+        c2, _ = config(ALONE="1", STRATA_PREFILL_LAYER_MAJOR="1")
+        c3, _ = config("--helpers", "none")
+        out = strata("run", "--dry-run", "--helpers", "none").stdout
+        check("reading: your own value wins, an RTX 20 keeps Strata's way", c["env"]["STRATA_PREFILL_LAYER_MAJOR"] == "1" and "STRATA_PREFILL_LAYER_MAJOR" not in c2.get("env", {})
+              and "STRATA_PREFILL_LAYER_MAJOR" not in c3.get("env", {}) and "prompts :" not in out, (c, c2, c3, out))
         for bad in ("some", "0", "-3"):
             c, _ = config("--ram", bad)
             check("refused: --ram " + bad, isinstance(c, str) and "strata" in c, c)
@@ -317,6 +329,10 @@ def main():
         r6 = strata("tune", "--tokens", "8", "--fill", "30000", "--main", "1", "--helpers", "none", LITTLE="1")
         check("tune, 6 GB card alone: other parts of the window on it are tried, its 8192 stay where they are faster", r6.returncode == 0 and tried(r6, 16384) and tried(r6, 4096) and not tried(r6, 8192)
               and "--kv-resident" not in tuned() and "--main 1 --helpers none" in tuned(), tuned() + r6.stdout + r6.stderr)
+        check("tune, 6 GB card alone: reading piece by piece is tried behind the long prompt, not kept without a gain", any("] long prompts piece by piece" in x for x in r6.stdout.splitlines())
+              and "PREFILL_LAYER_MAJOR" not in tuned(), tuned() + r6.stdout)
+        r9 = strata("tune", "--quick", "--tokens", "8", "--fill", "30000", "--main", "1", "--helpers", "none", WALK_SLOW="1")
+        check("tune, 6 GB card alone: reading piece by piece is kept where it reads the long prompt faster", r9.returncode == 0 and "STRATA_PREFILL_LAYER_MAJOR=0" in tuned(), tuned() + r9.stdout + r9.stderr)
         strata("tune", "--quick", "--tokens", "8", "--fill", "0", "--main", "0", "--helpers", "none")
         check("tune: card 0 is a card, not \"off\"", "--main 0 --helpers none" in tuned(), tuned())
         r7 = strata("tune", "--tokens", "8", "--fill", "30000", BIG="1")
@@ -350,6 +366,7 @@ def main():
         check("tune --prompt, GTX 1660: keeps what reads faster, not what writes slower, says when the goal is missed",
               r.returncode == 0 and all(x in tuned() for x in ("--own", "STRATA_BF16_F32=1", "--prefill 8192", "reads 302")) is True
               and "PROMPT_ATTN_OLD" not in tuned() and "BF16_TC" not in tuned() and "PREFILL_TIMING" not in tuned()
+              and "] long prompts layer by layer" in r.stdout and "PREFILL_LAYER_MAJOR" not in tuned()
               and "writes slower" in r.stdout and "hc read: down+silu 4000, gdn 3250" in r.stdout and "goal    : reached" in r.stdout, tuned() + r.stdout + r.stderr)
         r = strata("tune", "--prompt", "--tokens", "8", "--goal", "210", ALONE="1", SLOW_PROMPTS="--own", STRATA_X="1")
         check("tune --prompt starts from start-tuned.sh and stops at the goal", r.returncode == 0 and "from    : the settings of start-tuned.sh" in r.stdout

@@ -90,7 +90,8 @@ def tune_prompt(argv):
     if a.fill < 512:
         die("--prompt wants a prompt of at least 512 tokens (--fill)")
     main, _, _ = S.helpers(a, gpus)
-    gtx16 = S.gtx16(next(g[1] for g in gpus if g[0] == main))
+    name, small = next((g[1], g[2] <= S.SMALL_CARD) for g in gpus if g[0] == main)
+    gtx16 = S.gtx16(name)
     own = os.path.isfile(S.STATE + "/own/build/strata")
     results, best = [], None
 
@@ -113,7 +114,7 @@ def tune_prompt(argv):
         return [open(p, errors="replace").read() for p in paths if os.path.isfile(p)]
 
     about = ["strata --prompt", stamp(S.base_config(a.label).get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill]
-    saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + own + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if gtx16 else 0))
+    saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + own + small + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if gtx16 else 0))
 
     def measure(label, c, again=0, timing=False):
         if again < 1:
@@ -182,6 +183,9 @@ def tune_prompt(argv):
     where(best["config"])
     if own:
         go("the engine of \"strata build\"", {"--own": True})
+    if small:  # first: a user's GTX 1660 read at half the speed layer by layer (issue #48), and the tries below build on the faster way
+        label, env = S.other_reading(name)
+        go(label, env=env)
     for label, env, needs_own in S.PROMPT_GTX16 if gtx16 else []:
         if not needs_own or best["config"]["args"].get("--own"):
             go(label, env=env)
@@ -351,6 +355,9 @@ def tries(argv, total=None):
             tell("%6.1f tok/s, behind %d tokens %6.1f tok/s" % (r["gen"], a.fill, r["filled"]) + (", which it read at %.0f" % r["long_read"][1] if r.get("long_read") else ""))
             for label, env in S.LONG_SWITCHES:
                 go(label, env=env, key="filled", margin=1.01)
+            if small:  # the long prompt has more than two pieces, so it shows which way reads faster here (issue #48); reading and writing count together
+                label, env = S.other_reading(name)
+                go(label, env=env, key="both")
             for label, env in offers:
                 go(label, env=env, key="filled", margin=1.01, offer=True)
             if rest and on("--helpers") is None and not on("--split") and str(on("--draft") or "mtp").startswith("mtp"):
