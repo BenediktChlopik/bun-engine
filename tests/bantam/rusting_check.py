@@ -606,8 +606,8 @@ for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
     check("--vision off: none, also not a file beside the model", code == 0 and "--mmproj none" in out and "pictures: off" in out, out)
     code, out = rusting("run", "--dry-run", RUSTING_VISION=reader, *("--", "--mmproj", "/x.gguf"), **fast)
     check("your own --mmproj wins", code == 0 and out.count("--mmproj") == 1 and "/x.gguf" in out, out)
-    code, out = rusting("run", "--dry-run", RUSTING_VISION=reader, *("--", "--rpc", "10.0.0.2:50052"), **fast)
-    check("no pictures over the network", code == 0 and "--mmproj" not in out and "takes none with --rpc" in out, out)
+    code, out = rusting("run", "--dry-run", "--rpc", "10.0.0.2:50052", RUSTING_VISION=reader, **fast)
+    check("pictures over the network: the main PC has the reader", code == 0 and "--mmproj " + reader in out and "pictures: on" in out, out)
     code, out = rusting("run", "--deepseek", "--vision", reader, "--dry-run", **fast)
     check("--vision is Qwen4's", code != 0 and "are for Qwen4" in out, out)
     loops = d + "/loops"

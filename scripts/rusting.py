@@ -638,8 +638,8 @@ def start(argv, what):
     rpc = getattr(a, "rpc", None) and not ds  # DeepSeek takes --rpc as it is
     if rpc and muses:
         die("--rpc is for Qwen4 and --deepseek, not for --muse")
-    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf or a.vision not in (None, "off")):
-        die("pictures, --boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
+    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf):
+        die("--boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     found = cards()
@@ -697,7 +697,7 @@ def start(argv, what):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
-        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), "--rpc" if rpc else None)
+        theirs = next((x for x in extra if x.split("=")[0] == "--mmproj"), None)
         reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
             cmd += ["--mmproj", reader]
@@ -766,7 +766,7 @@ def start(argv, what):
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:
-        print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
+        print("pictures: " + ("as behind \"--\"" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)

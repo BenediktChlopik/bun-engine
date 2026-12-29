@@ -1,0 +1,394 @@
+bun-engine: pictures in a chat with the first layers on a worker (`--rpc`), which 1.9.1 refuses. The main machine alone has the image reader
+(`--mmproj`). It turns a picture into rows and hands them with their M-RoPE positions to the worker (message IMAGE), whose layers take them as
+a second card in one PC does. The positions of the text after a picture are no longer its rows in the K/V cache; the worker gets the
+difference (ROPE) whenever it changes. The machines read the rows of a picture one after the other. As without a worker, a chat with a picture
+writes without drafts, so without the guesses of patch 38 too; with `--parallel` its steps run alone. No switch: without `--mmproj` nothing
+changes. Not for DeepSeek. Protocol version 8: both machines need this build.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). NOT COMPILED YET, and nothing of it has run. The test is tests/rpc.rs, qwen4_rpc_pictures (through tests/standin_cuda/run.py test).
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index c2ffaad..02d66b1 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -101,7 +101,11 @@ It runs over the network too, with one worker and on code of its own (`deepseek/
+ - When the worker is lost, the main machine stops.
+ - The arithmetic is that of one machine; on the CPU every logit is the same bit for bit.
+ 
+-These are refused with `--rpc`: images, `--prompt-cache` and slot save/restore,
++Pictures (bun-engine): `--mmproj` on the main machine alone. It turns a picture into rows and hands them with their positions to
++the worker, which needs no projector. The machines read the rows of a picture one after the other, not at the same time. DeepSeek
++takes no pictures with `--rpc`.
++
++These are refused with `--rpc`: `--prompt-cache` and slot save/restore,
+ `--chunk dynamic`, EAGLE3, DFlash and `--draft-model`, a loop adapter, and the models that do not run on the
+ main engine (GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
+ 
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 0b5f2aa..4d20421 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1356,6 +1356,8 @@ pub struct GpuModel<'a> {
+     rpc_ahead: std::collections::VecDeque<rpc::Front>,
+     /// bun-engine: the token that the first worker computes ahead of this machine, and the one before it (`guess.rs`).
+     rpc_early: std::collections::VecDeque<rpc::Early>,
++    /// bun-engine: the RoPE offset that the workers have for a slot (none: 0), see `rpc_rope`.
++    rpc_rope_at: HashMap<usize, i32>,
+     /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
+     pub guess: guess::Pace,
+     /// bun-engine: the first worker gets the next piece of a prompt while this machine computes the one before
+@@ -2662,7 +2664,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+@@ -2724,6 +2726,7 @@ impl<'a> GpuModel<'a> {
+         self.ple_prev = [-1, -1];
+         self.rpc_unguess()?;
+         for r in &mut self.rpc { r.tell(rpc::RESET, self.cur)?; }
++        self.rpc_rope_at.remove(&self.cur);
+         if let Some(n) = self.next.as_mut() { n.reset()?; }
+         Ok(())
+     }
+@@ -2799,7 +2802,6 @@ impl<'a> GpuModel<'a> {
+     /// The system prefix must be within `keep` and end before the first image, otherwise it is ignored.
+     pub fn prefill_image_cached_with(&mut self, p: &crate::vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize,
+         between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<(Vec<f32>, usize)> {
+-        ensure!(self.rpc.is_empty(), "images do not work with --rpc");
+         let r = self.prefill_image_body(p, embs, hashes, sys, keep, between);
+         if r.is_err() { let _ = self.pf_end(); }
+         r
+@@ -2944,12 +2946,14 @@ impl<'a> GpuModel<'a> {
+         self.kv_need(self.cur, self.pos + 1)?;
+         ensure!(!self.windowed(self.cur), "an image token into a sliding K/V window");
+         let seq = self.begin_seq();
+-        self.gpu.put(&x.repeat(self.m.cfg.hc_n.max(1)), &self.x, 0)?;
+-        if self.ple_ring.is_some() {
++        let pe = if self.ple_ring.is_some() {
+             self.ple_undo = (self.ple_prev, vec![id]);
+-            let pe = self.m.ple_embed(&mut self.ple_prev, id);
+-            self.gpu.put(&pe, &self.bufs["emb"], 0)?;
+-        }
++            self.m.ple_embed(&mut self.ple_prev, id)
++        } else { vec![] };
++        // bun-engine: with workers their layers take the row first.
++        let row = if self.rpc.is_empty() { x.repeat(self.m.cfg.hc_n.max(1)) } else { self.rpc_image_rows(&[x.to_vec()], &[pos], &[id], &pe)? };
++        self.gpu.put(&row, &self.x, 0)?;
++        if !pe.is_empty() { self.gpu.put(&pe, &self.bufs["emb"], 0)?; }
+         self.gpu.put(&[self.pos as i32, seq as i32], &self.step_buf, 0)?;
+         self.gpu.put(&pos.map(|p| [p, seq as i32]).concat(), &self.mrope_buf, 0)?;
+         self.mrope = true;
+@@ -3553,6 +3557,8 @@ impl<'a> GpuModel<'a> {
+     pub fn step_rows_ask(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<RowsAsked> {
+         ensure!(!self.rpc.is_empty(), "step_rows_ask without a worker");
+         self.rpc_unguess()?;
++        // No row of a slot with a picture before it (`slot_shifted`): their offset is 0.
++        for r in rows { self.rpc_rope(r.0, 0)?; }
+         let pos = self.rows_begin(rows)?;
+         let pe = self.rows_ple(rows);
+         let ticket = self.rpc[0].ask_step_rows(rows, &pos, &[], &pe)?;
+@@ -4098,6 +4104,7 @@ impl<'a> GpuModel<'a> {
+             return Ok(());
+         }
+         self.rpc_unguess()?;
++        self.rpc_rope(self.cur, self.rope_offset)?;
+         // bun-engine: the first worker embeds the tokens itself.
+         let mut emb: Vec<f32> = if self.rpc.is_empty() { self.embed_rows(tokens, false) } else { vec![] };
+         let len = tokens.len() * hc * self.m.cfg.n_embd;
+@@ -4135,6 +4142,7 @@ impl<'a> GpuModel<'a> {
+     /// them while this machine does something else, and `rpc_rows` takes the result.
+     pub(super) fn rpc_feed(&mut self, pos: usize, toks: &[u32]) -> anyhow::Result<()> {
+         self.rpc_unguess()?;
++        self.rpc_rope(self.cur, self.rope_offset)?;
+         let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut self.ple_prev, toks) } else { vec![] };
+         let tickets = self.rpc[0].ask_rows(false, self.cur, pos, toks, &[], &pe)?;
+         self.rpc_ahead.push_back(rpc::Front { slot: self.cur, pos, n: toks.len(), tickets, pe });
+diff --git a/src/gpu_model/guess.rs b/src/gpu_model/guess.rs
+index 1729357..5dc2604 100644
+--- a/src/gpu_model/guess.rs
++++ b/src/gpu_model/guess.rs
+@@ -108,6 +108,7 @@ impl GpuModel<'_> {
+     /// Hand the first worker the token `tok` at `pos` of the current slot; `prev`: the n-gram context before it. As a `guess` the
+     /// worker can take it back.
+     fn rpc_early_ask(&mut self, tok: u32, pos: usize, prev: [i64; 2], guess: bool) -> anyhow::Result<()> {
++        self.rpc_rope(self.cur, self.rope_offset)?;
+         let mut after = prev;
+         let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut after, &[tok]) } else { vec![] };
+         let ticket = self.rpc[0].ask_token(guess, self.cur, pos, tok, &pe)?;
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 4b959d7..8dd9cfb 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -702,13 +702,16 @@ impl GpuModel<'_> {
+         let first = segs.iter().flat_map(|&(a, ..)| pos[a].map(|p| [p, 0]).concat()).collect();
+         anyhow::ensure!(self.pos + n <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
+         self.kv_need(self.cur, self.pos + n)?;
+-        let emb: Vec<f32> = embs[..n].iter().flat_map(|x| x.repeat(c.hc_n.max(1))).collect();
++        let hc = c.hc_n.max(1);
+         let pe: Vec<f32> = if self.ple_ring.is_some() {
+             ids[..n].iter().flat_map(|&tk| self.m.ple_embed(&mut self.ple_prev, tk)).collect()
+         } else {
+             vec![]
+         };
+         if text { self.rope_offset = pos[0][0] - self.pos as i32; } else { self.pf_mrope = Some((segs, first)); }
++        // bun-engine: with workers their layers take the rows first.
++        let emb = if self.rpc.is_empty() { Ok(embs[..n].iter().flat_map(|x| x.repeat(hc)).collect::<Vec<f32>>()) } else { self.rpc_image_rows(&embs[..n], &pos[..n], &ids[..n], &pe) };
++        let emb = match emb { Ok(e) => e, Err(e) => { self.pf_mrope = None; return Err(e); } };
+         let r = self.prefill_chunk(&ids[..n], Some((&emb, &pe)), None);
+         self.pf_mrope = None;
+         r?;
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 6dcb474..fad2b74 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -3,7 +3,7 @@
+ //! the head and sampling itself. One forward costs one round trip per worker.
+ //!
+ //! Plain TCP. A frame is a u32 LE body length, a u8 op and the body (little-endian fields), at most 1 GiB. The worker
+-//! answers HELLO, LOAD, STEP, GUESS and PREFILL; RESET, SAVE_STATE, RESTORE_STATE, ROLLBACK, UNDO and SETTLE have no answer.
++//! answers HELLO, LOAD, STEP, GUESS, IMAGE and PREFILL; RESET, SAVE_STATE, RESTORE_STATE, ROLLBACK, UNDO, ROPE and SETTLE have no answer.
+ //! bun-engine: every message about a conversation names its slot, and STEP and PREFILL carry the tokens and the
+ //! n-gram (PLE) input rows that the main machine computed, so a model with PLE layers (Qwen4) runs over the network.
+ //! Both machines read and write their frames on threads of their own (`Link`), and the main machine can ask for an
+@@ -23,7 +23,7 @@ use std::ops::Range;
+ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+-pub const VERSION: u32 = 7;
++pub const VERSION: u32 = 8;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+@@ -62,6 +62,10 @@ pub const STEP_ROWS: u8 = 21;
+ /// bun-engine: a STEP of one token that nobody has picked yet (`guess.rs`), answered with ROWS; UNDO takes it back.
+ pub const GUESS: u8 = 22;
+ pub const UNDO: u8 = 23;
++/// bun-engine: pictures. IMAGE: rows of a picture with their M-RoPE positions, answered with ROWS. ROPE: how far the positions of a
++/// slot's text are from its K/V rows, which a picture before it changes; no answer.
++pub const IMAGE: u8 = 24;
++pub const ROPE: u8 = 25;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -411,6 +415,25 @@ impl Remote {
+         self.ask(if guess { GUESS } else { STEP }, Self::rows_body(slot, pos, &[tok], &[], pe))
+     }
+ 
++    /// bun-engine: rows of a picture, `ids.len()` of them from `pos` on, through the worker's layers, in its prefill chunks. `rows`: their
++    /// embeddings (the first worker repeats them per hyper-connection stream) or the hidden rows of the worker before; `at`: their
++    /// M-RoPE positions. Returns `len` values.
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn image(&mut self, slot: usize, pos: usize, ids: &[u32], rows: &[f32], pe: &[f32], at: &[[i32; 4]], len: usize) -> anyhow::Result<Vec<f32>> {
++        let (d, dp, n) = (rows.len() / ids.len().max(1), pe.len() / ids.len().max(1), self.chunk.max(1));
++        let mut tickets = Vec::with_capacity(ids.len().div_ceil(n));
++        for (i, ch) in ids.chunks(n).enumerate() {
++            let w = i * n..i * n + ch.len();
++            let flat: Vec<u32> = at[w.clone()].iter().flatten().map(|&p| p as u32).collect();
++            let body = Body::new().u32(slot as u32).u64((pos + w.start) as u64).u32s(ch).f32s(&rows[w.start * d..w.end * d]).f32s(&pe[w.start * dp..w.end * dp]).u32s(&flat).0;
++            match self.ask(IMAGE, body) {
++                Ok(t) => tickets.push(t),
++                Err(e) => { for t in tickets { self.forget(t); } return Err(e); }
++            }
++        }
++        self.take_rows(&tickets, len)
++    }
++
+     /// The rows that `ask_rows` asked for: `len` values.
+     pub fn take_rows(&mut self, tickets: &[Ticket], len: usize) -> anyhow::Result<Vec<f32>> {
+         let mut out = Vec::with_capacity(len);
+@@ -584,7 +607,7 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         };
+         // An error keeps the connection and the layers. One of a message without an answer waits for the next
+         // message that has one, which it answers instead, so main sees it and the two stay in step.
+-        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | SET_CVEC);
++        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | IMAGE | SET_CVEC);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+             p => { pending = p; (handle(m, open, opts, &mut gpu, &mut g, op, &b), false) }
+@@ -666,6 +689,13 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             None
+         }
+         UNDO => { let gm = slot(g, &mut r)?; gm.guess_undo(r.u64()? as usize)?; None }
++        ROPE => { slot(g, &mut r)?.rope_offset = r.u32()? as i32; None }
++        IMAGE => {
++            let gm = slot(g, &mut r)?;
++            let (pos, ids, rows, pe, at) = (r.u64()? as usize, r.u32s()?, r.f32s()?, r.f32s()?, r.u32s()?);
++            let at: Vec<[i32; 4]> = at.chunks(4).map(|c| std::array::from_fn(|i| c.get(i).map_or(0, |&v| v as i32))).collect();
++            Some((ROWS, Body::new().f32s(&gm.rpc_image(pos, &ids, &rows, &pe, &at)?).0))
++        }
+         SETTLE => { slot(g, &mut r)?.adapt_experts()?; None }
+         STEP_ROWS => {
+             let (slots, pos, toks, rows, pe) = (r.u32s()?, r.u32s()?, r.u32s()?, r.f32s()?, r.f32s()?);
+@@ -866,6 +896,64 @@ impl GpuModel<'_> {
+         res
+     }
+ 
++    /// bun-engine: rows of a picture through all workers, at the current position of the current slot: their hidden rows for the layers
++    /// here. The workers get the slot's RoPE offset first.
++    pub(super) fn rpc_image_rows(&mut self, embs: &[Vec<f32>], at: &[[i32; 4]], ids: &[u32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
++        self.rpc_unguess()?;
++        self.rpc_forget();
++        self.rpc_rope(self.cur, self.rope_offset)?;
++        let (cur, pos, len) = (self.cur, self.pos, ids.len() * self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd);
++        let mut rows = embs.concat();
++        for r in &mut self.rpc { rows = r.image(cur, pos, ids, &rows, pe, at, len)?; }
++        Ok(rows)
++    }
++
++    /// bun-engine: the workers' RoPE offset of slot `s` becomes `offset`. Only a ROPE or a RESET changes it there, so it is sent when
++    /// it differs from the last one.
++    pub(super) fn rpc_rope(&mut self, s: usize, offset: i32) -> anyhow::Result<()> {
++        if self.rpc.is_empty() || self.rpc_rope_at.get(&s).copied().unwrap_or(0) == offset { return Ok(()); }
++        for r in &mut self.rpc { r.send(ROPE, &Body::new().u32(s as u32).u32(offset as u32).0)?; }
++        self.rpc_rope_at.insert(s, offset);
++        Ok(())
++    }
++
++    /// bun-engine: the worker's forward of a picture's rows `ids` at `pos`, whose M-RoPE positions are `at`: one row as
++    /// `step_embed`, more as `prefill_image_rows` runs a part before the last.
++    fn rpc_image(&mut self, pos: usize, ids: &[u32], rows: &[f32], pe: &[f32], at: &[[i32; 4]]) -> anyhow::Result<Vec<f32>> {
++        let (nt, ne, hc) = (ids.len(), self.m.cfg.n_embd, self.m.cfg.hc_n.max(1));
++        let own: Vec<f32>;
++        let rows = if self.first == 0 && rows.len() == nt * ne { own = rows.chunks(ne).flat_map(|x| x.repeat(hc)).collect(); &own[..] } else { rows };
++        self.rpc_check(pos, nt, rows.len(), pe.len())?;
++        ensure!(!rows.is_empty() && at.len() == nt, "{} values and {} positions for {nt} rows of a picture", rows.len(), at.len());
++        ensure!(!self.windowed(self.cur), "a picture into a sliding K/V window");
++        self.kv_room(nt)?;
++        if nt > 1 {
++            if !crate::latent::as_text(at) {
++                ensure!(self.m.cfg.mrope_sections.is_some(), "this model has no positions for pictures");
++                let segs = crate::backend::mrope_segments(at);
++                let first = segs.iter().flat_map(|&(a, ..)| at[a].map(|p| [p, 0]).concat()).collect();
++                self.pf_mrope = Some((segs, first));
++            }
++            let mut o = HandOut::default();
++            let r = self.prefill_chunk_to(ids, Some((rows, pe)), None, Some(&mut o), None);
++            self.pf_mrope = None;
++            r?;
++            return Ok(o.xs);
++        }
++        let seq = self.begin_seq();
++        self.gpu.put(rows, &self.x, 0)?;
++        if !pe.is_empty() { self.gpu.put(pe, &self.bufs["emb"], 0)?; }
++        self.gpu.put(&[self.kv_row(pos) as i32, seq as i32], &self.step_buf, 0)?;
++        self.gpu.put(&at[0].map(|p| [p, seq as i32]).concat(), &self.mrope_buf, 0)?;
++        self.mrope = true;
++        let r = self.run(1).and_then(|()| self.gpu.sync()).and_then(|()| self.finish(1, gq_min(self.pos, 1), None));
++        self.mrope = false;
++        r?;
++        let xs = self.gpu.get::<f32>(&self.x, 0, rows.len())?;
++        self.after_forward(1)?;
++        Ok(xs)
++    }
++
+     /// The worker's prefill chunk of `toks` at `pos`, as a part before the last runs it.
+     fn rpc_prefill(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
+         self.rpc_check(pos, toks.len(), rows.len(), pe.len())?;
+diff --git a/src/main.rs b/src/main.rs
+index 8fd1fe3..bc9748d 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -3244,7 +3244,6 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+             println!("{}", serde_json::json!({"argmax": argmax, "top5": top5}));
+         }
+         Cmd::Generate { model, prompt, n, image, video, mut engine } => {
+-            anyhow::ensure!(engine.rpc.is_empty() || (image.is_empty() && video.is_none()), "images do not work with --rpc");
+             let (interval, pretty, graph) = engine.status_options()?;
+             term::live(false, interval, pretty, graph);
+             engine.own_calib(&model);
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 19639ac..d04e493 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -333,6 +333,87 @@ fn qwen4_rpc_keeps_the_history() {
+     park(&addr);
+ }
+ 
++/// Pictures with the first layers on a worker: one, the same again (its rows are kept), the next turn, two behind more text, one of them
++/// longer than a chunk, text after them; and with two slots a picture that is read between the steps of a chat, and the steps of both
++/// afterwards. The bits of the same layers on a second card here. The pictures are drawn rows as big as the model's own words.
++#[test]
++fn qwen4_rpc_pictures() {
++    use rusting_strata::vision;
++    type Rows = Vec<Vec<f32>>;
++    let _gpu = common::gpu_lock();
++    let Some(p) = qwen4() else { return };
++    let g = Gguf::open(&p).unwrap();
++    let m = Model::load(&g).unwrap();
++    let n = m.cfg.n_layer;
++    let b = n / 2;
++    let addr = worker(p.clone(), "cuda");
++    let gpus = |n: usize| (0..n).map(|_| open("cuda").unwrap()).collect::<Vec<_>>();
++    let pad = g.meta.get("qwen4exp.ple.image_token_id").and_then(|v| v.as_u64()).unwrap() as u32;
++    let (start, end) = (pad - 2, pad - 3);
++    let mut seed = 0x5EED1E55u64;
++    // The last one has a chunk's rows and more.
++    let grids = [(5usize, 3usize), (9, 2), (11, Q4_CHUNK / 11 + 2)];
++    let pics: Vec<Rows> = grids.iter().map(|&(w, h)| draw(&mut seed, 2 * w * h).chunks(2)
++        .map(|t| m.embed(t[0]).iter().zip(m.embed(t[1])).map(|(x, y)| (x - y) * 0.7).collect()).collect()).collect();
++    let (before, after, more, alone) = (draw(&mut seed, 30), draw(&mut seed, 20), draw(&mut seed, 25), draw(&mut seed, 40));
++    let one = [&before[..], &[start, pad, end], &after].concat();
++    let next = [&one[..], &more].concat();
++    let two = [&more[..], &[start, pad, end], &after, &[start, pad, end], &before].concat();
++    let ends_in_one = [&before[..], &[start, pad, end]].concat();
++    let run = |gm: &mut GpuModel| -> (Vec<Vec<f32>>, Vec<u32>) {
++        let (mut logits, mut out) = (vec![], vec![]);
++        for (ids, at, keys) in [(&one, 0..1, vec![1u64]), (&one, 0..1, vec![1]), (&next, 0..1, vec![1]), (&two, 1..3, vec![2, 3]), (&ends_in_one, 1..2, vec![2])] {
++            let q = vision::expand_images(ids, start, end, pad, &grids[at.clone()]).unwrap();
++            let (l, reused) = gm.prefill_image_with(&q, &pics[at], &keys, q.ids.len() - 1, &mut |_| Ok(())).unwrap();
++            logits.push(vec![reused as f32]);
++            let mut t = ops::argmax(&l) as u32;
++            logits.push(l);
++            for _ in 0..3 { let l = gm.step(t).unwrap(); t = ops::argmax(&l) as u32; out.push(t); logits.push(l); }
++        }
++        // Text: its positions are its rows again.
++        let (l, reused) = gm.prefill_cached(&alone, 0, alone.len() - 1).unwrap();
++        let mut t = ops::argmax(&l) as u32;
++        logits.extend([vec![reused as f32], l]);
++        for _ in 0..2 { let l = gm.step(t).unwrap(); t = ops::argmax(&l) as u32; out.push(t); logits.push(l); }
++        if gm.slots() < 2 { return (logits, out); }
++        let q = vision::expand_images(&two, start, end, pad, &grids[1..3]).unwrap();
++        gm.use_slot(1);
++        let l = gm.prefill_image_with(&q, &pics[1..3], &[2, 3], q.ids.len() - 1, &mut |gm| {
++            let (x, l) = gm.step_rows(&[(0, t, true)])?.pop().unwrap();
++            t = x; out.push(x); logits.push(l);
++            Ok(())
++        }).unwrap().0;
++        assert!(gm.slot_shifted(1) && !gm.slot_shifted(0));
++        let mut u = ops::argmax(&l) as u32;
++        logits.push(l);
++        for _ in 0..3 {
++            gm.use_slot(1);
++            let l = gm.step(u).unwrap();
++            u = ops::argmax(&l) as u32;
++            logits.push(l);
++            let (x, l) = gm.step_rows(&[(0, t, true)]).unwrap().pop().unwrap();
++            t = x; out.extend([u, x]); logits.push(l);
++        }
++        // Slot 1 with text again.
++        gm.use_slot(1);
++        logits.push(gm.prefill_cached(&alone, 0, alone.len() - 1).unwrap().0);
++        gm.use_slot(0);
++        (logits, out)
++    };
++    for (k, slots) in [(1, 1), (0, 2)] {
++        let mut local = GpuModel::load_split_auto(&m, gpus(2), Q4_CTX, Q4_CHUNK, &[MARGIN; 2], Some(&[b as f64, (n - b) as f64]), k, slots, None).unwrap();
++        local.cache_ram = 0; // as with a worker
++        let want = run(&mut local);
++        drop(local);
++        let mut gm = qwen4_rpc(&m, &addr, gpus(1), b, k, slots);
++        gm.look_ahead = true;
++        let got = run(&mut gm);
++        drop(gm);
++        qwen4_same(&got, &want, &format!("pictures, {k} drafts, {slots} slots"));
++    }
++    park(&addr);
++}
++
+ /// `STRATA_RPC_GUESS`: while this machine computes a token, the worker computes the one guessed to follow. Guesses that come true and
+ /// guesses that do not, in turns and in rows, a state saved and one restored while a guess is with the worker, a change to drafts and
+ /// back: the bits of plain steps with the same layers on a second card here.

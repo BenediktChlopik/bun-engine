@@ -1350,7 +1350,7 @@ curl http://127.0.0.1:8000/v1/models                               # check: qwen
 ##### Qwen4 as one model on two PCs
 
 For a laptop with the RTX 2060 that has the model on its SSD, and a server with the GTX 1660 that starts everything. Both run RustingStrata with
-[our patches 29, 35, 36 and 38](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
+[our patches 29, 35, 36, 38 and 40](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
 **Checked with a tiny Qwen4 on one PC only** (a simulated GTX 1660, the same bits as two cards in one PC): never with the real model, on a card or between two PCs.
 **No tok/s is measured.**
 
@@ -1421,7 +1421,9 @@ bin/bun-engine start rusting --model abliterated
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
   own SSD instead (a file that holds only the n-gram table is not needed there).
 - **Wired Ethernet, not Wi-Fi:** a piece of 512 tokens is 16 MB on its way back.
-- **Not with it:** pictures, saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
+- <a id="pictures-on-two-pcs"></a>**Pictures** ([patch 40](RUSTING_PATCHES.md)): `bin/bun-engine download vision` on the PC with the model files, the laptop; it reads the picture and hands the server its rows. The start then finds the
+  file by itself, `-- --vision off` leaves it out. A chat with a picture writes without drafts and without guesses, so slower than one with text alone. **Not compiled yet, never run.**
+- **Not with it:** saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
 - By hand, without SSH: the engine's `rpc-worker` on one PC and `bin/bun-engine rusting run --rpc HOST:PORT` on the other; both need the same `--kv`. The connection is then not encrypted.
@@ -5074,6 +5076,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[Pictures with Qwen4 on two PCs](#pictures-on-two-pcs)** (RustingStrata [patch 40](RUSTING_PATCHES.md)): `cluster --rusting` takes photos and screenshots once the image reader is on the laptop. **Not compiled yet, never run.** After the update: `rusting build`.
 - **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
   fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
   n-gram table is a link, as every `download UD-...` stores it. **Checked with stand-ins only: no download, no engine and no second PC ran.**
