@@ -1,6 +1,6 @@
 # Documentation index
 
-**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
+**Start with the [README](../README.md):** RustingStrata is the standard engine, its patches are in [RUSTING_PATCHES.md](../RUSTING_PATCHES.md). **Main models:** [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
 
 | Document | Purpose |
 |---|---|

@@ -1,14 +1,12 @@
 # Knowledge Handoff
 
-Stand: 29. Dezember 2026, 01:00 Uhr, `main` bei `6c8fd0a`. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
+Stand: 29. Dezember 2026, 11 Uhr. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
 Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus nicht sofort sieht.
-
-**Seit diesem Stand dazugekommen (09:30 Uhr):** die RustingStrata-Patches 37 bis 48, darunter Chats über das Fenster hinaus (`--endless`), die Kontext-Diät (`start diet`) und Bilder auf zwei PCs. Keiner davon lief auf einer echten Karte. Es sind also 48 Patches, nicht 36. Was geprüft ist, steht in [RUSTING_PATCHES.md](RUSTING_PATCHES.md), neue Rohdaten liegen in [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 
 ## In fünf Sätzen
 
 - **Ziel:** Qwen4-35B-A3B (UD-IQ3_XXS) mit 256K-Fenster auf einer 6-GB-Karte (GTX 1660, RTX 2060) und 16 GB RAM: 30 tok/s schreiben, 300 lesen.
-- **Standard-Engine ist RustingStrata 1.9.1** mit unseren 36 Patches, danach llama.cpp (`--llama`) und Strata (`--engine strata`).
+- **Standard-Engine ist RustingStrata 1.9.1** mit unseren 48 Patches (Nummern bis 49, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
 - **RTX 2060:** Ziel laut einem Nutzer hinter einem langen Prompt erreicht (31 / 416 tok/s). **GTX 1660:** Schreiben ja (33-34), Lesen neuer Prompts nein (154, mit Strata).
 - Wir selbst haben nie auf einer Karte gemessen. Alle echten Zahlen kommen von gredo11dev.
 - Es ist kein Issue offen. Als Nächstes fehlen vor allem Messungen, nicht Code.
@@ -22,12 +20,12 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 | GTX 1660, 31 GiB RAM | RustingStrata 1.9.0, ohne unsere Patches | 28-32 | 343-366, vielleicht teils aus dem Cache | #23, #30, #31 |
 
 - Dieselbe Einstellung zweimal streut auf der RTX 2060 um 6 bis 8 %, mit 4 bis 5 GiB Swap in Gebrauch. Kleinere Gewinne sind nicht belegt.
-- Patches 02, 12, 14 und 16 blieben dort an. „Kein Gewinn“ bei den anderen heißt nur: nicht über der Streuung.
+- Patches 02, 12, 14 und 16 blieben dort an. Die anderen behielt der Tuner von damals nicht. SpecFit (43 statt 36 tok/s), LuckySpec (48, andere Antworten) und Patch 20 (langer Prompt 531 statt 416) waren in je einem Start aber klar schneller.
 - Die Karten-Vergleiche sind nicht 1:1: andere PCs, RAM-Mengen und Engine-Versionen.
 
 ## Was nie gelaufen ist
 
-- **RustingStrata-Patches 25 bis 36** auf einer Karte. 30 bis 34 sind ohne Karte geprüft ([wie](RUSTING_PATCHES.md#what-was-checked)). 35, 36 und `cluster --rusting` kamen parallel aus einer anderen Sitzung und sind hier nicht nachgeprüft.
+- **RustingStrata-Patches 25 bis 49** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 - **Muse auf RustingStrata**, laut README auch nicht mit einem kleinen Modell.
 - **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
 - **llama.cpp `fb89eb95f8`:** 14 CUDA-Dateien kompilieren mit CUDA 13.1 (sm_75, sm_80), der IQ3-Kernel rechnet bitgleich. Der ganze Build wurde bei 183 von 219 Schritten abgebrochen, ohne Fehler bis dahin. Nicht gelinkt, nicht gestartet.
@@ -54,7 +52,7 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 
 - Antworten auf Deutsch, kurz, Ergebnis zuerst (er liest am Handy).
 - README bei jeder Änderung sofort mitziehen, committen und pushen. Erst danach testen oder bauen.
-- Auf einem Branch arbeiten. Nach `main` erst, wenn er es sagt.
+- Fertiges direkt nach `main` pushen, ohne zu fragen (am 29. Dezember noch einmal bestätigt).
 - Issues nur schließen, wenn sie bearbeitet sind. Kommentare auf Deutsch, mit klarer Angabe, was nicht geprüft ist.
 - Am 29. Dezember sagte er während der Arbeit: Tuner nicht laufen lassen, keinen simulierten Server starten, nicht kompilieren. Vor solchen Läufen also fragen.
 - RAM: je 16 GB auf Laptop (RTX 2060) und Server (GTX 1660), zusammen 32 GB.

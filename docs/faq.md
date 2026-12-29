@@ -7,8 +7,8 @@ Questions people asked about the project, the FPGA 1768 card and the server. Sta
 
 ### Which model should I use?
 
-Qwen4-35B-A3B UD-IQ3_XXS with Strata, or the ternary hybrid of Muse Glimmer 1.5 30B with llama.cpp
-([decision](decisions/0008-three-bit-first.md), [commands](../README.md#-start)). The ternary model is the secondary path.
+Qwen4-35B-A3B UD-IQ3_XXS (`start qwen`), or the ternary hybrid of Muse Glimmer 1.5 30B (`start muse`). Both run on RustingStrata, the
+standard engine since 29 December 2026 ([decision](decisions/0008-three-bit-first.md), [commands](../README.md#-start)). The ternary model is the secondary path.
 The FPGA answers below about speed and quality are about that ternary path.
 
 ### Do I need the FPGA?
@@ -44,7 +44,8 @@ No. One card adds about a third on decode (15.30 -> 20.87 tok/s); it does not br
 bound by memory bandwidth: each token reads ~1.5 GB of weights from host DDR4 and ~0.9 GB from the card's DDR4. A
 second card would add another 4.5 GiB of DDR4 with its own ~36 GB/s and could take more of the trunk and more experts
 off the host, but the host still owns the KV cache, attention and the PLE n-gram lookups, so the gain would flatten
-fast. Today the engine and the DDR4 map assume exactly one card; multi-card is not built.
+fast. This fork has [several boards](multicard.md) (`--fpga-cards N`): by its estimate 24 tok/s with two, 27 with three and 28 with four. It
+ran on simulated boards only.
 
 ### Would a newer CPU be faster?
 
@@ -61,7 +62,7 @@ almost the same as 64k (QSA reads ~2,048 selected tokens per layer). Cold prefil
 ### Can it run another model, or on Linux?
 
 The ternary engine (taken over from TritFabric) and its RTL cannot: they are specialized end to end for the ternary GGUF (ADR 0006). This fork runs on
-Linux, and the 3-bit models run through Strata and llama.cpp instead ([README](../README.md)).
+Linux, and the 3-bit models run through RustingStrata, llama.cpp and Strata instead ([README](../README.md)).
 
 ## The FPGA 1768 card
 

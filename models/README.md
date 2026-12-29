@@ -7,8 +7,8 @@ bin/bun-engine download UD-IQ3_XXS           # Qwen4-35B-A3B, ~28 GB, into third
 bin/bun-engine download muse                  # Muse Glimmer 30B, ternary hybrid, 11.7 GB, into models/muse-glimmer-1.5/
 ```
 
-Target PC (one RTX 3060, ~60 GB free): for the most tok/s with Muse take `download muse-iq3` (11.1 GB) instead of `muse`. Both downloads above
-plus Qwen4's setup (~20 GB) fill the disk: set up one model first.
+Target PC (GTX 1660 or RTX 2060 with 6 GB, 16 GB of RAM, ~60 GB free): both downloads fit. Strata's setup (`strata setup`, ~20 GB more) then
+does not; the standard engine RustingStrata does not need it. With one RTX 3060, `download muse-iq3` (11.1 GB) gives the most tok/s with Muse.
 
 ## Ternary model (secondary path)
 
