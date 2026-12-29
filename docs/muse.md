@@ -9,7 +9,7 @@ size 19,968. It has no experts, so every token reads all weights (15.7 GB as Q4_
 
 The main model is HCHs' **ternary hybrid** ([model page](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF);
 [pure](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF); Apache 2.0 and Meta's usage policy). We download the
-**TQ1_0 repack**: a standard type that the llama.cpp of `build` computes in CUDA, so their llama.cpp fork is not needed.
+**TQ1_0 repack**: a standard type that the llama.cpp of `llama build` computes in CUDA, so their llama.cpp fork is not needed.
 
 | `download` | Feed-forward weights | Size | Perplexity (lower is better) | KLD to official |
 |---|---|---:|---:|---:|
@@ -21,7 +21,7 @@ The quality numbers are the authors' (WikiText-2, state of December 2026), not o
 one much worse**.
 
 ```bash
-bin/bun-engine build
+bin/bun-engine llama build
 bin/bun-engine download muse
 bin/bun-engine muse --ctx 16384
 ```
@@ -72,7 +72,7 @@ For the most tok/s on one card. Measured figures are those of [0xVirlx](https://
 1. **The 3-bit file IQ3_XXS** ([AtomicChat](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF), 11.1 GB, Apache 2.0 and Meta's usage
    policy). All 52 layers fit the card; only the input embedding stays in RAM. Measured: **21 tok/s** without drafting. Its uploader reports
    the full model's top choice in 90 % of positions (Q4_K_M: 95 %), a test that does not compare with the ternary table above.
-2. **A faster kernel** for IQ3_XXS and IQ3_S (`patches/llama.cpp/03`, ported from their patch, part of `build`): they measured **12 % more**
+2. **A faster kernel** for IQ3_XXS and IQ3_S (`patches/llama.cpp/03`, ported from their patch, part of `llama build`): they measured **12 % more**
    on their llama.cpp. The sums are the same bits. Not measured on our newer one.
 3. **Drafting from repeated text** (llama.cpp's `ngram-mod`): on by default for one user when no board computes layers, `--no-ngram` turns it
    off, no extra VRAM. They measured **146-202 tok/s on a code refactoring prompt** and 32-41 on their prose test, both with greedy sampling, but
@@ -80,7 +80,7 @@ For the most tok/s on one card. Measured figures are those of [0xVirlx](https://
    such as rewriting a file.
 
 ```bash
-bin/bun-engine build                           # also after an update: the kernel is a patch
+bin/bun-engine llama build                     # also after an update: the kernel is a patch
 bin/bun-engine download muse-iq3                    # 11.1 GB, checksum checked
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
 bin/bun-engine muse --ctx 16384 --dry-run           # check: "CPU     : feed-forward weights of 0 layers"
@@ -96,7 +96,7 @@ bin/bun-engine muse --ctx 16384
 ### `--fast`: drafting with a small model
 
 ```bash
-bin/bun-engine build
+bin/bun-engine llama build
 bin/bun-engine download muse-fast                   # 13.5 GB, checksums checked (--verify-only: only check the files)
 CARDS=0 bin/bun-engine muse --fast --ctx 16384
 ```
@@ -116,7 +116,7 @@ CARDS=0 bin/bun-engine muse --fast --ctx 16384
 ### `--draft-alpha`: draft length by confidence
 
 ```bash
-bin/bun-engine build                                      # once: patches/llama.cpp/05 and 06
+bin/bun-engine llama build                                # once: patches/llama.cpp/05 and 06
 CARDS=0 bin/bun-engine muse --fast --draft-alpha 2.2 --ctx 16384
 ```
 
@@ -197,7 +197,7 @@ bin/bun-engine bench --runs 3 --json muse.json       # the running server: tok/s
 ### `--kv-host`: the big part of the KV cache in RAM
 
 ```bash
-bin/bun-engine build                                      # once: patches/llama.cpp/04
+bin/bun-engine llama build                                # once: patches/llama.cpp/04
 CARDS=0 bin/bun-engine muse --ctx 262144 --kv-host
 ```
 
@@ -228,7 +228,7 @@ follow `--kv`, so everything is `q4_0`.
 ## Q4_K with the boards
 
 ```bash
-bin/bun-engine build                          # llama.cpp that knows the model, and the FPGA plugin for it
+bin/bun-engine llama build                    # llama.cpp that knows the model, and the FPGA plugin for it
 bin/bun-engine download muse-q4k                   # Meta's Q4_K file, 15.7 GB
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 bin/bun-engine muse --dry-run              # shows the plan
@@ -288,7 +288,7 @@ CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --c
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
 Each answer is slower than alone; the total is higher ([estimates](../README.md#several-users-what-could-be-done)). Every user needs own KV cells on the
-GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `build`).
+GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `llama build`).
 
 ## How the boards compute it
 

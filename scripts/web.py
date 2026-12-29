@@ -24,6 +24,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
@@ -237,7 +239,7 @@ def follow_updates(stamp):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--port", type=int, default=ports.WEB)
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--lan", action="store_true", help="for other devices in the home network, too")
     ap.add_argument("--state", help="as a systemd service: writes here what \"bun-engine status\" wants to know")
@@ -259,6 +261,8 @@ def main():
             json.dump({"pid": os.getpid(), "start": start, "boot": boot, "port": a.port, "url": "http://127.0.0.1:%d" % a.port, "time": time.time(),
                        "command": shlex.join(sys.argv), "engine": None, "service": True}, f, indent=1)
         os.replace(a.state + ".new", a.state)
+    if a.state:  # what is to start with the PC; the tool knows whether that was done already. A process of its own: it goes on if this one ends
+        subprocess.Popen(CLI + ["autostart", "run"], stdin=subprocess.DEVNULL, start_new_session=True)
     threading.Thread(target=follow_updates, args=(os.stat(SELF).st_mtime_ns,), daemon=True).start()
     server.serve_forever()
 

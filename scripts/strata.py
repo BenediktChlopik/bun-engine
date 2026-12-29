@@ -58,6 +58,8 @@ import shutil
 import subprocess
 import sys
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
 from launchlib import SPEED, find_qwen, model_places  # noqa: E402
@@ -222,7 +224,7 @@ def options(muse=False):
     ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap.add_argument("--muse", action="store_true")
     ap.add_argument("--ctx", type=int, default=16384 if muse else 262144)  # Muse: the window of bin/bun-engine muse
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=ports.ENGINE)
     ap.add_argument("--main", type=int)
     ap.add_argument("--helpers", default="all")
     ap.add_argument("--experts", default="auto")

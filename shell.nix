@@ -7,7 +7,7 @@ let
   clangxx = pkgs.writeShellScriptBin "clang++" ''exec ${pkgs.clang}/bin/clang++ "$@"'';
 in
 (pkgs.mkShell.override { stdenv = cuda.backendStdenv; }) { # a compiler that nvcc accepts
-  packages = [ cuda.cudatoolkit pkgs.cmake pkgs.ninja pkgs.git pkgs.python3 pkgs.aria2 pkgs.curl clangxx ];
+  packages = [ cuda.cudatoolkit pkgs.cmake pkgs.ninja pkgs.git pkgs.python3 pkgs.aria2 pkgs.curl pkgs.bubblewrap clangxx ];
   CUDA_PATH = "${cuda.cudatoolkit}";
   # prebuilt programs (Strata's engine, Python wheels) look for the driver and libstdc++ here
   shellHook = ''

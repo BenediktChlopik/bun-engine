@@ -301,7 +301,7 @@ def command(a, plan, pinned, fpga, cpu):
         else:
             cmd += ["-b", str(a.ub)]
             say("note    : this engine lacks the equal time split: while one user's long prompt is read, the others get slow. "
-                "Run bin/bun-engine build again")
+                "Run bin/bun-engine llama build again")
     if layers:
         busy_cpu = bool(cpu) and not plan.misses  # layers whose experts llama.cpp computes on the CPU
         env.update(lib.board_env(a, threads, busy_cpu), BUN_ENGINE_LAYERS=",".join(map(str, sorted(layers))))

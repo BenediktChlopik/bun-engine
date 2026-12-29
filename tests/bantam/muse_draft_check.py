@@ -2,7 +2,7 @@
 """The draft options of muse.py end to end on the CPU: --draft-alpha (LibraSpec) and --lookup / --lookup-text / --lookup-session (the draft store).
 
 usage: muse_draft_check.py --bin LLAMA_BIN --work DIR [--gguf-py DIR]
-LLAMA_BIN holds llama-server, llama-fit-params and ggml-rpc-server of "bun-engine build" (patches/llama.cpp 05 and 06); gguf-py is llama.cpp's Python
+LLAMA_BIN holds llama-server, llama-fit-params and ggml-rpc-server of "bun-engine llama build" (patches/llama.cpp 05 and 06); gguf-py is llama.cpp's Python
 package (default: LLAMA_BIN/../../gguf-py; needs numpy). Makes a tiny random Muse Glimmer and tiny DFlash and DFlash2 draft models in DIR.
 A random model says nothing about speed. Exit code 0: every run writes the same tokens as llama-server alone, and the drafts behave.
 """

@@ -428,7 +428,7 @@ services). These are single smoke measurements of the server path, not the 3-rep
     runs at 16 – 18 tok/s with prefill at 91 – 94 tok/s. That is why the script looks for the model on an SSD path
     first. More free RAM has the same effect.
 - **Linux:** the server moves the hot weights into 2 MB pages when enough RAM is free (`--no-huge-weights` turns it off), reads the 16 table rows of a token at the
-  same time, and with `--expert-counts FILE` adds up which experts are chosen (`scripts/start_server.sh` does that; `bin/bun-engine board pack` uses it)
+  same time, and with `--expert-counts FILE` adds up which experts are chosen (`scripts/start_server.sh` does that; `bin/bun-engine fpga pack` uses it)
   ([measured](linux.md#what-changed)).
 - **Speculation.** `--spec-ngram K` verifies up to K draft tokens (copied from earlier context by n-gram match) in one
   batch; a draft is kept only when the token sampled from its own logits row equals it, so the output distribution is

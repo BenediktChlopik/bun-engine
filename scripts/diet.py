@@ -26,7 +26,6 @@ import argparse
 import array
 import collections
 import hashlib
-import hmac
 import http.client
 import json
 import math
@@ -49,6 +48,8 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
 import users  # noqa: E402  keys, hung-up clients
+import front  # noqa: E402  what the servers in front of an engine share
+import ports  # noqa: E402  every standard port, in one place
 
 EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engine", "embed"]  # the tests replace it
 PIECE = 1200  # characters of a passage, about 300 tokens
@@ -458,19 +459,12 @@ def server(address, port, url, diet, open_door, ahead=True):
             self.wfile.write(data)
 
         def allowed(self):
-            given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-            return open_door or any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
+            return open_door or front.key_name(self.headers, users.load_keys()) is not None
 
         def shut(self):
             """True, and the refusal sent, for what this server does not pass on: a web page of another site while no key is asked for, and
             everything of the engine but its API (to the engine we look like its owner at the PC itself)"""
-            if open_door and not users.this_pc(self.headers):
-                self.refuse(403, users.FOREIGN)
-            elif not users.passes(self.path):
-                self.refuse(404, "only the API goes through here (/v1/..., /health, /props); the engine's own pages are at its own address")
-            else:
-                return False
-            return True
+            return front.shut(self, open_door, api_only=True, refuse=type(self).refuse)
 
         def do_GET(self):
             if self.shut():
@@ -531,30 +525,21 @@ def server(address, port, url, diet, open_door, ahead=True):
 
         def passed_on(self):
             return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
-                | users.forwarded(self.client_address[0])
+                | front.forwarded(self.client_address[0])
 
         def relay(self, method, data, sent=0):
-            up = connect()
-            started, tail = False, b""
+            up, tail = connect(), [b""]
+
+            def piece(chunk):
+                tail[0] = (tail[0] + chunk)[-4096:]
+
             try:
-                up.request(method, base + self.path, data, self.passed_on())
-                r = users.answer_for(self.connection, up)
-                if not r:
-                    return  # the program hung up; closing our side stops the engine
-                self.send_response(r.status)
-                self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
-                self.end_headers()
-                started = True
-                while chunk := r.read1(65536):
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
-                    tail = (tail + chunk)[-4096:]
-                used = re.findall(rb'"prompt_tokens"\s*:\s*(\d+)', tail)
-                if sent and used and r.status == 200:
+                status = front.pass_back(self, up, method, base + self.path, data, self.passed_on(), piece)
+                used = re.findall(rb'"prompt_tokens"\s*:\s*(\d+)', tail[0])
+                if sent and used and status == 200:
                     diet.learn(sent, int(used[-1]))
-            except (OSError, http.client.HTTPException) as e:
-                if not started:
-                    self.refuse(502, "no answer from the model at %s (%s)" % (url, e))
+            except front.NoAnswer as e:
+                self.refuse(502, "no answer from the model at %s (%s)" % (url, e))
             finally:
                 up.close()
 
@@ -614,11 +599,11 @@ def main(argv):
     ap.add_argument("--url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--budget", type=int, default=16384)
     ap.add_argument("--share", type=int, default=25)
-    ap.add_argument("--port", type=int, default=8088)
+    ap.add_argument("--port", type=int, default=ports.DIET)
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-ahead", action="store_true")
-    ap.add_argument("--embed-port", type=int, default=8081)
+    ap.add_argument("--embed-port", type=int, default=ports.EMBED)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     if a.budget < 2048 or not 0 <= a.share <= 75:

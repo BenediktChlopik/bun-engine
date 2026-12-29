@@ -4,7 +4,7 @@
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 
-> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 50 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
+> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 49 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
 > 6 GB of video memory each. **All speeds were measured by a user (gredo11dev) or by others; we have no graphics card.**
 
 [At a glance](#at-a-glance) · [Pick your setup](#-pick-your-setup) · [Start](#-start) · [Installation](#-installation) · [Commands](#-dashboard-and-command-line) · [Pool](#-several-models-the-pool) · [Speed](#speed-summary-current-estimates) · [Bottlenecks](#bottlenecks) ·
@@ -61,7 +61,7 @@ All run as `bin/bun-engine <command>`.
 | You want | Commands | More |
 |---|---|---|
 | **Qwen4 on one GTX 1660, RTX 2060 or RTX 3060** | `download UD-IQ3_XXS`, `rusting build`, `start qwen`, later `rusting tune` | [guide](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window), [RTX 2060](#with-the-rtx-2060), [engine](#rustingstrata-the-standard-engine) |
-| **Muse on one RTX 3060** | `build`, `download muse-iq3`, `start muse --llama` | [guide](docs/muse.md#one-rtx-3060-alone) |
+| **Muse on one RTX 3060** | `llama build`, `download muse-iq3`, `start muse --llama` | [guide](docs/muse.md#one-rtx-3060-alone) |
 | Both models, one at a time | `download muse`, `pool mode bundled`, `start pool`, `pool switch muse` | [pool](#pool-qwen-muse) |
 | **Two small cards in one PC** | `start qwen`: a free second card joins by itself | [one model on both, or one on each](#rusting-two-cards) |
 | **Two PCs, two chats at once** | `pool add laptop --url http://...`, `pool add both --among laptop,qwen` | [one address for both](#rusting-two-pcs) |
@@ -85,10 +85,10 @@ All run as `bin/bun-engine <command>`.
 
 | Engine | Start it with | Runs | Needs | Version |
 |---|---|---|---|---|
-| 1. [RustingStrata](#rustingstrata-the-standard-engine), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 50 patches |
-| 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
+| 1. [RustingStrata](#rustingstrata-the-standard-engine), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 49 patches |
+| 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `llama build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
-| 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `build-host`, 32 GB of RAM | TritFabric + 5 patches |
+| 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |
 
 [Which engine `start` takes](#which-engine-start-takes) · [every option](#which-setup-fits) · [exact versions](#recorded-versions-29-december-2026)
 
@@ -132,7 +132,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 - **16 GB of RAM are tight:** about 12 GiB of the model have to stay in RAM beside the card. What does not fit is read from the SSD again. On the laptop with 15.4 GB, 4 to 5 GiB of swap were in use, and it still wrote 36 tok/s.
   Close other programs; [what else helps](#bottlenecks).
 - **After every update:** `git pull && git submodule update --init`, then `rusting build`. With several PCs [one of them is enough](#one-build-for-all-pcs).
-- **On llama.cpp instead:** `build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
+- **On llama.cpp instead:** `llama build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
 - **It does not start?** `logs qwen`, then [troubleshooting](#9-troubleshooting). A first try: `start qwen --plain`.
 
 **Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: `bun-engine measure rusting` writes `runs/measure/rusting.md`, `bun-engine logs --day` counts a day of real use ([other steps](#adding-a-result)).
@@ -140,7 +140,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 **One RTX 3060 alone, the most tok/s for Muse:** 3 bit with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model); untested with our build):
 
 ```bash
-bun-engine build && bun-engine download muse-fast     # 13.5 GB
+bun-engine llama build && bun-engine download muse-fast     # 13.5 GB
 CARDS=0 bun-engine muse --fast --ctx 16384
 ```
 
@@ -203,7 +203,7 @@ bin/bun-engine start qwen --dry-run                    # check: "card    :" says
 bin/bun-engine start qwen                              # check: "ready   : http://127.0.0.1:8080/v1"; the window is 256K by itself
 ```
 
-**On another engine:** `start qwen --llama` (llama.cpp, after `build`), or Strata, which needs no Rust and no CUDA toolkit, but about 3 GB more on the disk:
+**On another engine:** `start qwen --llama` (llama.cpp, after `llama build`), or Strata, which needs no Rust and no CUDA toolkit, but about 3 GB more on the disk:
 
 ```bash
 bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
@@ -248,7 +248,7 @@ bin/bun-engine pool                                    # what there is and what 
 - **The address is port 8000**, not 8080. A request for the model that is not loaded gets HTTP 503; it does not load it.
 - **Muse is slow on a 6 GB card:** on llama.cpp by our estimate 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it, at 16K. On RustingStrata nobody has measured or estimated it, and it has [limits](#rusting-muse).
   Muse has never run here with the real file.
-- **Muse on llama.cpp instead** (`bin/bun-engine build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
+- **Muse on llama.cpp instead** (`bin/bun-engine llama build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
 - **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
 - **In the pool both run on RustingStrata,** Qwen4 with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
   Strata: [how](#pool-engines). A pool file from before 29 December keeps its engine until you run `pool mode` again.
@@ -385,7 +385,7 @@ Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file
 
 ```bash
 git submodule update --init
-bin/bun-engine build                             # needs the CUDA toolkit
+bin/bun-engine llama build                       # needs the CUDA toolkit
 bin/bun-engine download muse                          # ternary hybrid
 CARDS=0 bin/bun-engine start muse --llama --dry-run           # check: a plan, no error
 CARDS=0 bin/bun-engine start muse --llama --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
@@ -432,7 +432,7 @@ With more cards add `--main N` to `setup`, and `--main N --helpers none` to `sta
 **Muse, 3 bit.** Ask the human before the download (11.1 GB). Keep other programs off the card.
 
 ```bash
-bin/bun-engine build                                   # check: no error at the end
+bin/bun-engine llama build                             # check: no error at the end
 bin/bun-engine download muse-iq3                       # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
 CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
@@ -541,13 +541,13 @@ If an update broke something, go back:
 ```bash
 git log --oneline -- third_party patches        # find the last commit that worked
 git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llama.cpp third_party/strata third_party/rustingstrata third_party/tritfabric
-bin/bun-engine build && bin/bun-engine strata setup
+bin/bun-engine llama build && bin/bun-engine strata setup
 ```
 
 ### 3. Build (host-only, always)
 
 ```bash
-bin/bun-engine build-host          # fetches TritFabric, puts patches/tritfabric on it, builds into build-linux/
+bin/bun-engine fpga build          # fetches TritFabric, puts patches/tritfabric on it, builds into build-linux/
 ```
 
 - Further words are cmake options, the same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
@@ -631,16 +631,16 @@ Make the weight images for this PC. Board and CPU compute every matrix together;
 Needs `models/.../AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` (section 4), `ninja -C build-linux`, and about 11 GB of free disk space per board.
 
 ```bash
-CARDS=1 bin/bun-engine board plan       # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
-CARDS=1 bin/bun-engine board rank       # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: board rank FILE FILE
-CARDS=1 bin/bun-engine board pack       # check: the last line starts with "ready"
-CARDS=1 bin/bun-engine board tune       # board bound, no server running, 15 minutes. check: the last line starts with "result"
+CARDS=1 bin/bun-engine fpga plan       # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
+CARDS=1 bin/bun-engine fpga rank       # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: fpga rank FILE FILE
+CARDS=1 bin/bun-engine fpga pack       # check: the last line starts with "ready"
+CARDS=1 bin/bun-engine fpga tune       # board bound, no server running, 15 minutes. check: the last line starts with "result"
 ```
 
 - Report the whole output of `plan` and `tune`; all measurements are in `runs/board-tune.log`.
 - Without `--alone` the shares are for half of the CPU, as `dual` divides it. If the board server is to run alone, use `--alone` with every command.
 - `rank` counts which experts the model uses, because one board holds only about half of them. The server goes on counting in `runs/oracle/hotness_own.json`; a new
-  `board pack` after some days of use can be a little faster. Without it every layer keeps the same number of experts on the board.
+  `fpga pack` after some days of use can be a little faster. Without it every layer keeps the same number of experts on the board.
 - Several boards: `CARDS=N` with every command. All experts fit then, so `rank` is not needed.
 
 Run (the script uses the board automatically when one is bound to vfio-pci and the images exist; it reads their settings from `server.args` next to them):
@@ -860,7 +860,7 @@ Our own engine, written in C++: [TritFabric](https://github.com/flufy3d/TritFabr
 [answers worse](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)), on FPGA 1768 boards, or without a board on the CPU alone. It was called `host` before; `start host` still works.
 
 ```bash
-bin/bun-engine build-host                 # once; clang 17 or newer, cmake, ninja
+bin/bun-engine fpga build                 # once; clang 17 or newer, cmake, ninja
 bin/bun-engine download aitherzeal        # 23.5 GB, ask first
 bin/bun-engine start fpga --dry-run       # check: a command, no error
 bin/bun-engine start fpga                 # check: "ready   : http://127.0.0.1:8080/v1"
@@ -946,9 +946,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   It judges by one turn of an agent (4,000 tokens read, 500 written), so reading and writing count together, and says at the end whether **30 tok/s
   writing and 300 reading** are reached. Gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata).
 
-  **It looks at speed only.** A setting is dropped if writing behind a long prompt gets more than about 3 % slower, or reading 5 to 10 %. What changes the answers noticeably is told, not taken, and `rusting check`
-  compares the answers afterwards; it does not judge whether they are good. **Not measured at all:** RAM and swap (only a warning when the figures jump), power, heat, how long the engine takes to start, and whether the
-  PC stays usable meanwhile. With 16 GB of RAM the first one matters: a setting can win by a little and swap more.
+  **It looks at speed, and at the RAM** (since 29 December). A setting is dropped if writing behind a long prompt gets more than about 3 % slower, or reading 5 to 10 %. While a setting is measured the tuner also counts how
+  often the PC had to wait for the SSD because something was not in the RAM (weights dropped from the file cache, or the swap). A setting that is as fast and waits far less often is kept (less than two thirds as often,
+  and by 2,000 waits); one that is faster by under 3 % and waits far more often is not. The count is of the whole PC, so close other programs. What changes the answers noticeably is told, not taken, and `rusting check`
+  compares the answers afterwards; it does not judge whether they are good. **Not measured:** power, heat, how long the engine takes to start, and whether the PC stays usable meanwhile.
 
   **How long it takes** (changed on 29 December, after a full run on an RTX 2060 took [4 hours for 105 starts](#rtx-2060-measured) and about 95 of them changed nothing):
 
@@ -1399,7 +1400,7 @@ a loop. Our [patch 43](RUSTING_PATCHES.md) does. The rules come from papers ([re
 | the thinking repeats itself | one block 4 times back to back over 256 tokens, or 90 % of the last 2,048 tokens as before (also a loop with a counter in it) | the thinking is closed, the answer follows |
 | the answer repeats itself | the same over 1,024 tokens, or 95 % of the last 8,192 | the answer ends as at its token limit (`length`) |
 | a tool call repeats itself inside, such as a file full of zeros | only word for word, over 4,096 tokens | ends too |
-| the agent makes the same call for the same result, 3 times since your last message and without a change in between | from the chat that the program sends | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
+| the agent makes the same call for the same result ([more](#agents-in-circles)) | from the chat that the program sends: 3 times since your last message, without a change in between | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
 | the thinking turns in other words | words of doubt ("wait", "maybe") and how unsure the model is | nothing: no cheap rule is proven. `--thinking-budget` is the brake |
 
 ```bash
@@ -1412,10 +1413,10 @@ bin/bun-engine start rusting --loop-guard redraw    # looping thinking first sta
 - **Count first.** If one reply in fifty really loops, a rule that is wrong once in a hundred is wrong at every third alarm. `log` shows on your own chats whether it is right.
 - **`redraw` throws the thinking away,** up to all that was written so far, and writes it again. It brought 104 instead of 89 of 130 coding tasks with a model cut down hard ([2611.20419](https://arxiv.org/abs/2611.20419)), at the price of
   time. A program that reads along sees both tries, and its next turn reads that reply again.
-- **For one request:** `"loop_guard": "act"` (or `"redraw"`, `"log"`, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
+- **For one request:** `"loop_guard": "act"` (or the other words of the switch, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
 - **`--count-term 1`** (`"count_multiplier": 1`): a penalty against loops of short lines, as in lists and JSON, which DRY lets through. Alone it cost next to no accuracy in the paper ([2610.24715](https://arxiv.org/html/2610.24715)); DRY cost a small
   thinking model 14 points in maths. How strong it was there we did not find: 1 is a guess, so it is off.
-- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. Muse and DeepSeek have no guard.
+- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. With Muse and DeepSeek only [an agent's calls](#agents-in-circles) are looked at, not the reply.
 - Off: `start rusting --loop-guard off`.
 
 ###### A program hangs up
@@ -1440,29 +1441,28 @@ You close the chat window, or a coding agent gives up after some minutes and ask
 <a id="agents-in-circles"></a>
 ###### An agent goes in circles
 
-A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server now notices it by itself
-([patch 45](RUSTING_PATCHES.md), after [a paper on finding such cycles](https://arxiv.org/abs/2511.10650)): the same calls, with the same arguments and results that say the same, three times in a row.
+A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server notices it by itself, from the chat that the program
+sends. It belongs to the same switch, [`--loop-guard`](#replies-that-go-in-circles) ([patch 43](RUSTING_PATCHES.md)); `--cycles` and patch 45, which did a part of this until 29 December, are gone.
 
-**Two rules look at tool calls,** both only tell unless you ask for more:
-
-| | [`--loop-guard`](#replies-that-go-in-circles) (patch 43) | `--cycles` (patch 45) |
-|---|---|---|
-| sees | one call that comes back with **exactly** the same result, not after a change and not while something is waited for | also circles of **several** calls (test, read, test, read), and results that are only **alike** (another time stamp) |
-| can do | refuse the call while the model writes it | tell the model why, or end the agent's turn |
-| false alarms | fewer, by its stricter rule | more to be expected; nobody has counted either |
-
-| `start rusting ...` | What happens |
+| What it notices, three times | Example |
 |---|---|
-| nothing, or `--cycles report` | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats`. **No answer changes** |
-| `--cycles note` | the model is told, too: a sentence behind the last tool result |
-| `--cycles end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
-| `--cycles off` | nobody looks |
+| the same calls in a row, one or up to 8 of them, with the same arguments and results that **say the same** | test, read, test, read, test, read; also with another time stamp |
+| one call with **exactly** the same result, with only looking around in between. Not after a change, and not while something is waited for | the same file read again between other files |
 
-- **First structure, then meaning,** as in the paper. Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
+| `start rusting --loop-guard ...` | What happens |
+|---|---|
+| `log` (set by itself) | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats` and in `logs --day`. **No answer changes** |
+| `act` or `redraw` | the call of the second row cannot be ended once more in this reply, so the model adds an argument or does something else |
+| `note` | the model is told: a sentence behind the last tool result. In tests with other small models such a hint hardly helped ([2610.19376](https://arxiv.org/abs/2610.19376)) |
+| `end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
+| `off` | nobody looks, also not at the replies |
+
+Several with commas: `--loop-guard act,end`. What counts as a circle: `--loop-guard log,rounds=5,similar=0.9` = after 5 rounds, results at least 90 % alike.
+
+- **First structure, then meaning,** as in [the paper on finding such cycles](https://arxiv.org/abs/2511.10650). Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
 - **Ours is different in two ways:** it looks while the agent runs, not afterwards, and it compares words and pairs of words instead of asking a second model. So it needs no memory on the card, but does not notice when the same thing is said in other words.
-- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. Who polls a running job on purpose does the same call often, too. That is why it only reports unless you ask for more.
-- **Set by hand:** `--set STRATA_CYCLES=2,5,0.9` = tell the model, after 5 rounds, steps at least 90 % alike.
-- Tried with a made-up agent and a tiny model on a simulated card: on `report` the replies are the same as without. Never with a real agent.
+- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. That is why it only reports unless you ask for more.
+- Before the two switches became one, tried with a made-up agent and a tiny model on a simulated card: the replies were the same as without while it only reported. Since then only unit tests. Never with a real agent.
 
 ###### Early exit, router, reading ahead: what works without training
 
@@ -1484,7 +1484,8 @@ bin/bun-engine rusting ahead --files ~/project                    # port 8091: p
 curl -s http://127.0.0.1:8091/ahead                               # guesses right and wrong, seconds to the first word after each
 ```
 
-It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). [`diet`](#chats-without-an-end) reads ahead in its own way (the next, shortened version of the chat): use one of the two in
+front of an engine; the two behind each other are not tried. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
 A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
 It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
@@ -1801,8 +1802,8 @@ takes about 1 % of the time of a 22K prompt and perhaps 10 % at a full 256K (our
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222), IQ4_XS, 2K prompt). Bigger pieces take room from the experts: on a GTX 1660 SUPER 4096 read hardly faster than 2048 and wrote slower. `rusting tune` tries it.
 - **RTX 2060 with Strata:** two switches for RTX 20 cards are not among its defaults: `--set STRATA_PREFILL_CPU_SHARE_MAX=6144 --set STRATA_PREFILL_CPU_SHARE_NT=32`. On an RTX 2060 SUPER they took
   a 30K prompt from 20.1 to 19.1 s (single runs, [#10236](https://github.com/Niko1221/Strata/issues/10236)).
-- **llama.cpp on an RTX 2060:** our `build` compiles for GTX 10 and RTX 30 (`61-virtual;80-virtual`). That is right for a GTX 1660, where a build for its own generation read about five times slower
-  ([#30524](https://github.com/ggml-org/llama.cpp/issues/30524)), but an RTX 2060 then probably runs without its tensor cores. Compare `bin/bun-engine build -DCMAKE_CUDA_ARCHITECTURES=75`.
+- **llama.cpp on an RTX 2060:** our `llama build` compiles for GTX 10 and RTX 30 (`61-virtual;80-virtual`). That is right for a GTX 1660, where a build for its own generation read about five times slower
+  ([#30524](https://github.com/ggml-org/llama.cpp/issues/30524)), but an RTX 2060 then probably runs without its tensor cores. Compare `bin/bun-engine llama build -DCMAKE_CUDA_ARCHITECTURES=75`.
 - **Agents:** add to the chat, never rewrite it. Deleting old tool output saved 33 % of the prompt but six times more text had to be read again, and 26 instead of 29 of 100 tasks were solved
   ([2610.34763](https://arxiv.org/abs/2610.34763) ★). Shorten tool output before it enters the chat.
 
@@ -1871,7 +1872,7 @@ cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or
 ```bash
 git submodule update --init
 scripts/gpu_driver.sh           # check: last line "result    ready"; otherwise ask the human before: scripts/gpu_driver.sh install
-bin/bun-engine build             # check: the last line starts with "BUN_ENGINE:"
+bin/bun-engine llama build       # check: the last line starts with "BUN_ENGINE:"
 bin/bun-engine split-model       # MODEL=... if the GGUF is elsewhere
 CARDS=0 bin/bun-engine run --dry-run      # check: a line "plan    : AitherZeal ..."
 CARDS=0 bin/bun-engine run       # GPU + CPU experts; test it with the curl command of section 5
@@ -1891,8 +1892,8 @@ Newer Bantam: `bin/bun-engine update` (goes back by itself if the new version do
 
 #### Find the fastest settings (do this first on real hardware)
 ```bash
-bin/bun-engine build                   # check: the GPUs are listed at the end
-CARDS=0 bin/bun-engine tune            # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
+bin/bun-engine llama build             # check: the GPUs are listed at the end
+CARDS=0 bin/bun-engine llama tune      # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
 runs/bantam/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
 ```
 Every try loads the model again. Report the whole output and `runs/bantam/tune.json` to the human; the log of the last try is
@@ -1909,7 +1910,7 @@ CARDS=1 bin/bun-engine cluster                # OpenAI-compatible API on 127.0.0
 #### Several people at the same time (serve)
 Ask the human before you open a port to the network: plain HTTP, no encryption.
 ```bash
-bin/bun-engine build                                          # needed once after an update: contains the equal time split
+bin/bun-engine llama build                                    # needed once after an update: contains the equal time split
 bin/bun-engine users add NAME                                      # one key per person; hand it over privately
 CARDS=0 bin/bun-engine serve --users 4 --mtp --dry-run             # check: "users   : 4 at a time" and no note about a missing time split
 CARDS=0 Q4_HOST=<LAN address> bin/bun-engine serve --users 4 --mtp      # check: "ready   : http://..."
@@ -1923,7 +1924,7 @@ need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of fr
 main path ([Muse ternary on one RTX 3060](#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)); Q4_K is the
 [second option](#second-option-on-one-rtx-3060-12-gb-muse-glimmer-q4_k).
 ```bash
-bin/bun-engine build                     # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
+bin/bun-engine llama build               # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
 bin/bun-engine download muse-q4k
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 bin/bun-engine start muse --dry-run   # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
@@ -1938,7 +1939,7 @@ A small model beside the chat model, [Qwen3-Embedding-0.6B](https://huggingface.
 with a small stand-in model only, not yet with this one.
 
 ```bash
-bin/bun-engine build                                    # if not done already
+bin/bun-engine llama build                              # if not done already
 bin/bun-engine download embed                                # check: "checksum ok"
 bin/bun-engine start embed                                   # check: "ready   : http://127.0.0.1:8081/v1/embeddings"
 curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
@@ -1961,6 +1962,21 @@ Read on 29 December 2026, nothing of it measured here. In short: embeddings help
 | **JEPA losses while fine-tuning** | [LLM-JEPA](https://arxiv.org/abs/2509.14252) reports clear gains. [A later audit](https://arxiv.org/abs/2605.15394) of 22 added training goals, JEPA among them, found none that holds up statistically (Llama 3.2 1B) | nothing to gain for a finished Qwen4 on these PCs. More: [research notes](<research_notes/JEPA Nutzen für bun engine/02_llm_inference.md>) |
 
 For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
+
+#### Several agents on one goal
+
+`crew` lets one Qwen4 work as several agents at once: each is a user of the same server. The model splits the goal into tasks, a solver ([CP-SAT](https://github.com/google/or-tools)) decides what runs when on the server's places,
+and the last task joins the results. **Tried with a stand-in for the model only.**
+
+```bash
+bin/bun-engine start rusting --users 4
+bin/bun-engine crew "Compare three ways to back up a home server and recommend one"
+```
+
+- **Look at the plan first:** `--plan` only shows it; change `plan.json` in the printed folder, then `crew --continue`. A plan of your own: `--file` ([form](scripts/crew.py)). `--continue` also goes on after an error or Ctrl-C.
+- **The agents only write text.** They open no files, run no commands and look nothing up.
+- **What it can gain:** several chats at once write more in total ([129 tok/s with 8](#rtx-2060-measured) on an RTX 2060), each one slower than alone. Tasks that all wait for each other gain nothing.
+- **OR-Tools is optional** (`pip install ortools`, NixOS `python3Packages.ortools`). Without it the task with the longest way behind it goes first. In 60 made-up plans of 2 to 9 tasks the solver ended earlier in 6, never later.
 
 #### Chats without an end
 
@@ -2096,6 +2112,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
 | `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
+| `autostart NAME [options]`, `autostart off NAME` | this server starts with the PC; needs `web install` |
 | `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
 | `strata`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
@@ -2126,7 +2143,7 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 
 | | RustingStrata (standard) | llama.cpp | Strata |
 |---|---|---|---|
-| first | `rusting build` | `build` | `strata setup` |
+| first | `rusting build` | `llama build` | `strata setup` |
 | one model | `pool add qwen` | `pool add qwen --llama` | `pool add qwen --engine strata` |
 | the whole file, with Muse | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
 | only this time | | `start pool --llama` | |
@@ -2219,7 +2236,7 @@ PC without one, or take the pure file.
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below), and its free memory: `nvidia-smi --query-gpu=memory.free --format=csv`.
 2. Build, download and run:
 ```bash
-bin/bun-engine build                                     # needs the CUDA toolkit; check: no error at the end
+bin/bun-engine llama build                               # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # if it is still set, muse would run that file
 bin/bun-engine download muse                                  # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
@@ -2254,7 +2271,7 @@ Needs about 24 GB RAM (more than the 16 GB target PC has) and the CUDA toolkit. 
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below).
 2. Build and download:
 ```bash
-bin/bun-engine build                         # check: no error at the end
+bin/bun-engine llama build                   # check: no error at the end
 bin/bun-engine download muse-q4k                  # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 ```
@@ -2320,7 +2337,7 @@ bin/bun-engine start pool                                 # check: "ready   : qw
   before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
 ```bash
-bin/bun-engine build                                          # check: no error at the end
+bin/bun-engine llama build                                    # check: no error at the end
 bin/bun-engine download muse-fast                                  # check: "checksum ok" twice
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384
@@ -2343,7 +2360,7 @@ uses that file.
 not have: [`shell-glimmer.nix`](shell-glimmer.nix) takes it from nixos-26.05 and changes nothing on the system. Ask the human before the download (12.6 GB).
 ```bash
 nix-shell shell-glimmer.nix                         # once, to build (NixOS; elsewhere: CUDA 13, cmake, OpenSSL, Python with jinja2 and tokenizers)
-bin/bun-engine build-glimmer15                      # check: the line starting with "built   :"
+bin/bun-engine glimmer15 build                      # check: the line starting with "built   :"
 bin/bun-engine download muse-glimmer15              # check: "checksum ok" twice
 exit
 bin/bun-engine start muse --glimmer15 --dry-run     # check: "on card" names the number of the RTX 3060
@@ -2414,7 +2431,7 @@ done                            # check: a sensible answer from each
 
 #### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
-section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `bin/bun-engine build`. The expert-only
+section 6 (boards bound, `fpga pack` done) and for the GPUs either Strata (section 7a, recommended) or `bin/bun-engine llama build`. The expert-only
 images of `bin/bun-engine pack` do not work here.
 ```bash
 CARDS=1 bin/bun-engine dual --strata --dry-run      # check: two "command" lines, no CPU number in both "taskset" lists, no "note"
@@ -2425,19 +2442,19 @@ CARDS=1 bin/bun-engine dual --ctx 65536             # the same with llama.cpp on
 Window of the board server: 65536 tokens; `CTX=131072` in front of the command costs about 2 % of its speed (measured by the original project).
 
 If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half), the same number for
-`board pack` and `board tune`, because the shares depend on it.
+`fpga pack` and `fpga tune`, because the shares depend on it.
 
 ##### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
 Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
 same engine. The laptop does not need the model file.
 ```bash
 # laptop (no board in use):
-bin/bun-engine build
+bin/bun-engine llama build
 bin/bun-engine worker <laptop LAN address>
 # main PC (two GPUs):
-bin/bun-engine build
+bin/bun-engine llama build
 CARDS=0 bin/bun-engine cluster --rpc <laptop LAN address>:50052 --mtp --dry-run      # check: an "RPC0" line with the laptop's GPU
-CARDS=0 bin/bun-engine tune --rpc <laptop LAN address>:50052                         # also measures without the laptop
+CARDS=0 bin/bun-engine llama tune --rpc <laptop LAN address>:50052                         # also measures without the laptop
 ```
 With `--rpc` the other GPUs (the laptop too) hold fixed layers with their experts, and only the main GPU caches experts, so that no expert
 crosses the network. The link has no login and no encryption: ask the human before opening the port, trusted LAN only.
@@ -2453,7 +2470,7 @@ since 27 December (nvcc 13.0, sm_75) and has never run on a card**: report error
 GPU only, no boards yet (host + GPU; `--gpu` without `--fpga`):
 
 ```bash
-bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
+bin/bun-engine fpga build -DBUN_ENGINE_CUDA=ON
 BACKEND=gpu scripts/start_server.sh fg
 ```
 At start-up it prints `[gpu] balance: host ... GPU ... -> share ...` (it measures both and balances the row split so they
@@ -2462,7 +2479,7 @@ finish together; `GPU_SHARE=0.8` forces a fixed share). Boards later: see below.
 With boards (the GPU is an additional shard):
 
 ```bash
-bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
+bin/bun-engine fpga build -DBUN_ENGINE_CUDA=ON
 build-linux/fpga_pack_weights ... --out-dir runs/fpga-images-rebal --cards 3 --gpu-weight 5
 GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh fg
 ```
@@ -2496,7 +2513,7 @@ machines without a board).
 | Very slow first tokens | Model on HDD or cold page cache. Move to SSD; wait for warm-up. |
 | `IOMMU inactive` | VT-d off in BIOS or kernel lacks `intel_iommu=on`; needs a reboot (human). |
 | `no 1172:E003 device found` | Bitstream not loaded / no warm reboot after loading / board not seated. |
-| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine board pack` again; it still runs, but starts slowly. |
+| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine fpga pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
 | `strata build` on a GTX 16: `multiple definition of tu11x_m16n8k8_f16_call` | A checkout from before the fix (pull request 29): `git pull`, then `bin/bun-engine strata build` again. |
@@ -2644,7 +2661,7 @@ with the GPU. A [new core](#new-fpga-core-the-whole-model-on-the-boards) is in w
 
 - Boards and CPU compute every matrix together. With one board and all of an i7-5820K the original project measured 20-21 tok/s. Here the boards get half of
   the CPU, counted as 60 to 100 % of that one.
-- **`board pack` and `board tune`** divide the work so that neither side waits: with half of that CPU's speed 13 instead of 11 tok/s (estimate; the
+- **`fpga pack` and `fpga tune`** divide the work so that neither side waits: with half of that CPU's speed 13 instead of 11 tok/s (estimate; the
   [model](docs/multicard.md#speed-estimate) is within 4 % of nine settings measured on a real board).
 - Both servers share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
 
@@ -2693,11 +2710,11 @@ Every step with its check: [this guide](#7a-nvidia-gpus-with-strata).
 
 ```bash
 scripts/gpu_driver.sh                    # checks card, driver and toolkit
-bin/bun-engine build                     # llama.cpp and the boards' plugin
+bin/bun-engine llama build               # llama.cpp and the boards' plugin
 bin/bun-engine download UD-IQ3_XXS       # ~28 GB
 bin/bun-engine download dflash2          # small draft model (optional)
 
-CARDS=0 bin/bun-engine tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+CARDS=0 bin/bun-engine llama tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
 runs/bantam/start-tuned.sh               # starts that one
 ```
 
@@ -2740,7 +2757,7 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 - `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). With the Q4_K file the boards make the total grow with the users.
 - While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
 - `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
-- After an update run `bin/bun-engine build` again.
+- After an update run `bin/bun-engine llama build` again.
 
 ##### FPGAs
 
@@ -2753,9 +2770,9 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 5. **`dual` and boards without a GPU** need AitherZeal and images made for your CPU:
 
    ```bash
-   bin/bun-engine board rank        # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
-   bin/bun-engine board pack        # measures the CPU, writes about 5.5 GB per board
-   bin/bun-engine board tune        # measures the real board, corrects the shares, keeps what is faster
+   bin/bun-engine fpga rank        # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
+   bin/bun-engine fpga pack        # measures the CPU, writes about 5.5 GB per board
+   bin/bun-engine fpga tune        # measures the real board, corrects the shares, keeps what is faster
    ```
 
 Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
@@ -2792,7 +2809,7 @@ python3 benchmarks/cache_sim.py sim TRACE --cache 22%             # expert cache
 python3 benchmarks/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 benchmarks/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 benchmarks/estimate_strata.py                             # speed model for Strata, compared with published runs
-bin/bun-engine board table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
+bin/bun-engine fpga table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
 bin/bun-engine lora compare tasks.jsonl --json result.json     # tasks with and without a LoRA adapter (docs/lora.md)
 ```
 
@@ -2805,8 +2822,8 @@ Which drafts work together with the boards: [table](docs/bantam.md#which-combina
 - **Very slow answers:** model on a hard disk or too little RAM: use an SSD, close other programs
 - **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
 - **`IOMMU inactive`:** VT-d is off or the kernel option is missing
-- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `board pack`
-- **`image cache ... is not usable`:** `bin/bun-engine board pack` again, and start with the same `CARDS`
+- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `fpga pack`
+- **`image cache ... is not usable`:** `bin/bun-engine fpga pack` again, and start with the same `CARDS`
 
 More: [troubleshooting](#9-troubleshooting).
 
@@ -2875,15 +2892,15 @@ bun-engine bench                  # tok/s of the running server
 | Server (`start NAME`) | Port | What it is | Needs first |
 |---|---:|---|---|
 | `qwen` | 8080 | Qwen4 on RustingStrata | `download UD-IQ3_XXS`, `rusting build` |
-| `muse` | 8080 | Muse Glimmer on RustingStrata; `--llama`: on llama.cpp | `rusting build` (`--llama`: `build`), `download muse` |
+| `muse` | 8080 | Muse Glimmer on RustingStrata; `--llama`: on llama.cpp | `rusting build` (`--llama`: `llama build`), `download muse` |
 | `share` | | this PC's card for another PC, while nobody plays ([how](#the-gaming-pc-helps-while-nobody-plays)) | `rusting build`, the model file |
-| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
-| `cluster` | 8080 | one model on several GPUs and boards | `build`, `download` |
+| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `llama build` (CUDA), `download` |
+| `cluster` | 8080 | one model on several GPUs and boards | `llama build`, `download` |
 | `ternary MODEL` | 8080 | a ternary GGUF | `ternary build`, `ternary download ORG/REPO` |
-| `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `build-host`, its model |
-| `embed` | 8081 | embeddings | `build`, `download embed` |
+| `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `fpga build`, its model |
+| `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
-| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `build`, `download embed`, a model that runs |
+| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `llama build`, `download embed`, a model that runs |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -2892,14 +2909,14 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 |---|---|
 | See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `fpga` |
 | Fetch models | `download NAME` (`help download` lists the names) |
-| Build | `rusting build`, `build` (llama.cpp), `strata build`, `build-glimmer15`, `build-host` |
-| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `tune` (cluster) |
+| Engines: `rusting`, `llama`, `strata`, `fpga`, `glimmer15` | all with the same words: `ENGINE build`, `run`, `tune`, `check` (`glimmer15`: the first two). `help ENGINE` lists the others. `build ENGINE` works too |
+| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Two PCs as one | `cluster --rusting me@laptop` (Qwen4), `cluster --deepseek` |
-| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act`, `--cycles note\|end`; `start diet` |
+| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet` |
 | Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
-| FPGA boards | `split-model`, `pack`, `check`, `layers`, `board pack\|tune\|plan`, `dual` |
+| FPGA boards | `fpga plan\|rank\|pack\|tune\|table`, `dual`; behind llama.cpp `split-model`, `pack`, `llama check`, `layers` |
 | Extras | `lora`, `trunk4`, `update` |
 
 Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`: `bun-engine help run` lists them.
@@ -2915,12 +2932,14 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
+![The dashboard: Qwen4 reads a prompt, with its speed, what is left and how full the window is; below it the models to start and the pool](docs/media/web-ui.png)
 
-*Example data: stand-in servers and a made-up GTX 1660, not a real run.*
+*Example data: a stand-in server and a made-up GTX 1660, not a real run. The numbers are invented.*
 
 - **Top:** the video memory of each card.
-- **Servers:** every server of the table above, with a field for your own options, **Start**, **Stop** and **Log**. **Check** shows the plan without starting.
+- **Running:** what runs is on top, and what it does right now: reading (tok/s, how much is left), writing (tok/s) or waiting, and how full the window is. While a model loads: the last line of its log.
+- **Start a model:** Muse and Qwen4; the other servers of the table above are behind **More servers**. **Options** has a field for your own, **Check** (the plan, without starting) and **Start with the PC**.
+- **At the bottom** the answer to your last tap; **Details** shows all of it.
 - **Pool:** start, stop, reload its file. Add models (also a copy of one), load, unload, switch and remove them. **Run these** loads the picked ones and unloads the rest, after a question.
 - **Card pools:** name a group of cards and use it for models.
 - **Below:** the hardware report, what the last command answered, and the logs.
@@ -2942,6 +2961,15 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 - **It comes back by itself** after a crash and when you log in. Already when the PC starts: `sudo loginctl enable-linger $USER`; the command tries it and says if it is still missing.
 - **The models are independent of it.** What you start from the page keeps running when the page restarts or crashes. A plain `stop` ends the models and leaves the page; `stop web` ends the page until the next start.
 - **It starts models with the settings of the shell in which you installed it** (`PATH`, `CARDS`, `CUDA_PATH`, ...). Changed something, or updated Python or CUDA? Run `web install` again, with `--lan` if you had it.
+- **A model that starts with the PC, too:**
+
+  ```bash
+  bin/bun-engine autostart qwen              # or on the page: Options, Start with the PC. With options: autostart qwen --ctx 131072
+  bin/bun-engine autostart off qwen
+  ```
+
+  It starts once after every start of the PC, not when only the page restarts, and a model you stopped stays stopped. If the PC goes down while the model loads, it is left out the next time, so that a crash cannot
+  repeat itself forever; the page says so.
 - **NixOS:** run it inside `nix-shell shell-rusting.nix`; the packages of that shell are then kept from the garbage collection. For the start without a login put this into `configuration.nix`,
   because otherwise a rebuild takes it away again if your `system.stateVersion` is [older than 25.11](https://code.ornl.gov/nix/nixpkgs/-/commit/7e0a5a65f4c64acfd6507e7110e6dc6c48232fc0):
 
@@ -2952,7 +2980,20 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 
 - **`--lan`:** only private addresses and a VPN such as Tailscale get in, and only with the key. But the connection is **not encrypted**: use it in your own network only. Other firewalls:
   `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`. So that the address stays the same, let your router always give this PC the same one.
-- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC, a real phone.
+- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC (only imitated), a real phone.
+
+#### Where the live values come from
+
+`status` and the page ask the engine itself, without changing anything in it. A server with keys tells nothing.
+
+| Engine | Reading | Writing | Window |
+|---|---|---|---|
+| RustingStrata | tok/s, how much, how long still | tok/s | yes |
+| Strata | only that it reads | tok/s | yes |
+| llama.cpp | how much | tok/s | yes |
+
+**"about" and "up to":** RustingStrata does not say how much of a prompt its cache already holds. If a chat goes on, the page takes the last one as known and says "about". In a test it said 90 where 122 tokens were new.
+Read from the real RustingStrata (a tiny model, simulated card) and the real llama.cpp (a tiny model, CPU); Strata only with a stand-in.
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
@@ -3012,7 +3053,7 @@ With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#s
 - **No PC has it:** it is compiled here, and every other PC that lacks it gets it.
 - **A start** (`start rusting`, `start pool`, `cluster --rusting`) takes it from another PC too, if it is missing here or older than the repository asks for. It never compiles.
 
-After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on one of them. The same holds for llama.cpp with `bin/bun-engine build`.
+After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on one of them. The same holds for llama.cpp with `bin/bun-engine llama build`.
 
 - **Which PCs:** the one of `cluster --rusting me@laptop` (remembered at the first start), and those whose address is in the pool (`url`, `remote`). `ssh ADDRESS true` has to work without a question
   (`ssh-copy-id`; another user name there: `~/.ssh/config`), and the repository has to be in `~/bun-engine` there (cluster: or in `--repo DIR`). A PC that does not answer is left out after 5 seconds.
@@ -3021,7 +3062,7 @@ After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on 
 - **The same kind of Linux:** a program from NixOS does not start on Ubuntu, nor the other way round, and llama.cpp needs the same CUDA version. That PC keeps what it has, and the message says so. `rusting build --again` compiles
   there in any case.
 - **What is checked before the old program is replaced:** same commit of the engine and same patches, CPU, and that it starts. A server that runs goes on with the old one until it is started again.
-- **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`build --again` makes the plugin). `rusting tune` stays a matter of each PC.
+- **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`llama build --again` makes the plugin). `rusting tune` stays a matter of each PC.
 - **Security:** programs go from one PC to the other. Whoever controls one of them controls the others' engine: only PCs of your own.
 - **Never run between two PCs or with a real engine.** The check with stand-ins for ssh, the compiler and the engine passes (`tests/bantam/binaries_check.py`).
 
@@ -3186,7 +3227,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 - Thinning out a prompt before it is read was 1.8 times as fast on a similar 35B model, but needs a helper model of about 3 GB, which does not fit beside Qwen4 on 6 GB. Fewer experts for the
   tokens of a prompt brought about 14 % in its paper.
 - **JEPA.** It learns features of pictures and videos; here time goes into reading prompts and into experts. We found no way in which it brings tok/s ([report, German](<reports/JEPA Nutzen für bun engine.md>)). What it can
-  do is in the [plan, item 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla).
+  do is in the [plan, item 0](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
 **Still open, by what it could bring:**
@@ -3937,7 +3978,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Qwen4:** no fork needed. `strata build`, then `strata tune --own` tries the three kernels taken from forks (patches 01-03); check the answers with `strata check`. Patch 01 does nothing for 3-bit files. Never run on a card ([steps](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
-- **Muse:** `build-glimmer15`, then `muse --glimmer15`, the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30. Needs CUDA 13. Never run here
+- **Muse:** `glimmer15 build`, then `muse --glimmer15`, the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30. Needs CUDA 13. Never run here
 - Patches 07 and 08 are for cards without tensor cores, so not for this one
 
 </blockquote>
@@ -4318,7 +4359,7 @@ No answer here has a speed measured on your cards yet.
 | ✅ AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 (Layered Prefill and the checkpoints of FrontierReplay and HiState were slower elsewhere) ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | ✅ [CIPHER](https://arxiv.org/abs/2310.06272) | none | in RustingStrata (patch 17) for [`pool talk`](#two-qwen4-talk-with-each-other); never run |
 | ✅ [Marconi](https://arxiv.org/abs/2411.19379) | none | the idea, in RustingStrata (patch 37, `rusting run --shelf GB`): [chats stay on the SSD](#chats-on-the-ssd); never run |
-| ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 45), **on by itself, only reports**: [an agent goes in circles](#agents-in-circles). Word counts instead of embeddings |
+| ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 43), **on by itself, only reports**: [an agent goes in circles](#agents-in-circles). Word counts instead of embeddings |
 | ✅ [jepa.cpp](https://github.com/aselimc/jepa.cpp) (a program, MIT) | none | four of its ideas in our [JEPA prototype](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp): no convolution, half precision with a check, features in 8 bits, search for actions. The program itself was not run |
 | Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([plan 8](#8-stepjepa)) |
 
@@ -4758,7 +4799,7 @@ Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor c
 
 **All steps, in order:**
 
-0. [JEPA embeddings and A2A for robotics and VLA](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla)
+0. [JEPA embeddings and A2A for robotics and VLA](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla)
 1. [More tok/s on the GTX 1660](#1-more-toks-on-the-gtx-1660)
 2. [One binary, few commands](#2-one-binary-few-commands)
 3. [Qwen4 with Strata, for coding](#3-qwen4-with-strata-for-coding)
@@ -4777,122 +4818,124 @@ Later, needs more than the 1660:
 The [FPGA boards](#fpga-boards-optional) are optional. Papers: [what is built](#papers-and-their-state). Also here:
 [built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues).
 
-### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
+### 0. Knowledge handoff: JEPA (embeddings & A2A) for robotics and VLA
 
-Gebaut als eigener Prototyp in PyTorch neben den Engines: [research_notes/jepa_vla](research_notes/jepa_vla/README.md). **Bisher nur mit einem kleinen,
-selbst trainierten JEPA und einem simulierten Arm geprüft**, nicht mit den echten V-JEPA-2-Gewichten und nicht mit einem Roboter.
+<a id="0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla"></a>Built as a prototype of its own in PyTorch beside the engines: [research_notes/jepa_vla](research_notes/jepa_vla/README.md). **So far only checked with a small
+JEPA that we trained ourselves and a simulated arm**, not with the real V-JEPA 2 weights and not with a robot.
 
-- [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
-      **kein Vorteil**: ein untrainierter Encoder war genauso gut.
-- [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
-- [ ] [`pool talk`](#two-qwen4-talk-with-each-other) (zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu) auf dem PC laufen lassen: was die
-      Prüfung vor dem ersten Gespräch sagt (versteht Qwen4 die Vektoren?), dann ob JEPA nach
-      fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
-- [ ] Dem Arm ein Zielbild geben (`plan`), statt ihm vorzumachen, wie es geht: gebaut und am simulierten Arm probiert. Er erreichte
-      das Ziel in 6 von 20 Szenen ([Zahlen](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture)), mit Vorführungen gelernt waren es 100 %. Offen: länger trainieren, echter Encoder.
-- [ ] Den Planer (`start rusting`, dann `agents --order "..."`) mit dem echten Qwen4 laufen lassen.
+- [ ] Real weights: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, also the time per picture on the GTX 1660. In the simulator the JEPA training was
+      **no advantage**: an untrained encoder did as well.
+- [ ] Teleoperation data of our own. In the simulator 100 demonstrations per task were not enough (12 % success), 1000 were.
+- [ ] Run [`pool talk`](#two-qwen4-talk-with-each-other) (two Qwen4 talk in vectors, JEPA listens) on the PC: what the
+      check before the first talk says (does Qwen4 understand the vectors?), then whether JEPA guesses better than the simple comparisons after
+      five talks, and whether 0.9 fits as the limit for "nothing new".
+- [ ] Give the arm a picture of the goal (`plan`) instead of showing it how: built and tried on the simulated arm. It reached
+      the goal in 6 of 20 scenes ([numbers](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture)); learned from demonstrations it was 100 %. Open: train longer, the real encoder.
+- [ ] Run the planner (`start rusting`, then `agents --order "..."`) with the real Qwen4.
 
-#### Was JEPA hier bringen kann und was nicht (recherchiert am 29. Dezember 2026)
+#### What JEPA can bring here and what not (researched on 29 December 2026)
 
-Ganzer Bericht: [JEPA hilft hier beim Sehen, nicht beim Tempo](<reports/JEPA Nutzen für bun engine.md>), Quellen in den [Notizen](<research_notes/JEPA Nutzen für bun engine/>). StepJEPA war ausgenommen. **Nichts davon ist auf unseren Karten gemessen.**
+The whole report (in German): [JEPA hilft hier beim Sehen, nicht beim Tempo](<reports/JEPA Nutzen für bun engine.md>), sources in the [notes](<research_notes/JEPA Nutzen für bun engine/>). StepJEPA was left out. **None of it is measured on our cards.**
 
-**Was uns bremst, nach Gewicht:**
+**What holds us back, by weight:**
 
-1. **Falscher Engpass:** Zeit kosten bei uns lange Prompts und Experten, nicht das Sehen. Einen Weg zu mehr tok/s haben wir nicht gefunden.
-2. **Keine Brücke zu Qwen4:** [V-JEPA-LM](https://arxiv.org/abs/2611.17831) hat dafür das ganze Sprachmodell mittrainiert, 229 bis 648 Stunden auf einer H100.
-3. **Kein Platz:** neben Qwen4 mit 256K sind auf 6 GB nur etwa 60 MB übrig (simuliert). Jedes JEPA auf der Karte verdrängt Experten.
-4. **Freier Text lässt sich schlecht vorhersagen** ([JEPA Paradox](https://arxiv.org/abs/2607.23531)), siehe [`pool talk`](#two-qwen4-talk-with-each-other).
-5. **Keine Roboterdaten.** Und unser eigener Test konnte nichts zeigen: Mit 1.000 Vorführungen schafften beide Encoder 100 %, mit 100 nur 12 und 14 %.
+1. **The wrong bottleneck:** our time goes into long prompts and experts, not into seeing. We found no way to more tok/s.
+2. **No bridge to Qwen4:** [V-JEPA-LM](https://arxiv.org/abs/2611.17831) trained the whole language model along for it, 229 to 648 hours on an H100.
+3. **No room:** beside Qwen4 with 256K only about 60 MB are left on 6 GB (simulated). Every JEPA on the card pushes experts off it.
+4. **Free text is hard to predict** ([JEPA Paradox](https://arxiv.org/abs/2607.23531)), see [`pool talk`](#two-qwen4-talk-with-each-other).
+5. **No robot data.** And our own test could show nothing: with 1,000 demonstrations both encoders reached 100 %, with 100 only 12 and 14 %.
 
-Gewichte und Programme fehlen dagegen **nicht** mehr: [jepa.cpp](https://github.com/aselimc/jepa.cpp) läuft ohne Python. Seine Tricks stecken jetzt in unserem [Prototyp](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp).
+Weights and programs are **not** missing any more: [jepa.cpp](https://github.com/aselimc/jepa.cpp) runs without Python. Its tricks are in our [prototype](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp) now.
 
-| Lohnt sich | Warum | Aufhören, wenn |
+| Worth it | Why | Stop if |
 |---|---|---|
-| **klein testen:** gespeicherte V-JEPA-2-Merkmale auf dem Roboter-Datensatz LIBERO (RTX 3060) | mit einem Zehntel der Daten 25,8 → 41,0 %, DINOv2 nur 31,2 % ([JEPA-VLA](https://arxiv.org/abs/2602.11832)) | weniger als 5 Punkte vor DINOv2 |
-| **klein testen:** Wecker für Kamerabilder, damit Qwen4 nur bei Wichtigem liest | erkennt Bewegungsrichtung besser als SigLIP (80,8 gegen 65,3 %, V-JEPA-LM) | nicht weniger Fehlalarme als ein einfacher Pixelvergleich |
-| **lassen:** JEPA-Verluste für Qwen4, VL-JEPA, Bildschirme und Dokumente, Serverlast, Ausbau von `pool talk` | kein gesicherter Gewinn oder keine Gewichte | |
+| **a small test:** stored V-JEPA 2 features on the robot data set LIBERO (RTX 3060) | with a tenth of the data 25.8 → 41.0 %, DINOv2 only 31.2 % ([JEPA-VLA](https://arxiv.org/abs/2602.11832)) | less than 5 points ahead of DINOv2 |
+| **a small test:** an alarm for camera pictures, so that Qwen4 reads only what matters | tells the direction of a movement better than SigLIP (80.8 against 65.3 %, V-JEPA-LM) | no fewer false alarms than a simple comparison of pixels |
+| **leave it:** JEPA losses for Qwen4, VL-JEPA, screens and documents, server load, more of `pool talk` | no proven gain, or no weights | |
 
-**Ohne JEPA besser gelöst:** [Schleifen von Agenten](#agents-in-circles) (jetzt gebaut), [DFlash2](#rusting-dflash) (jetzt im Tuner), Änderungen im Kamerabild mit einem Pixelvergleich und das Vorauslesen von der SSD ([offen](#bottlenecks)).
+**Solved better without JEPA:** [agents in circles](#agents-in-circles) (built now), [DFlash2](#rusting-dflash) (in the tuner now), changes in a camera picture with a comparison of pixels, and reading ahead from the SSD ([open](#bottlenecks)).
 
-**Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
-Modell. Dazu passen [StepJEPA](#8-stepjepa) (latentes Schließen statt CoT; im ersten Versuch hier ohne Vorteil) und Plato's Key unten
-(Hidden States zwischen Modellen übertragen). Nichts gebaut.
+**An idea for later** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA instead of or beside chain-of-thought where one model talks to
+another. [StepJEPA](#8-stepjepa) fits that (latent reasoning instead of CoT; no advantage in the first try here), and so does Plato's Key below
+(hidden states handed from model to model). Nothing built.
 
-#### Kernfokus: Embeddings & A2A
+#### The core: embeddings & A2A
 
-- **JEPA-Embeddings:** Vortrainierte JEPA-Backbones (z. B. V-JEPA / I-JEPA) liefern latente Raum-Zeit-Repräsentationen (`z_vis`) statt Pixel-Rekonstruktionen. Sie sind robuster gegen Rauschen, aber nicht direkt semantisch auf Sprache oder Motorräume ausgerichtet.
-- **Kein rohes Ankoppeln:** Externe Embeddings (Text `e_txt`, Propriozeption `q_t`, Aktionen `e_act`) dürfen nicht unkalibriert direkt an `z_vis` gehängt werden (Dimensionen, Normen, Zeitachsen und Repräsentationsräume weichen ab).
-- **A2A-Schnittstellen (Alignment / Adapter-to-Action & Agent-to-Agent):**
-  - **Alignment / Adapter-to-Action:** Projektions-MLPs + `LayerNorm` + Cross-Attention/Fusion übersetzen `z_vis` + `e_txt` + `q_t` in den Aktionsraum des Policy-Heads (ACT, Diffusion, Flow Matching).
-  - **Action- / Predictor-Conditioning:** `e_act` über AdaLN/FiLM/Cross-Attention in den Predictor einspeisen, um zukünftige latente Zustände zu schätzen.
-  - **Agent-to-Agent (A2A):** Falls ein Planner/VLM-Agent Subgoals oder Aktionspläne an einen JEPA-Ausführungsagenten übergibt, über standardisierte Embedding-/Token-Verträge (inkl. Versionierung, Masking-Info und Zeithorizont) entkoppeln.
+- **JEPA embeddings:** pretrained JEPA backbones (V-JEPA, I-JEPA) give latent representations of space and time (`z_vis`) instead of rebuilt pixels. They stand noise better, but are not aligned with language or with a motor space by themselves.
+- **No raw coupling:** other embeddings (text `e_txt`, proprioception `q_t`, actions `e_act`) must not be hung onto `z_vis` uncalibrated: dimensions, norms, time axes and representation spaces differ.
+- **A2A interfaces (alignment / adapter-to-action, and agent-to-agent):**
+  - **Alignment / adapter-to-action:** projection MLPs + `LayerNorm` + cross-attention or fusion turn `z_vis` + `e_txt` + `q_t` into the action space of the policy head (ACT, diffusion, flow matching).
+  - **Conditioning the predictor on actions:** feed `e_act` into the predictor through AdaLN, FiLM or cross-attention, to estimate future latent states.
+  - **Agent-to-agent (A2A):** where a planner or VLM agent hands subgoals or action plans to a JEPA agent that carries them out, decouple the two through fixed contracts for embeddings and tokens (with a version, what is masked, and the time horizon).
 
-#### Zielarchitektur (Hybrid-VLA)
+#### Target architecture (hybrid VLA)
 
-1. **JEPA-Encoder (frozen / optional LoRA):** Erzeugt `z_vis` (Patch-Sequenz über Zeit/Raum).
-2. **Embedding-Bridge:** Separate Projektoren für Text (`e_txt`), Zustand (`q_t`) und Ziel-/Plan-Tokens auf `d_model` mit `LayerNorm` vor Fusion.
-3. **A2A-Layer:**
-   - *Intra-Stack (Adapter-to-Action):* Fusioniert `z_vis`, `e_txt`, `q_t` -> Policy-Head (`ACT` / `Diffusion` / `Flow Matching`).
-   - *Inter-Agent (Agent-to-Agent):* Übergibt Aufgaben-Embeddings / Rollout-Feedback zwischen Planer-Agent und Steuer-Agent.
-4. **Predictor (optional):** Action-conditioned latent rollouts für Planung/Simulation.
+1. **JEPA encoder (frozen, LoRA optional):** makes `z_vis` (a sequence of patches over time and space).
+2. **Embedding bridge:** separate projectors for text (`e_txt`), state (`q_t`) and goal or plan tokens onto `d_model`, with `LayerNorm` before the fusion.
+3. **A2A layer:**
+   - *Inside the stack (adapter-to-action):* fuses `z_vis`, `e_txt`, `q_t` -> policy head (`ACT` / `Diffusion` / `Flow Matching`).
+   - *Between agents (agent-to-agent):* hands task embeddings and rollout feedback between the planning agent and the controlling agent.
+4. **Predictor (optional):** latent rollouts conditioned on actions, for planning and simulation.
 
-#### Kritische Checks & Failure Modes
+#### Critical checks and failure modes
 
-- **Embedding-Drift / Norm-Dominanz:** Unnormierte Vektoren überschreiben Attention -> `LayerNorm` und getrennte Learning Rates erzwingen.
-- **Frozen Encoder + Token-Injection:** Fremde Embeddings nicht direkt in eingefrorene JEPA-Attention-Blöcke injizieren (OOD-Risiko); lieber am Output oder im Predictor ansetzen.
-- **Latenz / Frequenz:** Bei 30–50 Hz Action Chunking nutzen; A2A-Kommunikation asynchron vom Control-Loop trennen.
-- **Vertragsprüfung bei A2A:** Shape, `dtype`, Zeitstempel/Horizon und Frame-of-Reference (z. B. Kamera vs. Roboterbasis) bei jedem Handoff validieren.
+- **Embedding drift, one norm dominating:** vectors that are not normalised override the attention -> enforce `LayerNorm` and separate learning rates.
+- **Frozen encoder + injected tokens:** do not inject foreign embeddings into frozen JEPA attention blocks (out of distribution); rather at the output or in the predictor.
+- **Latency and rate:** at 30 to 50 Hz use action chunking; keep A2A communication asynchronous, apart from the control loop.
+- **Checking the contract in A2A:** validate shape, `dtype`, time stamp and horizon, and the frame of reference (camera or robot base) at every handoff.
 
-#### Ergänzung: eigene VLA-Architektur auf JEPA-Basis
+<a id="ergänzung-eigene-vla-architektur-auf-jepa-basis"></a>
+#### Addition: a VLA architecture of our own on JEPA
 
-**Was ist JEPA?** Eine selbstüberwachte Architektur (u. a. I-JEPA für Bilder, V-JEPA für Videos), die nicht einzelne Pixel rekonstruiert,
-sondern abstrakte latente Repräsentationen maskierter oder zukünftiger Bereiche vorhersagt.
+**What is JEPA?** A self-supervised architecture (I-JEPA for pictures, V-JEPA for videos, among others) that does not rebuild single pixels
+but predicts abstract latent representations of masked or future parts.
 
-**Warum für Robotik?** Filtert unwichtiges Rauschen (Licht, Hintergrund, Texturen) heraus, legt den Fokus auf räumlich-zeitliche Dynamik statt
-auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-World-Models.
+**Why for robots?** It filters out noise that does not matter (light, background, textures), looks at how things move in space and time instead
+of at photorealistic generation, and needs less compute than world models that work on pixels.
 
-**Einordnung im Robotik-Stack**
+**Where it stands in a robot's stack**
 
-- **Reines VLA:** Bild + Sprache -> direkte Motoraktion (Policy).
-- **World Model (z. B. JEPA mit Predictor):** Zustand + (optional) Aktion -> zukünftiger latenter Zustand.
-- **WAM / hybrider Eigenbau:** JEPA als visuelles Backbone/World Model, daran eine Policy und optional Sprache.
+- **A pure VLA:** picture + language -> motor action directly (a policy).
+- **A world model (such as JEPA with a predictor):** state + (optionally) action -> future latent state.
+- **WAM, or a hybrid of our own:** JEPA as the visual backbone or world model, a policy on it, language optional.
 
-**Bausteine** (JEPA selbst vorzutrainieren ist extrem rechenintensiv, also vortrainierte Gewichte koppeln)
+**Building blocks** (pretraining a JEPA takes enormous compute, so couple pretrained weights)
 
-1. **Encoder:** eingefrorener (oder per LoRA angepasster) V-JEPA liefert `z_vis`; der Predictor ist optional.
-2. **Sprache:** JEPA versteht keine. Externen, eingefrorenen Text-Encoder anbinden (SigLIP, CLIP oder kleines Sprachmodell) -> `e_txt`.
-   Bei 1-2 festen Aufgaben kann Sprache zunächst wegbleiben.
-3. **Fusion:** kleine Projektions-MLPs + `LayerNorm` auf eine Dimension, dann Cross-Attention oder Sequenz-Konkatenation; im Predictor
-   `e_act` über AdaLN, FiLM oder Cross-Attention.
-4. **Action-Head:** MLP / ACT (schnell, stabil, gut für Einstiegs-Setups wie Desktop-Arme im LeRobot-Ökosystem) oder Diffusion Policy /
-   Flow Matching (besser für multimodale Bewegungsbahnen).
+1. **Encoder:** a frozen V-JEPA (or one adapted with LoRA) gives `z_vis`; the predictor is optional.
+2. **Language:** JEPA understands none. Attach an external, frozen text encoder (SigLIP, CLIP or a small language model) -> `e_txt`.
+   With one or two fixed tasks language can be left out at first.
+3. **Fusion:** small projection MLPs + `LayerNorm` onto one dimension, then cross-attention or concatenated sequences; in the predictor
+   `e_act` through AdaLN, FiLM or cross-attention.
+4. **Action head:** MLP or ACT (fast, stable, good for a first setup such as desktop arms in the LeRobot ecosystem), or a diffusion policy or
+   flow matching (better for movements with several possible paths).
 
-**Stolpersteine** (zusätzlich zu den Checks oben)
+**Stumbling blocks** (beside the checks above)
 
-- Große ViT-Backbones können für 30-50 Hz zu langsam sein: Action Chunking (einmal inferieren, 10-50 Schritte abfahren) oder kleinerer Encoder.
-- `d_model`-Mismatch zwischen externen Embeddings und JEPA-Tokens.
-- Zu hohe Lernraten auf neuen Projektionen destabilisieren den Policy-Head.
+- Large ViT backbones can be too slow for 30 to 50 Hz: action chunking (infer once, carry out 10 to 50 steps) or a smaller encoder.
+- A `d_model` mismatch between external embeddings and JEPA tokens.
+- Learning rates that are too high on new projections unsettle the policy head.
 
-**MVP, genauer**
+**The MVP, more exactly**
 
-1. Vortrainierten V-JEPA-Encoder einfrieren.
-2. Kleines 2-Layer-MLP + `LayerNorm` für Text- und Zustands-Embeddings bauen.
-3. Mit `z_vis` fusionieren und einen ACT- oder Diffusion-Head auf eigenen Teleoperation-Daten trainieren (z. B. 50-100 Demos pro Aufgabe).
-4. Erst wenn das stabil läuft: Predictor für latentes Action-Conditioning oder LoRA-Finetuning.
+1. Freeze a pretrained V-JEPA encoder.
+2. Build a small two-layer MLP + `LayerNorm` for the text and state embeddings.
+3. Fuse with `z_vis` and train an ACT or diffusion head on teleoperation data of our own (for instance 50 to 100 demonstrations per task).
+4. Only when that runs steadily: a predictor for latent conditioning on actions, or LoRA fine-tuning.
 
-#### Papers: gemeinsame Repräsentationen (Platonic Representation Hypothesis)
+<a id="papers-gemeinsame-repräsentationen-platonic-representation-hypothesis"></a>
+#### Papers: shared representations (Platonic Representation Hypothesis)
 
-Ausgewertet am 28. Dezember 2026: Plato's Key, und von den vier PDFs jeweils die ersten 100.000 Zeichen. **Gebaut ist aus der rechten Spalte nur, was dort steht.**
+Read on 28 December 2026: Plato's Key, and of each of the four PDFs the first 100,000 characters. **Of the right column only that is built which says so.**
 
-| Paper | Was es zeigt | Was wir daraus lernen |
+| Paper | What it shows | What we learn from it |
 |---|---|---|
-| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | Je besser die Modelle, desto ähnlicher ihre Repräsentationen. Zwischen Bild und Sprache aber nur 0,16 von 1; für Robotik noch keine Angleichung | Vektoren eines fremden Modells passen nicht von selbst. [Patch 17](patches/rustingstrata/README.md) lehnt sie deshalb ab (Fingerabdruck der Embedding-Tabelle) |
-| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | Getrennt trainierte JEPAs kommen bis auf eine Rotation zum selben Ergebnis, wenn die Paare **gute Ansichten** sind: zwei Aufnahmen derselben Szene mit unabhängigen Störungen. Ausschnitte oder Masken **einer** Aufnahme sind schlechte Ansichten: Störungen werden mitgelernt. Gilt ohne Prädiktor, also nicht für Weltmodelle mit Aktionen | Unser kleines JEPA lernte nur mit Masken einer Aufnahme. Das kann erklären, warum es [keinen Vorteil](research_notes/jepa_vla/README.md#first-run) brachte. **Nächster Versuch:** dieselbe Armstellung mit anderem Licht, Hintergrund und Kamerawinkel als Paar; am echten Roboter zwei Kameras zur selben Zeit |
-| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg ersetzt Lehrer-Netz und Stop-Gradient. Empfohlen: Gewicht 0,05, ab 128 Beispiele pro Schritt, angewandt auf das Embedding jeder Ansicht. Der Trainings-Loss sagt die spätere Qualität gut voraus | Unser Versuch mit SIGReg war **nicht** das LeJEPA-Rezept (auf jedem Bildteil, 32 Beispiele, mit Lehrer). Dass es schadete, sagt also nichts über LeJEPA |
-| [DINOv2](https://arxiv.org/abs/2304.07193) | Eingefrorene Merkmale reichen oft: ViT-S/14 erreicht 81,1 % auf ImageNet nur mit linearer Schicht, Feintuning bringt beim größten Modell etwa 2 Punkte. Gute Merkmale auch pro Bildteil. Kennt keine Sprache | Ein kleiner Kandidat für die GTX 1660, falls V-JEPA 2 (304 Mio. Parameter) zu langsam ist. Sieht nur Einzelbilder, keine Bewegung |
-| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Mittelwert abziehen, drehen, skalieren: So nutzt ein LLM einen Zustand aus der Mitte eines anderen. Im Median 40,3 % richtige Fakten über 132 Modellpaare (eigener Zustand: 56,5 %; Zufallsdrehung: höchstens 1,7 %), mit weniger als 5.000 Beispielen. Geometrische Ähnlichkeit wählt die falschen Schichten | **1.** Zwei Qwen4 mit denselben Gewichten brauchen keine Drehung. **2.** Muse und Qwen4 könnten mit so einer Drehung Vektoren austauschen; das wäre ein neuer Patch, denn unsere Vektoren gehen am Eingang hinein, nicht in der Mitte. **3.** Erst abziehen, dann anpassen: denselben Schritt brauchte unser `z_vis`. **4.** Prüfen, ob es wirkt, nicht ob es ähnlich aussieht: genau das macht `pool talk --check` |
+| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | The better the models, the more alike their representations. Between pictures and language only 0.16 of 1, though; for robotics no convergence yet | Vectors of a foreign model do not fit by themselves. [Patch 17](patches/rustingstrata/README.md) therefore refuses them (fingerprint of the embedding table) |
+| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | JEPAs trained apart arrive at the same result up to a rotation, if the pairs are **good views**: two recordings of the same scene with independent disturbances. Crops or masks of **one** recording are bad views: the disturbances are learned along. Holds without a predictor, so not for world models with actions | Our small JEPA learned only from masks of one recording. That may explain why it brought [no advantage](research_notes/jepa_vla/README.md#first-run). **Next try:** the same arm position with other light, background and camera angle as a pair; on the real robot two cameras at the same time |
+| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg replaces the teacher network and the stop-gradient. Recommended: weight 0.05, from 128 examples a step on, applied to the embedding of each view. The training loss predicts the later quality well | Our try with SIGReg was **not** LeJEPA's recipe (on every patch, 32 examples, with a teacher). That it did harm says nothing about LeJEPA |
+| [DINOv2](https://arxiv.org/abs/2304.07193) | Frozen features are often enough: ViT-S/14 reaches 81.1 % on ImageNet with a linear layer alone, fine-tuning brings about 2 points for the largest model. Good features per patch, too. Knows no language | A small candidate for the GTX 1660 in case V-JEPA 2 (304 million parameters) is too slow. Sees single pictures only, no movement |
+| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Subtract the mean, rotate, scale: that is how an LLM uses a state from the middle of another. In the median 40.3 % correct facts over 132 pairs of models (its own state: 56.5 %; a random rotation: 1.7 % at most), with fewer than 5,000 examples. Geometric similarity picks the wrong layers | **1.** Two Qwen4 with the same weights need no rotation. **2.** Muse and Qwen4 could exchange vectors with such a rotation; that would be a new patch, because our vectors go in at the input, not in the middle. **3.** Subtract first, then fit: our `z_vis` needed the same step. **4.** Check whether it works, not whether it looks alike: that is what `pool talk --check` does |
 
-#### Referenzen (YouTube, EN)
+#### References (YouTube, English)
 
 - [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)
 - [How This Robot Thinks While It Moves](https://www.youtube.com/watch?v=sgh0_q-xCoQ) (`@jbhuang0604`)
@@ -4987,7 +5030,7 @@ llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting
 ### 2. One binary, few commands
 
 Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
-PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 16,000 lines of Python, three build shells and
+PC of [AGENTS.md](AGENTS.md). Since 29 December every engine has the same words (`ENGINE build | run | tune | check`). Today there are still about 40 command words, 7 of them only older names, about 16,000 lines of Python, three build shells and
 four engines.
 
 #### Commands: 7 instead of 39
@@ -5027,10 +5070,10 @@ which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, 
 | `pool`, `model` and their subcommands | `pool` |
 | `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
 | `download`, `split-model`, `pack`, the `setup` steps | `get` |
-| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps | gone: the binary is built once |
+| the `build` of every engine | gone: the binary is built once |
 | `update` | git, see [below](#engines-stay-updatable-with-git) |
-| `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `strata check` | `bench` |
-| `hardware`, `check`, `layers` | `status` |
+| `bench`, `measure`, `cpu-speed`, the `tune` and `check` of every engine | `bench` |
+| `hardware`, `layers` | `status` |
 | `lora on`, `lora off` | `start --lora FILE` |
 | `lora` data and training, `trunk4`, `board` | development scripts, no command |
 
@@ -5288,7 +5331,7 @@ Ask before downloading models.
 | [#21](https://github.com/BenediktChlopik/bun-engine/issues/21) | more tok/s on the GTX 1660 | [plan 1](#1-more-toks-on-the-gtx-1660) | reading new prompts; 16 GB of RAM |
 | [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | a full 256K prompt |
 | [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
-| [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
+| [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
 | [#30](https://github.com/BenediktChlopik/bun-engine/issues/30) | every row of `strata tune --own` on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | llama.cpp on that PC, a run over hours (190K tokens came with #48) |
 | [#31](https://github.com/BenediktChlopik/bun-engine/issues/31) | reading prompts: 153 against 366 tok/s (gredo11dev) | [the window on a 6 GB card](#each-card-alone-at-256k-tune-and-measure), [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | **not solved:** new long prompts are read at about 150 tok/s ([plan 1](#1-more-toks-on-the-gtx-1660)) |
 | [#34](https://github.com/BenediktChlopik/bun-engine/issues/34) | `tune` takes hours (gredo11dev) | [tuning](#7a-nvidia-gpus-with-strata) | the model is still loaded again for every try ([plan 1](#1-more-toks-on-the-gtx-1660)) |
@@ -5320,7 +5363,7 @@ weights under its own community licence.
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. The repacking from TQ1_0 to the boards' PTQ1_0 loses nothing
       (`tq1_repack.hpp`, `test_tq1_repack`: every weight equal, 3.7 % more bytes). Open: `dense_ffn.cpp`, the CPU's share and `muse.py` for this format.
 - [ ] `bin/bun-engine cpu-speed`: how much the CPU can take over from the boards.
-- [ ] One real board (`board pack`, `board tune`, `bench`), then several.
+- [ ] One real board (`fpga pack`, `fpga tune`, `bench`), then several.
 - [ ] How much the two `dual` servers slow each other (`bench --with`).
 
 #### More tok/s
@@ -5487,17 +5530,17 @@ How the llama.cpp estimates are calculated: `benchmarks/estimate_tps.py`.
 ### Tests
 
 With random-weight models of the real shape, simulated boards and CPU processes as GPUs, the output matches plain llama.cpp or the original engine
-(all tokens, or up to a near tie). `build-fast` compiles on the target PC. On cards only a user's runs count: Strata on a GTX 1660, RustingStrata on it and on an RTX 2060.
+(all tokens, or up to a near tie). `llama build` compiles on the target PC. On cards only a user's runs count: Strata on a GTX 1660, RustingStrata on it and on an RTX 2060.
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram crew load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 49); "rest": chats that leave the RAM (50)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
-python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
-python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
+python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (the engine of "llama build", numpy)
+python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of "llama build")
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
 
@@ -5513,8 +5556,8 @@ of the packages we use. Nothing was attacked for real; the findings come from re
 | `rusting ahead` and `diet` passed everything on to the engine as if it came from the PC itself | a web page of another site (under a name that points at 127.0.0.1), or with `diet` on the network anyone with a user's key, reached what RustingStrata keeps for its owner: saved chats, a chat's files, MCP tools, commands in its Docker sandbox | **fixed:** only the API goes on (`/v1/...`, `/health`, `/props`), marked as forwarded |
 | Servers of ours without a key (they listen on this PC only) did not look at where a request came from | a web page could keep the model busy and, with such a name, read its answers | **fixed** for the gate of `serve`, the pool, `share`, `diet` and `rusting ahead`: the `Host` has to be this PC and an `Origin` too. `BUN_ENGINE_ALLOWED_HOSTS=name,name` adds names |
 | A compiled engine was taken through SSH from every PC whose address is in the pool file | whoever controls such a PC runs a program here | **fixed:** only from a PC you named in `cluster --rusting PC`, which then counts as yours. `BUN_ENGINE_TAKE_BUILDS=0`: from nobody |
-| `bun-engine-server` (our own engine) lets every web page read its answers and has no key unless one is set | a web page uses the model and can stop the server | **open,** handed to another session |
-| The quality benchmark runs code that the model wrote with your rights, in a folder of its own only | a bad answer can delete or send your files | **open,** handed to another session. Until then run `grade` only as a user that owns nothing |
+| `bun-engine-server` (our own engine) let every web page read its answers and had no key unless one was set | a web page used the model and could stop the server | **fixed** by another session the same day ([patch 06](patches/tritfabric/06-server-access.patch) of TritFabric): `Host` and `Origin` are checked, no CORS header unless asked for, the shutdown is guarded |
+| The quality benchmark ran code that the model wrote with your rights, in a folder of its own only | a bad answer could delete or send your files | **fixed** by another session the same day: `grade` runs it in a `bubblewrap` jail without network, which sees only Python and writes only to one folder, with limits. Without `bwrap` it stops, unless you give `--no-jail` |
 | The pool talks to servers on other PCs through plain `http` | keys and chats can be read in that network | **told at the start,** with the way through an SSH tunnel; `https` addresses work. Not encrypted by us |
 | The GitHub job named its actions by a version that can be moved | a changed action would run with the job's rights | **fixed:** exact commits |
 | Logs of a tester in `logs/` held the addresses of his home network | little; the repository is private | **masked** (`lan-1` ...); the history keeps them |
@@ -5532,8 +5575,12 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **[Several agents on one goal](#several-agents-on-one-goal):** `bun-engine crew "GOAL"` splits a goal into tasks and works on them at once, all as users of one Qwen4 (`start rusting --users 4`). Tried with a stand-in for the model only.
+- **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
+  Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
-  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. Still open, with another session: `bun-engine-server` and the code the quality benchmark runs. `rusting ahead` moved to port 8091.
+  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. The quality benchmark now runs a model's code in a jail, from that session too. `rusting ahead` moved to port 8091.
+- **Tidied up, nothing behaves differently:** `scripts/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
 **Engine and speed**
 
 - **[RustingStrata is the standard engine](#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](#rusting-muse) has never run.
@@ -5553,7 +5600,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 - **[Chats without an end](#chats-without-an-end):** `start rusting --endless` (patch 47), and `start diet`, which sends only the passages that fit the question. Simulated and with stand-ins.
 - **[No pause of minutes when earlier thinking leaves a chat](#dropped-thinking)** (patch 44), [report in German](<reports/Erhaltenes Denken ohne Neulesen.md>). Simulated.
-- **[Replies](#replies-that-go-in-circles) and [agents](#agents-in-circles) that go in circles** are noticed (patches 43 and 45). By default only counted; `--loop-guard act` and `--cycles note` or `end` do something. [Report in German](<reports/Anti Loop Papers für Inference Engines.md>).
+- **[Replies](#replies-that-go-in-circles) and [agents](#agents-in-circles) that go in circles** are noticed (patch 43, which now holds patch 45 too). By default only counted; `--loop-guard act`, `note` or `end` do something. `--cycles` is gone. [Report in German](<reports/Anti Loop Papers für Inference Engines.md>).
 - **[What was read stays on the SSD](#chats-on-the-ssd)** with `--shelf 8` (patch 37): 30,000 tokens back in about a second (calculated).
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**
@@ -5561,6 +5608,14 @@ One line per change; every single commit is in the [history](https://github.com/
 **Dashboard**
 
 - **[As a systemd service](#always-there-the-dashboard-as-a-systemd-service):** `bun-engine web install`, always under the same address, also after a crash or a restart of the PC; `--lan` for the phone, with a QR code. A browser remembers the key.
+- **[The page shows what a model does](#where-the-live-values-come-from):** reading or writing, tok/s, how long still, how full the window is; what runs is on top. `status` says the same in a line.
+- **`autostart qwen`:** a model starts with the PC.
+
+**One command line**
+
+- **Every engine has the same words:** `ENGINE build | run | tune | check` for `rusting`, `llama`, `strata` and `fpga`; `glimmer15` has the first two. `fpga build` replaces `build-host`, `llama build` the bare `build`, `glimmer15 build`
+  replaces `build-glimmer15`, `fpga plan | pack | tune` the `board` words. The old words still work. New: `help ENGINE`, `start llama`, `start strata`, `fpga check` (tests without a model); `status` shows which engines are built, and
+  `update` now builds all of those again, not llama.cpp alone.
 
 **Several PCs and cards**
 
@@ -5572,7 +5627,9 @@ One line per change; every single commit is in the [history](https://github.com/
 **Security**
 
 - **Own engine's server:** a web page open in a browser on the same PC could use the model, read the answers and stop `bun-engine-server`. Not any more ([who may use it](docs/server.md#who-may-use-it)): other PCs now need
-  `API_KEY`, a page needs `--cors-origin`. After an update: `build-host`. The request handling was tested, not a run with the real model.
+  `API_KEY`, a page needs `--cors-origin`. After an update: `fpga build`. The request handling was tested, not a run with the real model.
+- **Quality benchmark:** `run_quality_bench.py grade` ran the code that a model wrote with all your rights and with network. Now in a `bubblewrap` jail (`sudo apt install bubblewrap`, in `shell.nix` already);
+  without it `grade` stops, unless `--no-jail` is given ([more](reports/quality-benchmarks.md#8-reproduce)). Tested with all 164 HumanEval+ tasks.
 
 **Research and docs**
 
@@ -5598,7 +5655,6 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
   `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
   Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
-- **[An agent that goes in circles](#agents-in-circles) is noticed by RustingStrata itself** (patch 45, after [arXiv 2511.10650](https://arxiv.org/abs/2511.10650)): on by itself, only reports. `--cycles note` tells the model, `--cycles end` stops the agent. After the update: `rusting build`.
 - **[DFlash2 for Qwen4](#rusting-dflash)** in `rusting run --dflash` and `rusting tune`, and patch 46: its window takes 11 MB of the card instead of 0.7 GB at 256K. Simulated only, no speed measured.
 - **JEPA: [what it can bring here and what not](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s, two small tests are worth it. Our prototype has four ideas of [jepa.cpp](https://github.com/aselimc/jepa.cpp) now, among them
   [`plan`](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture): the arm goes to what a picture shows.
@@ -5638,7 +5694,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
   **Checked on a simulated card only.** After the update: `rusting build`.
-- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
+- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `llama build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
   too. **Checked with stand-ins only,** never between two PCs or with a real engine.
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
   (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.

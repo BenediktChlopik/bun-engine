@@ -2,7 +2,7 @@
 
 > **Priority: [3 bit first](decisions/0008-three-bit-first.md).** This is the FPGA design that computes 3-bit weights natively. It is simulated only.
 
-The design is [`patches/tritfabric/04-new-fpga-core.patch`](../patches/tritfabric): after `bin/bun-engine build-host` it lies in `third_party/tritfabric/fpga/rtl/nc`.
+The design is [`patches/tritfabric/04-new-fpga-core.patch`](../patches/tritfabric): after `bin/bun-engine fpga build` it lies in `third_party/tritfabric/fpga/rtl/nc`.
 
 **State: in work, simulated only.** No Quartus run, no board, no real model. Today's bitstream (`fpga/rtl/core`) stays as it is.
 

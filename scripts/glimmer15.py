@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""bin/bun-engine build-glimmer15 | muse --glimmer15      Muse Glimmer 1.5 30B on the second Muse engine in our Strata, on one RTX 30 card
+"""bin/bun-engine glimmer15 build | muse --glimmer15      Muse Glimmer 1.5 30B on the second Muse engine in our Strata, on one RTX 30 card
 
-  build-glimmer15             compile it out of the Strata source (runs/glimmer15). CUDA 13: once inside nix-shell shell-glimmer.nix;
+  glimmer15 build             compile it out of the Strata source (runs/glimmer15). CUDA 13: once inside nix-shell shell-glimmer.nix;
                               the server afterwards also starts from the usual shell
   download muse-glimmer15     the GSQ-RCO IQ3_XXS file (12.6 GB, the one of muse-fast) and the official tokenizer
   muse --glimmer15            server on http://127.0.0.1:8080/v1
@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import threading
+
+import ports  # noqa: E402  every standard port, in one place (this folder)
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,7 +67,7 @@ def build(argv):
 
 
 def options(argv):
-    a = {"ctx": "262144", "port": "8080", "vram-budget": "12G", "max-tokens": "2048", "dry-run": False}
+    a = {"ctx": "262144", "port": str(ports.ENGINE), "vram-budget": "12G", "max-tokens": "2048", "dry-run": False}
     words = list(argv)
     while words:
         word = words.pop(0)
@@ -108,7 +110,7 @@ def run(argv):
     if missing:
         die("not there: %s (bin/bun-engine download muse-glimmer15)" % ", ".join(missing))
     if not os.path.isfile(RUNNER):
-        die("the engine is not built: bin/bun-engine build-glimmer15")
+        die("the engine is not built: bin/bun-engine glimmer15 build")
     env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=card())
     if os.path.isdir(DRIVER):  # this engine is built with newer libraries than the usual shell has on its search path
         env["LD_LIBRARY_PATH"] = DRIVER
@@ -128,7 +130,7 @@ def run(argv):
         say("command : CUDA_VISIBLE_DEVICES=%s %s" % (env["CUDA_VISIBLE_DEVICES"], shlex.join(cmd)))
         return
     if subprocess.run([python, "-c", "import jinja2, tokenizers"], env=env, capture_output=True).returncode:
-        die("Python misses jinja2 or tokenizers: run bin/bun-engine build-glimmer15 again inside \"nix-shell shell-glimmer.nix\"")
+        die("Python misses jinja2 or tokenizers: run bin/bun-engine glimmer15 build again inside \"nix-shell shell-glimmer.nix\"")
     os.execve(python, cmd, env)
 
 

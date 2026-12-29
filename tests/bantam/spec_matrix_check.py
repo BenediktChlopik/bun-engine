@@ -55,7 +55,7 @@ def install(root):
     for d in ("bin", "scripts", "benchmarks", "build-bantam", "runs/llama.cpp/build/bin"):
         os.makedirs(root + "/" + d)
     shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
-    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py"):
+    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "ports.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
     shutil.copy(SCRIPTS + "/../benchmarks/bench_tps.py", root + "/benchmarks/bench_tps.py")
     for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
@@ -168,7 +168,7 @@ def main():
         check("the plugin of the one llama.cpp", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-bantam/libggml-bun-engine.so"), text)
         shutil.rmtree(root + "/runs/llama.cpp")
         code, text, run = start(root, 0, "--dflash")
-        check("refused: llama.cpp not built", code != 0 and run is None and "bun-engine build" in text, text)
+        check("refused: llama.cpp not built", code != 0 and run is None and "bun-engine llama build" in text, text)
 
         # tune must not try --mtp and --dflash together
         sys.dont_write_bytecode = True

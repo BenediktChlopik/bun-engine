@@ -1,5 +1,5 @@
 Our changes to [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT), applied in order to the commit that the submodule
-`third_party/llama.cpp` records. `bin/bun-engine build` compiles with all of them.
+`third_party/llama.cpp` records. `bin/bun-engine llama build` compiles with all of them.
 
 | patch | what it does | on | from |
 |---|---|---|---|

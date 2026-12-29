@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import time
+import ports  # every standard port, in one place (this folder)
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -93,7 +94,7 @@ def main():
     argv, rest = sys.argv[1:], []
     if "-h" in argv or "--help" in argv:
         raise SystemExit(__doc__)
-    opt, dry, gpu = {"--port": 8080, "--board-port": 8081, "--board-cores": 0}, False, GPU
+    opt, dry, gpu = {"--port": ports.ENGINE, "--board-port": ports.EMBED, "--board-cores": 0}, False, GPU
     while argv:
         k = argv.pop(0)
         if k == "--":
@@ -133,10 +134,10 @@ def main():
         fitted = {}
         if "DUAL_BOARD_LAUNCH" not in os.environ:
             if not dry and not os.path.isdir(images):
-                raise SystemExit("dual: no images for the boards in %s: CARDS=%s bin/bun-engine board pack" % (images, cards))
-            say("note    : the images are not from \"bin/bun-engine board pack\", which fits the boards' share of the work to this CPU")
+                raise SystemExit("dual: no images for the boards in %s: CARDS=%s bin/bun-engine fpga pack" % (images, cards))
+            say("note    : the images are not from \"bin/bun-engine fpga pack\", which fits the boards' share of the work to this CPU")
     if fitted and str(fitted.get("cards")) != cards:
-        raise SystemExit("dual: the images are for %s board(s): CARDS=%s bin/bun-engine board pack" % (fitted.get("cards"), cards))
+        raise SystemExit("dual: the images are for %s board(s): CARDS=%s bin/bun-engine fpga pack" % (fitted.get("cards"), cards))
     logical = sum(len(c) for _, c in board_part)
     # NUMA=off: start_server.sh would otherwise bind to the whole socket and undo the split
     board_env = dict(CARDS=cards, BACKEND="fpga", GPU="0", NUMA="off", HOST=host, PORT=str(board_port),

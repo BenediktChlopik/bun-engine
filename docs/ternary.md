@@ -14,7 +14,7 @@ bin/bun-engine ternary run org/repo -- -ngl 99 -c 32768
 metadata keys into a `.fixed.gguf` copy (needs the file's size in free disk), and starts `llama-server`.
 It does not ask before downloading. `HF_TOKEN` is used if set.
 
-It is the one llama.cpp of `bin/bun-engine build`; PrismML's fork is not needed any more. Only the fork reads the types `PQ2_0`, `PQ1_0` and `PQ2_0M`.
+It is the one llama.cpp of `bin/bun-engine llama build`; PrismML's fork is not needed any more. Only the fork reads the types `PQ2_0`, `PQ1_0` and `PQ2_0M`.
 
 ## Models (from the model pages, 2026-12-25; none downloaded or run)
 

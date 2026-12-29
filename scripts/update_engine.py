@@ -120,7 +120,7 @@ def tests(name):
     tool, python = ROOT + "/bin/bun-engine", sys.executable
     nvcc = shutil.which("nvcc")
     if name == "llama.cpp":
-        return [[python, tool, "build"] + ([] if nvcc else ["-DGGML_CUDA=OFF"])]
+        return [[python, tool, "llama", "build"] + ([] if nvcc else ["-DGGML_CUDA=OFF"])]
     if name == "strata":
         checks = [[python, ROOT + "/tests/bantam/strata_check.py"], [python, ROOT + "/tests/bantam/lookup_check.py"]]
         if not nvcc:
@@ -130,8 +130,7 @@ def tests(name):
     if name == "rustingstrata":
         return [[python, ROOT + "/tests/bantam/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
     if name == "tritfabric":
-        return [[python, tool, "build-host"], ["ctest", "--test-dir", ROOT + "/build-linux", "-R", "^(balance|board_guard|multicard|tq1_repack|dense_ffn)$",
-                                               "--output-on-failure", "--no-tests=error"]]
+        return [[python, tool, "fpga", "build"], [python, tool, "fpga", "check"]]
     return [[python, ROOT + "/tests/bantam/cli_check.py"]]
 
 

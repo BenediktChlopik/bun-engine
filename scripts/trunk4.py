@@ -5,7 +5,7 @@
 
 README.md, plan: the new FPGA core, step 8: the new FPGA core would read less per step, but the answers get weaker by an unknown amount. This makes the file to measure that
 with, on the GPUs, before anything is built on it. Experts, router, norms, embeddings, hyper-connections, n-gram layer and draft layer keep their
-bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of "bin/bun-engine build" is built if it is missing.
+bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of "bin/bun-engine llama build" is built if it is missing.
 """
 import argparse
 import glob
@@ -100,7 +100,7 @@ def main():
         raise SystemExit("nothing to convert in this model")
     if not os.access(quantize, os.X_OK):
         if a.bin or not os.path.isdir(LLAMA):
-            raise SystemExit("no %s: run bin/bun-engine build first" % quantize)
+            raise SystemExit("no %s: run bin/bun-engine llama build first" % quantize)
         say("building llama-quantize")
         subprocess.run(["cmake", "--build", LLAMA, "-j", str(os.cpu_count()), "--target", "llama-quantize"], check=True)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)

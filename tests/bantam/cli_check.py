@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -203,7 +204,7 @@ def service_checks(d, env, cli):
     os.makedirs(d + "/systemd-bin")
     with open(d + "/systemd-bin/fake.py", "w") as f:
         f.write(SYSTEMCTL % {"d": d})
-    for name, text in (("systemctl", 'exec %s %s "$@"' % (shlex.quote(sys.executable), shlex.quote(d + "/systemd-bin/fake.py"))), ("loginctl", "exit 1"), ("journalctl", "echo journal")):
+    for name, text in (("systemctl", 'exec %s %s "$@"' % (shlex.quote(sys.executable), shlex.quote(d + "/systemd-bin/fake.py"))), ("loginctl", "exit 1"), ("journalctl", "echo journal"), ("nvidia-smi", "exit 0")):
         with open(d + "/systemd-bin/" + name, "w") as f:
             f.write("#!/bin/sh\n%s\n" % text)
         os.chmod(d + "/systemd-bin/" + name, 0o755)
@@ -241,6 +242,36 @@ def service_checks(d, env, cli):
         wait_for(lambda: json.loads(cli("status", "--json", **more).stdout)["services"].get("muse", {}).get("state") == "ready")
         r = cli("stop", **more)
         check("service: \"stop\" ends the models, the page stays", "muse   stopped" in r.stdout and "web    stays" in r.stdout and get("/health")[0] == 200, r.stdout + r.stderr)
+
+        # servers that start with the PC: "boot" in the file is the start of the PC that was served last
+        def after_boot(**change):
+            cli("stop", "web", **more)
+            with open(d + "/state/autostart.json") as f:
+                auto = json.load(f)
+            auto.update(boot="the one before", **change)
+            with open(d + "/state/autostart.json", "w") as f:
+                json.dump(auto, f)
+            cli("start", "web", **more)
+            wait_for(lambda: told()["told"] or services().get("muse", {}).get("state") == "ready" and not told()["trying"])
+            return told()["told"]
+
+        state = lambda: json.loads(cli("status", "--json", **more).stdout)
+        told, services = lambda: state()["autostart"], lambda: state()["services"]
+        muse = free_port()
+        code, out = get("/api/run", key=key, body={"command": ["autostart"], "args": ["muse"], "extra": "--port %s --ctx 4096" % muse})
+        check("autostart: from the page, with options; nothing starts now", json.loads(out)["code"] == 0 and told()["servers"] == {"muse": ["--port", muse, "--ctx", "4096"]} and told()["works"]
+              and "muse" not in services(), out)
+        cli("stop", "web", **more)
+        cli("start", "web", **more)
+        time.sleep(1.5)
+        check("... nor when only the page starts again", "muse" not in services())
+        check("... but after a start of the PC", after_boot() == "" and services()["muse"]["state"] == "ready" and services()["muse"]["port"] == int(muse), state())
+        cli("stop", **more)
+        check("... not if the PC went down while it was loading", "went down" in after_boot(trying="muse") and "muse" not in services() and told()["trying"] is None, state())
+        check("... and what did not start is told", cli("autostart", "muse", "--fail", **more).returncode == 0 and "did not start with the PC" in after_boot(), state())
+        r = cli("autostart", "off", "muse", **more)
+        check("... off", r.returncode == 0 and told()["servers"] == {} and cli("autostart", "off", "muse", **more).returncode != 0 and cli("autostart", "web", **more).returncode != 0, r.stderr)
+
         r = cli("web", "install", "--port", port, "--lan", **more)
         check("service: --lan answers under the PC's name, not under a foreign one", "firewall" in r.stdout and get("/", socket.gethostname().split(".")[0] + ".local:" + port)[0] == 200
               and get("/", "evil.example:" + port)[0] == 403 and get("/api/spec")[0] == 401, r.stdout + r.stderr)
@@ -260,6 +291,53 @@ def service_checks(d, env, cli):
     check("web: only private addresses, and those of a VPN", [web.at_home(x) for x in ("192.168.1.5", "10.0.0.1", "127.0.0.1", "100.100.1.1", "8.8.8.8")] == [True] * 4 + [False])
     grid = web_service.qr_modules("http://192.168.1.20:8090/#" + "k" * 24)
     check("the QR code is a square of 37 without holes, and too long a link gets none", len(grid) == 37 and all(x is not None for row in grid for x in row) and web_service.qr("x" * 107) == "")
+
+
+def live_checks():
+    """what the engines say about a running request, in one form"""
+    sys.path.insert(0, ROOT + "/scripts")
+    import live
+    answers = {}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if answers.get("slow"):
+                return time.sleep(live.WAIT + 0.5)
+            known = self.path in answers
+            self.send_response(200 if known else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(answers.get(self.path, {})).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def now(**paths):
+        answers.clear()
+        answers.update({k if k == "slow" else "/" + k.replace("_", "/"): v for k, v in paths.items()})
+        got = live.of("http://127.0.0.1:%d" % server.server_port)
+        return got, got and live.words(got)
+
+    last = {"prompt_tokens": 1000, "cached_tokens": 400, "completion_tokens": 100, "prefill_ms": 2000, "decode_ms": 4000}
+    stats = {"state": "reading", "ctx": 10000, "busy": 1, "live_prompt": 3000, "live_prompt_read": 380, "live_prefill_tok_s": 100.0, "live_tokens": 0, "recent": []}
+    got, text = now(api_stats=stats)
+    check("live: a first prompt", text == "reading 380 of 3,000 new tokens, 100 tok/s, 26 s left; window 3,000 of 10,000 (30 %)", text)
+    got, text = now(api_stats=dict(stats, recent=[last]))
+    check("live: a chat that goes on: only what is new, as a guess", "380 of about 1,900 new tokens, 100 tok/s, about 15 s left" in text, text)
+    got, text = now(api_stats=dict(stats, recent=[last], live_prompt_read=2000))
+    check("... a guess that was too low is taken back", "2,000 of up to 3,000" in text, text)
+    got, text = now(api_stats=dict(stats, recent=[last], state="generating", live_tokens=50))
+    check("live: writing", got["state"] == "writing" and got["written"] == 50 and got["window"] == 3050, text)
+    got, text = now(api_stats=dict(stats, recent=[last], state="idle", live_prompt=0))
+    check("live: idle, with the last answer", text == "idle; last answer wrote 25 tok/s, read 300 tok/s; window 1,100 of 10,000 (11 %)", text)
+    got, text = now(status={"busy": True, "prompt_tokens": 500, "tokens_per_s": 12.5}, v1_status={"context": {"max_positions": 1000}})
+    check("live: Strata", got["state"] == "writing" and got["write_rate"] == 12.5 and got["window"] == 500 and got["ctx"] == 1000, got)
+    got, text = now(slots=[{"n_ctx": 4096, "is_processing": True, "n_prompt_tokens": 700, "n_prompt_tokens_processed": 650, "next_token": [{"n_decoded": 0}]}, {"n_ctx": 4096, "is_processing": False}])
+    check("live: llama.cpp", text == "reading 650 tokens; window 700 of 4,096 (17 %)", text)
+    check("live: an engine that tells nothing, and one that has no time", now()[0] is None and now(slow=True)[1].startswith("busy"))
+    server.shutdown()
 
 
 def update_checks(d, env):
@@ -287,8 +365,8 @@ def update_checks(d, env):
         before = json.loads(get("/api/spec", key)[1])
         update("bin/bun-engine", '@command("help",', '@command("hello", "says hello", args=[arg("WHOM")])\n'
                'def hello(names, got, extra):\n    say("hello " + names[0])\n\n\n@command("help",')
-        update("bin/bun-engine", '    "web": {"port": 8090,', '    "extra": {"run": ["extra"], "port": 8095, "path": "/v1", "options": "--x", "help": "new"},\n'
-               '    "web": {"port": 8090,')
+        update("bin/bun-engine", '    "web": {"port": ports.WEB,', '    "extra": {"run": ["extra"], "port": 8095, "path": "/v1", "options": "--x", "help": "new"},\n'
+               '    "web": {"port": ports.WEB,')
         after = json.loads(get("/api/spec", key)[1])
         state = json.loads(get("/api/state", key)[1])
         check("update: a new command and a new server are on the running page", ["hello"] in [c["words"] for c in after["commands"]]
@@ -571,6 +649,30 @@ def terminal_checks(d, env, cli, started):
         r = cli(*words, PATH=path, CARDS="0")
         lines = r.stdout.splitlines()
         check(words[0] + ": the words go on as they are", r.returncode == 0 and lines[0].endswith("/" + want), r.stdout + r.stderr)
+    for words, want in ((["build", "rusting", "--again"], "scripts/rusting.py build --again"), (["tune", "strata", "--quick"], "scripts/strata.py tune --quick"),
+                        (["check", "rusting"], "scripts/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/tune.py --ctx 9"), (["tune", "--ctx", "9"], "scripts/tune.py --ctx 9"),
+                        (["glimmer15", "build"], "scripts/glimmer15.py build"), (["build", "glimmer15"], "scripts/glimmer15.py build"),
+                        (["fpga", "pack", "--x"], "scripts/board.py pack --x"), (["board", "pack", "--x"], "scripts/board.py pack --x"), (["llama.cpp", "tune"], "scripts/tune.py")):
+        r = cli(*words, PATH=path, CARDS="0")
+        check("engines: \"%s\"" % " ".join(words), r.returncode == 0 and r.stdout.splitlines()[:1] and r.stdout.splitlines()[0].endswith("/" + want), r.stdout + r.stderr)
+    for tool in ("clang++", "cmake", "ninja", "ctest"):  # stand in for the compiler
+        with open(d + "/path/" + tool, "w") as f:
+            f.write('#!/bin/sh\necho "%s: $*"\n' % tool)
+        os.chmod(f.name, 0o755)
+    built = [cli(*w, PATH=path, CARDS="0", BUN_ENGINE_SYNC="0") for w in (("fpga", "build", "--again", "-DX=1"), ("build", "fpga", "-DX=1"), ("build-host", "-DX=1"))]
+    check("engines: fpga build, build fpga and build-host do the same", all(r.returncode == 0 and "-DX=1" in r.stdout and "built   : build-linux/bun-engine-server" in r.stdout and "--again" not in r.stdout
+                                                                            for r in built) and len({r.stdout for r in built}) == 1, [r.stdout + r.stderr for r in built])
+    shown = cli("help", "--all").stdout
+    for name in ("rusting", "llama", "strata", "fpga"):
+        r = cli("help", name)
+        check("engines: %s has build, run, tune and check, and help lists them" % name, all("bun-engine %s %s" % (name, w) in " ".join(r.stdout.split()) for w in ("build", "run", "tune", "check"))
+              and "\n  %-16s " % name in shown, r.stdout + r.stderr)
+    r = cli("fpga", "nothing")
+    check("engines: an unknown word is refused and names the known ones", r.returncode != 0 and "does not know \"nothing\"" in r.stderr and "fpga build" in r.stdout, r.stdout + r.stderr)
+    r = cli("stop", "llama")
+    check("engines: stop llama says under which name it runs", r.returncode != 0 and "stop qwen" in r.stderr, r.stdout + r.stderr)
+    check("engines: status shows which are built", "engines : rusting" in cli("status").stdout)
+    check("engines: update wants an engine or nothing", "update [ENGINE...]" in cli("update", "nothing").stderr)
     check("what takes over gets broken pipes as usual", not int(lines[1].split()[1], 16) & 1 << signal.SIGPIPE - 1, lines)
     r = cli("run", CARDS="9")
     check("refused: CARDS=9", r.returncode != 0 and "CARDS must be 0..8" in r.stderr, r.stdout + r.stderr)
@@ -580,7 +682,7 @@ def terminal_checks(d, env, cli, started):
     r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
     check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga"]), ("host", ["fpga"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga", "run"]), ("host", ["fpga", "run"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -650,6 +752,8 @@ def engine_checks(d, env, cli):
           and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
     check("... --llama, with another window", begun("qwen", "--llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
     check("... --engine strata", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
+    check("... \"start strata\", \"start llama\" and --engine llama are the same", begun("strata")[1] == "strata run --port P" and begun("llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536"
+          and begun("qwen", "--engine", "llama")[1] == begun("qwen", "--llama")[1] == begun("llama.cpp")[1])
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
           and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1"
@@ -808,6 +912,7 @@ def main():
             cli("stop")
         web_checks(d, env, cli)
         service_checks(d, env, cli)
+        live_checks()
         update_checks(d, env)
         if len(os.sched_getaffinity(0)) < 2:
             print("skip  the pool: needs two physical cores")

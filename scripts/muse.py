@@ -334,10 +334,10 @@ def main():
     layers = model[2]
     can_host = lib.has_option(a.bin, "--kv-full-host")
     if a.kv_host and not can_host:
-        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine build again")
+        raise SystemExit("this engine has no --kv-full-host: run bin/bun-engine llama build again")
     for wanted, flag in ((a.draft_alpha and a.dflash, "--spec-draft-alpha"), (a.store, "--spec-store-dir")):
         if wanted and not lib.has_option(a.bin, flag):
-            raise SystemExit("this engine has no %s: run bin/bun-engine build again" % flag)
+            raise SystemExit("this engine has no %s: run bin/bun-engine llama build again" % flag)
     if a.plan_compare:
         return compare(a, model, lib.gpu_order(a))
     plan, spare = choose(a, model, lib.gpu_order(a))

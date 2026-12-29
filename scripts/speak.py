@@ -30,6 +30,8 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import ports  # noqa: E402  every standard port, in one place (this folder)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENV = os.environ.get("SPEAK_VENV", ROOT + "/runs/speak/venv")
 MODEL = os.environ.get("SPEAK_MODEL", ROOT + "/models/speak/neutts-mini-1")
@@ -385,7 +387,7 @@ def main():
         ap.add_argument("--language", default="en", help="of text without a voice and without \"language\" (de, en, fr, es, ...)")
         ap.add_argument("--threads", type=int, default=0, help="processor threads (0: neutts picks)")
     if what == "serve":
-        ap.add_argument("--port", type=int, default=8082)
+        ap.add_argument("--port", type=int, default=ports.SPEAK)
         ap.add_argument("--voice", help="for requests that name none")
     if what == "measure":
         ap.add_argument("--repeat", type=int, default=3)

@@ -82,6 +82,11 @@ def serve(args):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             text = "\n".join(m["content"] for m in body["messages"])
+            if env.get("TUNE_VMSTAT", "").endswith("/vmstat"):  # the PC waits for the SSD: less with the window in 4 bits
+                with open(env["TUNE_VMSTAT"]) as f:
+                    waits = int(f.read().split()[1])
+                with open(env["TUNE_VMSTAT"], "w") as f:
+                    f.write("pgmajfault %d\n" % (waits + (300 if value("--kv") == "q4" else 3000)))
             n, had = len(text) // 4, reused(text)
             if shelf:
                 with open("%s/%d.txt" % (shelf, len(before)), "w") as f:
@@ -116,7 +121,7 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/cargo", 'echo "cargo $* in $PWD"\n')
     script(d + "/rustc", "echo 'rustc ${FAKE_RUST:-1.95.0} (x)'\n".replace("'", '"'))
     open(d + "/model.gguf", "w").close()
-    base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine",
+    base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine", TUNE_VMSTAT=d + "/no-vmstat",
                 RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="", RUSTING_SRC=d + "/source")
     os.mkdir(d + "/source")
     base.pop("Q4_HOST", None)
@@ -251,7 +256,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1", "CYCLES=1", "WARM=1")] == [7, 1, 1, 1, 1, 1, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1", "WARM=1")] == [6, 1, 1, 1, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
@@ -370,10 +375,11 @@ with tempfile.TemporaryDirectory() as d:
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
     # agents that go in circles
-    check("agents in circles: only told", "STRATA_CYCLES=1" in rusting("run")[1])
-    check("... --cycles note, end and off", [("STRATA_CYCLES=%d" % n) in rusting("run", "--cycles", x)[1] for x, n in (("note", 2), ("end", 3), ("off", 0))] == [True] * 3)
-    check("... your own setting wins", "STRATA_CYCLES=1" not in rusting("run", STRATA_CYCLES="2,5")[1])
-    check("... --plain: nobody looks, unless you ask", "STRATA_CYCLES" not in rusting("run", "--plain")[1] and "STRATA_CYCLES=2" in rusting("run", "--plain", "--cycles", "note")[1])
+    said = lambda *x, **env: (re.findall(r"STRATA_LOOP_GUARD=(\S+)", rusting("run", *x, **env)[1]) or [None])[0]
+    check("agents in circles: the same switch, words with commas", [said("--loop-guard", x) for x in ("note", "act,end", "log,rounds=5,similar=0.9")] == ["note", "act,end", "log,rounds=5,similar=0.9"])
+    check("... a wrong word, and the old switch, end the start and say what to write", all(code and "rounds=N" in out for code, out in (
+        rusting("run", "--loop-guard", "acts"), rusting("run", "--loop-guard", "log,rounds=1"), rusting("run", "--cycles", "note"), rusting("run", "--set", "STRATA_CYCLES=2,5"))))
+    check("... --plain: nobody looks, unless you ask", said("--plain") is None and said("--plain", "--loop-guard", "note") == "note")
 
     # DFlash2
     draft = d + "/dflash-test.gguf"
@@ -395,7 +401,7 @@ with tempfile.TemporaryDirectory() as d:
         open(d + "/ds/" + name, "w").close()
     code, out = rusting("run", "--deepseek", "--dry-run", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek: every card, its Engram table, none of Qwen4's switches", code == 0 and "--model " + d + "/ds/DeepSeek" in out and "--ple " + d + "/ds/" in out
-          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2,3 " in out and out.count("STRATA_") == out.count("STRATA_DROP_GONE=1") + out.count("STRATA_CYCLES=1") == 2 and "--kv" not in out, out)
+          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2,3 " in out and out.count("STRATA_") == out.count("STRATA_DROP_GONE=1") + out.count("STRATA_LOOP_GUARD=log") == 2 and "--kv" not in out, out)
     code, out = rusting("run", "--deepseek", "--main", "0", "--dry-run", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek --main N: that card only", code == 0 and "card    : 0 " in out and "--device 0 " in out, out)
     check("--deepseek refuses Qwen4's switches", "are for Qwen4" in rusting("run", "--deepseek", "--fast", "--dry-run")[1] and "are for Qwen4" in rusting("run", "--deepseek", "--parallel", "2", "--dry-run")[1])
@@ -650,6 +656,10 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
     check("tune --fresh starts over", code == 0 and "going on" not in again, again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
+    with open(d + "/vmstat", "w") as f:
+        f.write("pgmajfault 0\n")
+    code, short = rusting("tune", "--quick", "--tokens", "8", "--fresh", **dict(fast, TUNE_VMSTAT=d + "/vmstat"))
+    check("tune counts how often the PC waits for the SSD while a setting is measured, and says so", code == 0 and "waits for the SSD" in short, short)
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
           and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "85 MB of it", "a running server"))

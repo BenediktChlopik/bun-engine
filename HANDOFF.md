@@ -44,7 +44,7 @@ Bedienung und Messwerte in [README.md](README.md). Hier steht, was man daraus ni
 
 ## Nächste Schritte, nach Nutzen
 
-1. **`bin/bun-engine build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit README, „Recorded versions“.
+1. **`bin/bun-engine llama build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit README, „Recorded versions“.
 2. **RTX 2060, nach Leeren des Swaps:** `measure rusting --only tuned` und `measure rusting --only "mtp 1"`. Klärt, ob ein Entwurf wirklich schneller ist.
 3. **GTX 1660 mit RustingStrata und unseren Patches:** `rusting build`, `rusting tune`, `rusting check`. Das ist die größte Lücke, denn diese Karte ist das Hauptziel.
 4. **Patches 30 bis 34 auf einer Karte**, zuerst 34 (Denken wird nicht neu gelesen) mit einem Coding-Agenten.
