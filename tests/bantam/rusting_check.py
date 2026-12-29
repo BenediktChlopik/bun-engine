@@ -171,9 +171,9 @@ with tempfile.TemporaryDirectory() as d:
     check("--keep-thinking: also the thinking that a program leaves out", "STRATA_KEEP_THINKING=2" in out, out)
     check("no longer chats than the window unless asked", "STRATA_ENDLESS" not in out, out)
     code, out = rusting("run", "--endless", **free)
-    check("--endless: a chat may outgrow the window, on one card", code == 0 and "STRATA_ENDLESS=1" in out and "joined" not in out, out)
+    check("--endless: a chat may outgrow the window, and the draft layer counts its own rows", code == 0 and "STRATA_ENDLESS=1" in out and "STRATA_MTP_WINDOW=" in out, out)
     code, out = rusting("run", "--endless", "--rpc", "127.0.0.1:50060")
-    check("... not over the network", code != 0 and "--endless" in out, out)
+    check("... also with layers on another PC", code == 0 and "STRATA_ENDLESS=1" in out and "STRATA_MTP_WINDOW=" in out, out)
     code, out = rusting("run", "--keep-thinking")
     check("chats are not kept on the SSD unless asked", "STRATA_SHELF" not in out and "shelf" not in out, out)
     for name, more, env in (("--shelf", ("--shelf", "1.5"), {}), ("RUSTING_SHELF", (), {"RUSTING_SHELF": "1.5"})):

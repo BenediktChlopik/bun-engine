@@ -1469,6 +1469,7 @@ bin/bun-engine start rusting --model abliterated
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
   own SSD instead (a file that holds only the n-gram table is not needed there).
 - **Wired Ethernet, not Wi-Fi:** a piece of 512 tokens is 16 MB on its way back.
+- **Chats longer than the window:** `--endless` ([how, and what it costs](#endless-window); not compiled yet).
 - **Not with it:** pictures, saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
@@ -1776,7 +1777,7 @@ Two ways, alone or together. **Neither has run yet:** the first is a script with
 |---|---|---|
 | What it does | finds old passages with the embedding model and sends only those | the engine drops from its memory what the model no longer looks at |
 | The model sees | the exact words of a few old passages, the latest messages | everything it read, but old details only as far as they were used lately |
-| Works with | every engine, the pool, the [cluster](#qwen4-as-one-model-on-two-pcs) | Qwen4 on RustingStrata, one card |
+| Works with | every engine, the pool, the [cluster](#qwen4-as-one-model-on-two-pcs) | Qwen4 on RustingStrata, also in the [cluster](#qwen4-as-one-model-on-two-pcs) |
 | Costs | about 1.5 GB of RAM for the embedding model | nothing while the chat fits the window |
 
 ##### Context diet
@@ -1802,12 +1803,19 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 
 ##### Endless window
 
-`start rusting --endless` ([patch 42](RUSTING_PATCHES.md)). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is full, each of these
+```bash
+bin/bun-engine rusting build                              # once: patch 41 is new; in the cluster the other PC gets the build by itself
+bin/bun-engine start rusting --endless                    # one PC
+bin/bun-engine cluster --rusting me@laptop --endless      # the cluster, typed on the server
+```
+
+[Patch 41](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is full, each of these
 layers keeps the blocks that its latest 256 tokens looked at, the system prompt and the latest eighth, and frees the rest, down to half a window.
 
 - **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
 - **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
-- Not with `--rpc`, the cluster, several cards or a draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
+- **In the cluster** the laptop decides when a chat is shortened, and both PCs shorten their own layers at the same moment. Only a few numbers go over the network. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
+- Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
 
 ##### Has somebody built this already?
 
@@ -5176,7 +5184,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-29
 
 - **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
-  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 42) lets a chat outgrow its window. **Not tested, the patch not compiled.** After the update: `rusting build`.
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 41), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. **Not tested, the patch not compiled.** After the update: `rusting build`.
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,

@@ -124,6 +124,8 @@ with tempfile.TemporaryDirectory() as d:
     code, out, did = run(*q, "--dry-run", "--users", "1", "--split", "40,60", "--ctx", "32768", "--chunk", "512")
     check("rusting: --users 1 leaves the drafts on, --split, --ctx and --chunk reach the other PC; a short window stays on the card",
           code == 0 and "--parallel" not in out and "--split 40,60" in out and "--ctx 32768 --chunk 512" in out and "--kv-host" not in out, out)
+    code, out, did = run(*q, "--dry-run", "--endless")
+    check("rusting: --endless reaches the engine that has the answers", code == 0 and "--parallel 2 --endless" in out, out)
     code, out, did = run("--rusting", "me@laptop", "--repo", "nowhere")
     check("rusting: an other PC that does not answer is named, and nothing starts", code != 0 and "does not answer as expected" in out and "rpc-worker" not in did, out + did)
     out, did, left, code = live(*q)

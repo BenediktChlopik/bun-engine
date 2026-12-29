@@ -70,8 +70,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
        --endless       a chat may grow longer than its window: when it is full, each attention layer keeps what its latest queries looked at and gives the
-                     rest back (patch 42, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
-                     such passages again. One card, not with --rpc or --deepseek. Never run
+                     rest back (patch 41, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
+                     such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
@@ -646,8 +646,8 @@ def start(argv, what):
     sure = getattr(a, "draft_min_p", None)
     if sure is not None and (not 0 < sure <= 1 or bridge or specfit or a.mtp == 0 or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
-    if getattr(a, "endless", False) and (a.rpc or a.deepseek or a.cards and a.cards != "auto" and ("," in a.cards or a.cards == "all")):
-        die("--endless is for Qwen4 on one card, not for --rpc, --deepseek or several cards")
+    if getattr(a, "endless", False) and a.deepseek:
+        die("--endless is for Qwen4, not for --deepseek")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
@@ -674,7 +674,7 @@ def start(argv, what):
         a.cards = ",".join(str(c[0]) for c in sorted(found, key=lambda c: ("GTX 16" in c[1].upper(), -c[2])))
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
-    by_itself = what == "run" and not a.endless and join_free(a, found)
+    by_itself = what == "run" and join_free(a, found)
     use = picked(a, found)
     if what == "run" and a.split and len(use) < 2 and not getattr(a, "rpc", None):
         die("--split is for a model on several cards: --cards 0,1")
@@ -803,7 +803,7 @@ def start(argv, what):
         print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and a.endless:
-        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 42, never run)")
+        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 41, never run)")
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
     if ram_says:

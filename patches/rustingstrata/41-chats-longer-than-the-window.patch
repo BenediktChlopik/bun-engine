@@ -6,12 +6,15 @@ Never given back: the system prompt (up to a quarter of the window), the latest 
 bits; positions go on counting. A prompt of several windows is read in parts with a squeeze between them. A reply has room for half a window.
 Not lossless: a passage that no recent query looked at is gone from the attention, and the recurrent state alone does not give its words back
 (`bun-engine diet` finds them again by an embedding model). Positions beyond the length the model was trained for are untried.
-Refused, with a line in the log: --rpc, several cards, a draft model or DFlash, a cache file. A chat with pictures is not squeezed: its window ends as
-before. A squeezed chat goes neither to the shelf of patch 37 nor into a slot file; in RAM it is put aside with its rows.
+On several cards and with --rpc (patches 29, 35, 36, 38) the first part decides when and how much, and all parts squeeze their own layers at the same
+time: new messages ENDLESS and SQUEEZE, six numbers and no rows, protocol 8, so both machines need this build. If one part fails, the chat is
+emptied on all of them. Squeezed chats go on sharing steps with others (`step_rows`), as --parallel and the two halves of --rpc need it.
+Refused, with a line in the log: a draft model or DFlash, a cache file. A chat with pictures is not squeezed: its window ends as before. A squeezed
+chat goes neither to the shelf of patch 37 nor into a slot file; in RAM it is put aside with its rows (not with --rpc, as before).
 Built after Fast KV Compaction via Attention Matching (arXiv 2602.16284) and Practical Online KV Cache Compaction for LLM Agents (arXiv 2608.00902):
 keep the original pairs that later queries look at. No code from there. For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0:
-LICENSE-RustingStrata, next to this patch; the patch is under the same licence). NOT COMPILED YET, no test has run. Goes on top of patches 01 to 40;
-41 is kept free for pictures over the network.
+LICENSE-RustingStrata, next to this patch; the patch is under the same licence). NOT COMPILED YET, no test has run. Its tests: `a_chat_outgrows_its_window`
+(--lib) and `qwen4_rpc_endless` (--test rpc). Goes on top of patches 01 to 40.
 
 diff --git a/src/backend.rs b/src/backend.rs
 index 12eb837..ecff85c 100644
@@ -74,7 +77,7 @@ index 4caa0a9..c2f54da 100644
          let prof = crate::gpu_model::pf_prof::active();
          if prof { self.wait()?; }
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 5e5ee46..fe34c82 100644
+index 5e5ee46..026bccb 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -165,6 +165,7 @@ mod loops;
@@ -162,16 +165,26 @@ index 5e5ee46..fe34c82 100644
          let seq = self.begin_seq();
          self.gpu.put(&x.repeat(self.m.cfg.hc_n.max(1)), &self.x, 0)?;
          if self.ple_ring.is_some() {
-@@ -3004,7 +3012,7 @@ impl<'a> GpuModel<'a> {
-     /// Whether slot `s` holds an image prompt (its RoPE positions are offset from its KV rows) or a sliding K/V window
-     /// (its rows are offset from its positions): `step_rows` and `step_batch` do not take it.
-     pub fn slot_shifted(&self, s: usize) -> bool {
--        (if s == self.cur { self.rope_offset != 0 } else { self.seqs[s].rope != 0 }) || self.windowed(s)
-+        (if s == self.cur { self.rope_offset != 0 } else { self.seqs[s].rope != 0 }) || self.moved(s)
+@@ -3001,8 +3009,8 @@ impl<'a> GpuModel<'a> {
+         }
      }
  
-     /// Current position, including any prefix reused for this prompt.
-@@ -3163,12 +3171,12 @@ impl<'a> GpuModel<'a> {
+-    /// Whether slot `s` holds an image prompt (its RoPE positions are offset from its KV rows) or a sliding K/V window
+-    /// (its rows are offset from its positions): `step_rows` and `step_batch` do not take it.
++    /// Whether slot `s` holds an image prompt (its RoPE positions are offset from its KV rows) or a sliding K/V window:
++    /// `step_rows` and `step_batch` do not take it. A squeezed slot (`endless`) goes with `step_rows`; models with `step_batch` have none.
+     pub fn slot_shifted(&self, s: usize) -> bool {
+         (if s == self.cur { self.rope_offset != 0 } else { self.seqs[s].rope != 0 }) || self.windowed(s)
+     }
+@@ -3156,19 +3164,19 @@ impl<'a> GpuModel<'a> {
+     fn slot_pos(&mut self, s: usize) -> &mut usize { if s == self.cur { &mut self.pos } else { &mut self.seqs[s].pos } }
+ 
+     /// `kv_need` for slot `s`'s next token.
+-    pub fn kv_step(&mut self, s: usize) -> anyhow::Result<()> { let p = *self.slot_pos(s); self.kv_need(s, p + 1) }
++    pub fn kv_step(&mut self, s: usize) -> anyhow::Result<()> { self.slot_room(s)?; let p = *self.slot_pos(s); self.kv_need(s, p + 1) }
+ 
+     /// Make slot `s`'s attention KV hold `upto` positions, when the slots' KV grows on demand: it doubles, to at least
+     /// `upto` and at most `ctx`, keeping its rows. Past `ctx` it leaves the "context full" error to the caller.
      /// Under a window (`kv_reserve`) the rows are positions past its drop.
      fn kv_need(&mut self, s: usize, upto: usize) -> anyhow::Result<()> {
          if let Some(n) = self.next.as_mut() { n.kv_need(s, upto)?; }
@@ -199,16 +212,27 @@ index 5e5ee46..fe34c82 100644
          self.kv_reserve(upto)?;
          let Some(&cap) = self.kv_cap.get(s) else { return Ok(()) };
          let (w, drop) = (self.kv_win[s], self.kv_drop[s]);
-@@ -3487,7 +3496,7 @@ impl<'a> GpuModel<'a> {
-         let nt = rows.len();
+@@ -3488,8 +3497,9 @@ impl<'a> GpuModel<'a> {
          ensure!((1..=step_rows_max()).contains(&nt) && (self.mtp.is_none() || self.slots() > 1), "step_rows: {nt} rows");
          self.x_of = None;
--        ensure!(rows.iter().all(|r| !self.windowed(r.0)), "step_rows: a slot with a sliding K/V window");
-+        ensure!(rows.iter().all(|r| !self.moved(r.0)), "step_rows: a slot with a sliding K/V window");
+         ensure!(rows.iter().all(|r| !self.windowed(r.0)), "step_rows: a slot with a sliding K/V window");
++        for r in rows { self.slot_room(r.0)?; }
          let pos: Vec<usize> = rows.iter().map(|&(s, ..)| *self.slot_pos(s)).collect();
-         if pos.iter().any(|&p| p >= self.ctx) { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
+-        if pos.iter().any(|&p| p >= self.ctx) { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
++        if rows.iter().zip(&pos).any(|(r, &p)| p - self.kv_drop[r.0] >= self.ctx) { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
          for (&(s, ..), &p) in rows.iter().zip(&pos) { self.kv_need(s, p + 1)?; }
-@@ -4027,7 +4036,7 @@ impl<'a> GpuModel<'a> {
+         Ok(pos)
+     }
+@@ -3596,7 +3606,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let seq = self.begin_seq();
+-        self.gpu.put(&pos.iter().flat_map(|&p| [p as i32, seq as i32]).collect::<Vec<_>>(), &self.step_buf, 0)?;
++        self.gpu.put(&rows.iter().zip(pos).flat_map(|(r, &p)| [(p - self.kv_drop[r.0]) as i32, seq as i32]).collect::<Vec<_>>(), &self.step_buf, 0)?;
+         self.gpu.put(&pos.iter().flat_map(|&p| [p as i32 + self.rope_offset, seq as i32]).collect::<Vec<_>>(), &self.rope_buf, 0)?;
+         self.rows = rows.iter().zip(pos).map(|(r, &p)| (r.0, p)).collect();
+         let id: Vec<_> = self.rows.iter().map(|&(sl, p)| (sl, gq_min(p, 1) == 0)).collect();
+@@ -4027,7 +4037,7 @@ impl<'a> GpuModel<'a> {
          let t = self.tail();
          let keys = image_reuse_keys(tokens, keep, t.mtp.is_some() || t.dflash.is_some());
          // As `cache_begin`: a slot whose K/V slid starts over.
@@ -217,7 +241,16 @@ index 5e5ee46..fe34c82 100644
          let (hit, own, cv) = (self.saved_ids.len(), self.owner, self.cvec_enabled());
          let stashed = self.sys.as_ref().filter(|_| self.sys_owner == own && self.sys_cvec == cv)
              .map_or(0, |s| if keys.starts_with(&s.3) { s.3.len() } else { 0 });
-@@ -4211,7 +4220,7 @@ impl<'a> GpuModel<'a> {
+@@ -4066,7 +4076,7 @@ impl<'a> GpuModel<'a> {
+         nx.gpu.put(&xs, &nx.x, 0)?;
+         if !pe.is_empty() { nx.gpu.put(&pe, &nx.bufs["emb"], 0)?; }
+         let seq = nx.begin_seq();
+-        let steps: Vec<i32> = (0..nt).flat_map(|t| [(nx.pos + t) as i32, seq as i32]).collect();
++        let steps: Vec<i32> = (0..nt).flat_map(|t| [nx.kv_row(nx.pos + t) as i32, seq as i32]).collect();
+         nx.gpu.put(&steps, &nx.step_buf, 0)?;
+         nx.rope_offset = self.rope_offset;
+         nx.mrope = self.mrope;
+@@ -4211,7 +4221,7 @@ impl<'a> GpuModel<'a> {
  
      /// Run one token; returns logits over the vocabulary.
      pub fn step(&mut self, token: u32) -> anyhow::Result<Vec<f32>> {
@@ -226,7 +259,7 @@ index 5e5ee46..fe34c82 100644
          self.kv_room(1)?;
          self.dflash_commit_ctx()?;
          let prof = std::env::var_os("STRATA_VK_PROF").is_some();
-@@ -4324,7 +4333,7 @@ impl<'a> GpuModel<'a> {
+@@ -4324,7 +4334,7 @@ impl<'a> GpuModel<'a> {
      fn verify_greedy(&mut self, tokens: &[u32], keep: impl FnOnce(&[u32]) -> usize) -> anyhow::Result<(usize, u32)> {
          // A growing K/V grows here too (a long greedy decode passes the cap the prompt reserved).
          let (nt, nvoc) = (tokens.len(), self.m.cfg.n_vocab);
@@ -235,7 +268,7 @@ index 5e5ee46..fe34c82 100644
          self.kv_room(nt)?;
          self.dflash_commit_ctx()?;
          let prof = std::env::var_os("STRATA_VK_PROF").is_some();
-@@ -4361,7 +4370,7 @@ impl<'a> GpuModel<'a> {
+@@ -4361,7 +4371,7 @@ impl<'a> GpuModel<'a> {
      fn verify_run(&mut self, tokens: &[u32]) -> anyhow::Result<()> {
          let nt = tokens.len();
          if !(1..=self.tmax()).contains(&nt) { bail!("verify: {nt} tokens (1 to {})", self.tmax()); }
@@ -244,7 +277,7 @@ index 5e5ee46..fe34c82 100644
          self.kv_room(nt)?;
          self.dflash_commit_ctx()?;
          let seq = self.begin_seq();
-@@ -4633,16 +4642,19 @@ impl<'a> GpuModel<'a> {
+@@ -4633,16 +4643,19 @@ impl<'a> GpuModel<'a> {
              crate::detail!("park: a {n}-token state needs {size} B, cache_ram is {cap} B: not parked");
              return Ok(None)
          }
@@ -266,7 +299,7 @@ index 5e5ee46..fe34c82 100644
      }
  
      /// bun-engine: the host memory of all parked states; rows that two of them share count once.
-@@ -4702,7 +4714,7 @@ impl<'a> GpuModel<'a> {
+@@ -4702,7 +4715,7 @@ impl<'a> GpuModel<'a> {
                  Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
              }
          }
@@ -275,7 +308,7 @@ index 5e5ee46..fe34c82 100644
          self.trim_branches();
          Ok(())
      }
-@@ -4732,7 +4744,7 @@ impl<'a> GpuModel<'a> {
+@@ -4732,7 +4745,7 @@ impl<'a> GpuModel<'a> {
      fn other_slot(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, Option<usize>, usize)> {
          if !*CKPT || !self.rpc.is_empty() || self.mtp.as_ref().is_some_and(|h| h.win == 0) { return None; }
          let mut best = (0, None, floor);
@@ -284,7 +317,7 @@ index 5e5ee46..fe34c82 100644
              if q.saved_owner != own || q.saved_cvec != cv || q.saved_pos != q.saved_ids.len() { continue; }
              if q.saved_ids.len() > best.2 && ids.starts_with(&q.saved_ids) { best = (s, None, q.saved_ids.len()); }
              for (i, b) in q.branches.iter().enumerate() {
-@@ -4765,7 +4777,7 @@ impl<'a> GpuModel<'a> {
+@@ -4765,7 +4778,7 @@ impl<'a> GpuModel<'a> {
              let kv = q.kv_bufs().iter().map(|(k, r)| q.gpu.get::<u8>(k, 0, k.len() / r * n).map(Rows::from)).collect::<anyhow::Result<_>>()?;
              parts.push(PartCopy { ple_prev: c.ple_prev, slot, kv, head: None });
          }
@@ -293,7 +326,7 @@ index 5e5ee46..fe34c82 100644
      }
  
      /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
-@@ -4854,13 +4866,13 @@ impl<'a> GpuModel<'a> {
+@@ -4854,13 +4867,13 @@ impl<'a> GpuModel<'a> {
  
      /// `shelf_put` for the saved state of the current slot. A shelf that fails costs no answer.
      pub(super) fn shelf_saved(&self, start: bool, least: usize) {
@@ -309,7 +342,7 @@ index 5e5ee46..fe34c82 100644
          if let Err(e) = self.shelf_put(&p.ids, p.owner, p.cvec, p.sys, crate::shelf::LEAST, Some(p)) { crate::say!("shelf: {e:#}"); }
      }
  
-@@ -4880,7 +4892,7 @@ impl<'a> GpuModel<'a> {
+@@ -4880,7 +4893,7 @@ impl<'a> GpuModel<'a> {
      /// After `cache_begin`, which left the current slot at `known` tokens of this prompt: go on from a longer state on the shelf, if there
      /// is one. Returns the tokens that need not be read.
      pub(super) fn shelf_begin(&mut self, tokens: &[u32], keep: usize, known: usize) -> anyhow::Result<usize> {
@@ -318,7 +351,7 @@ index 5e5ee46..fe34c82 100644
          let t0 = std::time::Instant::now();
          let ids = &tokens[..keep];
          let hs = Self::shelf_chain(self.owner, self.cvec_enabled(), ids);
-@@ -5245,7 +5257,7 @@ impl<'a> GpuModel<'a> {
+@@ -5245,7 +5258,7 @@ impl<'a> GpuModel<'a> {
                  }
                  parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
              }
@@ -327,7 +360,7 @@ index 5e5ee46..fe34c82 100644
          }
          Ok(loaded)
      }
-@@ -5257,15 +5269,16 @@ impl<'a> GpuModel<'a> {
+@@ -5257,15 +5270,16 @@ impl<'a> GpuModel<'a> {
          let Some(s) = self.sys.as_ref().filter(|s| self.sys_owner == self.saved_owner && self.sys_cvec == self.saved_cvec && s.3.len() < pk.ids.len() && pk.ids.starts_with(&s.3))
              else { return Ok(None) };
          let n = s.3.len();
@@ -346,7 +379,7 @@ index 5e5ee46..fe34c82 100644
      }
  
      /// Write slot `s`'s saved state (its cached prompt) to `path` (`serve --slot-save-path`); returns its tokens and
-@@ -5275,6 +5288,7 @@ impl<'a> GpuModel<'a> {
+@@ -5275,6 +5289,7 @@ impl<'a> GpuModel<'a> {
          ensure!(s < self.slots().max(1), "no slot {s}");
          self.use_slot(s);
          let pk = self.snapshot_saved(usize::MAX)?.context("the slot holds no cached prompt")?;
@@ -354,11 +387,11 @@ index 5e5ee46..fe34c82 100644
          // The stash the saved state continues (the history before a kept reply) goes too, so a restored slot can
          // also answer that history again (a regenerate).
          let stash = self.stash_parked(&pk)?;
-@@ -5323,12 +5337,14 @@ impl<'a> GpuModel<'a> {
+@@ -5323,12 +5338,14 @@ impl<'a> GpuModel<'a> {
          self.branches.clear();
          let p = self.parked.remove(i);
          self.park_conversation()?;
-+        self.set_squeezed(p.sq)?;
++        self.each_part(|q| q.set_squeezed(p.sq))?;
 +        let rows = Self::squeezed_rows(p.ids.len(), p.sq);
          self.kv_need(self.cur, p.ids.len())?;
 -        self.each_part(|q| q.kv_host_trim(q.cur, p.ids.len()))?;
@@ -371,7 +404,7 @@ index 5e5ee46..fe34c82 100644
          let mut head = None;
          let mut q = Some(&mut *self);
          for c in p.parts {
-@@ -5341,6 +5357,7 @@ impl<'a> GpuModel<'a> {
+@@ -5341,6 +5358,7 @@ impl<'a> GpuModel<'a> {
          }
          self.reply_kept = false;
          self.restore_state()?;
@@ -379,7 +412,7 @@ index 5e5ee46..fe34c82 100644
          self.tail_mut().head_restore(head)
      }
  
-@@ -5492,6 +5509,8 @@ impl<'a> GpuModel<'a> {
+@@ -5492,6 +5510,8 @@ impl<'a> GpuModel<'a> {
          self.pos = self.saved_pos;
          if let Some(pr) = &self.ple_ring { let (r, sr) = &pr[self.cur]; g.dtod(sr, 0, r, 0, r.len())?; }
          if let Some(q) = &self.qsa { let (r, sr) = (&q.ring[self.cur], &q.saved[self.cur]); g.dtod(sr, 0, r, 0, r.len())?; }
@@ -388,7 +421,7 @@ index 5e5ee46..fe34c82 100644
          self.ple_prev = self.saved_ple_prev;
          // The draft head's entries before the saved position are still the ones its prompt fill wrote (see `mtp_synced`).
          if let Some(h) = self.mtp.as_mut() {
-@@ -5625,7 +5644,7 @@ impl<'a> GpuModel<'a> {
+@@ -5625,7 +5645,7 @@ impl<'a> GpuModel<'a> {
          let gq = gq_min(self.pos, nt);
          if self.forward_graph_allowed() {
              // The RoPE path (fused, offset positions, M-RoPE) is part of the recorded ops.
@@ -397,7 +430,7 @@ index 5e5ee46..fe34c82 100644
              self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52 | (self.own.on.get() as u64) << 53 | (self.blocks_on(nt) as u64) << 54, &mut || self.forward(nt, gq, None))
          } else { self.forward(nt, gq, None) }
      }
-@@ -6098,7 +6117,7 @@ impl<'a> GpuModel<'a> {
+@@ -6098,7 +6118,7 @@ impl<'a> GpuModel<'a> {
                  blk.clamp(2, df.cfg.block_size) - 1
              }
          }).min(cap_delta).min(self.tmax() - 1);
@@ -406,7 +439,7 @@ index 5e5ee46..fe34c82 100644
          if k_eff == 0 || self.rope_offset != 0 || self.tail().dflash.is_none() {
              let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { smp.pick(&self.step(t)?)? as u32 };
              return Ok((vec![t], next, 0));
-@@ -6400,7 +6419,7 @@ impl<'a> GpuModel<'a> {
+@@ -6400,7 +6420,7 @@ impl<'a> GpuModel<'a> {
      /// and `--temp > 0` (Leviathan residual rejection sampling).
      pub fn ext_draft_spec_step(&mut self, t: u32, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
          let cap_delta = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
@@ -415,7 +448,7 @@ index 5e5ee46..fe34c82 100644
          if k_eff == 0 || self.rope_offset != 0 || self.tail().ext_draft.is_none() {
              let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { smp.pick(&self.step(t)?)? as u32 };
              return Ok((vec![t], next, 0));
-@@ -6530,7 +6549,7 @@ impl<'a> GpuModel<'a> {
+@@ -6530,7 +6550,7 @@ impl<'a> GpuModel<'a> {
          }
          let k = self.k;
          // No draft head (an image prompt dropped it, see `prefill_image`): plain steps.
@@ -424,7 +457,7 @@ index 5e5ee46..fe34c82 100644
              let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { self.step_sampled(t, smp)? };
              return Ok((vec![t], next, 0));
          }
-@@ -6569,7 +6588,7 @@ impl<'a> GpuModel<'a> {
+@@ -6569,7 +6589,7 @@ impl<'a> GpuModel<'a> {
              k
          };
          // the longest chain that can be rolled back and still fits the window
@@ -433,7 +466,7 @@ index 5e5ee46..fe34c82 100644
          let mut toks = vec![t];
          let mut p = Vec::new();
          let mut hid = self.row_ptr(row + 1 - nf);
-@@ -6654,7 +6673,7 @@ impl<'a> GpuModel<'a> {
+@@ -6654,7 +6674,7 @@ impl<'a> GpuModel<'a> {
          } else {
              self.ngram.as_ref().map_or(self.k, |ng| ng.cfg.draft_max).min(self.tmax() - 1)
          };
@@ -442,7 +475,7 @@ index 5e5ee46..fe34c82 100644
          if self.tail().dflash.is_some() {
              let (draft, order) = match self.ngram.as_mut() {
                  Some(ng) if room > 0 => ng.draft_with_order(t, room),
-@@ -6764,7 +6783,7 @@ impl<'a> GpuModel<'a> {
+@@ -6764,7 +6784,7 @@ impl<'a> GpuModel<'a> {
          } else {
              self.ngram.as_ref().map_or(self.k, |ng| ng.cfg.draft_max.max(self.k)).min(self.tmax() - 1)
          };
@@ -451,7 +484,7 @@ index 5e5ee46..fe34c82 100644
          let mut draft = match self.ngram.as_mut() {
              Some(ng) if room > 0 => ng.draft(t, room),
              _ => Vec::new(),
-@@ -6827,7 +6846,7 @@ impl<'a> GpuModel<'a> {
+@@ -6827,7 +6847,7 @@ impl<'a> GpuModel<'a> {
      /// paper's early loading of the experts that a draft shows to be missing.
      pub fn cache_spec_step(&mut self, t: u32, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32)> {
          let most = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
@@ -460,7 +493,7 @@ index 5e5ee46..fe34c82 100644
          let p = self.own.rates.chain(room);
          let m = if room == 0 { 0 } else { self.own.costs.choose(&p) };
          let (start, t0) = (self.pos, std::time::Instant::now());
-@@ -6923,7 +6942,7 @@ impl<'a> GpuModel<'a> {
+@@ -6923,7 +6943,7 @@ impl<'a> GpuModel<'a> {
          self.head_room(nt)?;
          let c = &self.m.cfg;
          let Some(h) = self.mtp.as_mut() else { bail!("MTP head not loaded") };
@@ -469,7 +502,45 @@ index 5e5ee46..fe34c82 100644
          let fast = h.eagle.is_some() || (self.cache.as_ref().is_some_and(|c| c.fully_resident()) && self.gpu.moe_mailbox_optional());
          let short_on = head && allow_short && h.eagle.is_none() && h.short.is_some() && h.use_short.get();
          let seq = match h.worker.as_mut() { Some(w) if !fast => w.begin(), _ => 0 };
-@@ -7336,6 +7355,7 @@ impl<'a> GpuModel<'a> {
+@@ -7296,9 +7316,11 @@ impl<'a> GpuModel<'a> {
+                     if !self.rows.is_empty() {
+                         // One token per slot (`step_rows`): each row reads and extends its own slot's KV.
+                         let at = |n: &str, r: usize, w: usize| p(n) + (4 * r * w) as u64;
++                        // The fused kernel turns by `step`, which is not the position of a squeezed slot (`endless`).
++                        let apart = self.rope_offset != 0 || self.rows.iter().any(|r| self.kv_drop[r.0] > 0);
+                         g.batch(&mut || {
+                             for (r, &(sl, _)) in self.rows.iter().enumerate() {
+-                                if use_rope && self.rope_offset == 0 {
++                                if use_rope && !apart {
+                                     g.rms_norm_rope_qk(at("qg", r, nh * qs), qs, qn.ptr, at("q", r, nh * hd), nh, nh, at("kraw", r, kv), kn.ptr, at("k", r, kv), nkv, nkv,
+                                                        hd, eps, c.n_rot, step + 8 * r as u64, c.rope_base, at("v", r, kv), kc[sl].addr(), vc[sl].addr())?;
+                                 } else {
+@@ -7308,7 +7330,7 @@ impl<'a> GpuModel<'a> {
+                             }
+                             Ok(())
+                         })?;
+-                        if use_rope && self.rope_offset != 0 {
++                        if use_rope && apart {
+                             g.batch(&mut || {
+                                 for r in 0..self.rows.len() {
+                                     g.rope_neox(at("q", r, nh * hd), hd, nh, nh, c.n_rot, rope + 8 * r as u64, c.rope_base)?;
+@@ -7317,7 +7339,7 @@ impl<'a> GpuModel<'a> {
+                                 Ok(())
+                             })?;
+                         }
+-                        if !(use_rope && self.rope_offset == 0) {
++                        if !use_rope || apart {
+                             g.batch(&mut || {
+                                 for (r, &(sl, _)) in self.rows.iter().enumerate() {
+                                     g.kv_store(at("k", r, kv), at("v", r, kv), kc[sl].addr(), vc[sl].addr(), kv, 1, step + 8 * r as u64, hd)?;
+@@ -7330,12 +7352,13 @@ impl<'a> GpuModel<'a> {
+                             (Some(a), Some(b)) => {
+                                 mv2(&a.qp, &a.kp, "iq", "ik")?;
+                                 for (r, &(sl, _)) in self.rows.iter().enumerate() {
+-                                    g.qsa_pool(at("ik", r, QSA_D), b.ring[sl].addr() + a.ring, a.pool[sl].addr(), a.kn.ptr, step + 8 * r as u64, 1, c.n_rot, c.rope_base, eps, 0)?;
++                                    g.qsa_pool(at("ik", r, QSA_D), b.ring[sl].addr() + a.ring, a.pool[sl].addr(), a.kn.ptr, step + 8 * r as u64, 1, c.n_rot, c.rope_base, eps, self.kv_drop[sl])?;
+                                 }
+                                 g.rms_norm(p("iq"), QSA_D, a.qn.ptr, p("iqn"), QSA_D, QSA_D, nt * QSA_H, eps)?;
                                  for (r, &(sl, _)) in self.rows.iter().enumerate() {
                                      // rope_neox turns row t by position step[0] + t: one call a row, each at its own slot's.
                                      g.rope_neox(at("iqn", r, QSA_H * QSA_D), QSA_D, QSA_H, QSA_H, c.n_rot, rope + 8 * r as u64, c.rope_base)?;
@@ -477,7 +548,7 @@ index 5e5ee46..fe34c82 100644
                                      g.qsa_select(at("iqn", r, QSA_H * QSA_D), a.pool[sl].addr(), b.score.addr() + (4 * r * b.nbs) as u64, b.sel.addr() + (4 * r * b.sst) as u64,
                                                   0, step + 8 * r as u64, 0, 1, b.nbs, b.top, b.sst, 0, 0, false)?;
                                  }
-@@ -7351,7 +7371,7 @@ impl<'a> GpuModel<'a> {
+@@ -7351,7 +7374,7 @@ impl<'a> GpuModel<'a> {
                          mv(o, rot("att", nh * hd, 0)?, nh * hd, "mix", ne)?;
                      } else {
                      // The fused kernel turns by `step`, a row under a window: there RoPE takes the positions in `rope`.
@@ -486,7 +557,7 @@ index 5e5ee46..fe34c82 100644
                          g.batch(&mut || g.rms_norm_rope_qk(p("qg"), qs, qn.ptr, p("q"), nt * nh, nh, p("kraw"), kn.ptr, p("k"), nt * nkv, nkv,
                                                             hd, eps, c.n_rot, step, c.rope_base, p("v"), kc[self.cur].addr(), vc[self.cur].addr()))?;
                      } else {
-@@ -7386,6 +7406,7 @@ impl<'a> GpuModel<'a> {
+@@ -7386,6 +7409,7 @@ impl<'a> GpuModel<'a> {
                                  (true, Some(sec)) => g.rope_mrope(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, self.mrope_buf.addr(), c.rope_base, sec)?,
                                  _ => g.rope_neox(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, if self.mrope { self.mrope_buf.addr() } else { rope }, c.rope_base)?,
                              }
@@ -494,7 +565,7 @@ index 5e5ee46..fe34c82 100644
                              g.qsa_select(p("iqn"), a.pool[self.cur].addr(), b.score.addr(), b.sel.addr(), 0, step, 0, nt, b.nbs, b.top, b.sst, 0, kw, il < c.n_layer && self.qsa_par(nt))?;
                              (b.sel.addr(), b.sst)
                          }
-@@ -8001,7 +8022,7 @@ mod tests {
+@@ -8001,7 +8025,7 @@ mod tests {
      #[test]
      fn parked_shape_is_the_buffers_not_the_token_count() {
          // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
@@ -503,12 +574,25 @@ index 5e5ee46..fe34c82 100644
              parts: vec![super::PartCopy { head: None, ple_prev: [0, 0], slot: slot.iter().map(|&n| vec![0u8; n]).collect(),
                  kv: kv.iter().map(|&n| vec![0u8; n].into()).collect() }] };
          let base = parked(10, &[4], &[80]);
+diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
+index 04e24c1..7c1fc83 100644
+--- a/src/gpu_model/ahead.rs
++++ b/src/gpu_model/ahead.rs
+@@ -120,7 +120,7 @@ impl GpuModel<'_> {
+         a.seq = a.seq.wrapping_add(1).max(1);
+         let seq = a.seq;
+         for lane in 0..ROWS { for w in [REQ, SKIP] { unsafe { a.at(lane, w).write_volatile(0) }; } }
+-        self.gpu.put(&pos.iter().flat_map(|&p| [p as i32, seq as i32]).collect::<Vec<_>>(), &self.step_buf, 0)?;
++        self.gpu.put(&rows.iter().zip(pos).flat_map(|(r, &p)| [(p - self.kv_drop[r.0]) as i32, seq as i32]).collect::<Vec<_>>(), &self.step_buf, 0)?;
+         self.gpu.put(&pos.iter().flat_map(|&p| [p as i32 + self.rope_offset, seq as i32]).collect::<Vec<_>>(), &self.rope_buf, 0)?;
+         let all: Vec<(usize, usize)> = rows.iter().zip(pos).map(|(r, &p)| (r.0, p)).collect();
+         self.ahead_log = Some(vec![vec![]; self.layers.len()]);
 diff --git a/src/gpu_model/endless.rs b/src/gpu_model/endless.rs
 new file mode 100644
-index 0000000..0c1e6cf
+index 0000000..572551e
 --- /dev/null
 +++ b/src/gpu_model/endless.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,438 @@
 +//! bun-engine, `STRATA_ENDLESS=1`: a chat may grow longer than its window (`--ctx`).
 +//!
 +//! Qwen4 remembers in two ways. Three quarters of its layers fold every token into a recurrent state of fixed size: that state has
@@ -520,13 +604,16 @@ index 0000000..0c1e6cf
 +//! What stays as it is: the system prompt, the latest rows, every recurrent state. Positions go on counting (the rotation is in the
 +//! stored keys), only the rows move up: position p of a squeezed slot is row p - `kv_drop`, as under a sliding window.
 +//!
++//! With the layers on several cards or machines (`--rpc`) the first part decides when and how much, and all of them do it at the same
++//! time (`Plan`, SQUEEZE). Which blocks stay is each attention layer's own choice, so nothing but the numbers goes over the network.
++//!
 +//! After Fast KV Compaction via Attention Matching (arXiv 2602.16284) and Practical Online KV Cache Compaction for LLM Agents
 +//! (arXiv 2608.00902), which found that keeping the most attended pairs, chosen by the queries of what was written since, does as well
 +//! in running agent chats as fitting new values, on hybrid models of this kind too. No code is taken from there.
 +
-+use super::{GpuModel, Mixer, QSA_D, QSA_H, QSA_POOL, QSA_ROWS};
++use super::{rpc, GpuModel, Mixer, QSA_D, QSA_H, QSA_POOL, QSA_ROWS};
 +use crate::backend::Buf;
-+use anyhow::ensure;
++use anyhow::{ensure, Context};
 +
 +/// Latest queries of each layer that choose. A multiple of `QSA_ROWS`.
 +const NOTED: usize = 256;
@@ -552,6 +639,8 @@ index 0000000..0c1e6cf
 +    ring: Vec<Buf>,
 +    /// The place of a layer in there.
 +    at: Vec<Option<usize>>,
++    /// The layers of a later card or of a worker: they squeeze when the first part says so.
++    led: bool,
 +}
 +
 +/// Which `keep` of the blocks `first..end` stay: the ones that most queries picked, then the ones that came closest to it.
@@ -584,23 +673,53 @@ index 0000000..0c1e6cf
 +    out
 +}
 +
++/// A squeeze of one slot: the same numbers on every card and machine that has layers of the model; which blocks go, each attention
++/// layer decides by its own queries. The chat has `pos` tokens in `used` rows, `drop` rows were given back before. The first `head` rows
++/// and those from `end` on stay, and `give` of the rows between go.
++#[derive(Clone, Copy, Debug)]
++struct Plan { pos: usize, used: usize, drop: usize, head: usize, end: usize, give: usize }
++
++impl Plan {
++    /// The body of a SQUEEZE message for `slot`.
++    fn body(&self, slot: usize) -> Vec<u8> {
++        [self.pos, self.used, self.drop, self.head, self.end, self.give].iter().fold(rpc::Body::new().u32(slot as u32), |b, &n| b.u64(n as u64)).0
++    }
++}
++
 +impl GpuModel<'_> {
-+    /// Let chats grow past the window, if this model and card can: Qwen4 on one CUDA card, its draft head with a window of its own.
++    /// Let chats grow past the window, if this model and these cards can: Qwen4 on CUDA cards, its draft head with a window of its own.
++    /// With `--rpc` the workers squeeze their layers together with this machine.
 +    pub fn set_endless(&mut self) -> anyhow::Result<()> {
-+        ensure!(self.gpu.name() == "cuda" && self.next.is_none() && self.rpc.is_empty(), "it needs one CUDA card, and no --rpc");
-+        ensure!(self.qsa.is_some(), "it is for models with sparse attention (Qwen4)");
++        ensure!(self.parts().all(|p| p.qsa.is_some()), "it is for models with sparse attention (Qwen4)");
 +        ensure!(self.tail().mtp.as_ref().is_none_or(|h| h.win > 0), "the draft head needs a window of its own (STRATA_MTP_WINDOW)");
 +        ensure!(!self.has_dflash() && !self.has_ext_draft() && !self.kv_window_on, "not with DFlash, a draft model or STRATA_KV_WINDOW");
 +        ensure!(self.prompt_cache_path.is_none(), "not with --prompt-cache");
++        self.rpc_unguess()?;
++        for r in &mut self.rpc {
++            let t = r.ask(rpc::ENDLESS, vec![])?;
++            r.take(t, rpc::ENDLESS)?;
++        }
++        let mut led = false;
++        let r = self.each_part(|q| { q.endless_part(led)?; led = true; Ok(()) });
++        if r.is_err() { self.each_part(|q| { q.endless = None; Ok(()) })?; } else { ON.store(true, std::sync::atomic::Ordering::Relaxed); }
++        r
++    }
++
++    /// `set_endless` for the layers of this part. `led`: another part or machine decides when to squeeze.
++    pub(super) fn endless_part(&mut self, led: bool) -> anyhow::Result<()> {
++        ensure!(self.gpu.name() == "cuda", "it needs CUDA cards");
++        ensure!(self.qsa.is_some(), "it is for models with sparse attention (Qwen4)");
 +        ensure!(self.ctx >= 8 * NOTED, "the window is too small");
 +        let mut n = 0;
 +        let at = self.layers.iter().map(|l| matches!(&l.mixer, Mixer::Attn { qsa: Some(_), .. }).then(|| { n += 1; n - 1 })).collect();
 +        let slots = self.slots();
-+        let ring = (0..slots).map(|_| self.gpu.alloc(4 * n * NOTED * QSA_H * QSA_D)).collect::<anyhow::Result<_>>()?;
-+        self.endless = Some(Endless { head: vec![0; slots], fixed: vec![0; slots], since: vec![0; slots], ring, at });
-+        ON.store(true, std::sync::atomic::Ordering::Relaxed);
++        let ring = (0..slots).map(|_| self.gpu.alloc(4 * n.max(1) * NOTED * QSA_H * QSA_D)).collect::<anyhow::Result<_>>()?;
++        self.endless = Some(Endless { head: vec![0; slots], fixed: vec![0; slots], since: vec![0; slots], ring, at, led });
 +        Ok(())
 +    }
++
++    /// The K/V rows that the current slot fills.
++    pub fn window_rows(&self) -> usize { self.kv_row(self.pos) }
 +
 +    /// The most positions a chat may have.
 +    pub fn limit(&self) -> usize { if self.endless.is_some() { LIMIT } else { self.ctx } }
@@ -675,10 +794,22 @@ index 0000000..0c1e6cf
 +
 +    /// Room for the next `nt` positions of a reply.
 +    pub(super) fn reply_room(&mut self, nt: usize) -> anyhow::Result<()> {
-+        if self.endless.is_none() || self.kv_row(self.pos) + nt <= self.ctx { return Ok(()); }
++        let Some(e) = &self.endless else { return Ok(()) };
++        if self.kv_row(self.pos) + nt <= self.ctx { return Ok(()); }
++        ensure!(!e.led, "context full: the first part did not make room for {nt} tokens at {}", self.pos);
 +        self.squeeze(false)?;
 +        ensure!(self.kv_row(self.pos) + nt <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
 +        Ok(())
++    }
++
++    /// `reply_room` for the next token of slot `s`, before a step of several chats.
++    pub(super) fn slot_room(&mut self, s: usize) -> anyhow::Result<()> {
++        if self.endless.is_none() || self.slot_position(s) - self.kv_drop[s] < self.ctx { return Ok(()); }
++        let cur = self.cur;
++        self.use_slot(s);
++        let r = self.reply_room(1);
++        self.use_slot(cur);
++        r
 +    }
 +
 +    /// While nobody waits: a chat whose window is three quarters full is squeezed now and not in front of its next prompt.
@@ -698,25 +829,56 @@ index 0000000..0c1e6cf
 +    }
 +
 +    /// Give back rows of the current slot until half of its window is free. `anew`: a prompt is being read, and the saved state may go
-+    /// if it lies inside; else only rows before the saved state move, which stays usable.
++    /// if it lies inside; else only rows before the saved state move, which stays usable. All cards and workers do it at the same time.
++    /// After an error the slot is empty: some layers may have moved their rows and others not.
 +    fn squeeze(&mut self, anew: bool) -> anyhow::Result<()> {
-+        // Behind a picture positions and rows differ in another way already (`rope_offset`).
-+        if self.rope_offset != 0 { return Ok(()); }
++        let Some(p) = self.squeeze_plan(anew) else { return Ok(()) };
 +        let t0 = std::time::Instant::now();
-+        let s = self.cur;
++        // A guess is taken back first: its row would lie behind the ones that move.
++        self.rpc_unguess()?;
++        let body = p.body(self.cur);
++        let tickets = self.rpc.iter_mut().map(|r| r.ask(rpc::SQUEEZE, body.clone())).collect::<anyhow::Result<Vec<_>>>()?;
++        let mut res = self.each_part(|q| q.squeeze_part(&p));
++        for (r, t) in self.rpc.iter_mut().zip(tickets) {
++            let got = r.take(t, rpc::SQUEEZE);
++            if res.is_ok() { res = got.map(|_| ()); }
++        }
++        if let Err(e) = res { let _ = self.reset(); return Err(e.context("the chat could not be shortened")); }
++        crate::say!("endless: chat of {} tokens, window {} -> {} of {} rows; each attention layer kept {} of {} older blocks, in {:.1} s",
++            p.pos, p.used, p.used - p.give, self.ctx, (p.end - p.head - p.give) / QSA_POOL, (p.end - p.head) / QSA_POOL, t0.elapsed().as_secs_f64());
++        Ok(())
++    }
++
++    /// What a squeeze of the current slot would do; None: nothing to give back.
++    fn squeeze_plan(&self, anew: bool) -> Option<Plan> {
++        // Behind a picture positions and rows differ in another way already (`rope_offset`).
++        if self.rope_offset != 0 { return None; }
 +        let (used, drop) = (self.kv_row(self.pos), self.squeeze_state().0);
-+        let head = if drop > 0 { self.squeeze_state().1 } else {
-+            self.endless.as_ref().unwrap().fixed[s].min(self.ctx / 4).next_multiple_of(QSA_POOL)
-+        };
-+        let saved = self.saved_pos;
++        let head = if drop > 0 { self.squeeze_state().1 } else { self.endless.as_ref()?.fixed[self.cur].min(self.ctx / 4).next_multiple_of(QSA_POOL) };
 +        let mut end = used.saturating_sub((self.ctx / 8).clamp(64 + QSA_POOL, 16384));
-+        if !anew && saved > head { end = end.min(saved.saturating_sub(drop)); }
++        if !anew && self.saved_pos > head { end = end.min(self.saved_pos.saturating_sub(drop)); }
 +        let end = end / QSA_POOL * QSA_POOL;
-+        let give = used.saturating_sub(self.ctx / 2) / STEP * STEP;
 +        // At least the blocks that one query picks stay.
-+        let top = self.qsa.as_ref().map_or(0, |q| q.top);
-+        let give = give.min(end.saturating_sub(head + top * QSA_POOL) / STEP * STEP);
-+        if give == 0 { return Ok(()); }
++        let least = head + self.qsa.as_ref()?.top * QSA_POOL;
++        let give = (used.saturating_sub(self.ctx / 2) / STEP * STEP).min(end.saturating_sub(least) / STEP * STEP);
++        (give > 0).then_some(Plan { pos: self.pos, used, drop, head, end, give })
++    }
++
++    /// The worker's side: `squeeze_part` for the numbers that the main machine sent.
++    pub(super) fn squeeze_told(&mut self, n: [usize; 6]) -> anyhow::Result<()> {
++        let [pos, used, drop, head, end, give] = n;
++        let e = self.endless.as_ref().context("a squeeze without STRATA_ENDLESS")?;
++        ensure!(self.pos == pos && self.kv_drop[self.cur] == drop && (drop == 0 || e.head[self.cur] == head) && self.kv_row(pos) == used,
++            "out of step (squeeze at position {pos}, {drop} rows less; the worker is at {}, {})", self.pos, self.kv_drop[self.cur]);
++        ensure!(head <= end && end + 64 <= used && used <= self.ctx && give > 0 && give <= end - head
++            && head % QSA_POOL == 0 && end % QSA_POOL == 0 && give % STEP == 0, "a squeeze of {give} rows between {head} and {end} of {used}");
++        self.squeeze_part(&Plan { pos, used, drop, head, end, give })
++    }
++
++    /// The squeeze `p` for the layers of this part.
++    fn squeeze_part(&mut self, p: &Plan) -> anyhow::Result<()> {
++        let &Plan { used, drop, head, end, give, .. } = p;
++        let s = self.cur;
 +        self.gpu.sync()?;
 +        self.gpu.put(&[(used - QSA_ROWS) as i32, 0], &self.step_buf, 0)?;
 +        let keep = (end - head - give) / QSA_POOL;
@@ -737,21 +899,17 @@ index 0000000..0c1e6cf
 +            for (buf, n) in [(&kc[s], rows), (&vc[s], rows), (&a.pool[s], self.ctx)] { self.pack(buf, buf.len() / n, head, &runs, &b.score)?; }
 +        }
 +        g.sync()?;
-+        let first = self.squeeze_state().0 == 0;
 +        // States inside the region: their rows are gone. `end` in positions.
 +        let frontier = end + drop;
 +        let inside = |n: usize| n > head && n < frontier;
 +        self.branches.retain(|b| !inside(b.ids.len()));
 +        if self.sys.as_ref().is_some_and(|x| inside(x.3.len())) { self.sys = None; self.reply_kept = false; }
-+        if inside(saved) { self.saved_ids.clear(); self.reply_kept = false; }
++        if inside(self.saved_pos) { self.saved_ids.clear(); self.reply_kept = false; }
 +        if inside(self.reply_mark) { self.reply_mark = 0; }
-+        if first { self.endless.as_mut().unwrap().head[s] = head; }
++        self.endless.as_mut().unwrap().head[s] = head;
 +        self.kv_drop[s] = drop + give;
 +        self.blocks_stale();
-+        self.gpu.graph_clear()?;
-+        crate::say!("endless: chat of {} tokens, window {used} -> {} of {} rows; each attention layer kept {keep} of {} older blocks, in {:.1} s",
-+            self.pos, used - give, self.ctx, (end - head) / QSA_POOL, t0.elapsed().as_secs_f64());
-+        Ok(())
++        self.gpu.graph_clear()
 +    }
 +
 +    /// The rows `runs` of `buf` (rows of `w` bytes), one behind the other from row `to` on. They lie at or after the rows they go to, so
@@ -873,6 +1031,19 @@ index 0000000..0c1e6cf
 +        assert_eq!(GpuModel::squeezed_rows(300, (0, 0)), 300);
 +    }
 +}
+diff --git a/src/gpu_model/guess.rs b/src/gpu_model/guess.rs
+index 1729357..05084b8 100644
+--- a/src/gpu_model/guess.rs
++++ b/src/gpu_model/guess.rs
+@@ -70,7 +70,7 @@ impl Pace {
+ impl GpuModel<'_> {
+     /// Whether a step of the current chat can guess. Not beside other slots: there the worker has their steps to compute.
+     pub(super) fn can_guess(&self) -> bool {
+-        self.guess.mode != Mode::Off && self.rpc.len() == 1 && self.k > 0 && self.slots() == 1 && self.pos + self.k + 1 <= self.ctx
++        self.guess.mode != Mode::Off && self.rpc.len() == 1 && self.k > 0 && self.slots() == 1 && self.kv_row(self.pos) + self.k + 1 <= self.ctx
+             && (self.nsnap > 0 || !self.has_delta()) && !self.has_dflash() && !self.has_ext_draft()
+             && self.tail().mtp.as_ref().is_some_and(|h| h.eagle.is_none())
+     }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
 index 4b959d7..dddad81 100644
 --- a/src/gpu_model/prefill.rs
@@ -972,6 +1143,80 @@ index 4b959d7..dddad81 100644
          for (&(s, ..), &p) in rows.iter().zip(&pos) { self.kv_need(s, p + 1)?; }
          // Recurrent layers or experts: the layers of `prefill_chunk` in rows mode (`Batch::dense` is the forward below).
          if self.bt.as_ref().is_some_and(|b| !b.dense) {
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 6dcb474..691e178 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -3,7 +3,7 @@
+ //! the head and sampling itself. One forward costs one round trip per worker.
+ //!
+ //! Plain TCP. A frame is a u32 LE body length, a u8 op and the body (little-endian fields), at most 1 GiB. The worker
+-//! answers HELLO, LOAD, STEP, GUESS and PREFILL; RESET, SAVE_STATE, RESTORE_STATE, ROLLBACK, UNDO and SETTLE have no answer.
++//! answers HELLO, LOAD, STEP, GUESS, PREFILL, ENDLESS and SQUEEZE; RESET, SAVE_STATE, RESTORE_STATE, ROLLBACK, UNDO and SETTLE have no answer.
+ //! bun-engine: every message about a conversation names its slot, and STEP and PREFILL carry the tokens and the
+ //! n-gram (PLE) input rows that the main machine computed, so a model with PLE layers (Qwen4) runs over the network.
+ //! Both machines read and write their frames on threads of their own (`Link`), and the main machine can ask for an
+@@ -23,7 +23,7 @@ use std::ops::Range;
+ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+-pub const VERSION: u32 = 7;
++pub const VERSION: u32 = 8;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+@@ -62,6 +62,9 @@ pub const STEP_ROWS: u8 = 21;
+ /// bun-engine: a STEP of one token that nobody has picked yet (`guess.rs`), answered with ROWS; UNDO takes it back.
+ pub const GUESS: u8 = 22;
+ pub const UNDO: u8 = 23;
++/// bun-engine: chats may outgrow their window (`endless.rs`); SQUEEZE gives back rows of a slot. Both are answered with their own number.
++pub const ENDLESS: u8 = 24;
++pub const SQUEEZE: u8 = 25;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -584,7 +587,7 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         };
+         // An error keeps the connection and the layers. One of a message without an answer waits for the next
+         // message that has one, which it answers instead, so main sees it and the two stay in step.
+-        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | SET_CVEC);
++        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | SET_CVEC | ENDLESS | SQUEEZE);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+             p => { pending = p; (handle(m, open, opts, &mut gpu, &mut g, op, &b), false) }
+@@ -667,6 +670,14 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+         }
+         UNDO => { let gm = slot(g, &mut r)?; gm.guess_undo(r.u64()? as usize)?; None }
+         SETTLE => { slot(g, &mut r)?.adapt_experts()?; None }
++        ENDLESS => { loaded(g)?.endless_part(true)?; Some((ENDLESS, vec![])) }
++        SQUEEZE => {
++            let gm = slot(g, &mut r)?;
++            let mut n = [0usize; 6];
++            for x in &mut n { *x = r.u64()? as usize; }
++            gm.squeeze_told(n)?;
++            Some((SQUEEZE, vec![]))
++        }
+         STEP_ROWS => {
+             let (slots, pos, toks, rows, pe) = (r.u32s()?, r.u32s()?, r.u32s()?, r.f32s()?, r.f32s()?);
+             Some((ROWS, Body::new().f32s(&loaded(g)?.rpc_step_rows(&slots, &pos, &toks, &rows, &pe)?).0))
+@@ -800,7 +811,7 @@ impl GpuModel<'_> {
+         if pos < self.pos && !self.has_delta() { self.pos = pos; }
+         ensure!(pos == self.pos, "out of step (position {pos}, the worker is at {})", self.pos);
+         ensure!(nt > 0 && (rows == nt * d || rows == 0), "{rows} values for {nt} rows");
+-        ensure!(pos + nt <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
++        ensure!(self.kv_row(pos) + nt <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
+         Ok(())
+     }
+ 
+@@ -844,7 +855,7 @@ impl GpuModel<'_> {
+             ensure!(!self.windowed(s), "slot {s} has a sliding K/V window");
+             let here = *self.slot_pos(s);
+             ensure!(p == here, "out of step (slot {s} at position {p}, the worker is at {here})");
+-            ensure!(p < self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
++            ensure!(p - self.kv_drop[s] < self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
+             self.kv_need(s, p + 1)?;
+         }
+         let own: Vec<f32>;
 diff --git a/src/main.rs b/src/main.rs
 index 8fd1fe3..c66cf13 100644
 --- a/src/main.rs
@@ -1027,3 +1272,144 @@ index 8fd1fe3..c66cf13 100644
                          kept.retain(|s| !s.restored);
                          (ids, h) = cut(&kept);
                      }
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 19639ac..4b78409 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -151,14 +151,16 @@ const Q4_CTX: usize = 1024;
+ const Q4_CHUNK: usize = 64;
+ 
+ /// The model with the layers `0..b` on the worker at `addr` and the rest on `gpus`: `k` drafts, `slots` conversations.
+-fn qwen4_rpc<'a>(m: &'a Model<'a>, addr: &str, gpus: Vec<Box<dyn Backend>>, b: usize, k: usize, slots: usize) -> GpuModel<'a> {
++fn qwen4_rpc<'a>(m: &'a Model<'a>, addr: &str, gpus: Vec<Box<dyn Backend>>, b: usize, k: usize, slots: usize) -> GpuModel<'a> { qwen4_rpc_ctx(m, addr, gpus, b, k, slots, Q4_CTX) }
++
++fn qwen4_rpc_ctx<'a>(m: &'a Model<'a>, addr: &str, gpus: Vec<Box<dyn Backend>>, b: usize, k: usize, slots: usize, ctx: usize) -> GpuModel<'a> {
+     let free: Vec<f64> = gpus.iter().map(|g| g.mem_info().unwrap().0 as f64).collect();
+     let share = [vec![b as f64, (m.cfg.n_layer - b) as f64 / free.len() as f64], vec![(m.cfg.n_layer - b) as f64 / free.len() as f64; free.len() - 1]].concat();
+-    let ask = rpc::Ask { ctx: Q4_CTX, chunk: Q4_CHUNK, k, kv: KV, llama_numerics: false, spec_snap: false, slots };
++    let ask = rpc::Ask { ctx, chunk: Q4_CHUNK, k, kv: KV, llama_numerics: false, spec_snap: false, slots };
+     let (remotes, start, split) = rpc::load_workers(m, &[addr.to_string()], &free, Some(share), &ask).unwrap();
+     assert_eq!(start, b);
+     let n = gpus.len();
+-    let mut gm = GpuModel::load_split_from(m, gpus, Q4_CTX, Q4_CHUNK, &vec![MARGIN; n], split.as_deref(), k, slots, None, start).unwrap();
++    let mut gm = GpuModel::load_split_from(m, gpus, ctx, Q4_CHUNK, &vec![MARGIN; n], split.as_deref(), k, slots, None, start).unwrap();
+     gm.set_rpc(remotes);
+     gm
+ }
+@@ -536,3 +538,116 @@ fn qwen4_rpc_several_chats() {
+     }
+     park(&addr);
+ }
++
++/// `STRATA_ENDLESS` over the network: chats that outgrow their window, with the worker's layers squeezed together with the ones here, give what
++/// the same split over two cards of one machine gives: a prompt longer than the window, the next turn, drafts and guesses around a
++/// squeeze, and steps that a squeezed chat shares with one that is not.
++#[test]
++fn qwen4_rpc_endless() {
++    const CTX: usize = 2048;
++    let gpu = common::gpu_lock();
++    let _on = common::EnvVar::set(&gpu, "STRATA_ENDLESS", "1");
++    let _head = common::EnvVar::set(&gpu, "STRATA_MTP_WINDOW", "32768");
++    let Some(p) = qwen4() else { return };
++    let g = Gguf::open(&p).unwrap();
++    let m = Model::load(&g).unwrap();
++    let n = m.cfg.n_layer;
++    let b = n / 2;
++    let addr = worker(p.clone(), "cuda");
++    let gpus = |n: usize| (0..n).map(|_| open("cuda").unwrap()).collect::<Vec<_>>();
++    let local = |k: usize, slots: usize| {
++        let mut gm = GpuModel::load_split_auto(&m, gpus(2), CTX, Q4_CHUNK, &[MARGIN; 2], Some(&[b as f64, (n - b) as f64]), k, slots, None).unwrap();
++        gm.set_endless().unwrap();
++        gm
++    };
++    let far = |k: usize, slots: usize| {
++        let mut gm = qwen4_rpc_ctx(&m, &addr, gpus(1), b, k, slots, CTX);
++        gm.set_endless().unwrap();
++        gm
++    };
++
++    // One chat with drafts. Its prompt is squeezed once on the way.
++    let alone = |gm: &mut GpuModel| -> (Vec<Vec<f32>>, Vec<u32>) {
++        let mut seed = 0x6A09E667F3BCC909u64;
++        let mut smp = ops::Sampler::greedy();
++        let mut a = draw(&mut seed, CTX - 150);
++        let (mut logits, mut said) = (vec![], vec![]);
++        for turn in 0..2 {
++            let (l, reused) = gm.prefill_cached(&a, 100, a.len() - 1).unwrap();
++            assert!(gm.window_rows() < CTX * 3 / 4, "{} rows for {} tokens", gm.window_rows(), a.len());
++            assert_eq!(reused > 0, turn == 1, "{reused} reused");
++            logits.push(vec![reused as f32]);
++            let mut t = ops::argmax(&l) as u32;
++            logits.push(l);
++            let (mut row, mut fed) = (0, vec![]);
++            for _ in 0..3 {
++                let (toks, next, r) = gm.spec_step(t, row, &mut smp).unwrap();
++                fed.extend(&toks);
++                (t, row) = (next, r);
++            }
++            gm.keep_reply(&fed, row, 0).unwrap();
++            said.extend(&fed);
++            said.push(t);
++            a.extend(fed);
++            a.extend(draw(&mut seed, 200));
++        }
++        assert!(a.len() > CTX);
++        (logits, said)
++    };
++    let want = alone(&mut local(1, 1));
++    let mut gm = far(1, 1);
++    qwen4_same(&alone(&mut gm), &want, "one chat longer than its window");
++
++    // Guesses: the last one is with the worker when the chat is squeezed behind its reply.
++    let tidied = |gm: &mut GpuModel, guess: bool| -> Vec<u32> {
++        let a = draw(&mut 0xBB67AE8584CAA73Bu64, CTX / 4 * 3 + 20);
++        let mut smp = ops::Sampler::greedy();
++        let mut t = ops::argmax(&gm.prefill_cached(&a, 0, a.len() - 1).unwrap().0) as u32;
++        let mut said = vec![t];
++        for i in 0..6 {
++            if i == 3 {
++                let rows = gm.window_rows();
++                gm.tidy().unwrap();
++                assert!(gm.window_rows() < rows, "nothing was given back");
++            }
++            t = if guess { let (toks, next, _) = gm.spec_step(t, 0, &mut smp).unwrap(); assert_eq!(toks, [t]); next } else { gm.step_greedy(t).unwrap() };
++            said.push(t);
++        }
++        said
++    };
++    gm.guess = strata_guess::Pace::new(strata_guess::Mode::Always);
++    let got = tidied(&mut gm, true);
++    drop(gm);
++    assert_eq!(got, tidied(&mut local(0, 1), false), "a squeeze beside a guess");
++
++    // Two chats, one of them longer than its window.
++    let both = |gm: &mut GpuModel, ahead: bool| -> Vec<(u32, Vec<f32>)> {
++        let mut seed = 0x3C6EF372FE94F82Bu64;
++        let mut last = vec![0u32; 2];
++        let mut out = vec![];
++        for (s, len) in [(0, CTX - 150), (1, 40)] {
++            let a = draw(&mut seed, len);
++            gm.use_slot(s);
++            let l = gm.prefill_cached(&a, 0, len - 1).unwrap().0;
++            last[s] = ops::argmax(&l) as u32;
++            out.push((last[s], l));
++        }
++        assert!(!gm.slot_shifted(0), "the squeezed chat has to share steps");
++        for slots in [&[0usize, 1][..], &[1], &[0], &[0, 1]] {
++            let rows: Vec<(usize, u32, bool)> = slots.iter().map(|&s| (s, last[s], true)).collect();
++            let got = if ahead { let a = gm.step_rows_ask(&rows).unwrap(); gm.step_rows_take(a).unwrap() } else { gm.step_rows(&rows).unwrap() };
++            for (&s, x) in slots.iter().zip(got) { last[s] = x.0; out.push(x); }
++        }
++        out
++    };
++    let want = both(&mut local(0, 2), false);
++    let mut gm = far(0, 2);
++    gm.look_ahead = true;
++    let got = both(&mut gm, true);
++    for (i, (x, y)) in got.iter().zip(&want).enumerate() {
++        assert!(x.1.iter().all(|v| v.is_finite()));
++        assert!(x == y, "two chats: answer {i} differs");
++    }
++    drop(gm);
++    park(&addr);
++}

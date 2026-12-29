@@ -25,6 +25,8 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --chunk N     tokens of a prompt that a PC reads at once (512). While one PC reads a piece, the other reads the next one
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
+       --endless     a chat may grow longer than its window: when it is full, each attention layer keeps what its latest queries looked at,
+                     on both PCs at the same time (patch 41, README.md "Endless window"; never run)
      DeepSeek:
        --layers N    layers for this PC: 1, 2, 8, 14 or 20 of 40 (default: what fits its RAM and card)
 Both PCs: the same commit of this repository, "bin/bun-engine rusting build", wired Ethernet. This PC: sshfs, and an SSH key for the
@@ -70,6 +72,7 @@ def parser(deepseek):
         ap.add_argument("--yes", action="store_true")
         ap.add_argument("--kv", choices=("q4", "q8", "f16"))
         ap.add_argument("--split")
+        ap.add_argument("--endless", action="store_true")
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
     return ap
 
@@ -163,6 +166,7 @@ def qwen(a, use):
     run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
+    run += ["--endless"] if a.endless else []
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
     run += a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
