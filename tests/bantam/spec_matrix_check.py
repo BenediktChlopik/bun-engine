@@ -55,7 +55,7 @@ def install(root):
     for d in ("bin", "scripts", "benchmarks", "build-bantam", "runs/llama.cpp/build/bin"):
         os.makedirs(root + "/" + d)
     shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
-    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py"):
+    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "ports.py"):
         shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
     shutil.copy(SCRIPTS + "/../benchmarks/bench_tps.py", root + "/benchmarks/bench_tps.py")
     for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
