@@ -9,7 +9,10 @@ steps and looks again. Off otherwise. Not with several slots (patch 36 keeps bot
 version 7: both machines need this build. src/gpu_model/guess.rs.
 Strata does something like it between two cards of one PC (`--pipeline`); no code is taken from there.
 Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). NOT COMPILED YET, and nothing of it has run. The test is tests/rpc.rs, qwen4_rpc_guess (through tests/standin_cuda/run.py test).
+same licence). On the CPU stand-in for a GTX 1660 a chat gives the same bits with guesses as with plain steps and the same layers on a second
+local card: right and wrong guesses in turns and in rows, a state saved while a guess is with the worker, the next turn, changes between guesses
+and drafts (tests/rpc.rs, qwen4_rpc_guess, through tests/standin_cuda/run.py test). There both sides run in one process, and the guesses are
+prescribed. Never run on a card or between two PCs: neither the speed nor the share of right guesses is measured.
 
 diff --git a/docs/RPC.md b/docs/RPC.md
 index 427abf2..c2ffaad 100644

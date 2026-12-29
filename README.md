@@ -1322,7 +1322,7 @@ bin/bun-engine cluster --rusting me@laptop                # check: "ready   : ht
 - <a id="one-chat-on-two-pcs"></a>**One chat, both PCs busy** ([patch 38](RUSTING_PATCHES.md), `--users 1`): the tokens of a chat come one after the other, so one PC would always wait. Instead the draft head guesses the next token, and the
   server computes its layers for it while the laptop still computes the token before. Right: half of the next step is done already. Wrong: the server goes back by one token. The answers are those without drafts.
   By itself the engine measures this against the usual drafts and keeps the faster way (`-- --set STRATA_RPC_GUESS=1` forces it, `=0` switches it off). The 42, 39 and 33 tok/s are our calculation with 12 ms for the server's layers, 18 for the
-  laptop's, 2 for a guess and 70 % right guesses. **It does not reach the sum of both cards (about 66)**: that would need every guess to be right. **Not compiled yet, never run.**
+  laptop's, 2 for a guess and 70 % right guesses. **It does not reach the sum of both cards (about 66)**: that would need every guess to be right. **Checked on a simulated card only** (the same bits as without guesses); no speed is measured.
 - **Experts on the cards,** our simulation of the memory plan at 256K with two chats: 3,402 of 3,584 on the server (layers 0 to 13) and 2,048 of 6,656 on the laptop (layers 14 to 39 and the output), together 5,450 of 10,240.
   A 6 GB card that holds the whole model has 1,567 of them. [Why that counts](#how-much-of-the-model-lies-on-the-card); it says nothing about speed.
 - **The layers** are divided by the speed of the two cards, 36 % for a GTX 1660 beside an RTX 2060; `--split 45,55` (server, laptop) sets them. If `nvidia-smi` shows one card waiting most of the time, give the other fewer;
@@ -4790,7 +4790,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 - **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
-  **Not compiled yet, never run.** After the update: `rusting build`.
+  **Checked on a simulated card only.** After the update: `rusting build`.
 - **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
   too. **Checked with stand-ins only,** never between two PCs or with a real engine.
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
