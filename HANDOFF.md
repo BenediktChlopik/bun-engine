@@ -25,7 +25,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 ## Was nie gelaufen ist
 
-- **RustingStrata-Patches 25 bis 49** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
+- **RustingStrata-Patches 25 bis 51** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 - **Muse auf RustingStrata**, auch nicht mit einem kleinen Modell.
 - **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
 - **llama.cpp `fb89eb95f8`:** 14 CUDA-Dateien kompilieren mit CUDA 13.1 (sm_75, sm_80), der IQ3-Kernel rechnet bitgleich. Der ganze Build wurde bei 183 von 219 Schritten abgebrochen, ohne Fehler bis dahin. Nicht gelinkt, nicht gestartet.

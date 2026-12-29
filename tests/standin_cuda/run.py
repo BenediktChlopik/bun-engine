@@ -34,6 +34,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py long ENGINE [-- engine options]
            its server with STRATA_ENDLESS and a window of 768 tokens (patch 47): four turns of a chat that grows past it, and a new chat.
            Says how long the chat got, how much each turn read and what the engine gave back. CLUSTER=1: the first layers on a worker
+       run.py waits ENGINE [-- engine options]
+           its server with 2 slots: a long prompt, and 1.5 seconds later a short message. How long each waited (patch 50). 2 minutes
+       run.py rest ENGINE [-- engine options]
+           its server with STRATA_REST (patch 51): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
+           Beside it the same turns without: how many tokens each reads, and whether the answers are the same
        run.py ahead ENGINE [-- engine options]
            its server and a chat with a loop of "tools" whose thinking disappears with the user's next message (patch 44), once because the
            request says preserve_thinking false, once because the program leaves it out; then the same with a title asked in between, and with
@@ -215,6 +220,54 @@ def restart(program, model, env, options):
     two = ask(dict(env, STRATA_SHELF=OUT + "/shelf", STRATA_SHELF_EVERY="256"), [[0, 1], [2, None]])
     for name, a, b in zip(("turn 1", "turn 2", "turn 3", "new chat"), one, two):
         print("%-8s one server read %d of %d tokens, with a restart before turn 3: %d of %d. %s" % (name, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
+
+
+def waits(program, model, env, options):
+    r = random.Random(9)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    env.setdefault("STRATA_QUEUE", "1")
+    got = {}
+    with server(program, model, env, ["--parallel", "2"] + options, "waits") as send:
+        def ask(name, text):
+            t = time.time()
+            a = send("/v1/chat/completions", {"messages": [{"role": "user", "content": text}], "max_tokens": 2, "temperature": 0, "ignore_eos": True})
+            got[name] = (time.time() - t, a["timings"]["prompt_n"], a["choices"][0]["message"])
+        ask("warm-up", words(8))
+        long = threading.Thread(target=ask, args=("long", words(int(os.environ.get("WORDS", "60")))))
+        long.start()
+        time.sleep(1.5)  # by now it is being read
+        ask("short", words(6))
+        between = long.is_alive()
+        long.join()
+        for name in ("long", "short"):
+            print("%-5s %4d tokens, answered after %5.1f s   %s" % (name, got[name][1], got[name][0], json.dumps(got[name][2], sort_keys=True)))
+        print("the short message was answered %s the long prompt" % ("while the engine still read" if between else "only after"))
+
+
+def rest(program, model, env, options):
+    r = random.Random(7)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    texts = [words(140), words(6), words(6)]  # 512 tokens and more go to the SSD
+    env = dict(env, STRATA_KEEP_THINKING="1", STRATA_KEEP_TURNS="1")
+
+    def run(more, name):
+        said, got = [], []
+        with server(program, model, dict(env, **more), options, name, 4096) as send:
+            for i, text in enumerate(texts):
+                said.append({"role": "user", "content": text})
+                a = send("/v1/chat/completions", {"messages": said, "max_tokens": 12, "temperature": 0, "ignore_eos": True, "thinking_budget": 8})
+                said.append(a["choices"][0]["message"])
+                got.append((a["timings"]["prompt_n"], a["timings"]["prompt_n"] + a["timings"]["cache_n"], json.dumps(said[-1], sort_keys=True)))
+                if more and i < 2:
+                    time.sleep(6)
+        return got
+
+    shutil.rmtree(OUT + "/shelf", ignore_errors=True)
+    one = run({}, "rest0")
+    two = run(dict(STRATA_SHELF=OUT + "/shelf", STRATA_SHELF_EVERY="256", STRATA_REST="3"), "rest")
+    for i, (a, b) in enumerate(zip(one, two)):
+        print("turn %d   always in RAM: read %d of %d tokens, with a rest before it: %d of %d. %s" % (i + 1, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
+    print("".join(x for x in open(OUT + "/rest.log") if "rest:" in x or "shelf:" in x), end="")
 
 
 def long(program, model, env, options):
@@ -484,13 +537,13 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

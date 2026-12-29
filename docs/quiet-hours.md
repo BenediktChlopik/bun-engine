@@ -1,6 +1,6 @@
 # Using the quiet hours: front door, later, night
 
-Tools for the time in which [nobody asks](speed.md#free-resources). None starts by itself. **Checked with stand-in servers only, not with an engine or a card.**
+For the time in which [nobody asks](speed.md#free-resources): three tools, and [what the engine does by itself](#quiet-times). None of the tools starts by itself. **They were checked with stand-in servers only, not with an engine or a card.**
 
 ## The front door: an address that is always there
 
@@ -61,6 +61,31 @@ After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, an
 
 - **Somebody asks meanwhile:** the front door holds the request, the tuning ends, the server starts. On a laptop with the model still in RAM a start took 10 seconds (one start in its log); from the disk it takes longer.
 - **The server comes back whatever happens:** after an error, Ctrl-C or `kill`. After `kill -9` or a power cut the next `night` starts it.
-- **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](long-chats.md#chats-on-the-ssd) keeps them on the SSD.
+- **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](long-chats.md#chats-on-the-ssd), or [`--smooth`](#quiet-times), keeps them on the SSD.
 - A program that uses port 8080 itself, past the door, finds nobody there during a slice.
 - Only for Qwen4 on RustingStrata, started with `start qwen`. It never starts with the PC.
+
+<a id="quiet-times"></a>
+## In the engine itself: requests in between, a warm start, chats that leave the RAM
+
+Built on 29 December from [where resources are still free](speed.md#free-resources), with patches [50 and 51](../RUSTING_PATCHES.md). **Never run on a real card, no time measured.** `bin/bun-engine rusting build` once, then:
+
+```bash
+bin/bun-engine start rusting --smooth              # one PC, used all day
+bin/bun-engine start rusting --smooth --users 2    # also: a short message does not wait for a long prompt
+```
+
+| What | When | What you notice | Set by |
+|---|---|---|---|
+| **A short message goes in between** (50) | a long prompt of another chat is being read | it waits for one piece of that prompt, not for its end. Calculated for the RTX 2060: 2.5 s in pieces of 1,024 tokens, 7 s in pieces of 4,096; measured before: 25 s | by itself with `--users 2` or more |
+| **Experts are read into the RAM** (51) | after the start, after an answer, and every five quiet minutes, until something is asked | the first prompt and the first words wait less for the SSD. Only where the model does not fit in RAM, as with 16 GB | by itself with Qwen4; `--set STRATA_WARM=0`: off |
+| **Fewer chats in RAM** | with `--shelf` and less than 24 GB of RAM | chats put aside get 512 MB instead of up to 2 GB; the others come from the SSD in 1 to 4 s (calculated) | `--shelf GB`, `--smooth` |
+| **Chats leave the RAM** (51) | ten minutes after the last request | up to 0.5 GB more, and the window: a chat that fills 256K in 4 bits holds 1.4 GB. The next message loads it from the SSD | `--smooth`; `--set STRATA_REST=SECONDS` |
+| **No end of the window** (47) | a chat is three quarters full | it goes on; what nothing looked at lately is gone | `--endless`, `--smooth` |
+
+- **The fault behind the 25 seconds:** the engine looked at new connections only between two prompts. A message that came while a long one was being read was not seen before its end, so patch 19, which puts short messages first, could do nothing.
+- **`--users 1`, the default, still makes everybody wait:** there is no second place to read into. With `--users 2` a 6 GB card holds fewer experts (simulated 1,412 instead of 1,567 with a draft), so a chat that is alone may write a little slower.
+- **The chats lie on the SSD unencrypted** ([shelf](long-chats.md#chats-on-the-ssd)). `--shelf 0` beside `--smooth` leaves them in RAM.
+- **Not in the cluster:** there a prompt cannot be interrupted and nothing goes to the SSD. `--endless` works there.
+- **On the simulated card:** the short message was answered after 39 instead of 108 s, while the long prompt (101 s) was still being read, with the same answers as before. Five quiet seconds after a start all missing experts were in RAM. A chat that
+  left the RAM twice came back from the SSD, read no token more than one that stayed, and gave the same answers. The seconds are a CPU's that plays the card; they say nothing about yours.

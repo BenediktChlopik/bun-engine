@@ -221,7 +221,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
-- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](results.md#rtx-2060-measured)). Open: patches 25 to 49, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
+- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](results.md#rtx-2060-measured)). Open: patches 25 to 51, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
       same window without swap. `rusting tune` tries them; then drop what gives nothing. **The RTX 2060 again, with the swap emptied:** the tuner judges differently since 29 December, so two drafts, SpecFit,
       prompts layer by layer and the CPU's help can be kept where they pay ([what the last run threw out](results.md#rtx-2060-measured)). Not built: LiteTopK, and loading experts early for CCAMoE.
 - [ ] **RustingStrata on this PC** (GTX 1660, 16 GB): `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. First [compare 1.9.1 with 1.9.0](rustingstrata.md).

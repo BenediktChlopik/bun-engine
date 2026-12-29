@@ -221,6 +221,15 @@ with tempfile.TemporaryDirectory() as d:
     check("not with a cache on the disk, which outlives the tokens", "KEEP_THINKING" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="15.5")
     check("16 GB of RAM: the window in 4 bits, 2 GB for chats put aside", "--kv q4 --kv-host all" in out and "--cache-ram 2048" in out, out)
+    code, out = rusting("run", "--smooth", RUSTING_RAM_GIB="15.5")
+    check("--smooth: chats on the SSD, less RAM for those put aside, and they leave the RAM after ten minutes", code == 0 and "shelf   :" in out and "endless :" in out
+          and "--cache-ram 512" in out and "STRATA_REST=600" in out and "STRATA_ENDLESS=1" in out, out)
+    code, out = rusting("run", "--smooth", "--shelf", "0", "--set", "STRATA_WARM=0")
+    check("... --shelf 0: they stay in the RAM", code == 0 and "STRATA_REST" not in out and "STRATA_WARM=0" in out and "STRATA_WARM=1" not in out, out)
+    code, out = rusting("run", "--smooth", "--plain")
+    check("... not with --plain", code != 0 and "--smooth is for" in out, out)
+    code, out = rusting("run", "--parallel", "2")
+    check("several chats: a short message goes between two pieces of a long prompt (patches 19 and 50)", "STRATA_QUEUE=1" in out, out)
     code, out = rusting("run", "--kv", "q8", RUSTING_RAM_GIB="15.5")
     check("16 GB of RAM: --kv q8 wins", "--kv q8" in out and "--kv q4" not in out, out)
     code, out = rusting("run", "--main", "0")
@@ -251,7 +260,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1")] == [5, 1, 1, 1, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1", "WARM=1")] == [6, 1, 1, 1, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
@@ -599,7 +608,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     check("tune: pieces of 1024 and 2048 tokens in a buffer of their own too, the engine's own way", "prompts: 1024 tokens at once, in a buffer of their own" in out
           and "prompts: 2048 tokens at once, in a buffer of their own" in out, out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
-    check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
+    check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
     check("tune: what is for several chats is not in the file for one", "--parallel" not in line and "STRATA_QUEUE" not in line, line)
     r = subprocess.run(["bash", d + "/state/start-tuned-users.sh", "--dry-run", "--parallel", "3"], capture_output=True, text=True, env=dict(base, **fast))

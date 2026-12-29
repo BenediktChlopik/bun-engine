@@ -1,0 +1,66 @@
+bun-engine: requests are let in while a long prompt is read. Always on.
+With --parallel the model's thread also takes new connections off the queue, but only between two prompts. While a long prompt was being read nothing
+that came was even looked at: neither a short message, which STRATA_QUEUE (patch 19) wants to read between two pieces, nor a list of models. On a
+user's RTX 2060 a short message waited 24.7 s with STRATA_QUEUE=1 and 25.3 s without, behind a prompt of 8,192 tokens that took about as long.
+Now the queue is also emptied between two pieces. With STRATA_QUEUE the engine then waits up to 25 ms for the new request to be cut into tokens, so
+that it does not miss this gap. The order of the tokens a chat gets does not change. Not with a single slot, where there is no second place to read
+into, and with --rpc the message still waits: a prompt cannot be interrupted there.
+Goes on top of patches 01 to 49, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Checked on the simulated card (tests/standin_cuda/run.py waits). Never run on a real card.
+
+diff --git a/src/main.rs b/src/main.rs
+index 562a5f0..0ba613d 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6897,15 +6897,19 @@ impl Serving {
+                     let most = rusting_strata::gpu_model::step_rows_max();
+                     rusting_strata::serve_rules::RightSize::new((1..=most).chain((3..7).map(|e| 1 << e).filter(|&k| k > most && k <= g.batch_cap())))
+                 }), ..Default::default() });
+-            let mut open = true;
+-            loop {
+-                while open && wake.is_none() && next.lock().unwrap().is_none() {
++            // Every request that waits gets a thread, which tokenizes it and sends its prompt as a job. bun-engine: also between two pieces
++            // of a long prompt. Without that a message that came while one was being read was not even looked at before its end, so
++            // `STRATA_QUEUE` could not let it go first (measured on an RTX 2060: 24.7 s behind 8,192 tokens). Returns how many came.
++            let accept = |open: &mut bool, wake: &mut Option<ModelTarget>| {
++                let mut came = 0;
++                while *open && wake.is_none() && next.lock().unwrap().is_none() {
+                     let parked = self.parked.lock().unwrap().take();
+                     match parked.map_or_else(|| rx.try_recv(), Ok) {
+                         // A chat request names another model: it waits while the replies in progress end.
+-                        Ok(x) if let Some(p) = self.other(&x.1, Some(target)) => { *self.parked.lock().unwrap() = Some(x); wake = Some(p); }
++                        Ok(x) if let Some(p) = self.other(&x.1, Some(target)) => { *self.parked.lock().unwrap() = Some(x); *wake = Some(p); }
+                         Ok((c, q, i, hold)) => {
+                             live.fetch_add(1, Relaxed);
++                            came += 1;
+                             let (tx, tok, tpl, jinja, name, target, next, live, last) = (tx.clone(), &**tok, *tpl, *jinja, name.clone(), target.clone(), &next, &live, &last);
+                             sc.spawn(move || {
+                                 let chat = self.wants_model(&q);
+@@ -6925,9 +6929,14 @@ impl Serving {
+                             });
+                         }
+                         Err(TryRecvError::Empty) => break,
+-                        Err(TryRecvError::Disconnected) => open = false,
++                        Err(TryRecvError::Disconnected) => *open = false,
+                     }
+                 }
++                came
++            };
++            let mut open = true;
++            loop {
++                accept(&mut open, &mut wake);
+                 if open && self.stopped() { say!("stopped"); open = false; }
+                 // Once a load or unload is requested, stop dispatching queued requests and drain every worker before
+                 // returning the action to the model loop. This keeps the runner alive through active generations.
+@@ -7024,8 +7033,10 @@ impl Serving {
+                             }
+                             let pass = t0.elapsed();
+                             s.keep_replies(g);
++                            let came = accept(&mut open, &mut wake);
+                             if s.queue.is_some() {
+-                                s.take(&jobs, Duration::ZERO, g, &self.stats);
++                                // What just came has to be tokenized first: a moment now, or it waits for another piece.
++                                s.take(&jobs, Duration::from_millis(if came > 0 { 25 } else { 0 }), g, &self.stats);
+                                 s.keep_replies(g);
+                                 s.short_ones(g, &adm.iter().map(|a| a.0).collect::<Vec<_>>(), &self.stats);
+                             }

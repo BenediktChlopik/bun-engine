@@ -6,6 +6,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 - **[A front door](docs/quiet-hours.md)** (`start door`, port 8092): requests wait while the engine loads, restarts or is tuned, instead of failing.
   **[`later`](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not) and [`night`](docs/quiet-hours.md#the-night-shift-tuning-while-nobody-asks)** use the hours in which nobody asks: tasks for the model that give way to every real request, and `rusting tune` in slices. Checked with stand-ins, not with an engine.
+- **[Quiet times are used in the engine too](docs/quiet-hours.md#quiet-times):** a short message is answered while a long prompt is read (patch 50; before, it was not even looked at), experts are read into the RAM while nobody asks, and `start rusting --smooth` keeps resting chats on the SSD instead of in RAM (patch 51). Not run on a card.
 - **`logs --day` also says [when nothing was to do](docs/quiet-hours.md#when-was-nothing-to-do):** 14.4 of 21.6 hours on the GTX 1660's day.
 - **The README is a first page now** (13 instead of 475 KB): speeds, the commands for each wish, how to start, and [where things are](README.md#where-things-are). Everything else moved unchanged into [docs/](docs/README.md), one file per subject.
 - **[`bin/bun-engine fieldtest`](docs/plan.md#fieldtest):** the measurements that are missing most, with one command and one file to send back. **`rusting tune` now does the same at its end** (`--no-report`: without; `--report`: only that). Checked with stand-ins.

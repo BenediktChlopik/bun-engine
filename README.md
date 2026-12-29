@@ -4,7 +4,7 @@
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 
-> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 48 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
+> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 50 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
 > 6 GB of video memory each. **All speeds were measured by a user (gredo11dev) or by others; we have no graphics card.**
 
 [At a glance](#at-a-glance) · [Pick your setup](#-pick-your-setup) · [Start](#-start) · [Where things are](#where-things-are)
@@ -32,7 +32,7 @@
 |---|---|
 | RustingStrata with patches 01-24, `rusting tune`, `rusting check` | on a user's RTX 2060 |
 | Strata: `strata run`, `strata build`, `strata tune --own` | on a user's GTX 1660, also with chats of 206,523 tokens |
-| Patches 25-49: preserved thinking, pictures, loops guard, endless chats, two PCs, FPGA boards | compiled and tested without a card, most on a simulated one. **Never on a real card** |
+| Patches 25-51: preserved thinking, pictures, loops guard, endless chats, two PCs, FPGA boards | compiled and tested without a card, most on a simulated one. **Never on a real card** |
 | Pool, web page, gaming PC that helps, `serve`, context diet, embeddings, speech | with stand-in servers and tiny models |
 | Muse Glimmer 30B | on llama.cpp by a user, once and with old settings ([1.3 tok/s at 256K](docs/results.md#12-muse-glimmer-30b-on-an-rtx-3060-25-december)). On RustingStrata: **never** |
 | FPGA boards with this Linux version | simulated boards only |
@@ -70,6 +70,7 @@ All run as `bin/bun-engine <command>`.
 | A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](docs/long-chats.md#preserved-thinking), [circles](docs/long-chats.md#replies-that-go-in-circles) |
 | Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night` | [quiet hours](docs/quiet-hours.md) |
 | Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](docs/long-chats.md#chats-on-the-ssd) |
+| **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [in the engine itself](docs/quiet-hours.md#quiet-times) |
 | Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](docs/long-chats.md#chats-without-an-end) |
 | Pictures in the chat | `download vision`, then `start qwen` | [how](docs/rustingstrata.md#rusting-vision) |
 | Guesses from your own project (Strata) | `strata lookup build`, `strata run --lookup /your/project` | [docs](docs/lookup.md) |
@@ -84,7 +85,7 @@ All run as `bin/bun-engine <command>`.
 
 | Engine | Start it with | Runs | Needs | Version |
 |---|---|---|---|---|
-| 1. [RustingStrata](docs/rustingstrata.md), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 48 patches |
+| 1. [RustingStrata](docs/rustingstrata.md), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 50 patches |
 | 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `llama build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
 | 4. [`fpga`](docs/fpga.md#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |

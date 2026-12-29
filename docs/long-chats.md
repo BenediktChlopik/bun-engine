@@ -55,7 +55,7 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 - **The chats lie there unencrypted,** readable for your user. That is one reason why it is off unless you ask for it.
 - **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
 - Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
-- **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
+- **The files and the replies' tokens are tested by themselves (17 tests); in the engine it ran on the simulated card only, never on a real one.** First try it with a chat that you can check: ask something about its start after a restart.
 
 ## Chats without an end
 

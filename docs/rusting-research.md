@@ -324,7 +324,7 @@ unless asked. **None has run on a card, and no speed is measured.** No paper mea
 **What is built, and how to turn it on:** `bin/bun-engine rusting tune` tries all of it with 2, 4 and 8 chats and keeps what is faster. By hand:
 
 ```bash
-bin/bun-engine rusting run --parallel 4 --set STRATA_QUEUE=1 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
+bin/bun-engine rusting run --parallel 4 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
 ```
 
 | Patch | Switch | For | What differs from the paper |
