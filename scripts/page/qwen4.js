@@ -125,8 +125,8 @@ function pending() {
 }
 
 // ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
-function setting(item, store, list, change) {
-  const id = "set-" + (list === tune.items ? "tune-" : "") + item.id, help = el("p", { className: "dim", id: id + "-help" }), need = el("div", { className: "need" }), label = el("label", { htmlFor: id, textContent: item.label });
+function setting(item, store, list, change, idp = "") {
+  const id = "set-" + idp + (list === tune.items ? "tune-" : "") + item.id, help = el("p", { className: "dim", id: id + "-help" }), need = el("div", { className: "need" }), label = el("label", { htmlFor: id, textContent: item.label });
   const parts = [label];
   let input;
   if (item.choices) {
@@ -194,6 +194,51 @@ function buildQwen() {
   tune = { ...tune, all, about, go };
   $("tunepanel").append(about, box, go);
   buildBeside();
+  buildManage();
+}
+
+// ---- the top panel: the model and the few settings that matter most, in one overview.
+// It names nothing of its own: model, "users" and "vision" share the same store as the full Settings below, so both stay in step.
+let manage = null;
+const itemById = id => items().find(i => i.id === id);
+
+function buildManage() {
+  const modelSel = el("select", { id: "manage-model", aria: { label: "Model" } });
+  modelSel.onchange = () => { model = modelSel.value === (state.qwen4.usual || "") ? "" : modelSel.value; changed(); };
+  const modelField = el("div", { className: "feature" }, el("label", { htmlFor: "manage-model", textContent: "Model" }), modelSel);
+
+  const usersItem = itemById("users"), visionItem = itemById("vision");
+  const usersCtl = usersItem ? setting(usersItem, chosen, items(), changed, "top-") : null;
+  const visionCtl = visionItem ? setting(visionItem, chosen, items(), changed, "top-") : null;
+
+  // Thinking on/off: no flag (the model reasons as the program asks) vs. "--reasoning-effort none"
+  const thinkIn = el("input", { id: "manage-think", type: "checkbox", aria: { role: "switch" } });
+  thinkIn.onchange = () => { if (thinkIn.checked) delete chosen.effort; else chosen.effort = "none"; changed(); };
+  const thinkField = el("div", { className: "feature" }, el("label", { htmlFor: "manage-think", textContent: "Thinking" }), thinkIn, dim("Let the model reason before it answers."));
+
+  // Optimize: open the tuning for this model and number of chats
+  const optBtn = button("Optimize", () => {
+    if (chosen.users && tune.store) tune.store.chats = chosen.users;
+    $("tunepanel").hidden = false;
+    $("tuning").setAttribute("aria-expanded", "true");
+    $("tunepanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    paint();
+  }, "small", false, "Find faster settings for this model and number of chats at once");
+  const optField = el("div", { className: "feature" }, el("label", { textContent: "Faster" }), optBtn, dim("Measures settings and keeps the quickest."));
+
+  $("manage").replaceChildren(modelField, ...(usersCtl ? [usersCtl.node] : []), thinkField, ...(visionCtl ? [visionCtl.node] : []), optField);
+  manage = { modelSel, usersCtl, thinkIn, visionCtl };
+}
+
+function paintManage() {
+  if (!manage) return;
+  const q = state.qwen4, here = q.models.filter(m => m.qwen4 && m.whole), now = model || q.usual;
+  redraw(manage.modelSel, [here.map(m => [m.model, m.name]), now], () => here.map(m => el("option", { value: m.model, textContent: m.name })));
+  manage.modelSel.value = here.some(m => m.model === now) ? now : "";
+  if (manage.usersCtl) manage.usersCtl.update();
+  if (manage.visionCtl) manage.visionCtl.update();
+  manage.thinkIn.checked = chosen.effort !== "none";
+  manage.thinkIn.disabled = busy;
 }
 
 // ---- the files
@@ -355,6 +400,7 @@ function paintQwen() {
   paintTop();
   paintJobs();
   paintFiles();
+  paintManage();
   for (const { all, now, last: engineGroup } of drawnSettings) {
     all.forEach(s => s.update());
     const set = all.filter(s => isSet(s.item, chosen)).map(s => s.item.choices ? s.item.label + ": " + (choiceOf(s.item, chosen[s.item.id]) || { label: "" }).label : s.item.words ? s.item.label : s.item.label + ": " + chosen[s.item.id]);

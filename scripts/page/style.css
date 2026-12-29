@@ -112,6 +112,13 @@ details.group[open] > summary::after { transform: rotate(-135deg) translate(-2px
 .feature > .need button { min-height: 38px; }
 .unit { display: flex; gap: 6px; align-items: center; color: var(--dim); font-size: .9rem; }
 .unit input { width: 6.5rem; font-size: 1rem; } .unit input.long { width: 10.5rem; }
+
+/* the top overview: model and the few settings that matter most, boxed together */
+.manage { display: grid; gap: 14px 22px; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); padding: 14px 16px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; }
+.manage:empty { display: none; }
+.manage .feature { gap: 5px 10px; align-content: start; }
+.manage .feature > p { font-size: .82rem; }
+button.small { min-height: 36px; padding: 4px 12px; justify-self: start; }
 #whatruns > div { display: grid; gap: 10px; padding: 10px 0; }
 #whatruns > summary { color: var(--blue); min-height: 32px; }
 
