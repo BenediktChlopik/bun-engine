@@ -48,6 +48,7 @@ Later, needs more than the 1660:
 11. [A 100B+ model on three cards](#11-a-100b-model-on-three-cards)
 
 The [FPGA boards](#fpga-boards-optional) are optional. Papers: [what is built](papers.md#papers-and-their-state). Also here:
+[free computing time in the cluster, estimates to research with](#cluster-estimates),
 [built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues).
 
 ## 0. Knowledge handoff: JEPA (embeddings & A2A) for robotics and VLA
@@ -524,6 +525,44 @@ Steps:
 - [ ] **RTX 3060 alone:** start with Qwen3.5-122B and a short window: tok/s and whether the answers are usable.
 - [ ] **All three cards:** 64K, 128K, 256K, with 1 and 2 connections. Keep a card only if it makes it faster.
 - [ ] **Decide:** keep it in Abyss, port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
+
+<a id="cluster-estimates"></a>
+## Free computing time in the cluster: estimates to research with
+
+Written on 29 December 2026 as a basis for research: laptop (RTX 2060), server (GTX 1660), gaming PC (RTX 3060). **These are estimates.** Behind each figure stands what it rests on: *logged* (gredo11dev's PCs), *others* (measured
+elsewhere), *calculated* from such figures, or *assumed*. What is logged is described under [the whole cluster](speed.md#free-cluster).
+
+### The figures
+
+| # | What | Estimate | Range | Rests on |
+|---|---|---:|---:|---|
+| 1 | free hours a day: laptop / server / gaming PC | 14 / 16 / 20 | 10-18 / 10-20 / 14-23 | one logged day each; the gaming PC is assumed (4 hours of games or desktop) |
+| 2 | of these in pauses above 30 minutes | 9 / 14 / 19 | half to all | logged / logged / assumed |
+| 3 | one chat writes, tok/s | 36 / 33 / 60 | 36-43 / 20-34 / 45-77 | logged; the server had 31 GiB, with 16 GB expect less; gaming PC: others, more RAM |
+| 4 | a new prompt is read, tok/s | 416 / 154 / 900 | 275-605 / 146-366 / 650-1,050 | logged / logged / others, with more RAM or another file |
+| 5 | several chats on one PC against one after the other | 1.15 times | 1.0-1.3 | others, RTX 3060. For 6 GB nobody has a figure; [the 129 tok/s of our log are not a total](results.md#chats-added-up) |
+| 6 | of what all three PCs could write, one chat uses | 28 / 26 / 47 % | | calculated from 3: the PC it runs on |
+| 7 | GTX 1660 while one chat writes: RAM / PCIe in use | 7 / 25 % of the time | 5-10 / 20-35 % | calculated: 1.8 and 2.7 GB/s of assumed 25 and 11. How long the card itself waits: no estimate, nobody has measured it |
+| 8 | tasks for the quiet hours, 4,000 tokens read and 2,000 written, a day | 2,800 on three PCs | 1,500-3,500 | calculated from 2, 3 and 4: laptop 460, server 580, gaming PC 1,800 |
+| 9 | waiting plus reading of the server's 34 requests that stood in line | 135 minutes | | logged |
+| 10 | the same, if a request goes to the laptop where that is quicker, and the chat is read anew there | 53 minutes | 53-67 | calculated, 18 of 34 would go; assumes that the laptop is free |
+| 11 | the same, if the chat comes along as a file | 31 minutes | 31-34 | calculated, cable or 30 MB/s of Wi-Fi |
+| 12 | a chat of 77,600 tokens (the laptop's median) on another PC: read anew / as a file | 3 to 8 minutes / 4 seconds | | calculated: 415 MB in 4 bits, 110 MB/s, loading not counted |
+| 13 | work for requests that the program broke off | a fifth of the working time | 15-24 % | logged on both PCs |
+
+### What to research, by what it could bring
+
+1. **Can a chat move to another PC as a file?** By 12 this is the largest single factor, 50 to 130 times quicker than reading. [`--shelf`](long-chats.md#chats-on-the-ssd) already writes the window and the state to the SSD. Open: does another card load
+   them bit for bit, what about the gaming PC, whose window is in 8 bits instead of 4, how large are they really, and how does the pool know where a chat lies? *Not worth it if* loading takes longer than about 30 seconds, or if chats seldom move.
+   Search for: KV cache migration, disaggregated prefill and decode, state transfer for linear attention.
+2. **When does moving pay at all?** The median wait was only 40 seconds, the longest 15 minutes. The pool weighs waiting against reading [by itself](two-pcs.md#rusting-three-pcs); whether it weighs well has never been tried. *Settled by* a day with three PCs behind the name `all`.
+3. **What do several chats write together on 6 GB?** Figure 5 decides whether `--users N` is worth anything there. *Settled by* `start qwen --users 4` and `rusting load` on the laptop: ten minutes, counted by the clock since 29 December. *Below 1.1 times:* a queue on every PC, and spread chats only over PCs.
+4. **How long does the card wait while one chat writes?** Figure 7 leaves about two thirds of the time unexplained. *Settled by* `rusting load` (watts, "CPU work") on each PC. Only then is it clear whether more drafts, a faster way over PCIe or nothing helps.
+5. **Is there work for the quiet hours?** 2,800 tasks a day are worth nothing without tasks. First list what may run unattended and be wrong now and then (summaries, tests, reviews). `later` uses one PC; spreading it over the pool is not built. *Not worth it below* about 500 tasks a day: the server alone does that.
+6. **Does patch 39 bring back the fifth?** Since then a prompt is no longer read to the end for nobody, and what was read stays for the second try. *Settled by* a day's log: `bin/bun-engine logs --day`, the line "ended".
+7. **How often is the gaming PC really free?** It has the largest share of figure 8, and it is assumed. *Settled by* a week of `start share`.
+
+**Order:** 3 and 4 first, they take ten minutes on each PC and correct the table. Then 2, because it needs no new code. 1 and 5 only if 2 shows that chats really move or that PCs stand idle.
 
 ## Built, never run for real
 
