@@ -1,6 +1,7 @@
 // The kernels of our RustingStrata patches on the CPU (shim.h stands in for CUDA): 06 int8 for an RTX 20, 07 and 08 choosing and combining
 // experts, 09 the cache for a window in RAM. all.h is kernels.cu, prepared by ../rusting_kernels_check.py. Built twice: as an RTX 20
-// (m8n8k16 tensor cores, emulated below from NVIDIA's description of "mma") and, with -DDP4A, as a GTX 16 (__dp4a).
+// (m8n8k16 tensor cores, emulated below from NVIDIA's description of "mma") and, with -DDP4A, as a GTX 16 (__dp4a). A third build, with
+// -DSTRATA_ROUTE_TOP=2, is the one of STRATA_ROUTE_NEAR=F,2.
 #include "shim.h"
 #include <algorithm>
 #include <random>
@@ -27,6 +28,9 @@
 #define FA_BK 32
 #define STRATA_COMBINE_SCALE 1
 #define STRATA_ROUTE_NEAR 1
+#ifndef STRATA_ROUTE_TOP
+#define STRATA_ROUTE_TOP 0  // -DSTRATA_ROUTE_TOP=2: the build of STRATA_ROUTE_NEAR=F,2
+#endif
 #define STRATA_KV_BLOCK_CACHE 1
 inline void emu_no_asm() {}
 // mma.sync.m8n8k16 s8: lane l gives A row l / 4, B column l / 4, depth 4 (l % 4) .. + 3, and gets D[l / 4][2 (l % 4) .. + 1] (PTX ISA, "mma").
@@ -77,7 +81,11 @@ void routes() {
                 for (int i = 0; i < n; i++) m = max(m, (double)p[t * n + i]);
                 for (int i = 0; i < n; i++) { pr[i] = sig ? 1 / (1 + exp(-(double)p[t * n + i])) : exp(p[t * n + i] - m); s += pr[i]; }
                 std::vector<int> want; for (int i = 0; i < n; i++) if (near > 0 || table[i] >= 0) want.push_back(i);
-                auto score = [&](int i) { return pr[i] * (near > 0 && table[i] >= 0 ? near : 1); };
+                // STRATA_ROUTE_TOP: the strongest experts count as on the card where the card is preferred
+                std::vector<int> strong(n); for (int i = 0; i < n; i++) strong[i] = i;
+                std::stable_sort(strong.begin(), strong.end(), [&](int a, int b) { return pr[a] > pr[b] * (1 + 1e-6); });
+                std::vector<char> top(n); for (int j = 0; j < STRATA_ROUTE_TOP; j++) top[strong[j]] = near > 0;
+                auto score = [&](int i) { return pr[i] * (near > 0 && (table[i] >= 0 || top[i]) ? near : 1); };
                 std::stable_sort(want.begin(), want.end(), [&](int a, int b) { return score(a) > score(b) * (1 + 1e-6); });
                 if ((int)want.size() > k) want.resize(k);
                 double sum = 0; for (int i : want) sum += pr[i];
@@ -90,6 +98,8 @@ void routes() {
                     if (near < 0) CHECK(o.slots[at] >= 0 || o.w[at] == 0, "a draft without the card");
                     runs++;
                 }
+                if (near > 0 && round % 5) for (int j = 0; j < STRATA_ROUTE_TOP; j++)
+                    CHECK(std::count(o.ids.begin() + t * k, o.ids.begin() + (t + 1) * k, strong[j]) == 1, "near %g: the model's choice %d is left out", near, j);
             }
         }
     }

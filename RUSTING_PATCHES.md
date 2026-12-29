@@ -1,11 +1,11 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 42 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 43 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 42 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 43 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, and 42, which by itself only counts replies that go in circles.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, and 43, which by itself only counts replies that go in circles.
   Always on: 13, 18, 26 and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24, 32 and 40 (made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
@@ -99,7 +99,8 @@ bin/bun-engine rusting tune                                       # tries them a
 | 39 | `STRATA_DROP_GONE=1`, set | [a program that hangs up](README.md#a-program-hangs-up) leaves the queue within half a second, and its prompt is no longer read to the end: the next chat starts behind the piece being read. What was read stays for a second try. 1.9.1 keeps the place and reads the whole prompt for nobody | same |
 | 40 | `STRATA_DRAFT_MIN_P=0.5` (`rusting run --draft-min-p 0.5`, with 3 drafts) | Strata's rule for drafts: a further one only while the draft layer was at least that sure of the one before. 1.9.1 drafts more than one only after 11 hits in 12 steps while experts lie on the CPU. In Strata 3 drafts took an RTX 3060 from 61 to 71-86 tok/s with this model ([what else we looked at](README.md#strata-for-the-3060)). Not for `--parallel`, `--rpc`, `--specfit` or `--bridge` |
 | 41 | `STRATA_CPU_STATS=1`, set with Qwen4 | the server's statistics (`GET /api/stats`) tell what the CPU really computed: the seconds for the tokens it wrote (`cpu_secs`) and for prompts with `--prefill-cpu` (`cpu_prefill_secs`). `htop` counts the CPU's waiting for the card as work; [`rusting load`](README.md#hardware-load) prints the share from these two as "CPU work" | same |
-| 42 | `STRATA_LOOP_GUARD=log`, set by `rusting run` for Qwen4; `act` or `redraw` by `--loop-guard`: [replies that go in circles](README.md#replies-that-go-in-circles). Text that repeats itself, also nearly, and the same tool call with the same result are noticed; `act` closes the thinking, ends an answer and refuses the call, `redraw` starts looping thinking again with another seed. `STRATA_COUNT_TERM=X` (`--count-term X`): a penalty for loops of short lines, which DRY lets through. 1.9.1 has penalties and a thinking budget, but notices no loop | `log`: same; the others change only a reply that loops |
+| 42 | `STRATA_DRAFT_SKIP=20-35` (`rusting run --draft-skip 20-35`, with `STRATA_CACHE_DRAFT=2` of patch 08) | the drafts of patch 08 also leave out these layers; the first and the last two always run, and the check runs all ([why not simply stop halfway](README.md#early-exit-router-reading-ahead-what-works-without-training)). In place of the draft head. Compiled, **never run**; `rusting tune` tries 20-35 and, only if that is the fastest so far, 12-35 and 28-35 |
+| 43 | `STRATA_LOOP_GUARD=log`, set by `rusting run` for Qwen4; `act` or `redraw` by `--loop-guard`: [replies that go in circles](README.md#replies-that-go-in-circles). Text that repeats itself, also nearly, and the same tool call with the same result are noticed; `act` closes the thinking, ends an answer and refuses the call, `redraw` starts looping thinking again with another seed. `STRATA_COUNT_TERM=X` (`--count-term X`): a penalty for loops of short lines, which DRY lets through. 1.9.1 has penalties and a thinking budget, but notices no loop | `log`: same; the others change only a reply that loops |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -107,6 +108,7 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|
 | 07 | `STRATA_COPRUNE=1` | weak experts that are not on the card are left out while drafts are checked |
 | 08 | `STRATA_ROUTE_NEAR=1.5` | experts on the card are preferred |
+| 42 | `STRATA_ROUTE_NEAR=1.5,2` | the same, but the two experts that the router rates highest are taken wherever they lie. The kernel is checked on the CPU, the engine was not run with it |
 
 **With FPGA boards**
 

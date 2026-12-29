@@ -15,7 +15,7 @@ import sys
 STRATA = re.compile(r"\[strata\] request prompt (\d+) cached (\d+) output (\d+) prompt_read (\d+) ms total (\d+) ms prefill ([\d.]+) tok/s decode ([\d.]+) tok/s")
 RUSTING = re.compile(r"done: key=\S* model=\S* prompt=(\d+) tok \((\d+) cached\) -> (\d+) tok in ([\d.]+) s, decode ([\d.]+) tok/s, prefill ([\d.]+) tok/s")
 LEFT = re.compile(r"the client left: (\d+) of (\d+) prompt tokens read")  # RustingStrata with our patch 39: a request that ended while it was read
-LOOP = re.compile(r"request (\d+): loop guard: (.*)")  # RustingStrata with our patch 42
+LOOP = re.compile(r"request (\d+): loop guard: (.*)")  # RustingStrata with our patch 43
 LONG = 20.0  # seconds of reading from which a request counts as a long read
 SIZES = ((0, 256), (256, 1024), (1024, 4096), (4096, 16384), (16384, 65536), (65536, None))
 

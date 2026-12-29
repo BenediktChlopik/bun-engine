@@ -47,6 +47,11 @@ LEND = ("experts: use the prompt buffer between prompts (patch 03)", {"STRATA_LE
 GROW = ("window in RAM: its buffers on the card grow with the chat (patch 10)", {"STRATA_CARD_KV_GROW": "1"})
 BORROW = ("prompts: pieces as big as needed, in room lent by the experts (patch 16)", {"--chunk": "dynamic"}, {"STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0"})
 OWN_DRAFTS = ("drafts: by the experts on the card alone (patch 08)", {"STRATA_CACHE_DRAFT": "2"})
+# Those drafts without some layers ("rusting run --draft-skip", patch 42), whole groups of Qwen4's four layers: first the middle range, and only where
+# that one is the best so far a longer and a shorter one. Never run on a card, so nothing is known about which range pays off
+SKIP = "STRATA_DRAFT_SKIP"
+SKIPS = ("20-35", "12-35", "28-35")
+NOT_OWN = {"STRATA_CACHE_DRAFT": None, SKIP: None}  # another way to draft takes both away
 # How much of the window belongs on a 6 GB card: with Strata on a GTX 1660 8192 tokens were fastest, 4096 wrote slower behind a long prompt, and from
 # 16384 on everything was slower (issue #39). Here that is a cache for the picked parts; 8192 tokens take 85 MB with --kv q8
 BLOCKS = [("window in RAM: %s MB of it on the card (patch 09)" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("85", "43", "170")]
@@ -114,7 +119,8 @@ LEFT_OUT = {
     "server, pictures and tools": "API_KEY ALLOWED_HOSTS ALLOW_PRIVATE_IMAGE_URLS MCP MCP_TIMEOUT SANDBOX_* VISION_* VIDEO_* IMAGE_* NO_UPDATE_CHECK",
 }
 # These change the answers: only told, never kept
-LOSSY = [("weak experts of a check left out (LuckySpec, patch 07)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR, patch 08)", {"STRATA_ROUTE_NEAR": "1.5"}, False)]
+LOSSY = [("weak experts of a check left out (LuckySpec, patch 07)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR, patch 08)", {"STRATA_ROUTE_NEAR": "1.5"}, False),
+         ("experts on the card preferred, the model's two strongest stay (cache prior, patch 42)", {"STRATA_ROUTE_NEAR": "1.5,2"}, False)]
 # Both read prompts in integers, as the engine itself does on a GTX 16 and from RTX 30 on; only an RTX 20 gets fp16 from it. So the faster one is kept.
 RTX20 = [("prompts on int8 tensor cores (patch 06)", {"STRATA_TURING_I8": "1"}), ("prompts with integers, without tensor cores", {"STRATA_GEMM_FMA": "1", "STRATA_TURING_I8": None})]
 # rounds differently, so it is only told
@@ -450,7 +456,7 @@ class Tries:
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
     order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 42: "always on"}
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
@@ -817,7 +823,7 @@ def together(fill):
 
 
 ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
-ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
+ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
 
 
 def chats_at_once(t, card, fill):
@@ -900,9 +906,9 @@ def drafts_again(t, card):
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
         t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, NO_RULE, key="gen")
     if not t.counting and (not drafting(t, card) or t.on("--mtp") not in (None, 1)) or t.counting:
-        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, dict(NO_RULE, STRATA_CACHE_DRAFT=None), **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
+        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, dict(NO_RULE, **NOT_OWN), **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
     if t.counting or not t.set(RULE):
-        t.go(by_rule("0.5") + ", now with the other settings", {"--mtp": 3, "--bridge": None, "--specfit": None}, {"STRATA_CACHE_DRAFT": None, RULE: "0.5"},
+        t.go(by_rule("0.5") + ", now with the other settings", {"--mtp": 3, "--bridge": None, "--specfit": None}, dict(NOT_OWN, **{RULE: "0.5"}),
              **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
 
 
@@ -966,6 +972,10 @@ def tries(t, card, fill):
             t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head)
             if not several:  # the engine does that on one card only
                 t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1]))
+                for layers in SKIPS:
+                    if layers == SKIPS[0] or t.set(SKIP):
+                        t.go("drafts: by the model itself without its layers %s (patch 42)" % layers.replace("-", " to "),
+                             {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1], **{SKIP: layers}))
     few = R.ram_gib() < R.FEW_RAM  # then the model does not fit the RAM, and what was measured with 31 GiB says less
     if a.quick:
         t.go(LATER[0], env=LATER[1])
@@ -1175,7 +1185,7 @@ def check(argv):
     always = dict({"--mtp": 0}, **({"--kv": "q4"} if a.fast and not a.kv else {}))  # --fast also means the window in 4 bits
     if not a.prefill_cpu:  # the CPU's share of a prompt follows the clock, so with it no two starts round alike: the check is about the switches
         always["--no-prefill-cpu"] = True
-    env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT")}
+    env = {k: v for k, v in c["set"].items() if k not in ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP)}
     plain = {"args": {k: v for k, v in c["args"].items() if k in same} | always, "set": {k: v for k, v in env.items() if k not in CHECKED}, "extra": c["extra"]}
     quiet = {"args": {k: v for k, v in c["args"].items() if k not in DRAFTS} | always, "set": env, "extra": c["extra"]}
     runs = [("as set up", plain), ("the same again", plain)] + ([("tuned, without drafts", quiet)] if quiet != plain else []) + ([("tuned", dict(c, args=c["args"] | {k: v for k, v in always.items() if k != "--mtp" and k != "--kv"}))] if drafts else [])

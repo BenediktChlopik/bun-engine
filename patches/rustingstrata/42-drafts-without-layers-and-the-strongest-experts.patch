@@ -1,0 +1,150 @@
+bun-engine: two switches for patch 08 that need no training.
+STRATA_DRAFT_SKIP=A-B: the drafts of STRATA_CACHE_DRAFT (the model itself, with only the experts on the card) leave out the layers A to B,
+counted from 0. The first layer and the last two always run. This is the early exit that a model can do without being trained for it: a layer
+in the middle cannot be read as words (LayerSkip, arXiv 2404.16710, trains for that), so the middle is left out and the end stays, as in SWIFT
+(arXiv 2410.06916, 1.3 to 1.6 times on Llama) and CLaSp (arXiv 2505.24196, 1.3 to 1.7 times). Those papers search the layers while they run;
+here the range is given, and `rusting tune` tries three. The check runs every layer, so what is written stays the model's. A draft's recurrent
+states are put back as before, and a layer that is left out reads and writes none of its rows. `rusting run --draft-skip A-B` sets it.
+STRATA_ROUTE_NEAR=F,J (J from 1 to 4): where experts on the card count F times, the J experts with the highest probability count F times as
+well, so they are chosen wherever they lie. That is the top-J of the cache prior of "Mixture of Cache-Conditional Experts" (arXiv 2412.00099,
+J = 2 for its Qwen model); F alone stays as it was. It still changes the answers, less than F alone should: not measured.
+Why: Qwen4 has no trained early exit and no router trained for the card, and nothing here trains one.
+Both off unless asked. For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Compiled with patches 01 to 41 (cargo check --lib --tests); the routing kernel is checked on the CPU against
+a second computation (tests/bantam/rusting_kernels_check.py, build "top2"). The engine was not run with either, on no card and not on the
+simulated one: tests/standin_cuda/run.py is still to do, and the new unit test (cargo test the_strongest_experts_stay) was only run with its
+three functions compiled alone.
+
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 0dc5a6c1b646da9663ddb997165b1cdc09eafdbc..0f6a9dab826abe7e3c277f79491531a75640d19b 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -8086,10 +8086,33 @@ __device__ void topk_near_warp(const float* p, const int* table, float near, int
+ #pragma unroll
+         for (int r = 0; r < TOPK_R; r++) prob[r] /= s;
+     }
++    // bun-engine: STRATA_ROUTE_TOP experts with the highest probability count as on the card where those are preferred
++    // (the top-J of the cache prior, arXiv 2412.00099): the model's strongest choices stay, wherever they lie.
++    unsigned top = 0;
++#if STRATA_ROUTE_TOP
++    if (near > 0.0f) for (int j = 0; j < STRATA_ROUTE_TOP; j++) {
++        unsigned bk = 0, bi = 0xffffffffu;
++#pragma unroll
++        for (int r = 0; r < TOPK_R; r++) {
++            int i = lane + 32 * r;
++            unsigned key = i < n ? __float_as_uint(prob[r]) + 1 : 0;
++            if (!(top >> r & 1) && key > bk) { bk = key; bi = i; }
++        }
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++        unsigned mk = warp_max_u(bk);
++        bi = warp_min_u(bk == mk ? bi : 0xffffffffu);
++#else
++        unsigned mk = __reduce_max_sync(0xffffffff, bk);
++        bi = __reduce_min_sync(0xffffffff, bk == mk ? bi : 0xffffffffu);
++#endif
++        if (mk == 0) break;  // the same in every lane
++        if ((bi & 31) == lane) top |= 1u << (bi >> 5);
++    }
++#endif
+ #pragma unroll
+     for (int r = 0; r < TOPK_R; r++) {
+         int i = lane + 32 * r;
+-        bool here = i < n && table[i] >= 0;
++        bool here = i < n && (table[i] >= 0 || (top >> r & 1));
+         // below 0: not to be chosen
+         score[r] = i >= n ? -1.0f : near > 0.0f ? (here ? near * prob[r] : prob[r]) : here ? prob[r] : -1.0f;
+     }
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 4caa0a9945df5dabbf403e459908cd060c4c8f91..6db4aac97be8a1ebe7ce6030f481f04afe2af4bf 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -1069,7 +1069,7 @@ impl Gpu {
+         let combine_scales = crate::cpu_worker::CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some();
+         let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
+         let route_near = crate::gpu_model::route_near() != 0.0 || crate::gpu_model::cache_draft() > 0;
+-        let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
++        let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n#define STRATA_ROUTE_TOP {}\n{src}", crate::gpu_model::route_top()) } else { src };
+         let block_cache = crate::gpu_model::kv_block_cache() > 0;
+         let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
+         let qsa_tc = (maj, min) == (7, 5) && !mma_fma && !llama_numerics() && kv_k_mode < 4 && kv_v_mode < 4 && std::env::var("STRATA_QSA_TC").is_ok_and(|v| v == "1");
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 5e5ee468ee263cebde11c6bbdaca02338f07ac71..2074aef09e328e7af076584a8900dc3c40052aa0 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -942,7 +942,43 @@ pub fn route_near() -> f32 {
+     static V: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| near_asked(std::env::var("STRATA_ROUTE_NEAR").ok().as_deref()));
+     *V
+ }
+-fn near_asked(v: Option<&str>) -> f32 { v.and_then(|v| v.trim().parse::<f32>().ok()).filter(|f| *f > 1.0 && *f <= 100.0).unwrap_or(0.0) }
++fn near_asked(v: Option<&str>) -> f32 { near_parts(v).0 }
++
++/// bun-engine: `STRATA_ROUTE_NEAR=F,J` (J from 1 to 4): the J experts the router rates highest count F times as well,
++/// so they are chosen wherever they lie, and only the weaker places go to the card first (the top-J of the cache
++/// prior, arXiv 2412.00099, which uses 2 for the Qwen model it measured). 0: none, as before.
++pub fn route_top() -> usize {
++    static V: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| near_parts(std::env::var("STRATA_ROUTE_NEAR").ok().as_deref()).1);
++    *V
++}
++/// F and J of `STRATA_ROUTE_NEAR`. A value that is not understood turns both off: nothing is preferred by half.
++fn near_parts(v: Option<&str>) -> (f32, usize) {
++    let Some(v) = v else { return (0.0, 0) };
++    let (f, j) = v.split_once(',').unwrap_or((v, "0"));
++    match (f.trim().parse::<f32>(), j.trim().parse::<usize>()) {
++        (Ok(f), Ok(j)) if f > 1.0 && f <= 100.0 && j <= 4 => (f, j),
++        _ => (0.0, 0),
++    }
++}
++
++/// bun-engine: `STRATA_DRAFT_SKIP=A-B`: the drafts of `STRATA_CACHE_DRAFT` leave out the layers A to B (counted from 0,
++/// both included), as the drafts of SWIFT (arXiv 2410.06916) and CLaSp (arXiv 2505.24196) do, without their search for
++/// the layers. The first layer and the last two always run: a layer in the middle cannot be read as words by a model
++/// that was not trained for it (LayerSkip, arXiv 2404.16710), so the end of the model stays. The check runs every
++/// layer, so the output stays the model's. None: every layer.
++pub fn draft_skip() -> Option<(usize, usize)> {
++    static V: std::sync::LazyLock<Option<(usize, usize)>> = std::sync::LazyLock::new(|| skip_asked(std::env::var("STRATA_DRAFT_SKIP").ok().as_deref()));
++    *V
++}
++fn skip_asked(v: Option<&str>) -> Option<(usize, usize)> {
++    let (a, b) = v?.trim().split_once('-')?;
++    let (a, b) = (a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?);
++    (a >= 1 && a <= b).then_some((a, b))
++}
++/// Whether a draft leaves out layer `il` of `n`.
++fn draft_skips(skip: Option<(usize, usize)>, il: usize, n: usize) -> bool {
++    skip.is_some_and(|(a, b)| il >= a && il <= b && il + 2 < n)
++}
+ 
+ /// bun-engine: `STRATA_CACHE_DRAFT=N` (1 to 8): up to N drafts a step by the model itself with only the experts on the
+ /// card (after CCAMoE, arXiv 2611.28550), where no other drafter runs. 0: off.
+@@ -5653,8 +5689,11 @@ impl<'a> GpuModel<'a> {
+             if pend != 0 { g.hc_write(x, pend, p("inj"), ne, c.hc_n, nt, true)?; }
+             Ok(())
+         };
++        // bun-engine: a draft by the model itself may leave layers out (`STRATA_DRAFT_SKIP`); the check after it runs all.
++        let skip = if self.own.on.get() && from.is_none() { draft_skip() } else { None };
+         for (i, l) in self.layers.iter().enumerate().skip(from.map_or(0, |il| il - self.first)) {
+             let il = self.first + i;
++            if draft_skips(skip, il, c.n_layer) { continue; }
+             if let Some(lp) = self.loops.as_ref().filter(|lp| from != Some(il) && lp.at(il)) {
+                 let pend = self.hc_pend.take();
+                 if pend != 0 { g.hc_write(x, pend, p("inj"), ne, c.hc_n, nt, true)?; }
+@@ -7877,6 +7916,19 @@ mod tests {
+     fn the_card_first_switches_are_off_unless_asked() {
+         assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
+         assert_eq!((super::route_near(), super::cache_draft(), super::kv_block_cache(), super::card_kv_grow()), (0.0, 0, 0, false));
++        assert_eq!((super::route_top(), super::draft_skip()), (0, None));
++    }
++
++    #[test]
++    fn the_strongest_experts_stay_and_a_draft_keeps_the_ends_of_the_model() {
++        assert_eq!([Some("1.5,2"), Some("1.5, 0"), Some("1.5"), Some("1.5,5"), Some("1,2"), Some("1.5,x"), Some(",2")].map(super::near_parts),
++            [(1.5, 2), (1.5, 0), (1.5, 0), (0.0, 0), (0.0, 0), (0.0, 0), (0.0, 0)]);
++        assert_eq!([None, Some("20-35"), Some(" 8 - 8 "), Some("0-5"), Some("9-8"), Some("20"), Some("a-b")].map(super::skip_asked),
++            [None, Some((20, 35)), Some((8, 8)), None, None, None, None]);
++        let left = |skip, n| (0..n).filter(|&il| super::draft_skips(skip, il, n)).collect::<Vec<_>>();
++        assert_eq!(left(Some((36, 99)), 40), [36, 37], "the last two layers run");
++        assert_eq!(left(Some((1, 2)), 4), [1]);
++        assert_eq!((left(None, 40), left(Some((1, 9)), 2)), (vec![], vec![]));
+     }
+ 
+     #[test]

@@ -1148,7 +1148,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [replies in circles](#replies-that-go-in-circles), [a program hangs up](#a-program-hangs-up), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [replies in circles](#replies-that-go-in-circles), [a program hangs up](#a-program-hangs-up), [early exit, router, reading ahead](#early-exit-router-reading-ahead-what-works-without-training), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1293,7 +1293,7 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 ###### Replies that go in circles
 
 A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
-a loop. Our [patch 42](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+a loop. Our [patch 43](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
 
 | What goes in circles | How it is noticed | With `--loop-guard act` |
 |---|---|---|
@@ -1337,6 +1337,30 @@ You close the chat window, or a coding agent gives up after some minutes and ask
 - **Check:** `bin/bun-engine logs rusting` says `the client left after 4 s in the queue` or `the client left: 12288 of 30000 prompt tokens read`.
 - **Still read to the end:** prompts with pictures, Muse and DeepSeek, one model on two cards or two PCs. Waiting requests leave the queue there too.
 - Tried with a tiny model on a simulated card, never on a real one: the other chats get the same answers as if nobody had hung up.
+
+###### Early exit, router, reading ahead: what works without training
+
+Three ideas from papers, each in the form that needs no training (29 December 2026). **None has run on a card or with the real engine; no speed is promised.**
+
+| Idea | What is built | Switch | Answers |
+|---|---|---|---|
+| **Early exit.** Easy words do not need every layer | the model drafts by itself without its middle layers and with only the experts on the card; the check afterwards runs every layer ([SWIFT](https://arxiv.org/abs/2410.06916), [CLaSp](https://arxiv.org/abs/2505.24196); on Llama up to 1.7 times) | `rusting run --draft-skip 20-35` (patch 42), in place of the draft head | same |
+| **A router that knows the card** | experts on the card are preferred only for the weaker places; the model's two strongest choices stay, wherever they lie ([cache prior](https://arxiv.org/abs/2412.00099)) | `--set STRATA_ROUTE_NEAR=1.5,2` (patch 42) | change |
+| **Reading while a tool runs** | a small server in front of the engine lets it read the tool's result before the program sends it ([Sleep-time Compute](https://arxiv.org/abs/2504.13171), [PASTE](https://arxiv.org/abs/2603.18897)) | `rusting ahead` | same |
+
+- **Leaving at half the layers is not possible with Qwen4:** a layer in the middle can only be read as words after training for it ([LayerSkip](https://arxiv.org/abs/2404.16710)), and no such Qwen4 was found. So the middle is
+  skipped and the end stays. Qwen4's own draft head may well be faster; `rusting tune` compares both and keeps a range only where it writes faster.
+- **The router** changes answers, so `rusting tune` only tells what it would give.
+
+```bash
+bin/bun-engine start rusting                                      # the engine, port 8080
+bin/bun-engine rusting ahead --files ~/project                    # port 8081: point the coding agent at http://127.0.0.1:8081/v1
+curl -s http://127.0.0.1:8081/ahead                               # guesses right and wrong, seconds to the first word after each
+```
+
+`rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
+It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
 ###### What we built from it
 
@@ -5131,7 +5155,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5151,10 +5175,13 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
-- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 42): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
   `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
 - **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
   Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
+- **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
+  `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
+  Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,

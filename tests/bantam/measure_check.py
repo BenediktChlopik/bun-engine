@@ -163,8 +163,8 @@ def main():
         result = json.loads(read(d + "/out/rusting.json"))
         by = {r["name"]: r for r in result["results"]}
         report = read(d + "/out/rusting.md")
-        check("rusting: eight settings", p.returncode == 0 and list(by) == [
-            "plain", "kv q4", "mtp 1", "context drafts", "fast", "fast, bridge", "mtp 4", "mtp 4, specfit"], p.stdout + p.stderr)
+        check("rusting: nine settings", p.returncode == 0 and list(by) == [
+            "plain", "kv q4", "mtp 1", "context drafts", "fast", "fast, bridge", "mtp 4", "mtp 4, specfit", "mtp 3 while sure"], p.stdout + p.stderr)
         first, context = starts[0]["args"], starts[3]["args"]
         check("rusting: the window, then the port, own run options before \"--\", engine options behind it",
               first[:6] == ["rusting", "run", "--ctx", "16384", "--mtp", "0"] and first[6] == "--port"
