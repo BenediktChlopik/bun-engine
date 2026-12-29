@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncd "$HOME" && THERE=1 RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\ncd "$HOME" && cp "${1#*:}"/* "$2"\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
-    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1",
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60",
                RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16")
     env.pop("DEEPSEEK_DIR", None)
     with socket.socket() as s:

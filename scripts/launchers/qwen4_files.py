@@ -72,7 +72,7 @@ def download(name, fetch, say, die, verify_only=False):
     if not verify_only:
         os.makedirs(to, exist_ok=True)
         need = (0 if whole(first) else size - (os.path.getsize(first) if os.path.isfile(first) else 0)) + (0 if os.path.exists(second) or have else TABLE[2])
-        free = shutil.disk_usage(to).free
+        free = float(os.environ["BUN_ENGINE_FREE_GIB"]) * 2**30 if os.environ.get("BUN_ENGINE_FREE_GIB") else shutil.disk_usage(to).free  # the tests: another PC's disk
         if need > free:
             die("%s needs %.1f GB more in %s, only %.1f GB are free there" % (name, need / 1e9, to, free / 1e9))
         if not whole(first):
