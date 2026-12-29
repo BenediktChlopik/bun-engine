@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[Qwen4 no longer sees its earlier loops](docs/long-chats.md#thinking-that-looped-is-not-shown-again)** (patch 52, and the template for llama.cpp), after clothespin's loop guard v2.1.0. On by itself; needs `rusting build`. Not run with the real model.
 - **Corrected: eight chats do not write 129 tok/s together** on the RTX 2060. `rusting tune` had [added up the speeds of the single chats](docs/results.md#chats-added-up). So the statement that one chat uses only 28 % of that PC was wrong, too. `rusting tune` and `rusting load` now count by the clock; the real total has to be measured again.
 - **[Estimates for the cluster's free computing time](docs/plan.md#cluster-estimates)** in the plan, as a basis for research.
 - **[Where the whole cluster is still free](docs/speed.md#free-cluster):** laptop and server were free 28 of 44.8 logged hours; there is no log of the RTX 3060 yet.

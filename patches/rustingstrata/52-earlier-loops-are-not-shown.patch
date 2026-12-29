@@ -1,0 +1,173 @@
+bun-engine: STRATA_TRIM_LOOPS=1, for Qwen4: earlier thinking that went in circles is not shown to the model again.
+Qwen4 copies the short lines that end its previous thinking. One block that loops makes the next one loop, and the chat template sends all of them back.
+clothespin found this and wrote loop guard v2.1.0, a chat template (https://github.com/clothespin/qwen4-35b-a3b-looping-fix, Apache-2.0; the file and its
+licence are in templates/qwen4 of bun-engine). By its author's figures, llama.cpp with a 4-bit file: 0 of 30 replies looped instead of 5 of 30, and 0 of 20
+instead of 20 of 20 in the turn after a loop. The rule, thinking only: a paragraph that comes again is dropped; at the second one the block ends where the loop
+began; a short line of an earlier block is not shown again; after a block that lost a fifth of its words later thinking is left out.
+--chat-template takes that file as it is, but Jinja looks at every letter several times a request, 1.2 s for a chat with 820,000 letters of thinking. So the
+rule is written into the built-in renderer (4 ms). 4,000 random chats gave the same prompts as the file, letter by letter.
+It goes with patch 34: the model's own tokens of an earlier reply are only taken where the prompt shows its thinking whole, or they would bring the loop back.
+What it costs: such a reply is read again in the next turn, from its start. Patch 43 is the other half: it looks at the reply that is being written.
+Off unless asked; `rusting run` sets it for Qwen4, `--loop-guard off` or --set STRATA_TRIM_LOOPS=0 does not. It changes the prompt, and so the answers.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence, the
+rule under Apache-2.0). Never run with the real model or on a card.
+
+diff --git a/src/chat.rs b/src/chat.rs
+index 76054c71..69d1ee6a 100644
+--- a/src/chat.rs
++++ b/src/chat.rs
+@@ -369,12 +369,15 @@ fn render_qwen4(msgs: &[Msg], tools: &[Json], effort: Option<&str>, think: bool,
+     }
+     s += "<|im_end|>\n";
+     let last_user = if preserve { None } else { msgs.iter().rposition(|m| m.role == "user") };
++    let mut trim = crate::trim_loops::on().then(crate::trim_loops::Trim::default);  // bun-engine, `STRATA_TRIM_LOOPS`
+     for (i, m) in msgs.iter().enumerate() {
+         match m.role.as_str() {
+             "system" | "user" => s += &format!("<|im_start|>{}\n{}<|im_end|>\n", m.role, m.content),
+             "assistant" => {
+                 let (r, c) = split_think(m, &m.content);
+                 let r = if last_user.is_some_and(|u| i < u) { "" } else { r.trim() };
++                let trimmed = trim.as_mut().map(|t| t.block(r));
++                let r = trimmed.as_deref().unwrap_or(r);
+                 s += &format!("<|im_start|>assistant\n<think>{r}</think>{}", c.trim());
+                 for call in &m.calls {
+                     s += &format!("<tool_call>\n<function={}>\n", call.name);
+diff --git a/src/lib.rs b/src/lib.rs
+index 94e94a3c..d6e33a0a 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod ops;
+ pub mod sampling;
+ pub mod grammar;
+ pub mod tokenizer;
++pub mod trim_loops;
+ pub mod model;
+ pub mod backend;
+ pub mod gpu_arena;
+diff --git a/src/main.rs b/src/main.rs
+index cda217c5..25cdb85e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -8511,8 +8511,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 && (!think_open || hold.text.contains("</think>")) && tok.token_id(replies::END).is_some_and(|t| tok.is_special(t)) {
+                 let (text, uses) = calls.as_ref().map_or((&hold.text, &[][..]), |c| (&c.0, &c.1[..]));
+                 if let Ok(m) = sent_back(think_open, text, uses, anth) {
++                    let thought = m.reasoning.clone();
+                     let bare = m.reasoning.is_some().then(|| with_reply(Msg { reasoning: None, ..m.clone() })).flatten();
+-                    if let Some(full) = with_reply(m) {
++                    // Where the next prompt shows less of the thinking (`STRATA_TRIM_LOOPS`), the model's own tokens would bring the loop back.
++                    let whole = |full: &str| !rusting_strata::trim_loops::on() || thought.as_deref().is_none_or(|r| full.get(prompt.len()..).is_some_and(|t| t.starts_with(r.trim())));
++                    if let Some(full) = with_reply(m).filter(|f| whole(f)) {
+                         replies::KEPT.lock().unwrap().keep((who.id, replies::model_key(name)), &prompt, &full, bare.as_deref(), &out);
+                     }
+                 }
+diff --git a/src/trim_loops.rs b/src/trim_loops.rs
+new file mode 100644
+index 00000000..841031d1
+--- /dev/null
++++ b/src/trim_loops.rs
+@@ -0,0 +1,104 @@
++//! bun-engine, `STRATA_TRIM_LOOPS=1`: what an earlier reply's thinking may show the model of its own loops.
++//!
++//! Qwen4 copies the short lines that end its previous thinking. A block that has begun to go in circles therefore makes the next one do the same, and the
++//! template sends all of them back. This is the rule of clothespin's loop guard v2.1.0 (Apache-2.0, templates/qwen4 of bun-engine), which is a chat
++//! template; here it is part of the built-in renderer, because the template looks at every letter in Jinja, several times a request: over a second for a long chat.
++//! Its words, in message order, thinking only:
++//!   - inside a block a paragraph that comes again (one line, at most 30 words) is dropped; at the second one the block is a loop and ends where the
++//!     loop began, without the short lines in front of it
++//!   - a short line (at most 8 words) that an earlier block has is not shown again
++//!   - after a block that lost a fifth of its words the thinking of all later ones is left out
++use std::collections::HashSet;
++
++/// Whether earlier thinking is trimmed.
++pub fn on() -> bool {
++    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STRATA_TRIM_LOOPS").is_ok_and(|v| v.trim() == "1"));
++    *ON
++}
++
++/// (words, has a letter). A letter is one of ASCII or any character from U+00C0 on but U+2000..U+2FFF. Two characters of an unspaced script are a word.
++fn scan(text: &str) -> (usize, bool) {
++    let (mut other, mut cjk, mut words, mut inside, mut letter) = (0, 0, 0, false, false);
++    for c in text.chars() {
++        if c > '\u{bf}' {
++            other += 1;
++            letter |= !('\u{2000}'..='\u{2fff}').contains(&c);
++            cjk += ('\u{3000}'..='\u{9fff}').contains(&c) as usize;
++        } else {
++            letter |= c.is_ascii_alphabetic();
++        }
++        let space = matches!(c, ' ' | '\n' | '\t' | '\r' | '\x0b' | '\x0c' | '\x1c'..='\x1f');
++        words += (!space && !inside) as usize;
++        inside = !space;
++    }
++    (if cjk > 0 { words.max(cjk.div_ceil(2)) } else if other > 16 * words { other.div_ceil(2) } else { words }, letter)
++}
++
++/// The same for lines that differ in case only.
++fn key(text: &str) -> String { text.chars().flat_map(char::to_lowercase).map(|c| if c == 'ς' { 'σ' } else { c }).collect() }
++
++/// One chat, from its first message on.
++#[derive(Default)]
++pub struct Trim { seen: HashSet<String>, looped: bool }
++
++impl Trim {
++    /// The thinking of the next earlier reply as the prompt shows it.
++    pub fn block(&mut self, thinking: &str) -> String {
++        if self.looped || thinking.is_empty() { return String::new(); }
++        let cut = self.cut(thinking);
++        self.looped = scan(cut.trim()).0 * 5 < scan(thinking).0 * 4;
++        cut.trim().to_string()
++    }
++
++    fn cut(&mut self, thinking: &str) -> String {
++        let (mut kept, mut keys): (Vec<&str>, Vec<Option<String>>) = (vec![], vec![]);
++        let (mut mine, mut again) = (HashSet::new(), 0);
++        for para in thinking.split("\n\n") {
++            let line = para.trim();
++            let (words, letter) = if line.contains(['\n', '\x1f']) { (0, false) } else { scan(line) };
++            let k = (letter && words <= 30).then(|| key(line));
++            if let Some(k) = k.as_ref().filter(|k| mine.contains(*k)) {
++                again += 1;
++                if again < 2 { continue; }
++                let began = keys.iter().position(|x| x.as_ref() == Some(k)).unwrap_or(kept.len());
++                let end = kept[..began].iter().rposition(|p| { let p = p.trim(); p.contains('\n') || scan(p).0 > 8 }).map_or(0, |i| i + 1);
++                kept.truncate(end);
++                break;
++            }
++            let short = k.clone().filter(|_| words <= 8);
++            if short.as_ref().is_some_and(|k| self.seen.contains(k)) { continue; }
++            mine.extend(k.clone());
++            self.seen.extend(short);
++            kept.push(para);
++            keys.push(k);
++        }
++        kept.join("\n\n")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_loop_ends_where_it_began_and_later_thinking_is_left_out() {
++        let mut t = Trim::default();
++        let good = "The test fails because the path is wrong in the second call of the function.\n\nLet me fix it.";
++        assert_eq!(t.block(good), good);
++        // the filler of the block before is not shown again; one repeat is dropped, the block goes on
++        assert_eq!(t.block("Now the other file needs the same change, so that both of them agree again.\n\nlet me FIX it.\n\nThen run it."),
++            "Now the other file needs the same change, so that both of them agree again.\n\nThen run it.");
++        let mut looped = String::from("The command failed, so the arguments have to be quoted in another way than before.\n\nLet me go.\n\nOK.");
++        for _ in 0..20 { looped += "\n\nLet me write.\n\nLet me run."; }
++        assert_eq!(t.block(&looped), "The command failed, so the arguments have to be quoted in another way than before.");
++        assert_eq!(t.block("Something new and quite sensible."), "");
++    }
++
++    #[test]
++    fn words_and_letters_in_other_scripts() {
++        assert_eq!(scan("Let me run."), (3, true));
++        assert_eq!(scan("让我运行这个命令"), (4, true));
++        assert_eq!(scan("... 12 — →"), (4, false));
++        assert_eq!(key("ÄPFEL ΣΟΦΟΣ"), key("äpfel σοφος"));
++    }
++}

@@ -159,6 +159,25 @@ bin/bun-engine start rusting --loop-guard redraw    # looping thinking first sta
 - **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. With Muse and DeepSeek only [an agent's calls](#agents-in-circles) are looked at, not the reply.
 - Off: `start rusting --loop-guard off`.
 
+### Thinking that looped is not shown again
+
+Qwen4 copies how its last thinking ended. If that was a loop of short lines ("Let me go. OK. Let me write."), the next one often loops too, because the program and the template send earlier thinking back.
+[clothespin](https://github.com/clothespin/qwen4-35b-a3b-looping-fix) found this and added a rule to Qwen's chat template. It is on by itself for Qwen4 since 29 December 2026.
+
+| In earlier thinking | What the model sees |
+|---|---|
+| a line comes a second time | it once |
+| a line comes a third time, or a second line comes again | the thinking up to where the loop began |
+| a short line that an earlier reply had already | not again |
+| a reply lost a fifth of its thinking this way | that rest, and no thinking of later replies |
+
+- **By its author's figures** (llama.cpp, a 4-bit file, one PC): 0 instead of 5 of 30 replies looped on a recorded chat, and 0 instead of 20 of 20 in the turn after a loop. **Nobody has tried it in 3 bits or in our setup.**
+- **It does not stop the first loop,** because it only touches what is sent back. `--loop-guard act` above does that; the two belong together.
+- **What it costs:** where a line was left out, the model's last reply is read again in the next turn, usually some hundred tokens. Answers, tool calls and tool results are never touched.
+- **RustingStrata** has the rule built in ([patch 52](../RUSTING_PATCHES.md), needs `rusting build`). **llama.cpp** (`start qwen --llama`, `cluster`) takes [the file](../templates/qwen4/README.md). **Strata** has the rule in its model files since 12 December, says the author; we have not looked.
+- Not for the FPGA engine and `bantam`. On two PCs it works as on one.
+- Off: `start qwen --loop-guard off`, or only this: `--set STRATA_TRIM_LOOPS=0`. With llama.cpp a request can say `"chat_template_kwargs": {"trim_repeated_thinking": false}`.
+
 <a id="agents-in-circles"></a>
 ## An agent goes in circles
 

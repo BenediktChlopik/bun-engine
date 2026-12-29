@@ -163,7 +163,7 @@ From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/is
 - **The goal of 30 tok/s writing and 300 reading is reached** by the figures behind a long prompt. `rusting check`: 3 of 3 answers unchanged.
 - **Patches:** 02, 12, 14 and 16 stay on; 20 and 21 were slower elsewhere; 01, 03 to 11, 15, 19 and 22 to 24 were not kept, though SpecFit (01) and LuckySpec (07) wrote clearly faster in their one start ([below](#rtx-2060-tries)). The same setting twice differed by 6.3 to 8.3 %, with
   3.9 to 4.9 GiB of swap in use, so smaller gains could not be seen. That is no proof that a patch does nothing, nor that one that stayed on helps.
-- Patches 25 to 51 came later and are not measured.
+- Patches 25 to 52 came later and are not measured.
 
 The report of `bench rusting --report` for the same laptop, tok/s:
 

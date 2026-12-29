@@ -117,7 +117,7 @@ Self-contained: follow this section and the ground rules in [the ground rules](#
 
 **What was tested,** all by one user, gredo11dev: on a GTX 1660 with 31 GiB of RAM RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 206,523 tokens
 ([33 tok/s](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)); on an RTX 2060 with 15.4 GB of RAM RustingStrata 1.9.1 with our patches 01 to 24 ([36 tok/s](results.md#rtx-2060-measured)). **Not tested:** our patches on a GTX 1660, a GTX 1660 with
-16 GB of RAM, patches 25 to 51 on any card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
+16 GB of RAM, patches 25 to 52 on any card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
 | Item | Need | Check |
 |---|---|---|

@@ -95,7 +95,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      redraw: as act, but thinking that loops first starts again with another seed
                      note: the model is told, behind the last tool result, that its calls go in circles
                      end: also, after twice as many rounds the server answers itself, without a call, so the agent stops
-                     off: nobody looks. What counts as a circle: rounds=3,similar=0.83. A request can ask for its own with "loop_guard". Never
+                     off: nobody looks, and earlier thinking that looped is shown to the model again as it was (patch 52 leaves it out, on by
+                     itself with Qwen4; only that off: --set STRATA_TRIM_LOOPS=0). What counts as a circle: rounds=3,similar=0.83. A request can ask for its own with "loop_guard". Never
                      run on a card
        --count-term X  a penalty against loops of short lines, which DRY lets through (patch 43; X = 1 is a guess, 0 to 5, off by default)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
@@ -403,6 +404,9 @@ def start_environment(r):
         # Replies and agents that go in circles (43): counting them changes nothing; doing something about them is asked for by name
         if "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
+        # Thinking that went in circles is not shown to the model again (52): the rule of templates/qwen4, a change to the prompt that the owner asked for
+        if qwen and not a.plain and a.loop_guard != "off" and "STRATA_TRIM_LOOPS" not in env:
+            mine["STRATA_TRIM_LOOPS"] = "1"
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
         mine.update(kept)

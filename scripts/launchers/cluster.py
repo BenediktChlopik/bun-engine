@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from bantam_layers import GOOD, capacity  # noqa: E402
 import launchlib as lib  # noqa: E402
+
+TEMPLATE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/templates/qwen4/qwen4-chat-template.loopguard-v2.jinja"
 from launchlib import say  # noqa: E402
 
 PATTERN = r"^blk\.(%s)\.ffn_(gate|up|down)_exps\.weight$=%s"
@@ -284,6 +286,8 @@ def command(a, plan, pinned, fpga, cpu):
     threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port,
            *lib.CACHE_ARGS]
+    if "qwen4" in os.path.basename(a.model).lower():  # its own template shows the model earlier loops again; a file named behind "--" wins
+        cmd += ["--chat-template-file", TEMPLATE]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)
         cmd += ["--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", os.environ.get("MTP_N", "1")]
