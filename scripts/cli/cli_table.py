@@ -103,7 +103,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in [TOOL] + sorted(glob.glob(ROOT + "/scripts/cli/*.py")) + [ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pool/pools.py", ROOT + "/scripts/pool/remote.py", ROOT + "/scripts/servers/share.py", ROOT + "/scripts/servers/web_service.py", ROOT + "/scripts/servers/live.py"]:
+    for file in [TOOL] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py")) + [ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pool/remote.py", ROOT + "/scripts/servers/share.py", ROOT + "/scripts/servers/web_service.py", ROOT + "/scripts/servers/live.py"]:
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]

@@ -1,0 +1,378 @@
+"""The pool, its plan: the pool file read and checked against this PC, and the command of every model's server.
+A part of pools.py, which is the file to start and to import."""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import ports as standard
+import dual
+import engine_choice
+import ram
+import remote
+
+LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
+BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
+STANDARD = "rusting"  # the engine of a Qwen4 in the pool, if nobody names another one
+ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
+GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
+SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
+GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
+EXAMPLE = {"port": standard.POOL, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
+    "qwen": {"engine": STANDARD, "gpus": "big"},
+    "qwen2": {"engine": STANDARD, "gpus": "small"},
+}}
+
+
+def die(text):
+    raise SystemExit("pools: " + text)
+
+
+def number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def rusting_tuned(cards):
+    """the options that "rusting tune" found fastest, for a model without options of its own on these cards"""
+    import rusting_tune
+    out, words = [], rusting_tune.tuned_options()
+    same = len(cards) > 1 and [w for flag, w in zip(words, words[1:]) if flag == "--cards"][-1:] == [",".join(map(str, cards))]
+    while words and words[0] != "--":
+        word = words.pop(0)
+        if word.split("=")[0] in ("--port", "--main", "--cards") + (() if same else ("--split",)):  # the pool says where
+            words[:1] = [] if "=" not in word else words[:1]
+        else:
+            out.append(word)
+    return out + words
+
+
+def llama_args(words=()):
+    """the options of Qwen4 on llama.cpp ("cluster"): those of "start qwen --llama", then these"""
+    usual = list(engine_choice.ENGINES["qwen"]["llama.cpp"][1][1:])
+    if any(w.split("=")[0] == "--ctx" for w in words):
+        del usual[usual.index("--ctx"):usual.index("--ctx") + 2]
+    return usual + list(words)
+
+
+def is_muse(p):
+    """is this entry of the file Muse, on whatever engine?"""
+    return p.get("engine") == "muse" or p.get("engine") == "rusting" and "--muse" in p.get("args", [])
+
+
+def on_llama(cfg):
+    """--llama: (the same file with every model that writes text on llama.cpp, what that leaves out)"""
+    models, notes = dict(cfg["pools"]), []
+    for name, p in models.items():
+        args = p.get("args", [])
+        if p.get("engine") == "muse":
+            models[name] = dict(p, args=[a for a in args if a not in ("--strata", "--glimmer15")])
+        elif p.get("engine") in ("rusting", "strata"):
+            words, window, i = args[:args.index("--")] if "--" in args else args, [], 0
+            while i < len(words):
+                n = 2 if words[i] == "--ctx" else 1 if words[i].startswith("--ctx=") else 0
+                window += words[i:i + n]
+                i += n or 1
+            quant = {k: v for k, v in p.get("env", {}).items() if k == "QUANT_NAME"}
+            muse = is_muse(p)
+            left = [a for a in args if a not in window and a != "--muse"] + ["%s=%s" % x for x in p.get("env", {}).items() if x[0] not in quant]
+            models[name] = dict({k: v for k, v in p.items() if k not in ("args", "env")}, engine="muse" if muse else "cluster", args=window if muse else llama_args(window), **({"env": quant} if quant else {}))
+            if left and not p.get("off"):
+                notes.append("%s: on llama.cpp now, without %s" % (name, " ".join(left)))
+    return dict(cfg, pools=models), notes
+
+
+def keeps_copy(args):
+    """does "strata run" with these options hold its own copy of all experts?"""
+    return "all" in [v for k, v in zip(args, args[1:]) if k == "--ram"][-1:] or "--ram=all" in args
+
+
+def ram_gib():
+    """0 if unknown"""
+    return ram.total()
+
+
+def this_pc():
+    """({GPU number: MiB} or None if nvidia-smi does not answer, boards found, physical cores)"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True)
+        gpus = {int(a): int(b) for a, b in (x.split(",") for x in r.stdout.splitlines() if x.strip())} if r.returncode == 0 else None
+    except (OSError, ValueError):
+        gpus = None
+    boards = 0
+    base = "/sys/bus/pci/devices"
+    for d in os.listdir(base) if os.path.isdir(base) else []:
+        try:
+            boards += open("%s/%s/vendor" % (base, d)).read().strip() == "0x1172" and open("%s/%s/device" % (base, d)).read().strip() == "0xe003"
+        except OSError:
+            pass
+    return gpus, boards, dual.cores()
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+    except OSError:
+        die("no %s: bin/bun-engine pool example > runs/pools.json" % path)
+    except ValueError as e:
+        die("%s is not JSON: %s" % (path, e))
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or (not cfg["pools"] and not os.environ.get("POOLS_STATE")):
+        die('%s needs "pools": {"NAME": {...}}' % path)
+    return cfg
+
+
+def plain_http(name, host, port, key):
+    """the note about a server on another PC that is reached without encryption"""
+    return ("note    : %s is reached without encryption (http): %s can be read by whoever is in that network. Outside a network you trust, use "
+            "https, or an SSH tunnel: ssh -N -L %d:127.0.0.1:%d %s, and \"url\": \"http://127.0.0.1:%d\"" % (name, "its key and the chats" if key else "the chats", port, port, host, port))
+
+
+def servers_of(cfg):
+    """{name of a loaded entry with a "url": (https?, host, port, key, model there)}, or die"""
+    out = {}
+    for name, p in cfg["pools"].items():
+        if "url" not in p or p.get("off"):
+            continue
+        if set(p) - {"url", "key", "model", "off"}:
+            die('%s: a server on another PC has only "url", "key", "model" and "off"' % name)
+        found = re.fullmatch(r"(https?)://(\[[0-9A-Fa-f:]+\]|[^/:\s]+)(?::(\d+))?(?:/v1)?/?", str(p.get("url", "")))
+        if not found:
+            die('%s: "url" is the address of the server there, like http://192.168.1.20:8080' % name)
+        if not all(isinstance(p.get(k, ""), str) for k in ("key", "model")):
+            die('%s: "key" and "model" are texts' % name)
+        out[name] = (found[1] == "https", found[2].strip("[]"), int(found[3] or (443 if found[1] == "https" else 80)), p.get("key", ""), p.get("model", ""))
+    return out
+
+
+def groups_of(cfg):
+    """{name: the names behind it} of the loaded "among" entries, or die"""
+    out, pools = {}, cfg["pools"]
+    for name, p in pools.items():
+        if "among" not in p or p.get("off"):
+            continue
+        if set(p) - {"among", "off"} or not isinstance(p["among"], list) or not p["among"]:
+            die('%s: "among" is a list of names, with nothing else beside it' % name)
+        for n in p["among"]:
+            if n not in pools or "among" in pools[n]:
+                die('%s stands for "%s": that has to be in the file, and no "among" itself' % (name, n))
+        out[name] = [n for n in p["among"] if not pools[n].get("off")]
+    return out
+
+
+def good_name(name):
+    return bool(name) and ":" not in name and "/" not in name
+
+
+def loaded_pools(cfg):
+    """({name: its settings} of every model that gets a server here, {model: its loaded copies}), with the cards of its GPU pool, or die"""
+    groups = cfg.get("gpu_pools", {})
+    for name, g in groups.items():
+        if not isinstance(g, dict) or set(g) - {"gpus", "vram"} or not g.get("gpus"):
+            die('gpu_pools: %s needs "gpus" and may have "vram"' % name)
+    for name, p in cfg["pools"].items():
+        if not isinstance(p.get("off", False), bool):
+            die('%s: "off" is true or false' % name)
+    away, spread = servers_of(cfg), groups_of(cfg)
+    for name in [*away, *spread]:
+        if not good_name(name):
+            die('"%s": a name must not be empty or contain ":" or "/"' % name)
+    pools = {n: dict(p) for n, p in cfg["pools"].items() if not p.get("off") and n not in away and n not in spread}
+    copies = {}
+    for name, base in [(n, p["like"]) for n, p in pools.items() if "like" in p]:
+        if set(pools[name]) - {"like", "off"} or not good_name(name):
+            die('%s: a copy has only "like" and "off", and its name no ":" or "/"' % name)
+        if not isinstance(base, str) or base not in pools or "like" in pools[base]:
+            die('%s is a copy of "%s": that model has to be in the file, loaded, and no copy itself' % (name, base))
+        if pools[base].get("engine") not in ("strata", "rusting", "cluster", "muse"):
+            die("%s: only strata, rusting, cluster and muse answer several users" % name)
+        copies.setdefault(base, []).append(name)
+        del pools[name]
+    for name, p in pools.items():
+        if isinstance(p.get("gpus"), str):
+            if p["gpus"] not in groups:
+                die('%s: no gpu_pool "%s"' % (name, p["gpus"]))
+            g = groups[p["gpus"]]
+            p["gpus"] = g["gpus"]
+            if "vram" in g:
+                p.setdefault("vram", g["vram"])
+    return pools, copies
+
+
+def check_settings(name, p):
+    """die if the settings of a model do not fit its engine"""
+    if not good_name(name):
+        die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote"}
+    if unknown:
+        die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
+    engine = p.get("engine")
+    if engine not in ENGINES:
+        die("%s: engine must be one of %s" % (name, ", ".join(ENGINES)))
+    if not isinstance(p.get("gpus", []), list) or not all(map(number, p.get("gpus", []))) or not number(p.get("boards", 0)):
+        die('%s: "gpus" is a list of card numbers, "boards" a number' % name)
+    if not isinstance(p.get("args", []), list) or not all(isinstance(a, str) for a in p.get("args", [])):
+        die('%s: "args" is a list of strings' % name)
+    if "--port" in p.get("args", []):
+        die('%s: no "--port" in "args", the pools get their ports themselves' % name)
+    if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
+        die('%s: "remote" is http://ADDRESS:PORT of the other PC, for a model that writes text' % name)
+    if p.get("gpus") and engine not in GPU_ENGINES:
+        die("%s: the %s engine takes no GPU" % (name, engine))
+    if p.get("boards") and engine not in BOARD_ENGINES:
+        die("%s: the %s engine takes no board" % (name, engine))
+    if engine in ("strata", "rusting", "cluster", "muse") and not p.get("gpus"):
+        die("%s: the %s engine needs a GPU" % (name, engine))
+    if engine == "board" and not p.get("boards"):
+        die('%s: the board engine needs "boards"' % name)
+    if engine == "ternary" and not p.get("model"):
+        die('%s: the ternary engine needs "model" (bin/bun-engine ternary list)' % name)
+    if engine == "embed" and len(p.get("gpus", [])) > 1:
+        die("%s: the embed engine takes one GPU or none" % name)
+    if "vram" in p and (engine not in ("cluster", "muse") or not number(p["vram"]) or p["vram"] < 500 or "--vram" in p.get("args", [])):
+        die('%s: "vram" is a number of MiB (at least 500), for llama.cpp (cluster, muse; pool add --llama), and not together with "--vram"' % name)
+    if "--strata" in p.get("args", []) and (engine != "muse" or "vram" in p or p.get("boards")):
+        die('%s: "--strata" is for the muse engine, on a card of its own ("vram" and "boards" are for llama.cpp)' % name)
+
+
+def check_cards(pools, gpus):
+    """checks every model's settings and that no card is given away twice, or die; warnings about shared cards"""
+    used, warnings = {}, []
+    for name, p in pools.items():
+        check_settings(name, p)
+        for g in p.get("gpus", []):
+            if gpus is not None and g not in gpus:
+                die("%s: this PC has no GPU %d (it has %s)" % (name, g, ", ".join(map(str, gpus)) or "none"))
+            others = used.setdefault(g, [])
+            if others and not ("vram" in p and all("vram" in pools[o] for o in others)):
+                die('GPU %d is in %s and in %s: give both a "vram" to share it' % (g, others[0], name))
+            others.append(name)
+    for g, names in used.items():
+        total = sum(pools[n].get("vram", 0) for n in names)
+        if gpus is not None and total > gpus.get(g, total):
+            die("GPU %d has %d MiB, %s ask for %d" % (g, gpus[g], " and ".join(names), total))
+        if len(names) > 1:
+            warnings.append("%s share GPU %d: each is slower while the other one computes" % (" and ".join(names), g))
+    return warnings
+
+
+def check_pc(pools, gpus, boards):
+    """is there enough RAM and are there enough boards? Warnings, or die"""
+    ram, warnings = ram_gib(), []
+    big = [n for n, p in pools.items() if p["engine"] not in SMALL]
+    if len(big) > 1 and 0 < ram < 24:
+        warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram, len(big)))
+    own = [n for n, p in pools.items() if p["engine"] == "fpga"]
+    if own and 0 < ram < 30:
+        warnings.append("%s: the fpga engine reads a model file of 23.5 GB and wants 32 GB of RAM; this PC has %.0f GB" % (" and ".join(own), ram))
+    if gpus is None:
+        warnings.append("nvidia-smi does not answer: GPU numbers not checked")
+    asked = sum(p.get("boards", 0) for p in pools.values())
+    if asked > boards:
+        die("%d board(s) asked for, this PC has %d" % (asked, boards))
+    # Strata reads the experts from the model file (--ram file), which Linux keeps in RAM once for all models of that file
+    qwen = [n for n, p in pools.items() if p["engine"] == "cluster" or p["engine"] == "strata" and keeps_copy(p.get("args", []))]
+    if len(qwen) > 1 and 0 < ram < 48:
+        warnings.append("%s: every Qwen4 model may keep its own copy of about 14 GB of expert weights in RAM; this PC has %.0f GB" % (" and ".join(qwen), ram))
+    return warnings
+
+
+def share_cores(pools, phys):
+    """{name: its part of the physical cores}: "cores" of the file, the rest equally, or die"""
+    fixed = {n: p["cores"] for n, p in pools.items() if "cores" in p}
+    if not all(number(c) and c > 0 for c in fixed.values()):
+        die('"cores" is a number of at least 1')
+    free, others = len(phys) - sum(fixed.values()), len(pools) - len(fixed)
+    if free < others:
+        die("%d physical cores are not enough: %d are given away, %d pool(s) still need at least one" % (len(phys), sum(fixed.values()), others))
+    share = [free // others + (i < free % others) for i in range(others)] if others else []
+    parts, start = {}, 0
+    for name in pools:
+        n = fixed.get(name) or share.pop(0)
+        parts[name], start = phys[start:start + n], start + n
+    return parts
+
+
+def launch(name, p, part, first_board, copies):
+    """(environment, command) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many"""
+    engine, host = p["engine"], "127.0.0.1"
+    mine, cards = p.get("gpus", []), p.get("boards", 0)
+    env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
+           "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
+    if cards:
+        env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % first_board
+    args = list(p.get("args", [])) or (rusting_tuned(mine) if engine == "rusting" else [])
+    if copies and engine != "rusting":
+        many = "--parallel" if engine == "strata" else "--users"
+        if many in args:
+            die('%s has copies: they set "%s", take it out of "args"' % (name, many))
+        args = [many, str(1 + copies)] + args
+    if "vram" in p:  # the cards of a pool are CUDA0, CUDA1, ... for its server
+        args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
+    cut = args.index("--") if "--" in args else len(args)
+    head, tail = args[:cut], args[cut:]
+    behind = head + ["--port", "{port}"] + tail
+    if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
+        env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
+        del env["CUDA_VISIBLE_DEVICES"]
+        cmd = LAUNCH + ["strata", "run", "--main", str(mine[0]), "--helpers", ",".join(map(str, mine[1:])) or "none"] + behind
+    elif engine == "rusting":  # it hides the other cards from the engine itself
+        env["RUSTING_INSTANCE"] = name  # what its server writes: a folder for each
+        del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+        few = [] if any(x.split("=")[0] == "--threads" for x in args) else ["--threads", str(len(part))]
+        if is_muse(p) and p.get("model"):
+            env["MUSE_MODEL"] = p["model"]
+        cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + behind
+    elif engine in ("cluster", "muse"):
+        cmd = LAUNCH + [engine] + behind
+        if engine == "muse" and p.get("model"):
+            env["MUSE_MODEL"] = p["model"]
+        if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
+            env["STRATA_INSTANCE"] = name
+    elif engine == "embed":  # on the CPU unless a card is named; it sets the variables of the card itself
+        del env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]
+        cmd = LAUNCH + ["embed"] + (["--gpu", str(mine[0])] if mine else []) + behind
+    elif engine == "speak":
+        cmd = LAUNCH + ["speak", "--threads", str(len(part))] + behind
+    elif engine == "ternary":
+        cmd = LAUNCH + ["ternary", "run", p["model"]] + head + (tail or ["--"]) + ["--host", host, "--port", "{port}"]
+    else:
+        env.update(BACKEND="fpga", GPU="0", NUMA="off", PORT="{port}", PREFILL_THREADS=str(sum(len(c) for _, c in part)),
+                   EXTRA_ARGS=" ".join(["--fpga-first", str(first_board)] + args))
+        env.pop("BUN_ENGINE_FPGA", None)
+        env["FPGA_IMAGES"] = os.environ.get("FPGA_IMAGES") or ROOT + "/runs/fpga-images-rebal"
+        cmd = BOARD + ["fg"]
+        if not cards:  # the same server, on the CPU alone
+            env.update(BACKEND="host", EXTRA_ARGS=" ".join(args))
+            del env["FPGA_IMAGES"]
+        if p.get("model"):
+            env["MODEL"] = p["model"]
+    env.update({k: str(v) for k, v in p.get("env", {}).items()})
+    return env, cmd
+
+
+def plan(cfg, gpus, boards, phys):
+    """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
+    pools, copies = loaded_pools(cfg)
+    warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
+    parts, out, board = share_cores(pools, phys), [], 0
+    for name, p in pools.items():
+        part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
+        env, cmd = launch(name, p, part, board, many)
+        out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
+                    "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
+                    "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server
+        board += cards
+    return out, warnings
+
+
+def show(jobs, warnings):
+    for w in warnings:
+        print("warning : " + w)
+    for j in jobs:
+        print("%-8s: %s, GPU %s, board %s, %d core(s)" % (j["name"], j["engine"], ",".join(map(str, j["gpus"])) or "-",
+                                                         ",".join(map(str, j["boards"])) or "-", j["cores"]))
+        print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))

@@ -44,6 +44,8 @@ if sys.argv[1:2] == ["--fake"]:  # a stand-in engine: says which pool it is and 
     HTTPServer(("127.0.0.1", port), Fake).serve_forever()
 
 import pools  # noqa: E402
+import pools_plan  # noqa: E402  the parts of pools.py: a name is replaced in the file that has it
+import pools_server  # noqa: E402
 
 PHYS = [(0, [i]) for i in range(8)]
 failed = 0
@@ -89,7 +91,7 @@ check("--llama: every Qwen4 on llama.cpp with the settings of \"start qwen --lla
 check("... Muse too, servers elsewhere stay, the file is untouched", new["pools"]["r"] == {"engine": "muse", "gpus": [2], "off": True, "args": ["--ctx", "4096"]} and jobs["m"]["cmd"][-5:] == ["muse", "--ctx", "8192", "--port", "{port}"] and new["pools"]["far"] == {"url": "http://a:1"} and json.dumps(file) == before)
 check("... and what is left out is said, for loaded models", notes == ["q: on llama.cpp now, without --mtp 1 -- --x STRATA_X=1"])
 check("the standard engine of the pool is RustingStrata", pools.STANDARD == "rusting" == pools.ENGINES[0] and {p["engine"] for p in pools.EXAMPLE["pools"].values()} == {"rusting"})
-pools.rusting_tuned = lambda cards: ["--mtp", "1", "--", "--x"]
+pools_plan.rusting_tuned = lambda cards: ["--mtp", "1", "--", "--x"]
 one, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}, "b": {"like": "qwen"}}}, {0: 6144, 1: 6144}, 0, PHYS)
 alone, _ = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("RustingStrata: its card, its cores, the tuned options, and copies that take turns on the same server",
@@ -113,7 +115,7 @@ jobs, warn = pools.plan({"gpu_pools": {"half": {"gpus": [0], "vram": 3000}}, "po
                         {0: 6144}, 0, PHYS)
 check("two models share a GPU by memory", all("--vram CUDA0=3000" in " ".join(j["cmd"]) and j["env"]["CUDA_VISIBLE_DEVICES"] == "0" for j in jobs)
       and any("share GPU 0" in w for w in warn))
-pools.ram_gib = lambda: 15.6
+pools_plan.ram_gib = lambda: 15.6
 check("little RAM for two models is warned about", any("too little" in w for w in pools.plan({"pools": {"a": {"engine": "muse", "gpus": [0]}, "b": {"engine": "muse", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)[1]))
 both = lambda *args: pools.plan({"pools": {"a": {"engine": "strata", "gpus": [0], "args": list(args)}, "b": {"engine": "strata", "gpus": [1], "args": list(args)}}}, {0: 6144, 1: 6144}, 0, PHYS)[1]
 check("two Qwen4 on Strata: warned about their own copies only with --ram all", not any("own copy" in w for w in both()) and any("own copy" in w for w in both("--ram", "all")))
@@ -244,12 +246,12 @@ def through(*answers):
     body = json.dumps({"model": "all", "stream": True, "messages": [{"role": "user", "content": "hi"}]}).encode()
     h.path, h.headers, h.rfile, h.wfile, h.connection = "/v1/chat/completions", {"Content-Length": str(len(body))}, io.BytesIO(body), io.BytesIO(), None
     h.request_version, h.requestline, h.client_address = "HTTP/1.0", "", ("", 0)
-    before = pools.connect, pools.users.answer_for
-    pools.connect, pools.users.answer_for = lambda where: Line(answers[names.index(where[1])], asked), lambda connection, line: line.answer
+    before = pools_server.connect, pools.users.answer_for
+    pools_server.connect, pools.users.answer_for = lambda where: Line(answers[names.index(where[1])], asked), lambda connection, line: line.answer
     try:
         h.do_POST()
     finally:
-        pools.connect, pools.users.answer_for = before
+        pools_server.connect, pools.users.answer_for = before
     return h.wfile.getvalue().partition(b"\r\n\r\n")[2], asked
 
 
