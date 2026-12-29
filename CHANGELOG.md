@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Unsloth has new files of Qwen4 (28 December): `bun-engine get LINK --new` or "Update" on the page takes them.** Before, `get LINK` would have gone on writing at the end of the old file and spoiled it.
+- **[What is new in llama.cpp and Strata, and what of it helps RustingStrata](docs/rusting-research.md#new-in-llamacpp-and-strata-what-helps-rustingstrata)** (#56, #57).
 - **Four faults of the web page that gredo11dev found:** SC117's abliterated Qwen4 was taken for another kind of model, because Hugging Face names no architecture there; for the same reason its download ended at once. "Set up Qwen4" always fetched UD-IQ3_XXS, whatever was picked. The list
   of models was empty as long as none was here. [How it works now](docs/commands.md#a-model-from-a-hugging-face-link); downloads also work without `aria2c`. Checked with stand-ins, not with a real download.
 

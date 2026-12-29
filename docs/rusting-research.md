@@ -190,6 +190,25 @@ None of it (patches 30 to 33) has run on a real card; how it was checked is in [
 
 **Not built:** a fixed set of the most used experts in RAM ([idea](https://github.com/vecszn/polystrata/blob/87afe1f70f117a9c64854f31dcf02edc441970ec/docs/BACKENDS.md)). It only helps while the SSD is busy, needs a higher memory-lock limit from the administrator, and Linux already keeps what is used often.
 
+## New in llama.cpp and Strata: what helps RustingStrata
+
+Read on 30 December 2026: the 19 changes in llama.cpp since our version (b13791, up to `2bbde6c`) and everything in Strata from 0.2.44 to 0.2.46 (`60ae5d10`). By message and, where a change could matter here, by code. **Nothing was run,
+and the figures are their authors'.** Most of it is for other models (Hy4.1, NemoChonk), other cards (AMD, Intel, Apple, RTX 50) and Strata's own app.
+
+| Change | What it could bring here | Verdict |
+|---|---|---|
+| **Unsloth's new files of Qwen4, "Dynamic v3.5"** (28 December; Strata moved to them in `d78904b1`). UD-IQ3_XXS has 17.30 instead of 17.21 GB, the n-gram table is the same | [Unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) names higher accuracy and 10-20 % less thinking. Less thinking means earlier answers at the same tok/s | **take it, no code needed:** [`get LINK --new`](commands.md#a-model-from-a-hugging-face-link). Not tried with RustingStrata; measure again afterwards, the old figures are from the old file |
+| **Strata's fused prompt kernels for RTX 20** (`moe_fused_iq.cu`, on by default since `2456fee3`): one kernel for an expert's three matrices | an RTX 2060's prompts. Strata measured UD-IQ3_XXS on an RTX 20 card: 16 % faster at 4K and 5 % at 16K than tensor cores in 16 bits, which RustingStrata uses there; 38-40 % faster than separate 8-bit kernels | **worth it, but days of work:** a file of 5,268 lines to adapt, and a card to measure on. It also says that our `STRATA_TURING_I8=1` (separate 8-bit kernels) is probably no gain |
+| **llama.cpp's hyper-connection kernels for prompts** (`e7cf044`): a thread takes 16 bytes instead of one value | RustingStrata's `hc_mix` and `hc_write` take one value of 4 bytes a thread, too. Those reads and writes need at least 2-3 % of a prompt's time on our three cards (calculated from 12 MB a token and the cards' memory speed), so the gain is a few percent at most. Same bits | possible, small |
+| Strata: the CPU's share of the work comes back after a slow moment (`630ab367`) | RustingStrata measures its share for every layer all the time, and probes again | has it |
+| Strata: the draft layer skips prompt rows that nothing reads (`d48f15f1`) | there it only fills its window, nothing else is computed | has it |
+| Strata: experts that are on the card leave the file cache; chats go to the SSD directly; side requests spare the long chat (`e24c0394`, `0bcab671`) | `MADV_PAGEOUT`, `--shelf` (patch 37), `STRATA_KEEP_LONG` (patch 49) | has it |
+| llama.cpp: saved chats readable by their owner only (`3e9bf4a`) | the shelf's files are, too | has it |
+| llama.cpp: one loop less in a decode kernel (`cf8334d`) | RustingStrata has kernels of its own there | nothing to take |
+
+**So our versions of both stay** (`follow = off`, [why](plan.md)): for RustingStrata nothing depends on a newer one. Moving them by hand still clashes with two of our patches: `12-tandem-ggml-cuda` with llama.cpp's hyper-connection change above, and
+`04-draft-store` with Strata's `suffix_drafter`.
+
 ## Open questions
 
 <details>
