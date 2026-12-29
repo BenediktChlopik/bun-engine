@@ -47,6 +47,10 @@ Later, needs more than the 1660:
 10. [Muse through Strata](#10-muse-through-strata)
 11. [A 100B+ model on three cards](#11-a-100b-model-on-three-cards)
 
+An idea, nothing built; its first step is small and needs no new hardware:
+
+12. [Pool tuning](#pool-tuning)
+
 The [FPGA boards](#fpga-boards-optional) are optional. Papers: [what is built](papers.md#papers-and-their-state). Also here:
 [free computing time in the cluster, estimates to research with](#cluster-estimates),
 [built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues).
@@ -526,6 +530,35 @@ Steps:
 - [ ] **RTX 3060 alone:** start with Qwen3.5-122B and a short window: tok/s and whether the answers are usable.
 - [ ] **All three cards:** 64K, 128K, 256K, with 1 and 2 connections. Keep a card only if it makes it faster.
 - [ ] **Decide:** keep it in Abyss, port to our pinned Strata (large job), or drop it if it stays too slow on 16 GB of RAM.
+
+<a id="pool-tuning"></a>
+## 12. Pool tuning: `pool tune`
+
+**Idea** (29 December 2026, nothing built): `rusting tune` finds the best settings for **one model alone on one PC**. A command `bin/bun-engine pool tune` would do that for the whole pool: all PCs and models of
+`runs/pools.json`, working at the same time as in daily use.
+
+**What is missing today** (read in the code, not measured):
+
+- **One result for every card.** A pool gives each RustingStrata model the same `start-tuned.sh`, also if it was tuned on another card of that PC.
+- **CPU threads can clash.** If the tuner chose `--threads`, the pool keeps that number, even where the model gets only a part of the cores.
+- **Tuned alone, used together.** Two models on one PC share RAM, SSD and CPU; what is fastest alone need not be fastest then.
+- **Another PC is tuned by hand** there, and the pool does not know whether it was.
+- **The pool's own choices are never tuned:** how [`all`](two-pcs.md#rusting-three-pcs) weighs waiting against reading, how many chats a PC takes at once, one server on each PC or [one model across both](two-pcs.md#qwen4-as-one-model-on-two-pcs).
+
+**What it could do, in this order:**
+
+- [ ] **A result for each card:** `rusting tune` writes one file per card, and the pool takes the one that fits. `--threads` never goes above the model's own cores. Small, and useful without the rest.
+- [ ] **`pool tune --dry-run`:** lists PCs, cards and models, what is tuned already, what is older than the patches, and how long the rest takes.
+- [ ] **Each PC alone,** all PCs at the same time: `rusting tune --quick` through SSH, as `cluster` starts its other PC. The gaming PC only while nobody plays.
+- [ ] **Together:** the same load on the whole pool (one long prompt, several short chats), then only what models take from each other: cores, prompt pieces, chats at once.
+- [ ] **The pool's own choices:** `all` against a fixed order, one server on each PC against one model across both.
+- [ ] **In the quiet hours:** in slices through [`night`](quiet-hours.md#the-night-shift-tuning-while-nobody-asks), so that nobody waits for it.
+
+**What counts:** all tokens of all PCs by the clock (not [the speeds of single chats added up](results.md#chats-added-up)), and how long a short message waits while a long prompt is read. A setting stays only if one gets better and the other
+does not get worse, beyond what two equal runs differ by. Settings that change the answers are only told, as in `rusting tune`.
+
+**What it may bring:** no estimate yet. For one chat on one PC nothing beyond `rusting tune`; the gain, if any, is with several chats or several models. **First measure** `rusting load` on each PC and a day behind `all`
+([what to research](#cluster-estimates), 2 to 4). *Not worth more than the first step if* the pool with today's settings is within about 10 % of the sum of its PCs.
 
 <a id="cluster-estimates"></a>
 ## Free computing time in the cluster: estimates to research with
