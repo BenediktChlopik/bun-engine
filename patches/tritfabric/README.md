@@ -1,5 +1,5 @@
 Our changes to [TritFabric](https://github.com/flufy3d/TritFabric) (MIT), applied in order to the commit that the submodule
-`third_party/tritfabric` records. `bin/bun-engine build-host` builds the engine with all of them, `bin/bun-engine build` the plugin for the boards.
+`third_party/tritfabric` records. `bin/bun-engine fpga build` builds the engine with all of them, `bin/bun-engine llama build` the plugin for the boards.
 
 | patch | what |
 |---|---|

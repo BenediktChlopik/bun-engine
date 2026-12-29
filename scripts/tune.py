@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
+"""bin/bun-engine llama tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
 
 Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
 CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.

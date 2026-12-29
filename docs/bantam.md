@@ -55,7 +55,7 @@ experts: attention, delta-net layers, hyper-connections, router, shared expert, 
 FPGA boards compute the routed experts. This replaces bun-engine's own CUDA code (`docs/gpu-pool.md`) for GPU use.
 
 ```bash
-bin/bun-engine build                          # Bantam's own build.sh (CUDA toolkit) + the plugin
+bin/bun-engine llama build                    # Bantam's own build.sh (CUDA toolkit) + the plugin
 MODEL=/path/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf bin/bun-engine split-model  # once, ~16 GB of extra disk space
 CARDS=0 bin/bun-engine run                    # GPU first: experts on the CPU, no board needed
 CARDS=3 bin/bun-engine pack                   # later: experts-only images, then
@@ -165,7 +165,7 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
   share Bantam's expert cache; the layers are split so that the common cache is largest. Needs RAM for all experts + 6 GiB (UD-IQ3_XXS:
   ~18 GiB), otherwise the file is read through the page cache and misses get slow. llama.cpp turns Bantam's prefetch off with two GPUs.
   `--experts place` gives every layer a fixed home instead.
-- **One llama.cpp** (`bin/bun-engine build`): `third_party/llama.cpp` with `patches/llama.cpp`, built into `runs/llama.cpp`; `run`,
+- **One llama.cpp** (`bin/bun-engine llama build`): `third_party/llama.cpp` with `patches/llama.cpp`, built into `runs/llama.cpp`; `run`,
   `cluster` and `worker` all use it (since 27 December 2026; before, Bantam's build and a second, newer one). With pinned experts and CUDA it
   looks up the cache within the GPU graph for up to 8 tokens
   ([upstream's docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md)); `LLAMA_MOE_CACHE_IN_GRAPH=0` turns that off for
@@ -180,7 +180,7 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 - **Options:** `--ctx` (default 16384), `--ub` (512), `--kv f16|q8_0|q4_0`, `--port`, `--mtp`, `--vram CUDA0=5000` (use less of a card),
   `--board-layers N`, `--dry-run`. Another quant: `QUANT_NAME=...`.
 
-Second machine: `bin/bun-engine build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
+Second machine: `bin/bun-engine llama build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
 login and no encryption: trusted LAN only, and block the port in the firewall for everyone else.
 
 Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
@@ -189,7 +189,7 @@ over RPC and a real network are untested.
 
 ### Boards compute the cache misses (`--experts misses`)
 The default with boards when all experts fit pinned in RAM. The other GPUs hold whole layers, the main GPU caches the experts of the rest
-(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8; [`tune`](#tuning-binbun-engine-tune) picks
+(`--moe-cache-mib`), and llama.cpp's `--moe-cache-cpu-share` (`--miss-share`, default 0.8; [`tune`](#tuning-binbun-engine-llama-tune) picks
 it by measuring) marks the misses that are not uploaded. The
 plugin (`BUN_ENGINE_MISSES=1`) claims exactly these (their ids come from `moe_cache.cpu_map`) and copies a layer to the boards at its first
 miss. The rest of the misses keeps the cache up to date. Bantam's engine needs no patch. The newer engine computes misses inside the graph
@@ -215,7 +215,7 @@ Within one token the boards can only save expert time: GPU and boards take turns
 
 Tested with stand-in servers only (`tests/bantam/dual_check.py`).
 
-## Tuning (`bin/bun-engine tune`)
+## Tuning (`bin/bun-engine llama tune`)
 Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
 faster and generation does not get slower). Measures with `bench_tps.py`. The order matters and not every combination is tried. Where the
 boards compute cache misses, it also tries 50, 65, 95 and 100 % of the misses for them (`--miss-share`) and keeps the fastest. With one
@@ -272,7 +272,7 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 
 **2. From a text file**, with every token of the prompt, all layers and optionally the router weights (format RTR1, 24 bytes per token and layer):
 
-    LC=$PWD/runs/llama.cpp                      # after bin/bun-engine build
+    LC=$PWD/runs/llama.cpp                      # after bin/bun-engine llama build
     g++ -std=c++17 -O2 benchmarks/router_trace.cpp -o runs/router_trace -I$LC/include -I$LC/ggml/include -I$LC/common -I$LC/vendor \
         -L$LC/build/bin -lllama-common -lllama -lggml -lggml-base -Wl,-rpath,$LC/build/bin
     runs/router_trace runs/traces/code.rtr -m MODEL.gguf -f code.txt -n 2000 -c 16384 -ngl 99 -cmoe -lm none --moe-cache-mib 1000 --fit off

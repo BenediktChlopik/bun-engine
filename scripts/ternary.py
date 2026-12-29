@@ -3,7 +3,7 @@
 
   ternary list                          models that were looked at, and what stands in their way
   ternary check MODEL                   read only the header and say whether it can run. MODEL: file.gguf or org/repo[:file.gguf]
-  ternary build [-- cmake options]      "bin/bun-engine build": the one llama.cpp (CUDA if nvcc is there)
+  ternary build [-- cmake options]      "bin/bun-engine llama build": the one llama.cpp (CUDA if nvcc is there)
   ternary download org/repo[:file]      download (resumable, sha256 checked) into models/ternary/
   ternary fix file.gguf                 write file.fixed.gguf without repeated metadata keys, which llama.cpp refuses
   ternary run MODEL [-- llama-server options]      check, fix if needed, then start llama-server on 127.0.0.1:8080
@@ -30,7 +30,7 @@ from launchlib import CACHE_ARGS  # noqa: E402
 from make_trunk_gguf import Reader  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
-LLAMA = os.path.join(ROOT, "runs", "llama.cpp")  # third_party/llama.cpp with patches/llama.cpp: "bin/bun-engine build"
+LLAMA = os.path.join(ROOT, "runs", "llama.cpp")  # third_party/llama.cpp with patches/llama.cpp: "bin/bun-engine llama build"
 MODELS = os.environ.get("TERNARY_MODELS", os.path.join(ROOT, "models", "ternary"))
 HUB = "https://huggingface.co"
 
@@ -296,10 +296,10 @@ def fix(path, out=None):
 
 
 def build(cmake_args):
-    """the one llama.cpp of this repository: "bin/bun-engine build" """
+    """the one llama.cpp of this repository: "bin/bun-engine llama build" """
     cpu = [] if shutil.which("nvcc") or any(x.startswith("-DGGML_CUDA=") for x in cmake_args) else ["-DGGML_CUDA=OFF"]
     print("build   : " + ("no nvcc found, CPU only" if cpu else "with CUDA"), flush=True)
-    subprocess.run([sys.executable, os.path.join(ROOT, "bin", "bun-engine"), "build", *cpu, *cmake_args], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "bin", "bun-engine"), "llama", "build", *cpu, *cmake_args], check=True)
 
 
 def run(model, extra):

@@ -61,7 +61,7 @@ All run as `bin/bun-engine <command>`.
 | You want | Commands | More |
 |---|---|---|
 | **Qwen4 on one GTX 1660, RTX 2060 or RTX 3060** | `download UD-IQ3_XXS`, `rusting build`, `start qwen`, later `rusting tune` | [guide](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window), [RTX 2060](#with-the-rtx-2060), [engine](#rustingstrata-the-standard-engine) |
-| **Muse on one RTX 3060** | `build`, `download muse-iq3`, `start muse --llama` | [guide](docs/muse.md#one-rtx-3060-alone) |
+| **Muse on one RTX 3060** | `llama build`, `download muse-iq3`, `start muse --llama` | [guide](docs/muse.md#one-rtx-3060-alone) |
 | Both models, one at a time | `download muse`, `pool mode bundled`, `start pool`, `pool switch muse` | [pool](#pool-qwen-muse) |
 | **Two small cards in one PC** | `start qwen`: a free second card joins by itself | [one model on both, or one on each](#rusting-two-cards) |
 | **Two PCs, two chats at once** | `pool add laptop --url http://...`, `pool add both --among laptop,qwen` | [one address for both](#rusting-two-pcs) |
@@ -85,9 +85,9 @@ All run as `bin/bun-engine <command>`.
 | Engine | Start it with | Runs | Needs | Version |
 |---|---|---|---|---|
 | 1. [RustingStrata](#rustingstrata-the-standard-engine), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 48 patches |
-| 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
+| 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `llama build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
-| 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `build-host`, 32 GB of RAM | TritFabric + 5 patches |
+| 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |
 
 [Which engine `start` takes](#which-engine-start-takes) · [every option](#which-setup-fits) · [exact versions](#recorded-versions-29-december-2026)
 
@@ -131,7 +131,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 - **16 GB of RAM are tight:** about 12 GiB of the model have to stay in RAM beside the card. What does not fit is read from the SSD again. On the laptop with 15.4 GB, 4 to 5 GiB of swap were in use, and it still wrote 36 tok/s.
   Close other programs; [what else helps](#bottlenecks).
 - **After every update:** `git pull && git submodule update --init`, then `rusting build`. With several PCs [one of them is enough](#one-build-for-all-pcs).
-- **On llama.cpp instead:** `build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
+- **On llama.cpp instead:** `llama build` once, then `start qwen --llama`, `start muse --llama` or `start pool --llama`.
 - **It does not start?** `logs qwen`, then [troubleshooting](#9-troubleshooting). A first try: `start qwen --plain`.
 
 **Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: `bun-engine measure rusting` writes `runs/measure/rusting.md`, `bun-engine logs --day` counts a day of real use ([other steps](#adding-a-result)).
@@ -139,7 +139,7 @@ bun-engine pool switch muse           # changes over; back: pool switch qwen
 **One RTX 3060 alone, the most tok/s for Muse:** 3 bit with a small draft model ([details](docs/muse.md#--fast-drafting-with-a-small-model); untested with our build):
 
 ```bash
-bun-engine build && bun-engine download muse-fast     # 13.5 GB
+bun-engine llama build && bun-engine download muse-fast     # 13.5 GB
 CARDS=0 bun-engine muse --fast --ctx 16384
 ```
 
@@ -202,7 +202,7 @@ bin/bun-engine start qwen --dry-run                    # check: "card    :" says
 bin/bun-engine start qwen                              # check: "ready   : http://127.0.0.1:8080/v1"; the window is 256K by itself
 ```
 
-**On another engine:** `start qwen --llama` (llama.cpp, after `build`), or Strata, which needs no Rust and no CUDA toolkit, but about 3 GB more on the disk:
+**On another engine:** `start qwen --llama` (llama.cpp, after `llama build`), or Strata, which needs no Rust and no CUDA toolkit, but about 3 GB more on the disk:
 
 ```bash
 bin/bun-engine strata setup --ctx 262144               # check: the last line starts with "ready"
@@ -247,7 +247,7 @@ bin/bun-engine pool                                    # what there is and what 
 - **The address is port 8000**, not 8080. A request for the model that is not loaded gets HTTP 503; it does not load it.
 - **Muse is slow on a 6 GB card:** on llama.cpp by our estimate 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it, at 16K. On RustingStrata nobody has measured or estimated it, and it has [limits](#rusting-muse).
   Muse has never run here with the real file.
-- **Muse on llama.cpp instead** (`bin/bun-engine build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
+- **Muse on llama.cpp instead** (`bin/bun-engine llama build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
 - **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
 - **In the pool both run on RustingStrata,** Qwen4 with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
   Strata: [how](#pool-engines). A pool file from before 29 December keeps its engine until you run `pool mode` again.
@@ -384,7 +384,7 @@ Ask before downloading (11.7 GB). GPUs and CPU; the boards cannot take this file
 
 ```bash
 git submodule update --init
-bin/bun-engine build                             # needs the CUDA toolkit
+bin/bun-engine llama build                       # needs the CUDA toolkit
 bin/bun-engine download muse                          # ternary hybrid
 CARDS=0 bin/bun-engine start muse --llama --dry-run           # check: a plan, no error
 CARDS=0 bin/bun-engine start muse --llama --ctx 16384         # check: "ready   : http://127.0.0.1:8080/v1"
@@ -431,7 +431,7 @@ With more cards add `--main N` to `setup`, and `--main N --helpers none` to `sta
 **Muse, 3 bit.** Ask the human before the download (11.1 GB). Keep other programs off the card.
 
 ```bash
-bin/bun-engine build                                   # check: no error at the end
+bin/bun-engine llama build                             # check: no error at the end
 bin/bun-engine download muse-iq3                       # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf
 CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
@@ -540,13 +540,13 @@ If an update broke something, go back:
 ```bash
 git log --oneline -- third_party patches        # find the last commit that worked
 git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llama.cpp third_party/strata third_party/rustingstrata third_party/tritfabric
-bin/bun-engine build && bin/bun-engine strata setup
+bin/bun-engine llama build && bin/bun-engine strata setup
 ```
 
 ### 3. Build (host-only, always)
 
 ```bash
-bin/bun-engine build-host          # fetches TritFabric, puts patches/tritfabric on it, builds into build-linux/
+bin/bun-engine fpga build          # fetches TritFabric, puts patches/tritfabric on it, builds into build-linux/
 ```
 
 - Further words are cmake options, the same flags as upstream: `-DTRITFABRIC_ENABLE_THINLTO=ON`, `-DTRITFABRIC_PGO_GEN=ON` / `-DTRITFABRIC_PGO_USE=ON`.
@@ -630,16 +630,16 @@ Make the weight images for this PC. Board and CPU compute every matrix together;
 Needs `models/.../AitherZeal-35B-v2-PTQ1_0-MoTE.gguf` (section 4), `ninja -C build-linux`, and about 11 GB of free disk space per board.
 
 ```bash
-CARDS=1 bin/bun-engine board plan       # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
-CARDS=1 bin/bun-engine board rank       # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: board rank FILE FILE
-CARDS=1 bin/bun-engine board pack       # check: the last line starts with "ready"
-CARDS=1 bin/bun-engine board tune       # board bound, no server running, 15 minutes. check: the last line starts with "result"
+CARDS=1 bin/bun-engine fpga plan       # check: "CPU" shows a speed, "estimate" more tok/s than "CPU alone"
+CARDS=1 bin/bun-engine fpga rank       # optional, 5 to 10 minutes. check: "counted : ... prompt and ... answer tokens". Own texts: fpga rank FILE FILE
+CARDS=1 bin/bun-engine fpga pack       # check: the last line starts with "ready"
+CARDS=1 bin/bun-engine fpga tune       # board bound, no server running, 15 minutes. check: the last line starts with "result"
 ```
 
 - Report the whole output of `plan` and `tune`; all measurements are in `runs/board-tune.log`.
 - Without `--alone` the shares are for half of the CPU, as `dual` divides it. If the board server is to run alone, use `--alone` with every command.
 - `rank` counts which experts the model uses, because one board holds only about half of them. The server goes on counting in `runs/oracle/hotness_own.json`; a new
-  `board pack` after some days of use can be a little faster. Without it every layer keeps the same number of experts on the board.
+  `fpga pack` after some days of use can be a little faster. Without it every layer keeps the same number of experts on the board.
 - Several boards: `CARDS=N` with every command. All experts fit then, so `rank` is not needed.
 
 Run (the script uses the board automatically when one is bound to vfio-pci and the images exist; it reads their settings from `server.args` next to them):
@@ -859,7 +859,7 @@ Our own engine, written in C++: [TritFabric](https://github.com/flufy3d/TritFabr
 [answers worse](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)), on FPGA 1768 boards, or without a board on the CPU alone. It was called `host` before; `start host` still works.
 
 ```bash
-bin/bun-engine build-host                 # once; clang 17 or newer, cmake, ninja
+bin/bun-engine fpga build                 # once; clang 17 or newer, cmake, ninja
 bin/bun-engine download aitherzeal        # 23.5 GB, ask first
 bin/bun-engine start fpga --dry-run       # check: a command, no error
 bin/bun-engine start fpga                 # check: "ready   : http://127.0.0.1:8080/v1"
@@ -1776,8 +1776,8 @@ takes about 1 % of the time of a 22K prompt and perhaps 10 % at a full 256K (our
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222), IQ4_XS, 2K prompt). Bigger pieces take room from the experts: on a GTX 1660 SUPER 4096 read hardly faster than 2048 and wrote slower. `rusting tune` tries it.
 - **RTX 2060 with Strata:** two switches for RTX 20 cards are not among its defaults: `--set STRATA_PREFILL_CPU_SHARE_MAX=6144 --set STRATA_PREFILL_CPU_SHARE_NT=32`. On an RTX 2060 SUPER they took
   a 30K prompt from 20.1 to 19.1 s (single runs, [#10236](https://github.com/Niko1221/Strata/issues/10236)).
-- **llama.cpp on an RTX 2060:** our `build` compiles for GTX 10 and RTX 30 (`61-virtual;80-virtual`). That is right for a GTX 1660, where a build for its own generation read about five times slower
-  ([#30524](https://github.com/ggml-org/llama.cpp/issues/30524)), but an RTX 2060 then probably runs without its tensor cores. Compare `bin/bun-engine build -DCMAKE_CUDA_ARCHITECTURES=75`.
+- **llama.cpp on an RTX 2060:** our `llama build` compiles for GTX 10 and RTX 30 (`61-virtual;80-virtual`). That is right for a GTX 1660, where a build for its own generation read about five times slower
+  ([#30524](https://github.com/ggml-org/llama.cpp/issues/30524)), but an RTX 2060 then probably runs without its tensor cores. Compare `bin/bun-engine llama build -DCMAKE_CUDA_ARCHITECTURES=75`.
 - **Agents:** add to the chat, never rewrite it. Deleting old tool output saved 33 % of the prompt but six times more text had to be read again, and 26 instead of 29 of 100 tasks were solved
   ([2610.34763](https://arxiv.org/abs/2610.34763) ★). Shorten tool output before it enters the chat.
 
@@ -1846,7 +1846,7 @@ cmake, ninja, Python 3 and ~16 GB of free disk space. Never run on a real GPU or
 ```bash
 git submodule update --init
 scripts/gpu_driver.sh           # check: last line "result    ready"; otherwise ask the human before: scripts/gpu_driver.sh install
-bin/bun-engine build             # check: the last line starts with "BUN_ENGINE:"
+bin/bun-engine llama build       # check: the last line starts with "BUN_ENGINE:"
 bin/bun-engine split-model       # MODEL=... if the GGUF is elsewhere
 CARDS=0 bin/bun-engine run --dry-run      # check: a line "plan    : AitherZeal ..."
 CARDS=0 bin/bun-engine run       # GPU + CPU experts; test it with the curl command of section 5
@@ -1866,8 +1866,8 @@ Newer Bantam: `bin/bun-engine update` (goes back by itself if the new version do
 
 #### Find the fastest settings (do this first on real hardware)
 ```bash
-bin/bun-engine build                   # check: the GPUs are listed at the end
-CARDS=0 bin/bun-engine tune            # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
+bin/bun-engine llama build             # check: the GPUs are listed at the end
+CARDS=0 bin/bun-engine llama tune      # CARDS = number of boards; one of two GPUs: CUDA_VISIBLE_DEVICES=0
 runs/bantam/start-tuned.sh             # the fastest setup, OpenAI-compatible API on 127.0.0.1:8080
 ```
 Every try loads the model again. Report the whole output and `runs/bantam/tune.json` to the human; the log of the last try is
@@ -1884,7 +1884,7 @@ CARDS=1 bin/bun-engine cluster                # OpenAI-compatible API on 127.0.0
 #### Several people at the same time (serve)
 Ask the human before you open a port to the network: plain HTTP, no encryption.
 ```bash
-bin/bun-engine build                                          # needed once after an update: contains the equal time split
+bin/bun-engine llama build                                    # needed once after an update: contains the equal time split
 bin/bun-engine users add NAME                                      # one key per person; hand it over privately
 CARDS=0 bin/bun-engine serve --users 4 --mtp --dry-run             # check: "users   : 4 at a time" and no note about a missing time split
 CARDS=0 Q4_HOST=<LAN address> bin/bun-engine serve --users 4 --mtp      # check: "ready   : http://..."
@@ -1898,7 +1898,7 @@ need the Q4_K file instead. Ask before downloading (15.7 GB). Needs ~16 GB of fr
 main path ([Muse ternary on one RTX 3060](#muse-ternary-on-one-rtx-3060-12-gb-the-main-path-for-muse)); Q4_K is the
 [second option](#second-option-on-one-rtx-3060-12-gb-muse-glimmer-q4_k).
 ```bash
-bin/bun-engine build                     # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
+bin/bun-engine llama build               # check: no "error:", prints "Linking CXX shared module libggml-bun-engine.so" (or "no work to do")
 bin/bun-engine download muse-q4k
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 CARDS=4 bin/bun-engine start muse --dry-run   # check: "FPGA    : 4 board(s): feed-forward weights of N layers" with N > 0
@@ -1913,7 +1913,7 @@ A small model beside the chat model, [Qwen3-Embedding-0.6B](https://huggingface.
 with a small stand-in model only, not yet with this one.
 
 ```bash
-bin/bun-engine build                                    # if not done already
+bin/bun-engine llama build                              # if not done already
 bin/bun-engine download embed                                # check: "checksum ok"
 bin/bun-engine start embed                                   # check: "ready   : http://127.0.0.1:8081/v1/embeddings"
 curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["hello"]}'   # check: "embedding" with numbers
@@ -2102,7 +2102,7 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 
 | | RustingStrata (standard) | llama.cpp | Strata |
 |---|---|---|---|
-| first | `rusting build` | `build` | `strata setup` |
+| first | `rusting build` | `llama build` | `strata setup` |
 | one model | `pool add qwen` | `pool add qwen --llama` | `pool add qwen --engine strata` |
 | the whole file, with Muse | `pool mode bundled` or `per-card` | the same with `--llama` | edit `"engine"` in `runs/pools.json` |
 | only this time | | `start pool --llama` | |
@@ -2195,7 +2195,7 @@ PC without one, or take the pure file.
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below), and its free memory: `nvidia-smi --query-gpu=memory.free --format=csv`.
 2. Build, download and run:
 ```bash
-bin/bun-engine build                                     # needs the CUDA toolkit; check: no error at the end
+bin/bun-engine llama build                               # needs the CUDA toolkit; check: no error at the end
 unset MUSE_MODEL                                              # if it is still set, muse would run that file
 bin/bun-engine download muse                                  # hybrid, 11.7 GB; ask the human first. check: "checksum ok"
 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start muse --llama --ctx 16384 --dry-run   # check: "CPU     : feed-forward weights of 0 layers"
@@ -2230,7 +2230,7 @@ Needs about 24 GB RAM (more than the 16 GB target PC has) and the CUDA toolkit. 
 1. Find the 3060's number: `nvidia-smi -L` (call it `N` below).
 2. Build and download:
 ```bash
-bin/bun-engine build                         # check: no error at the end
+bin/bun-engine llama build                   # check: no error at the end
 bin/bun-engine download muse-q4k                  # check: "checksum ok"
 export MUSE_MODEL=$PWD/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 ```
@@ -2296,7 +2296,7 @@ bin/bun-engine start pool                                 # check: "ready   : qw
   before the download (13.5 GB). On NixOS run the commands inside `nix-shell`. With more cards than the 3060, put
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N` in front of the command (N: its number in `nvidia-smi -L`).
 ```bash
-bin/bun-engine build                                          # check: no error at the end
+bin/bun-engine llama build                                    # check: no error at the end
 bin/bun-engine download muse-fast                                  # check: "checksum ok" twice
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384 --dry-run     # check: "CPU     : feed-forward weights of 0 layers", "draft   :"
 CARDS=0 bin/bun-engine start muse --fast --ctx 16384
@@ -2319,7 +2319,7 @@ uses that file.
 not have: [`shell-glimmer.nix`](shell-glimmer.nix) takes it from nixos-26.05 and changes nothing on the system. Ask the human before the download (12.6 GB).
 ```bash
 nix-shell shell-glimmer.nix                         # once, to build (NixOS; elsewhere: CUDA 13, cmake, OpenSSL, Python with jinja2 and tokenizers)
-bin/bun-engine build-glimmer15                      # check: the line starting with "built   :"
+bin/bun-engine glimmer15 build                      # check: the line starting with "built   :"
 bin/bun-engine download muse-glimmer15              # check: "checksum ok" twice
 exit
 bin/bun-engine start muse --glimmer15 --dry-run     # check: "on card" names the number of the RTX 3060
@@ -2390,7 +2390,7 @@ done                            # check: a sensible answer from each
 
 #### Two servers: GPUs and boards side by side (dual)
 For two requests at a time; one chat does not get faster. Untested on hardware. Needs section 3 (`bun-engine-server`), section 4 (AitherZeal),
-section 6 (boards bound, `board pack` done) and for the GPUs either Strata (section 7a, recommended) or `bin/bun-engine build`. The expert-only
+section 6 (boards bound, `fpga pack` done) and for the GPUs either Strata (section 7a, recommended) or `bin/bun-engine llama build`. The expert-only
 images of `bin/bun-engine pack` do not work here.
 ```bash
 CARDS=1 bin/bun-engine dual --strata --dry-run      # check: two "command" lines, no CPU number in both "taskset" lists, no "note"
@@ -2401,19 +2401,19 @@ CARDS=1 bin/bun-engine dual --ctx 65536             # the same with llama.cpp on
 Window of the board server: 65536 tokens; `CTX=131072` in front of the command costs about 2 % of its speed (measured by the original project).
 
 If the GPU server loses much speed in the "together" column, give the boards fewer CPU cores: `--board-cores N` (default: half), the same number for
-`board pack` and `board tune`, because the shares depend on it.
+`fpga pack` and `fpga tune`, because the shares depend on it.
 
 ##### A laptop with a GPU as second machine (e.g. Lenovo Legion 5, RTX 2060 6 GB)
 Untested on hardware. Wired Ethernet, not Wi-Fi; charger plugged in, performance mode (Fn+Q). Both machines: same repo commit and the
 same engine. The laptop does not need the model file.
 ```bash
 # laptop (no board in use):
-bin/bun-engine build
+bin/bun-engine llama build
 bin/bun-engine worker <laptop LAN address>
 # main PC (two GPUs):
-bin/bun-engine build
+bin/bun-engine llama build
 CARDS=0 bin/bun-engine cluster --rpc <laptop LAN address>:50052 --mtp --dry-run      # check: an "RPC0" line with the laptop's GPU
-CARDS=0 bin/bun-engine tune --rpc <laptop LAN address>:50052                         # also measures without the laptop
+CARDS=0 bin/bun-engine llama tune --rpc <laptop LAN address>:50052                         # also measures without the laptop
 ```
 With `--rpc` the other GPUs (the laptop too) hold fixed layers with their experts, and only the main GPU caches experts, so that no expert
 crosses the network. The link has no login and no encryption: ask the human before opening the port, trusted LAN only.
@@ -2429,7 +2429,7 @@ since 27 December (nvcc 13.0, sm_75) and has never run on a card**: report error
 GPU only, no boards yet (host + GPU; `--gpu` without `--fpga`):
 
 ```bash
-bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
+bin/bun-engine fpga build -DBUN_ENGINE_CUDA=ON
 BACKEND=gpu scripts/start_server.sh fg
 ```
 At start-up it prints `[gpu] balance: host ... GPU ... -> share ...` (it measures both and balances the row split so they
@@ -2438,7 +2438,7 @@ finish together; `GPU_SHARE=0.8` forces a fixed share). Boards later: see below.
 With boards (the GPU is an additional shard):
 
 ```bash
-bin/bun-engine build-host -DBUN_ENGINE_CUDA=ON
+bin/bun-engine fpga build -DBUN_ENGINE_CUDA=ON
 build-linux/fpga_pack_weights ... --out-dir runs/fpga-images-rebal --cards 3 --gpu-weight 5
 GPU=1 CARDS=3 GPU_WEIGHT=5 scripts/start_server.sh fg
 ```
@@ -2472,7 +2472,7 @@ machines without a board).
 | Very slow first tokens | Model on HDD or cold page cache. Move to SSD; wait for warm-up. |
 | `IOMMU inactive` | VT-d off in BIOS or kernel lacks `intel_iommu=on`; needs a reboot (human). |
 | `no 1172:E003 device found` | Bitstream not loaded / no warm reboot after loading / board not seated. |
-| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine board pack` again; it still runs, but starts slowly. |
+| `image cache ... not usable` | Images made with other settings, another model or another number of boards. `bin/bun-engine fpga pack` again; it still runs, but starts slowly. |
 | `planned weight slices exceed the VRAM budget` | Lower `GPU_WEIGHT` or raise `--gpu-vram-mb`. |
 | `mlock` / pinning warnings | Raise `LimitMEMLOCK` / `ulimit -l`. |
 | `strata build` on a GTX 16: `multiple definition of tu11x_m16n8k8_f16_call` | A checkout from before the fix (pull request 29): `git pull`, then `bin/bun-engine strata build` again. |
@@ -2620,7 +2620,7 @@ with the GPU. A [new core](#new-fpga-core-the-whole-model-on-the-boards) is in w
 
 - Boards and CPU compute every matrix together. With one board and all of an i7-5820K the original project measured 20-21 tok/s. Here the boards get half of
   the CPU, counted as 60 to 100 % of that one.
-- **`board pack` and `board tune`** divide the work so that neither side waits: with half of that CPU's speed 13 instead of 11 tok/s (estimate; the
+- **`fpga pack` and `fpga tune`** divide the work so that neither side waits: with half of that CPU's speed 13 instead of 11 tok/s (estimate; the
   [model](docs/multicard.md#speed-estimate) is within 4 % of nine settings measured on a real board).
 - Both servers share CPU and RAM (about 43 GiB), so the sums are upper limits. AitherZeal answers worse ([comparison](docs/faq.md#is-this-a-1-bit-model-how-good-is-it)).
 
@@ -2669,11 +2669,11 @@ Every step with its check: [this guide](#7a-nvidia-gpus-with-strata).
 
 ```bash
 scripts/gpu_driver.sh                    # checks card, driver and toolkit
-bin/bun-engine build                     # llama.cpp and the boards' plugin
+bin/bun-engine llama build               # llama.cpp and the boards' plugin
 bin/bun-engine download UD-IQ3_XXS       # ~28 GB
 bin/bun-engine download dflash2          # small draft model (optional)
 
-CARDS=0 bin/bun-engine tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
+CARDS=0 bin/bun-engine llama tune --ctx 262144      # tries the settings, keeps the fastest (CARDS = number of FPGAs)
 runs/bantam/start-tuned.sh               # starts that one
 ```
 
@@ -2716,7 +2716,7 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 - `serve --muse --users 4` does the same with [Muse Glimmer](docs/muse.md#several-users). With the Q4_K file the boards make the total grow with the users.
 - While someone sends a long text, the others keep about half their speed (simulated: 55 % instead of 12 %).
 - `--ctx` is per person (default 16384). Trusted LAN, VPN or HTTPS proxy only: there is no encryption.
-- After an update run `bin/bun-engine build` again.
+- After an update run `bin/bun-engine llama build` again.
 
 ##### FPGAs
 
@@ -2729,9 +2729,9 @@ Everybody uses `http://192.168.1.10:8080/v1` with their own key (OpenAI API).
 5. **`dual` and boards without a GPU** need AitherZeal and images made for your CPU:
 
    ```bash
-   bin/bun-engine board rank        # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
-   bin/bun-engine board pack        # measures the CPU, writes about 5.5 GB per board
-   bin/bun-engine board tune        # measures the real board, corrects the shares, keeps what is faster
+   bin/bun-engine fpga rank        # optional, 5 to 10 minutes: which experts do your texts use? Worth 1 to 4 %
+   bin/bun-engine fpga pack        # measures the CPU, writes about 5.5 GB per board
+   bin/bun-engine fpga tune        # measures the real board, corrects the shares, keeps what is faster
    ```
 
 Every step with its check: [FPGA setup](#6-optional-fpga-1768-boards) ·
@@ -2768,7 +2768,7 @@ python3 benchmarks/cache_sim.py sim TRACE --cache 22%             # expert cache
 python3 benchmarks/count_launches.py --help                       # GPU kernel launches per token, without a GPU
 python3 benchmarks/estimate_bitstream.py                          # what a new FPGA bitstream could gain
 python3 benchmarks/estimate_strata.py                             # speed model for Strata, compared with published runs
-bin/bun-engine board table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
+bin/bun-engine fpga table                                     # the boards' own server: slower and faster CPUs, 1 to 4 boards
 bin/bun-engine lora compare tasks.jsonl --json result.json     # tasks with and without a LoRA adapter (docs/lora.md)
 ```
 
@@ -2781,8 +2781,8 @@ Which drafts work together with the boards: [table](docs/bantam.md#which-combina
 - **Very slow answers:** model on a hard disk or too little RAM: use an SSD, close other programs
 - **`no 1172:E003 device found`:** bitstream not loaded, or no warm reboot afterwards
 - **`IOMMU inactive`:** VT-d is off or the kernel option is missing
-- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `board pack`
-- **`image cache ... is not usable`:** `bin/bun-engine board pack` again, and start with the same `CARDS`
+- **`dual`: the GPU server gets much slower:** fewer CPU cores for the boards: `--board-cores N`, the same number for `fpga pack`
+- **`image cache ... is not usable`:** `bin/bun-engine fpga pack` again, and start with the same `CARDS`
 
 More: [troubleshooting](#9-troubleshooting).
 
@@ -2851,15 +2851,15 @@ bun-engine bench                  # tok/s of the running server
 | Server (`start NAME`) | Port | What it is | Needs first |
 |---|---:|---|---|
 | `qwen` | 8080 | Qwen4 on RustingStrata | `download UD-IQ3_XXS`, `rusting build` |
-| `muse` | 8080 | Muse Glimmer on RustingStrata; `--llama`: on llama.cpp | `rusting build` (`--llama`: `build`), `download muse` |
+| `muse` | 8080 | Muse Glimmer on RustingStrata; `--llama`: on llama.cpp | `rusting build` (`--llama`: `llama build`), `download muse` |
 | `share` | | this PC's card for another PC, while nobody plays ([how](#the-gaming-pc-helps-while-nobody-plays)) | `rusting build`, the model file |
-| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `build` (CUDA), `download` |
-| `cluster` | 8080 | one model on several GPUs and boards | `build`, `download` |
+| `bantam` | 8080 | llama.cpp (Bantam) with FPGA boards: `--quant UD-IQ3_XXS` | `llama build` (CUDA), `download` |
+| `cluster` | 8080 | one model on several GPUs and boards | `llama build`, `download` |
 | `ternary MODEL` | 8080 | a ternary GGUF | `ternary build`, `ternary download ORG/REPO` |
-| `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `build-host`, its model |
-| `embed` | 8081 | embeddings | `build`, `download embed` |
+| `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `fpga build`, its model |
+| `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
-| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `build`, `download embed`, a model that runs |
+| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `llama build`, `download embed`, a model that runs |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -2868,14 +2868,14 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 |---|---|
 | See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `fpga` |
 | Fetch models | `download NAME` (`help download` lists the names) |
-| Build | `rusting build`, `build` (llama.cpp), `strata build`, `build-glimmer15`, `build-host` |
-| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `tune` (cluster) |
+| Engines: `rusting`, `llama`, `strata`, `fpga`, `glimmer15` | all with the same words: `ENGINE build`, `run`, `tune`, `check` (`glimmer15`: the first two). `help ENGINE` lists the others. `build ENGINE` works too |
+| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Two PCs as one | `cluster --rusting me@laptop` (Qwen4), `cluster --deepseek` |
 | Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet` |
 | Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
-| FPGA boards | `split-model`, `pack`, `check`, `layers`, `board pack\|tune\|plan`, `dual` |
+| FPGA boards | `fpga plan\|rank\|pack\|tune\|table`, `dual`; behind llama.cpp `split-model`, `pack`, `llama check`, `layers` |
 | Extras | `lora`, `trunk4`, `update` |
 
 Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`: `bun-engine help run` lists them.
@@ -3012,7 +3012,7 @@ With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#s
 - **No PC has it:** it is compiled here, and every other PC that lacks it gets it.
 - **A start** (`start rusting`, `start pool`, `cluster --rusting`) takes it from another PC too, if it is missing here or older than the repository asks for. It never compiles.
 
-After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on one of them. The same holds for llama.cpp with `bin/bun-engine build`.
+After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on one of them. The same holds for llama.cpp with `bin/bun-engine llama build`.
 
 - **Which PCs:** the one of `cluster --rusting me@laptop` (remembered at the first start), and those whose address is in the pool (`url`, `remote`). `ssh ADDRESS true` has to work without a question
   (`ssh-copy-id`; another user name there: `~/.ssh/config`), and the repository has to be in `~/bun-engine` there (cluster: or in `--repo DIR`). A PC that does not answer is left out after 5 seconds.
@@ -3021,7 +3021,7 @@ After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on 
 - **The same kind of Linux:** a program from NixOS does not start on Ubuntu, nor the other way round, and llama.cpp needs the same CUDA version. That PC keeps what it has, and the message says so. `rusting build --again` compiles
   there in any case.
 - **What is checked before the old program is replaced:** same commit of the engine and same patches, CPU, and that it starts. A server that runs goes on with the old one until it is started again.
-- **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`build --again` makes the plugin). `rusting tune` stays a matter of each PC.
+- **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`llama build --again` makes the plugin). `rusting tune` stays a matter of each PC.
 - **Security:** programs go from one PC to the other. Whoever controls one of them controls the others' engine: only PCs of your own.
 - **Never run between two PCs or with a real engine.** The check with stand-ins for ssh, the compiler and the engine passes (`tests/bantam/binaries_check.py`).
 
@@ -3937,7 +3937,7 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Qwen4:** no fork needed. `strata build`, then `strata tune --own` tries the three kernels taken from forks (patches 01-03); check the answers with `strata check`. Patch 01 does nothing for 3-bit files. Never run on a card ([steps](#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060))
-- **Muse:** `build-glimmer15`, then `muse --glimmer15`, the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30. Needs CUDA 13. Never run here
+- **Muse:** `glimmer15 build`, then `muse --glimmer15`, the engine of [alesha-pro/strata](https://github.com/alesha-pro/strata) for RTX 30. Needs CUDA 13. Never run here
 - Patches 07 and 08 are for cards without tensor cores, so not for this one
 
 </blockquote>
@@ -4989,7 +4989,7 @@ llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting
 ### 2. One binary, few commands
 
 Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
-PC of [AGENTS.md](AGENTS.md). Today there are 39 command words (52 commands with their subcommands), about 16,000 lines of Python, three build shells and
+PC of [AGENTS.md](AGENTS.md). Since 29 December every engine has the same words (`ENGINE build | run | tune | check`). Today there are still about 40 command words, 7 of them only older names, about 16,000 lines of Python, three build shells and
 four engines.
 
 #### Commands: 7 instead of 39
@@ -5029,10 +5029,10 @@ which one was picked. Options of `start`: `--ctx`, `--port`, `--fast`, `--gpu`, 
 | `pool`, `model` and their subcommands | `pool` |
 | `users`, `worker` | `start --keys FILE`, `start --lend ADDRESS` |
 | `download`, `split-model`, `pack`, the `setup` steps | `get` |
-| `build`, `build-fast`, `build-glimmer15`, `build-host`, the `build` steps | gone: the binary is built once |
+| the `build` of every engine | gone: the binary is built once |
 | `update` | git, see [below](#engines-stay-updatable-with-git) |
-| `bench`, `measure`, `tune`, `cpu-speed`, `strata tune`, `strata check` | `bench` |
-| `hardware`, `check`, `layers` | `status` |
+| `bench`, `measure`, `cpu-speed`, the `tune` and `check` of every engine | `bench` |
+| `hardware`, `layers` | `status` |
 | `lora on`, `lora off` | `start --lora FILE` |
 | `lora` data and training, `trunk4`, `board` | development scripts, no command |
 
@@ -5322,7 +5322,7 @@ weights under its own community licence.
 - [ ] **Muse ternary on the boards:** today they take only Q4_K layers. The repacking from TQ1_0 to the boards' PTQ1_0 loses nothing
       (`tq1_repack.hpp`, `test_tq1_repack`: every weight equal, 3.7 % more bytes). Open: `dense_ffn.cpp`, the CPU's share and `muse.py` for this format.
 - [ ] `bin/bun-engine cpu-speed`: how much the CPU can take over from the boards.
-- [ ] One real board (`board pack`, `board tune`, `bench`), then several.
+- [ ] One real board (`fpga pack`, `fpga tune`, `bench`), then several.
 - [ ] How much the two `dual` servers slow each other (`bench --with`).
 
 #### More tok/s
@@ -5489,7 +5489,7 @@ How the llama.cpp estimates are calculated: `benchmarks/estimate_tps.py`.
 ### Tests
 
 With random-weight models of the real shape, simulated boards and CPU processes as GPUs, the output matches plain llama.cpp or the original engine
-(all tokens, or up to a near tie). `build-fast` compiles on the target PC. On cards only a user's runs count: Strata on a GTX 1660, RustingStrata on it and on an RTX 2060.
+(all tokens, or up to a near tie). `llama build` compiles on the target PC. On cards only a user's runs count: Strata on a GTX 1660, RustingStrata on it and on an RTX 2060.
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
@@ -5497,8 +5497,8 @@ for t in binaries diet tune users bench quality_bench measure rusting rusting_cl
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
-python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
-python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
+python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (the engine of "llama build", numpy)
+python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of "llama build")
 python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```
 
@@ -5567,6 +5567,12 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[The page shows what a model does](#where-the-live-values-come-from):** reading or writing, tok/s, how long still, how full the window is; what runs is on top. `status` says the same in a line.
 - **`autostart qwen`:** a model starts with the PC.
 
+**One command line**
+
+- **Every engine has the same words:** `ENGINE build | run | tune | check` for `rusting`, `llama`, `strata` and `fpga`; `glimmer15` has the first two. `fpga build` replaces `build-host`, `llama build` the bare `build`, `glimmer15 build`
+  replaces `build-glimmer15`, `fpga plan | pack | tune` the `board` words. The old words still work. New: `help ENGINE`, `start llama`, `start strata`, `fpga check` (tests without a model); `status` shows which engines are built, and
+  `update` now builds all of those again, not llama.cpp alone.
+
 **Several PCs and cards**
 
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (patch 38): calculated 42 instead of 39 tok/s. **[Pictures on two PCs](#pictures-on-two-pcs)** (patch 48). Simulated.
@@ -5577,7 +5583,7 @@ One line per change; every single commit is in the [history](https://github.com/
 **Security**
 
 - **Own engine's server:** a web page open in a browser on the same PC could use the model, read the answers and stop `bun-engine-server`. Not any more ([who may use it](docs/server.md#who-may-use-it)): other PCs now need
-  `API_KEY`, a page needs `--cors-origin`. After an update: `build-host`. The request handling was tested, not a run with the real model.
+  `API_KEY`, a page needs `--cors-origin`. After an update: `fpga build`. The request handling was tested, not a run with the real model.
 - **Quality benchmark:** `run_quality_bench.py grade` ran the code that a model wrote with all your rights and with network. Now in a `bubblewrap` jail (`sudo apt install bubblewrap`, in `shell.nix` already);
   without it `grade` stops, unless `--no-jail` is given ([more](reports/quality-benchmarks.md#8-reproduce)). Tested with all 164 HumanEval+ tasks.
 
@@ -5644,7 +5650,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
   **Checked on a simulated card only.** After the update: `rusting build`.
-- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
+- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `llama build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
   too. **Checked with stand-ins only,** never between two PCs or with a real engine.
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
   (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.

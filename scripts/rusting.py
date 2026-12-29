@@ -377,7 +377,7 @@ def build_boards():
     """the board code of third_party/tritfabric as a library that the engine loads"""
     for tool in ("clang++", "cmake", "ninja"):
         shutil.which(tool) or die("no %s: on NixOS run this inside nix-shell, elsewhere install clang, cmake and ninja-build" % tool)
-    source = ROOT + "/runs/tritfabric"  # as "bun-engine build" has it
+    source = ROOT + "/runs/tritfabric"  # as "bun-engine llama build" has it
     engines.ready("tritfabric")
     engines.checkout("tritfabric", source)
     for cmd in (["cmake", "-S", source + "/host", "-B", BOARDS_BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++"],

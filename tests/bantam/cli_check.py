@@ -649,6 +649,30 @@ def terminal_checks(d, env, cli, started):
         r = cli(*words, PATH=path, CARDS="0")
         lines = r.stdout.splitlines()
         check(words[0] + ": the words go on as they are", r.returncode == 0 and lines[0].endswith("/" + want), r.stdout + r.stderr)
+    for words, want in ((["build", "rusting", "--again"], "scripts/rusting.py build --again"), (["tune", "strata", "--quick"], "scripts/strata.py tune --quick"),
+                        (["check", "rusting"], "scripts/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/tune.py --ctx 9"), (["tune", "--ctx", "9"], "scripts/tune.py --ctx 9"),
+                        (["glimmer15", "build"], "scripts/glimmer15.py build"), (["build", "glimmer15"], "scripts/glimmer15.py build"),
+                        (["fpga", "pack", "--x"], "scripts/board.py pack --x"), (["board", "pack", "--x"], "scripts/board.py pack --x"), (["llama.cpp", "tune"], "scripts/tune.py")):
+        r = cli(*words, PATH=path, CARDS="0")
+        check("engines: \"%s\"" % " ".join(words), r.returncode == 0 and r.stdout.splitlines()[:1] and r.stdout.splitlines()[0].endswith("/" + want), r.stdout + r.stderr)
+    for tool in ("clang++", "cmake", "ninja", "ctest"):  # stand in for the compiler
+        with open(d + "/path/" + tool, "w") as f:
+            f.write('#!/bin/sh\necho "%s: $*"\n' % tool)
+        os.chmod(f.name, 0o755)
+    built = [cli(*w, PATH=path, CARDS="0", BUN_ENGINE_SYNC="0") for w in (("fpga", "build", "--again", "-DX=1"), ("build", "fpga", "-DX=1"), ("build-host", "-DX=1"))]
+    check("engines: fpga build, build fpga and build-host do the same", all(r.returncode == 0 and "-DX=1" in r.stdout and "built   : build-linux/bun-engine-server" in r.stdout and "--again" not in r.stdout
+                                                                            for r in built) and len({r.stdout for r in built}) == 1, [r.stdout + r.stderr for r in built])
+    shown = cli("help", "--all").stdout
+    for name in ("rusting", "llama", "strata", "fpga"):
+        r = cli("help", name)
+        check("engines: %s has build, run, tune and check, and help lists them" % name, all("bun-engine %s %s" % (name, w) in " ".join(r.stdout.split()) for w in ("build", "run", "tune", "check"))
+              and "\n  %-16s " % name in shown, r.stdout + r.stderr)
+    r = cli("fpga", "nothing")
+    check("engines: an unknown word is refused and names the known ones", r.returncode != 0 and "does not know \"nothing\"" in r.stderr and "fpga build" in r.stdout, r.stdout + r.stderr)
+    r = cli("stop", "llama")
+    check("engines: stop llama says under which name it runs", r.returncode != 0 and "stop qwen" in r.stderr, r.stdout + r.stderr)
+    check("engines: status shows which are built", "engines : rusting" in cli("status").stdout)
+    check("engines: update wants an engine or nothing", "update [ENGINE...]" in cli("update", "nothing").stderr)
     check("what takes over gets broken pipes as usual", not int(lines[1].split()[1], 16) & 1 << signal.SIGPIPE - 1, lines)
     r = cli("run", CARDS="9")
     check("refused: CARDS=9", r.returncode != 0 and "CARDS must be 0..8" in r.stderr, r.stdout + r.stderr)
@@ -658,7 +682,7 @@ def terminal_checks(d, env, cli, started):
     r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
     check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga"]), ("host", ["fpga"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga", "run"]), ("host", ["fpga", "run"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -728,6 +752,8 @@ def engine_checks(d, env, cli):
           and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
     check("... --llama, with another window", begun("qwen", "--llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
     check("... --engine strata", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
+    check("... \"start strata\", \"start llama\" and --engine llama are the same", begun("strata")[1] == "strata run --port P" and begun("llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536"
+          and begun("qwen", "--engine", "llama")[1] == begun("qwen", "--llama")[1] == begun("llama.cpp")[1])
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
           and begun("qwen", "--engine", "rusting", "--gpu", "1")[1] == "rusting run --port P --main 1"
