@@ -2897,6 +2897,7 @@ bun-engine bench                  # tok/s of the running server
 | `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `llama build`, `download embed`, a model that runs |
+| `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](#idle-tools)) | nothing; the engine may come later |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -3366,6 +3367,43 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](logs/2026-12-29/INDEX.
 - **Missing:** the watts and the CPU's working time on a real card. `bin/bun-engine rusting load` shows both.
 
 </details>
+
+<a id="idle-tools"></a>
+### Using the quiet hours
+
+Tools for the time in which [nobody asks](#free-resources). None starts by itself. **Checked with stand-in servers only, not with an engine or a card.**
+
+**The front door: an address that is always there**
+
+```bash
+bin/bun-engine start rusting        # the engine, on port 8080
+bin/bun-engine start door           # in front of it, on port 8092
+```
+
+Point your programs at `http://127.0.0.1:8092/v1`. While the engine loads, restarts or is being tuned, a request waits at the door instead of failing.
+
+| The engine | What happens to a request |
+|---|---|
+| is ready | It goes on at once and unchanged, streams too. If the program hangs up, the engine stops working for it |
+| loads, or is away | It waits, 300 seconds at most (`--wait N`), then 503. A streamed one gets a comment line every 10 seconds, so that the program does not give up |
+| dies before its answer began | The request waits and is sent once more, not a third time |
+| dies in the middle of its answer | Nothing is sent again, or you would get half the answer twice. It breaks off, as without the door |
+
+- `GET /door` says how long nobody has asked for anything.
+- After the first comment line an answer has the status 200. An error then comes inside the stream.
+- `GET /health` at the door says `ok` while the engine is away too, because the door takes requests then.
+- **The pool is different:** it answers 503 at once for a model that is not loaded, so that a program can take another one. To let requests for the pool wait: `start door --engine http://127.0.0.1:8000`.
+- It listens on this PC only. With `Q4_HOST=0.0.0.0` it wants a [key](#several-users-on-one-card).
+
+**When was nothing to do?** `bin/bun-engine logs --day` says it in one line, here for [that day on the GTX 1660](#free-resources):
+
+```
+free     : 14.4 of 21.6 h, 4 pauses over 30 min (12.8 h), 120 shorter ones (1.5 h)
+```
+
+- It works for Strata and RustingStrata. Both write times in whole seconds, so gaps of up to one second do not count; counted with them it was 200 shorter pauses.
+- RustingStrata writes the time without the date. A pause of more than a day therefore looks shorter than it was.
+- `--json` (`benchmarks/server_day.py LOG --json`) has the same figures by length.
 
 ## 📏 Benchmarks
 
@@ -5533,7 +5571,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead door ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5573,6 +5611,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **`logs --day` also says [when nothing was to do](#idle-tools):** 14.4 of 21.6 hours on the GTX 1660's day, in one line and in `--json`.
+- **[A front door](#idle-tools)** (`start door`, port 8092): requests wait while the engine loads, restarts or is tuned, instead of failing. Checked with a stand-in, not with an engine.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
   Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
