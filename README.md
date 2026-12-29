@@ -5485,6 +5485,11 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[One build for all PCs](#one-build-for-all-pcs):** one compiles, the others fetch it through SSH.
 - **[`--model abliterated`](#abliterated)**, 15.5 GB, on one PC or two. **`Q4_HOST=0.0.0.0`** no longer answers 403 in the LAN ([#46](https://github.com/BenediktChlopik/bun-engine/issues/46), checked on the real server).
 
+**Security**
+
+- **Own engine's server:** a web page open in a browser on the same PC could use the model, read the answers and stop `bun-engine-server`. Not any more ([who may use it](docs/server.md#who-may-use-it)): other PCs now need
+  `API_KEY`, a page needs `--cors-origin`. After an update: `build-host`. The request handling was tested, not a run with the real model.
+
 **Research and docs**
 
 - **[StepJEPA repaired](research_notes/stepjepa/README.md#29-december-a-fault-found)** (thinking in vectors): 100 / 80 / 42 % right with 1 / 2 / 3 steps instead of 32 / 26 / 29 %, one seed, a tiny model. The comparison is the last step of `rusting tune`.

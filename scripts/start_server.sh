@@ -42,11 +42,14 @@ card_bdf() { for d in /sys/bus/pci/devices/*; do
     [[ "$(cat "$d/vendor" 2>/dev/null)" == 0x1172 && "$(cat "$d/device" 2>/dev/null)" == 0xe003 ]] && { basename "$d"; return; }
   done; return 1; }
 
+# the server wants its key here too; as a file, so that the key is not in curl's command line
+key_header() { local k="${API_KEY//\\/\\\\}"; [[ -z "$API_KEY" ]] || printf 'header = "Authorization: Bearer %s"\n' "${k//\"/\\\"}"; }
+
 case "$cmd" in
-  status) curl -fsS "http://127.0.0.1:$PORT/stats" || { echo "not running"; exit 1; }; echo; exit 0 ;;
+  status) curl -fsS -K <(key_header) "http://127.0.0.1:$PORT/stats" || { echo "not running"; exit 1; }; echo; exit 0 ;;
   stop)
     if running; then
-      curl -fsS -X POST "http://127.0.0.1:$PORT/admin/shutdown" >/dev/null 2>&1 || kill -TERM "$(cat "$STATE")"
+      curl -fsS -K <(key_header) -X POST "http://127.0.0.1:$PORT/admin/shutdown" >/dev/null 2>&1 || kill -TERM "$(cat "$STATE")"
       for _ in $(seq 1 90); do running || break; sleep 1; done
       running && { echo "still running"; exit 1; }
     fi
