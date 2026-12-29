@@ -1,0 +1,753 @@
+bun-engine: STRATA_READ_AHEAD=1, for a chat whose earlier thinking leaves it (chat_template_kwargs.preserve_thinking false, --preserve-thinking false,
+or a program that does not send it back). With the user's next message the thinking of the whole turn before it, often a long loop of tool calls,
+is gone from the prompt at once. The cached state holds it, and a recurrent state cannot be cut, so everything behind the first of that thinking is
+read again while the user waits: minutes on a small card. Two things against it:
+  1. The state where the user's message ended, before any thinking of the turn, stays as a checkpoint until the user's next message, however many
+     tool calls follow, also while another chat has the slot (then in RAM beside the parked chat). One state, about 66 MB with Qwen4, of --cache-ram.
+     The engine's own points are the last reply, and with STRATA_KEEP_TURNS the last two requests.
+  2. When a reply ends without a tool call the next prompt is known up to the words of the next message. After a second in which nothing was asked
+     it is read, from that checkpoint on, with the same tokens that would be read later. A request of any kind ends it behind the piece being read;
+     what was read stays, and it goes on once that request is answered. The first message of a chat says nothing yet about a program that leaves
+     the thinking out; from the second one on it is known.
+N above 1: only when N tokens or more would be read (1: 256). A guess that was wrong (the program sends the thinking after all) costs what a
+missing cache costs: the turn is read again from the checkpoint. Not with --rpc, pictures or other templates than ChatML.
+From papers and code: a point at the last real user message as in llama.cpp (MIT, tools/server); reading in idle time as in Speculative
+Pre-Positioning (arXiv 2606.29565). Sources: reports/Erhaltenes Denken ohne Neulesen.md (German). The code is ours.
+Off unless asked; `rusting run` sets it for Qwen4. For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next
+to this patch; the patch is under the same licence). Run with a tiny model on a simulated card only (tests/standin_cuda/run.py ahead).
+
+diff --git a/src/ahead.rs b/src/ahead.rs
+new file mode 100644
+index 00000000..8cb532d6
+--- /dev/null
++++ b/src/ahead.rs
+@@ -0,0 +1,173 @@
++//! bun-engine, `STRATA_READ_AHEAD=1`: what the next message of a chat makes the server read again is read while nobody waits.
++//!
++//! With `preserve_thinking: false`, or with a program that leaves the thinking out, the thinking of a whole turn (often a long loop of tool
++//! calls) disappears from the chat as soon as the next user message comes. The cached state holds that thinking, so the prompt only goes on
++//! from before the first of it, and the chat stands still while everything behind is read again. But once the last answer of the turn is
++//! written, the shorter chat is known up to the words of the next message. So it is read then, piece by piece, and the first request that
++//! comes ends it behind the piece being read; what was read stays (as with `gone`). It is the prompt that would be read later anyway, with
++//! the same tokens; a request that has other tokens starts from what it shares, as always.
++//!
++//! The place where the user's message ended, before the first thinking of the turn, is kept as a state (`GpuModel::query`), however long the
++//! loop of tool calls becomes. Without it the chat goes back to whatever state happens to be older.
++use crate::chat::Msg;
++use crate::replies::{END, Span};
++use std::collections::HashSet;
++use std::sync::{LazyLock, Mutex};
++use std::time::Duration;
++
++/// Fewer new tokens than this are not worth it: `STRATA_READ_AHEAD=N` with N above 1, else 256. 0: off.
++fn setting() -> usize {
++    static ASKED: LazyLock<usize> = LazyLock::new(|| std::env::var("STRATA_READ_AHEAD").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
++    *ASKED
++}
++pub fn asked() -> bool { setting() > 0 }
++pub fn least() -> usize { if setting() > 1 { setting() } else { 256 } }
++
++/// So long nothing may have been asked before it starts: programs often ask for a title right behind an answer.
++pub const QUIET: Duration = Duration::from_secs(1);
++
++/// The chat as its next prompt will have it, up to the words of the next message.
++#[derive(Default)]
++pub struct Ahead {
++    /// The text, how much of it is history, the text of the system's part, and the replies that have the model's own tokens.
++    pub text: String,
++    pub history: usize,
++    pub system: String,
++    pub spans: Vec<Span>,
++    /// Its tokens (`cut`): `keep` of history, `sys` of the system's part.
++    pub ids: Vec<u32>,
++    pub sys: usize,
++    pub keep: usize,
++    /// Whose chat it is.
++    pub owner: u64,
++    pub cvec: bool,
++}
++
++impl Ahead {
++    /// The tokens, as a request with this text gets them. Done once the answer is out. False: there is nothing to read.
++    pub fn cut(&mut self, tokens: impl Fn(&str) -> anyhow::Result<Vec<u32>>) -> bool {
++        let part = |t: &str| crate::replies::encode(t, &self.spans, &tokens);
++        let (Ok(ids), Ok(history), Ok(system)) = (part(&self.text), part(&self.text[..self.history]), tokens(&self.system)) else { return false };
++        if history.is_empty() || history.len() >= ids.len() || !ids.starts_with(&history) { return false; }
++        self.sys = if history.starts_with(&system) { system.len() } else { 0 };
++        (self.keep, self.ids) = (history.len(), ids);
++        true
++    }
++
++    /// Whether the prompt `ids` belongs to this chat: then it is what came next, whether it was guessed right or not. Another chat with
++    /// the same system prompt shares less.
++    pub fn answered_by(&self, ids: &[u32], owner: u64) -> bool {
++        let same = self.ids[..self.keep].iter().zip(ids).take_while(|(a, b)| a == b).count();
++        owner == self.owner && same > self.sys + (self.keep - self.sys) / 4
++    }
++}
++
++/// The chats that wait to be read ahead. A few: beside the chat itself, what its program asks in between (a title) may end a turn, too.
++#[derive(Default)]
++pub struct Plans(pub Vec<Ahead>);
++
++impl Plans {
++    /// The prompt `ids` has come: its chat, if it is here, went on.
++    pub fn came(&mut self, ids: &[u32], owner: u64) { self.0.retain(|a| !a.answered_by(ids, owner)); }
++    pub fn add(&mut self, a: Ahead) {
++        self.came(&a.ids, a.owner);
++        self.0.insert(0, a);
++        self.0.truncate(4);
++    }
++}
++
++/// The error with which `between` ends the reading: a request has come.
++#[derive(Debug)]
++pub struct Asked;
++
++impl std::fmt::Display for Asked {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("a request came") }
++}
++
++impl std::error::Error for Asked {}
++
++/// The keys (and models) whose program leaves earlier thinking out.
++static LEAVES_OUT: LazyLock<Mutex<HashSet<(u64, u64)>>> = LazyLock::new(Default::default);
++
++/// Whether the program behind `of` leaves the thinking of earlier replies out, by the replies in its prompt that this server wrote (`spans`
++/// of `Replies::find` with `restore`). A prompt without any says nothing: then what the last one said counts.
++pub fn leaves_out(of: (u64, u64), spans: &[Span]) -> bool {
++    let mut known = LEAVES_OUT.lock().unwrap();
++    if spans.iter().any(|s| s.restored) { known.insert(of); } else if !spans.is_empty() { known.remove(&of); }
++    known.contains(&of)
++}
++
++/// The next prompt's text up to the words of the user's message, and the length of the history in it. `chat`: the messages so far and the
++/// reply. `drop`: their thinking is left out by the program. `print`: the template, without the header of a new reply.
++pub fn next_prompt(mut chat: Vec<Msg>, drop: bool, print: impl Fn(&[Msg]) -> Option<String>) -> Option<(String, usize)> {
++    const WORDS: &str = "read-ahead";
++    if drop { for m in &mut chat { m.reasoning = None; } }
++    chat.push(Msg::new("user", WORDS));
++    let text = print(&chat)?;
++    // ChatML only: there the end of a turn is one token, so what is before the next header is cut into the same tokens whatever follows.
++    let words = text.rfind(WORDS)?;
++    let head = text[..words].strip_suffix("<|im_start|>user\n")?;
++    if !head.ends_with(&format!("{END}\n")) { return None; }
++    let n = head.len();
++    Some((text[..words].to_string(), n))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::chat::Template;
++
++    fn reply(thought: &str, words: &str) -> Msg { Msg { reasoning: Some(thought.into()), ..Msg::new("assistant", words) } }
++
++    /// Every way a next message can come: what was read ahead is the start of its prompt, and its history holds the history read.
++    #[test]
++    fn the_next_prompt_starts_with_what_was_read_ahead() {
++        let t = Template::Qwen4 { effort: None };
++        let print = |m: &[Msg], preserve, generate| t.prompt(None, m, &[], true, preserve, generate).ok();
++        let turn = [Msg::new("system", "Be brief."), Msg::new("user", "Look."), reply("a file first", "I look."), Msg::new("tool", "42 lines"), reply("now I know", "It is long.")];
++        for (preserve, drop) in [(false, false), (false, true), (true, true), (true, false)] {
++            let (text, n) = next_prompt(turn.to_vec(), drop, |m| print(m, preserve, false)).unwrap();
++            assert!(text[..n].ends_with("<|im_end|>\n"));
++            let mut sent = turn.to_vec();
++            if drop { for m in &mut sent { m.reasoning = None; } }
++            for words in ["Shorten it.", "read-ahead", " x\n"] {
++                let chat = [&sent[..], &[Msg::new("user", words)]].concat();
++                assert!(print(&chat, preserve, true).unwrap().starts_with(&text), "preserve {preserve}, drop {drop}, {words:?}");
++                assert!(print(&chat, preserve, false).unwrap().starts_with(&text[..n]));
++            }
++            assert_eq!(text.contains("now I know"), preserve && !drop);
++        }
++    }
++
++    /// The words of the made-up message may be anywhere in the chat; another template is left alone.
++    #[test]
++    fn only_the_last_message_counts() {
++        let t = Template::Qwen4 { effort: None };
++        let chat = vec![Msg::new("user", "read-ahead"), reply("why", "read-ahead")];
++        let (text, n) = next_prompt(chat.clone(), false, |m| t.prompt(None, m, &[], true, true, false).ok()).unwrap();
++        assert!(text[..n].contains("why") && text.matches("read-ahead").count() == 2);
++        assert!(next_prompt(chat.clone(), false, |m| Some(m.iter().map(|x| format!("[{}]{}", x.role, x.content)).collect())).is_none());
++        assert!(next_prompt(chat, false, |_| None).is_none());
++    }
++
++    #[test]
++    fn it_ends_when_its_chat_goes_on() {
++        let mut a = Ahead { text: "ssabcdefghu:".into(), history: 10, system: "ss".into(), owner: 3, ..Default::default() };
++        let cut = |t: &str| anyhow::Ok(t.chars().map(u32::from).collect::<Vec<_>>());
++        assert!(a.cut(cut) && (a.sys, a.keep, a.ids.len()) == (2, 10, 12));
++        let same = |t: &str, owner| a.answered_by(&cut(t).unwrap(), owner);
++        assert!(same("ssabcdefghu:more", 3) && same("ssabcXX", 3) && !same("ssabcdefghu:more", 4) && !same("ssother", 3) && !same("", 3));
++        assert!(!Ahead { text: "ab".into(), history: 2, ..Default::default() }.cut(cut));
++    }
++
++    #[test]
++    fn a_program_shows_what_it_does_with_the_thinking() {
++        let of = (77, 1);
++        let span = |restored| Span { from: 0, to: 1, ids: vec![1].into(), restored };
++        assert!(!leaves_out(of, &[]));
++        assert!(leaves_out(of, &[span(false), span(true)]));
++        assert!(leaves_out(of, &[]) && !leaves_out((78, 1), &[]));
++        assert!(!leaves_out(of, &[span(false)]));
++        assert!(!leaves_out(of, &[]));
++    }
++}
+diff --git a/src/gone.rs b/src/gone.rs
+index 9e79e6a0..7c49741c 100644
+--- a/src/gone.rs
++++ b/src/gone.rs
+@@ -48,7 +48,7 @@ fn is_chat(q: &anyhow::Result<Request>) -> bool {
+ /// The queue's two ends. `open` counts the open requests; a request that leaves the queue without an answer is taken off it.
+ pub fn queue(open: Arc<AtomicUsize>, on: bool) -> (Entry, Queue) {
+     let (tx, rx) = channel();
+-    (Entry { tx, open: open.clone(), on }, Queue { rx, open })
++    (Entry { tx, open: open.clone(), on }, Queue { rx, open, seen: Default::default() })
+ }
+ 
+ #[derive(Clone)]
+@@ -76,7 +76,8 @@ impl Entry {
+     }
+ }
+ 
+-pub struct Queue { rx: Receiver<Arc<Place>>, open: Arc<AtomicUsize> }
++/// `seen`: the first request in it, once `waits` has looked.
++pub struct Queue { rx: Receiver<Arc<Place>>, open: Arc<AtomicUsize>, seen: Mutex<Option<Arc<Place>>> }
+ 
+ impl Queue {
+     /// The request in this place, unless its client has left.
+@@ -88,11 +89,22 @@ impl Queue {
+         None
+     }
+ 
++    /// bun-engine, `STRATA_READ_AHEAD`: whether a request is there. It stays in its place.
++    pub fn waits(&self) -> bool {
++        let mut seen = self.seen.lock().unwrap();
++        if seen.is_none() { *seen = self.rx.try_recv().ok(); }
++        seen.is_some()
++    }
++
++    fn seen(&self) -> Option<Waits> { self.take(&*self.seen.lock().unwrap().take()?) }
++
+     pub fn recv_timeout(&self, wait: Duration) -> Result<Waits, RecvTimeoutError> {
++        if let Some(w) = self.seen() { return Ok(w); }
+         loop { if let Some(w) = self.take(&*self.rx.recv_timeout(wait)?) { return Ok(w); } }
+     }
+ 
+     pub fn try_recv(&self) -> Result<Waits, TryRecvError> {
++        if let Some(w) = self.seen() { return Ok(w); }
+         loop { if let Some(w) = self.take(&*self.rx.try_recv()?) { return Ok(w); } }
+     }
+ }
+@@ -156,6 +168,22 @@ mod tests {
+         assert_eq!(q.recv_timeout(Duration::from_secs(5)).err(), Some(RecvTimeoutError::Disconnected));
+     }
+ 
++    /// Who looks whether somebody waits takes nobody's place, and the order stays.
++    #[test]
++    fn a_look_at_the_queue_leaves_it_as_it_is() {
++        let open = Arc::new(AtomicUsize::new(0));
++        let (e, q) = queue(open.clone(), false);
++        assert!(!q.waits());
++        let far: Vec<_> = (0..3).map(|i| { let (c, s) = pair(); enter(&e, s, "/v1/chat/completions", i, None).join().unwrap(); c }).collect();
++        assert!(q.waits() && q.waits());
++        assert_eq!(q.try_recv().unwrap().2, 0);
++        assert!(q.waits());
++        assert_eq!(q.recv_timeout(Duration::from_secs(5)).unwrap().2, 1);
++        assert_eq!(q.try_recv().unwrap().2, 2);
++        assert!(!q.waits() && q.try_recv().is_err() && open.load(Relaxed) == 3);
++        drop(far);
++    }
++
+     #[test]
+     fn without_the_switch_the_queue_is_as_before() {
+         let open = Arc::new(AtomicUsize::new(0));
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 3271cfdb..740c24c8 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -399,8 +399,8 @@ static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std:
+ fn share_min() -> usize { (*CKPT_EVERY).min(512) }
+ 
+ /// A state inside a prompt that is still in its slot's K/V: the recurrent buffers, in RAM or in a file.
+-/// `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`).
+-struct Checkpoint { state: Parked, file: Option<CheckpointFile>, turn: bool }
++/// `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`). `query`: where the user's last message ended (`STRATA_READ_AHEAD`).
++struct Checkpoint { state: Parked, file: Option<CheckpointFile>, turn: bool, query: bool }
+ 
+ impl std::ops::Deref for Checkpoint { type Target = Parked; fn deref(&self) -> &Parked { &self.state } }
+ 
+@@ -1276,6 +1276,10 @@ pub struct GpuModel<'a> {
+     parked: Vec<Parked>,
+     // Only the recurrent state. KV rows belong to the live text prefix.
+     branches: Vec<Checkpoint>,
++    /// bun-engine, `STRATA_READ_AHEAD`: the prompt to be read ends with a message of the user, not with the result of a tool.
++    pub query: bool,
++    /// Those states (`Checkpoint::query`) of chats that are parked: their rows are the first ones of the parked chat's.
++    away: Vec<Checkpoint>,
+     /// Whose request `prefill_cached` serves (an API key's number): it reuses only states of the same owner, so one
+     /// key cannot learn from the cached-token count or the response time what another key sent.
+     pub owner: u64,
+@@ -2700,7 +2704,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+@@ -3062,7 +3066,9 @@ impl<'a> GpuModel<'a> {
+         if by != owner { return 0; }
+         if ids.starts_with(saved) { return saved.len(); }
+         let (kept, sys, sys_by) = if s == self.cur { (self.reply_kept, &self.sys, self.sys_owner) } else { (self.seqs[s].reply_kept, &self.seqs[s].sys, self.seqs[s].sys_owner) };
+-        sys.as_ref().filter(|x| kept && sys_by == owner && saved.starts_with(&x.3) && ids.starts_with(&x.3)).map_or(0, |x| x.3.len())
++        let stash = sys.as_ref().filter(|x| kept && sys_by == owner && saved.starts_with(&x.3) && ids.starts_with(&x.3)).map_or(0, |x| x.3.len());
++        let marks = if s == self.cur { &self.branches } else { &self.seqs[s].branches };
++        marks.iter().filter(|b| b.query && b.owner == owner && saved.starts_with(&b.ids) && ids.starts_with(&b.ids)).map(|b| b.ids.len()).fold(stash, usize::max)
+     }
+ 
+     /// bun-engine, `STRATA_KEEP_TURNS`: `keep_reply` for the reply `fed` that slot `s` has just written with plain steps.
+@@ -4686,7 +4692,7 @@ impl<'a> GpuModel<'a> {
+     /// bun-engine: the host memory of all parked states; rows that two of them share count once.
+     fn parked_bytes(&self) -> usize {
+         let mut seen = Default::default();
+-        self.parked.iter().map(|p| p.bytes_beside(&mut seen)).sum()
++        self.parked.iter().map(|p| p.bytes_beside(&mut seen)).sum::<usize>() + self.away.iter().map(|p| p.bytes() + p.ids.len() * 4).sum::<usize>()
+     }
+ 
+     fn trim_branches(&mut self) {
+@@ -4696,10 +4702,11 @@ impl<'a> GpuModel<'a> {
+         let most = if CKPT_DIR.is_some() { 32 } else { 8 };
+         while self.branches.len() > most || bytes > room && !self.branches.is_empty() {
+             // Preserve coverage of early and late edits even on very long prompts.
+-            let i = (0..self.branches.len().saturating_sub(1)).min_by_key(|&i| {
++            // Where the user's message ended stays: the next one may take the chat back there, however many calls lie between.
++            let i = (0..self.branches.len().saturating_sub(1)).filter(|&i| !self.branches[i].query).min_by_key(|&i| {
+                 let left = if i == 0 { 0 } else { self.branches[i - 1].ids.len() };
+                 self.branches[i + 1].ids.len() - left
+-            }).unwrap_or(0);
++            }).or_else(|| self.branches.iter().position(|b| !b.query)).unwrap_or(0);
+             let p = self.branches.remove(i);
+             bytes -= p.bytes() + p.ids.len() * 4;
+         }
+@@ -4722,10 +4729,66 @@ impl<'a> GpuModel<'a> {
+         let bytes = n * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
+         if bytes + self.parked_bytes() > self.cache_ram { return Ok(()); }
+         let old = self.branches.iter().filter(|b| b.turn).count();
+-        if old >= TURNS && let Some(i) = self.branches.iter().position(|b| b.turn) { self.branches.remove(i); }
++        if old >= TURNS && let Some(i) = self.branches.iter().position(|b| b.turn) {
++            if self.branches[i].query { self.branches[i].turn = false; } else { self.branches.remove(i); }
++        }
+         self.push_branch(true)
+     }
+ 
++    /// bun-engine, `STRATA_READ_AHEAD`: the saved state, behind the user's message, stays as a checkpoint until the user's next one, in
++    /// place of the one before. All thinking of the turn lies behind it.
++    fn keep_query(&mut self) -> anyhow::Result<()> {
++        let n = self.saved_ids.len();
++        if !crate::ahead::asked() || self.cache_ram == 0 || n == 0 || self.saved_pos != n || self.windowed(self.cur) || !self.rpc.is_empty() { return Ok(()); }
++        self.branches.retain(|b| !b.query || b.turn || b.ids.len() == n);
++        for b in &mut self.branches { b.query = false; }
++        if self.branches.last().is_none_or(|b| b.ids.len() != n) {
++            let bytes = n * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
++            if bytes + self.parked_bytes() > self.cache_ram { return Ok(()); }
++            self.push_branch(false)?;
++        }
++        if let Some(b) = self.branches.last_mut().filter(|b| b.ids.len() == n) { b.query = true; }
++        Ok(())
++    }
++
++    /// The checkpoint of `keep_query`, if this slot's chat is about to make room for the prompt `ids` of another one.
++    fn query_leaves(&mut self, ids: &[u32]) -> Option<Checkpoint> {
++        let i = self.branches.iter().position(|b| b.query && self.saved_ids.starts_with(&b.ids) && !ids.starts_with(&b.ids))?;
++        Some(self.branches.remove(i))
++    }
++
++    /// ... and once that chat is parked. It is of use only as long as the chat's rows are.
++    fn put_away(&mut self, q: Option<Checkpoint>) {
++        const CHATS: usize = 3;
++        self.away.splice(0..0, q);
++        let parked = &self.parked;
++        self.away.retain(|q| parked.iter().any(|p| p.owner == q.owner && p.cvec == q.cvec && p.ids.starts_with(&q.ids)));
++        self.away.truncate(CHATS);
++    }
++
++    /// The longest state of `put_away` that `ids` goes on from and that is longer than `floor`: its place, that of its parked chat, tokens.
++    fn away_state(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, usize, usize)> {
++        self.away.iter().enumerate().filter(|(_, q)| q.ids.len() > floor && q.owner == own && q.cvec == cv && ids.starts_with(&q.ids))
++            .filter_map(|(k, q)| Some((k, self.parked.iter().position(|p| p.owner == own && p.cvec == cv && p.ids.starts_with(&q.ids) && self.parked_fits(p))?, q.ids.len())))
++            .max_by_key(|x| x.2)
++    }
++
++    /// Take parked chat `i` back and go to its state `k` of `put_away`.
++    fn unpark_query(&mut self, k: usize, i: usize) -> anyhow::Result<usize> {
++        let q = self.away.remove(k);
++        self.unpark(i)?;
++        self.branches = vec![q];
++        self.rewind_branch(0)
++    }
++
++    /// A parked chat has come back into this slot: so does its state of `put_away`.
++    fn query_returns(&mut self) {
++        if let Some(k) = self.away.iter().position(|q| q.owner == self.saved_owner && q.cvec == self.saved_cvec && self.saved_ids.starts_with(&q.ids)) {
++            let q = self.away.remove(k);
++            self.branches = vec![q];
++        }
++    }
++
+     /// The saved state as this slot's last checkpoint.
+     fn push_branch(&mut self, turn: bool) -> anyhow::Result<()> {
+         let mut parts = vec![];
+@@ -4740,7 +4803,7 @@ impl<'a> GpuModel<'a> {
+                 Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
+             }
+         }
+-        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }, file, turn });
++        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }, file, turn, query: false });
+         self.trim_branches();
+         Ok(())
+     }
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index b94b02be..f4e19c3b 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -783,7 +783,8 @@ impl GpuModel<'_> {
+         -> anyhow::Result<(Vec<f32>, usize)> {
+         let r = self.prefill_cached_body(tokens, sys, keep, between);
+         (self.pf_total, self.pf_new) = (0, 0);
+-        if r.as_ref().is_err_and(|e| e.is::<crate::gone::ClientGone>()) {
++        if r.as_ref().is_err_and(|e| e.is::<crate::gone::ClientGone>() || e.is::<crate::ahead::Asked>()) {
++            if r.as_ref().is_err_and(|e| e.is::<crate::gone::ClientGone>()) { crate::say!("the client left: {} of {} prompt tokens read", self.pos, tokens.len()); }
+             self.keep_read(tokens, keep)?;
+             if self.pf_end()? { self.adapt_experts()?; }
+         } else if r.is_err() { let _ = self.pf_end(); }
+@@ -795,10 +796,10 @@ impl GpuModel<'_> {
+     pub fn may_stop(&self) -> bool { !self.mid_wave && self.rpc.is_empty() }
+ 
+     /// bun-engine, `STRATA_DROP_GONE`: what was read of `tokens` before the client left becomes the saved state, from which the next try goes on.
++    /// `STRATA_READ_AHEAD`: the same when a request ends the reading ahead.
+     /// Without that a program that gives up after a few minutes and asks again would never get past them.
+     fn keep_read(&mut self, tokens: &[u32], keep: usize) -> anyhow::Result<()> {
+         let n = self.pos;
+-        crate::say!("the client left: {n} of {} prompt tokens read", tokens.len());
+         if n == 0 || n > keep || self.windowed(self.cur) { return Ok(()); }
+         self.save_state()?;
+         (self.saved_ids, self.saved_owner, self.saved_cvec) = (tokens[..n].to_vec(), self.owner, self.cvec_enabled());
+@@ -809,13 +810,13 @@ impl GpuModel<'_> {
+     /// bun-engine: `prefill_cached` for a short prompt in slot `slot` while a longer one of another slot is being read,
+     /// from its `between`: with the buffer that one has, which stays as it is, as do the experts' places.
+     pub fn prefill_nested(&mut self, slot: usize, owner: u64, tokens: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+-        let (cur, own, new, all_cpu) = (self.cur, self.owner, self.pf_new, self.pf_all_cpu);
++        let (cur, own, new, all_cpu, query) = (self.cur, self.owner, self.pf_new, self.pf_all_cpu, std::mem::take(&mut self.query));
+         self.use_slot(slot);
+         self.owner = owner;
+         self.pf_nested = true;
+         let r = self.prefill_cached_body(tokens, sys, keep, &mut |_| Ok(()));
+         self.pf_nested = false;
+-        (self.pf_new, self.pf_all_cpu) = (new, all_cpu);
++        (self.pf_new, self.pf_all_cpu, self.query) = (new, all_cpu, query);
+         self.use_slot(cur);
+         self.owner = own;
+         r
+@@ -877,6 +878,7 @@ impl GpuModel<'_> {
+                 crate::say!("warning: could not save prompt cache: {e:#}");
+             }
+         }
++        if std::mem::take(&mut self.query) && self.saved_ids.len() == keep { self.keep_query()?; }
+         let logits = self.prefill_with(&tokens[keep..], between)?;
+         let resting = !self.pf_nested && self.pf_end().unwrap_or_else(|e| { crate::say!("prefill buffer: {e:#}; the reply runs with the buffer it has"); false });
+         if resting { if let Err(e) = self.adapt_experts() { crate::say!("prefill buffer: {e:#}; the experts stay where they are"); } }
+@@ -915,12 +917,18 @@ impl GpuModel<'_> {
+             && tokens[..keep].starts_with(&b.ids));
+         let here = branch.map_or(floor, |i| self.branches[i].ids.len());
+         let far = self.other_slot(&tokens[..keep], own, cv, here + super::share_min() - 1);
++        // bun-engine, `STRATA_READ_AHEAD`: the chat that was here takes the state behind its user's message with it, and one that comes back
++        // without its thinking goes on from there.
++        let leaves = self.query_leaves(&tokens[..keep]);
++        let away = self.away_state(&tokens[..keep], own, cv, far.map_or(here, |(.., n)| n));
+         let mut copied = false;
+-        if let Some((s, b, n)) = far {
++        if let Some((s, b, n)) = far.filter(|_| away.is_none()) {
+             copied = self.copy_slot(s, b)?;
+             crate::detail!("cache_begin: {n} tokens of slot {s} {}", if copied { "copied" } else { "do not fit into cache_ram" });
+         }
+-        let reused = if let Some((.., n)) = far.filter(|_| copied) {
++        let reused = if let Some((k, i, _)) = away {
++            self.unpark_query(k, i)?
++        } else if let Some((.., n)) = far.filter(|_| copied) {
+             self.sys = None;
+             n
+         } else if let Some(i) = branch {
+@@ -929,6 +937,7 @@ impl GpuModel<'_> {
+             let copy = self.parked[i].sys.then(|| self.parked[i].clone());
+             self.unpark(i)?;
+             if let Some(c) = copy { self.insert_parked(c); }
++            self.query_returns();
+             n
+         } else if extends {
+             self.restore_state()?;
+@@ -944,12 +953,13 @@ impl GpuModel<'_> {
+             self.reset()?;
+             0
+         };
++        self.put_away(leaves);
+         self.branches.retain(|b| b.ids.len() <= reused && b.owner == own && b.cvec == cv);
+         self.reply_kept = false;
+         if reused > 0 && self.saved_ids.len() == reused { self.keep_turn()?; }
+         // The stash stays valid while its KV entries do: this prompt rewrites them only past `reused`. A parked state
+         // brings its own KV, which may have been computed in other chunks.
+-        if best.is_some() || stashed == 0 && self.sys.as_ref().is_some_and(|s| reused < s.3.len()) { self.sys = None; }
++        if best.is_some() || away.is_some() || stashed == 0 && self.sys.as_ref().is_some_and(|s| reused < s.3.len()) { self.sys = None; }
+         crate::detail!("cache_begin: reused {reused} of keep {keep}");
+         Ok(reused)
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index ee658e86..444fa7bf 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -40,6 +40,7 @@ pub mod run_ahead;
+ pub mod replies;
+ pub mod shelf;
+ pub mod gone;
++pub mod ahead;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/main.rs b/src/main.rs
+index d9584ec0..73902de9 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,7 +1,7 @@
+ use clap::{Args, Parser, Subcommand};
+ use anyhow::Context;
+ mod score;
+-use rusting_strata::{spark, memory, replies, gone, loop_guard};
++use rusting_strata::{spark, memory, replies, gone, loop_guard, ahead};
+ use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
+ use std::cell::RefCell;
+ use std::process::{Command, Stdio};
+@@ -6210,7 +6210,8 @@ fn finish_openai_text(
+ fn answer(s: &str) -> String { s.rsplit_once("</think>").map_or(s, |x| x.1).trim().to_string() }
+ 
+ /// A model `serve` has loaded.
+-struct Loaded<'a> { r: Runner<'a>, tok: &'a Tokenizer, tpl: Template, jinja: Option<&'a Jinja>, name: String, target: ModelTarget }
++/// `ahead`: bun-engine, what may be read while nothing is asked (`STRATA_READ_AHEAD`).
++struct Loaded<'a> { r: Runner<'a>, tok: &'a Tokenizer, tpl: Template, jinja: Option<&'a Jinja>, name: String, target: ModelTarget, ahead: ahead::Plans }
+ 
+ /// A model of `serve --router`, its file found (`resolve_model`).
+ struct Routed { alias: String, path: PathBuf, engine: Engine, ctx_given: bool, device_given: bool, forced: Vec<String> }
+@@ -6241,6 +6242,32 @@ impl ModelTarget {
+     }
+ }
+ 
++/// bun-engine, `STRATA_READ_AHEAD`: read what the next prompts of the chats in `plans` will start with, the one with the most to read first, into
++/// the slot that has the most of it (`used`: when each was last used). `come`: whether something is asked, which ends it behind the piece being
++/// read; what was read stays, and so does the plan.
++fn read_ahead(g: &mut GpuModel, plans: &mut ahead::Plans, used: &[u64], come: &dyn Fn() -> bool) {
++    // A worker (`--rpc`) is ahead of this machine: a prompt cannot be ended there.
++    if !g.may_stop() { plans.0.clear(); }
++    while !plans.0.is_empty() && !come() {
++        let left = |a: &ahead::Ahead| a.keep - g.known_prefix(&a.ids[..a.keep], a.owner);
++        let Some(i) = (0..plans.0.len()).filter(|&i| left(&plans.0[i]) >= ahead::least() && plans.0[i].ids.len() < g.ctx()).max_by_key(|&i| left(&plans.0[i])) else { plans.0.clear(); return };
++        let a = plans.0.swap_remove(i);
++        if let Some(sl) = (0..used.len()).max_by_key(|&s| (g.slot_prefix(s, &a.ids[..a.keep], a.owner), std::cmp::Reverse(used[s]))) { g.use_slot(sl); }
++        let t = Instant::now();
++        (g.owner, g.query) = (a.owner, false);
++        #[cfg(feature = "cvec")]
++        if g.has_cvec() && let Err(e) = g.set_cvec_enabled(a.cvec) { say!("read ahead: {e:#}"); continue; }
++        match g.prefill_cached_with(&a.ids, a.sys, a.keep, &mut |g| if come() && g.may_stop() { Err(ahead::Asked.into()) } else { Ok(()) }) {
++            Ok((_, had)) => say!("read ahead: {} of {} tokens in {:.0} s, for the chat's next message (its earlier thinking is left out)", a.keep - had.min(a.keep), a.keep, t.elapsed().as_secs_f64()),
++            Err(e) if e.is::<ahead::Asked>() => {
++                say!("read ahead: something was asked after {:.0} s; {} of {} tokens are known", t.elapsed().as_secs_f64(), g.known_prefix(&a.ids[..a.keep], a.owner), a.keep);
++                plans.0.push(a);
++            }
++            Err(e) => { say!("read ahead: {e:#}"); serve::exit_if_gpu_dead(&e); let _ = g.reset(); }
++        }
++    }
++}
++
+ /// What `serve` keeps across model loads.
+ struct Serving {
+     /// Complete requests, with their key's place when `--max-per-key` counts it (freed once answered).
+@@ -6330,6 +6357,12 @@ impl Serving {
+             let (c, q, i, hold) = match parked.map_or_else(|| rx.recv_timeout(Duration::from_millis(200)), Ok) {
+                 Ok(x) => x,
+                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if self.stopped() => { say!("stopped"); return Next::Stop }
++                // bun-engine, `STRATA_READ_AHEAD`: a request of any kind ends it, and it goes on once that is answered.
++                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if last.elapsed() >= ahead::QUIET && let Some(l) = l.as_deref_mut() && !l.ahead.0.is_empty() && !self.stop.load(Relaxed) => {
++                    if let Runner::Gpu(g) = &mut l.r { read_ahead(g, &mut l.ahead, &[], &|| rx.waits() || self.stop.load(Relaxed)); } else { l.ahead.0.clear(); }
++                    if l.ahead.0.is_empty() { last = Instant::now(); }
++                    continue;
++                }
+                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if l.is_some() && self.idle.lock().unwrap().is_some_and(|d| last.elapsed() >= d) => return Next::Idle,
+                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Next::Stop,
+@@ -6346,6 +6379,7 @@ impl Serving {
+             let res = handle(c, q, l.as_deref_mut(), e, self, i, &mut next);
+             self.waiting.fetch_sub(1, Relaxed);
+             if chat { last = Instant::now(); }
++            if let Some(l) = l.as_deref_mut() && let Some(mut a) = l.ahead.0.pop_if(|a| a.ids.is_empty()) && a.cut(|t| l.tok.encode(t)) { l.ahead.add(a); }
+             if let Err(e) = res { say!("request {i}: {e:#}"); serve::exit_if_gpu_dead(&e); }
+             if let Some(action) = next { return match action { Action::Load(p, w) => Next::Load(p, w), Action::Unload(w) => Next::Unload(w) }; }
+         }
+@@ -6430,7 +6464,7 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
+ enum Job {
+     /// `prefill_cached` in a free slot; answers the logits, the tokens reused, the slot and when the prefill began.
+     /// `gone` is set when the client leaves while the chat waits for a slot; the chat is then dropped.
+-    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
++    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, query: bool, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// `prefill_image_with` in a free slot, answered as `Chat`.
+     Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
+@@ -6439,6 +6473,8 @@ enum Job {
+     Step { slot: usize, token: u32, logits: bool, draft: Option<(Box<Sampler>, usize)>, back: std::sync::mpsc::Sender<anyhow::Result<Stepped>> },
+     /// bun-engine, `STRATA_KEEP_TURNS`: the reply that a slot has just written, for its next turn (`GpuModel::keep_slot_reply`).
+     Keep { slot: usize, fed: Vec<u32>, drop: usize },
++    /// bun-engine, `STRATA_READ_AHEAD`: what the chat that has just ended a turn will start its next prompt with.
++    Ahead(Box<ahead::Ahead>),
+     /// The request is done with its slot.
+     Done(usize),
+     /// `POST /slots/{id}` (`slot_action`), refused while a request holds the slot.
+@@ -6475,13 +6511,14 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
+ /// A request's handle on the model under `--parallel`; dropping it frees the slot.
+ /// `conn` is the request's connection, watched while the chat waits for a slot; `started` is when the model took
+ /// the chat, after that wait.
+-struct Client { tx: std::sync::mpsc::Sender<Job>, slot: Option<usize>, owner: u64, #[cfg(feature = "cvec")] cvec: bool, conn: Option<TcpStream>, started: Option<Instant>, drafts: bool }
++struct Client { tx: std::sync::mpsc::Sender<Job>, slot: Option<usize>, owner: u64, #[cfg(feature = "cvec")] cvec: bool, conn: Option<TcpStream>, started: Option<Instant>, drafts: bool, /** `GpuModel::query`. */ query: bool }
+ 
+ impl Client {
+     fn chat(&mut self, ids: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let ids = ids.to_vec();
+         #[cfg(feature = "cvec")] let cvec = self.cvec;
+-        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
++        let query = self.query;
++        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, query, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
+     }
+     fn chat_image(&mut self, p: &vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let (p, embs, hashes) = (p.clone(), embs.to_vec(), hashes.to_vec());
+@@ -6572,6 +6609,8 @@ struct Sched {
+     landed: Option<Instant>,
+     half: Duration,
+     hold: Duration,
++    /// bun-engine: `Job::Ahead`.
++    ahead: ahead::Plans,
+ }
+ 
+ impl Sched {
+@@ -6617,6 +6656,7 @@ impl Sched {
+                 Job::Step { slot, token, logits, draft, back } => { self.since.get_or_insert_with(Instant::now); self.steps.push((slot, token, logits, draft, back)); }
+                 j @ (Job::Slot { .. } | Job::Vram { .. }) => self.slot_jobs.push(j),
+                 Job::Keep { slot, fed, drop } => self.keeps.push((slot, fed, drop)),
++                Job::Ahead(a) => self.ahead.add(*a),
+                 c => self.chats.push_back(c),
+             }
+         }
+@@ -6825,7 +6865,7 @@ impl Serving {
+     /// up to `TMAX` slots share a forward.
+     fn serve_slots(&self, l: &mut Loaded, e: &Engine) -> Next {
+         use std::sync::mpsc::{TryRecvError, channel};
+-        let Loaded { r, tok, tpl, jinja, name, target } = l;
++        let Loaded { r, tok, tpl, jinja, name, target, .. } = l;
+         let Runner::Gpu(g) = r else { unreachable!() };
+         let (tx, jobs) = channel::<Job>();
+         let (next, live) = (std::sync::Mutex::new(None), std::sync::atomic::AtomicUsize::new(0));
+@@ -6856,12 +6896,14 @@ impl Serving {
+                             let (tx, tok, tpl, jinja, name, target, next, live, last) = (tx.clone(), &**tok, *tpl, *jinja, name.clone(), target.clone(), &next, &live, &last);
+                             sc.spawn(move || {
+                                 let chat = self.wants_model(&q);
+-                                let mut l = Loaded { r: Runner::Slot(Client { tx, slot: None, owner: 0, #[cfg(feature = "cvec")] cvec: self.cvec_on.load(Relaxed), conn: None, started: None, drafts }), tok, tpl, jinja, name, target };
+-                                let mut nx = None;
++                                let mut l = Loaded { r: Runner::Slot(Client { tx, slot: None, owner: 0, #[cfg(feature = "cvec")] cvec: self.cvec_on.load(Relaxed), conn: None, started: None, drafts, query: false }), tok, tpl, jinja, name, target, ahead: Default::default() };
++                                let (mut nx, tell) = (None, ahead::asked().then(|| match &l.r { Runner::Slot(c) => c.tx.clone(), _ => unreachable!() }));
+                                 // A panic still gives back the counts below, so the model thread can switch models.
+                                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(c, q, Some(&mut l), e, self, i, &mut nx)))
+                                     .unwrap_or_else(|_| Err(anyhow::anyhow!("panicked")));
++                                let next_prompt = l.ahead.0.pop().and_then(|mut a| a.cut(|t| l.tok.encode(t)).then_some(a));
+                                 drop((l, hold));
++                                if let Some((a, tx)) = next_prompt.zip(tell) { let _ = tx.send(Job::Ahead(Box::new(a))); }
+                                 self.waiting.fetch_sub(1, Relaxed);
+                                 if let Err(e) = res { say!("request {i}: {e:#}"); serve::exit_if_gpu_dead(&e); }
+                                 if let Some(action) = nx { queue_action(next, action); }
+@@ -6935,6 +6977,13 @@ impl Serving {
+                     adm.push((sl, s.chats.remove(j).unwrap()));
+                 }
+                 for (sl, _) in &adm { s.held[*sl] = false; }
++                for (_, j) in &adm { if let Job::Chat { ids, owner, .. } = j { s.ahead.came(ids, *owner); } }
++                // bun-engine, `STRATA_READ_AHEAD`: nobody asks or writes.
++                if adm.is_empty() && !s.ahead.0.is_empty() && open && live.load(Relaxed) == 0 && s.chats.is_empty() && s.flying.is_empty() && last.lock().unwrap().elapsed() >= ahead::QUIET {
++                    read_ahead(g, &mut s.ahead, &s.freed, &|| rx.waits() || self.stop.load(Relaxed));
++                    let list: Vec<_> = (0..n).map(|i| idle_slot(g, i)).collect();
++                    self.stats.lock().unwrap().slot_list = list;
++                }
+                 if !adm.is_empty() {
+                     s.land(g, usize::MAX);
+                     {
+@@ -6996,9 +7045,9 @@ impl Serving {
+                             }
+                         } else {
+                             match &adm[0] {
+-                                (sl, Job::Chat { ids, sys, keep, owner, #[cfg(feature = "cvec")] cvec, .. }) => {
++                                (sl, Job::Chat { ids, sys, keep, owner, query, #[cfg(feature = "cvec")] cvec, .. }) => {
+                                     g.use_slot(*sl);
+-                                    g.owner = *owner;
++                                    (g.owner, g.query) = (*owner, *query);
+                                     #[cfg(feature = "cvec")]
+                                     let r = g.set_slot_cvec(*sl, *cvec).and_then(|()| g.prefill_cached_with(ids, *sys, *keep, &mut between));
+                                     #[cfg(not(feature = "cvec"))]
+@@ -7303,7 +7352,7 @@ fn serve_model(target: &ModelTarget, mut engine: Engine, s: &Serving, w: &mut Op
+         st.own = matches!(r, Runner::Own(_));
+         gpu_stats(&r, &mut st);
+     }
+-    let mut l = Loaded { r, tok: &tok, tpl: if _own.is_some() { Template::Xml } else { tpl }, jinja: jinja.as_ref(), name: name.clone(), target: target.clone() };
++    let mut l = Loaded { r, tok: &tok, tpl: if _own.is_some() { Template::Xml } else { tpl }, jinja: jinja.as_ref(), name: name.clone(), target: target.clone(), ahead: Default::default() };
+     // The Raon GGUF's steering levels, with the default RaonConfig uses when it names none (src/raon/mod.rs:115).
+     let raon_names: Option<Vec<String>> = (arch == rusting_strata::raon::ARCH && g.meta.contains_key("raon1.reasoning_effort.alpha")).then(|| {
+         g.meta.get("raon1.reasoning_effort.names")
+@@ -8161,6 +8210,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             let mut streamed = Vec::new();  // the tool-call arguments a stream has sent
+             // A prompt that ends in an open think block makes the reply start with reasoning, up to `</think>`.
+             let think_open = prompt.trim_end().ends_with("<think>");
++            // bun-engine, `STRATA_READ_AHEAD`: this prompt is what came next in the chat read ahead, or another chat.
++            l.ahead.came(&ids, who.id);
++            let query = req.messages.last().is_some_and(|m| m.role == "user");
++            match r { Runner::Gpu(g) => g.query = query, Runner::Slot(c) => c.query = query, _ => {} }
+             let call_start = |text: &str| {
+                 if tpl == Template::MiniCpm5 && (think_open || text.trim_start().starts_with("<think>")) {
+                     text.find("</think>").map(|end| end + "</think>".len())
+@@ -8175,6 +8228,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
+             // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
+             let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
++            let thinks = think;
+             let mut think = Think::new(think_open);
+             let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
+             let sys_ids = tok.encode(&system)?;
+@@ -8386,6 +8440,25 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     }
+                 }
+             }
++            // bun-engine, `STRATA_READ_AHEAD`: the turn is over and the next prompt will be without its thinking: what it has instead can be read now.
++            if ahead::asked() && !called && !open && images.is_empty() && hold.stop_sequence().is_none() && matches!(r, Runner::Gpu(_) | Runner::Slot(_))
++                && (!think_open || hold.text.contains("</think>")) && let Ok(m) = sent_back(think_open, &hold.text, &[], anth) {
++                let of = (who.id, replies::model_key(name));
++                // 2: the server itself puts the thinking back.
++                let mode = replies::asked();
++                let drop = preserve && mode < 2 && ahead::leaves_out(of, &replies::KEPT.lock().unwrap().find(of, &prompt, true));
++                if drop || !preserve {
++                    let chat = [&req.messages[..], &[m]].concat();
++                    if let Some((text, history)) = ahead::next_prompt(chat, drop, |m| tpl.prompt(jinja, m, &req.tools, thinks, preserve, false).ok()) {
++                        let spans = if mode == 0 { vec![] } else { replies::KEPT.lock().unwrap().find(of, &text, false) };
++                        #[cfg(feature = "cvec")]
++                        let cvec = match r { Runner::Gpu(g) => g.cvec_enabled(), Runner::Slot(c) => c.cvec, _ => false };
++                        #[cfg(not(feature = "cvec"))]
++                        let cvec = false;
++                        l.ahead.0.push(ahead::Ahead { text, history, system: system.clone(), spans, owner: who.id, cvec, ..Default::default() });
++                    }
++                }
++            }
+             let wrote = out.len() + guard.as_ref().map_or(0, |g| g.lost);
+             last.completion_tokens = wrote;
+             last.finish = if called { "tool_calls" } else if stop { "stop" } else { "length" }.into();

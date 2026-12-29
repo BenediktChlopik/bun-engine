@@ -352,6 +352,60 @@ check("predictor: a rollout feeds on its own predictions", len(hop) == 3 and hop
 r, state = J.predictor(enc, 60, 60, batch=16, **quiet)
 check("predictor: learns something about what comes", all(x["predicted"] < x["nothing changes"] for x in r["error"]), r)
 
+# what was taken over from jepa.cpp
+two = train.clips(np.arange(8))
+half, said = J.load_encoder(D + "/encoder"), []
+check("half precision: used when the encoder sees the same", J.halve(half, two, said.append) and next(half.net.parameters()).dtype == torch.float16 and half(two).dtype == torch.float32
+      and half.id == enc.id and J.distance(enc(two), half(two))[0] > J.COSINE and "on" in said[0], said)
+loud = J.load_encoder(D + "/encoder")
+with torch.no_grad():              # a value that half precision does not hold, and that a later step takes back
+    loud.net.layer[0].mlp.fc1.weight.mul_(1e6)
+    loud.net.layer[0].mlp.fc2.weight.mul_(1e-6)
+was = loud(two)
+check("half precision: refused when it would overflow, and the weights are as before", not J.halve(loud, two, said.append) and torch.equal(loud(two), was)
+      and next(loud.net.parameters()).dtype == torch.float32 and "NOT" in said[-1], said)
+check("half precision: a wrong scale is seen, which the cosine is blind to", J.distance(was, was * 1.2)[0] > 0.9999 and J.distance(was, was * 1.2)[1] > J.LARGEST)
+check("half precision: NaN is seen", J.distance(was, was * float("nan")) == (-1.0, float("inf")))
+
+
+class Small:
+    """an encoder on a card that holds three clips"""
+    asked = []
+
+    def __call__(self, x):
+        self.asked.append(len(x))
+        if len(x) > 3:
+            raise torch.cuda.OutOfMemoryError("full")
+        return x[:, 0, 0, :1].float()
+
+
+few = Small()
+check("encode: a piece that does not fit is halved, nothing is lost or doubled", torch.equal(J.encode(few, two, 8), two[:, 0, 0, :1].float()) and few.asked == [8, 4, 2, 2, 2, 2], few.asked)
+q8 = J.Steps(train.eps[:4], words, 5).remember(enc, D + "/z8.npy", "q8").z
+want = J.encode(enc, J.Steps(train.eps[:4], words, 5).clips(np.arange(len(q8)))).numpy()
+got, room = q8[np.arange(len(q8))], sum(os.path.getsize(f) for f in q8.files)
+check("features in 8 bits: about half the room, and close", room < 0.55 * 2 * want.size and np.abs(got - want).max() < 0.02 * np.abs(want - want.mean((0, 1))).max(),
+      (room / want.size, np.abs(got - want).max(), np.abs(want).max()))
+check("features in 8 bits: read in any order", np.array_equal(q8[np.array([5, 1])], got[[5, 1]]))
+odd = J.Kept(D + "/odd.npy", 2, 3, 40, torch.ones(40))
+odd.put(0, torch.arange(240.).reshape(2, 3, 40))
+check("features in 8 bits: a width that is no multiple of 32", np.abs(odd[np.arange(2)] - np.arange(240.).reshape(2, 3, 40)).max() < 1)
+world = J.World(state, enc)
+z1, q1 = torch.randn(1, 36, 128), torch.zeros(1, 2)
+
+
+class Straight:                    # a world where an action moves z by its sum: the search has one right answer
+    def rollout(self, z, q, chunks):
+        return [(z + chunks.sum((1, 2))[:, None, :1], q)]
+
+
+world.net, world.a = Straight(), [torch.zeros(2), torch.ones(2)]
+found = world.search(z1, q1, z1 + 0.6)
+check("plan: the search finds the actions that lead to the goal", found.shape == (12, 2) and abs(found[:, 0].sum() - 0.6) < 0.05 and found.abs().max() <= toy.STEP, found[:, 0].sum())
+check("plan: the same seed, the same plan", torch.equal(found, world.search(z1, q1, z1 + 0.6)))
+r = J.reach(J.World(state, enc), enc, 2, tries=8, best=2, rounds=1)
+check("plan: runs in the closed loop", 0 <= r["success"] <= 1 and r["scenes"] == 2, r)
+
 lo = J.add_lora(J.copy.deepcopy(enc))
 clips = train.clips(np.arange(4))
 check("LoRA: starts as \"no change\", only its own weights train", torch.allclose(lo(clips), enc(clips), atol=1e-6)
@@ -363,7 +417,7 @@ check("LoRA: training changes the adapters and nothing else in the encoder", all
       and not torch.allclose(lo(clips), enc(clips), atol=1e-6))
 
 class Args:
-    encoder = None
+    encoder, half, command = None, "on", "agents"
 
 
 J.save(D + "/lora.pt", p, result={}, encoder=enc.id, encoder_name=D + "/encoder", pool=1, text=words.id, text_name="words", lora=J.lora_state(lo))

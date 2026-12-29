@@ -10,6 +10,7 @@ weights, SigLIP or CLIP with real weights, a real robot or its demonstrations, a
 ```bash
 # needs numpy, torch and transformers. Everything on the made-up arm: about 75 minutes on two CPU cores; goes on where it stopped
 python3 research_notes/jepa_vla/jepa_vla.py all
+python3 research_notes/jepa_vla/jepa_vla.py plan              # after "all" or "predictor": the arm goes to what a picture shows
 python3 tests/bantam/jepa_vla_check.py                        # about a minute; without torch only the contract and the planner
 ```
 
@@ -23,6 +24,9 @@ python3 tests/bantam/jepa_vla_check.py                        # about a minute; 
 | `agents` | planner and control loop in two threads, 30 Hz, over the A2A contract |
 | `agents --order "..."` | a language model picks the task for a free order |
 | `predictor`, `lora` | rollouts of `z_vis` for given actions; a small change to the encoder. Both refuse to start before a policy reaches 70 % (`--force`) |
+| `plan` | after `predictor`: brings the arm to what a picture shows, without a policy and without demonstrations, by searching for actions in the predictor |
+
+Two options for a small card and a small disk: `--half auto|on|off` (encoder in half precision) and `--store half|q8` (`z_vis` on the disk). [Where they come from](#what-we-took-from-jepacpp).
 
 ### With the real encoder and own demonstrations
 
@@ -34,7 +38,7 @@ python3 research_notes/jepa_vla/jepa_vla.py train --encoder facebook/vjepa2-vitl
 ```
 
 - The encoder alone has 304 million parameters: 1.2 GB on the card. It should fit a GTX 1660; its speed there is unknown, and `inspect` measures it.
-- `z_vis` of every step is kept on the disk during training: 0.5 MB per step, 0.13 MB with `--pool 2`.
+- `z_vis` of every step is kept on the disk during training: 0.5 MB per step, 0.13 MB with `--pool 2`, and 47 % less with `--store q8`.
 - There is no closed-loop test for own data, only the error on a tenth of the episodes. So `lora` needs `--force`, `agents` and `predictor` run on the
   made-up arm only. LeRobot data sets have to be converted first.
 - `contract()` holds the made-up arm's units, frame, time step and limits. A real robot needs its own, and its own emergency stop: nothing here is a safety system.
@@ -85,6 +89,42 @@ with a stand-in server that waits 3 s: the loop made 91 ticks meanwhile, then th
 - **Predictor:** 12 steps ahead its error is 0.16, against 0.28 for "nothing changes" and 0.27 when it is given wrong actions. It picks the action sequence that
   leads to a given picture out of 16 in 86 % (chance: 6 %).
 - **LoRA:** no gain (error 0.0124 with and without). At 100 % there was nothing left to win.
+
+## What we took from jepa.cpp
+
+[jepa.cpp](https://github.com/aselimc/jepa.cpp) (MIT) runs JEPA models in C++ without PyTorch. We read its source on 29 December 2026 and wrote four of its ideas anew in
+PyTorch; none of its code is copied. **We did not install or run it**, so its own figures are not checked here.
+
+| Idea | Here | Checked |
+|---|---|---|
+| Cutting the picture into patches is a matrix product, not a convolution | always. PyTorch's convolution in half precision gave [invalid values on GTX 16 cards](https://github.com/pytorch/pytorch/issues/58123); this way there is none | the same numbers as the convolution, on the CPU. **Whether it cures a GTX 1660 is open** |
+| A smaller number format has to prove itself against full precision | `--half auto`: on a card the encoder goes to half precision only if a few pictures give the same `z_vis`, by direction (cosine of the worst token at least 0.999) **and** by size. Else it stays in full precision and says so. A cosine alone does not notice when everything is ten times too large | with an encoder broken on purpose, by direction and by size |
+| 8 bits in blocks of 32 numbers | `--store q8`, after taking out the vector that all tokens share, which would use up the 8 bits | error and size; **no policy trained on it yet** |
+| Looking for actions with the predictor (cross-entropy method, first action carried out, then a new look) | `plan`, `World.search`: with momentum and the best actions of the step before as a start | works, but [weakly](#bringing-the-arm-to-a-picture): 6 of 20 scenes |
+
+Also new, without a model: when the card's memory runs out, the encoder halves the batch instead of ending.
+
+**Left out:** its cache between the predictor's steps (ours sees only the present, so there is nothing to keep), and sharing the context between candidates
+(by its own measurement it changes the time by 0.2 %).
+
+**What it could still bring:** its encoders as GGUF files next to the engines, without PyTorch on the server. That needs its program, so somebody has to try it first.
+
+### Bringing the arm to a picture
+
+The goal is only a picture of the arm on one of the blocks: no words, no demonstrations, no policy. The arm looks, searches for the 12 actions whose predicted
+picture comes closest, carries out four, and looks again. 29 December 2026, two CPU cores, **one seed and 20 scenes**, encoder trained for 400 and predictor for 1000 steps
+(both less than the defaults):
+
+| How the actions are chosen | Reached | Distance of the tip to the goal: at the start | at the end |
+|---|---:|---:|---:|
+| **search** (6 rounds of 128 tries) | **6 of 20** | 0.60 | **0.31** |
+| the best of 768 random tries, one round | 4 of 20 | 0.60 | 0.40 |
+| random actions | 0 of 20 | 0.60 | 0.80 |
+
+- **The predictor is good enough to steer by:** the arm halves the distance, where random actions lead away from the goal. Whether the rounds of the search beat one round is **not
+  shown**: 6 against 4 of 20 can be chance.
+- **It does not replace the policy,** which reached 100 % after 1000 demonstrations per colour. A plan took 1.2 s on the CPU, too slow for 30 Hz.
+- Not tried: the full training steps, more seeds, a longer look ahead, a real encoder.
 
 ## What went wrong first, and why
 

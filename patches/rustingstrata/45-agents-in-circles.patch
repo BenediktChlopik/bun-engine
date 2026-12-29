@@ -1,0 +1,575 @@
+bun-engine: STRATA_CYCLES=MODE[,ROUNDS[,SIMILAR]], an agent that goes in circles is noticed by the server itself. 0: off. 1: said in the log, in
+the reply's timings ("cycle") and counted in GET /api/stats ("cycles"). 2: the model reads a note behind the tool result, too. 3: also, after
+twice as many rounds, the server ends the turn itself, without the model.
+ROUNDS (3): how often the same steps have to come one after the other. SIMILAR (0.83): how alike two steps have to be that come round again.
+The idea is from "Unsupervised Cycle Detection in Agentic Applications" (arXiv 2511.10650): first the structure, that is stretches of the
+call sequence that come back more often than the others (its CDCS, with stretches of 3 calls or more above mean + 0.5 sigma), then how alike what they read and
+wrote is. Different from the paper, which looks at finished traces with a language model's embeddings:
+- it looks at every request, at the chat as the program sends it, and only at a circle that is still going on;
+- a circle needs the same call with the same arguments and results that say the same: words and pairs of words are counted instead of
+  embedded, so no second model is needed. A paraphrase is not noticed, a new number in a table is;
+- the notes are worked out anew for every place of the chat from what came before it, so the chat stays the same from turn to turn and its
+  cache fits.
+Patch 43 (STRATA_LOOP_GUARD) also looks at tool calls, by another rule: one and the same call with exactly the same result, since the user's last
+message and with nothing changed in between; it can refuse that call while it is written. Here also circles of several calls, results that are only
+alike (a new time stamp), and calls that may change something. What the two say does not contradict; both only tell unless asked. Replies that repeat
+themselves are patch 43's alone.
+No false alarm rate is known: the paper's figures (F1 0.72) belong to its own method and its own data.
+Answers can only change with 2 and 3. Off unless asked; `rusting run` sets 1 (--cycles off|report|note|end).
+Written by us after the paper, no code of others. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0:
+LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Compiled with patches 01 to 44, its 10 unit tests pass
+(cargo test --lib cycles); a server with a tiny model on a simulated card (tests/standin_cuda/run.py cycles); never with a real agent.
+
+diff --git a/src/cycles.rs b/src/cycles.rs
+new file mode 100644
+index 0000000..89cdd70
+--- /dev/null
++++ b/src/cycles.rs
+@@ -0,0 +1,416 @@
++//! bun-engine, `STRATA_CYCLES=MODE[,ROUNDS[,SIMILAR]]`: notices when an agent goes round in circles, from the chat requests alone.
++//!
++//! After "Unsupervised Cycle Detection in Agentic Applications" (arXiv:2511.10650): first the structure, then the meaning. The structure is
++//! the call stack over time, here the turns of the model and the tool calls between them. A run of steps that comes back is only a
++//! candidate, for a healthy agent also reads, edits and tests again and again. It is a cycle if its results say the same as before.
++//! The paper judges a finished trace; a server has to judge the present one, before it writes the next reply. So:
++//!
++//! - A **cycle** is a block of 1 to 8 calls that came `ROUNDS` times (3) in a row, up to now, with the same arguments and like results.
++//!   On this the server can act.
++//! - A **repeat** is the paper's own rule: a stretch of the call stack that is more frequent than the mean by half a standard deviation, whose
++//!   calls had like results `ROUNDS` times, with other work in between. It is only reported.
++//! - "Like" is a cosine above `SIMILAR` (0.83, the paper's value) between counts of words and word pairs, not between embeddings: no second
++//!   model, no video memory, microseconds. Two number tables differ here, which the paper names as the weakness of embeddings; the same thing in
++//!   other words is not noticed. The paper compares results only. Here the arguments count too, for "file saved" says nothing about the file;
++//!   only a long result that is nearly the same may come from other arguments (a search asked in other words).
++//!
++//! MODE 1: a log line, a count in `/api/stats`, `timings.cycle` in the reply. 2: also a note to the model, at the end of the last tool
++//! result. It is worked out anew from the messages for every place in the chat, so the next prompt has the same notes and the cached state
++//! still fits. 3: also ends it: when the model goes on for `ROUNDS` more rounds after the first note, the server answers itself, in words, with no
++//! call and without the model, so the agent's program stops.
++//!
++//! A reply that repeats itself, and refusing one and the same call, is the loop guard's (`loop_guard`, `STRATA_LOOP_GUARD`). This one sees circles
++//! of several calls, results that are only alike, and calls that may have changed something.
++use crate::chat::Msg;
++use std::collections::HashMap;
++use std::sync::LazyLock;
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Rules { pub mode: u8, pub rounds: usize, pub similar: f32 }
++
++const OFF: Rules = Rules { mode: 0, rounds: 3, similar: 0.83 };
++/// Calls in a block, turns and calls that are looked back at, and words of a text that count (half from its start, half from its end).
++const BLOCK: usize = 8;
++const BACK: usize = 256;
++const WORDS: usize = 2000;
++/// Arguments are the same from here on; a result this alike, with this many words, may come from other arguments.
++const SAME: f32 = 0.98;
++const TWIN: f32 = 0.95;
++const LONG: usize = 40;
++
++pub fn rules(v: &str) -> Rules {
++    let mut p = v.split(',').map(str::trim);
++    let mode = p.next().and_then(|x| x.parse().ok()).unwrap_or(0u8).min(3);
++    let rounds = p.next().and_then(|x| x.parse().ok()).unwrap_or(OFF.rounds).max(2);
++    let similar = p.next().and_then(|x| x.parse().ok()).filter(|s| (0.0..1.0).contains(s)).unwrap_or(OFF.similar);
++    Rules { mode, rounds, similar }
++}
++
++pub fn asked() -> Rules {
++    static ASKED: LazyLock<Rules> = LazyLock::new(|| std::env::var("STRATA_CYCLES").map_or(OFF, |v| rules(&v)));
++    *ASKED
++}
++
++/// How often since the server started, for `/api/stats`.
++#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
++pub struct Counts { pub cycles: u64, pub repeats: u64, pub notes: u64, pub ended: u64 }
++
++/// A text as counts of its words and word pairs, of length 1. `least`: the smallest of 16 hashes of them. Two texts have as large a part of these
++/// in common as of their words, so most pairs need no exact look.
++struct Bag { at: Vec<(u32, f32)>, least: [u32; 16], words: usize }
++
++fn words(text: &str) -> Vec<u32> {
++    // A cheap cut before the words: a tool result can have megabytes.
++    let cut = |s: &str, from_end: bool| -> Vec<u32> {
++        let (mut out, mut h) = (vec![], None::<u32>);
++        let push = |c: char, out: &mut Vec<u32>, h: &mut Option<u32>| {
++            let step = |h: u32, c: char| (h ^ c as u32).wrapping_mul(0x0100_0193);
++            if c as u32 >= 0x2e80 && c.is_alphanumeric() {  // Chinese and Japanese write without spaces: each character is a word
++                out.extend(h.take());
++                out.push(step(0x811c_9dc5, c));
++            } else if c.is_alphanumeric() {
++                *h = Some(c.to_lowercase().fold(h.unwrap_or(0x811c_9dc5), step));
++            } else {
++                out.extend(h.take());
++            }
++        };
++        if from_end {
++            let mut from = s.len().saturating_sub(WORDS * 8);
++            while !s.is_char_boundary(from) { from += 1; }
++            s[from..].chars().for_each(|c| push(c, &mut out, &mut h));
++            out.extend(h.take());
++            let n = out.len().saturating_sub(WORDS / 2);
++            out.drain(..n);
++        } else {
++            for c in s.chars() {
++                push(c, &mut out, &mut h);
++                if out.len() > WORDS { break; }
++            }
++            out.extend(h.take());
++        }
++        out
++    };
++    let mut w = cut(text, false);
++    if w.len() > WORDS {
++        w.truncate(WORDS / 2);
++        w.extend(cut(text, true));
++    }
++    w
++}
++
++impl Bag {
++    fn of(text: &str) -> Bag {
++        let w = words(text);
++        let mut n: HashMap<u32, f32> = HashMap::new();
++        for x in &w { *n.entry(*x).or_default() += 1.0; }
++        for p in w.windows(2) { *n.entry(p[0].rotate_left(7) ^ p[1].wrapping_mul(0x9e37_79b1)).or_default() += 1.0; }
++        let mut at: Vec<(u32, f32)> = n.into_iter().map(|(k, c)| (k, c.sqrt())).collect();
++        at.sort_unstable_by_key(|x| x.0);
++        let len = at.iter().map(|x| x.1 * x.1).sum::<f32>().sqrt().max(1e-9);
++        let mut least = [u32::MAX; 16];
++        for x in &mut at {
++            x.1 /= len;
++            for (k, l) in least.iter_mut().enumerate() { *l = (*l).min((x.0 ^ (k as u32).wrapping_mul(0x5bd1_e995)).wrapping_mul(0x9e37_79b1).rotate_left(15).wrapping_mul(0x85eb_ca6b)); }
++        }
++        Bag { at, least, words: w.len() }
++    }
++
++    /// The cosine. Two empty texts are the same.
++    fn like(&self, o: &Bag) -> f32 {
++        if self.words == 0 || o.words == 0 { return if self.words == o.words { 1.0 } else { 0.0 }; }
++        let (mut i, mut j, mut dot) = (0, 0, 0.0);
++        while i < self.at.len() && j < o.at.len() {
++            match self.at[i].0.cmp(&o.at[j].0) {
++                std::cmp::Ordering::Less => i += 1,
++                std::cmp::Ordering::Greater => j += 1,
++                std::cmp::Ordering::Equal => { dot += self.at[i].1 * o.at[j].1; i += 1; j += 1; }
++            }
++        }
++        dot
++    }
++}
++
++/// One call with its result: a span of the paper. All of them are siblings here, for they have the same parent, the chat.
++struct Span { op: u32, args: Bag, out: Bag, /** Its place in the call stack. */ at: usize, /** Which run of work without a final answer it belongs to. */ run: usize }
++
++fn alike(a: &Span, b: &Span, r: &Rules) -> bool {
++    a.op == b.op && if a.args.like(&b.args) >= SAME { a.out.like(&b.out) > r.similar }
++        else { a.out.words >= LONG && a.out.least.iter().zip(&b.out.least).filter(|(x, y)| x == y).count() >= 9 && a.out.like(&b.out) > TWIN }
++}
++
++#[derive(Clone, Debug, PartialEq)]
++pub struct Cycle { /** The calls of one round, in order. */ pub calls: Vec<String>, pub rounds: usize, /** Nothing else happened in between. */ pub in_a_row: bool }
++
++impl Cycle {
++    fn names(&self) -> String {
++        let mut n: Vec<&str> = vec![];
++        for c in &self.calls { if !n.contains(&c.as_str()) { n.push(c); } }
++        n.iter().map(|x| format!("`{x}`")).collect::<Vec<_>>().join(", ")
++    }
++    /// The note for the model.
++    pub fn note(&self) -> String {
++        format!("\n\n[Note from the server, not from the tool: {} came {} times in a row with the same arguments and the same result. Once more will not \
++            change it. Do something else with what you know: another tool, other arguments, or your answer to the user, also if it is that this does \
++            not work. If you are waiting for something, wait longer within one call.]", self.names(), self.rounds)
++    }
++    /// The server's own answer in place of the model's.
++    pub fn ending(&self) -> String {
++        format!("I stopped here: {} came {} times in a row with the same arguments and the same result, so another round would not change anything. \
++            Please tell me how to go on, or give me something I am missing.", self.names(), self.rounds)
++    }
++    pub fn json(&self) -> serde_json::Value { serde_json::json!({"calls": self.calls, "rounds": self.rounds, "in_a_row": self.in_a_row}) }
++}
++
++/// The paper's CDCS: the stretches of the call stack, 3 steps or longer, that are more frequent than the mean by half a standard deviation.
++/// Returns the lengths of those that end where the stack ends.
++fn frequent(stack: &[u32]) -> Vec<usize> {
++    let mut n: HashMap<&[u32], usize> = HashMap::new();
++    for len in 3..=(2 * BLOCK + 1).min(stack.len()) { for w in stack.windows(len) { *n.entry(w).or_default() += 1; } }
++    if n.is_empty() { return vec![]; }
++    let mean = n.values().sum::<usize>() as f64 / n.len() as f64;
++    let spread = (n.values().map(|&c| (c as f64 - mean).powi(2)).sum::<f64>() / n.len() as f64).sqrt();
++    (3..=(2 * BLOCK + 1).min(stack.len())).filter(|len| n[&stack[stack.len() - len..]] as f64 > mean + 0.5 * spread).collect()
++}
++
++/// What the calls up to now say; `stack` ends with the model's turn that is about to come.
++fn judge(spans: &[Span], stack: &[u32], names: &[String], r: &Rules) -> Option<Cycle> {
++    let n = spans.len();
++    let last = &spans[n - 1];
++    let from = n.saturating_sub(BACK);
++    // Most calls end here: without as many like calls before the last one there is nothing.
++    if spans[from..n - 1].iter().filter(|s| alike(s, last, r)).count() + 1 < r.rounds { return None; }
++    let calls = |of: &[Span]| of.iter().map(|s| names[s.op as usize - 1].clone()).collect::<Vec<_>>();
++    let mut best: Option<(usize, usize)> = None;
++    for p in 1..=BLOCK.min(n / r.rounds) {
++        let mut rounds = 1;
++        while (rounds + 1) * p <= n && (0..p).all(|k| {
++            let (a, b) = (&spans[n - 1 - k - rounds * p], &spans[n - 1 - k]);
++            a.run == b.run && alike(a, b, r)
++        }) { rounds += 1; }
++        if rounds >= r.rounds { best = Some((p, rounds)); break; }
++    }
++    if let Some((p, rounds)) = best { return Some(Cycle { calls: calls(&spans[n - p..]), rounds, in_a_row: true }); }
++    // With other work in between: the paper's rule on the call stack, then the like results of the calls in that stretch.
++    let back = &stack[stack.len().saturating_sub(2 * BACK)..];
++    let start = stack.len() - back.len();
++    for len in frequent(back) {
++        let tail = &back[back.len() - len..];
++        let mine = |end: usize| spans.iter().filter(move |s| s.at < end && s.at + len >= end).collect::<Vec<_>>();
++        let now = mine(stack.len());
++        if now.is_empty() { continue; }
++        let mut rounds = 1;
++        let mut end = back.len() - (len - 1);  // two stretches may share the turn of the model between them
++        while end >= len {
++            let was = if &back[end - len..end] == tail { mine(start + end) } else { vec![] };
++            if was.len() == now.len() && was.iter().zip(&now).all(|(a, b)| alike(a, b, r)) { rounds += 1; end -= len - 1; } else { end -= 1; }
++        }
++        if rounds >= r.rounds { return Some(Cycle { calls: now.iter().map(|s| names[s.op as usize - 1].clone()).collect(), rounds, in_a_row: false }); }
++    }
++    None
++}
++
++/// What to do with a request.
++#[derive(Debug, Default, PartialEq)]
++pub struct Verdict {
++    /// The cycle or repeat that the chat is in now.
++    pub now: Option<Cycle>,
++    /// Notes that were added to `msgs`, for all places of the chat.
++    pub notes: usize,
++    /// The model is not asked: the server gives `Cycle::ending`.
++    pub end: bool,
++}
++
++/// Looks at a chat and, from MODE 2 on, adds the notes to it.
++pub fn watch(msgs: &mut [Msg], r: &Rules) -> Verdict {
++    let mut v = Verdict::default();
++    if r.mode == 0 || !msgs.iter().any(|m| m.role == "tool") { return v; }
++    let (mut names, mut spans, mut stack) = (Vec::<String>::new(), Vec::<Span>::new(), Vec::<u32>::new());
++    let (mut open, mut run) = (std::collections::VecDeque::<(u32, String, usize)>::new(), 0);
++    let mut notes: Vec<(usize, String)> = vec![];
++    for i in 0..msgs.len() {
++        let m = &msgs[i];
++        match m.role.as_str() {
++            "assistant" => {
++                stack.push(0);
++                open.clear();
++                if m.calls.is_empty() { run += 1; }
++                for c in &m.calls {
++                    let op = names.iter().position(|n| *n == c.name).unwrap_or_else(|| { names.push(c.name.clone()); names.len() - 1 }) as u32 + 1;
++                    open.push_back((op, c.args.dump(), stack.len()));
++                    stack.push(op);
++                }
++            }
++            // Results come in the order of the calls; `Msg` keeps no ids.
++            "tool" => {
++                let Some((op, args, at)) = open.pop_front() else { continue };
++                spans.push(Span { op, args: Bag::of(&args), out: Bag::of(&m.content), at, run });
++                if msgs.get(i + 1).is_some_and(|n| n.role == "tool") && !open.is_empty() { continue; }
++                stack.push(0);
++                let found = judge(&spans, &stack, &names, r);
++                stack.pop();
++                if let Some(c) = &found && c.in_a_row && r.mode > 1 { notes.push((i, c.note())); }
++                // A program may put a reminder of its own behind the results; the model has not answered them yet either way.
++                if msgs[i + 1..].iter().all(|m| m.role == "user") {
++                    v.end = r.mode > 2 && i + 1 == msgs.len() && found.as_ref().is_some_and(|c| c.in_a_row && c.rounds >= 2 * r.rounds);
++                    v.now = found;
++                }
++            }
++            _ => {}
++        }
++    }
++    v.notes = notes.len();
++    for (i, n) in notes {
++        msgs[i].content.push_str(&n);
++        if let Some(t) = &mut msgs[i].texts { match t.last_mut() { Some(t) => t.push_str(&n), None => t.push(n) } }
++    }
++    v
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::chat::{Call, Json};
++
++    const R: Rules = Rules { mode: 2, ..OFF };
++
++    fn call(name: &str, args: &str) -> Msg {
++        let mut m = Msg::new("assistant", "");
++        m.calls.push(Call { name: name.into(), args: serde_json::from_str::<Json>(args).unwrap() });
++        m
++    }
++    fn chat(steps: &[(&str, &str, &str)]) -> Vec<Msg> {
++        let mut c = vec![Msg::new("system", "You are an agent."), Msg::new("user", "Find the bug.")];
++        for (n, a, o) in steps { c.push(call(n, a)); c.push(Msg::new("tool", o)); }
++        c
++    }
++
++    #[test]
++    fn rules_are_read() {
++        assert_eq!(rules("0").mode, 0);
++        assert_eq!(rules("nonsense").mode, 0);
++        assert_eq!(rules("2"), R);
++        assert_eq!(rules("3,5,0.9"), Rules { mode: 3, rounds: 5, similar: 0.9 });
++        assert_eq!(rules("9,1,7"), Rules { mode: 3, rounds: 2, similar: 0.83 });
++    }
++
++    #[test]
++    fn the_same_call_three_times_is_a_cycle() {
++        let s = ("search", r#"{"q":"rust lifetime error E0597"}"#, "No results found for this query. Took 0.21 s");
++        let mut c = chat(&[s, ("search", s.1, "No results found for this query. Took 0.24 s")]);
++        assert_eq!(watch(&mut c, &R), Verdict::default());
++        c.extend(chat(&[s]).split_off(2));
++        let v = watch(&mut c, &R);
++        assert_eq!(v.now, Some(Cycle { calls: vec!["search".into()], rounds: 3, in_a_row: true }));
++        assert!(v.notes == 1 && !v.end && c.last().unwrap().content.contains("`search` came 3 times"));
++    }
++
++    #[test]
++    fn a_block_of_calls_that_comes_back() {
++        let r = [("ls", r#"{"dir":"/src"}"#, "main.rs lib.rs"), ("read", r#"{"path":"/src/main.rs"}"#, "fn main() { run(); }")];
++        let mut c = chat(&[r[0], r[1], r[0], r[1], r[0], r[1]]);
++        let v = watch(&mut c, &R);
++        assert_eq!(v.now, Some(Cycle { calls: vec!["ls".into(), "read".into()], rounds: 3, in_a_row: true }));
++        // Two calls of one turn are the same block.
++        let mut c = vec![Msg::new("user", "Go.")];
++        for _ in 0..3 {
++            let mut m = call(r[0].0, r[0].1);
++            m.calls.extend(call(r[1].0, r[1].1).calls);
++            c.extend([m, Msg::new("tool", r[0].2), Msg::new("tool", r[1].2)]);
++        }
++        assert_eq!(watch(&mut c, &R).now, v.now);
++    }
++
++    #[test]
++    fn healthy_work_is_left_alone() {
++        // The same tool on other files, with the same short result.
++        let edits: Vec<_> = (0..9).map(|i| format!(r#"{{"path":"/src/part{i}.rs","text":"fn part{i}() {{}}"}}"#)).collect();
++        let steps: Vec<_> = edits.iter().map(|a| ("edit", a.as_str(), "The file was saved.")).collect();
++        assert_eq!(watch(&mut chat(&steps), &R), Verdict::default());
++        // Edit and test in turns: the same command, another result each time.
++        let out: Vec<_> = (0..6).map(|i| format!("test result: FAILED. {} passed; {} failed; error in case_{i}: left {} right {}", 10 + i, 6 - i, i * 7, i * 31)).collect();
++        let mut steps = vec![];
++        for i in 0..6 { steps.extend([("edit", edits[i].as_str(), "The file was saved."), ("run", r#"{"cmd":"cargo test"}"#, out[i].as_str())]); }
++        assert_eq!(watch(&mut chat(&steps), &R).now, None);
++        // Number tables: the paper's own weak spot, for embeddings of two of them are close.
++        let table = |s: u32| (0..60).map(|i| format!("2025-11-{:02} {}.{}", i % 28 + 1, (i * s) % 311, (i * s * 7) % 97)).collect::<Vec<_>>().join("\n");
++        let (a, b, c) = (table(13), table(29), table(53));
++        assert_eq!(watch(&mut chat(&[("stock", r#"{"id":"AAA"}"#, &a), ("stock", r#"{"id":"BBB"}"#, &b), ("stock", r#"{"id":"CCC"}"#, &c)]), &R).now, None);
++    }
++
++    #[test]
++    fn a_search_in_other_words_with_the_same_hits() {
++        let hits = (0..30).map(|i| format!("Result {i}: how the borrow checker treats closure number {i}")).collect::<Vec<_>>().join("\n");
++        let mut c = chat(&[("search", r#"{"q":"borrow checker closure"}"#, &hits), ("search", r#"{"q":"closure borrowed value rust"}"#, &hits),
++            ("search", r#"{"q":"why does the closure not live long enough"}"#, &hits)]);
++        assert_eq!(watch(&mut c, &R).now.map(|c| c.rounds), Some(3));
++    }
++
++    #[test]
++    fn with_other_work_between_it_is_only_reported() {
++        let same = ("status", r#"{"job":7}"#, "job 7 is waiting for a free runner, position 4 in the queue");
++        let mut steps = vec![];
++        let args: Vec<_> = (0..4).map(|i| format!(r#"{{"path":"/doc/{i}.md"}}"#)).collect();
++        let text: Vec<_> = ["alpha beta gamma", "one two three", "red green blue", "north south east"].to_vec();
++        for i in 0..4 { steps.extend([same, ("read", args[i].as_str(), text[i])]); }
++        steps.push(same);
++        let mut c = chat(&steps);
++        let before = c.clone();
++        let v = watch(&mut c, &Rules { mode: 3, ..R });
++        assert_eq!(v.now, Some(Cycle { calls: vec!["status".into()], rounds: 5, in_a_row: false }));
++        assert!(v.notes == 0 && !v.end && c == before);
++    }
++
++    #[test]
++    fn a_final_answer_ends_the_run_and_a_reminder_does_not() {
++        let s = ("weather", r#"{"city":"Berlin"}"#, "4 degrees, rain");
++        let mut c = chat(&[s, s]);
++        c.extend([Msg::new("assistant", "It rains."), Msg::new("user", "And now?")]);
++        c.extend(chat(&[s]).split_off(2));
++        assert!(!watch(&mut c, &R).now.is_some_and(|c| c.in_a_row));
++        let mut c = vec![Msg::new("user", "Go.")];
++        for _ in 0..3 { c.extend(chat(&[s]).split_off(2)); c.push(Msg::new("user", "<reminder>Keep the list up to date.</reminder>")); }
++        let v = watch(&mut c, &Rules { mode: 3, rounds: 3, ..R });
++        assert!(v.now.is_some_and(|c| c.in_a_row) && v.notes == 1 && !v.end);
++    }
++
++    /// The cached state only fits if the next prompt has the same notes in the same places.
++    #[test]
++    fn notes_stay_where_they_were() {
++        let s = ("search", r#"{"q":"x y z"}"#, "nothing found here");
++        let long = chat(&[s; 7]);
++        let mut whole = long.clone();
++        let v = watch(&mut whole, &Rules { mode: 3, ..R });
++        assert!(v.end && v.notes == 5);
++        for n in (2..long.len()).step_by(2) {
++            let mut part = long[..n].to_vec();
++            let v = watch(&mut part, &Rules { mode: 3, ..R });
++            assert_eq!(part, whole[..n]);
++            assert_eq!(v.end, n >= 2 + 2 * 6);
++        }
++        let mut told = long.clone();
++        assert!(watch(&mut told, &Rules { mode: 1, ..R }).now.is_some() && told == long);
++        assert_eq!(watch(&mut told, &OFF), Verdict::default());
++    }
++
++    #[test]
++    fn odd_chats_do_no_harm() {
++        let mut c = vec![Msg::new("tool", "a result without a call"), Msg::new("tool", ""), call("x", "{}"), Msg::new("user", "stop")];
++        assert_eq!(watch(&mut c, &R), Verdict::default());
++        let empty = ("wait", "{}", "");
++        assert_eq!(watch(&mut chat(&[empty; 3]), &R).now.map(|c| c.rounds), Some(3));
++        let huge = "wort ".repeat(400_000) + "ä";
++        assert_eq!(watch(&mut chat(&[("cat", "{}", huge.as_str()); 3]), &R).now.map(|c| c.rounds), Some(3));
++        assert!(Bag::of("同じ結果です").like(&Bag::of("同じ結果です")) > 0.99 && Bag::of("同じ結果です").like(&Bag::of("全然違う話")) < 0.5);
++    }
++
++    #[test]
++    fn a_long_healthy_chat_is_quick() {
++        let args: Vec<_> = (0..600).map(|i| format!(r#"{{"cmd":"step {i}"}}"#)).collect();
++        let outs: Vec<_> = (0..600).map(|i| (0..300).map(|k| format!("w{}", (i * 7919 + k * 104_729) % 5003)).collect::<Vec<_>>().join(" ")).collect();
++        let mut c = chat(&(0..600).map(|i| ("bash", args[i].as_str(), outs[i].as_str())).collect::<Vec<_>>());
++        let t = std::time::Instant::now();
++        assert_eq!(watch(&mut c, &R), Verdict::default());
++        eprintln!("600 calls: {:?}", t.elapsed());
++        assert!(t.elapsed().as_secs() < 5);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 444fa7b..94e94a3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -41,6 +41,7 @@ pub mod replies;
+ pub mod shelf;
+ pub mod gone;
+ pub mod ahead;
++pub mod cycles;
+ pub mod chat;
+ pub mod vision;
+ pub mod hf;
+diff --git a/src/main.rs b/src/main.rs
+index 73902de..538067d 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,7 +1,7 @@
+ use clap::{Args, Parser, Subcommand};
+ use anyhow::Context;
+ mod score;
+-use rusting_strata::{spark, memory, replies, gone, loop_guard, ahead};
++use rusting_strata::{spark, memory, replies, gone, loop_guard, ahead, cycles};
+ use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
+ use std::cell::RefCell;
+ use std::process::{Command, Stdio};
+@@ -7572,6 +7572,40 @@ fn llama_timings(l: &serve::Last, drafts: Option<(usize, usize)>) -> serde_json:
+     serve::timings(l.prompt_tokens, l.cached_tokens, l.completion_tokens, l.prefill_ms, l.decode_ms, drafts)
+ }
+ 
++/// bun-engine, `STRATA_CYCLES=3`: the server's own reply to an agent that goes round in circles, in the form the request asked for. No tool call
++/// is in it, so the agent's program ends its loop.
++#[allow(clippy::too_many_arguments)]
++fn cycle_ending(w: &mut TcpStream, c: &cycles::Cycle, req: &serve::ChatRequest, i: usize, created: u64, name: &str, anth: bool, head_sent: bool) -> anyhow::Result<()> {
++    let text = c.ending();
++    let timings = json!({"cycle": c.json()});
++    if anth {
++        let usage = json!({"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0});
++        let m = |content: serde_json::Value, stop: serde_json::Value| json!({"id": format!("msg_{i}"), "type": "message", "role": "assistant", "model": name,
++            "content": content, "stop_reason": stop, "stop_sequence": null, "usage": usage, "timings": timings});
++        if !req.stream { serve::send(w, "200 OK", "application/json", &m(json!([{"type": "text", "text": text}]), "end_turn".into()).to_string()); return Ok(()); }
++        if !head_sent { write!(w, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n{cors}\r\n", cors = serve::cors(w))?; }
++        sse(w, json!({"type": "message_start", "message": m(json!([]), serde_json::Value::Null)}))?;
++        let mut b = AnthStream::new(false);
++        b.finish(w, &text)?;
++        sse(w, json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 0}, "timings": timings}))?;
++        return sse(w, json!({"type": "message_stop"}));
++    }
++    let id = format!("chatcmpl-{i}");
++    let usage = json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0});
++    if !req.stream {
++        serve::send(w, "200 OK", "application/json", &json!({"id": id, "object": "chat.completion", "created": created, "model": name,
++            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": usage, "timings": timings}).to_string());
++        return Ok(());
++    }
++    if !head_sent { write!(w, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n{cors}\r\n", cors = serve::cors(w))?; }
++    let chunk = |delta: serde_json::Value, finish: Option<&str>| json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": name,
++        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
++    write!(w, "data: {}\n\n", chunk(json!({"role": "assistant", "content": text}), None))?;
++    let mut last = chunk(json!({}), Some("stop"));
++    (last["usage"], last["timings"]) = (usage, timings);
++    Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
++}
++
+ /// The chat page, served by the connection threads of `strata serve`.
+ use rusting_strata::serve::PAGE;
+ 
+@@ -8030,6 +8064,18 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 }
+                 if let Err(err) = serve::Usage::add(&usage_file(), key_name, last) { say!("stats: {err:#}"); }
+             };
++            // bun-engine, `STRATA_CYCLES`: does the agent behind this chat go round in circles?
++            let repeated = loop_guard::repeats(&req.messages);  // before notes make equal results differ
++            let circle = cycles::watch(&mut req.messages, &cycles::asked());
++            if let Some(c) = &circle.now {
++                say!("request {i}: cycle: {} came {} times {}, with the same result{}", c.calls.join(" + "), c.rounds, if c.in_a_row { "in a row" } else { "with other work in between" },
++                    if circle.end { ": ended" } else if circle.notes > 0 && c.in_a_row { ": the model is told" } else { "" });
++                let n = &mut s.stats.lock().unwrap().cycles;
++                *(if c.in_a_row { &mut n.cycles } else { &mut n.repeats }) += 1;
++                n.notes += u64::from(circle.notes > 0 && c.in_a_row);
++                n.ended += u64::from(circle.end);
++            }
++            if let (true, Some(c)) = (circle.end, &circle.now) { return cycle_ending(&mut w, c, &req, i, created, name, anth, head_sent); }
+             // A model outside the main engine answers the request itself (it fails before it writes).
+             if let Runner::Own(chat) = r {
+                 req.head_sent = head_sent;
+@@ -8186,12 +8232,12 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             let mut guard = (guard_mode != loop_guard::Mode::Off).then(|| loop_guard::Guard::new(guard_mode, guard_tokens));
+             if guard.is_some() {
+                 smp.entropy = Some(Box::default());
+-                let again = loop_guard::repeats(&req.messages);
+-                for a in &again { say!("request {i}: loop guard: tool {:?} called {} times with the same arguments and the same result", a.name, a.times); }
++                let again = &repeated;
++                for a in again { say!("request {i}: loop guard: tool {:?} called {} times with the same arguments and the same result", a.name, a.times); }
+                 if guard_mode >= loop_guard::Mode::Act && req.tool_calls && !req.tools.is_empty() && !again.is_empty()
+                     && let Some((open, close)) = tok.token_id("<tool_call>").zip(tok.token_id("</tool_call>")) {
+                     let total = req.messages.iter().map(|m| m.calls.len()).sum();
+-                    if let Some(ban) = loop_guard::Ban::new(&prompt, total, &again, open, close, tok.grammar_bytes()) {
++                    if let Some(ban) = loop_guard::Ban::new(&prompt, total, again, open, close, tok.grammar_bytes()) {
+                         match smp.limit.as_mut() { Some(l) => l.ban = Some(ban), None => smp.limit = Some(rusting_strata::grammar::Constraint::banning(ban, tok.eos_ids())) }
+                     }
+                 }
+@@ -8465,6 +8511,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             let mut timings = llama_timings(&last, draft_counts.map(|(_, proposed, accepted)| (proposed, accepted)));
+             if let Some(g) = guard.as_ref().and_then(loop_guard::Guard::json) { timings["loop_guard"] = g; }
+             if refused > 0 { timings["refused_calls"] = refused.into(); }
++            if let Some(c) = &circle.now { timings["cycle"] = c.json(); }
+             log(&last, &experts, &drafts);
+             s.stats.lock().unwrap().record(last);
+             let calls_json = |(content, calls): &(String, Vec<(String, String)>), stream: bool| {
+diff --git a/src/serve.rs b/src/serve.rs
+index 5e651ea..62bd28e 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -1207,6 +1207,8 @@ pub struct Stats {
+     /// MoE expert cache hits and misses, and speculative drafts tried and accepted, since the model loaded.
+     pub experts: Option<(u64, u64)>,
+     pub drafts: Option<(u64, u64)>,
++    /// bun-engine, `STRATA_CYCLES`: agents that went round in circles, and what was done about it (`cycles`).
++    pub cycles: crate::cycles::Counts,
+     /// Label for `drafts` (used for the unload summary of `Runner::Own` models).
+     pub draft_kind: Option<&'static str>,
+     /// bun-engine (patch 41, `STRATA_CPU_STATS=1`): what the CPU really computed since the model loaded, without its waiting
+@@ -1449,7 +1451,7 @@ impl Default for Stats {
+         Stats {
+             notes: vec![], last_error: None, model: None, file: String::new(), loading: false, unloaded: false, backend: String::new(),
+             device: String::new(), ctx: 0, ctx_train: None, slots: 0, own: false, efforts: Vec::new(),
+-            vram: None, ram_cap: None, experts: None, drafts: None, draft_kind: None, cpu_secs: None, cpu_prefill_secs: None, busy: 0, live_tokens: 0,
++            vram: None, ram_cap: None, experts: None, cycles: Default::default(), drafts: None, draft_kind: None, cpu_secs: None, cpu_prefill_secs: None, busy: 0, live_tokens: 0,
+             slot_list: Vec::new(),
+             state: "idle", live_prompt: 0, live_prompt_read: 0, live_prefill_tok_s: 0.0,
+             prefill_base: 0, prefill_started: None,

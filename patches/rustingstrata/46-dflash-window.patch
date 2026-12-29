@@ -1,0 +1,347 @@
+bun-engine: STRATA_DFLASH_WINDOW=N, a DFlash draft model (--draft-model) keeps K and V of the last N positions, instead of the whole window for
+each of its layers. DFlash2 for Qwen4-35B has five layers and looks back 2,048 tokens, but held 5 KB for each of the 256K positions:
+1.3 GB, or 0.7 GB with --kv q8, beside a file of 0.4 GB. With N = 2048 the cache has 4,160 rows: 21 or 11 MB.
+Rows stay in the order of their positions; when they run out, the last N move to the front (as patch 15 does it for the MTP head). The kernels get
+the address where position 0 would lie and never look before the first row that is there, so none of them changes. A layer without a window of its own
+sees N tokens then. A chat that comes back from the RAM or the SSD starts with an empty window, and the drafts get better again as it goes on.
+Every draft is checked by the model as before, so what is written stays the same. CUDA only. Off unless asked; `rusting run --dflash` sets 2048.
+STRATA_MTP_TRACE=1 prints the drafts of a DFlash model too.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Compiled with patches 01 to 45, its unit test passes
+(cargo test --lib dflash). On a simulated card with tiny models (tests/standin_cuda/run.py drafts): the same replies without drafts, with all positions
+and with 64, and the same 90 drafts. Never run with the real draft model or on a real card.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 740c24c..1621209 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -97,6 +97,24 @@ fn pf_park() -> Option<usize> { std::env::var("STRATA_PF_PARK_MB").ok()?.trim().
+ /// (`--mtp-window`, 32768 there). 0 or unset: all positions.
+ fn mtp_window() -> usize { std::env::var("STRATA_MTP_WINDOW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0) }
+ 
++/// bun-engine, `STRATA_DFLASH_WINDOW=N`: a DFlash draft model (`--draft-model`) keeps K and V of the last N positions, instead of the
++/// whole window for each of its layers: DFlash2 for Qwen4-35B looks back 2,048 tokens and held 256K of them: 1.3 GB, 0.7 GB with `--kv q8`. A layer
++/// that would see further sees N then. The model checks every draft, so the text stays the same. CUDA only; 0 or unset: all positions.
++fn dflash_window() -> usize { std::env::var("STRATA_DFLASH_WINDOW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0) }
++
++/// Rows of such a cache: the window twice, so that rows move down once per window, and a drafted block.
++fn dflash_rows(win: usize) -> usize { (2 * win + 2 * TMAX + 16).next_multiple_of(16) }
++
++/// What `t` more tokens do to a cache of `rows` rows that holds the positions `drop..pos`: the rows to move down, the new `drop`, and how
++/// many of the `t` tokens, from the first, get no row (a long prompt pass writes its last ones only).
++fn dflash_shift(pos: usize, drop: usize, t: usize, win: usize, rows: usize) -> (usize, usize, usize) {
++    let (drop, most) = (drop.min(pos), rows - TMAX);
++    if pos - drop + t <= most { return (0, drop, 0); }
++    if t >= win { let skip = t.saturating_sub(most); return (0, pos + skip, skip); }
++    let d = pos - drop - win;
++    (d, drop + d, 0)
++}
++
+ /// `STRATA_KV_STEPS=1`: a K/V cache in host memory (`STRATA_KV_HOST`) holds RAM for this many positions at the start and
+ /// after a new chat, and takes more in steps of half as many as a chat grows (`Backend::alloc_host_steps`). Another
+ /// number than 0 or 1 is the count itself (small ones for tests).
+@@ -744,6 +762,14 @@ struct DFlashLayer {
+     is_swa: bool,
+ }
+ 
++impl DFlashLayer {
++    /// Where position 0 of slot `cur` would lie, for the kernels, which count rows by position. They touch the rows from `drop` on only.
++    fn kv_at(&self, cur: usize, drop: usize, rows: usize) -> (u64, u64) {
++        let at = |b: &Buf| b.addr().wrapping_sub((b.len() / rows * drop) as u64);
++        (at(&self.kc[cur]), at(&self.vc[cur]))
++    }
++}
++
+ /// Standalone DFlash parallel block-diffusion draft model GPU weights, KV cache, and scratch.
+ struct DFlashGpu {
+     cfg: crate::config::DFlashConfig,
+@@ -780,6 +806,12 @@ struct DFlashGpu {
+     pos: usize,
+     /// Number of verified target rows (`0..=TMAX`) in `th` waiting to be committed to `layers[*].kc/vc`.
+     pend_ctx: usize,
++    /// bun-engine: positions the layers' K/V keep (`STRATA_DFLASH_WINDOW`; 0: all), its rows, and the position of row 0.
++    win: usize,
++    rows: usize,
++    drop: usize,
++    /// The recorded forwards, which hold the addresses of `drop`.
++    graphs: std::cell::RefCell<Vec<u64>>,
+     short: Option<Shortlist>,
+     short_oob: std::cell::Cell<u64>,
+     use_short: std::cell::Cell<bool>,
+@@ -789,6 +821,20 @@ struct DFlashGpu {
+     gate: std::cell::Cell<DraftGate>,
+ }
+ 
++impl DFlashGpu {
++    /// The window of a layer that would look back `win` tokens (0: at all of them), over a drafted block of `b_len` from `pos` on: with
++    /// `STRATA_DFLASH_WINDOW` that many at most, and no row before the first.
++    fn sees(&self, win: usize, b_len: usize) -> usize {
++        if self.win == 0 { return win; }
++        let win = if win == 0 { self.win } else { win.min(self.win) };
++        // A step that counts per token starts at the block's first; one for the whole block at its last. The first is the narrower.
++        if self.drop == 0 { win } else { win.min(self.pos + if self.cfg.conv_kernel_size > 0 { b_len } else { 1 } - self.drop) }
++    }
++    /// Whether a block's forward stays the same from token to token, so that it can be recorded.
++    fn steady(&self) -> bool { self.win == 0 || self.drop == 0 || self.pos - self.drop >= self.win }
++    fn recorded(&self, key: u64) { if self.win > 0 && !self.graphs.borrow().contains(&key) { self.graphs.borrow_mut().push(key); } }
++}
++
+ /// For an offloaded eight-token DFlash2 block, two consecutive complete misses
+ /// switch to one draft. Two successful probes restore the configured depth.
+ fn dflash_probe(block: usize, streak: u8, accepted: usize) -> (usize, u8) {
+@@ -1899,6 +1945,9 @@ impl<'a> GpuModel<'a> {
+         let dflash = if k > 0 && last && ns == 1 {
+             if let Some(dc) = c.dflash.clone() {
+                 dflash_check(m, &dc, gpu.name())?;
++                let df_win = dflash_window();
++                let (df_win, df_rows) = if df_win == 0 || gpu.name() != "cuda" || dflash_rows(df_win) >= ctx { (0, ctx) } else { (df_win, dflash_rows(df_win)) };
++                if df_win > 0 { crate::say!("DFlash draft model: K/V of the last {df_win} positions"); }
+                 let df_kv = dc.n_head_kv * dc.head_dim;
+                 let df_q = dc.n_head * dc.head_dim;
+                 let df_attp = dc.n_head * ATT_SPLITS * (dc.head_dim + 2);
+@@ -1928,8 +1977,8 @@ impl<'a> GpuModel<'a> {
+                         mlp_conv: if dc.conv_kernel_size > 0 {
+                             Some(DFlashConv { base: df_lt("mlp_conv_base")?, proj: df_lt("mlp_conv_proj")? })
+                         } else { None },
+-                        kc: (0..ns).map(|_| gpu.zeros::<u16>(gpu.kv_words(ctx * df_kv, dc.head_dim))).collect::<anyhow::Result<_>>()?,
+-                        vc: (0..ns).map(|_| gpu.zeros::<u16>(gpu.kv_words_v(ctx * df_kv, dc.head_dim))).collect::<anyhow::Result<_>>()?,
++                        kc: (0..ns).map(|_| gpu.zeros::<u16>(gpu.kv_words(df_rows * df_kv, dc.head_dim))).collect::<anyhow::Result<_>>()?,
++                        vc: (0..ns).map(|_| gpu.zeros::<u16>(gpu.kv_words_v(df_rows * df_kv, dc.head_dim))).collect::<anyhow::Result<_>>()?,
+                         is_swa: dc.layer_swa.get(il).copied().unwrap_or(false),
+                     });
+                 }
+@@ -2033,6 +2082,7 @@ impl<'a> GpuModel<'a> {
+                     markov,
+                     pos: 0,
+                     pend_ctx: 0,
++                    win: df_win, rows: df_rows, drop: 0, graphs: Default::default(),
+                     short,
+                     short_oob: std::cell::Cell::new(0),
+                     use_short: std::cell::Cell::new(has_short),
+@@ -2729,6 +2779,11 @@ impl<'a> GpuModel<'a> {
+         if let Some(df) = self.dflash.as_mut() {
+             df.pos = 0;
+             df.pend_ctx = 0;
++            if df.drop > 0 {
++                self.gpu.sync()?;
++                for k in df.graphs.take() { self.gpu.graph_drop(k)?; }
++                df.drop = 0;
++            }
+             df.short_oob.set(0);
+             df.use_short.set(df.short.is_some());
+             df.cur_block.set(df.cfg.block_size);
+@@ -4604,7 +4659,7 @@ impl<'a> GpuModel<'a> {
+                 Mixer::Attn { kc, vc, qsa, .. } => [(&kc[self.cur], n), (&vc[self.cur], n)].into_iter().chain(qsa.as_ref().map(|a| (&a.pool[self.cur], ctx))).collect(),
+                 _ => vec![],
+             })
+-            .chain(self.dflash.iter().flat_map(|df| df.layers.iter().flat_map(|dl| [(&dl.kc[self.cur], ctx), (&dl.vc[self.cur], ctx)])))
++            .chain(self.dflash.iter().filter(|df| df.win == 0).flat_map(|df| df.layers.iter().flat_map(|dl| [(&dl.kc[self.cur], ctx), (&dl.vc[self.cur], ctx)])))
+             .collect()
+     }
+ 
+@@ -4628,6 +4683,8 @@ impl<'a> GpuModel<'a> {
+ 
+     /// Put rows of `head_rows` back; without any the head starts empty at its position and fills up from there.
+     fn head_restore(&mut self, rows: Option<(usize, Rows, Rows)>) -> anyhow::Result<()> {
++        // A windowed DFlash model has no copy with the chat: it starts empty here and fills up from the tokens that come.
++        if let Some(at) = self.dflash.as_ref().filter(|df| df.win > 0).map(|df| df.pos) { self.dflash_drop(at)?; }
+         let Some((_, k, v)) = self.head_kv() else { return Ok(()) };
+         let fit = rows.filter(|(_, a, b)| a.len() <= k.len() && b.len() <= v.len());
+         if let Some((_, a, b)) = &fit { self.gpu.put(&a[..], k, 0)?; self.gpu.put(&b[..], v, 0)?; }
+@@ -4654,6 +4711,30 @@ impl<'a> GpuModel<'a> {
+         Ok(())
+     }
+ 
++    /// Row 0 of a windowed DFlash model's K/V is position `drop` from here on; the forwards recorded with the old addresses go.
++    fn dflash_drop(&mut self, drop: usize) -> anyhow::Result<()> {
++        let Some(df) = self.dflash.as_mut().filter(|df| df.drop != drop) else { return Ok(()) };
++        let old = df.graphs.take();
++        df.drop = drop;
++        if !old.is_empty() { self.gpu.sync()?; }
++        for k in old { self.gpu.graph_drop(k)?; }
++        Ok(())
++    }
++
++    /// Room for `t` more positions in a windowed DFlash model's K/V, and how many of them, from the first, get no row.
++    pub(super) fn dflash_room(&mut self, t: usize) -> anyhow::Result<usize> {
++        let Some(df) = self.dflash.as_ref().filter(|df| df.win > 0) else { return Ok(0) };
++        let (d, drop, skip) = dflash_shift(df.pos, df.drop, t, df.win, df.rows);
++        if d > 0 {
++            for b in df.layers.iter().flat_map(|l| [&l.kc[self.cur], &l.vc[self.cur]]) {
++                let w = b.len() / df.rows;
++                for i in (0..df.win).step_by(d) { self.gpu.dtod(b, (i + d) * w, b, i * w, d.min(df.win - i) * w)?; }
++            }
++        }
++        self.dflash_drop(drop)?;
++        Ok(skip)
++    }
++
+     fn snapshot_bytes(&self, n: usize) -> usize {
+         let mut size = 0;
+         let mut p = Some(self);
+@@ -5608,6 +5689,8 @@ impl<'a> GpuModel<'a> {
+             df.pos = self.pos;
+             df.pend_ctx = 0;
+         }
++        // Sent back before its first row, a windowed DFlash model starts over there.
++        if let Some(at) = self.dflash.as_ref().filter(|df| df.win > 0 && df.drop > df.pos).map(|df| df.pos) { self.dflash_drop(at)?; }
+         for r in &mut self.rpc { r.tell(rpc::RESTORE_STATE, self.cur)?; }
+         if let Some(n) = self.next.as_mut() { n.restore_state()?; }
+         Ok(())
+@@ -5957,8 +6040,10 @@ impl<'a> GpuModel<'a> {
+         anyhow::ensure!(start_pos + nt <= self.ctx, "dflash KV full ({} + {nt} > {})", start_pos, self.ctx);
+         let steps: Vec<i32> = (0..nt).flat_map(|t| [(start_pos + t) as i32, 0]).collect();
+         self.gpu.put(&steps, &df.ctx_step, 0)?;
++        self.dflash_room(nt)?;
+         let key = 0xDFC0_0000_0000_0000u64 | nt as u64 | ((self.cur as u64) << 16);
+         if !self.lora_host {
++            self.dflash.as_ref().unwrap().recorded(key);
+             self.gpu.graph(key, &mut || self.dflash_commit_forward(nt))?;
+         } else {
+             self.dflash_commit_forward(nt)?;
+@@ -5971,6 +6056,7 @@ impl<'a> GpuModel<'a> {
+ 
+     fn dflash_commit_forward(&self, nt: usize) -> anyhow::Result<()> {
+         let df = self.dflash.as_ref().unwrap();
++        let at = |dl: &DFlashLayer| dl.kv_at(self.cur, df.drop, df.rows);
+         let dc = &df.cfg;
+         let g = &self.gpu;
+         let (ne, nkv, hd, eps) = (dc.n_embd, dc.n_head_kv, dc.head_dim, dc.eps);
+@@ -5990,7 +6076,7 @@ impl<'a> GpuModel<'a> {
+                 g.rms_norm_rope_kv(
+                     df.k_ctx.addr() + o, hd, dl.kn.ptr, df.k.addr() + o,
+                     hd, nt * nkv, eps, nkv, dc.n_rot, df.ctx_step.addr(), dc.rope_base,
+-                    df.v_ctx.addr() + o, dl.kc[self.cur].addr(), dl.vc[self.cur].addr(),
++                    df.v_ctx.addr() + o, at(dl).0, at(dl).1,
+                 )?;
+             }
+         } else {
+@@ -6007,7 +6093,7 @@ impl<'a> GpuModel<'a> {
+                     g.rms_norm_rope_kv(
+                         df.k_ctx.addr() + o, hd, dl.kn.ptr, df.k.addr() + o,
+                         hd, nt * nkv, eps, nkv, dc.n_rot, df.ctx_step.addr(), dc.rope_base,
+-                        df.v_ctx.addr() + o, dl.kc[self.cur].addr(), dl.vc[self.cur].addr(),
++                        df.v_ctx.addr() + o, at(dl).0, at(dl).1,
+                     )?;
+                 }
+                 Ok(())
+@@ -6049,6 +6135,7 @@ impl<'a> GpuModel<'a> {
+         };
+ 
+         for dl in &df.layers {
++            let (kc, vc) = dl.kv_at(self.cur, df.drop, df.rows);
+             if use_gemm {
+                 g.rms_norm_q(df.x.addr(), ne, dl.attn_norm.ptr, df.h.addr(), ne, ne, b_len, eps, 0, res)?;
+                 res = 0;
+@@ -6072,7 +6159,7 @@ impl<'a> GpuModel<'a> {
+                 df.q.addr(), hd, dl.qn.ptr, df.q.addr(), b_len * nh, nh,
+                 df.k_ctx.addr(), dl.kn.ptr, df.k.addr(), b_len * nkv, nkv,
+                 hd, eps, dc.n_rot, swa_step, dc.rope_base,
+-                df.v_ctx.addr(), dl.kc[self.cur].addr(), dl.vc[self.cur].addr(),
++                df.v_ctx.addr(), kc, vc,
+             )?;
+ 
+             let (attn_step, attn_gq, win) = if dl.is_swa && dc.conv_kernel_size == 0 {
+@@ -6082,8 +6169,9 @@ impl<'a> GpuModel<'a> {
+             } else {
+                 (full_step, gq_full, 0)
+             };
++            let win = df.sees(win, b_len);
+             g.attn_decode_q(
+-                df.q.addr(), dl.kc[self.cur].addr(), dl.vc[self.cur].addr(), 0,
++                df.q.addr(), kc, vc, 0,
+                 df.att.addr(), df.attp.addr(), attn_step, nh, nkv, hd,
+                 scale, attn_gq, b_len, 0, 0, 0, 0, win,
+             )?;
+@@ -6249,7 +6337,8 @@ impl<'a> GpuModel<'a> {
+                 | (u64::from(greedy)) << 10
+                 | (u64::from(use_short)) << 11
+                 | ((tail.cur as u64) << 16);
+-            if !tail.lora_host {
++            if !tail.lora_host && df.steady() {
++                df.recorded(key);
+                 tail.gpu.graph(key, &mut || tail.dflash_block_forward(b_len, gq_swa, gq_full, greedy))?;
+             } else {
+                 tail.dflash_block_forward(b_len, gq_swa, gq_full, greedy)?;
+@@ -6281,7 +6370,7 @@ impl<'a> GpuModel<'a> {
+                         }
+                     }
+                     tail.gpu.put(&x_host, &df.x, 0)?;
+-                    if !tail.lora_host {
++                    if !tail.lora_host && df.steady() {
+                         tail.gpu.graph(key, &mut || tail.dflash_block_forward(b_len, gq_swa, gq_full, greedy))?;
+                     } else {
+                         tail.dflash_block_forward(b_len, gq_swa, gq_full, greedy)?;
+@@ -6396,6 +6485,8 @@ impl<'a> GpuModel<'a> {
+         }
+ 
+         let k_prop = toks.len() - 1;
++        // As the MTP head's trace, to compare two settings of the draft model.
++        if std::env::var_os("STRATA_MTP_TRACE").is_some() { eprintln!("dflash-trace pos {start} drafts {:?}", &toks[1..]); }
+         let (n, next) = if smp.is_raw_greedy() {
+             self.verify_greedy(&toks, |am| (0..k_prop).take_while(|&i| am[i] == toks[i + 1]).count())?
+         } else if greedy {
+@@ -8096,6 +8187,29 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    /// Every row a drafted block may read holds the K/V of its own position, however tokens come and the chat goes back.
++    #[test]
++    fn dflash_window_keeps_the_last_positions() {
++        for win in [1usize, 5, 40, 2048] {
++            let rows = super::dflash_rows(win);
++            let mut row = vec![usize::MAX; rows];  // the position each row holds
++            let (mut pos, mut drop, mut r) = (0usize, 0usize, 7u64);
++            for step in 0..4000 {
++                r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++                let t = match r >> 33 & 15 { 0 => 1 + (r >> 40) as usize % (5 * rows), 1 => 1 + (r >> 40) as usize % win.max(2), _ => 1 + (r >> 40) as usize % super::TMAX };
++                if step % 97 == 96 { pos = pos.saturating_sub((r >> 40) as usize % (3 * rows)); drop = drop.min(pos); }
++                let (d, to, skip) = super::dflash_shift(pos, drop, t, win, rows);
++                if d > 0 { row.copy_within(d..d + win, 0); }
++                drop = to;
++                for p in pos + skip..pos + t { row[p - drop] = p; }
++                pos += t;
++                assert!(pos - drop + super::TMAX <= rows, "win {win}: no room for a block at {pos}, row 0 is {drop}");
++                for p in pos.saturating_sub(win).max(drop)..pos { assert_eq!(row[p - drop], p, "win {win} at {pos}, row 0 is {drop}"); }
++                if t >= win { assert!(pos - drop >= win); }
++            }
++        }
++    }
++
+     #[test]
+     fn dflash_shortens_after_misses_and_recovers_within_cap() {
+         let (mut block, mut streak) = (8, 0);
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index f4e19c3..f44dbe8 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -1994,6 +1994,7 @@ impl GpuModel<'_> {
+             // Row 0 of `x` gets the last hidden state (the draft head's layer above did it when it ran).
+             if !fill { g.dtod(&pf.slab, 4 * (x0 + (t - 1) * d), &self.x, 0, 4 * d)?; }
+         }
++        let skip = self.dflash_room(t)?;  // tokens before the draft model's window (`STRATA_DFLASH_WINDOW`)
+         if let (Some(pf), Some(df)) = (&self.pf, &self.dflash)
+             && let Some(dff) = &pf.dflash_feat
+         {
+@@ -2007,16 +2008,17 @@ impl GpuModel<'_> {
+             let df_kv = df_nkv * df_hd;
+             g.gemm_dense(&df.fc, t, dff.addr(), n_ids * ne, at(l.a), df_ne, 0)?;
+             g.rms_norm(at(l.a), df_ne, df.hidden_norm.ptr, h, df_ne, df_ne, t, df_eps)?;
+-            g.put(&[df.pos as i32, 0], &df.ctx_step, 0)?;
++            g.put(&[(df.pos + skip) as i32, 0], &df.ctx_step, 0)?;
+             let (kraw, kk, vv) = (at(l.c), at(l.c + n * df_kv), at(l.c + 2 * n * df_kv));
+             for (li, dl) in df.layers.iter().enumerate() {
+                 let first_act = if li == 0 { 0 } else { SAME_X };
+                 g.gemm_dense(&dl.k, t, h, df_ne, kraw, df_kv, first_act)?;
+                 g.gemm_dense(&dl.v, t, h, df_ne, vv, df_kv, SAME_X)?;
++                let ((kc, vc), o) = (dl.kv_at(self.cur, df.drop, df.rows), (4 * skip * df_kv) as u64);
+                 g.rms_norm_rope_kv(
+-                    kraw, df_hd, dl.kn.ptr, kk,
+-                    df_hd, t * df_nkv, df_eps, df_nkv, dc.n_rot, df.ctx_step.addr(), dc.rope_base,
+-                    vv, dl.kc[self.cur].addr(), dl.vc[self.cur].addr(),
++                    kraw + o, df_hd, dl.kn.ptr, kk,
++                    df_hd, (t - skip) * df_nkv, df_eps, df_nkv, dc.n_rot, df.ctx_step.addr(), dc.rope_base,
++                    vv + o, kc, vc,
+                 )?;
+             }
+         }

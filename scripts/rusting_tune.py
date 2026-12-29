@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -105,18 +106,18 @@ USERS = [("short messages before long prompts (AgentServe, patch 19)", {"STRATA_
          ("chats run ahead layer by layer (Bevy, patch 24)", {"STRATA_RUN_AHEAD": "1"}, "all", 1.02),
          ("the same with up to 8 chats a step (patch 24)", {"STRATA_RUN_AHEAD": "1", "STRATA_STEP_ROWS": "8"}, "all", 1.02)]
 LEFT_OUT = {
-    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE LOOP_GUARD COUNT_TERM SPEC_SNAP KV KV_K KV_V KV_HOST KV_Q8 "
+    'set by an option or by "rusting run"': "SPECFIT DRAFTBRIDGE LOOP_GUARD COUNT_TERM SPEC_SNAP KV KV_K KV_V KV_HOST KV_Q8 DFLASH_GATE DFLASH_WINDOW "
         "PLE DIRECT_ROWS PRELOAD_PLE WEIGHT_ARENA CPU_FRAC EXPERT_MB FIXED_EXPERTS NVRTC MODEL BENCH_THREADS",
     "slower or no use here, says the engine's documentation or source": "QSA_SCORE QSA_TILE_SKIP NO_GRAPH NO_GPU_TOPK MTP_FILL_STEP MTP_FILL_FULL MTP_ADAPT_THRESH PRELOAD_THREADS PRELOAD_DEFER "
         "REGISTER_EXPERTS CUDA_QSA_GATHER_FACTOR RPW GEMV_BLOCK_MOE GEMV_BLOCK_DENSE RESET_COUNTS KV_GROW_MOE KV_WINDOW PAIR_ROWS CPU_WAIT_TIMEOUT_MS ZERO_COPY_EXPERTS CKPT_DIR CKPT_EVERY SHELF_END SHELF_EVERY",
     "other kinds of weights, more cards, or a CPU without a card": "PF_PIPE PF_PINNED SPLIT RPC_KEY RPC_TIMEOUT Q4K_X8 Q6K_REPACK KPREFILL Q8O CPU_SHARED_INT PTQ1_REPACK TQ_F32 RPW_TQ CPU_PREFILL_CHUNK "
-        "SMEM_CARVEOUT LORA_HOST GEMM_TC WDDM_SLACK_MB SHARED_SSSE3 DFLASH_GATE DFLASH_GEMM DFLASH_BLOCK DFLASH_STEPS DFLASH_RECONVERT DFLASH_PMIN DFLASH_TOPK_CHECK DFLASH_Q8 DFLASH_Q4 DFLASH_CPU_TOPK EAGLE3_RECONVERT "
+        "SMEM_CARVEOUT LORA_HOST GEMM_TC WDDM_SLACK_MB SHARED_SSSE3 DFLASH_GEMM DFLASH_BLOCK DFLASH_STEPS DFLASH_RECONVERT DFLASH_PMIN DFLASH_TOPK_CHECK DFLASH_Q8 DFLASH_Q4 DFLASH_CPU_TOPK EAGLE3_RECONVERT "
         "COMBINE_SCALE",
     "AMD, Intel and integrated GPUs": "HIP* VK_* WMMA* IDX_WMMA QSA_GATHER QSA_GATHER_WMMA CTRL_TILE MMA_AMD MOE_BATCH MAP_EXPERTS DENSE_PREFETCH SMEM_LIMIT",
     "other models": "DS_* G4_* GLM_* NEMO_* KOL_* HY4* INK_* RAON_* MUSE_* GIGA_* SPARK* MLA_SIMT QWEN4",
     "logs, tests and comparisons": "KPROF PF_PROF MOE_STATS QSA_STATS QSA_SCORE_CHECK MTP_TRACE NAN_TRACE VERBOSE STATUS_INTERVAL TEST_* CALIB_CHILD CPU_PARITY_MODEL CPU_REF BENCH_DEVICE WRITE_TABLES LLAMA_NUMERICS "
         "SCALAR AVX512 AVXVNNI_VARIANT NO_AVXVNNI NO_DP4A FORCE_AVX2 IQ3_FAST_ALL VIT_SCALAR CUDA_SYNC HA_PROF LEND_CHECK KV_RESIZE_TEST_MODEL CUBIN_CACHE_DIR NVRTC_OPTS WARMUP",
-    "server, pictures and tools": "API_KEY ALLOWED_HOSTS ALLOW_PRIVATE_IMAGE_URLS MCP MCP_TIMEOUT SANDBOX_* VISION_* VIDEO_* IMAGE_* NO_UPDATE_CHECK",
+    "server, pictures and tools": "CYCLES API_KEY ALLOWED_HOSTS ALLOW_PRIVATE_IMAGE_URLS MCP MCP_TIMEOUT SANDBOX_* VISION_* VIDEO_* IMAGE_* NO_UPDATE_CHECK",
 }
 # These change the answers: only told, never kept
 LOSSY = [("weak experts of a check left out (LuckySpec, patch 07)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR, patch 08)", {"STRATA_ROUTE_NEAR": "1.5"}, False),
@@ -176,10 +177,11 @@ def start_config(argv):
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--each", action="store_true")
     ap.add_argument("--minutes", type=float, default=0)
+    ap.add_argument("--no-jepa", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
     R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -456,7 +458,7 @@ class Tries:
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
     order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on"}
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on", 44: "always on", 45: "always on"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
@@ -519,7 +521,7 @@ def one_draft(a, card):
 
 def drafting(t, card):
     n = t.on("--mtp")
-    return bool(t.on("--bridge") or t.on("--specfit") or (one_draft(t.a, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"] if n is None else n))
+    return bool(t.on("--bridge") or t.on("--specfit") or t.on("--dflash") or (one_draft(t.a, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"] if n is None else n))
 
 
 def chunks(t, card, **how):
@@ -591,8 +593,29 @@ def lent(t, card):
 WRITTEN = []  # start-tuned.sh, once this run has written it
 
 
+def jepa():
+    """the last step: StepJEPA, thinking in vectors, against written thinking (research_notes/stepjepa). A tiny model of its own on the CPU, so it changes no
+    setting; what is finished counts, the rest goes on where it stopped"""
+    program = shlex.split(os.environ.get("TUNE_JEPA", ""))  # the tests replace it
+    if not program:
+        program = [sys.executable, R.ROOT + "/research_notes/stepjepa/stepjepa.py"]
+        if subprocess.call([sys.executable, "-c", "import torch, transformers"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+            return say("jepa    : left out, it needs Python with torch and transformers. Later, alone: bin/bun-engine rusting tune --jepa")
+    out, jobs = R.STATE + "/tune-jepa.json", max(1, min(6, cores()[0] - 1))
+    if os.path.exists(out):
+        return say("jepa    : done before, the numbers are in %s (delete it to repeat)" % out)
+    os.makedirs(R.STATE, exist_ok=True)
+    say("jepa    : last step, thinking in vectors against written thinking: 12 trainings of a tiny model, %d at a time on the CPU. Takes hours; changes no setting.\n"
+        "          Ctrl-C loses nothing: bin/bun-engine rusting tune --jepa goes on. Leave it out: --no-jepa" % jobs)
+    if subprocess.call(program + ["compare", "--seeds", "0,1,2", "--jobs", str(jobs), "--out", out]):
+        return say("jepa    : not complete; bin/bun-engine rusting tune --jepa goes on")
+    say("jepa    : all numbers in %s; please report them" % out)
+
+
 def tune(argv):
     os.environ.pop("RUSTING_SHELF", None)  # reading is what it measures
+    if "--jepa" in argv:
+        return stoppable(jepa, "bin/bun-engine rusting tune --jepa")
     try:
         return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
     except SystemExit as e:
@@ -779,6 +802,8 @@ def tune_all(argv):
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
             say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (README.md, \"Is the hardware always fully used?\")" % (100 * min(best["gen"] / users["all"], 1), n))
+    if not a.quick and not a.minutes and not a.no_jepa:
+        jepa()
 
 
 def together(fill):
@@ -822,7 +847,7 @@ def together(fill):
     return then
 
 
-ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
+ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--dflash")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
 ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
 
 
@@ -901,7 +926,7 @@ def by_rule(p):
 def drafts_again(t, card):
     """drafts were tried first; the switches chosen since then can turn the result round (asked for in issue #45)"""
     a = t.a
-    if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit or a.draft_min_p:
+    if (a.parallel or 1) > 1 or a.mtp is not None or a.fast or a.bridge or a.specfit or a.draft_min_p or a.dflash or t.on("--dflash"):
         return
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
         t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, NO_RULE, key="gen")
@@ -955,7 +980,7 @@ def tries(t, card, fill):
             t.go(GROW[0], env=GROW[1])
     if small and a.vram_margin is None:
         t.go("experts: 256 instead of 512 MB kept free", {"--vram-margin": 256})
-    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit or a.draft_min_p):
+    if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit or a.draft_min_p or a.dflash):
         if one_draft(a, card):  # it starts with one
             t.go("drafts: none", {"--mtp": 0})
         head = WRITES if one_draft(a, card) else {}  # the draft head is there already: more drafts take no more of the card
@@ -976,6 +1001,10 @@ def tries(t, card, fill):
                     if layers == SKIPS[0] or t.set(SKIP):
                         t.go("drafts: by the model itself without its layers %s (patch 42)" % layers.replace("-", " to "),
                              {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1], **{SKIP: layers}))
+        if not several and not a.boards and not a.loops and R.dflash_file():  # on a GTX 1660 at 256K it takes the room of about 500 experts more than MTP: whether that pays depends on the card and on the text
+            other = dict(NO_RULE, STRATA_CACHE_DRAFT=None, STRATA_SNAP_DRAFTS=None, **{SKIP: None})
+            t.go("drafts: DFlash2, a draft model of its own, up to %d at once (patch 46)" % R.DFLASH_DRAFTS, {"--dflash": True, "--mtp": None, "--bridge": None, "--specfit": None, "--spec": None}, other)
+            t.go("drafts: DFlash2, up to 3 at once (patch 46)", {"--dflash": True, "--mtp": 3, "--bridge": None, "--specfit": None, "--spec": None}, other)
     few = R.ram_gib() < R.FEW_RAM  # then the model does not fit the RAM, and what was measured with 31 GiB says less
     if a.quick:
         t.go(LATER[0], env=LATER[1])
@@ -1171,7 +1200,7 @@ def answers(url, _):
     return {"answers": out}
 
 
-DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--fast")
+DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--dflash", "--fast")
 
 
 def check(argv):
