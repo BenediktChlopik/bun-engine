@@ -27,7 +27,7 @@ On **NixOS** read [NixOS](#nixos) first: the packages come from `shell.nix`, not
 |---|---|---|
 | OS | Linux x86-64, glibc (tested: Ubuntu 24.04) | `uname -m` prints `x86_64` |
 | CPU | AVX2 + FMA + F16C + BMI2 (Haswell or newer) | `grep -o -w -E 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo \| sort -u` lists all four |
-| RAM | target PC: 16 GB; this host-only AitherZeal path (sections 3-6) needs 32 GB or more | `free -g` |
+| RAM | target PC: 16 GB; the host-only AitherZeal path ([fpga.md](fpga.md)) needs 32 GB or more | `free -g` |
 | Disk | 30 GB free **on an SSD** (the 13 GB PLE table is read at random; HDD is 2.5-4x slower) | `lsblk -d -o NAME,ROTA` shows `0` for the model disk |
 | Compiler | **clang >= 17** (required: the numerics rely on `#pragma clang fp contract`; gcc is not supported) | `clang++ --version` |
 | Build | cmake >= 3.20, ninja, git, python3 | `cmake --version; ninja --version` |
