@@ -1967,7 +1967,7 @@ layers keeps the blocks that were looked at most, lately above all, the system p
 A chat waits only if its window is full before that ends, which takes a quarter of the window in one go without a pause. The times are calculated from the sizes, **nothing is measured.**
 
 - **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
-- **Checked on the simulated card:** which blocks stay and that they stay whole, a prompt of two windows, a chat put aside and taken back, and the cluster gives the same bits as two cards in one PC.
+- **Checked on the simulated card:** which blocks stay and that they stay whole, a prompt of two windows, a chat put aside and taken back, and the cluster gives the same bits as two cards in one PC. Its server kept a chat of 1,059 tokens going in a window of 768.
 - **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
 - **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
 - Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).

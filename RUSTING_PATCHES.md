@@ -272,6 +272,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **47:** the tiny model on a simulated card, a window of 768 tokens in 4 bits in RAM. One PC: which blocks stay, that each is there once and that K, V and search keys belong together, a chat put aside and taken back (the same bits), a prompt of two windows
   (`a_chat_outgrows_its_window`). With half of the layers on a worker: the same bits as two cards in one PC for a prompt longer than the window, the next turn, drafts, and two chats that share steps; and a squeeze beside a guess, with the work done while a machine waits (`qwen4_rpc_endless`).
+  The server as a cluster of two processes ([`run.py long`](tests/standin_cuda/run.py), CLUSTER=1): a chat of 1,059 tokens in a window of 768, four squeezes beside it, each turn read only what was new, then another chat.
   Never with the real model, so neither the time nor the answers after a squeeze are known.
 - **48:** the same model with drawn rows as pictures, layers on a worker against two cards in one PC: one and two pictures, the next turn, a picture beside a chat that writes (`qwen4_rpc_pictures`). Never with the real image reader over a network.
 - **38:** a chat with the first layers on a worker, with the settings of `rusting run --rpc` on 6 GB: right and wrong guesses (prescribed ones), a state saved while a guess is with the worker, the next turn, changes between guesses and drafts:
