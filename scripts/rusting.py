@@ -85,6 +85,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --smooth        for a PC that is used all day: --shelf 8, --endless, and ten minutes after the last request the chats leave the RAM for the
+                     SSD (patch 50; other seconds: --set STRATA_REST=N). The first message after that waits for the SSD, 1 to 4 s (calculated).
+                     The chats lie there unencrypted. Not in the cluster and not with --plain. Never run on a real card
        --endless       a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most and gives the rest back,
                      beside the chat (patch 47, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
                      such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
@@ -184,7 +187,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--smooth", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -213,6 +216,8 @@ RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KE
 RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
 RPC_ONE = {"STRATA_RPC_GUESS": "auto"}  # one chat: the other PC computes a guessed token ahead (38), if that is faster than drafts
 SHELF_FREE = 10  # GB of the disk that --shelf does not touch
+SMOOTH_SHELF, SMOOTH_REST = 8, "600"  # --smooth: GB of the shelf; seconds after which the chats leave the RAM
+SHELF_CACHE = 512  # MB for chats put aside with --shelf and little RAM: what does not fit comes back from the SSD in a second or so
 # What a start can count on in RAM, in GiB (estimates from research_notes/rustingstrata_three_cards/08-files-and-machine.md): a card holds its size less
 # CARD_REST of weights (buffers, the room kept free); the rest of the model file stays in RAM. A window takes KV_BYTES a token; one in RAM grows with
 # the chat (patch 14), so WINDOW_COUNTED tokens of it count. SYSTEM_RAM is for the system itself. UD-IQ3_XXS, 6 GB card, 16 GB of RAM: 12 of 14 GiB
@@ -435,6 +440,7 @@ def run_parser(what):
     ap.add_argument("--cycles", choices=tuple(CYCLES))
     ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--endless", action="store_true")
+    ap.add_argument("--smooth", action="store_true")
     ap.add_argument("--drop-thinking", action="store_true")
     ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
     ap.add_argument("--count-term", type=float, metavar="X")
@@ -706,6 +712,13 @@ def start(argv, what):
     sure = getattr(a, "draft_min_p", None)
     if sure is not None and (not 0 < sure <= 1 or bridge or specfit or a.mtp == 0 or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
+    smooth = getattr(a, "smooth", False)
+    if smooth:
+        if a.deepseek or a.rpc or a.plain:
+            die("--smooth is for Qwen4 on one PC, and not for --plain. In the cluster: --endless")
+        a.endless = a.endless or not a.dflash
+        if a.shelf is None and not os.environ.get("RUSTING_SHELF"):
+            a.shelf = SMOOTH_SHELF
     if getattr(a, "endless", False) and (a.deepseek or a.dflash):
         die("--endless is for Qwen4, and not for --dflash or --deepseek")
     skip = getattr(a, "draft_skip", None)
@@ -844,6 +857,7 @@ def start(argv, what):
             mine.update({} if a.plain else {k: v for k, v in dict(RPC_ENV, **(RPC_ONE if many == 1 else {})).items() if k not in env})
         if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
+        kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
         if not a.plain and qwen and not rpc and 0 < size < LARGE:
             value = lambda flag: next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == flag), None)
             need, spare = ram_plan(model(), sum(c[2] for c in use), a.ctx * many, value("--kv"), given("--kv-host"))
@@ -852,6 +866,8 @@ def start(argv, what):
             # for them, because the experts would go to the SSD instead (issue #45: 4 to 5 GiB of swap in use on a laptop with 15.4 GiB)
             if ram_gib() < FEW_RAM and not given("--cache-ram"):
                 most = 1024 if os.environ.get("RUSTING_INSTANCE") else 2048  # less in the pool, where another model may run beside it
+                if kept:
+                    most = SHELF_CACHE
                 cache = min(most, max(256, int(spare * 1024) // 256 * 256))
                 cmd += ["--cache-ram", str(cache)]
                 if cache < most:
@@ -869,8 +885,13 @@ def start(argv, what):
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
-        kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
         mine.update(kept)
+        if smooth and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (50)
+            mine["STRATA_REST"] = SMOOTH_REST
+        if not a.plain and qwen and "STRATA_WARM" not in env:  # while nobody asks, the experts that the CPU needs are read into the RAM (50); nothing if the model fits
+            mine["STRATA_WARM"] = "1"
+        if many > 1 and not a.plain and qwen and not rpc and "STRATA_QUEUE" not in env:  # a short message goes between two pieces of a long prompt (19, 49)
+            mine["STRATA_QUEUE"] = "1"
         if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)
             mine["STRATA_DROP_GONE"] = "1"
         if not a.plain and qwen and "STRATA_CPU_STATS" not in env:  # the server's statistics also tell what the CPU really computed, for "rusting load" (41)

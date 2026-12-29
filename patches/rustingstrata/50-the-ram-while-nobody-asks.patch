@@ -1,0 +1,245 @@
+bun-engine: what the engine does with the RAM while nobody asks. Two switches, both off unless set; `rusting run` sets the first one with Qwen4.
+STRATA_WARM=1 (N above 1: the MB that stay free, else 1024): 1.9.1 reads a model ahead only if all of it fits in RAM. A 17 GB file in 16 GB does not,
+so after a start the first prompt and the first tokens wait for the SSD, expert by expert; and a long prompt, which streams every expert, leaves the
+RAM with those it read last, not with those that writing needs. Now a thread reads the experts that are not in video memory while it is quiet, the
+most used of every layer first, as many as RAM is available. A request stops it behind the tensor being read. Again after five minutes without a
+request, because other programs push the experts out. Only the page cache changes, never a result. Nothing happens when the model fits in RAM.
+STRATA_REST=SECONDS, with STRATA_SHELF (patch 37); `rusting run --smooth` sets 600: so long after the last request the chats leave the RAM: those put
+aside, and the window of the one in use, which --kv-host keeps there (patch 14 gives that RAM back). They are written to the SSD first, and only what
+is there whole is dropped. The next message loads them as after a restart. Chats that the shelf does not take (squeezed by patch 47, with pictures)
+stay in RAM.
+Goes on top of patches 01 to 49, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). Checked on the simulated card (STRATA_REST: tests/standin_cuda/run.py rest). Never run on a real card, and no
+time measured.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index f232b04..6bbc68d 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -184,6 +184,7 @@ pub mod pf_prof;
+ pub mod rpc;
+ pub mod guess;
+ pub mod endless;
++pub mod idle;
+ 
+ use host_share::{HOST_BLOCKS, HostShare};
+ 
+diff --git a/src/gpu_model/idle.rs b/src/gpu_model/idle.rs
+new file mode 100644
+index 0000000..cbac5c3
+--- /dev/null
++++ b/src/gpu_model/idle.rs
+@@ -0,0 +1,145 @@
++//! bun-engine: what the engine does while nobody asks.
++//!
++//! `STRATA_WARM=1` (or the MB of RAM that stay free, 1024): where the model does not fit in RAM, nothing is read ahead when it is loaded, and a
++//! long prompt, which streams every expert, leaves the RAM with those it read last. So the first tokens after a start and after a prompt wait
++//! for the drive. While it is quiet a thread reads the experts that the CPU will need, the most used ones first, as many as RAM is available.
++//! A request stops it behind the expert being read. Only the page cache changes, no result.
++//!
++//! `STRATA_REST=SECONDS`, with the shelf (`shelf`): so long after the last request the chats leave the RAM, those put aside and the window of
++//! the one in use. They are on the drive then, and come back with their next message as after a restart. What the shelf does not take (a
++//! squeezed chat, one with a picture) stays.
++use super::GpuModel;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++use std::time::{Duration, Instant};
++
++const QUIET: Duration = Duration::from_secs(1);
++/// Other programs push the experts out as well: looked at again after so long without a request.
++const AGAIN: Duration = Duration::from_secs(300);
++
++fn number(name: &str) -> Option<u64> { std::env::var(name).ok()?.trim().parse().ok().filter(|&n| n > 0) }
++/// The bytes that stay free, if asked for.
++fn margin(v: Option<u64>) -> Option<u64> { v.map(|n| if n == 1 { 1024 } else { n } << 20) }
++
++/// The first ranges of `list` that fit into `room` bytes together.
++fn fitting(list: Vec<(usize, usize)>, room: u64) -> Vec<(usize, usize)> {
++    let mut sum = 0;
++    list.into_iter().take_while(|r| { sum += r.1 as u64; sum <= room }).collect()
++}
++
++/// One of each layer in turn, each layer's in its order.
++fn in_turn<T: Copy>(layers: &[Vec<T>]) -> Vec<T> {
++    (0..layers.iter().map(Vec::len).max().unwrap_or(0)).flat_map(|k| layers.iter().filter_map(move |l| l.get(k).copied())).collect()
++}
++
++struct Warm { stop: Arc<AtomicBool>, thread: std::thread::JoinHandle<bool> }
++
++/// The server's view: `quiet` whenever it has nothing to do, `busy` when a request comes.
++pub struct Idle { margin: Option<u64>, rest: Option<Duration>, warm: Option<Warm>, done: Option<Instant>, rested: bool }
++
++impl Default for Idle {
++    fn default() -> Idle {
++        Idle { margin: margin(number("STRATA_WARM")), rest: number("STRATA_REST").map(Duration::from_secs), warm: None, done: None, rested: false }
++    }
++}
++
++impl Drop for Idle { fn drop(&mut self) { self.busy(); if let Some(w) = self.warm.take() { let _ = w.thread.join(); } } }
++
++impl Idle {
++    pub fn busy(&mut self) {
++        if let Some(w) = &self.warm { w.stop.store(true, Relaxed); }
++        (self.done, self.rested) = (None, false);
++    }
++
++    /// Nothing was asked for `since`. `come`: whether a request is there now.
++    pub fn quiet(&mut self, g: &mut GpuModel, since: Duration, come: &dyn Fn() -> bool) {
++        if come() { return; }
++        if !self.rested && self.rest.is_some_and(|d| since >= d) {
++            self.rested = true;
++            match g.rest(come) {
++                Ok(0) => {}
++                Ok(n) => crate::say!("rest: {n} chat states are on the SSD only, after {:.0} minutes without a request", since.as_secs_f64() / 60.0),
++                Err(e) => crate::say!("rest: {e:#}"),
++            }
++            self.done = None;
++        }
++        if self.warm.as_ref().is_some_and(|w| w.thread.is_finished()) && self.warm.take().unwrap().thread.join().unwrap_or(false) { self.done = Some(Instant::now()); }
++        let Some(margin) = self.margin else { return };
++        if self.warm.is_some() || since < QUIET || self.done.is_some_and(|t| t.elapsed() < AGAIN) || crate::weights::fits_ram() { return; }
++        let list = fitting(g.host_experts(), crate::memory::available_ram().unwrap_or(0).saturating_sub(margin));
++        self.done = Some(Instant::now());
++        if list.is_empty() { return; }
++        let (stop, mapping) = (Arc::new(AtomicBool::new(false)), g.m.w.g.mapping());
++        let halt = stop.clone();
++        let thread = std::thread::Builder::new().name("strata-warm".into()).spawn(move || {
++            // Keeps the file mapped, also when the model goes meanwhile.
++            let _mapping = mapping;
++            crate::weights::unpin_this_thread();
++            let (t, mut read, all) = (Instant::now(), 0, list.len());
++            for (k, (p, n)) in list.into_iter().enumerate() {
++                if halt.load(Relaxed) {
++                    crate::detail!("warm: a request came after {k} of {all} tensors, {} MB read", read >> 20);
++                    return false;
++                }
++                if !crate::weights::cached(p, n) { read += n; crate::weights::read_in(p, n); }
++            }
++            if read >= 64 << 20 { crate::say!("warm: {} MB of experts read into the RAM in {:.0} s while nobody asked", read >> 20, t.elapsed().as_secs_f64()); }
++            true
++        });
++        match thread { Ok(thread) => (self.warm, self.done) = (Some(Warm { stop, thread }), None), Err(e) => crate::detail!("warm: {e}") }
++    }
++}
++
++impl GpuModel<'_> {
++    /// The tensors (address, bytes) of the experts that are not in video memory, the most used ones first, a layer after the other.
++    fn host_experts(&self) -> Vec<(usize, usize)> {
++        let layers: Vec<Vec<_>> = self.parts().filter_map(|q| q.cache.as_ref().filter(|c| !c.mapped()).map(|c| (q, c)))
++            .flat_map(|(q, c)| (0..c.layers_len()).map(move |il| c.cold_experts(il).into_iter().filter_map(|e| Some(crate::expert_cache::ExpertSource::expert(&*q.m, il, e).ok()?.map(|t| (t.data.as_ptr() as usize, t.data.len())))).collect()))
++            .collect();
++        in_turn(&layers).into_iter().flatten().collect()
++    }
++
++    /// `STRATA_REST`: every state that the shelf has, or takes now, leaves the RAM. Returns how many did.
++    pub(super) fn rest(&mut self, come: &dyn Fn() -> bool) -> anyhow::Result<usize> {
++        if self.shelf.is_none() { return Ok(0); }
++        let _more = crate::shelf::hold();
++        let (cur, mut gone) = (self.cur, 0);
++        for s in 0..self.slots().max(1) {
++            if come() { break; }
++            self.use_slot(s);
++            self.shelf_saved(false, 1);
++            if !self.saved_ids.is_empty() && !self.shuffled(s) && self.on_shelf(&self.saved_ids, self.saved_owner, self.saved_cvec) { self.reset()?; gone += 1; }
++        }
++        self.use_slot(cur);
++        if !come() {
++            for p in &self.parked { self.shelf_parked(p); }
++            let all = std::mem::take(&mut self.parked);
++            let n = all.len();
++            self.parked = all.into_iter().filter(|p| !self.on_shelf(&p.ids, p.owner, p.cvec)).collect();
++            gone += n - self.parked.len();
++            let parked = &self.parked;
++            self.away.retain(|q| parked.iter().any(|p| p.owner == q.owner && p.cvec == q.cvec && p.ids.starts_with(&q.ids)));
++        }
++        Ok(gone)
++    }
++
++    /// Whether the state after `ids` is on the drive, whole. Waits for what is being written.
++    fn on_shelf(&self, ids: &[u32], owner: u64, cvec: bool) -> bool {
++        let Some(shelf) = &self.shelf else { return false };
++        shelf.settle();
++        shelf.find(&Self::shelf_chain(owner, cvec, ids), 0).is_some_and(|f| f.n == ids.len())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_most_used_come_first_and_only_as_many_as_fit() {
++        assert_eq!(in_turn(&[vec![1, 2, 3], vec![], vec![4]]), [1, 4, 2, 3]);
++        assert_eq!(fitting(vec![(0, 10), (10, 10), (20, 1)], 20), [(0, 10), (10, 10)]);
++        assert!(fitting(vec![(0, 10)], 9).is_empty());
++        assert_eq!((margin(None), margin(Some(1)), margin(Some(300))), (None, Some(1 << 30), Some(300 << 20)));
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 0ba613d..a263781 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6359,6 +6359,7 @@ impl Serving {
+         if let Some(l) = l.as_deref_mut() && matches!(&l.r, Runner::Gpu(g) if g.slots() > 1) { return self.serve_slots(l, e); }
+         let rx = self.rx.lock().unwrap();
+         let mut last = Instant::now();
++        let mut rest = rusting_strata::gpu_model::idle::Idle::default();
+         loop {
+             // The chat that asked for the freed model comes first.
+             let parked = self.parked.lock().unwrap().take();
+@@ -6372,10 +6373,14 @@ impl Serving {
+                     continue;
+                 }
+                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if l.is_some() && self.idle.lock().unwrap().is_some_and(|d| last.elapsed() >= d) => return Next::Idle,
+-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
++                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
++                    if let Some(Runner::Gpu(g)) = l.as_deref_mut().map(|l| &mut l.r) { rest.quiet(g, last.elapsed(), &|| rx.waits() || self.stop.load(Relaxed)); }
++                    continue;
++                }
+                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Next::Stop,
+             };
+             let chat = self.wants_model(&q);
++            if chat { rest.busy(); }
+             // The model the request names, else the one `--auto-unload` freed.
+             if chat && let Some(p) = self.other(&q, l.as_deref().map(|l| &l.target)).or_else(|| {
+                 self.asleep.lock().unwrap().as_ref().filter(|_| l.is_none()).map(|(t, _)| t.clone())
+@@ -6935,8 +6940,9 @@ impl Serving {
+                 came
+             };
+             let mut open = true;
++            let mut rest = rusting_strata::gpu_model::idle::Idle::default();
+             loop {
+-                accept(&mut open, &mut wake);
++                if accept(&mut open, &mut wake) > 0 { rest.busy(); }
+                 if open && self.stopped() { say!("stopped"); open = false; }
+                 // Once a load or unload is requested, stop dispatching queued requests and drain every worker before
+                 // returning the action to the model loop. This keeps the runner alive through active generations.
+@@ -7006,6 +7012,9 @@ impl Serving {
+                     let list: Vec<_> = (0..n).map(|i| idle_slot(g, i)).collect();
+                     self.stats.lock().unwrap().slot_list = list;
+                 }
++                else if adm.is_empty() && open && live.load(Relaxed) == 0 && s.chats.is_empty() && s.flying.is_empty() && s.ahead.0.is_empty() {
++                    rest.quiet(g, last.lock().unwrap().elapsed(), &|| rx.waits() || self.stop.load(Relaxed));
++                }
+                 if !adm.is_empty() {
+                     s.land(g, usize::MAX);
+                     {
+diff --git a/src/weights.rs b/src/weights.rs
+index 13fec50..1a4ab83 100644
+--- a/src/weights.rs
++++ b/src/weights.rs
+@@ -593,6 +593,14 @@ pub fn will_need(p: usize, n: usize) {
+     }
+ }
+ 
++/// bun-engine: reads mapped bytes p..p + n into the page cache and waits for them (MADV_POPULATE_READ, Linux 5.14; before
++/// that they are only asked for). An error of the drive is no fault here: the first use of the page meets it.
++pub fn read_in(p: usize, n: usize) {
++    will_need(p, n);
++    let a = p & !4095;
++    madvise(a, p + n - a, 22);
++}
++
+ /// Bytes of the GGUF files this process has mapped now.
+ static MAPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 

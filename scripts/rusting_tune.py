@@ -96,8 +96,7 @@ WAVES = [("prompts: layer by layer, %s (patch 20)" % label, {"STRATA_PF_WAVE": n
          (("8192 tokens at once", "8192"), ("4096 tokens at once", "4096"), ("16384 tokens and all experts", "16384,256"))]
 SHORT = [("short messages: experts on the CPU below %s tokens (Ostinato, patch 23)" % n, {"STRATA_SHORT_CPU": n}) for n in ("128", "512")]
 # With several chats at once (--parallel): patches 19, 21, 22, 24, and the engine's own two
-USERS = [("short messages before long prompts (AgentServe, patch 19)", {"STRATA_QUEUE": "1"}, "quick", 1.05),
-         ("the same, and the others write faster meanwhile (patch 19)", {"STRATA_QUEUE": "120"}, "quick", 1.05),
+USERS = [("while a long prompt is read the others write faster (patch 19)", {"STRATA_QUEUE": "120"}, "quick", 1.05),  # short ones first: set by "rusting run"
          ("each chat continues from what another has read (patch 21)", {"STRATA_CKPT": "1"}, "share", 1.05),
          ("the right number of chats a step (BigRabbit, patch 22)", {"STRATA_RIGHT_SIZE": "1"}, "all", 1.02),
          ("at most 2 chats a step", {"STRATA_STEP_ROWS": "2", "STRATA_RIGHT_SIZE": None}, "all", 1.02),
@@ -458,7 +457,7 @@ class Tries:
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
     order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "not tried here")
-    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on", 44: "always on", 45: "always on"}
+    found = {13: "always on", 17: "only for \"pool talk\"", 18: "always on", 49: "always on", 50: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on", 44: "always on", 45: "always on"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"

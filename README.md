@@ -4,7 +4,7 @@
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 
-> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 48 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
+> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 50 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
 > 6 GB of video memory each. **All speeds were measured by a user (gredo11dev) or by others; we have no graphics card.**
 
 [At a glance](#at-a-glance) · [Pick your setup](#-pick-your-setup) · [Start](#-start) · [Installation](#-installation) · [Commands](#-dashboard-and-command-line) · [Pool](#-several-models-the-pool) · [Speed](#speed-summary-current-estimates) · [Bottlenecks](#bottlenecks) ·
@@ -33,7 +33,7 @@
 |---|---|
 | RustingStrata with patches 01-24, `rusting tune`, `rusting check` | on a user's RTX 2060 |
 | Strata: `strata run`, `strata build`, `strata tune --own` | on a user's GTX 1660, also with chats of 206,523 tokens |
-| Patches 25-48: preserved thinking, pictures, loops guard, endless chats, two PCs, FPGA boards | compiled and tested without a card, most on a simulated one. **Never on a real card** |
+| Patches 25-50: preserved thinking, pictures, loops guard, endless chats, two PCs, FPGA boards | compiled and tested without a card, most on a simulated one. **Never on a real card** |
 | Pool, web page, gaming PC that helps, `serve`, context diet, embeddings, speech | with stand-in servers and tiny models |
 | Muse Glimmer 30B | on llama.cpp by a user, once and with old settings ([1.3 tok/s at 256K](#12-muse-glimmer-30b-on-an-rtx-3060-25-december)). On RustingStrata: **never** |
 | FPGA boards with this Linux version | simulated boards only |
@@ -70,6 +70,7 @@ All run as `bin/bun-engine <command>`.
 | Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](#several-users-at-once-and-faster-prompts-which-papers-fit) |
 | A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](#preserved-thinking), [circles](#replies-that-go-in-circles) |
 | Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](#chats-on-the-ssd) |
+| **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [quiet times](#quiet-times) |
 | Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](#chats-without-an-end) |
 | Pictures in the chat | `download vision`, then `start qwen` | [how](#rusting-vision) |
 | Guesses from your own project (Strata) | `strata lookup build`, `strata run --lookup /your/project` | [docs](docs/lookup.md) |
@@ -84,7 +85,7 @@ All run as `bin/bun-engine <command>`.
 
 | Engine | Start it with | Runs | Needs | Version |
 |---|---|---|---|---|
-| 1. [RustingStrata](#rustingstrata-the-standard-engine), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 48 patches |
+| 1. [RustingStrata](#rustingstrata-the-standard-engine), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 50 patches |
 | 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
 | 4. [`fpga`](#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `build-host`, 32 GB of RAM | TritFabric + 5 patches |
@@ -166,7 +167,7 @@ Self-contained: follow this section and the ground rules in [section 0](#0-groun
 
 **What was tested,** all by one user, gredo11dev: on a GTX 1660 with 31 GiB of RAM RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 206,523 tokens
 ([33 tok/s](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)); on an RTX 2060 with 15.4 GB of RAM RustingStrata 1.9.1 with our patches 01 to 24 ([36 tok/s](#rtx-2060-measured)). **Not tested:** our patches on a GTX 1660, a GTX 1660 with
-16 GB of RAM, patches 25 to 48 on any card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
+16 GB of RAM, patches 25 to 50 on any card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
 | Item | Need | Check |
 |---|---|---|
@@ -881,7 +882,7 @@ bin/bun-engine pool add aitherzeal        # or in the pool; it takes the boards 
 **The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](#pool-engines).
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
-on a GTX 1660, and with patches 25 to 48, it has not run yet.** [What each patch does](RUSTING_PATCHES.md) · [what is set by itself](#at-a-glance)
+on a GTX 1660, and with patches 25 to 50, it has not run yet.** [What each patch does](RUSTING_PATCHES.md) · [what is set by itself](#at-a-glance)
 
 | In this section | |
 |---|---|
@@ -1361,7 +1362,32 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 - **The chats lie there unencrypted,** readable for your user. That is one reason why it is off unless you ask for it.
 - **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
 - Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
-- **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
+- **The files and the replies' tokens are tested by themselves (17 tests); in the engine it ran on the simulated card only, never on a real one.** First try it with a chat that you can check: ask something about its start after a restart.
+
+<a id="quiet-times"></a>
+###### Quiet times: requests in between, a warm start, chats that leave the RAM
+
+Built on 29 December from [where resources are still free](#free-resources), with patches [49 and 50](RUSTING_PATCHES.md). **Never run on a real card, no time measured.** `bin/bun-engine rusting build` once, then:
+
+```bash
+bin/bun-engine start rusting --smooth              # one PC, used all day
+bin/bun-engine start rusting --smooth --users 2    # also: a short message does not wait for a long prompt
+```
+
+| What | When | What you notice | Set by |
+|---|---|---|---|
+| **A short message goes in between** (49) | a long prompt of another chat is being read | it waits for one piece of that prompt, not for its end. Calculated for the RTX 2060: 2.5 s in pieces of 1,024 tokens, 7 s in pieces of 4,096; measured before: 25 s | by itself with `--users 2` or more |
+| **Experts are read into the RAM** (50) | after the start, after an answer, and every five quiet minutes, until something is asked | the first prompt and the first words wait less for the SSD. Only where the model does not fit in RAM, as with 16 GB | by itself with Qwen4; `--set STRATA_WARM=0`: off |
+| **Fewer chats in RAM** | with `--shelf` and less than 24 GB of RAM | chats put aside get 512 MB instead of up to 2 GB; the others come from the SSD in 1 to 4 s (calculated) | `--shelf GB`, `--smooth` |
+| **Chats leave the RAM** (50) | ten minutes after the last request | up to 0.5 GB more, and the window: a chat that fills 256K in 4 bits holds 1.4 GB. The next message loads it from the SSD | `--smooth`; `--set STRATA_REST=SECONDS` |
+| **No end of the window** (47) | a chat is three quarters full | it goes on; what nothing looked at lately is gone | `--endless`, `--smooth` |
+
+- **The fault behind the 25 seconds:** the engine looked at new connections only between two prompts. A message that came while a long one was being read was not seen before its end, so patch 19, which puts short messages first, could do nothing.
+- **`--users 1`, the default, still makes everybody wait:** there is no second place to read into. With `--users 2` a 6 GB card holds fewer experts (simulated 1,412 instead of 1,567 with a draft), so a chat that is alone may write a little slower.
+- **The chats lie on the SSD unencrypted** ([shelf](#chats-on-the-ssd)). `--shelf 0` beside `--smooth` leaves them in RAM.
+- **Not in the cluster:** there a prompt cannot be interrupted and nothing goes to the SSD. `--endless` works there.
+- **On the simulated card:** the short message was answered after 39 instead of 108 s, while the long prompt (101 s) was still being read, with the same answers as before. Five quiet seconds after a start all missing experts were in RAM. A chat that
+  left the RAM twice came back from the SSD, read no token more than one that stayed, and gave the same answers. The seconds are a CPU's that plays the card; they say nothing about yours.
 
 ###### Replies that go in circles
 
@@ -1801,7 +1827,7 @@ unless asked. **None has run on a card, and no speed is measured.** No paper mea
 **What is built, and how to turn it on:** `bin/bun-engine rusting tune` tries all of it with 2, 4 and 8 chats and keeps what is faster. By hand:
 
 ```bash
-bin/bun-engine rusting run --parallel 4 --set STRATA_QUEUE=1 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
+bin/bun-engine rusting run --parallel 4 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
 ```
 
 | Patch | Switch | For | What differs from the paper |
@@ -3149,7 +3175,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 | 4 | **Writing: experts on the CPU.** Every token needs a few experts of each layer; those that are not on the card are computed by the CPU from RAM | On the GTX 1660 SUPER above: pieces of 2048 instead of 4096 leave more room on the card and wrote 53 instead of 47 tok/s; experts changing places four times as often +3 %; `--tail-skip 6` +8 %, where answers change. The engine built for every CPU with AVX2 wrote 22 % faster there than built for its own CPU (an i5-10400) | all of these | Tried by `rusting tune`; the second build after `bin/bun-engine rusting build --any-cpu` (new) |
 | 5 | **Writing: the card itself** | One MTP draft: +7 to +16 % on a GTX 1660 SUPER, 0 to 9 % on gredo11dev's GTX 1660. On the RTX 2060, `mtp 1` wrote 40.2 against 35.4 tok/s for the tuned settings, in a 16K window ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | drafts | One draft is the default below 24 GB of video memory; `rusting tune` tries none, two, three and the other kinds |
 | 6 | **Long chats.** The search of the window takes longer the longer the chat is | RTX 3060: reading 781 → 950 tok/s at 128K when only the chosen cells are loaded ([measured upstream](https://github.com/RustingStudio/RustingStrata/pull/377)). GTX 1660: not measured | `STRATA_CUDA_QSA_GATHER`, `STRATA_QSA_PAR=1` | Set by itself above 8 GB; `rusting tune` tries both behind 22,500 and behind 120,000 tokens. **Fixed on 29 December:** a setting tried behind the shorter prompt was skipped behind the longer one |
-| 7 | **Several users.** A long prompt holds up everybody else | With 8 chats a short message waited 25.3 s behind a long prompt (RTX 2060, [#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | `STRATA_QUEUE=1` puts short messages first (patch 19); in that run it brought no gain | Tried at the end of `rusting tune` |
+| 7 | **Several users.** A long prompt holds up everybody else | With 8 chats a short message waited 25.3 s behind a long prompt (RTX 2060, [#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) | `STRATA_QUEUE=1` puts short messages first (patch 19); in that run it brought no gain, because the engine did not look at new messages while it read. [Patch 49](#quiet-times) does, and the switch is on by itself with several users | Tried at the end of `rusting tune` |
 | 8 | **Tuning itself** | 105 starts in 4 hours 7 minutes on the RTX 2060: 2.4 minutes a start, because each loads the model again ([#34](https://github.com/BenediktChlopik/bun-engine/issues/34)). About 95 of them changed nothing | fewer starts, and a result before the end | [Changed on 29 December](#rustingstrata-the-standard-engine): about 75 starts, the settings for one chat after 57, every gain written at once, `--minutes N` |
 
 **Not a bottleneck:** the engine keeps its compiled kernels on the disk (`~/.cache/rusting_strata`), so a start does not compile them again. The pauses of 30 seconds while a prompt was read
@@ -3283,7 +3309,7 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](logs/2026-12-29/INDEX.
 **What to try first, by what it could bring:**
 
 1. **An agent alone:** `start rusting --shelf 8` and `rusting ahead`. They aim at the reading, the largest part.
-2. **Several tasks or people:** `start qwen --users 4`. On the RTX 2060 four chats wrote 71 tok/s together and eight 129, instead of 36. Each chat is slower then: 18 and 16 tok/s. A short message can wait 20 to 30 seconds behind a long prompt.
+2. **Several tasks or people:** `start qwen --users 4`. On the RTX 2060 four chats wrote 71 tok/s together and eight 129, instead of 36. Each chat is slower then: 18 and 16 tok/s. A short message waited 20 to 30 seconds behind a long prompt; [patch 49](#quiet-times) removes the cause (never run on a card).
 3. **Long new prompts on the RTX 2060:** pieces of 4,096 tokens read 605 instead of 416 tok/s, and in that one start wrote 27.9 instead of 30.8 behind the prompt. Even bigger ones bring little: about 655 at 8,192, never more than about 710 (calculated).
 4. **Not worth it:** a smaller margin of video memory (29.7 instead of 35.7 tok/s in its one start), 16 CPU threads (29.6), a smaller window for the sake of more experts.
 
@@ -3466,7 +3492,7 @@ From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/is
 - **The goal of 30 tok/s writing and 300 reading is reached** by the figures behind a long prompt. `rusting check`: 3 of 3 answers unchanged.
 - **Patches:** 02, 12, 14 and 16 stay on; 20 and 21 were slower elsewhere; 01, 03 to 11, 15, 19 and 22 to 24 brought no gain. The same setting twice differed by 6.3 to 8.3 %, with
   3.9 to 4.9 GiB of swap in use, so smaller gains could not be seen. That is no proof that a patch does nothing, nor that one that stayed on helps.
-- Patches 25 to 48 came later and are not measured.
+- Patches 25 to 50 came later and are not measured.
 
 The report of `bench rusting --report` for the same laptop, tok/s:
 
@@ -4920,7 +4946,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
-- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 48, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
+- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 50, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
       same window without swap. `rusting tune` tries them; then drop what gives nothing. **The RTX 2060 again, with the swap emptied:** the tuner judges differently since 29 December, so two drafts, SpecFit,
       prompts layer by layer and the CPU's help can be kept where they pay ([what the last run threw out](#rtx-2060-measured)). Not built: LiteTopK, and loading experts early for CCAMoE.
 - [ ] **RustingStrata on this PC** (GTX 1660, 16 GB): `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-standard-engine).
@@ -5468,6 +5494,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
+python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 49); "rest": chats that leave the RAM (50)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
 python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (build-fast engine, numpy)
 python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of build-fast)
@@ -5513,6 +5540,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[First numbers from an RTX 2060](#rtx-2060-measured)** ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): 36 tok/s writing, 275 reading, 416 for a long prompt, 129 with eight chats.
 - **[A day of a coding agent](#gtx-1660-server-day)** on the GTX 1660 ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), [raw logs](logs/2026-12-29/INDEX.md)): 79 % of the time was reading. `logs --day` counts the same for your log.
 - **[Where the time goes](#bottlenecks)** on 6 GB and 16 GB of RAM, in order, and [is the hardware fully used?](#hardware-load) No: one chat uses about 28 % of what the RTX 2060 PC can write.
+- **[Quiet times are used](#quiet-times):** a short message is answered while a long prompt is read (patch 49; before, it was not even looked at), experts are read into the RAM while nobody asks, and `start rusting --smooth` keeps resting chats on the SSD instead of in RAM (patch 50). Not run on a card.
 - **[Where and when resources are still free](#free-resources),** from the logs: a coding agent's server had nothing to do for about 14 of 21.6 hours, one chat leaves 72 % of an RTX 2060 PC's writing unused, video memory is full.
 - **Less idles:** the CPU helps to read a prompt, and a free second card joins by itself. `rusting load` shows what card and CPU really do (patch 41). Not run.
 - **[`rusting tune`](#rustingstrata-the-standard-engine) is shorter** (about 75 instead of 110 starts), writes every gain at once, stops with `--minutes N`, and counts only gains above the PC's own noise. New in it: Strata's draft rule (patch 40), DFlash2, `--shelf`, a build for every CPU. Checked with a stand-in.
