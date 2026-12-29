@@ -57,6 +57,13 @@ def check(name, ok, *notes):
     print("%s  %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "".join("\n" + str(n) for n in notes)))
 
 
+def pools_plan_error(cfg):
+    try:
+        pools_plan.check_spread(cfg)
+    except SystemExit as e:
+        return e
+
+
 def refused(cfg, text, gpus=(0, 1), boards=4):
     try:
         pools.plan({"pools": cfg}, {g: 6144 for g in gpus}, boards, PHYS)
@@ -193,6 +200,18 @@ for _ in range(9):  # an RTX 3060 beside two cards of 6 GB
 check("among: the faster card first, also behind one reply that runs there, but not behind two; a long new chat goes where it is read faster",
       f.order(["1660", "3060"], short)[0] == "3060" and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "3060"
       and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "1660" and f.order(["1660", "3060"], long)[0] == "3060")
+r = pools.Spread(settings={"rule": "left", "chats": {"b": 2}})
+huge = pools.Spread.marks({"messages": [{"role": "user", "content": "y" * 90000}]})
+ticket = r.begin("a", huge)
+check('"spread": rule "left" sees that a server still reads a long prompt, the usual one counts it as one reply', r.order(["a", "b"], short) == ["b", "a"]
+      and (r.begin("b", short), r.begin("b", short), r.begin("b", short), r.order(["a", "b"], short))[3] == ["b", "a"]
+      and (r.follow(None), r.order(["a", "b"], short))[1] == ["a", "b"] and (r.end("a", ticket), r.work["a"], r.busy["a"])[1:] == ([], 0))
+r = pools.Spread(settings={"rule": "left", "chats": {"b": 2}})
+for name in "ab":
+    r.begin(name, long)
+check('... and "chats" says who takes two at once', r.order(["a", "b"], short) == ["b", "a"])
+bad = lambda s: "spread" in str(pools_plan_error({"pools": {}, "spread": s}))
+check("... a mistyped one is refused", bad({"rule": "x"}) and bad({"chats": {"a": 0}}) and bad([]) and not bad({"rule": "left", "chats": {"a": 2}}))
 w = pools.Spread().watch("a", long)
 w.start -= 10
 w.add(b'data: {"choices": [{"delta": {"role": "assistant", "content": ""}}]}')

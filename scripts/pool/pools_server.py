@@ -26,22 +26,29 @@ class Spread:
     """Who answers for a name that stands for several servers: the one that will be done first, by our estimate. That counts what it has to read of
     this chat (nothing it has read before), the replies that run there, and how fast it reads and writes, measured on its own streamed answers.
     So an RTX 3060 beside a GTX 1660 gets more of the chats, also a second one while the first is written, if that is still sooner. Before
-    anything is measured all count as equally fast, and the order of the list decides."""
+    anything is measured all count as equally fast, and the order of the list decides.
+    "spread" of the pool file (written by "pool tune") changes that: {"rule": "left", "chats": {"laptop": 2}}. "usual" counts every running reply as one
+    of usual length; "left" counts what each still takes, also the long prompt that a server is reading, and that "chats" of them go at once."""
     READS = 1000  # characters a second: about 300 tokens, what a 6 GB card reads
     WRITES = 100  # characters a second: about 30 tokens
     REPLY = 2000  # characters of a usual reply: 20 seconds at WRITES
     LEAST = 4000, 400  # characters: less read or written says nothing about the speed
     WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
-    def __init__(self, file=None):
-        """file: keeps the speeds for the next start"""
+    def __init__(self, file=None, settings=None):
+        """file: keeps the speeds for the next start; settings: "spread" of the pool file"""
         self.lock, self.busy, self.seen, self.file = threading.Lock(), collections.Counter(), {}, file
+        self.work = {}  # {server: [when each of its running answers should be complete]}
+        self.follow(settings)
         self.speed = {}  # {server: [characters read a second, written a second]}
         try:
             with open(file or os.devnull) as f:
                 self.speed = {str(n): [float(r), float(w)] for n, (r, w) in json.load(f).items() if r > 0 and w > 0}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+
+    def follow(self, settings):
+        self.rule, self.chats = (settings or {}).get("rule", "usual"), dict((settings or {}).get("chats", {}))
 
     @staticmethod
     def marks(body):
@@ -59,11 +66,27 @@ class Spread:
         seen = self.seen.get(name, ())
         return max((n for h, n in marks[1:] if h in seen), default=0)  # the system prompt alone binds no chat to a server
 
+    def alone(self, name, marks):
+        """seconds for this request on a server that does nothing else: (writing the reply, reading what is new to it)"""
+        reads, writes = self.speed.get(name, (self.READS, self.WRITES))
+        return self.REPLY / writes, (marks[-1][1] - self.known(name, marks)) / reads
+
+    def left(self, name):
+        """seconds that each running answer of a server still takes. One that is late has at least a quarter of a reply before it, by our guess"""
+        now, late = time.monotonic(), self.REPLY / self.speed.get(name, (self.READS, self.WRITES))[1] / 4
+        return [max(end - now, late) for end in self.work.get(name, ())]
+
     def order(self, names, marks):
         with self.lock:
             def takes(n):
-                reads, writes = self.speed.get(n, (self.READS, self.WRITES))
-                return (self.busy[n] + 1) * self.REPLY / writes + (marks[-1][1] - self.known(n, marks)) / reads
+                reply, read = self.alone(n, marks)
+                if self.rule != "left":
+                    return (self.busy[n] + 1) * reply + read
+                before = self.left(n)
+                one_by_one = sum(before) + reply + read
+                if len(before) >= self.chats.get(n, 1):
+                    return one_by_one
+                return min((len(before) + 1) * (reply + read), one_by_one)  # they share the server, until the shorter ones are through
             return sorted(names, key=takes)
 
     def watch(self, name, marks):
@@ -87,17 +110,22 @@ class Spread:
                     pass
 
     def begin(self, name, marks):
+        """a request goes to this server; what it returns belongs into end()"""
         with self.lock:
+            end = time.monotonic() + sum(self.alone(name, marks))
+            self.work.setdefault(name, []).append(end)
             self.busy[name] += 1
             seen = self.seen.setdefault(name, collections.OrderedDict())
             for h, _ in marks[1:]:
                 seen[h] = seen.pop(h, True)
             while len(seen) > 5000:
                 seen.popitem(last=False)
+            return end
 
-    def end(self, name):
+    def end(self, name, end=None):
         with self.lock:
             self.busy[name] -= 1
+            self.work[name].remove(min(self.work[name]) if end is None else end)
 
 
 NO_REST = "the answer broke off on the other PC and cannot be continued: ask again"
@@ -210,10 +238,10 @@ def for_server(where, body, data):
 class Desk:
     """what the address of the pools knows: which name is answered by which servers. The arguments are those of gate()"""
 
-    def __init__(self, ports, alive, off, like, far, ready, running, among, speeds):
+    def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None):
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
-        self.lock, self.spread = threading.Lock(), Spread(speeds)
+        self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
 
     def count(self, name, n):
         with self.lock:
@@ -320,13 +348,12 @@ class Handler(BaseHTTPRequestHandler):
         (name, servers, marks), spread, started = way, self.desk.spread, False
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
-            if marks:
-                spread.begin(server, marks)
+            until = spread.begin(server, marks) if marks else None
             try:
                 left = self.turn(server, where, name, body, data, i + 1 < len(servers), started, watch)
             finally:
                 if marks:
-                    spread.end(server)
+                    spread.end(server, until)
             if not left:
                 return
             if left[0] is not body:

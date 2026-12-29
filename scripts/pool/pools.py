@@ -70,11 +70,11 @@ from pools_plan import ENGINES, is_muse, llama_args, ram_gib, rusting_tuned, SMA
 from pools_server import connect, Spread  # noqa: F401
 
 
-def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None):
+def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None, spread=None):
     """one address for all pools; ports: {name: port, or an entry of servers_of()}, alive: {name: bool}, off: names that are not loaded, like: {copy: model},
     far: {name: remote.Remote}, ready: names that answer, running: {name: requests at work}, among: {name: the names behind it}. up() changes them while
-    it serves. speeds: a file that keeps how fast they are. only: every request is for this model; about(): more for /health"""
-    desk = Desk(ports, alive, off, like, far, ready, running, among, speeds)
+    it serves. speeds: a file that keeps how fast they are, spread: how requests are given to them. only: every request is for this model; about(): more for /health"""
+    desk = Desk(ports, alive, off, like, far, ready, running, among, speeds, spread)
     return Server(address, type("Gate", (Handler,), {"desk": desk, "open_door": open_door, "only": only, "about": staticmethod(about)}))
 
 
@@ -255,7 +255,7 @@ def up(cfg, jobs, path, llama=False):
         if not tls and there not in ("127.0.0.1", "localhost", "::1"):
             print(plain_http(name, there, its_port, key), flush=True)
     door = gate((host, port), run.ports, run.alive, open_door, run.off, run.like, run.far, run.ready, among=run.among,
-                speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded
+                speeds=state + ".speed" if state else None, spread=cfg.get("spread"))  # first, so that a busy port shows before a model is loaded
 
     def interrupted(*_):
         raise KeyboardInterrupt
@@ -277,6 +277,7 @@ def up(cfg, jobs, path, llama=False):
             if wanted:
                 wanted.clear()
                 run.read_again(path, llama)
+                door.RequestHandlerClass.desk.spread.follow(run.cfg.get("spread"))
             run.check()
             run.publish()
             time.sleep(1 if not state else 0.3)
