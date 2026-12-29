@@ -13,9 +13,12 @@ import argparse
 import inspect
 import json
 import math
+import os
 import random
+import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import torch
 import torch.nn.functional as F
@@ -165,18 +168,21 @@ def sigreg(z, directions=256, points=17):
 class StepJEPA(nn.Module):
     """one causal LM in four roles: encode a step, predict the next latent step, decode a latent step, answer"""
 
-    def __init__(self, lm, k=2, passes=2, rollouts=2, jitter=16, drop=0.0):
+    def __init__(self, lm, k=2, passes=2, rollouts=2, jitter=16, drop=0.0, loud=1.0, gold=0.0):
+        """loud: how strong a latent vector enters the model at the start, measured against its token embeddings. At 25, as this prototype had it
+        at first, the roles and words beside it were drowned, and not even the true latent steps could be read"""
         super().__init__()
-        self.lm, self.k, self.passes, self.rollouts, self.jitter, self.drop = lm, k, passes, rollouts, jitter, drop
+        self.lm, self.k, self.passes, self.rollouts, self.jitter, self.drop, self.gold = lm, k, passes, rollouts, jitter, drop, gold
         d = lm.config.hidden_size
         self.role = nn.Embedding(len(ROLES), d)
         self.query = nn.Parameter(torch.randn(k, d))
-        self.first = nn.Parameter(torch.randn(k, d) * 0.02)  # the draft slots before the first pass
+        token = lm.get_input_embeddings().weight.detach().float().pow(2).mean().sqrt().item()  # how strong the model's own words are
+        self.first = nn.Parameter(torch.randn(k, d) * token)  # the draft slots before the first pass
         self.w_in = nn.Linear(d, d, bias=False)
         self.w_out = nn.Linear(d, d, bias=False)
         self.halt = nn.Linear(d, 1)
-        nn.init.normal_(self.role.weight, std=0.02)
-        nn.init.normal_(self.w_in.weight, std=d ** -0.5 * 0.5)
+        nn.init.normal_(self.role.weight, std=token)
+        nn.init.normal_(self.w_in.weight, std=d ** -0.5 * token * loud)  # a latent has mean 0 and spread 1
         nn.init.normal_(self.w_out.weight, std=d ** -0.5 * 0.5)
 
     def heads(self):
@@ -275,7 +281,10 @@ class StepJEPA(nn.Module):
             """the losses of one set of predicted steps (paper, A.1: on the teacher-forced pass and on the last rollout)"""
             target = torch.zeros_like(halting)
             target[:, -1] = 1
-            read = self.answer_logits(x, xm, z_hat, y, jitter, self.drop if self.training else 0.0)
+            seen = z_hat
+            if self.gold and self.training:  # some answers are read from the true steps: while the predicted ones are wrong, nothing shows that they matter
+                seen = torch.where(torch.rand(b, 1, 1, 1, device=x.device) < self.gold, z[:, 1:], z_hat)
+            read = self.answer_logits(x, xm, seen, y, jitter, self.drop if self.training else 0.0)
             return {"jepa": F.mse_loss(z_hat, z[:, 1:].detach()),
                     "decode": F.cross_entropy(self.decode_logits(z_hat.reshape(b * t, self.k, -1), steps_in).flatten(0, 1), labels.flatten()),
                     "halt": F.binary_cross_entropy_with_logits(halting, target),
@@ -291,6 +300,22 @@ class StepJEPA(nn.Module):
             out["cot"] = cot_loss(self.lm, data)
             total = total + cot_weight * out["cot"]
         return out, total
+
+    @torch.no_grad()
+    def where(self, data):
+        """which part works, in shares of right results: `read`: a true latent step says its text; `next`: so does the step predicted from true
+        ones; `own`: from its own predictions; `answer`, `answer_own`: the answer from true and from its own latent steps"""
+        x, xm, s, sm, y = (data[n] for n in ("x", "xm", "s", "sm", "y"))
+        b, steps, ls = s.shape
+        z = self.encode(s.flatten(0, 1), sm.flatten(0, 1)).reshape(b, steps, self.k, -1)
+        text, there = s[:, 1:].flatten(0, 1), sm[:, 1:].flatten(0, 1)
+        says = lambda v: ((self.decode_logits(v.flatten(0, 1), text).argmax(-1) == text) | ~there).all(-1).float().mean().item()
+        answers = lambda v: (self.answer_logits(x, xm, v, y)[:, 0].argmax(-1) == y[:, 0]).float().mean().item()
+        own = z[:, :1]
+        for _ in range(steps - 1):
+            own = torch.cat([own, self.predict(x, xm, own)[0][:, -1:]], 1)
+        return {"read": says(z[:, 1:]), "next": says(self.predict(x, xm, z[:, :-1])[0]), "own": says(own[:, 1:]),
+                "answer": answers(z[:, 1:]), "answer_own": answers(own[:, 1:])}
 
     @torch.no_grad()
     def infer(self, x, start, eos, max_steps=12, most=4):
@@ -376,11 +401,44 @@ def cot_loss(lm, data, cot=True):
 METHODS = ("stepjepa", "nojepa", "cot", "direct")
 
 
+def rate_at(step, steps):
+    """the learning rate's share: up over the first 5 %, then down along a cosine to 5 %"""
+    warm = max(1, steps // 20)
+    return (step + 1) / warm if step < warm else 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, steps - warm))) * 0.95 + 0.05
+
+
+def writer(a, tok, seed):
+    """the tiny model of this seed; with --written N it has learned the written steps for N training steps before any method starts, as a
+    pretrained model has. Kept beside --out, so that every method starts from the same one"""
+    lm = tiny_backbone(len(tok), a.size, a.layers)
+    if not a.written:
+        return lm
+    kept = "%s.start-%d.pt" % (a.out, seed) if a.out else None
+    if kept and os.path.exists(kept):
+        lm.load_state_dict(torch.load(kept, weights_only=True))
+        return lm
+    opt = torch.optim.AdamW(lm.parameters(), lr=a.lr, weight_decay=a.wd)
+    rng = random.Random(500_000 + seed)
+    for step in range(a.written):
+        depth = rng.randint(1, a.train_depth)
+        for g in opt.param_groups:
+            g["lr"] = a.lr * rate_at(step, a.written)
+        loss = cot_loss(lm, batch(tok, [TASKS[a.task](rng, depth) for _ in range(a.batch)]))
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(lm.parameters(), 2.0)
+        opt.step()
+    if kept:
+        torch.save(lm.state_dict(), kept)
+    return lm
+
+
 def build(method, a, tok, seed):
     """(model to train, its parameter groups); all methods start from the same backbone of this seed"""
     torch.manual_seed(seed)
     if a.backbone == "tiny":
-        lm = tiny_backbone(len(tok), a.size, a.layers)
+        lm = writer(a, tok, seed)
+        torch.manual_seed(seed)
         trained = list(lm.parameters())
     else:
         import peft
@@ -393,11 +451,16 @@ def build(method, a, tok, seed):
     if method in ("cot", "direct"):
         return lm, [{"params": trained}]
     like = next(lm.parameters())
-    model = StepJEPA(lm, a.k, a.passes, a.rollouts, a.jitter, a.drop).to(like.device)
+    model = StepJEPA(lm, a.k, a.passes, a.rollouts, a.jitter, a.drop, a.loud, a.gold).to(like.device)
     for part in (model.role, model.w_in, model.w_out, model.halt):
         part.to(like.dtype)
     model.query.data, model.first.data = model.query.data.to(like.dtype), model.first.data.to(like.dtype)
     return model, [{"params": trained}, {"params": model.heads(), "lr_scale": a.head_lr}]
+
+
+def settings(a):
+    """what must be the same for a run to go on where it stopped"""
+    return {k: v for k, v in vars(a).items() if k not in ("what", "out", "threads", "jobs", "methods", "seeds", "tests", "test_depth")}
 
 
 def train(method, a, tok, seed, say=print):
@@ -405,14 +468,28 @@ def train(method, a, tok, seed, say=print):
     device = next(model.parameters()).device
     opt = torch.optim.AdamW(groups, lr=a.lr, betas=(0.9, 0.999), weight_decay=a.wd)
     rng = random.Random(1000 + seed)  # the same batches for every method
-    warm = max(1, a.steps // 20)
-    ramp = max(1, int(a.steps * a.jepa_ramp))
+    ramp = max(1, int(a.steps * a.jepa_ramp if a.jepa_ramp <= 1 else a.jepa_ramp))
+    begin, seen, before = 0, [], 0.0
+    kept = "%s.%s-%d.pt" % (a.out, method, seed) if a.out else None  # goes on from here if the program was stopped
+    if kept and os.path.exists(kept):
+        was = torch.load(kept, map_location=device, weights_only=True)
+        if was["settings"] == settings(a):
+            model.load_state_dict(was["model"])
+            opt.load_state_dict(was["opt"])
+            rng.setstate(was["rng"])
+            torch.set_rng_state(was["torch"].cpu())
+            begin, seen, before = was["step"], was["seen"], was["seconds"]
+            say("%-8s seed %d goes on after step %d" % (method, seed, begin), flush=True)
     model.train()
-    start = time.time()
-    for step in range(a.steps):
+    start = time.time() - before
+    for step in range(begin, a.steps):
+        if kept and step % 200 == 0 and step > begin:
+            torch.save({"settings": settings(a), "model": model.state_dict(), "opt": opt.state_dict(), "rng": rng.getstate(), "torch": torch.get_rng_state(),
+                        "step": step, "seen": seen, "seconds": time.time() - start}, kept + ".new")
+            os.replace(kept + ".new", kept)
         depth = rng.randint(1, a.train_depth)
         data = batch(tok, [TASKS[a.task](rng, depth) for _ in range(a.batch)], device)
-        rate = (step + 1) / warm if step < warm else 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, a.steps - warm))) * 0.95 + 0.05
+        rate = rate_at(step, a.steps)
         for g in opt.param_groups:
             g["lr"] = a.lr * rate * g.get("lr_scale", 1.0)
         if method in ("cot", "direct"):
@@ -425,7 +502,13 @@ def train(method, a, tok, seed, say=print):
         opt.step()
         if say and (step % max(1, a.steps // 8) == 0 or step == a.steps - 1):
             say("%-8s seed %d step %5d/%d loss %.3f %s" % (method, seed, step + 1, a.steps, loss.item(), " ".join("%s %.3f" % (n, v.item()) for n, v in parts.items())), flush=True)
+            if method in ("stepjepa", "nojepa"):  # with the test problems of the greatest trained depth
+                model.eval()
+                seen.append(dict(model.where(batch(tok, examples(a, a.train_depth), device)), step=step + 1))
+                model.train()
+                say("         right: " + ", ".join("%s %.0f %%" % (n, 100 * v) for n, v in seen[-1].items() if n != "step"), flush=True)
     model.eval()
+    model.seen = seen
     return model, time.time() - start
 
 
@@ -469,12 +552,21 @@ def compare(a):
     tok = Words() if a.backbone == "tiny" else Hub(__import__("transformers").AutoTokenizer.from_pretrained(a.backbone))
     depths = list(range(1, a.test_depth + 1))
     out = {"args": {k: v for k, v in vars(a).items() if k != "what"}, "runs": []}
+    if a.out and os.path.exists(a.out):
+        with open(a.out) as f:
+            old = json.load(f)
+        if all(old["args"].get(k) == v for k, v in out["args"].items() if k not in ("out", "threads", "jobs", "methods", "seeds")):
+            out["runs"] = old["runs"]
+        else:
+            sys.exit("%s holds runs with other settings: give --out another name" % a.out)
     for seed in [int(s) for s in a.seeds.split(",")]:
         for method in a.methods.split(","):
+            if any((r["method"], r["seed"]) == (method, seed) for r in out["runs"]):
+                continue
             model, seconds = train(method, a, tok, seed)
             trained = sum(p.numel() for p in model.parameters() if p.requires_grad)
             heads = sum(p.numel() for p in model.heads()) if hasattr(model, "heads") else 0
-            run = {"method": method, "seed": seed, "train_seconds": seconds, "parameters_trained": trained, "latent_part_parameters": heads, "depth": {}}
+            run = {"method": method, "seed": seed, "train_seconds": seconds, "where": model.seen, "parameters_trained": trained, "latent_part_parameters": heads, "depth": {}}
             for d in depths:
                 run["depth"][d] = test(method, model, a, tok, d)
                 print("%-8s seed %d depth %d%s: %3.0f %% right, %5.1f passes, %5.1f ms" % (method, seed, d, " (deeper than trained)" if d > a.train_depth else "",
@@ -483,9 +575,40 @@ def compare(a):
             if a.out:
                 with open(a.out, "w") as f:
                     json.dump(out, f, indent=1)
+                if os.path.exists("%s.%s-%d.pt" % (a.out, method, seed)):
+                    os.remove("%s.%s-%d.pt" % (a.out, method, seed))
             del model
     table(out)
     return out
+
+
+def side_by_side(a):
+    """compare with --jobs N: every method and seed is a program of its own on one core, N at a time. Each keeps its place (OUT.METHOD-SEED.json)"""
+    def one(job):
+        method, seed = job
+        file = "%s.%s-%s.json" % (a.out, method, seed)
+        same = [w for k, v in vars(a).items() if k not in ("what", "out", "threads", "jobs", "methods", "seeds") for w in ("--" + k.replace("_", "-"), str(v))]
+        with open(file[:-5] + ".log", "a") as log:
+            code = subprocess.call([sys.executable, os.path.abspath(__file__), "compare", "--methods", method, "--seeds", seed, "--threads", "1", "--out", file] + same,
+                                   stdout=log, stderr=log)
+        if code:
+            print("%-8s seed %s stopped or failed: %s" % (method, seed, file[:-5] + ".log"), flush=True)
+            return None
+        with open(file) as f:
+            run = json.load(f)["runs"][0]
+        print("%-8s seed %s: %s %% right with 1 to %d steps, %.0f min" % (method, seed, " ".join("%.0f" % (100 * d["accuracy"]) for d in run["depth"].values()), a.test_depth,
+                                                                         run["train_seconds"] / 60), flush=True)
+        return run
+
+    jobs = [(m, s) for s in a.seeds.split(",") for m in a.methods.split(",")]
+    with ThreadPoolExecutor(a.jobs) as pool:
+        runs = list(pool.map(one, jobs))
+    if None in runs:
+        sys.exit("not complete: the same command goes on")
+    out = {"args": {k: v for k, v in vars(a).items() if k != "what"}, "runs": runs}
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    table(out)
 
 
 def table(out):
@@ -510,7 +633,7 @@ def main(argv):
     p.add_argument("--task", choices=sorted(TASKS), default="chain")
     p.add_argument("--methods", default=",".join(METHODS))
     p.add_argument("--seeds", default="0")
-    p.add_argument("--steps", type=int, default=3000, help="training steps of each method")
+    p.add_argument("--steps", type=int, default=6000, help="training steps of each method")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--wd", type=float, default=0.05)
@@ -520,25 +643,31 @@ def main(argv):
     p.add_argument("--backbone", default="tiny")
     p.add_argument("--size", type=int, default=128)
     p.add_argument("--layers", type=int, default=4)
-    p.add_argument("--k", type=int, default=2, help="latent vectors per step")
+    p.add_argument("--k", type=int, default=4, help="latent vectors per step")
+    p.add_argument("--loud", type=float, default=1.0, help="how strong a latent enters the model at the start, against a word (the first runs: 25)")
     p.add_argument("--passes", type=int, default=2, help="draft passes per step (M)")
     p.add_argument("--rollouts", type=int, default=2, help="self-rollouts in training (S_ro)")
     p.add_argument("--jitter", type=int, default=16)
+    p.add_argument("--gold", type=float, default=0.5, help="share of the answers that are read from the true latent steps in training")
+    p.add_argument("--written", type=int, default=1500, help="the tiny model first learns the written steps for so many steps, whatever the method; 0: nothing")
     p.add_argument("--drop", type=float, default=None, help="prompt-token dropout of the readout (default: 0.5 for pronto, else 0)")
     p.add_argument("--jepa", type=float, default=1.0)
-    p.add_argument("--jepa-ramp", type=float, default=0.2, help="share of the steps over which the JEPA weight rises")
-    p.add_argument("--cot-weight", type=float, default=0.0)
+    p.add_argument("--jepa-ramp", type=float, default=3000, help="steps over which the JEPA weight rises; up to 1: a share of all steps")
+    p.add_argument("--cot-weight", type=float, default=1.0, help="also learn the written steps with this weight (the answer still comes from latents)")
     p.add_argument("--head-lr", type=float, default=1.0)
     p.add_argument("--lora-rank", type=int, default=128)
     p.add_argument("--lora-alpha", type=int, default=32)
     p.add_argument("--threads", type=int)
+    p.add_argument("--jobs", type=int, default=1, help="so many methods and seeds at the same time, one core each; needs --out")
     p.add_argument("--out")
     a = ap.parse_args(argv)
     if a.drop is None:
         a.drop = 0.5 if a.task == "pronto" else 0.0
     if a.threads:
         torch.set_num_threads(a.threads)
-    compare(a)
+    if a.jobs > 1 and not a.out:
+        ap.error("--jobs needs --out")
+    side_by_side(a) if a.jobs > 1 else compare(a)
 
 
 if __name__ == "__main__":

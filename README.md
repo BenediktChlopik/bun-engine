@@ -4827,9 +4827,10 @@ It has not run with the model.
 Feasibility and effect only, no engine integration.
 
 **So far:** a prototype on a small model of our own, with its own toy tasks. With [three seeds](research_notes/stepjepa/README.md#three-seeds) StepJEPA
-did no better than answering directly (28-30 % right at the trained depths), and chain-of-thought is far ahead (90-100 %). The JEPA loss helped in two of three seeds. No sign of an advantage. The paper's results come from models of 19M to 164M parameters.
+did no better than answering directly (28-30 % right at the trained depths), and chain-of-thought is far ahead (90-100 %). **These runs had a fault of ours;** repaired, one seed
+reaches 100 / 80 / 42 % with 1 / 2 / 3 steps ([numbers](research_notes/stepjepa/README.md#29-december-a-fault-found)). The JEPA loss helped in two of three seeds. No sign of an advantage. The paper's results come from models of 19M to 164M parameters.
 
-- [ ] Longer training on the small model (better on a GPU).
+- [ ] The repaired prototype with three seeds against its controls: `bin/bun-engine rusting tune --jepa` (hours, on the CPU; also the last step of `rusting tune`).
 - [ ] What [issue #4](https://github.com/BenediktChlopik/bun-engine/issues/4) asked for: the comparison with MiniCPM5-1B as the base (`stepjepa.py compare --backbone openbmb/MiniCPM5-1B`,
       needs peft and a GPU). Never run, although the issue is closed as completed.
 - [ ] Ask the authors for code and weights, check the licence.
@@ -5175,6 +5176,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **Thinking in vectors (StepJEPA): a fault of ours found,** and the comparison is now the last step of `rusting tune` (alone: `rusting tune --jepa`). Repaired and from a model that already reasons in writing, it solves 100 / 80 / 42 % of
+  tasks with 1 / 2 / 3 steps instead of 32 / 26 / 29 % ([numbers](research_notes/stepjepa/README.md#29-december-a-fault-found)). **One seed, a tiny model;** three seeds are still to be run. It changes nothing for Qwen4 yet.
 - **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
   `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
 - **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.

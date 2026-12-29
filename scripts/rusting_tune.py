@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -176,10 +177,11 @@ def start_config(argv):
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--each", action="store_true")
     ap.add_argument("--minutes", type=float, default=0)
+    ap.add_argument("--no-jepa", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
     R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -591,8 +593,29 @@ def lent(t, card):
 WRITTEN = []  # start-tuned.sh, once this run has written it
 
 
+def jepa():
+    """the last step: StepJEPA, thinking in vectors, against written thinking (research_notes/stepjepa). A tiny model of its own on the CPU, so it changes no
+    setting; what is finished counts, the rest goes on where it stopped"""
+    program = shlex.split(os.environ.get("TUNE_JEPA", ""))  # the tests replace it
+    if not program:
+        program = [sys.executable, R.ROOT + "/research_notes/stepjepa/stepjepa.py"]
+        if subprocess.call([sys.executable, "-c", "import torch, transformers"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+            return say("jepa    : left out, it needs Python with torch and transformers. Later, alone: bin/bun-engine rusting tune --jepa")
+    out, jobs = R.STATE + "/tune-jepa.json", max(1, min(6, cores()[0] - 1))
+    if os.path.exists(out):
+        return say("jepa    : done before, the numbers are in %s (delete it to repeat)" % out)
+    os.makedirs(R.STATE, exist_ok=True)
+    say("jepa    : last step, thinking in vectors against written thinking: 12 trainings of a tiny model, %d at a time on the CPU. Takes hours; changes no setting.\n"
+        "          Ctrl-C loses nothing: bin/bun-engine rusting tune --jepa goes on. Leave it out: --no-jepa" % jobs)
+    if subprocess.call(program + ["compare", "--seeds", "0,1,2", "--jobs", str(jobs), "--out", out]):
+        return say("jepa    : not complete; bin/bun-engine rusting tune --jepa goes on")
+    say("jepa    : all numbers in %s; please report them" % out)
+
+
 def tune(argv):
     os.environ.pop("RUSTING_SHELF", None)  # reading is what it measures
+    if "--jepa" in argv:
+        return stoppable(jepa, "bin/bun-engine rusting tune --jepa")
     try:
         return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
     except SystemExit as e:
@@ -779,6 +802,8 @@ def tune_all(argv):
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
             say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (README.md, \"Is the hardware always fully used?\")" % (100 * min(best["gen"] / users["all"], 1), n))
+    if not a.quick and not a.minutes and not a.no_jepa:
+        jepa()
 
 
 def together(fill):

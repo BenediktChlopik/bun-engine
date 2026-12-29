@@ -121,6 +121,9 @@ with tempfile.TemporaryDirectory() as d:
     os.mkdir(d + "/source")
     base.pop("Q4_HOST", None)
     base["TUNE_HEAD_START"] = "0.1"
+    with open(d + "/jepa.py", "w") as f:  # in place of hours of training
+        f.write("import sys\nprint('JEPA', *sys.argv[1:])\nopen(sys.argv[-1], 'w').write('{}')\n")
+    base["TUNE_JEPA"] = "%s %s/jepa.py" % (sys.executable, d)
     base["TUNE_SHELF_WAIT"] = "0"
     base["RUSTING_RAM_GIB"] = "31"
     for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
@@ -504,11 +507,17 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     script(d + "/state/target-any/release/rustingstrata", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
     code, out = rusting("run", "--build", "any", "--dry-run", **fast)
     check("--build any: the second build, of \"rusting build --any-cpu\"", code == 0 and "command : %s/state/target-any/release/rustingstrata serve" % d in out and "build   :" not in out, out)
+    if os.path.exists(d + "/state/tune-jepa.json"):  # of a tune before
+        os.remove(d + "/state/tune-jepa.json")
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune compares the second build with the usual one if it is there", "CPU: the build for every CPU with AVX2 instead of the one for this CPU" in out and "--build" not in line, line + out)
     check("tune: the settings for one chat are written before the long chats and the several users, which only some need", out.index("start it: ") < out.index("more    : ")
           < out.index("now behind a prompt of about 120000 tokens") < out.index("now with several chats at once") < out.index("patches : "), out)
+    check("tune: thinking in vectors is compared last, when all settings are written", out.count("JEPA compare --seeds 0,1,2 --jobs") == 1 and out.index("patches : ") < out.index("jepa    : last step")
+          and out.rstrip().splitlines()[-1].startswith("jepa    : all numbers in"), out)
+    code, once = rusting("tune", "--jepa", **fast)
+    check("tune --jepa: only that, and not twice", code == 0 and "done before" in once and "tries" not in once, once)
     check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=16384")), line + "\n" + out)
     check("tune: the window search also far into a long prompt; several chats at once against a queue", "now behind a prompt of about 120000 tokens" in out and "window search: all cells, also far into a prompt" in out and "in a line : " in out, out)
     check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",

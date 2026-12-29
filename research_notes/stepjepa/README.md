@@ -5,17 +5,38 @@ written from the paper (version 3) and compares it with three controls on one ca
 direct answering. No code of the authors or of others is used.
 
 **State:** the parts work ([test](../../tests/bantam/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
-In short runs with three seeds StepJEPA did not get ahead of answering directly ([numbers](#three-seeds)).
+In short runs with three seeds StepJEPA did not get ahead of answering directly ([numbers](#three-seeds)). **Those runs had a fault of ours;** without it,
+and from a model that can already reason in writing, it does much better in a single try ([numbers](#29-december-a-fault-found)). The comparison with three seeds is still to be run.
 
 ```bash
 # tiny model from scratch, CPU; needs torch and transformers. 3,000 steps on one core: about 25 minutes for StepJEPA (and its control), 3 for Chain-of-Thought
-python3 research_notes/stepjepa/stepjepa.py compare --steps 6000 --seeds 0,1,2 --out runs/stepjepa_chain.json
+bin/bun-engine rusting tune --jepa            # the comparison with three seeds; also the last step of a whole "rusting tune". Goes on after a stop
+python3 research_notes/stepjepa/stepjepa.py compare --seeds 0,1,2 --jobs 6 --out runs/stepjepa_chain.json      # the same by hand, 6 cores
 python3 research_notes/stepjepa/stepjepa.py compare --task pronto --steps 6000 --seeds 0,1,2 --out runs/stepjepa_pronto.json
 # a pretrained model with LoRA (needs peft and a GPU); never run
 python3 research_notes/stepjepa/stepjepa.py compare --backbone openbmb/MiniCPM5-1B --lr 8e-4 --head-lr 0.5 --cot-weight 1
 ```
 
 The table at the end has the accuracy for each number of steps (`*`: deeper than in training), the forward passes, the time and the training time.
+
+## 29 December: a fault found
+
+**The latent vectors entered the model 25 times as strong as its words** (0.5 against 0.02) and drowned the words and the roles beside them. After 500 training steps not even a *true* step could be
+read from its vectors (9-12 %, guessing); with vectors as strong as words, 100 %. `chain`, **one seed**, accuracy in %, 200 test problems per number:
+
+| StepJEPA | 1 | 2 | 3 | 4* | 5* |
+|---|---:|---:|---:|---:|---:|
+| as before (mean of 3 seeds, 3,000 steps) | 32 | 26 | 29 | 20 | 16 |
+| repaired, 4 vectors, slower JEPA weight, written steps learned beside it (6,000 steps) | 77 | 38 | 28 | 23 | 10 |
+| the same, 3,000 steps, from a model that **already reasons in writing**, half of the answers read from true steps | **100** | **80** | **42** | 13 | 16 |
+
+- **Why the start matters:** from nothing, the tiny model hardly learned the arithmetic itself while it learned everything else (26-38 % right in writing too). Alone it learns it in 1,500 steps (97-100 %).
+- **Not finished learning:** steps 2 and 3 still got better when the last run ended. Chain-of-Thought was not run again with these settings; before, it had 100 / 90 / 99 %.
+- **Deeper than trained** nothing has improved.
+- **A single seed proves little,** and several things changed at once. `rusting tune --jepa` runs the comparison: three seeds, all four methods, 6,000 steps. It was started here and stopped after 1,500.
+
+New defaults: `--loud 1 --k 4 --jepa-ramp 3000 --cot-weight 1 --gold 0.5 --written 1500 --steps 6000`. The first runs were `--loud 25 --k 2 --jepa-ramp 0.2 --cot-weight 0 --gold 0 --written 0 --steps 3000`.
+The training now also says which part works: reading a step, predicting the next one, answering.
 
 ## First run
 
@@ -56,6 +77,8 @@ seeds, 600 test problems per number (about 4 points either way by chance alone):
   MiniCPM5-1B on a GPU. A fault of the prototype cannot be excluded without the authors' code.
 
 ## Against the paper
+
+(The first runs; what differs since then is [above](#29-december-a-fault-found).)
 
 - **As in the paper:** one model in four roles told apart by role embeddings; 2 attention-pooled latent vectors per step with a LayerNorm without
   weights; block-causal predictor with 2 draft passes; halting head; step decoder on true and predicted latents; answer from predicted latents
