@@ -201,6 +201,75 @@ w.add(b'data: {"choices": [{"delta": {"content": "%s"}}]}' % (b"y" * 1000))
 w.end()
 check("among: how fast a server reads and writes comes from its streamed answer, from the first word on", early is None and 2000 < w.spread.speed["a"][0] < 2100 and 130 < w.spread.speed["a"][1] < 136, w.spread.speed)
 check("among: a server that already writes is not measured", (f.watch("3060", short), f.watch("1660", short) is not None) == (None, True))
+
+class Answer:
+    """an engine's streamed answer without an engine: the pieces, then an error or the end"""
+    def __init__(self, status, *pieces):
+        self.status, self.pieces = status, list(pieces)
+
+    def getheader(self, name, usual=None):
+        return "text/event-stream"
+
+    def read1(self, n):
+        piece = self.pieces.pop(0) if self.pieces else b""
+        if isinstance(piece, Exception):
+            raise piece
+        return piece
+
+
+class Line:
+    """the connection to one of them; asked: the requests it got"""
+    def __init__(self, answer, asked):
+        self.answer, self.asked = answer, asked
+
+    def request(self, method, path, data, headers):
+        self.asked.append(json.loads(data))
+
+    def close(self):
+        pass
+
+
+def said(text):
+    return b'data: {"choices": [{"delta": {"content": "%s"}}]}\n\n' % text
+
+
+def through(*answers):
+    """what a client gets when servers a, b, ... behind one name answer like this, and what each was asked. Nothing is started"""
+    import io
+    names, asked = "abc"[:len(answers)], []
+    door = pools.gate(("127.0.0.1", 0), {n: (False, n, 1, "", "") for n in names}, dict.fromkeys(names, True), True, among={"all": list(names)})
+    door.server_close()
+    h = door.RequestHandlerClass.__new__(door.RequestHandlerClass)
+    body = json.dumps({"model": "all", "stream": True, "messages": [{"role": "user", "content": "hi"}]}).encode()
+    h.path, h.headers, h.rfile, h.wfile, h.connection = "/v1/chat/completions", {"Content-Length": str(len(body))}, io.BytesIO(body), io.BytesIO(), None
+    h.request_version, h.requestline, h.client_address = "HTTP/1.0", "", ("", 0)
+    before = pools.connect, pools.users.answer_for
+    pools.connect, pools.users.answer_for = lambda where: Line(answers[names.index(where[1])], asked), lambda connection, line: line.answer
+    try:
+        h.do_POST()
+    finally:
+        pools.connect, pools.users.answer_for = before
+    return h.wfile.getvalue().partition(b"\r\n\r\n")[2], asked
+
+
+DONE = b"data: [DONE]\n\n"
+GAME = b'data: {"error": {"message": "the pool qwen does not answer yet", "type": "server_error", "code": 503}}\n\n'
+got, asked = through(Answer(503), Answer(200, said(b"yes"), DONE))
+check("among: a PC whose card is taken by a game is skipped", got == said(b"yes") + DONE and len(asked) == 2, got)
+for how, last in (("a game takes the card", GAME), ("the network breaks", ConnectionResetError()), ("it ends in the middle of a line", b'data: {"choi')):
+    got, asked = through(Answer(200, said(b"one "), last), Answer(200, said(b"two"), DONE))
+    check("among: %s while it writes, the next one goes on where it stopped" % how, got == said(b"one ") + said(b"two") + DONE
+          and [m["content"] for m in asked[1]["messages"]][:2] == ["hi", "one "], got, asked)
+got, asked = through(Answer(200, said(b"one"), b"data: [DONE]"), Answer(200))
+check("among: a complete answer is not continued, also without a last line end", got == said(b"one") + b"data: [DONE]" and len(asked) == 1, got)
+got, asked = through(Answer(200, b'data: {"error": {"message": "context full", "code": 400}}\n\n'), Answer(200))
+check("among: an error of the engine itself is passed on", b"context full" in got and len(asked) == 1, got)
+got, asked = through(Answer(200, b'data: {"choices": [{"delta": {"tool_calls": [{"index": 0}]}}]}\n\n', GAME), Answer(200))
+check("among: a tool call that breaks off ends with an error", b"cannot be continued" in got and len(asked) == 1, got)
+with tempfile.TemporaryDirectory() as d:
+    pools.Spread(d + "/speed").learn("a", 1, 400)
+    check("among: the speeds are known after a restart, and a broken file does no harm", pools.Spread(d + "/speed").speed == {"a": [1000.0, 200.0]}
+          and (open(d + "/speed", "w").write("[1"), pools.Spread(d + "/speed").speed)[1] == {})
 check("among: a short chat does not wait", (s.begin("b", other), s.order(["b", "a"], pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}, {"role": "user", "content": "you"}]})))[1] == ["a", "b"])
 
 

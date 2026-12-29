@@ -1388,9 +1388,10 @@ bin/bun-engine pool reload                                                  # ch
 
 - **`"model": "all"`** goes to the card that will be done first by our estimate: what it still has to read of the chat, the replies that already run there, and how fast it reads and writes. The pool
   measures that on its own streamed answers. At the start all count as equal and the order of the list decides; after a few answers the RTX 3060 gets most chats, sometimes a second one while it still writes the first.
-- **A game on the 3060:** a new request goes to the laptop or the server instead. An answer that is cut off by the game ends with an error, ask again. If answers should go on by themselves, use
-  [`pool remote qwen ADDRESS`](#the-gaming-pc-helps-while-nobody-plays) for the 3060 and `--among qwen,laptop`; then the 3060 takes the server's chats first.
-- The weighing was checked as a calculation; **never run with three PCs.**
+  The measured speeds are kept for the next start.
+- **A game on the 3060:** a new request goes to the laptop or the server instead. A streamed answer that the game (or the network) cuts off goes on at the next PC where it stopped, or starts there again if there
+  was no text yet. Not in the middle of a tool call or of JSON output: then the client gets an error and has to ask again.
+- The weighing and the handing over were checked without servers, with made-up answers; **never run with three PCs.**
 
 ##### Qwen4 as one model on two PCs
 
@@ -5095,7 +5096,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-29
 
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
-  chats; a PC whose card is taken by a game is skipped; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
+  chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). **Not compiled yet, not measured.**
 - **[A day of a coding agent on the GTX 1660, from the raw logs](#gtx-1660-server-day)** ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), gredo11dev; Strata, 31 GiB of RAM): 79 % of the time was reading prompts. Prompts of two pieces or more were read at 146 tok/s,
   shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
