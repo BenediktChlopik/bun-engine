@@ -37,9 +37,11 @@ def number(value):
 
 
 def rusting_tuned(cards):
-    """the options that "rusting tune" found fastest, for a model without options of its own on these cards"""
+    """the options that "rusting tune" found fastest on these cards, for a model without options of its own; [] if it tuned only other cards"""
     import rusting_tune
-    out, words = [], rusting_tune.tuned_options()
+    names = {c[0]: c[1] for c in rusting_tune.R.cards()}
+    file = rusting_tune.tuned_for([names.get(n, "") for n in cards])
+    out, words = [], rusting_tune.tuned_options(file) if file else []
     same = len(cards) > 1 and [w for flag, w in zip(words, words[1:]) if flag == "--cards"][-1:] == [",".join(map(str, cards))]
     while words and words[0] != "--":
         word = words.pop(0)
@@ -48,6 +50,17 @@ def rusting_tuned(cards):
         else:
             out.append(word)
     return out + words
+
+
+def within(args, cores):
+    """tuned options for a model that has only a part of the CPU: no more threads than its cores, or the models would take them from each other"""
+    for i, word in enumerate(args):
+        if word == "--":
+            break
+        value = word[10:] if word.startswith("--threads=") else args[i + 1] if word == "--threads" and i + 1 < len(args) else ""
+        if value.isdigit() and int(value) > cores:
+            return args[:i] + args[i + (1 if "=" in word else 2):]  # launch() then says how many
+    return args
 
 
 def llama_args(words=()):
@@ -161,6 +174,15 @@ def groups_of(cfg):
                 die('%s stands for "%s": that has to be in the file, and no "among" itself' % (name, n))
         out[name] = [n for n in p["among"] if not pools[n].get("off")]
     return out
+
+
+def check_spread(cfg):
+    """die if "spread" (how the names behind an "among" share the requests, Spread in pools_server.py) says something else than it can"""
+    s = cfg.get("spread", {})
+    if not isinstance(s, dict) or set(s) - {"rule", "chats"} or s.get("rule", "usual") not in ("usual", "left"):
+        die('"spread" has a "rule", usual or left, and "chats"')
+    if not isinstance(s.get("chats", {}), dict) or not all(number(n) and n > 0 for n in s.get("chats", {}).values()):
+        die('"spread": "chats" is how many chats each name takes at once, like {"laptop": 2}')
 
 
 def good_name(name):
@@ -296,15 +318,19 @@ def share_cores(pools, phys):
     return parts
 
 
-def launch(name, p, part, first_board, copies):
-    """(environment, command) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many"""
+def launch(name, p, part, first_board, copies, shared=False):
+    """(environment, command) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many,
+    shared: other models have cores of this PC too"""
     engine, host = p["engine"], "127.0.0.1"
     mine, cards = p.get("gpus", []), p.get("boards", 0)
     env = {"CARDS": str(cards), "THREADS": str(len(part)), "Q4_HOST": host, "HOST": host,
            "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(map(str, mine))}
     if cards:
         env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % first_board
-    args = list(p.get("args", [])) or (rusting_tuned(mine) if engine == "rusting" else [])
+    args = list(p.get("args", []))
+    if not args and engine == "rusting":
+        args = rusting_tuned(mine)
+        args = within(args, len(part)) if shared else args
     if copies and engine != "rusting":
         many = "--parallel" if engine == "strata" else "--users"
         if many in args:
@@ -356,12 +382,13 @@ def launch(name, p, part, first_board, copies):
 
 def plan(cfg, gpus, boards, phys):
     """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
+    check_spread(cfg)
     pools, copies = loaded_pools(cfg)
     warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
-        env, cmd = launch(name, p, part, board, many)
+        env, cmd = launch(name, p, part, board, many, shared=len(pools) > 1)
         out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
                     "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server

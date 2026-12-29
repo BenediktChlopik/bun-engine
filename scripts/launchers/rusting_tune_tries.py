@@ -48,10 +48,31 @@ def start_config(argv):
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
 
-def tuned_options():
-    """the run options in start-tuned.sh, [] without one"""
+CARD = []  # the name of the card this run tunes for, once it is known
+
+
+def file_for(name):
+    """the settings found for one card, beside start-tuned.sh, which holds those of the last tuning"""
+    return START[:-len(".sh")] + "-" + re.sub(r"[^a-z0-9]+", "-", name.lower().replace("nvidia", "").replace("geforce", "")).strip("-") + ".sh"
+
+
+def tuned_for(names):
+    """the start file that was tuned on these cards, or None: another card needs other settings. An older file does not say its card and counts for every one"""
+    name = " + ".join(names)
+    if os.path.isfile(file_for(name)):
+        return file_for(name)
     try:
         with open(START) as f:
+            card = re.search(r"\(card: ([^)]*)\)", f.read().splitlines()[1])
+    except (OSError, IndexError):
+        return None
+    return START if not card or card[1] == name else None
+
+
+def tuned_options(path=START):
+    """the run options in start-tuned.sh, [] without one"""
+    try:
+        with open(path) as f:
             words = shlex.split(f.read().splitlines()[2])[:-1]  # without "$@"
         return words[words.index("run") + 1:]
     except (OSError, IndexError, ValueError):
@@ -74,11 +95,12 @@ def newest_patch():
 
 
 def write_start(config, note, path=START):
-    note += "   (patches up to %d)" % newest_patch()  # "bun-engine start" says when there are newer ones
-    with open(path, "w") as f:
-        f.write("#!/usr/bin/env bash\n# written by bin/bun-engine rusting tune: %s\n%s exec %s \"$@\"\n"
-                % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
-    os.chmod(path, 0o755)
+    note += "".join("   (card: %s)" % name for name in CARD) + "   (patches up to %d)" % newest_patch()  # "bun-engine start" says when there are newer ones
+    for file in [path] + [file_for(name) for name in CARD if path == START]:
+        with open(file, "w") as f:
+            f.write("#!/usr/bin/env bash\n# written by bin/bun-engine rusting tune: %s\n%s exec %s \"$@\"\n"
+                    % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
+        os.chmod(file, 0o755)
     return path
 
 

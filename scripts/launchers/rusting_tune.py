@@ -27,7 +27,7 @@ from rusting_tune_tables import (
     BLOCKS, BORROW, CHECKED, CHUNKS, DRAFTS_GEMM, DRAFTS_ON, GATHER, GATHER_AT, GATHER_FAR, GROUP, GROW, HOST_KV, HOST_KV_FAST, INDEX, KERNELS,
     KERNELS_ROUND, LATER, LAUNCH, LEND, LOSSY, NO_RULE, NOT_OWN, OURS, OWN_DRAFTS, PROMPTS, RAM_SET, ROUNDS, RTX20, RULE, SEARCH, SET,
     SHORT, SKIP, SKIPS, START, START_USERS, SWITCHES, SYSTEM, TENSOR, TIMES, USERS, WAVES, WHOLE_CARD, WRITES)
-from rusting_tune_tries import by_patch, command, cores, kernels, parts, reading, start_config, Tries, tuned_options, usual_options, write_start
+from rusting_tune_tries import by_patch, command, cores, kernels, parts, reading, start_config, Tries, tuned_for, tuned_options, usual_options, write_start
 from rusting_tune_steps import (
     about, after_restart, boards, chunks, cpu_reads, drafting, field_report, fixed, FIXED_SIZES, jepa, lent, one_draft, opening, other_build,
     profile, report_alone, running, so_far, tell, usual_env, waves, WORSE, WRITTEN)

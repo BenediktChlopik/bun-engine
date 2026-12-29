@@ -17,7 +17,7 @@ from rusting import die, say
 from tries import stamp
 from tune import free_port, run_once
 from rusting_tune_tables import BORROW, CHUNKS, GROW, LAUNCH, LEND, ROUNDS, SO_FAR, STRATA_1660, TIMES, WAVES
-from rusting_tune_tries import command, cores, own_lists, parts, reading, set_aside, start_config, usual_options, write_start
+from rusting_tune_tries import CARD, command, cores, own_lists, parts, reading, set_aside, start_config, usual_options, write_start
 
 
 def opening(a, first):
@@ -33,6 +33,7 @@ def opening(a, first):
         say("the first of the tries:\nbin/bun-engine rusting run %s" % shlex.join(command(first)))
         raise SystemExit(0)
     R.ready_to_run()
+    CARD[:] = [card[1]] if card[1] else []
     return card
 
 
