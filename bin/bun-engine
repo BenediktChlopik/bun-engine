@@ -1229,10 +1229,18 @@ def launch_command(name, options, port):
         tuned = folder + "/start-tuned-users.sh"
     if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]) and os.path.isfile(tuned):
         with open(tuned) as f:
-            line = next((x for x in f if " exec " in x or x.startswith("exec ")), "")
+            text = f.read()
+        line = next((x for x in text.splitlines() if " exec " in x or x.startswith("exec ")), "")
         if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
             base = ["bash", tuned] + words[2:]
             say("%-8s: with the settings of %s" % (name, rel(tuned)))
+            if folder == RUSTING:
+                seen = re.search(r"\(patches up to (\d+)\)", text)
+                newer = sum(int(f[:2]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f))
+                if not seen or newer:
+                    say("note    : they were found %s, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: "
+                        "bin/bun-engine rusting tune --quick.   Without them: remove %s" % ("before %d newer patch%s" % (newer, "" if newer == 1 else "es") if seen else
+                        "by an older version", rel(tuned)))
         else:
             say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
     return base + ["--port", str(port)] + options

@@ -1,0 +1,476 @@
+bun-engine: experts that are in RAM when they are needed, for a model larger than the RAM, and three small things beside it. From reading the source
+against the logs of issues #45 and #48 (reports/Neue Optimierungen für bun engine.md, German). Each has its switch; without one the engine does what it did.
+  STRATA_SSD_ASK=1 asks the drive for experts as soon as it is known that they are needed. Nothing else changes, and nothing at all where the model
+    fits in RAM. Until now a prompt's read-ahead left out the experts that the CPU computes (they came page by page while it computed), took the 16
+    hottest of the next layer although that layer first copies others, an expert that left the card was read when the CPU first needed it, and those
+    that come back to the card after a prompt were read one after the other before the first word.
+  STRATA_RAM_SET=1 (or GB): a fixed set, the hottest experts outside the card, stays in RAM as far as it fits; what a prompt copies beside it leaves the
+    file cache at once (MADV_PAGEOUT; the MADV_DONTNEED that was there only unmaps it). Else each expert that comes in pushes out one that the next piece
+    of the prompt needs. A RAM tier of this kind read prompts 1.4 to 4 times slower elsewhere, so nothing sets this but `rusting tune`, which tries it.
+  STRATA_KEEP_LONG=TOKENS: when the chats put aside no longer fit in --cache-ram, those below so many tokens go first, if that is enough. A title or a
+    summary that an agent asks for beside its work pushed out the long chat, which was then read again for minutes.
+  STRATA_ADAPT_TOKENS=1: the counts by which experts change places forget per token. They were made for one change every 8 tokens; with drafts it comes
+    every 16, so they remember twice as long. And after a prompt each pool may change a tenth of its own slots, not a tenth of the smallest pool's.
+  STRATA_ROW_PF (patch 12) now also where two to four tokens share an expert (IQ4_XS and Q4_K): same bits, no switch of its own.
+`rusting run` sets STRATA_SSD_ASK and STRATA_KEEP_LONG=2048 below 24 GB of video memory. None changes what is computed; which experts are on the card
+can change with STRATA_ADAPT_TOKENS, and they round differently there.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+Unit tests and a tiny model on a simulated card; no speed was measured and nothing ran on a real card.
+
+diff --git a/src/cpu_moe.rs b/src/cpu_moe.rs
+index 39d77897..17606b5e 100644
+--- a/src/cpu_moe.rs
++++ b/src/cpu_moe.rs
+@@ -5733,6 +5733,8 @@ impl MultiExpertScratch {
+                         let xs = [&xq[gtoks[0]][..], &xq[gtoks[1]][..]];
+                         for r in r_start..r_end {
+                             let (t, rr) = if r < ff { (&ge, r) } else { (&ue, r - ff) };
++                            if r == r_start || r == ff { iq3::ahead_first(t.data, rr * rbg, (r_end - r) * rbg, pf); }
++                            iq3::ahead(t.data, rr * rbg, rbg, pf);
+                             let v = avx2::dot_iq4xs_n(&t.data[rr * rbg..(rr + 1) * rbg], xs);
+                             unsafe {
+                                 let o = tp.0.add(2 * ff * at + r * 2);
+@@ -5744,6 +5746,8 @@ impl MultiExpertScratch {
+                         let xs = [&xq[gtoks[0]][..], &xq[gtoks[1]][..], &xq[gtoks[2]][..]];
+                         for r in r_start..r_end {
+                             let (t, rr) = if r < ff { (&ge, r) } else { (&ue, r - ff) };
++                            if r == r_start || r == ff { iq3::ahead_first(t.data, rr * rbg, (r_end - r) * rbg, pf); }
++                            iq3::ahead(t.data, rr * rbg, rbg, pf);
+                             let v = avx2::dot_iq4xs_n(&t.data[rr * rbg..(rr + 1) * rbg], xs);
+                             unsafe {
+                                 let o = tp.0.add(2 * ff * at + r * 3);
+@@ -5756,6 +5760,8 @@ impl MultiExpertScratch {
+                         let xs = [&xq[gtoks[0]][..], &xq[gtoks[1]][..], &xq[gtoks[2]][..], &xq[gtoks[3]][..]];
+                         for r in r_start..r_end {
+                             let (t, rr) = if r < ff { (&ge, r) } else { (&ue, r - ff) };
++                            if r == r_start || r == ff { iq3::ahead_first(t.data, rr * rbg, (r_end - r) * rbg, pf); }
++                            iq3::ahead(t.data, rr * rbg, rbg, pf);
+                             let v = avx2::dot_iq4xs_n(&t.data[rr * rbg..(rr + 1) * rbg], xs);
+                             unsafe {
+                                 let o = tp.0.add(2 * ff * at + r * 4);
+@@ -5844,12 +5850,14 @@ impl MultiExpertScratch {
+ 
+                 #[cfg(target_feature = "avx2")]
+                 if use_q4k_down && gl <= 4 {
++                    iq3::ahead_first(de.data, r_start * rbd, (r_end - r_start) * rbd, pf);
+                     if gl == 1 {
+                         let x0 = &act[..act_blocks];
+                         let mut r = r_start;
+                         while r + 2 <= r_end {
+                             let off0 = r * rbd;
+                             let off1 = off0 + rbd;
++                            iq3::ahead(de.data, off0, 2 * rbd, pf);
+                             let [v0, v1] = avx2::dot2_rows_q4k(&de.data[off0..off0 + rbd], &de.data[off1..off1 + rbd], x0);
+                             unsafe {
+                                 *dp.0.add(ne * at + r) = v0 * de.scale;
+@@ -5863,6 +5871,7 @@ impl MultiExpertScratch {
+                     } else if gl == 2 {
+                         let x2 = [&act[..act_blocks], &act[act_blocks..2 * act_blocks]];
+                         for r in r_start..r_end {
++                            iq3::ahead(de.data, r * rbd, rbd, pf);
+                             let v = avx2::dot2_q4k(&de.data[r * rbd..(r + 1) * rbd], x2);
+                             unsafe {
+                                 let o = dp.0.add(ne * at + r * 2);
+@@ -5873,6 +5882,7 @@ impl MultiExpertScratch {
+                     } else if gl == 3 {
+                         let x3 = [&act[..act_blocks], &act[act_blocks..2 * act_blocks], &act[2 * act_blocks..3 * act_blocks]];
+                         for r in r_start..r_end {
++                            iq3::ahead(de.data, r * rbd, rbd, pf);
+                             let v = avx2::dot3_q4k(&de.data[r * rbd..(r + 1) * rbd], x3);
+                             unsafe {
+                                 let o = dp.0.add(ne * at + r * 3);
+@@ -5889,6 +5899,7 @@ impl MultiExpertScratch {
+                             &act[3 * act_blocks..4 * act_blocks],
+                         ];
+                         for r in r_start..r_end {
++                            iq3::ahead(de.data, r * rbd, rbd, pf);
+                             let v = avx2::dot4_q4k(&de.data[r * rbd..(r + 1) * rbd], x4);
+                             unsafe {
+                                 let o = dp.0.add(ne * at + r * 4);
+diff --git a/src/expert_cache.rs b/src/expert_cache.rs
+index 86c96d92..2acbc353 100644
+--- a/src/expert_cache.rs
++++ b/src/expert_cache.rs
+@@ -12,6 +12,11 @@ use std::path::PathBuf;
+ const KEEP: f32 = 0.95;
+ const LONG_KEEP: f32 = 0.999;
+ 
++/// bun-engine, `STRATA_ADAPT_TOKENS=1`: the counts forget per token, not per `adapt` (`KEEP` is meant for one every 8 tokens; with a draft it comes
++/// every 16, so they remember twice as long), and after a prompt each pool may change a tenth of its own slots, not of the smallest pool's.
++static ADAPT_TOKENS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_ADAPT_TOKENS").is_some_and(|v| v == "1"));
++fn decay(keep: f32, every: usize, by_token: bool) -> f32 { if by_token { keep.powf(every.max(1) as f32 / 8.0) } else { keep } }
++
+ pub const MATS: [&str; 3] = ["ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"];
+ 
+ /// Where a cache's experts come from: the gate, up and down matrices of each expert of the MoE layers, in the mapped
+@@ -207,6 +212,33 @@ pub struct ExpertCache {
+     defer: bool,
+     pend: Vec<(usize, usize, usize)>,
+     up: Vec<(usize, usize, usize)>,
++    /// bun-engine, `STRATA_RAM_SET`: the experts whose file pages stay in RAM ([layer * n_expert + expert]). Empty: no such set.
++    ram_set: Vec<bool>,
++}
++
++/// bun-engine, `STRATA_RAM_SET=1`: the hottest experts outside the card stay in RAM, as many as fit, and what a prompt reads beside them leaves
++/// the page cache at once. Else a model larger than RAM is read anew for every piece of a prompt: each expert that comes in pushes out one that the
++/// next piece needs. Another number: that many GB for the set, whatever is free.
++fn ram_set_asked() -> Option<usize> {
++    static ASKED: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| std::env::var("STRATA_RAM_SET").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0));
++    if *ASKED <= 0.0 || crate::weights::fits_ram() { return None; }
++    if *ASKED != 1.0 { return Some((*ASKED * 1e9) as usize); }
++    // What programs can still take holds the page cache, so the set itself. A container's limit counts, less what the engine itself takes there.
++    let free = crate::memory::available_ram()?.min(crate::memory::total_ram()?.saturating_sub(3 << 30));
++    Some((free.saturating_sub(1 << 30) as f64 * 0.9) as usize)
++}
++
++/// Which experts stay: the hottest first until `room` bytes are taken; every one if all fit. `score` None: on the card.
++fn pick_ram_set(score: &[Option<f32>], bytes: impl Fn(usize) -> usize, room: usize) -> Vec<bool> {
++    let mut order: Vec<usize> = (0..score.len()).filter(|&i| score[i].is_some()).collect();
++    order.sort_by(|&a, &b| score[b].unwrap().total_cmp(&score[a].unwrap()).then(a.cmp(&b)));
++    let (mut set, mut used) = (vec![false; score.len()], 0);
++    for i in order {
++        used += bytes(i);
++        if used > room { break; }
++        set[i] = true;
++    }
++    set
+ }
+ 
+ /// Where routing profiles and calibration files live: `$XDG_CACHE_HOME`, `%LOCALAPPDATA%` on Windows, else
+@@ -395,7 +427,7 @@ impl ExpertCache {
+         let prompt = vec![0.0; counts.len()];
+         let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, repeats, runs, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
+             arena: arena.is_some() && !mapped, lend: None,
+-            defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
++            defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new(), ram_set: vec![] };
+         if mapped { return Ok(cache); }
+         cache.fill(m, gpu, true)?;
+         cache.full = (cache.slot_bytes_total(), cache.slots());
+@@ -663,6 +695,11 @@ impl ExpertCache {
+             let addr = self.pools[p].buf.addr();
+             let next = self.pools.get(p + 1).map_or(limit, |q| q.buf.addr().min(limit));
+             let cap = next.min(addr + (self.pools[p].home * stride) as u64);
++            // bun-engine, `STRATA_SSD_ASK`: all that come back are asked for at once, not page by page as each is copied.
++            if crate::weights::ssd_ask() {
++                let want = (cap.saturating_sub(addr) as usize / stride).saturating_sub(self.pools[p].buf.len() / stride);
++                self.ask_hottest(m, p, want);
++            }
+             while addr + (self.pools[p].buf.len() + stride) as u64 <= cap {
+                 let restored = match self.restore_slot(m, gpu, p, stride) {
+                     Ok(v) => v,
+@@ -1015,7 +1052,7 @@ impl ExpertCache {
+             } else {
+                 usize::MAX
+             };
+-            self.swap(m, gpu, max_swaps)?;
++            self.swap(m, gpu, |slots| if protect && *ADAPT_TOKENS { (slots / 10).max(1) } else { max_swaps })?;
+             if let Some(k) = kept { self.counts = k; }
+         }
+         self.prompt.fill(0.0);
+@@ -1038,6 +1075,36 @@ impl ExpertCache {
+         }
+     }
+ 
++    /// bun-engine: ask the drive for the `want` experts of pool `p` that `restore_slot` takes next from the model file.
++    fn ask_hottest(&self, m: &dyn ExpertSource, p: usize, want: usize) {
++        let n = self.n_expert;
++        let kept = |il: usize, e: usize| self.evict.as_ref().is_some_and(|ev| ev.at.contains_key(&(il, e)));
++        let mut off: Vec<usize> = (0..self.counts.len()).filter(|&i| self.layers[i / n].as_ref().is_some_and(|l| l.pool == p && l.table[i % n] < 0)).collect();
++        let hot = |i: usize| self.counts[i] + 0.01 * self.long[i];
++        smallest(&mut off, want, |&a, &b| hot(b).total_cmp(&hot(a)));
++        crate::weights::ask(off.into_iter().filter(|&i| !kept(i / n, i % n)).flat_map(|i| ranges(m, i / n, &[i % n])).collect());
++    }
++
++    /// bun-engine, `STRATA_RAM_SET`: chosen anew for each prompt, by what replies routed to.
++    pub fn choose_ram_set(&mut self) {
++        let Some(room) = ram_set_asked().filter(|_| !self.mapped && !self.arena) else { return self.ram_set.clear() };
++        let n = self.n_expert;
++        let size: Vec<usize> = self.layers.iter().map(|l| l.as_ref().map_or(0, |l| l.mats.iter().map(|x| x.bytes).sum())).collect();
++        let score: Vec<_> = (0..self.counts.len()).map(|i| self.layers[i / n].as_ref().filter(|l| l.table[i % n] < 0).map(|_| self.counts[i] + 0.01 * self.long[i])).collect();
++        self.ram_set = pick_ram_set(&score, |i| size[i / n], room);
++        let (all, kept) = (score.iter().flatten().count(), self.ram_set.iter().filter(|&&x| x).count());
++        crate::detail!("experts in RAM: {kept} of {all} outside the card stay, {:.1} GB for them", room as f64 / 1e9);
++    }
++
++    /// The pages of the experts `first..` of layer `il` that a prompt has just copied to the card (`bytes` each, `b` all of them).
++    pub fn copied(&self, il: usize, first: usize, bytes: usize, b: &[u8]) {
++        if self.ram_set.is_empty() { return crate::weights::cold(b); }
++        let base = self.at(il) * self.n_expert + first;
++        for (i, w) in b.chunks(bytes).enumerate() {
++            if !self.ram_set.get(base + i).copied().unwrap_or(false) { crate::weights::page_out(w); }
++        }
++    }
++
+     pub fn cold_experts(&self, il: usize) -> Vec<usize> {
+         let Some(lx) = self.layer(il) else { return Vec::new(); };
+         let base = self.at(il) * self.n_expert;
+@@ -1070,12 +1137,14 @@ impl ExpertCache {
+     }
+ 
+     /// Decay counts, then per pool swap up to `max_swaps` cold residents for clearly hotter missed experts.
+-    pub fn adapt(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize) -> anyhow::Result<()> {
++    /// `every`: the tokens since the last call.
++    pub fn adapt(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize, every: usize) -> anyhow::Result<()> {
+         if self.mapped { return Ok(()); }
+         if self.profile.is_none() { return Ok(()); }
+-        for c in &mut self.counts { *c *= KEEP; }
+-        for c in &mut self.long { *c *= LONG_KEEP; }
+-        self.swap(m, gpu, max_swaps)
++        let (keep, long) = (decay(KEEP, every, *ADAPT_TOKENS), decay(LONG_KEEP, every, *ADAPT_TOKENS));
++        for c in &mut self.counts { *c *= keep; }
++        for c in &mut self.long { *c *= long; }
++        self.swap(m, gpu, |_| max_swaps)
+     }
+ 
+     /// The copies of the deferred swaps, on the copy stream beside the forward just launched: their slots are in no table,
+@@ -1119,10 +1188,11 @@ impl ExpertCache {
+         Ok(())
+     }
+ 
+-    fn swap(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize) -> anyhow::Result<()> {
++    fn swap(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, most: impl Fn(usize) -> usize) -> anyhow::Result<()> {
+         self.commit_swaps(m, gpu)?;
+         let n = self.n_expert;
+         for p in 0..self.pools.len() {
++            let max_swaps = most(self.pools[p].owner.len());
+             let mut hot: Vec<usize> = (0..self.counts.len())
+                 .filter(|&i| self.layers[i / n].as_ref().is_some_and(|l| l.pool == p && l.table[i % n] < 0)).collect();
+             smallest(&mut hot, max_swaps, |&a, &b| self.counts[b].total_cmp(&self.counts[a]));
+@@ -1134,6 +1204,8 @@ impl ExpertCache {
+                 if self.counts[h] < 1.5 * cnt(slot, self) + 2.0 { break; }
+                 let (oil, oe) = self.pools[p].owner[slot];
+                 self.layers[oil].as_mut().unwrap().table[oe] = -1;
++                // bun-engine, `STRATA_SSD_ASK`: its pages may have left RAM (`drop_cached`); the CPU computes it from now on.
++                if crate::weights::ssd_ask() { crate::weights::ask(ranges(m, oil, &[oe])); }
+                 self.pools[p].owner[slot] = (h / n, h % n);
+                 if self.defer {
+                     self.pend.push((h / n, h % n, slot));
+@@ -1197,6 +1269,12 @@ fn retry_frac(failed: f64, free: Option<usize>, margin: usize, total: usize) ->
+ }
+ 
+ /// Keeps the `k` first elements of `v` in the order a stable sort by `cmp` gives, without sorting all of `v`.
++/// bun-engine: the mapped bytes of these experts, all gates first, then ups, then downs, as they lie in the file.
++pub fn ranges(m: &dyn ExpertSource, il: usize, experts: &[usize]) -> Vec<(usize, usize)> {
++    let t: Vec<_> = experts.iter().filter_map(|&e| m.expert(il, e).ok()).collect();
++    (0..3).flat_map(|i| t.iter().map(move |t| (t[i].data.as_ptr() as usize, t[i].data.len()))).collect()
++}
++
+ fn smallest(v: &mut Vec<usize>, k: usize, cmp: impl Fn(&usize, &usize) -> std::cmp::Ordering) {
+     let cmp = |a: &usize, b: &usize| cmp(a, b).then(a.cmp(b));
+     if k < v.len() {
+@@ -1520,7 +1598,7 @@ pub(crate) mod tests {
+         let nl = m.cfg.n_layer;
+         ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false,
+             counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
+-            recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
++            recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![], ram_set: vec![] }
+     }
+ 
+     /// A decode step while the buffer was grown swapped a parked expert in for a resident one, its pool had one host
+@@ -1620,7 +1698,7 @@ pub(crate) mod tests {
+             let mut c = arena_cache(&m, &[0, 1, 2], &[3, 3, 3]);
+             (c.arena, c.defer) = (false, defer);
+             for (i, v) in c.counts.iter_mut().enumerate() { *v = if i % 8 < 3 { 1.0 } else { (i % 5) as f32 * 9.0 }; }
+-            c.swap(&m, &gpu, 2).unwrap();
++            c.swap(&m, &gpu, |_| 2).unwrap();
+             c
+         };
+         let table = |c: &ExpertCache| -> Vec<i32> { (0..3).flat_map(|il| (0..8).map(move |e| (il, e))).map(|(il, e)| c.slot(il, e)).collect() };
+@@ -1659,7 +1737,7 @@ pub(crate) mod tests {
+             host: None,
+         })).collect();
+         let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
+-            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
++            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![], ram_set: vec![] };
+         for il in 0..layers {
+             for e in 0..resident {
+                 c.pools[0].owner.push((il, e));
+@@ -1669,6 +1747,24 @@ pub(crate) mod tests {
+         c
+     }
+ 
++    /// `STRATA_ADAPT_TOKENS`: two rounds of 8 tokens forget as much as one of 16.
++    #[test]
++    fn the_counts_forget_per_token_when_asked() {
++        assert_eq!(decay(KEEP, 16, false), KEEP);
++        assert!((decay(KEEP, 8, true) - KEEP).abs() < 1e-6);
++        assert!((decay(KEEP, 16, true) - KEEP * KEEP).abs() < 1e-6);
++    }
++
++    /// `STRATA_RAM_SET`: the hottest that fit, none that lies on the card, all of them if there is room.
++    #[test]
++    fn the_ram_set_takes_the_hottest_experts_that_fit() {
++        let score = [Some(1.0), None, Some(5.0), Some(3.0), Some(3.0), None, Some(0.0)];
++        assert_eq!(pick_ram_set(&score, |_| 10, 30), [false, false, true, true, true, false, false]);
++        assert_eq!(pick_ram_set(&score, |_| 10, 29), [false, false, true, true, false, false, false]);
++        assert_eq!(pick_ram_set(&score, |i| if i == 2 { 100 } else { 10 }, 50), [false; 7]);
++        assert_eq!(pick_ram_set(&score, |_| 10, 1000), [true, false, true, true, true, false, true]);
++    }
++
+     /// R2: the fast path needs *every* slot used; one expert left on the CPU keeps the mailbox path on.
+     #[test]
+     fn fully_resident_only_when_every_expert_is_placed() {
+@@ -1693,7 +1789,7 @@ pub(crate) mod tests {
+         })).collect();
+         let mut c = ExpertCache {
+             pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, repeats: vec![], runs: vec![], n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
+-            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
++            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![], ram_set: vec![],
+         };
+         assert!(c.mapped());
+         assert!(c.fully_resident());
+diff --git a/src/gemma4/forward/gpu.rs b/src/gemma4/forward/gpu.rs
+index 7803f2d3..c692d7cd 100644
+--- a/src/gemma4/forward/gpu.rs
++++ b/src/gemma4/forward/gpu.rs
+@@ -405,7 +405,7 @@ impl GpuG4 {
+             // Between tokens, with the queue idle: the slots a swap overwrites are read by nothing.
+             if self.tokens % self.adapt_every == 0 {
+                 let t = std::time::Instant::now();
+-                cache.adapt(&self.src, self.be.as_ref(), self.adapt_swaps)?;
++                cache.adapt(&self.src, self.be.as_ref(), self.adapt_swaps, self.adapt_every)?;
+                 self.adapt_time += t.elapsed();
+                 self.adapt_max = self.adapt_max.max(t.elapsed());
+             }
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index f232b04c..6206e673 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -398,6 +398,18 @@ fn saved_lens(layers: &[Layer]) -> impl Iterator<Item = (usize, usize)> + '_ {
+     layers.iter().filter_map(|l| match &l.mixer { Mixer::Delta { conv, s, .. } => Some((conv[0].len(), s[0].len())), _ => None })
+ }
+ 
++/// bun-engine, `STRATA_KEEP_LONG=TOKENS`: when the parked states no longer fit, those with fewer tokens go first. A side request of an agent (a title, a
++/// summary) otherwise pushes out the long chat, which then has to be read again for minutes.
++static KEEP_LONG: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::env::var("STRATA_KEEP_LONG").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
++
++/// Which of the parked states ((tokens, bytes), the newest first) is given up when `over` bytes are too many: the oldest short one if the short ones
++/// make enough room together, else the oldest.
++fn next_out(states: &[(usize, usize)], over: usize, short: usize) -> usize {
++    let is = |s: &(usize, usize)| s.0 < short;
++    if states.iter().filter(|s| is(s)).map(|s| s.1).sum::<usize>() < over { return states.len() - 1; }
++    states.iter().rposition(is).unwrap_or(states.len() - 1)
++}
++
+ /// A saved conversation state in host memory: its tokens, the PLE tokens before it, the `slot` buffers and the KV
+ /// rows of its positions in each attention layer.
+ /// `sys`: the state right after a system prompt (`stash`). It is kept when a conversation that starts with it is parked,
+@@ -5180,7 +5192,9 @@ impl<'a> GpuModel<'a> {
+         }
+         self.trim_branches();
+         let (mut dropped, mut total) = (0, self.parked_bytes());
+-        while total > self.cache_ram && let Some(p) = self.parked.pop() {
++        while total > self.cache_ram && !self.parked.is_empty() {
++            let sizes: Vec<_> = self.parked.iter().map(|p| (if p.sys { usize::MAX } else { p.ids.len() }, p.bytes())).collect();
++            let p = self.parked.remove(next_out(&sizes, total - self.cache_ram, *KEEP_LONG));
+             self.shelf_parked(&p);
+             drop(p);
+             (dropped, total) = (dropped + 1, self.parked_bytes());
+@@ -8069,7 +8083,7 @@ impl<'a> GpuModel<'a> {
+             self.cpu_time = w.busy();
+             // No swap can be beneficial with no miss: `adapt` would only scan all 10240 entries (R2).
+             if !fast && self.adapt_every > 0 && (count - nt) / self.adapt_every < count / self.adapt_every {
+-                cache.adapt(self.m, &*self.gpu, self.adapt_swaps)?;
++                cache.adapt(self.m, &*self.gpu, self.adapt_swaps, self.adapt_every)?;
+             }
+         }
+         Ok(())
+@@ -8079,6 +8093,17 @@ impl<'a> GpuModel<'a> {
+ #[cfg(test)]
+ mod tests {
+     /// bun-engine: `STRATA_CKPT_DIR`: what comes back from the file, and no file is left.
++    /// `STRATA_KEEP_LONG`: the short ones go first if that is enough; without it, or if it is not, the oldest goes.
++    #[test]
++    fn a_long_chat_outlives_side_requests() {
++        let states = [(300, 10), (90_000, 500), (900, 20), (40_000, 300)];  // the newest first
++        assert_eq!(super::next_out(&states, 5, 2048), 2);
++        assert_eq!(super::next_out(&states, 30, 2048), 2);
++        assert_eq!(super::next_out(&states, 31, 2048), 3);
++        assert_eq!(super::next_out(&states, 5, 0), 3);
++        assert_eq!(super::next_out(&[(300, 10), (90_000, 500)], 5, 2048), 0);
++    }
++
+     #[test]
+     fn a_checkpoint_in_a_file_comes_back() {
+         let dir = std::env::temp_dir().join(format!("strata-ckpt-test-{}", std::process::id()));
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 3b7c9984..9d6f20e4 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -487,6 +487,7 @@ impl GpuModel<'_> {
+             pre
+         });
+         self.lend_experts(true)?;
++        if let Some(cache) = self.cache.as_mut() { cache.choose_ram_set(); }
+         let read = if self.pipe_ok(every, nchunks) {
+             self.prefill_pipelined(tokens, chunk)
+         } else {
+@@ -1236,7 +1237,7 @@ impl GpuModel<'_> {
+                             let slice = &w.data[run[0] * mat.bytes..(run[0] + run.len()) * mat.bytes];
+                             let (buf, o) = if in_wave { pf.kept(j) } else { pf.section(j) };
+                             g.htod(slice, buf, o + STAGE * mat.off + i * mat.bytes)?;
+-                            crate::weights::cold(slice);
++                            cache.copied(il, run[0], mat.bytes, slice);
+                             i += run.len();
+                         }
+                     }
+@@ -1716,10 +1717,18 @@ impl GpuModel<'_> {
+                     }
+                     if let Some(pre) = &pre {
+                         let w: Vec<_> = MATS.iter().map(|name| self.m.w.layer(il, name)).collect::<anyhow::Result<_>>()?;
+-                        let mut rs: Vec<(usize, usize)> = missed.chunks(STAGE).flat_map(|grp| w.iter().zip(&lx.mats).flat_map(move |(w, mat)| grp.chunk_by(|a, b| *b == a + 1)
+-                            .map(move |run| (w.data.as_ptr() as usize + run[0] * mat.bytes, run.len() * mat.bytes)))).collect();
++                        // bun-engine, `STRATA_SSD_ASK`: first the CPU's share, which it would otherwise fetch page by page while it computes.
++                        let ask = crate::weights::ssd_ask();
++                        let mut rs = if ask { crate::expert_cache::ranges(self.m, il, &cpu_experts) } else { vec![] };
++                        rs.extend(missed.chunks(STAGE).flat_map(|grp| w.iter().zip(&lx.mats).flat_map(move |(w, mat)| grp.chunk_by(|a, b| *b == a + 1)
++                            .map(move |run| (w.data.as_ptr() as usize + run[0] * mat.bytes, run.len() * mat.bytes)))));
+                         // Overlap NVMe read-ahead for the next MoE layer's hottest cold experts behind this layer's GEMMs.
+                         if let Some(next_il) = (il + 1..c.n_layer).find(|&j| cache.layer(j).is_some()).filter(|_| wave.as_ref().is_none_or(|w| w.i == 0)) {
++                            // bun-engine: exactly those that the next layer copies before its routing is known, by number or by heat as it does.
++                            if ask {
++                                let pinned = MATS.iter().all(|name| model.w.layer(next_il, name).is_ok_and(|w| g.host_is_pinned(w.data)));
++                                rs.extend(crate::expert_cache::ranges(self.m, next_il, &plan_early(cache, next_il, t, cpu_frac, 1.0, pinned)));
++                            }
+                             rs.extend(cache.cold_ranges_for_next(self.m, next_il, 16));
+                         }
+                         rs.retain(|&(p, n)| !anon.iter().any(|&(a, len)| p >= a && p + n <= a + len));
+@@ -1851,7 +1860,7 @@ impl GpuModel<'_> {
+                                 let (buf, o) = half(j);
+                                 g.htod(slice, buf, o + STAGE * mat.off + i * mat.bytes)?;
+                                 // Release cold streamed prefill experts from OS page cache when the model exceeds RAM.
+-                                crate::weights::cold(slice);
++                                cache.copied(il, e, mat.bytes, slice);
+                                 i += run.len();
+                             }
+                         }
+diff --git a/src/weights.rs b/src/weights.rs
+index 13fec50c..53e1d6e6 100644
+--- a/src/weights.rs
++++ b/src/weights.rs
+@@ -1136,6 +1136,25 @@ pub fn drop_cached(b: &[u8]) {
+     if e > a { madvise(a, e - a, 21); }
+ }
+ 
++/// bun-engine: MADV_PAGEOUT whatever `STRATA_NO_PAGEOUT` says. `cold` only unmaps a file's pages; they stay in the page cache.
++pub fn page_out(b: &[u8]) {
++    if fits_ram() { return; }
++    let (a, e) = ((b.as_ptr() as usize + 4095) & !4095, (b.as_ptr() as usize + b.len()) & !4095);
++    if e > a { madvise(a, e - a, 21); }
++}
++
++/// bun-engine, `STRATA_SSD_ASK=1`: the drive is asked for experts as soon as it is known that they are needed. Off when the model fits in RAM.
++pub fn ssd_ask() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("STRATA_SSD_ASK").is_ok_and(|v| v.trim() == "1")) && !fits_ram()
++}
++
++/// `ssd_ask` for experts that leave the card or come back to it: one thread for the whole process.
++pub fn ask(rs: Vec<(usize, usize)>) {
++    static PRE: std::sync::LazyLock<Prefetch> = std::sync::LazyLock::new(Prefetch::start);
++    if !rs.is_empty() { PRE.send(rs); }
++}
++
+ /// Reads ranges of mapped weights into the page cache from a background thread (`will_need`), in the order sent, so
+ /// a cold read keeps many drive reads in flight instead of one page fault at a time. Dropping it joins the thread.
+ pub struct Prefetch { tx: Option<std::sync::mpsc::Sender<Vec<(usize, usize)>>>, th: Option<std::thread::JoinHandle<()>> }
