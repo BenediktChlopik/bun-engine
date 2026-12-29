@@ -65,6 +65,17 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      the draft head: sets STRATA_DRAFT_SKIP=A-B (patch 42), STRATA_CACHE_DRAFT=2 unless you set it, and no --mtp. The form of an
                      early exit that needs no training (SWIFT, CLaSp); those papers measured 1.3 to 1.7 times on Llama. Never run on a card:
                      "rusting tune" tries three ranges and keeps one only where it writes faster than the draft head
+       --dflash [FILE]   drafts by DFlash2, a small model of its own (first "bin/bun-engine download dflash2", 431 MB), in place of the MTP layer: up to 7
+                     tokens at once. How many follows its hits (STRATA_DFLASH_GATE=1): one more after a draft that was all right, one less
+                     after one that was all wrong, a pause when even one is wrong; --mtp N: at most N. It keeps the last 2,048 tokens
+                     (STRATA_DFLASH_WINDOW=2048, patch 46), which is as far as it looks back. Elsewhere, with the whole model on the
+                     card, it wrote code 1.5 times as fast as MTP and prose as fast; with experts on the CPU it was slower on an RTX 3060.
+                     So "rusting tune" tries it once the file is there. For one chat on one card. Never run here
+       --cycles X    what happens when an agent goes round in circles: the same calls with the same arguments and like results, three times in a
+                     row (patch 45, after arXiv 2511.10650). report: a line in the log, a count in /api/stats and "cycle" in the reply's
+                     timings; set by itself, changes no answer. note: the model is also told, behind the last tool result. end: after three
+                     more rounds the server answers itself, without a call, so the agent stops. off: nobody looks. How many rounds,
+                     and how alike: --set STRATA_CYCLES=2,4,0.9. Beside --loop-guard, which sees one call with exactly the same result
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
@@ -139,6 +150,7 @@ The version is 1.9.1 with patches/rustingstrata, never run on a card with them. 
 off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660 with 31 GiB of RAM: 28-32 tok/s, prompts 343-366 (issue #23). With 16 GB expect less: the model does not fit the RAM then.
 """
 import argparse
+import glob
 import ipaddress
 import os
 import re
@@ -169,7 +181,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--keep-thinking", "--drop-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -210,6 +222,9 @@ TOGETHER = 20000  # MiB of all cards of one model: see window_size
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
           "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
+CYCLES = {"off": "0", "report": "1", "note": "2", "end": "3"}  # patch 45: agents that go round in circles
+DFLASH_DRAFTS = 7  # tokens a step at most: its block has 8 places, and the first one is the token that is there already
+DFLASH_WINDOW = "2048"  # tokens DFlash2 for Qwen4-35B looks back (its sliding_window)
 # Nothing idles (the owner's wish of 29 December 2026). While a prompt is read, the card computes and the CPU only copies: with CPU_READS the
 # CPU computes a part of the experts that are not on the card, and the engine moves that part until both take the same time for a layer.
 # The CPU rounds differently from the card, as it does for every token that is written, so answers can differ a little, also between two
@@ -413,6 +428,8 @@ def run_parser(what):
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--draft-skip", metavar="A-B")
+    ap.add_argument("--dflash", nargs="?", const="usual", metavar="FILE")
+    ap.add_argument("--cycles", choices=tuple(CYCLES))
     ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--drop-thinking", action="store_true")
     ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
@@ -432,6 +449,18 @@ def skip_range(text):
     """A and B of --draft-skip A-B, None if it is not such a range"""
     a, _, b = text.partition("-")
     return (int(a), int(b)) if a.strip().isdigit() and b.strip().isdigit() and 1 <= int(a) <= int(b) else None
+
+
+def dflash_file(name="usual"):
+    """the DFlash2 draft model of --dflash; None: not there. "usual": DFLASH_MODEL, or what "download dflash2" fetched"""
+    if name not in ("usual", True):
+        return os.path.abspath(name) if os.path.exists(name) else None
+    given = os.environ.get("DFLASH_MODEL")
+    if given:
+        return given if os.path.isfile(given) else None
+    folder = os.environ.get("Q4_MODELS") or ROOT + "/third_party/bantam/models/unsloth"  # where bin/bun-engine puts it
+    there = [f for d in dict.fromkeys((os.path.dirname(os.path.dirname(model())), folder)) for f in glob.glob(glob.escape(d) + "/MTP/dflash-*.gguf")]
+    return min(there, key=os.path.getsize, default=None)  # the smaller one leaves more room for experts
 
 
 def settings(a):
@@ -503,7 +532,7 @@ def free_cards(a, found, used=None):
 def join_free(a, found):
     """one chat of Qwen4 on one card would leave the other cards of the PC idle: sets a.cards to free_cards() and says whether it did. Only for
     what was tried with two simulated cards: one chat, no boards, no loops, no other PC, no drafts by the experts (those are for one card)"""
-    other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops
+    other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops or a.dflash
     if other or (a.parallel or 1) > 1 or getattr(a, "draft_skip", None) or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a)):
         return False
     joined = free_cards(a, found)
@@ -676,13 +705,19 @@ def start(argv, what):
     skip = getattr(a, "draft_skip", None)
     if skip is not None and (not skip_range(skip) or bridge or specfit or sure is not None or a.mtp or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-skip is A-B with 1 <= A <= B for one chat of Qwen4 (20-35), and not with --mtp, --bridge, --specfit, --draft-min-p, --parallel, --rpc or --deepseek")
+    dflash = getattr(a, "dflash", None)
+    if dflash:
+        if bridge or specfit or sure is not None or a.fast or skip is not None or a.mtp == 0 or (a.parallel or 1) > 1 or a.rpc or a.boards or a.loops or a.split or a.cards and "," in a.cards + "," * (a.cards == "all"):
+            die("--dflash is for one chat of Qwen4 on one card, and drafts by itself: not with --bridge, --specfit, --draft-min-p, --draft-skip, --fast, --mtp 0, --parallel, --rpc, --boards, --loops, --cards or --split")
+        if not getattr(a, "deepseek", False) and not getattr(a, "muse", False):
+            dflash = dflash_file(dflash) or die("no DFlash2 draft model: bin/bun-engine download dflash2   (or --dflash FILE)")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     if getattr(a, "keep_thinking", False) and getattr(a, "drop_thinking", False):
         die("either --keep-thinking or --drop-thinking")
     ds = getattr(a, "deepseek", False)
-    if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
-        die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
+    if ds and (a.fast or a.bridge or a.specfit or a.dflash or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
+        die("--fast, --bridge, --specfit, --dflash, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
     muses = getattr(a, "muse", False)
     if a.model and (ds or muses):
         die("--model names a file of Qwen4: not with --deepseek or --muse (their files: DEEPSEEK_MODEL, MUSE_MODEL)")
@@ -718,6 +753,8 @@ def start(argv, what):
         cmd = [binary, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", "deepseek" if ds else "muse" if muses else "qwen4"]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
+        if dflash:
+            cmd += ["--draft-model", dflash]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
             if value is not None:
                 cmd += [flag, str(value)]
@@ -745,8 +782,8 @@ def start(argv, what):
             want["--spec-type"] = "ngram-mod"
         own_drafts = bool(skip) or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a))  # patch 08 drafts without the draft head
         slots = slot_drafts(size, many, usual, a.plain) and not rpc  # with a worker no chat drafts beside others
-        if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or sure or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
-            want["--mtp"] = "4" if specfit else "3" if sure else "1"
+        if a.mtp is None and qwen and (a.fast and many == 1 or bridge or specfit or sure or dflash or slots or 0 < size < LARGE and many == 1 and not a.plain and not own_drafts):
+            want["--mtp"] = "4" if specfit else "3" if sure else str(DFLASH_DRAFTS) if dflash else "1"
         for flag, name in VALUES.items():
             value = getattr(a, flag[2:].replace("-", "_"))
             if value is not None:
@@ -781,6 +818,10 @@ def start(argv, what):
             mine["STRATA_DRAFT_SKIP"] = "%d-%d" % skip_range(skip)
             if "STRATA_CACHE_DRAFT" not in env:
                 mine["STRATA_CACHE_DRAFT"] = "2"
+        if dflash and "STRATA_DFLASH_GATE" not in env:
+            mine["STRATA_DFLASH_GATE"] = "1"
+        if dflash and "STRATA_DFLASH_WINDOW" not in env:  # what the model looks back; without it each of its layers holds K/V of the whole window
+            mine["STRATA_DFLASH_WINDOW"] = DFLASH_WINDOW
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
             mine["STRATA_SNAP_DRAFTS"] = "8"
         given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in cmd)
@@ -824,6 +865,8 @@ def start(argv, what):
             mine["STRATA_DROP_GONE"] = "1"
         if not a.plain and qwen and "STRATA_CPU_STATS" not in env:  # the server's statistics also tell what the CPU really computed, for "rusting load" (41)
             mine["STRATA_CPU_STATS"] = "1"
+        if a.cycles or not a.plain and "STRATA_CYCLES" not in env:  # an agent that goes round in circles is noticed; only told, unless --cycles says more (45)
+            mine["STRATA_CYCLES"] = CYCLES[a.cycles or "report"]
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:

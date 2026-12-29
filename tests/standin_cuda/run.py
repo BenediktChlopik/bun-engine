@@ -39,6 +39,13 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            prompt end elsewhere. ONLY="a title in between": only that one. 10 minutes each
        run.py scores PROGRAM
            PROGRAM is ahead_check.rs of this folder, built in the engine's source: whether what is read ahead gives the same bits
+       run.py cycles ENGINE [-- engine options]
+           its server and an agent that calls the same tool again and again with the same result, turn after turn (patch 45, STRATA_CYCLES). Says for
+           0 (nobody looks), 1, 2 and 3, each from the second round on, what the server noticed, how many tokens each turn read, and how it ended the third way in every form
+           of reply. "read" must stay small in 2 and 3 as well: the notes to the model must not cost what was read before them
+       run.py drafts ENGINE [-- engine options]
+           its server and two turns without drafts, with DFlash2, and with DFlash2 that keeps the last 64 positions (patch 46,
+           STRATA_DFLASH_WINDOW), which is all its tiny model looks back at: the same replies, and the same drafts with the window as without
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -47,6 +54,7 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py test BINARY [test options]
            an integration test of the engine that wants a card and a Qwen4 (tests/rpc.rs: "cargo test --test rpc --no-run" names the binary):
            it gets the tiny model as STRATA_RPC_QWEN4 and the stand-in as its only backend. 20 minutes for tests/rpc.rs
+Drafts by DFlash2: dflash.py makes its files; "plan" and the servers take them with "-- --draft-model FILE --mtp 7".
 STRATA_... variables reach the engine. FK_NAME="NVIDIA GeForce RTX 2060" is that card; more in cuda.cpp. One model on two cards:
 FK_NAME="NVIDIA GeForce GTX 1660;NVIDIA GeForce RTX 2060" with "--device 0,1" for plan and DEVICES=2 for sessions.
 FK_ECHO=1: sessions and users with a model whose drafts are often right (model.py --echo); the random one never takes one.
@@ -320,6 +328,60 @@ def gone(program, model, env, options):
         until("the queue is empty", lambda: send("/health")["waiting"] == 0, 5)
 
 
+def cycles(program, model, env, options):
+    call = lambda i: {"role": "assistant", "content": "", "tool_calls": [{"id": "c%d" % i, "type": "function", "function": {"name": "search", "arguments": "{\"q\": \"tide\"}"}}]}
+    chat = lambda n: [{"role": "user", "content": "find it"}] + [m for i in range(n) for m in (call(i), {"role": "tool", "tool_call_id": "c%d" % i, "content": "nothing found"})]
+    answers = {}
+    env.setdefault("STRATA_WARMUP", "0")
+    for mode in "0123":
+        with server(program, model, dict(env, STRATA_CYCLES=mode + ",2"), options, "cycles" + mode, 4096) as send:
+            body = lambda n: {"messages": chat(n), "max_tokens": 2, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}}
+            rows, said = [], []
+            for n in range(1, 5):
+                a = send("/v1/chat/completions", body(n))
+                t, m = a["timings"], a["choices"][0]
+                said.append(m["message"]["content"])
+                rows.append("ended" if t.get("prompt_n") is None else "%s%d" % ("%d in a row, " % t["cycle"]["rounds"] if "cycle" in t else "", t["prompt_n"]))
+            answers[mode] = said
+            print("STRATA_CYCLES=%s  tokens read by turn: %s\n                 counted: %s" % (mode, " | ".join(rows), json.dumps(send("/api/stats").get("cycles"))), flush=True)
+            if mode == "3":
+                print("the end as chat :", json.dumps(a["choices"][0]))
+                url = "http://127.0.0.1:%d" % send.port
+                blocks = [{"role": "user", "content": "find it"}] + [m for i in range(4) for m in (
+                    {"role": "assistant", "content": [{"type": "tool_use", "id": "c%d" % i, "name": "search", "input": {"q": "tide"}}]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c%d" % i, "content": "nothing found"}]})]
+                for name, path, what in (("chat, stream", "/v1/chat/completions", dict(body(4), stream=True)), ("Messages", "/v1/messages", {"messages": blocks, "max_tokens": 6}),
+                                         ("Messages, stream", "/v1/messages", {"messages": blocks, "max_tokens": 6, "stream": True})):
+                    r = urllib.request.Request(url + path, json.dumps(what).encode(), {"Content-Type": "application/json"})
+                    print("the end as %s:\n%s" % (name, urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60).read().decode().strip()))
+    print("only told, the answers are the same: %s" % (answers["0"] == answers["1"]))
+
+
+def drafts(program, model, env, options):
+    """the same request without drafts, with DFlash2, and with DFlash2 that keeps the last 64 positions only, which is all its tiny model is
+    made to see: the reply must be the same three times, and every draft of the third as in the second"""
+    small = OUT + "/dflash-tiny.gguf"
+    if not newer(small, HERE + "/dflash.py"):
+        subprocess.run([sys.executable, HERE + "/dflash.py", small], check=True)
+    env.setdefault("STRATA_WARMUP", "0")
+    said, guessed = [], []
+    for name, more, opts in (("without", {}, []), ("whole", {}, 1), ("window", {"STRATA_DFLASH_WINDOW": "64"}, 1)):
+        with server(program, model, dict(env, STRATA_MTP_TRACE="1", **more), options + (["--draft-model", small, "--mtp", "7"] if opts else []), "drafts-" + name) as send:
+            chat, texts = [], []
+            for ask in ("tide " * 40, "and then"):  # 230 tokens, then a turn that goes on from there
+                chat.append({"role": "user", "content": ask})
+                a = send("/v1/chat/completions", {"messages": chat, "max_tokens": 45, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}})
+                texts.append(a["choices"][0]["message"]["content"])
+                chat.append({"role": "assistant", "content": texts[-1]})
+        said.append(texts)
+        guessed.append([l for l in open("%s/drafts-%s.log" % (OUT, name), errors="replace") if l.startswith("dflash-trace")])
+        print("%-8s %3d drafts, %s" % (name, len(guessed[-1]), json.dumps(texts)[:70]), flush=True)
+    print("the replies are the same: %s\nthe drafts are the same with the window: %s" % (said[0] == said[1] == said[2], guessed[1] == guessed[2]))
+    first = next((i for i, (x, y) in enumerate(zip(guessed[1], guessed[2])) if x != y), None)
+    if first is not None:
+        print("first difference, draft %d:\n  %s  %s" % (first, guessed[1][first], guessed[2][first]))
+
+
 def pictures(program, model, env, options):
     sys.path.insert(0, HERE)
     import projector
@@ -393,13 +455,13 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "drafts", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
-    if what in ("users", "turns", "restart", "ahead", "gone", "pictures"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "drafts", "pictures"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

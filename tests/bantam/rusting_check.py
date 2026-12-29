@@ -236,7 +236,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1")] == [5, 1, 1, 1, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1", "LOOP_GUARD=log", "READ_AHEAD=1", "CYCLES=1")] == [6, 1, 1, 1, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
@@ -354,6 +354,24 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
+    # agents that go in circles
+    check("agents in circles: only told", "STRATA_CYCLES=1" in rusting("run")[1])
+    check("... --cycles note, end and off", [("STRATA_CYCLES=%d" % n) in rusting("run", "--cycles", x)[1] for x, n in (("note", 2), ("end", 3), ("off", 0))] == [True] * 3)
+    check("... your own setting wins", "STRATA_CYCLES=1" not in rusting("run", STRATA_CYCLES="2,5")[1])
+    check("... --plain: nobody looks, unless you ask", "STRATA_CYCLES" not in rusting("run", "--plain")[1] and "STRATA_CYCLES=2" in rusting("run", "--plain", "--cycles", "note")[1])
+
+    # DFlash2
+    draft = d + "/dflash-test.gguf"
+    code, out = rusting("run", "--dflash", DFLASH_MODEL=draft)
+    check("--dflash without its file: names the download", code != 0 and "download dflash2" in out, out)
+    open(draft, "w").close()
+    code, out = rusting("run", "--dflash", DFLASH_MODEL=draft)
+    check("--dflash: the draft model in place of the MTP layer, and only the window it looks back at",
+          "--draft-model " + draft in out and "--mtp 7" in out and "--mtp 1" not in out and "STRATA_DFLASH_GATE=1" in out and "STRATA_DFLASH_WINDOW=2048" in out, out)
+    check("... --mtp 3: at most three", "--mtp 3" in rusting("run", "--dflash", draft, "--mtp", "3")[1])
+    check("... not with other drafts, several chats or a second PC", all(rusting("run", "--dflash", draft, *x)[0] != 0 for x in (["--bridge"], ["--specfit"], ["--draft-min-p", "0.5"], ["--parallel", "2"], ["--mtp", "0"])))
+    check("... without the option nothing of it", "DFLASH" not in rusting("run", DFLASH_MODEL=draft)[1] and "--draft-model" not in rusting("run", DFLASH_MODEL=draft)[1])
+
     # DeepSeek
     code, out = rusting("run", "--deepseek", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek: without its files it names the download, not Qwen4's model", code != 0 and "download deepseek" in out, out)
@@ -362,7 +380,7 @@ with tempfile.TemporaryDirectory() as d:
         open(d + "/ds/" + name, "w").close()
     code, out = rusting("run", "--deepseek", "--dry-run", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek: every card, its Engram table, none of Qwen4's switches", code == 0 and "--model " + d + "/ds/DeepSeek" in out and "--ple " + d + "/ds/" in out
-          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2,3 " in out and out.count("STRATA_") == out.count("STRATA_DROP_GONE=1") == 1 and "--kv" not in out, out)
+          and "Engram-IQ4_NL.gguf" in out and "--alias deepseek" in out and "--device 0,1,2,3 " in out and out.count("STRATA_") == out.count("STRATA_DROP_GONE=1") + out.count("STRATA_CYCLES=1") == 2 and "--kv" not in out, out)
     code, out = rusting("run", "--deepseek", "--main", "0", "--dry-run", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek --main N: that card only", code == 0 and "card    : 0 " in out and "--device 0 " in out, out)
     check("--deepseek refuses Qwen4's switches", "are for Qwen4" in rusting("run", "--deepseek", "--fast", "--dry-run")[1] and "are for Qwen4" in rusting("run", "--deepseek", "--parallel", "2", "--dry-run")[1])
@@ -435,6 +453,9 @@ with tempfile.TemporaryDirectory() as d:
     check("... nor the model file in huge pages, which wrote 8.5 instead of 34 tok/s with 15.4 GB (issue 48); with 31 GB it does", "STRATA_HUGEPAGE" not in r.stdout
           and "STRATA_HUGEPAGE" in more.stdout, r.stdout + more.stdout + more.stderr)
     check("tune: kernel blocks of 128 are not tried, they cannot be compiled (issue 48)", "'STRATA_GEMM_BK': '32'" in more.stdout and "'STRATA_GEMM_BK': '128'" not in more.stdout, more.stdout)
+    ways = "import sys; sys.path.insert(0, %r); import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce RTX 2060', 6144), 0); print([(r['config']['args'].get('--mtp'), r['config']['set'].get(T.RULE)) for r in t.results if r['config']['args'].get('--dflash')], T.by_patch(t.ended).get('not tried here'))" % (ROOT + "/scripts")
+    told = [subprocess.run([sys.executable, "-c", ways], capture_output=True, text=True, env=dict(base, RUSTING_DIR=d + "/ways", DFLASH_MODEL=x)) for x in (draft, d + "/none.gguf")]
+    check("tune: DFlash2 with up to seven and three drafts, if its file is there", "[(None, None), (3, None)" in told[0].stdout and told[1].stdout.startswith("[] ") and "46" in told[1].stdout, told[0].stdout + told[0].stderr + told[1].stdout + told[1].stderr)
     # Strata's rule for drafts (patch 40) from the first try to the settings that stay, with made-up speeds: nothing is started
     probe = """import sys; sys.path.insert(0, %r)
 import rusting_tune as T
