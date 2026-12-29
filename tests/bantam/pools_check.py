@@ -48,10 +48,10 @@ PHYS = [(0, [i]) for i in range(8)]
 failed = 0
 
 
-def check(name, ok):
+def check(name, ok, *notes):
     global failed
     failed += not ok
-    print("%s  %s" % ("ok  " if ok else "FAIL", name))
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "".join("\n" + str(n) for n in notes)))
 
 
 def refused(cfg, text, gpus=(0, 1), boards=4):

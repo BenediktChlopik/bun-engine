@@ -461,7 +461,20 @@ def server(address, port, url, diet, open_door, ahead=True):
             given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
             return open_door or any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
 
+        def shut(self):
+            """True, and the refusal sent, for what this server does not pass on: a web page of another site while no key is asked for, and
+            everything of the engine but its API (to the engine we look like its owner at the PC itself)"""
+            if open_door and not users.this_pc(self.headers):
+                self.refuse(403, users.FOREIGN)
+            elif not users.passes(self.path):
+                self.refuse(404, "only the API goes through here (/v1/..., /health, /props); the engine's own pages are at its own address")
+            else:
+                return False
+            return True
+
         def do_GET(self):
+            if self.shut():
+                return
             if self.path == "/health":
                 data = json.dumps({"status": "ok", "diet": {"budget": diet.budget, "waiting": len(diet.memory.waiting)}}).encode()
                 self.send_response(200)
@@ -473,6 +486,8 @@ def server(address, port, url, diet, open_door, ahead=True):
             self.relay("GET", None)
 
         def do_POST(self):
+            if self.shut():
+                return
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             n = self.headers.get("Content-Length", "")
@@ -515,7 +530,8 @@ def server(address, port, url, diet, open_door, ahead=True):
                 pass
 
         def passed_on(self):
-            return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")}
+            return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
+                | users.forwarded(self.client_address[0])
 
         def relay(self, method, data, sent=0):
             up = connect()

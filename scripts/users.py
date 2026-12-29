@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("USERS_FILE") or ROOT + "/runs/bantam/users.txt"
@@ -64,6 +65,38 @@ def answer_for(connection, upstream):
         if time.monotonic() > end:
             raise TimeoutError("no answer")
     return upstream.getresponse()
+
+
+FOREIGN = "this server answers programs on this PC, not a web page of another site: use http://127.0.0.1, or make keys (bin/bun-engine users add NAME)"
+
+
+def this_pc(headers):
+    """Is this a program on this PC, and not a web page of another site open in a browser here? For a server that asks for no key, because it
+    listens on this PC only: a browser reaches that too. The Host has to name this PC (a foreign name that points at 127.0.0.1 is how such a page
+    reads the answers: DNS rebinding), and an Origin, which a browser adds to what a page sends, has to be of this PC as well.
+    BUN_ENGINE_ALLOWED_HOSTS=name,name: further names of this PC, for a tunnel or a container that reaches it by another one"""
+    more = {x.strip().lower() for x in os.environ.get("BUN_ENGINE_ALLOWED_HOSTS", "").split(",") if x.strip()}
+
+    def local(netloc):
+        try:
+            return (urlsplit("//" + netloc).hostname or "").rstrip(".") in {"127.0.0.1", "localhost", "::1"} | more
+        except ValueError:
+            return False
+
+    host, origin = headers.get("Host"), headers.get("Origin")  # no Host at all: an old program, not a browser
+    return (host is None or local(host)) and (origin is None or (origin.startswith(("http://", "https://")) and local(origin.split("//", 1)[1])))
+
+
+def passes(path):
+    """May a server of ours in front of an engine pass this on? Only the API. To the engine a request from such a server looks like one of its
+    owner at the PC itself, and its own pages (tools, the sandbox that runs commands, saved chats) are for the owner alone"""
+    p = path.split("?")[0]
+    return p in ("/health", "/props") or p.startswith("/v1/")
+
+
+def forwarded(client):
+    """the header that tells an engine a request came through a server: RustingStrata then keeps its owner's pages shut"""
+    return {"X-Forwarded-For": client}
 
 
 def load_keys():
@@ -195,6 +228,8 @@ def gate(address, backend_port, slots, open_door):
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if open_door and not this_pc(self.headers):
+                return self.refuse(403, FOREIGN)
             if path not in READ:
                 return self.refuse(404, "not available here")
             if path != "/health" and not self.person():
@@ -202,6 +237,8 @@ def gate(address, backend_port, slots, open_door):
             self.relay(None)
 
         def do_POST(self):
+            if open_door and not this_pc(self.headers):
+                return self.refuse(403, FOREIGN)
             who = self.person()
             if not who:
                 return self.refuse(401, "unknown key")

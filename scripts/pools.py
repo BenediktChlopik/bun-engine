@@ -587,6 +587,8 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if open_door and not users.this_pc(self.headers):
+                return self.refuse(403, users.FOREIGN)
             if path == "/health":
                 return self.answer(200, {"status": "ok", **about(), "pools": answering()})
             if not self.allowed():
@@ -596,6 +598,8 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in answering().items() if on or there(n)]})
 
         def do_POST(self):
+            if open_door and not users.this_pc(self.headers):
+                return self.refuse(403, users.FOREIGN)
             if not self.allowed():
                 return self.refuse(401, "unknown key")
             if self.path.split("?")[0] not in GENERATE:

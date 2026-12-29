@@ -132,10 +132,10 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      prompt take the time
        bin/bun-engine rusting check [run options]
                      do the settings of start-tuned.sh leave the answers unchanged? (three texts, up to four starts)
-       bin/bun-engine rusting ahead [--port 8081] [--engine http://127.0.0.1:8080] [--files FOLDER]... [--quiet]
+       bin/bun-engine rusting ahead [--port 8091] [--engine http://127.0.0.1:8080] [--files FOLDER]... [--quiet]
                      a small server in front of the running engine: while a tool of a coding agent runs, the engine already reads the result
                      where it can be known (a file inside FOLDER, a tool that answers the same when asked the same). Point the program at port
-                     8081. Stops guessing by itself when guesses are wrong, and GET /ahead says what it brought. Never run against the engine,
+                     8091. Stops guessing by itself when guesses are wrong, and GET /ahead says what it brought. Never run against the engine,
                      only against a stand-in: scripts/read_ahead.py
        bin/bun-engine rusting load [--port N] [--fill N] [--tokens N]
                      how busy this PC is while a server that runs already reads a prompt and writes: card, CPU, RAM, SSD, the experts on the

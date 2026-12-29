@@ -3,8 +3,9 @@
 known before the program sends it, the engine already reads it, so the wait for the tool is reading time (after Sleep-time Compute,
 arXiv 2504.13171, IdleSpec, arXiv 2605.22154, and PASTE, arXiv 2603.18897; those plan or run tools ahead, this only reads).
 
-usage: bin/bun-engine rusting ahead [--port 8081] [--engine http://127.0.0.1:8080] [--files FOLDER]... [--quiet]
-       Point the program at http://127.0.0.1:8081/v1 instead of the engine. Every request goes on unchanged.
+usage: bin/bun-engine rusting ahead [--port 8091] [--engine http://127.0.0.1:8080] [--files FOLDER]... [--quiet]
+       Point the program at http://127.0.0.1:8091/v1 instead of the engine. Its requests to the API (/v1/..., /health, /props) go on unchanged.
+       It listens on this PC only and answers no web page of another site; the engine's own pages are not reachable through it.
 
 What it guesses, and only that:
   again        the model calls a tool with the very arguments of an earlier call of this chat, and that tool has so far answered the same
@@ -35,6 +36,9 @@ import sys
 import threading
 import time
 import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import users  # noqa: E402  who may ask and what goes on to the engine
 
 HOP = {"host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "content-length", "expect", "accept-encoding", "te", "upgrade"}
 PATH = "\x00path\x00"  # where a file's name stands in the lines around it
@@ -494,6 +498,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def handle_one(self):
         srv, a = self.server, self.server.ahead
         self.close_connection = True
+        # To the engine this server is a program on its own PC, which may use its owner's pages (tools, a sandbox that runs commands, saved chats).
+        # So only programs of this PC get in, not a web page of another site that is open in a browser here, and only the API goes on
+        n = self.headers.get("Content-Length", "0")
+        for code, why in ((403, None if users.this_pc(self.headers) else users.FOREIGN),
+                          (404, None if self.path == "/ahead" or users.passes(self.path) else "only the API goes through here (/v1/..., /health, /props)"),
+                          (413, None if n.isdigit() and int(n) <= users.MAX_BODY else "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)):
+            if why:
+                data = json.dumps({"error": {"message": why, "type": "invalid_request_error"}}).encode()
+                self.wfile.write(b"HTTP/1.1 %d Refused\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, len(data)) + data)
+                return
         if self.command == "GET" and self.path == "/ahead":
             data = json.dumps(a.state(), indent=1).encode()
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(data) + data)
@@ -509,7 +523,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     verdict = a.arrive(chat)
                 except (ValueError, AttributeError, TypeError, KeyError):
                     chat = None
-            kept = "".join("%s: %s\r\n" % (k, v) for k, v in self.headers.items() if k.lower() not in HOP)
+            kept = "".join("%s: %s\r\n" % (k, v) for k, v in list(self.headers.items()) + list(users.forwarded(self.client_address[0]).items()) if k.lower() not in HOP)
             started, read = time.monotonic(), []
 
             def replied(reply):
@@ -584,8 +598,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8081)
-    ap.add_argument("--host", default="127.0.0.1", help="the address to listen on; any other than 127.0.0.1 opens it to the network, as the engine without a key")
+    ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--engine", default="http://%s:8080" % (os.environ.get("Q4_HOST") or "127.0.0.1").replace("0.0.0.0", "127.0.0.1"))
     ap.add_argument("--files", action="append", default=[], metavar="FOLDER")
     ap.add_argument("--quiet", action="store_true")
@@ -597,8 +610,8 @@ def main(argv=None):
         if not os.path.isdir(f):
             sys.exit("error: --files %s is not a folder" % f)
     ahead = Ahead(a.files, (lambda line: None) if a.quiet else (lambda line: print(line, flush=True)))
-    srv = Server((a.host, a.port), (url.hostname, url.port or 80), ahead)
-    print("ahead: http://%s:%d/v1 reads ahead for the engine at %s:%d%s. Its counts: GET /ahead" % (a.host, a.port, url.hostname, url.port or 80,
+    srv = Server(("127.0.0.1", a.port), (url.hostname, url.port or 80), ahead)
+    print("ahead: http://%s:%d/v1 reads ahead for the engine at %s:%d%s. Its counts: GET /ahead" % ("127.0.0.1", a.port, url.hostname, url.port or 80,
           "; files only from " + ", ".join(ahead.folders) if a.files else "; no files, only tools that answer the same twice (--files FOLDER: files too)"), flush=True)
     try:
         srv.serve_forever()

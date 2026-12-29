@@ -53,6 +53,20 @@ check("a reply can come back with or without its thinking, with null or empty te
       and {m["tool_calls"][0]["function"]["arguments"] for m in ways.values()} == {'{"path":"a.py"}', '{"path": "a.py"}'})
 
 
+U = A.users
+ok_from = [{}, {"Host": "127.0.0.1:8080"}, {"Host": "localhost"}, {"Host": "[::1]:8080"}, {"Host": "LOCALHOST.:8080"}, {"Host": "127.0.0.1", "Origin": "http://localhost:3000"}]
+no_from = [{"Host": "evil.example"}, {"Host": "127.0.0.1.evil.example"}, {"Host": ""}, {"Host": "192.168.1.5:8080"}, {"Host": "127.0.0.1", "Origin": "https://evil.example"},
+           {"Host": "127.0.0.1", "Origin": "null"}, {"Host": "127.0.0.1", "Origin": "http://127.0.0.1.evil.example"}, {"Origin": "https://evil.example"}]
+check("the gates without a key: a program of this PC is let in, a web page of another site is not, under whatever name it comes",
+      all(U.this_pc(h) for h in ok_from) and not any(U.this_pc(h) for h in no_from), [h for h in ok_from if not U.this_pc(h)] + [h for h in no_from if U.this_pc(h)])
+os.environ["BUN_ENGINE_ALLOWED_HOSTS"] = "my-pc.lan, tower"
+check("BUN_ENGINE_ALLOWED_HOSTS names this PC otherwise", U.this_pc({"Host": "my-pc.lan:8080"}) and U.this_pc({"Host": "tower"}) and not U.this_pc({"Host": "evil.example"}))
+del os.environ["BUN_ENGINE_ALLOWED_HOSTS"]
+check("in front of an engine only its API goes on, never its owner's pages",
+      all(U.passes(p) for p in ("/v1/chat/completions", "/v1/models?x=1", "/v1/messages", "/health", "/props"))
+      and not any(U.passes(p) for p in ("/", "/api/sandbox/run", "/api/chats", "/api/chat?id=1", "/api/mcp/call", "/v1", "/v2/x", "/healthz", "//v1/x", "/slots")))
+
+
 # --- a stand-in for the engine ------------------------------------------------------------------------------------------------------
 class Engine(http.server.ThreadingHTTPServer):
     daemon_threads = True
@@ -80,7 +94,8 @@ class EngineHandler(http.server.BaseHTTPRequestHandler):
         e = self.server
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         ahead = body.get("max_tokens") == 1 and body.get("stream") is False
-        e.asked.append({"path": self.path, "body": body, "key": self.headers.get("Authorization"), "ahead": ahead, "host": self.headers.get("Host")})
+        e.asked.append({"path": self.path, "body": body, "key": self.headers.get("Authorization"), "ahead": ahead, "host": self.headers.get("Host"),
+                        "forwarded": self.headers.get("X-Forwarded-For")})
         self.close_connection = True
         end = time.monotonic() + (e.slow if ahead or body.get("slow") else 0)
         while time.monotonic() < end:  # reading a prompt: the engine notices who hangs up
@@ -229,13 +244,42 @@ with tempfile.TemporaryDirectory() as d:
     engine.plan = [([], "hello there")]
     body, _ = p.turn()
     got = engine.asked[-1]
+    def raw(method, path, **headers):
+        """one request as a browser or a program would send it; (status, what the engine was asked last)"""
+        before = len(engine.asked)
+        k = socket.create_connection(("127.0.0.1", port))
+        data = b'{"model":"qwen4","messages":[{"role":"user","content":"hi"}]}' if method == "POST" else b""
+        head = dict({"Host": "127.0.0.1:%d" % port, "Content-Type": "application/json", "Content-Length": str(len(data))}, **headers)
+        k.sendall(("%s %s HTTP/1.1\r\n" % (method, path) + "".join("%s: %s\r\n" % x for x in head.items()) + "\r\n").encode() + data)
+        answer = b""
+        while chunk := k.recv(65536):
+            answer += chunk
+        k.close()
+        return int(answer.split()[1]), engine.asked[before:]
+
+    engine.plan = [([], "one")]
+    code, asked = raw("POST", "/v1/chat/completions")
+    check("the engine is told that a request came through a server, so it keeps its owner's pages shut", code == 200 and asked and asked[0]["forwarded"] == "127.0.0.1", (code, asked))
+    for what, path, headers in (("a web page under a foreign name that points at this PC", "/v1/chat/completions", {"Host": "evil.example:%d" % port}),
+                                ("a web page of another site", "/v1/chat/completions", {"Origin": "https://evil.example"}),
+                                ("a page without an origin of its own", "/v1/chat/completions", {"Origin": "null"})):
+        code, asked = raw("POST", path, **headers)
+        check("%s is refused and reaches no engine" % what, code == 403 and not asked, (code, asked))
+    for path in ("/api/sandbox/run", "/api/chats", "/api/mcp/call", "/", "/v1/../api/chats"):
+        code, asked = raw("POST", path)
+        check("%s does not go through: only the API does" % path, (code == 404 and not asked) if "v1" not in path else all(a["path"] == path for a in asked), (code, asked))
+    code, asked = raw("POST", "/v1/chat/completions", Origin="http://localhost:3000")
+    check("a page of this PC itself may ask", code == 200 and len(asked) == 1, (code, asked))
+    code, asked = raw("POST", "/v1/chat/completions", **{"Content-Length": str(A.users.MAX_BODY + 1)})
+    check("a body beyond the limit is refused before it is read", code == 413 and not asked, (code, asked))
     check("a chat request arrives unchanged, with its key and for the engine's address; the gzip wish stays here", got["body"] == body and got["key"] == "Bearer secret-key-123"
           and got["host"] == "127.0.0.1:%d" % engine.server_address[1] and p.msgs[-1] == {"role": "assistant", "content": "hello there", "reasoning_content": "let me see"}, got)
 
     # --- files: two are watched, the third is read ahead ---
     engine.plan = [([read("c1", "a.py")], ""), ([read("c2", "b.py")], ""), ([read("c3", "src/c.py"), read("c4", "src/d.py")], "now two"), ([], "done")]
+    so_far = len(engine.asked)
     p.turn()
-    check("nothing is guessed for the first file: nothing is known yet", wait(lambda: len(engine.asked) == 2, 0.3) and not aheads(engine))
+    check("nothing is guessed for the first file: nothing is known yet", wait(lambda: len(engine.asked) == so_far + 1, 0.3) and not aheads(engine))
     p.turn()
     time.sleep(0.2)
     check("nor for the second: one file's shape could be chance", not aheads(engine), aheads(engine))
@@ -247,7 +291,7 @@ with tempfile.TemporaryDirectory() as d:
     guess = aheads(engine)[0]
     check("what the engine reads ahead is the request the program sends next, word for word, for one token and with the program's key",
           guess["body"]["messages"] == p.msgs and guess["body"]["max_tokens"] == 1 and guess["body"]["tools"] == body["tools"] and guess["key"] == "Bearer secret-key-123"
-          and guess["path"] == "/v1/chat/completions", json.dumps(guess["body"]["messages"][-3:], indent=1) + "\n" + json.dumps(p.msgs[-3:], indent=1))
+          and guess["path"] == "/v1/chat/completions" and guess["forwarded"] == "127.0.0.1", json.dumps(guess["body"]["messages"][-3:], indent=1) + "\n" + json.dumps(p.msgs[-3:], indent=1))
     settle(proxy)
     p.turn()
     st = state(proxy)
@@ -341,7 +385,7 @@ with tempfile.TemporaryDirectory() as d:
           seconds < 2 and wait(lambda: engine.gone == [True]) and state(proxy)["ended early"] == 1 and p.msgs[-1]["content"] == "ok", (seconds, engine.gone, state(proxy)))
     s = socket.create_connection(("127.0.0.1", port))
     data = json.dumps({"model": "qwen4", "slow": True, "messages": [{"role": "user", "content": "long prompt"}]}).encode()
-    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
     wait(lambda: engine.asked[-1]["body"].get("slow"))
     s.close()
     check("a program that hangs up while its prompt is read: the engine sees that through this server (STRATA_DROP_GONE)", wait(lambda: engine.gone == [True, False]), engine.gone)
