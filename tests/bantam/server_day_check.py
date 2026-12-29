@@ -61,13 +61,39 @@ check("... and told", "circles  : 1 replies repeated themselves (thinking 1, ans
 check("... only where there are any", "circles" not in "\n".join(server_day.report(dict(f, loops=server_day.loops(RUSTING)))))
 check("a log without requests says which lines it looks for", "no request in this log" in server_day.report(server_day.figures([]))[0])
 
+# when nobody asked. Strata: the end of a request is in its "done" line; the third request was ended by its program and has none, only how long it took
+TIMED = """[strata] done: 100 tokens in 100 s (30.0 tok/s) (stop, cancel=False), expert cache 63.2% hit [request a, 2026-12-27 22:00:00]
+[strata] request prompt 5000 cached 0 output 100 prompt_read 90000 ms total 100200 ms prefill 128.0 tok/s decode 32.3 tok/s
+[strata] done: 7 tokens in 10 s (30.0 tok/s) (stop, cancel=False) [request b, 2026-12-27 22:00:30]
+[strata] request c: 5,000 prompt tokens, waited 1 s for the engine (0 still waiting) [2026-12-27 22:00:30]
+[strata] request prompt 5000 cached 4000 output 7 prompt_read 900 ms total 10000 ms prefill 100.0 tok/s decode 33.3 tok/s
+[strata] request prompt 90000 cached 0 output 0 prompt_read 200000 ms total 200000 ms prefill 147.0 tok/s decode 0.0 tok/s
+[strata] done: 50 tokens in 30 s (30.0 tok/s) (stop, cancel=False) [request d, 2026-12-27 23:01:00]
+"""
+p = server_day.pauses(TIMED)
+sizes = [(x["pauses"], round(x["seconds"])) for x in p["sizes"]]
+check("Strata: the pauses between the requests, less what an ended request took", p["span_s"] == 3760 and sizes == [(1, 20), (0, 0), (0, 0), (1, 3400)], p)
+said = "\n".join(server_day.report(dict(server_day.figures(server_day.requests(TIMED)), pauses=p)))
+check("... as one line", "free     : 0.9 of 1.0 h, 1 pauses over 30 min (57 min), 1 shorter ones (20 s)" in said, said)
+# RustingStrata: every line begins with the time, without a date; two requests at once are one time of work; over midnight
+CLOCKED = """[23:50:00] request 7: POST /v1/chat/completions key=- model=q prompt=1000 tok stream=true tools=0
+[23:50:20] request 7: done: key=- model=q prompt=1000 tok (0 cached) -> 300 tok in 10.00 s, decode 30.0 tok/s, prefill 100.0 tok/s, finish=stop
+[23:50:15] request 8: done: key=- model=q prompt=1000 tok (0 cached) -> 30 tok in 2.00 s, decode 15.0 tok/s, prefill 200.0 tok/s, finish=stop
+[00:10:20] request 9: POST /v1/chat/completions key=- model=q prompt=30000 tok stream=true tools=0
+[00:11:00] the client left: 12288 of 30000 prompt tokens read
+[00:11:10] request 10: done: key=- model=q prompt=1000 tok (900 cached) -> 30 tok in 1.00 s, decode 30.0 tok/s, prefill 100.0 tok/s, finish=stop
+"""
+p = server_day.pauses(CLOCKED)
+check("RustingStrata: its lines have the time too", p and p["span_s"] == 1270 and [x["pauses"] for x in p["sizes"]] == [1, 0, 1, 0] and round(p["free_s"]) == 1208, p)
+check("a log without times gets no such line", server_day.pauses(STRATA) is None and server_day.pauses(RUSTING) is None and server_day.pauses("") is None)
+
 with tempfile.TemporaryDirectory() as d:
     with open(d + "/day.log", "w") as log:
         log.write(STRATA)
     r = subprocess.run([sys.executable, ROOT + "/benchmarks/server_day.py", d + "/day.log"], capture_output=True, text=True)
     check("as a command", r.returncode == 0 and r.stdout.startswith("requests : 6,"), r.stdout + r.stderr)
     r = subprocess.run([sys.executable, ROOT + "/benchmarks/server_day.py", d + "/day.log", "--json"], capture_output=True, text=True)
-    check("--json", r.returncode == 0 and '"requests": 6' in r.stdout, r.stdout + r.stderr)
+    check("--json", r.returncode == 0 and '"requests": 6' in r.stdout and '"pauses": null' in r.stdout, r.stdout + r.stderr)
     r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "logs", "--day"], capture_output=True, text=True, env=dict(os.environ, BUN_ENGINE_STATE=d + "/none"))
     check("bin/bun-engine logs --day knows the option", "unknown" not in (r.stdout + r.stderr).lower() and "unrecognized" not in (r.stdout + r.stderr).lower(), r.stdout + r.stderr)
 

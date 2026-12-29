@@ -139,7 +139,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "pool", "share", "diet", "web"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "pool", "share", "diet", "door", "web"}, text[:300])
         for why, words, args, more in (("a command that is not on the page", "status", [], {}), ("the web command", "web", [], {}),
                                        ("an unknown command", "rm", ["x"], {}), ("to start itself", "start", ["web"], {}),
                                        ("to stop itself", "stop", ["web"], {}), ("to stop everything", "stop", [], {}),
@@ -699,7 +699,7 @@ def terminal_checks(d, env, cli, started):
 
 
 def six_checks(d, env, cli):
-    """the six commands (README.md, plan section 2)"""
+    """the six commands (docs/plan.md, section 2)"""
     r = cli()
     check("six: without a word it is status", r.returncode == 0 and "nothing is running" in r.stdout and "models  :" in r.stdout, r.stdout + r.stderr)
     r, full = cli("help"), cli("help", "--all")
@@ -892,7 +892,15 @@ def main():
             port = free_port()
             r = cli("start", "qwen", "--port", port, "--ctx", "8192")
             check("qwen: with the settings of rusting tune", r.returncode == 0 and started() == ["rusting", "run", "--kv", "q4", "--port", port, "--ctx", "8192"], r.stdout + r.stderr)
+            check("... and says that an older version found them", "by an older version" in r.stdout, r.stdout + r.stderr)
             cli("stop")
+            newest = max(int(f[:2]) for f in os.listdir(ROOT + "/patches/rustingstrata") if f.endswith(".patch"))
+            for n, said in ((newest, False), (newest - 1, True)):
+                with open(tuned, "w") as f:
+                    f.write("#!/usr/bin/env bash\n# writes 30   (patches up to %d)\n exec %s rusting run --kv q4 \"$@\"\n" % (n, env["BUN_ENGINE_LAUNCH"]))
+                r = cli("start", "qwen", "--port", port)
+                check("... with %d newer patches %s" % (newest - n, "it says so" if said else "nothing is said"), ("before 1 newer patch" in r.stdout) == said and ("were found" in r.stdout) == said, r.stdout + r.stderr)
+                cli("stop")
             with open(tuned, "w") as f:
                 f.write("#!/usr/bin/env bash\n# tuned\n exec %s rusting run -- --stats \"$@\"\n" % env["BUN_ENGINE_LAUNCH"])
             r = cli("start", "qwen", "--port", port)

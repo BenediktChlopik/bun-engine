@@ -7,7 +7,7 @@ Our changes to [TritFabric](https://github.com/flufy3d/TritFabric) (MIT), applie
 | 02 | `libggml-bun-engine.so`: the boards as a ggml backend for llama.cpp ([Qwen4](../../docs/bantam.md), [Muse](../../docs/muse.md)), and its tests |
 | 03 | experts on NVIDIA GPUs, `-DBUN_ENGINE_CUDA=ON` ([docs](../../docs/gpu-pool.md)). Never run on a card |
 | 04 | the [new FPGA core](../../docs/new-fpga-core.md) for 3-bit weights, its simulation and a probe for one board. Simulated only |
-| 05 | `libbun-engine-experts.so`: whole expert layers on the boards behind a small C interface, for engines that are not llama.cpp. [RustingStrata](../../README.md#rusting-boards) uses it. Tried with simulated boards |
+| 05 | `libbun-engine-experts.so`: whole expert layers on the boards behind a small C interface, for engines that are not llama.cpp. [RustingStrata](../../docs/rustingstrata.md#rusting-boards) uses it. Tried with simulated boards |
 | 06 | who may use `bun-engine-server`: no CORS header unless `--cors-origin` names a page, without a key only requests to this PC and none of a foreign web page, shutdown only without `Origin` and with the key ([rules](../../docs/server.md#who-may-use-it)). Tested over a real socket, without the model |
 
 The code keeps TritFabric's names (`tritfabric::`, `TRITFABRIC_*`); on Linux the programs are called `bun-engine` and `bun-engine-server`.

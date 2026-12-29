@@ -2,7 +2,7 @@
 """What every server of ours has in common that stands in front of an engine: the gate of "serve" (users.py), the pool (pools.py, also for
 "share"), diet.py and "rusting ahead" (read_ahead.py). One place for who may ask, what goes on to the engine, how a refusal looks and how an
 answer is passed back, because a rule that each of them writes for itself is a rule that one of them forgets: on 29 December 2026 two of them
-passed everything on to the engine as if it came from the owner at the PC itself (README, "Security").
+passed everything on to the engine as if it came from the owner at the PC itself (docs/security.md).
 
 A new server in front of an engine calls shut() first in every request, asks key_name() where keys are in force, and passes on with
 pass_back() or, if it has a way of its own, with the headers of forwarded()."""

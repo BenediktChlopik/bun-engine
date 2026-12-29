@@ -8,7 +8,7 @@ STRATA_REST=SECONDS, with STRATA_SHELF (patch 37); `rusting run --smooth` sets 6
 aside, and the window of the one in use, which --kv-host keeps there (patch 14 gives that RAM back). They are written to the SSD first, and only what
 is there whole is dropped. The next message loads them as after a restart. Chats that the shelf does not take (squeezed by patch 47, with pictures)
 stay in RAM.
-Goes on top of patches 01 to 49, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Goes on top of patches 01 to 50, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Checked on the simulated card (STRATA_REST: tests/standin_cuda/run.py rest). Never run on a real card, and no
 time measured.
 

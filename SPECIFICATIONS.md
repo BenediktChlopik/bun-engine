@@ -1,9 +1,12 @@
 # Hardware reported by gredo11dev
 
-State: 27 December 2026. Taken from gredo11dev's issues and
+State: 29 December 2026. Taken from gredo11dev's issues and
 [`benchmarks/gtx1660-strata/`](benchmarks/gtx1660-strata/qwen4-slow-gtx1660.md) in this repository. It lists what was
-reported, which need not be all the hardware there is. Nothing was checked on the machines. The reports do not say whether these are two
-machines or one that was rebuilt.
+reported, which need not be all the hardware there is. Nothing was checked on the machines. The logs of 29 December
+([index](logs/2026-12-29/INDEX.md)) come from three machines: the two in the table and a laptop.
+
+**The laptop** ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45), 28 December): Debian, NVIDIA RTX 2060 6 GB (Turing, sm_75), 15.4 GB of RAM, CUDA 13.1, Rust 1.101. CPU and disk
+are not stated. For this project the laptop and the Unraid machine are planned with 16 GB of RAM each (the owner's word of 29 December).
 
 | | NixOS machine | Unraid machine ("Tower") |
 |---|---|---|
@@ -29,6 +32,6 @@ Not stated for either: mainboard, power supply, RAM speed, PCIe link.
 ## Against the project's target PC
 
 [AGENTS.md](AGENTS.md#target-machine-nixos-gtx-1660-sometimes-rtx-2060-16-gb-of-ram) plans for NixOS 25.05, a Ryzen 7 5800X, **16 GB RAM**, a
-GTX 1660 and sometimes an **RTX 2060**. Neither machine above matches it in full, and gredo11dev's reports mention no RTX 2060.
+GTX 1660 and sometimes an **RTX 2060**. No machine above matches it in full; the laptop has the RTX 2060 and about the RAM.
 
-Speeds measured on these machines: [Benchmarks](README.md#1-user-reports-gredo11dev).
+Speeds measured on these machines: [Benchmarks](docs/results.md#1-user-reports-gredo11dev).

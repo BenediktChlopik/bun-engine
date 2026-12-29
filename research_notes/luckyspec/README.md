@@ -96,4 +96,4 @@ python3 research_notes/luckyspec/profiler/analyze.py prune $R/code.rtr     # --r
 
 1. Baseline A and B on the RTX 3060, then C.
 2. `prune` on a coding trace. If CoPrune removes little beyond Strata's skip, stop here.
-3. Otherwise: CoPrune as a patch against the pin, off by default ([plan](../../README.md#4-luckyspec-expert-pruning-in-strata)).
+3. Otherwise: CoPrune as a patch against the pin, off by default ([plan](../../docs/plan.md#4-luckyspec-expert-pruning-in-strata)).

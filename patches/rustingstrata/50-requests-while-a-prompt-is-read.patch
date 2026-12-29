@@ -5,7 +5,7 @@ user's RTX 2060 a short message waited 24.7 s with STRATA_QUEUE=1 and 25.3 s wit
 Now the queue is also emptied between two pieces. With STRATA_QUEUE the engine then waits up to 25 ms for the new request to be cut into tokens, so
 that it does not miss this gap. The order of the tokens a chat gets does not change. Not with a single slot, where there is no second place to read
 into, and with --rpc the message still waits: a prompt cannot be interrupted there.
-Goes on top of patches 01 to 48, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Goes on top of patches 01 to 49, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Checked on the simulated card (tests/standin_cuda/run.py waits). Never run on a real card.
 
 diff --git a/src/main.rs b/src/main.rs

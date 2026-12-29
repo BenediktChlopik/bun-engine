@@ -60,7 +60,7 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 
 Implemented since the first port, still without a real board: `--fpga-cards N` (docs/multicard.md) and the optional
 GPU shard `--gpu` (docs/gpu-pool.md). Phase 6 (the measurement gate on one real card) is still open, so the default
-split for N cards and the GPU weight are model estimates. Step-by-step install for agents: [README, Installation](../README.md#-installation).
+split for N cards and the GPU weight are model estimates. Step-by-step install for agents: [README, Installation](install.md).
 
 ## HDL simulation
 

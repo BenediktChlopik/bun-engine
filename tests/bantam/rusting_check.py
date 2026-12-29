@@ -129,6 +129,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(d + "/jepa.py", "w") as f:  # in place of hours of training
         f.write("import sys\nprint('JEPA', *sys.argv[1:])\nopen(sys.argv[-1], 'w').write('{}')\n")
     base["TUNE_JEPA"] = "%s %s/jepa.py" % (sys.executable, d)
+    base["TUNE_MATH"] = "0"  # that step has its own check: math_check.py
     base["TUNE_SHELF_WAIT"] = "0"
     base["RUSTING_RAM_GIB"] = "31"
     for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
@@ -225,7 +226,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--smooth", "--plain")
     check("... not with --plain", code != 0 and "--smooth is for" in out, out)
     code, out = rusting("run", "--parallel", "2")
-    check("several chats: a short message goes between two pieces of a long prompt (patches 19 and 49)", "STRATA_QUEUE=1" in out, out)
+    check("several chats: a short message goes between two pieces of a long prompt (patches 19 and 50)", "STRATA_QUEUE=1" in out, out)
     code, out = rusting("run", "--kv", "q8", RUSTING_RAM_GIB="15.5")
     check("16 GB of RAM: --kv q8 wins", "--kv q8" in out and "--kv q4" not in out, out)
     code, out = rusting("run", "--main", "0")
@@ -364,7 +365,19 @@ with tempfile.TemporaryDirectory() as d:
     with open(big, "w") as f:
         f.truncate(17200000000)  # as large as UD-IQ3_XXS, and no byte on the disk
     code, out = rusting("run", RUSTING_RAM_GIB="15.5", RUSTING_MODEL=big)
-    check("16 GB of RAM and the 17 GB file: less RAM for chats put aside, said in a line", "--cache-ram 1792" in out and "ram     : chats put aside get 1792 instead of 2048 MB" in out, out)
+    check("16 GB of RAM and the 17 GB file: less RAM for chats put aside, said in a line", "--cache-ram 1024" in out and "ram     : chats put aside get 1024 instead of 2048 MB" in out, out)
+    code, out = rusting("run", "--ctx", "65536", RUSTING_RAM_GIB="15.5", RUSTING_MODEL=big)
+    check("... more of it with a smaller window, because a full one needs less", "--cache-ram 1792" in out, out)
+    root, own = d + "/cgroup", d + "/own-cgroup"
+    os.makedirs(root + "/box/job")
+    for name, text in (("box/memory.max", str(8 * 2**30)), ("box/memory.current", str(5 * 2**30)), ("box/memory.stat", "anon 1\nactive_file %d\ninactive_file %d\n" % (2**30, 2**30)), ("box/job/memory.max", "max")):
+        with open(root + "/" + name, "w") as f:
+            f.write(text)
+    with open(own, "w") as f:
+        f.write("0::/box/job\n")
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ram; print(ram.group(*sys.argv[2:]), ram.group(sys.argv[2], '/nowhere'))", ROOT + "/scripts", root, own], capture_output=True, text=True)
+    check("a container's limit on RAM counts, its file cache does not", r.stdout.strip() == "(8.0, 3.0) None", r.stdout + r.stderr)
+    check("6 GB card: the SSD asked early, side requests leave the RAM first (patch 49)", "STRATA_SSD_ASK=1" in out and "STRATA_KEEP_LONG=2048" in out and "STRATA_RAM_SET" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
     check("... the model does not fit the RAM: said, with what helps", "--cache-ram 256" in out and "more than this PC has free" in out and "download UD-IQ2_S" in out, out)
     code, out = rusting("run", "--", "--cache-ram", "3000", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
@@ -509,7 +522,7 @@ run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
     got = {x.split()[1]: x.split(maxsplit=5)[2:] for x in r.stdout.splitlines() if x.startswith("RULE ")}
     check("tune: Strata's rule for drafts is kept with 3 drafts where it is faster, a looser one tried only then, no other way to draft carries it, --quick tries it too",
           {k: v[:3] for k, v in got.items()} == {"one-wins": ["None", "None", "False"], "half-sure": ["3", "0.5", "True"], "a-third-sure": ["3", "0.3", "True"], "surer": ["3", "0.8", "False"],
-                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["4", "None", "True"]} and "40" in got["half-sure"][3], str(got) + "\n" + r.stdout[-900:] + r.stderr[-900:])
+                                                 "quick": ["3", "0.5", "False"], "specfit-wins": ["1", "None", "True"]} and "40" in got["half-sure"][3], str(got) + "\n" + r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
 import rusting_tune as T
@@ -662,8 +675,8 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     check("tune counts how often the PC waits for the SSD while a setting is measured, and says so", code == 0 and "waits for the SSD" in short, short)
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "85 MB of it", "a running server"))
-          and "these " not in again and "after a restart" not in again and again.count("\n[") < 22, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "checked only if it is likely", "85 MB of it", "a running server"))
+          and "these " not in again and "after a restart" not in again and again.count("\n[") < 23, again)
     measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)

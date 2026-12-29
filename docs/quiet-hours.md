@@ -1,0 +1,91 @@
+# Using the quiet hours: front door, later, night
+
+For the time in which [nobody asks](speed.md#free-resources): three tools, and [what the engine does by itself](#quiet-times). None of the tools starts by itself. **They were checked with stand-in servers only, not with an engine or a card.**
+
+## The front door: an address that is always there
+
+```bash
+bin/bun-engine start rusting        # the engine, on port 8080
+bin/bun-engine start door           # in front of it, on port 8092
+```
+
+Point your programs at `http://127.0.0.1:8092/v1`. While the engine loads, restarts or is being tuned, a request waits at the door instead of failing.
+
+| The engine | What happens to a request |
+|---|---|
+| is ready | It goes on at once and unchanged, streams too. If the program hangs up, the engine stops working for it |
+| loads, or is away | It waits, 300 seconds at most (`--wait N`), then 503. A streamed one gets a comment line every 10 seconds, so that the program does not give up |
+| dies before its answer began | The request waits and is sent once more, not a third time |
+| dies in the middle of its answer | Nothing is sent again, or you would get half the answer twice. It breaks off, as without the door |
+
+- `GET /door` says how long nobody has asked for anything.
+- After the first comment line an answer has the status 200. An error then comes inside the stream.
+- `GET /health` at the door says `ok` while the engine is away too, because the door takes requests then.
+- **The pool is different:** it answers 503 at once for a model that is not loaded, so that a program can take another one. To let requests for the pool wait: `start door --engine http://127.0.0.1:8000`.
+- It listens on this PC only. With `Q4_HOST=0.0.0.0` it wants a [key](commands.md).
+
+## When was nothing to do?
+
+`bin/bun-engine logs --day` says it in one line, here for [that day on the GTX 1660](speed.md#free-resources):
+
+```
+free     : 14.4 of 21.6 h, 4 pauses over 30 min (12.8 h), 120 shorter ones (1.5 h)
+```
+
+- It works for Strata and RustingStrata. Both write times in whole seconds, so gaps of up to one second do not count; counted with them it was 200 shorter pauses.
+- RustingStrata writes the time without the date. A pause of more than a day therefore looks shorter than it was.
+- `--json` (`benchmarks/server_day.py LOG --json`) has the same figures by length.
+
+## Tasks for later: the model works while you do not
+
+```bash
+bin/bun-engine later "Write tests for this file, as text" --file src/app.py
+bin/bun-engine later run            # does the list, each task after 120 quiet seconds
+bin/bun-engine later list
+bin/bun-engine later show 1
+```
+
+- **A real request comes first.** It ends the running task at once, and the task begins from the start in the next quiet time. RustingStrata 1.9.1 cannot go on with a half answer of a chat. What was written stays readable with `later show`.
+- **It only writes text.** No command is run, no file of yours is changed, and the model gets no tools.
+- `later run` needs the front door, with your programs behind it. It ends when the list is done; `--stay` waits for new tasks.
+- The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.
+
+## The night shift: tuning while nobody asks
+
+```bash
+bin/bun-engine night --dry-run      # only says what it would stop and start
+bin/bun-engine night                # stays in this terminal; Ctrl-C ends it
+```
+
+After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, and starts the server again with the same options. The next slice goes on where this one stopped, until everything is tried.
+
+- **Somebody asks meanwhile:** the front door holds the request, the tuning ends, the server starts. On a laptop with the model still in RAM a start took 10 seconds (one start in its log); from the disk it takes longer.
+- **The server comes back whatever happens:** after an error, Ctrl-C or `kill`. After `kill -9` or a power cut the next `night` starts it.
+- **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](long-chats.md#chats-on-the-ssd), or [`--smooth`](#quiet-times), keeps them on the SSD.
+- A program that uses port 8080 itself, past the door, finds nobody there during a slice.
+- Only for Qwen4 on RustingStrata, started with `start qwen`. It never starts with the PC.
+
+<a id="quiet-times"></a>
+## In the engine itself: requests in between, a warm start, chats that leave the RAM
+
+Built on 29 December from [where resources are still free](speed.md#free-resources), with patches [50 and 51](../RUSTING_PATCHES.md). **Never run on a real card, no time measured.** `bin/bun-engine rusting build` once, then:
+
+```bash
+bin/bun-engine start rusting --smooth              # one PC, used all day
+bin/bun-engine start rusting --smooth --users 2    # also: a short message does not wait for a long prompt
+```
+
+| What | When | What you notice | Set by |
+|---|---|---|---|
+| **A short message goes in between** (50) | a long prompt of another chat is being read | it waits for one piece of that prompt, not for its end. Calculated for the RTX 2060: 2.5 s in pieces of 1,024 tokens, 7 s in pieces of 4,096; measured before: 25 s | by itself with `--users 2` or more |
+| **Experts are read into the RAM** (51) | after the start, after an answer, and every five quiet minutes, until something is asked | the first prompt and the first words wait less for the SSD. Only where the model does not fit in RAM, as with 16 GB | by itself with Qwen4; `--set STRATA_WARM=0`: off |
+| **Fewer chats in RAM** | with `--shelf` and less than 24 GB of RAM | chats put aside get 512 MB instead of up to 2 GB; the others come from the SSD in 1 to 4 s (calculated) | `--shelf GB`, `--smooth` |
+| **Chats leave the RAM** (51) | ten minutes after the last request | up to 0.5 GB more, and the window: a chat that fills 256K in 4 bits holds 1.4 GB. The next message loads it from the SSD | `--smooth`; `--set STRATA_REST=SECONDS` |
+| **No end of the window** (47) | a chat is three quarters full | it goes on; what nothing looked at lately is gone | `--endless`, `--smooth` |
+
+- **The fault behind the 25 seconds:** the engine looked at new connections only between two prompts. A message that came while a long one was being read was not seen before its end, so patch 19, which puts short messages first, could do nothing.
+- **`--users 1`, the default, still makes everybody wait:** there is no second place to read into. With `--users 2` a 6 GB card holds fewer experts (simulated 1,412 instead of 1,567 with a draft), so a chat that is alone may write a little slower.
+- **The chats lie on the SSD unencrypted** ([shelf](long-chats.md#chats-on-the-ssd)). `--shelf 0` beside `--smooth` leaves them in RAM.
+- **Not in the cluster:** there a prompt cannot be interrupted and nothing goes to the SSD. `--endless` works there.
+- **On the simulated card:** the short message was answered after 39 instead of 108 s, while the long prompt (101 s) was still being read, with the same answers as before. Five quiet seconds after a start all missing experts were in RAM. A chat that
+  left the RAM twice came back from the SSD, read no token more than one that stayed, and gave the same answers. The seconds are a CPU's that plays the card; they say nothing about yours.

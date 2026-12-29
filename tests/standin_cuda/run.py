@@ -35,9 +35,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with STRATA_ENDLESS and a window of 768 tokens (patch 47): four turns of a chat that grows past it, and a new chat.
            Says how long the chat got, how much each turn read and what the engine gave back. CLUSTER=1: the first layers on a worker
        run.py waits ENGINE [-- engine options]
-           its server with 2 slots: a long prompt, and 1.5 seconds later a short message. How long each waited (patch 49). 2 minutes
+           its server with 2 slots: a long prompt, and 1.5 seconds later a short message. How long each waited (patch 50). 2 minutes
        run.py rest ENGINE [-- engine options]
-           its server with STRATA_REST (patch 50): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
+           its server with STRATA_REST (patch 51): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
            Beside it the same turns without: how many tokens each reads, and whether the answers are the same
        run.py ahead ENGINE [-- engine options]
            its server and a chat with a loop of "tools" whose thinking disappears with the user's next message (patch 44), once because the

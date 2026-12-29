@@ -3,7 +3,7 @@
 
   bin/bun-engine trunk4 [--in FIRST.gguf] [--out FILE.gguf] [--bin LLAMA_BIN] [--dry-run]
 
-README.md, plan: the new FPGA core, step 8: the new FPGA core would read less per step, but the answers get weaker by an unknown amount. This makes the file to measure that
+docs/plan.md, new FPGA core, step 8: the new FPGA core would read less per step, but the answers get weaker by an unknown amount. This makes the file to measure that
 with, on the GPUs, before anything is built on it. Experts, router, norms, embeddings, hyper-connections, n-gram layer and draft layer keep their
 bytes. The default input is UD-IQ3_XXS from "bin/bun-engine download"; llama-quantize of "bin/bun-engine llama build" is built if it is missing.
 """

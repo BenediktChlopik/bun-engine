@@ -62,6 +62,7 @@ import ports  # noqa: E402  every standard port, in one place (this folder)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engines  # noqa: E402
+import ram  # noqa: E402
 from launchlib import SPEED, find_qwen, model_places  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -161,7 +162,7 @@ def gtx16(name):
 
 
 def ram_gib():
-    return int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1]) / 2**20
+    return ram.total()
 
 
 def quant():

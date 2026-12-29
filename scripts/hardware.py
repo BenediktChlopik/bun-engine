@@ -110,7 +110,7 @@ def collect():
     return {"board": " ".join(x for x in (read(dmi + "board_vendor"), read(dmi + "board_name")) if x) or None,
             "bios": " ".join(x for x in (read(dmi + "bios_version"), read(dmi + "bios_date")) if x) or None,
             "cpu": cpu(), "memory": memory(), "numa_nodes": len(glob.glob(SYS + "/devices/system/node/node[0-9]*")) or None,
-            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": shutil.disk_usage(disk).free / GIB,
+            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": float(os.environ.get("BUN_ENGINE_FREE_GIB") or shutil.disk_usage(disk).free / GIB),
             "iommu": sorted({x for x in (read(p) for p in glob.glob(SYS + "/kernel/iommu_groups/*/type")) if x})}  # "identity": passed through
 
 
@@ -131,15 +131,15 @@ def limits(f, speed=False):
     out = []
     for d in f["pci"]:
         name = {"gpu": "GPU", "fpga": "FPGA board", "nvme": "NVMe SSD"}[d["kind"]] + " " + d["address"]
-        speed, width = best(d, "speed"), best(d, "width")
+        gen, width = best(d, "speed"), best(d, "width")
         now = d["link"]["current_link_width"]
         want = {"gpu": 16, "fpga": 8, "nvme": 4}[d["kind"]]
         if width and width < min(want, d["link"]["max_link_width"] or want):
             out.append("%s: its slot gives x%d of x%d. Data moves %.0fx slower; use a slot with more lanes." % (name, width, want, min(want, d["link"]["max_link_width"] or want) / width))
         if now and width and now < width:
             out.append("%s: the link runs at x%d although x%d is possible. Reseat the card or check the slot's settings in the BIOS." % (name, now, width))
-        if speed and d["link"]["max_link_speed"] and speed < d["link"]["max_link_speed"]:
-            out.append("%s: the slot is gen%s, the card gen%s." % (name, GEN.get(speed, "?"), GEN.get(d["link"]["max_link_speed"], "?")))
+        if gen and d["link"]["max_link_speed"] and gen < d["link"]["max_link_speed"]:
+            out.append("%s: the slot is gen%s, the card gen%s." % (name, GEN.get(gen, "?"), GEN.get(d["link"]["max_link_speed"], "?")))
     m = f["memory"]["modules"]
     slow = [x for x in m if x["rated"] and x["runs"] and x["runs"] < x["rated"]]
     if slow:
@@ -168,7 +168,7 @@ def limits(f, speed=False):
         if t > limit:
             out.append("%s is at %d C (more than %d): check the cooling." % (chip, t, limit))
     if f["free_disk_gib"] < 30 and not speed:
-        out.append("%.0f GiB free where the models go: a download may not fit (Muse Q4_K is 23.5 GB)." % f["free_disk_gib"])
+        out.append("%.0f GiB free where the models go: a download may not fit (Qwen4 UD-IQ3_XXS is about 28 GB)." % f["free_disk_gib"])
     return out
 
 

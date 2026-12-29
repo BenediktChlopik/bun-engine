@@ -1,9 +1,19 @@
 # Documentation index
 
-**Main models:** start with [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
+**Start with the [README](../README.md):** RustingStrata is the standard engine, its patches are in [RUSTING_PATCHES.md](../RUSTING_PATCHES.md). **Main models:** [decision 0008](decisions/0008-three-bit-first.md), [Bantam and 3-bit experts](bantam.md) and [Muse](muse.md). The architecture documents below are about the ternary path.
 
 | Document | Purpose |
 |---|---|
+| [`install.md`](install.md) | Installation step by step, also for AI agents; NixOS, Docker, troubleshooting. |
+| [`commands.md`](commands.md) | The command line and the web page, also as a systemd service. |
+| [`rustingstrata.md`](rustingstrata.md), [`llama-cpp.md`](llama-cpp.md), [`strata.md`](strata.md), [`fpga.md`](fpga.md) | The four engines: set up, tune, options. |
+| [`long-chats.md`](long-chats.md) | Kept thinking, chats on the SSD or longer than the window, going in circles, a program that hangs up. |
+| [`quiet-hours.md`](quiet-hours.md) | An address that is always there, tasks for later, tuning at night, when nothing was to do. |
+| [`pools.md`](pools.md), [`two-pcs.md`](two-pcs.md) | Several models behind one address; several PCs, one model on two PCs, a gaming PC that helps. |
+| [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
+| [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |
+| [`rusting-research.md`](rusting-research.md), [`forks.md`](forks.md), [`papers.md`](papers.md) | What was researched for small cards; forks; papers and which of them are built. |
+| [`plan.md`](plan.md), [`security.md`](security.md), [`../CHANGELOG.md`](../CHANGELOG.md) | Open work, the security review, what changed. |
 | [`ternary.md`](ternary.md) | Ternary GGUF models from Hugging Face: what runs, what is blocked, what was tested. |
 | [`lookup.md`](lookup.md) | Strata drafts from project files and earlier requests (after AgSpec): use, what is kept in memory, measured gain. |
 | [`lora.md`](lora.md) | A coding LoRA for Qwen4: data, training, llama.cpp and Strata, comparison. |

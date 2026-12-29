@@ -33,7 +33,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      of the options for Qwen4 below. Never run with the real model. On llama.cpp: "bin/bun-engine start muse --llama"
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
-                     "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
+                     "rusting build --boards"; the boards' setup is in docs/fpga.md. They round the experts once more, so
                      answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
        --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
                      47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
@@ -81,7 +81,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
        --smooth        for a PC that is used all day: --shelf 8, --endless, and ten minutes after the last request the chats leave the RAM for the
-                     SSD (patch 50; other seconds: --set STRATA_REST=N). The first message after that waits for the SSD, 1 to 4 s (calculated).
+                     SSD (patch 51; other seconds: --set STRATA_REST=N). The first message after that waits for the SSD, 1 to 4 s (calculated).
                      The chats lie there unencrypted. Not in the cluster and not with --plain. Never run on a real card
        --endless       a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most and gives the rest back,
                      beside the chat (patch 47, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
@@ -128,8 +128,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      prompt (--far, 120000; 0 = never), where the search of the window counts, and with 2, 4 and 8 chats at once (or --parallel N):
                      total speed, how long a short message waits while a long prompt is read, a second question about the same text; writes
                      runs/rusting/start-tuned-users.sh ("start rusting --users N")
+                     Then it asks Qwen4 twelve mathematical questions alone, with thinking and with "bun-engine math" as a tool, and says whether the tool
+                     pays here (up to about 40 minutes). Needs "math setup", else it is left out; also with --no-math, --quick or --minutes
                      The very last step is no setting: it compares thinking in vectors (StepJEPA) with written thinking on a tiny model of its own, on the
                      CPU, for hours. Needs Python with torch and transformers, else it is left out; also with --no-jepa, --quick or --minutes
+       bin/bun-engine rusting tune --math          only the questions, with the settings of start-tuned.sh; goes on where it stopped
        bin/bun-engine rusting tune --jepa          only that last step; goes on where it stopped
        bin/bun-engine rusting tune --prompt [--goal N] [--fill N] [--minutes N]
                      only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels and which parts of a
@@ -173,6 +176,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binaries  # noqa: E402
 import engines  # noqa: E402
 import qwen4_files  # noqa: E402
+import ram  # noqa: E402
 from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -201,8 +205,10 @@ LONG_MIDDLE = (("--kv", "q8"), ("--chunk", "dynamic"))
 FEW_RAM = 24  # GiB: below it the window of a small card is in 4 bits, because the RAM runs out before the card does
 # patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
 # the saved state in RAM (02); faster kernels for the experts on the CPU, and their rows fetched ahead (12); a step of writing in fewer launches (28);
-# a reply and the last turn's start stay read, also with --parallel (29)
-SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1"}
+# a reply and the last turn's start stay read, also with --parallel (29); the SSD is asked early for the experts that a prompt needs, and side requests
+# below 2048 tokens leave the RAM before a long chat does (49)
+SMALL_ENV = {"STRATA_SAVED_HOST": "1", "STRATA_IQ3_FAST": "1", "STRATA_ROW_PF": "1568", "STRATA_HC_FUSE": "1", "STRATA_KEEP_TURNS": "1",
+             "STRATA_SSD_ASK": "1", "STRATA_KEEP_LONG": "2048"}
 SLOT_DRAFTS = {"STRATA_PARALLEL_DRAFTS": "1", "STRATA_MTP_WINDOW": "32768"}  # with --parallel: a chat that writes alone drafts (31)
 # with a window that lies in RAM: its RAM grows with the chat (14), the draft head keeps 32768 tokens (15), prompts borrow the experts' room (16)
 LONG_ENV = {"STRATA_KV_STEPS": "1", "STRATA_MTP_WINDOW": "32768", "STRATA_PF_LEND": "1", "STRATA_PF_PARK_MB": "0", "STRATA_CHUNK_MAX": "4096"}
@@ -641,17 +647,14 @@ def ready_to_run(ds=False, muses=False):
 def ram_gib():
     if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
         return float(os.environ["RUSTING_RAM_GIB"])
-    with open("/proc/meminfo") as f:
-        return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
+    return ram.total()
 
 
 def ram_now():
     """(GiB of RAM in this PC, GiB that a new program can get now)"""
     if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
         return (float(os.environ["RUSTING_RAM_GIB"]),) * 2
-    with open("/proc/meminfo") as f:
-        kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
-    return kb["MemTotal"] / 2**20, kb.get("MemAvailable", kb["MemTotal"]) / 2**20
+    return ram.total(), ram.available()
 
 
 def ram_plan(file, cards, tokens, kv, in_ram):
@@ -663,6 +666,11 @@ def ram_plan(file, cards, tokens, kv, in_ram):
     need = max(weights - on_card, 0) + (min(tokens, WINDOW_COUNTED) * each if in_ram else 0)
     total, free = ram_now()
     return need, min(total - SYSTEM_RAM, free) - need
+
+
+def window_grows(tokens, kv, in_ram):
+    """GiB that the window still takes beside what ram_plan counts, once the chats fill it"""
+    return max(tokens - WINDOW_COUNTED, 0) * KV_BYTES.get(kv, KV_BYTES["f16"]) / 2**30 if in_ram else 0
 
 
 def ram_words(need, spare):
@@ -881,7 +889,9 @@ def start(argv, what):
                 most = 1024 if os.environ.get("RUSTING_INSTANCE") else 2048  # less in the pool, where another model may run beside it
                 if kept:
                     most = SHELF_CACHE
-                cache = min(most, max(256, int(spare * 1024) // 256 * 256))
+                whole = lambda gib: min(most, max(256, int(gib * 1024) // 256 * 256))
+                # A full window wants its room too; for a chat that far the ones put aside give way, but not below 1 GB as long as the model fits
+                cache = max(whole(spare - window_grows(a.ctx * many, value("--kv"), given("--kv-host"))), min(whole(spare), 1024))
                 cmd += ["--cache-ram", str(cache)]
                 if cache < most:
                     ram_says += "%schats put aside get %d instead of %d MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)" % ("; " if ram_says else "", cache, most)
@@ -899,11 +909,11 @@ def start(argv, what):
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
         mine.update(kept)
-        if smooth and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (50)
+        if smooth and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (51)
             mine["STRATA_REST"] = SMOOTH_REST
-        if not a.plain and qwen and "STRATA_WARM" not in env:  # while nobody asks, the experts that the CPU needs are read into the RAM (50); nothing if the model fits
+        if not a.plain and qwen and "STRATA_WARM" not in env:  # while nobody asks, the experts that the CPU needs are read into the RAM (51); nothing if the model fits
             mine["STRATA_WARM"] = "1"
-        if many > 1 and not a.plain and qwen and not rpc and "STRATA_QUEUE" not in env:  # a short message goes between two pieces of a long prompt (19, 49)
+        if many > 1 and not a.plain and qwen and not rpc and "STRATA_QUEUE" not in env:  # a short message goes between two pieces of a long prompt (19, 50)
             mine["STRATA_QUEUE"] = "1"
         if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)
             mine["STRATA_DROP_GONE"] = "1"
@@ -922,7 +932,7 @@ def start(argv, what):
         print("prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds\n"
               "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
     if what == "run" and a.loops:
-        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
+        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:

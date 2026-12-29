@@ -82,7 +82,7 @@ def machine(good):
     tool(bin_dir, "nvidia-smi", "00000000:01:00.0, NVIDIA GeForce RTX 3060, 12288, %d, 170.00, 0, %d" % ((38, 12) if good else (84, 900)))
     for n in range(3):  # the IOMMU: passes everything through, or translates every copy to a card
         write(sys_dir, "kernel/iommu_groups/%d/type" % n, "identity" if good else "DMA-FQ")
-    env = dict(os.environ, BUN_ENGINE_SYS=sys_dir, BUN_ENGINE_PROC=proc, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, BUN_ENGINE_SYS=sys_dir, BUN_ENGINE_PROC=proc, PATH=bin_dir + os.pathsep + os.environ["PATH"], BUN_ENGINE_FREE_GIB="60" if good else "12")
     return t, env
 
 
