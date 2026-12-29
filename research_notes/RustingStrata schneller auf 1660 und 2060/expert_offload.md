@@ -39,7 +39,7 @@ A cleverer VRAM cache policy or a next-layer prefetcher into VRAM promises littl
 - **The SSD decides on 16 GB.** At an assumed 3 GB/s one expert takes 0.46 ms, so every 1 % of expert uses that reaches the SSD adds about 1.5 ms to a token of about 33 ms. At 0.67 GB/s (single-thread page faults, measured on another machine, below) it is about 6.5 ms.
 - The 28-32 tok/s were measured on a PC with 31 GiB of RAM ([issue #31](https://github.com/BenediktChlopik/bun-engine/issues/31)). Idea 1 cannot improve that figure; it protects it on the 16 GB target.
 - `STRATA_COLD_KEEP=1` costs nothing to try: by default an expert that loses its VRAM slot must come from the SSD again. With 16 swaps per 16 tokens that is at most about one read per token (0.5-2 ms by the arithmetic above). `rusting tune` does not try it.
-- `scripts/rusting_tune.py` labels `STRATA_ADAPT_EVERY=4` "twice as often" and `16` "half as often", which assumes a default of 8. USAGE.md v1.9.0 says the default is 16. If the document is right, the row "half as often" tests the default. The source was not checked (the submodule folder is empty here).
+- `scripts/launchers/rusting_tune.py` labels `STRATA_ADAPT_EVERY=4` "twice as often" and `16` "half as often", which assumes a default of 8. USAGE.md v1.9.0 says the default is 16. If the document is right, the row "half as often" tests the default. The source was not checked (the submodule folder is empty here).
 
 ### Gaps
 - Nobody has published RustingStrata, or any engine, with this model on 16 GB of RAM. How many expert uses reach the SSD there is unknown. **Measure first:** disk reads per token (`/proc/diskstats`) and major faults of the process while it writes.

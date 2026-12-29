@@ -24,13 +24,14 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-import ports  # noqa: E402  every standard port, in one place (this folder)
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import ports  # noqa: E402  every standard port, in one place
 
 SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
 PAGE = ROOT + "/scripts/web.html"
-TABLE_FROM = (ROOT + "/bin/bun-engine", ROOT + "/scripts/pools.py", PAGE, SELF)  # the files the tool's "version" is made of
+TABLE_FROM = (ROOT + "/bin/bun-engine", ROOT + "/scripts/pool/pools.py", PAGE, SELF)  # the files the tool's "version" is made of
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}

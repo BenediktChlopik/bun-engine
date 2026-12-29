@@ -11,10 +11,10 @@ One line per change; every single commit is in the [history](https://github.com/
 - **The README is a first page now** (13 instead of 475 KB): speeds, the commands for each wish, how to start, and [where things are](README.md#where-things-are). Everything else moved unchanged into [docs/](docs/README.md), one file per subject.
 - **[`bin/bun-engine fieldtest`](docs/plan.md#fieldtest):** the measurements that are missing most, with one command and one file to send back. **`rusting tune` now does the same at its end** (`--no-report`: without; `--report`: only that). Checked with stand-ins.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](docs/fpga.md#rustingstrata-the-third-engine)).
-  Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
+  Behind the scenes: every standard port is in `scripts/tools/ports.py`, the servers in front of an engine share `scripts/servers/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](docs/security.md#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
   a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. The quality benchmark now runs a model's code in a jail, from that session too. `rusting ahead` moved to port 8091.
-- **Tidied up, nothing behaves differently:** `scripts/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
+- **Tidied up, nothing behaves differently:** `scripts/pool/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
 
 **Engine and speed**
 
@@ -100,7 +100,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **33.4 tok/s on a GTX 1660** in a user's run with 8,192 tokens of the window on the card, the default there since. **RustingStrata is back** as a submodule with patches, first at 1.9.0, then 1.9.1.
 - **`rusting tune`, `rusting check`, `strata tune --prompt`:** tuning that can be stopped and goes on, and measures gains twice.
 - **[Much less RAM](docs/strata.md#less-ram) with Strata:** the experts stay in the model file. Prompt switches for cards without tensor cores (patch 08 brought no gain on the GTX 1660, 09 has not run).
-- **One command line** in place of `scripts/bantam.sh`, seven commands for every day, engines as submodules with patch files and a daily update job. Strata and llama.cpp [link into one program](scripts/link_test.py).
+- **One command line** in place of `scripts/bantam.sh`, seven commands for every day, engines as submodules with patch files and a daily update job. Strata and llama.cpp [link into one program](scripts/tools/link_test.py).
 - **All issues so far worked in** ([table](docs/plan.md#from-the-issues)); [how others made RustingStrata faster](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [what papers add](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add).
 
 ## 2026-12-26

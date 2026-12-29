@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/strata_lookup.py without a model and GPU: are recorded sessions read as requests, and, with a checkout of Strata, does the patched
+"""scripts/launchers/strata_lookup.py without a model and GPU: are recorded sessions read as requests, and, with a checkout of Strata, does the patched
 drafter find text from outside the request?
 
   lookup_check.py                 reading of sessions
@@ -15,6 +15,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import strata_lookup as L  # noqa: E402
 
 CODE = "def checkout_total(basket, vouchers, tax_rate):\n    subtotal = sum(item.price * item.count for item in basket)\n" * 3
@@ -68,7 +69,7 @@ def main():
                        {"role": "user", "content": "say the first answer again"}, {"role": "assistant", "content": "Here it is:\n" + CODE}]
             json.dump(session, open(d + "/session.json", "w"))
             env = dict(os.environ, STRATA_DIR=d + "/strata", STRATA_URL="file://" + source, BUN_ENGINE_SYNC="0", PYTHONDONTWRITEBYTECODE="1")
-            r = subprocess.run([sys.executable, ROOT + "/scripts/strata.py", "lookup", "replay", d + "/session.json", "--lookup", d + "/proj",
+            r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/strata.py", "lookup", "replay", d + "/session.json", "--lookup", d + "/proj",
                                 "--tokenizer", d + "/tok"], env=env, capture_output=True, text=True)
             steps = [int(x[24:].split()[0]) for x in r.stdout.splitlines() if x.startswith(("Strata's own lookup", "with the draft store"))]
             check("the patch applies, builds and replays", r.returncode == 0 and len(steps) == 2, r.stdout[-3000:] + r.stderr[-3000:])

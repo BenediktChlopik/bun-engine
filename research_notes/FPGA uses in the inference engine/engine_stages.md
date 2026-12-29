@@ -137,7 +137,7 @@ Boards are not shown to speed up prefill. As a session store, host RAM and NVMe 
 - TritFabric snapshot: about 63 MiB + 13 KiB per token; restore about 0.1 s per 10K tokens from the OS file cache — [server.md](../../docs/server.md).
 - Strata session files: about 1.2 GB per 63K-token conversation; save/restore on one slot only; parked conversations live in host RAM (auto budget up to 8 GiB or more) with an optional SSD tier — [Strata DETAILS](https://github.com/niko1221/strata/blob/64056e7d70b1a39ab2a69bb5bb33896e881a7bfd/docs/DETAILS.md).
 - A llama.cpp issue reports slot restore doing nothing with a multimodal Qwen3.5 setup; check before relying on it — [llama.cpp #26676](https://github.com/ggml-org/llama.cpp/issues/26676).
-- `serve --users N` splits context and speed between slots — [users.py](../../scripts/users.py), [README](../../README.md).
+- `serve --users N` splits context and speed between slots — [users.py](../../scripts/servers/users.py), [README](../../README.md).
 
 ### Inferences
 - [E] 256K session: about 3.4 GiB (TritFabric format) or about 5 GB (Strata, scaled linearly). Transfer: board 7.1 GB/s = 0.5-0.7 s; NVMe at an assumed 3 GB/s = 1.2-1.7 s; SATA SSD 0.5 GB/s = 7-10 s; host RAM faster than the board. 4 boards = 18 GiB = about 3-5 such sessions, and only if they hold nothing else. Re-reading instead costs minutes, so keeping any copy matters far more than where.

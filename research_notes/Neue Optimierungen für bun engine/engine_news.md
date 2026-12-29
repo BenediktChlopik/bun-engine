@@ -67,7 +67,7 @@ Nothing found. Main still stood at our pin on 27 December. What is left are swit
 
 ### Cited Findings
 - On 27 December, 21:33, the tip of main was the pinned commit `464a7bd` (25 Dec) — [commit (git)](https://github.com/Niko1221/strata/commit/464a7bde8c67caf98a65a971fa8bc9856720941c)
-- Switches in the pinned version, compared with `scripts/strata.py` (MIT, all figures by Strata's authors and testers, all with larger cards) — [DETAILS.md (git)](https://github.com/Niko1221/strata/blob/464a7bde8c67caf98a65a971fa8bc9856720941c/docs/DETAILS.md):
+- Switches in the pinned version, compared with `scripts/launchers/strata.py` (MIT, all figures by Strata's authors and testers, all with larger cards) — [DETAILS.md (git)](https://github.com/Niko1221/strata/blob/464a7bde8c67caf98a65a971fa8bc9856720941c/docs/DETAILS.md):
 
 | Switch | Effect | Measured | In `strata tune`? |
 |---|---|---|---|
@@ -97,7 +97,7 @@ All MIT, all in our build.
 
 | Change | What it does | For our cards | Does our launcher use it? |
 |---|---|---|---|
-| **RAM tier**, `--moe-cache-host-mib N` ([#33248](https://github.com/ggml-org/llama.cpp/pull/33248), merged 28 Dec) — [moe-cache.md (git)](https://github.com/ggml-org/llama.cpp/blob/fb89eb95f8936e56d5ca22241a37f5cb1075dadb/docs/moe-cache.md) | pinned RAM between the card's cache and the model file, for models larger than the RAM. Long prompts fill it too. No figure in the commit | made for the 16 GB case | **no** (`third_party/bantam/run.sh`, `scripts/cluster.py`) |
+| **RAM tier**, `--moe-cache-host-mib N` ([#33248](https://github.com/ggml-org/llama.cpp/pull/33248), merged 28 Dec) — [moe-cache.md (git)](https://github.com/ggml-org/llama.cpp/blob/fb89eb95f8936e56d5ca22241a37f5cb1075dadb/docs/moe-cache.md) | pinned RAM between the card's cache and the model file, for models larger than the RAM. Long prompts fill it too. No figure in the commit | made for the 16 GB case | **no** (`third_party/bantam/run.sh`, `scripts/launchers/cluster.py`) |
 | **`--moe-cache-fit`** (same page) | picks prompt piece, cache, RAM tier, load mode and threads from free memory; leaves 4 GiB of RAM free. It never picks the CPU's share | yes | **no**: `run.sh` plans by itself with `--fit off` |
 | **Direct I/O** (same page) | when unpinned experts exceed 1.2 times the available RAM, 8 threads read them past the page cache. Closer to the limit the page cache stays faster. `LLAMA_MOE_CACHE_DIRECT_IO=1` or `0` forces it | by itself where it applies. Known gain (project's notes): RTX 5060 Ti held to 16 GB, 106.5 → 146.2 tok/s reading — [#33698](https://github.com/ggml-org/llama.cpp/pull/33698) | automatic; `tune` does not try the switch |
 | **`scripts/moe-cache-tune.py`** (same page) | six server starts, then predicts the best split of misses between CPU and bus | yes | no; `run.sh` sets 0.8, taken from Bantam |
@@ -108,7 +108,7 @@ All MIT, all in our build.
 | CPU: rows without work are no longer converted ([#35105](https://github.com/ggml-org/llama.cpp/pull/35105), 29 Dec) (git) | less CPU work per miss; no figure | yes, small | yes, by itself |
 
 - The repacking kernels for the CPU, which speed up other types, have no entry for IQ3 in this version — [repack.cpp (git)](https://github.com/ggml-org/llama.cpp/blob/fb89eb95f8936e56d5ca22241a37f5cb1075dadb/ggml/src/ggml-cpu/repack.cpp)
-- MTP and DFlash2 drafts for Qwen4 are set by our launcher already (`draft-mtp`, `draft-dflash2` in `scripts/cluster.py`).
+- MTP and DFlash2 drafts for Qwen4 are set by our launcher already (`draft-mtp`, `draft-dflash2` in `scripts/launchers/cluster.py`).
 
 ### Inferences
 - **Worth trying, no code needed:** on a PC with 16 GB of RAM start llama.cpp once with `--moe-cache-fit` in place of `run.sh`'s plan, and once with our plan plus `--moe-cache-host-mib`. The tier takes its RAM from the page cache, and the CPU's share reads through the page cache, so with a share of 0.8 the tier may bring nothing. Only a measurement decides.

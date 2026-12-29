@@ -26,7 +26,7 @@ a GPU. Without a patch, `STRATA_PROMPT_ATTN_OLD=1` also keeps the prompt attenti
 matrix products (`tests/strata_tu11x_check.py`); the whole engine builds with nvcc for sm_75. Never run
 on a GPU by us; 09 neither (`strata tune --prompt` tries it). `STRATA_TU11X_MMA=0 bin/bun-engine strata build` builds without it, to compare.
 
-`STRATA_EXPERIMENTAL_SM60` in 09 and in `scripts/strata_lookup.py` is Strata's own name for a switch that its setup sets for every CUDA 12 toolkit. It does
+`STRATA_EXPERIMENTAL_SM60` in 09 and in `scripts/launchers/strata_lookup.py` is Strata's own name for a switch that its setup sets for every CUDA 12 toolkit. It does
 not make sm_60 code: the architecture is `CMAKE_CUDA_ARCHITECTURES` (sm_75 for a GTX 16). The name stays, so that the patches fit the next Strata.
 
 Uses RustingStrata by Vasyl Trefilov.

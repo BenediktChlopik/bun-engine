@@ -200,7 +200,7 @@ Open are the GTX 1660 with 16 GB of RAM, and a full window.
       ([commands](rustingstrata.md)). This decides which engine to work on for reading.
 - [ ] **Does a GTX 16 read long prompts faster piece by piece with Strata?** `strata run` sets it since 29 December, from a server log: 146 tok/s from two pieces of a prompt on, 303 below
       ([a day of an agent](results.md#gtx-1660-server-day)). The switch has never run. Two starts with a new prompt of 22,500 tokens, with `m()` of [benchmarks 1.1](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december): `m pieces` and
-      `m walk --set STRATA_PREFILL_LAYER_MAJOR=1`. If `pieces` does not read clearly faster, `reading()` in `scripts/strata.py` goes back. `strata tune` tries the other way by itself.
+      `m walk --set STRATA_PREFILL_LAYER_MAJOR=1`. If `pieces` does not read clearly faster, `reading()` in `scripts/launchers/strata.py` goes back. `strata tune` tries the other way by itself.
 - [ ] **Strata's chat options on a card** ([what `strata run` sets](strata.md#strata-chat-cache)): after a day of the agent, does `bin/bun-engine logs --day` still show a chat going "back to" 16,896 tokens? And the test with 206,523 tokens
       again: another question behind the same text should read about 3,000 tokens instead of 9,414.
 - [ ] **The same day on RustingStrata with 16 GB,** then `bin/bun-engine logs --day`: how much of the time is reading there, and how often does a chat come back changed? RustingStrata keeps up to 8 points spread evenly
@@ -251,7 +251,7 @@ for single kernels, so an update of either could break it. Instead both stay who
 this model had before: `--helpers` or `--kv q4_0` Strata, `start muse --fast`, `--dflash`, `--glimmer15`, `--users 2` or `CARDS=4` llama.cpp's launcher; `start` says so.
 
 `bench qwen --report` notes the fastest engine for these cards in `runs/engines.json`, and `start qwen` names it if it is another one
-([`scripts/engine_choice.py`](../scripts/engine_choice.py)). It compares only what gives the same model and window: Strata, our own Strata build,
+([`scripts/launchers/engine_choice.py`](../scripts/launchers/engine_choice.py)). It compares only what gives the same model and window: Strata, our own Strata build,
 llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting build` has run). For `start muse --fast`: llama.cpp or Strata on the same 3-bit file.
 
 - What counts is one turn of an agent, 4,000 tokens read and 500 written, because an engine that writes fast but reads slowly keeps you waiting too.
@@ -279,7 +279,7 @@ bun-engine pool ...             # hardware pools: which model gets which cards, 
 
 All seven exist today on top of the Python tool.
 
-**`pool`** takes over all of the hardware pool management (today `pool` and `model`, `scripts/pools.py`, `runs/pools.json`):
+**`pool`** takes over all of the hardware pool management (today `pool` and `model`, `scripts/pool/pools.py`, `runs/pools.json`):
 
 ```bash
 bun-engine pool                       # what is loaded where: cards, VRAM, CPU cores, boards
@@ -357,7 +357,7 @@ new version on the card before merging. The planned flake has to set `inputs.sel
 - [ ] **2. What the short commands still lack:** the web page is on port 8090 (`start` without MODEL), two chat models at once answer on the pool's port, and `--fast` means
       something else for Muse than for Qwen4.
 - [ ] **5. The binary** (large): the 7 commands, the web page inside; what is not ported yet still calls the scripts. That Strata and llama.cpp fit into one program is shown
-      ([`scripts/link_test.py`](../scripts/link_test.py): 203 MB, no name collides, not run on a GPU); RustingStrata was not part of that test.
+      ([`scripts/tools/link_test.py`](../scripts/tools/link_test.py): 203 MB, no name collides, not run on a GPU); RustingStrata was not part of that test.
 - [ ] **6. Link the rest in** (large), delete the Python command line and the old build steps, update the docs.
 
 **Done when** `nix build` on the target PC gives one file and `bun-engine get qwen && bun-engine start qwen` answers with no second program.

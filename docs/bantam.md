@@ -71,7 +71,7 @@ loads through its own `GGML_BACKEND_PATH` hook. An update of llama.cpp can chang
 it accepts the backend. That does not run a model, so run the end-to-end test below after an update.
 
 ## How it works
-- **Model:** stock llama.cpp cannot read the experts' PTQ1_0 type. `scripts/make_trunk_gguf.py` writes a second GGUF with
+- **Model:** stock llama.cpp cannot read the experts' PTQ1_0 type. `scripts/tools/make_trunk_gguf.py` writes a second GGUF with
   placeholder experts (holes in the file) and everything else unchanged. The placeholders contain NaN: if the plugin were
   missing, the output would be visibly broken instead of subtly wrong. Keep the original file, the experts are read from it.
 - **Placement:** the plugin claims the three expert matmuls and the SwiGLU between them, and computes them as one fused expert
@@ -122,7 +122,7 @@ kernels, which round differently from bun-engine's.
 
 ```bash
 # repeat it (12 GB RAM or more for two mock boards; needs numpy and ~26 GB of disk)
-python3 tests/checks/make_synthetic_model.py /tmp/orig.gguf && python3 scripts/make_trunk_gguf.py /tmp/orig.gguf /tmp/trunk.gguf
+python3 tests/checks/make_synthetic_model.py /tmp/orig.gguf && python3 scripts/tools/make_trunk_gguf.py /tmp/orig.gguf /tmp/trunk.gguf
 python3 -c "import json,random; json.dump([random.randrange(248000) for _ in range(40)], open('/tmp/p.json','w'))"
 build-linux/bun-engine --model /tmp/orig.gguf --tokens-file /tmp/p.json --n-ctx 512 --n-gen 12 --no-stop --trace-out /tmp/ref.trace
 python3 tests/checks/e2e_check.py --server third_party/bantam/llama.cpp/build/bin/llama-server --plugin build-bantam/libggml-bun-engine.so \
@@ -151,7 +151,7 @@ puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `te
 boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 
 ## Cluster: several GPUs + the boards
-`bin/bun-engine cluster` runs `scripts/cluster.py`, which plans the layers and starts `llama-server` directly (not through Bantam's
+`bin/bun-engine cluster` runs `scripts/launchers/cluster.py`, which plans the layers and starts `llama-server` directly (not through Bantam's
 `run.sh`, which plans for one GPU). Ordinary quants only.
 
 - **Main GPU:** the fastest local card (`--main CUDA1` overrides it). It has the last layers and the output, and talks to the boards.
@@ -203,7 +203,7 @@ newer engine needs for its lookup inside the graph. `--cache-cpu-share F` lets t
 
 ## Two servers (`bin/bun-engine dual`)
 Within one token the boards can only save expert time: GPU and boards take turns, and the GPU's part is bound by kernel launches.
-`benchmarks/estimate_tps.py` prints that ceiling. `dual` (`scripts/dual.py`) avoids the turns by running two models side by side:
+`benchmarks/estimate_tps.py` prints that ceiling. `dual` (`scripts/launchers/dual.py`) avoids the turns by running two models side by side:
 
 - **GPUs:** `cluster` with `CARDS=0`, port 8080. All other options go to it (`--ctx`, `--mtp`, `--dflash`, ...).
 - **Boards:** `scripts/start_server.sh` with `BACKEND=fpga` and AitherZeal, port 8081 (`--board-port`). Its variables (`CTX`, `FPGA_IMAGES`,
@@ -302,7 +302,7 @@ the fewer down matrices the boards compute. Tested on a mock board and on made-u
 real traces has not been measured. Outputs stay the same up to rounding (`test_kquant_experts`).
 
 ## Several users (`bin/bun-engine serve`)
-`scripts/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
+`scripts/servers/users.py` starts `cluster --users N` (with `--muse`: `muse --users N`, [docs](muse.md#several-users)) on a local port and a gate in front of it.
 - **Engine:** `-np N -kvu --kv-unified-per-slot CTX/N`. llama.cpp puts all answers into one batch, so every slot gets a step in turn. With a
   draft (`--mtp`) a step brings more tokens where the draft is right, so users can differ a little.
 - **Time split** (`patches/llama.cpp/02-equal-shares-for-users.patch`, `LLAMA_FAIR_PROMPT` = prompt tokens per step, 256 with

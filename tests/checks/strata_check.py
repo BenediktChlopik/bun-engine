@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/strata.py without Strata, model and GPU: does it write the right run config, and does "tune" keep the right settings?
+"""scripts/launchers/strata.py without Strata, model and GPU: does it write the right run config, and does "tune" keep the right settings?
 
 A stand-in takes the place of Strata's server. It reads the config like the real one and answers with a speed that depends on it. The names of
 the options and of the config keys come from Strata's source at the pinned commit; this test cannot see whether a newer Strata still knows them.
@@ -116,10 +116,10 @@ def main():
             json.dump(dict(base, model_name="qwen4-35b-a3b-custom-mine"), f)
         env = {k: v for k, v in os.environ.items() if k not in ("THREADS", "Q4_HOST", "QUANT_NAME", "BREAK")}
         env.update(PATH=d + "/bin:" + os.environ["PATH"], STRATA_DIR=d + "/strata", Q4_MODELS=d + "/models", PYTHONDONTWRITEBYTECODE="1",
-                   STRATA_LAUNCH="%s %s/scripts/strata.py run" % (sys.executable, ROOT))
+                   STRATA_LAUNCH="%s %s/scripts/launchers/strata.py run" % (sys.executable, ROOT))
 
         def strata(*args, **more):
-            return subprocess.run([sys.executable, ROOT + "/scripts/strata.py", *args], env=dict(env, **more), capture_output=True, text=True, timeout=600)
+            return subprocess.run([sys.executable, ROOT + "/scripts/launchers/strata.py", *args], env=dict(env, **more), capture_output=True, text=True, timeout=600)
 
         def config(*args, **more):
             r = strata("run", "--dry-run", *args, **more)
@@ -273,7 +273,7 @@ def main():
         git = lambda *x: subprocess.run(["git", "-C", d + "/up", *x], check=True, capture_output=True, text=True).stdout.strip()
         subprocess.run(["git", "init", "-q", d + "/up"], check=True)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
-        code = "import sys; sys.path.insert(0, %r); import strata as S; S.PIN = %r; S.SRC = %r; S.PATCHED = False; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
+        code = "import sys; sys.path.insert(0, %r); import script_folders; import strata as S; S.PIN = %r; S.SRC = %r; S.PATCHED = False; S.setup(['--dry-run'])" % (ROOT + "/scripts", git("rev-parse", "HEAD"), d + "/clone")
         r = subprocess.run([sys.executable, "-c", code], env=dict(env, STRATA_URL="file://" + d + "/up", DRIVER="570.1"), capture_output=True, text=True)
         check("setup: pinned source, own model files, old driver", r.returncode == 0 and "--gguf-dir %s/models/UD-IQ3_XXS" % d in r.stdout and "--cuda 12" in r.stdout
               and "--mtp on" in r.stdout and "--gpu 1" in r.stdout and "--data-dir %s/strata/data" % d in r.stdout and "--custom-label" not in r.stdout, r.stdout + r.stderr)

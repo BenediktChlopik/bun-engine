@@ -60,7 +60,7 @@ The mmproj tower is the slowest side task on CPU (14 s for a 1280x800 screenshot
 ### Cited Findings
 - Qwen4-35B vision tower: 27-layer ViT + merger, 0.45B parameters, Q8_0 (614 MB) or F16 (899 MB), currently host-only. — [architecture.md](../../docs/architecture.md), [server.md](../../docs/server.md)
 - Measured on the original project's dev box, CPU: 640x384: tower 2.5 s (attention 0.3 s); 1280x800: 14.4 s (attention 5.5 s), plus 10.7 s trunk prefill. Embeddings are cached per picture. Resize is Pillow bicubic on the host. — [server.md](../../docs/server.md)
-- This fork's Strata launcher starts with `--vision no`. — [scripts/strata.py](../../scripts/strata.py)
+- This fork's Strata launcher starts with `--vision no`. — [scripts/launchers/strata.py](../../scripts/launchers/strata.py)
 - In the Muse path `--mmproj` runs the encoder on the CPU. — [muse.md](../../docs/muse.md)
 
 ### Inferences (EST)

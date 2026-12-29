@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 os.environ.setdefault("DOOR_BEAT", "0.4")
 os.environ.pop("Q4_HOST", None)
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import door as D  # noqa: E402
 
 

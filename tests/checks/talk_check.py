@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 
 
 def words_to_vector(text, dim=256):

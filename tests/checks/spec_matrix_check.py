@@ -52,11 +52,10 @@ def gguf(path, layers=40, draft_block=True):
 
 def install(root):
     """the scripts of this repository with everything that they expect next to them"""
-    for d in ("bin", "scripts", "benchmarks", "build-bantam", "runs/llama.cpp/build/bin"):
+    for d in ("bin", "benchmarks", "build-bantam", "runs/llama.cpp/build/bin"):
         os.makedirs(root + "/" + d)
     shutil.copy(SCRIPTS + "/../bin/bun-engine", root + "/bin/bun-engine")
-    for f in ("cluster.py", "launchlib.py", "bantam_layers.py", "make_trunk_gguf.py", "tune.py", "ports.py"):
-        shutil.copy(SCRIPTS + "/" + f, root + "/scripts/" + f)
+    shutil.copytree(SCRIPTS, root + "/scripts", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(SCRIPTS + "/../benchmarks/bench_tps.py", root + "/benchmarks/bench_tps.py")
     for name, text in (("llama-server", SERVER), ("llama-fit-params", FIT)):
         with open("%s/runs/llama.cpp/build/bin/%s" % (root, name), "w") as f:
@@ -66,7 +65,7 @@ def install(root):
     gguf(root + "/model.gguf")
     gguf(root + "/draft.gguf", 5, False)
     # a machine with plenty of RAM: cluster.py reads the real /proc/meminfo, so make the experts look small enough
-    path = root + "/scripts/cluster.py"
+    path = root + "/scripts/launchers/cluster.py"
     text = open(path).read()
     assert text.count('open("/proc/meminfo").read()') == 1
     with open(path, "w") as f:
@@ -172,7 +171,7 @@ def main():
 
         # tune must not try --mtp and --dflash together
         sys.dont_write_bytecode = True
-        spec = importlib.util.spec_from_file_location("tune", SCRIPTS + "/tune.py")
+        spec = importlib.util.spec_from_file_location("tune", SCRIPTS + "/launchers/tune.py")
         m = importlib.util.module_from_spec(spec)
         os.environ.update(TUNE_DIR=root + "/tune", CARDS="4")
         spec.loader.exec_module(m)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/lora.py and lora_train.py without a GPU and without Qwen4
+"""scripts/tools/lora.py and lora_train.py without a GPU and without Qwen4
 
   lora_check.py                 data preparation, fit check, merge and switching, on small made-up files and a stand-in server
   lora_check.py --llama DIR     also, with a built llama.cpp (llama-server, llama-quantize) and torch, transformers, peft, trl:
@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import lora as L  # noqa: E402
 
 OK = True
@@ -34,7 +35,7 @@ def check(name, good, detail=""):
 
 
 def run(*args, env=None, timeout=3600):
-    return subprocess.run([sys.executable, ROOT + "/scripts/lora.py", *args], capture_output=True, text=True, env=dict(os.environ, **(env or {})), timeout=timeout)
+    return subprocess.run([sys.executable, ROOT + "/scripts/tools/lora.py", *args], capture_output=True, text=True, env=dict(os.environ, **(env or {})), timeout=timeout)
 
 
 def port():

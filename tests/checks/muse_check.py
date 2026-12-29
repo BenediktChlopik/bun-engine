@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
+"""scripts/launchers/muse.py end to end: two CPU RPC servers stand in for the GPUs, mock boards for the FPGAs; greedy tokens vs. llama.cpp alone.
 
 usage: muse_check.py --bin LLAMA_BIN --plugin SO --work DIR [--cards 2] [--cpu-rows auto|F] [--n 16] [--users 1] [--fault fail|hot]
 --fault: instead, a simulated board fails or overheats after 200 descriptors: that request and the next one have to end in errors.
@@ -149,7 +149,7 @@ ref, _ = run("alone", [o.bin + "/llama-server", "-m", model, "-c", "512", "-np",
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18073", "18074")]
 try:
     time.sleep(2)
-    cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
+    cmd = [sys.executable, HERE + "/../../scripts/launchers/muse.py", "--bin", o.bin, "--model", model, "--plugin", os.path.abspath(o.plugin), "--cards", o.cards, "--cpu-rows", o.cpu_rows, "--threads", "2",
            "--rpc", "127.0.0.1:18073,127.0.0.1:18074", "--main", "RPC1", "--vram", o.vram, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", str(PORT), "--kv", "f16", "--"] + small
     if o.fault:
         fault = {"fail": "--fpga-mock-fail-after 200", "hot": "--fpga-mock-hot-after 200"}[o.fault]

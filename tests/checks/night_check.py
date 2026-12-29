@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/night.py with the real "bun-engine start" and the real front door, and a stand-in for the engine and for "rusting tune": the slice begins only in quiet times, a request
+"""scripts/servers/night.py with the real "bun-engine start" and the real front door, and a stand-in for the engine and for "rusting tune": the slice begins only in quiet times, a request
 ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". No engine, no model, no card."""
 import json
 import os

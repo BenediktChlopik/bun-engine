@@ -88,7 +88,7 @@ The newest commits make Strata (GPU only, no FPGA support) the recommended engin
 ### Cited Findings
 - README: one board does not make a chat on two GPUs noticeably faster (36 GB/s vs up to 528); "worth most as a second server next to them" — [README](../../README.md)
 - With today's bitstream experts are about 5-9 ms of a 30-37 ms token; with free experts an RTX 2060 stops at 36-42 tok/s; with two GPUs more than one board adds nothing [EST] — [README](../../README.md)
-- `dual --strata`: GPU server = Strata (tuned script if present), board server = TritFabric engine with AitherZeal on port 8081; CPU cores split; one chat does not get faster — [dual.py](../../scripts/dual.py), [bantam.md](../../docs/bantam.md)
+- `dual --strata`: GPU server = Strata (tuned script if present), board server = TritFabric engine with AitherZeal on port 8081; CPU cores split; one chat does not get faster — [dual.py](../../scripts/launchers/dual.py), [bantam.md](../../docs/bantam.md)
 - dual estimate: GPU server 55-79 (code 69-98) + board server 1/2/3 boards 20-21 / 26-30 / 33-38 = at most 75-100 / 81-109 / 88-117; the 20-21 is "measured without a GPU" (upstream); CPU/RAM contention unknown; no 4-board figure; about 43 GiB RAM — [README](../../README.md)
 - dual is tested with stand-in servers only; board server needs AitherZeal packed images and the expert ranking `hotness_3domain.json`, which is not in the repo — [bantam.md](../../docs/bantam.md), [README](../../README.md)
 - Strata is fetched unchanged as a second GPU engine; `CARDS=1 ... dual --strata` is its only board combination. Estimate 55-79 tok/s (code 69-98) on RTX 2060 + GTX 1660; Strata "compiles for these cards; not run" — [README](../../README.md)

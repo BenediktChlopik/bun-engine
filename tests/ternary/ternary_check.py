@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks scripts/ternary.py on tiny made-up GGUF files and a stub hub. No network, no model, no build needed.
+"""Checks scripts/launchers/ternary.py on tiny made-up GGUF files and a stub hub. No network, no model, no build needed.
 usage: python3 tests/ternary/ternary_check.py"""
 import contextlib
 import hashlib
@@ -11,6 +11,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import ternary  # noqa: E402
 
 

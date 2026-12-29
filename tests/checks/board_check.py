@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/board.py (pack, tune, rank) and what scripts/start_server.sh does with its result, against stand-ins for the engine's programs.
+"""scripts/launchers/board.py (pack, tune, rank) and what scripts/start_server.sh does with its result, against stand-ins for the engine's programs.
 No model, no board. The speed model is compared with the runs that reports/m5-live-heterogeneous.md measured on a real board.
 usage: python3 tests/checks/board_check.py [-v]
 """
@@ -12,6 +12,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import board  # noqa: E402
 
 VERBOSE, failed = "-v" in sys.argv, []
@@ -89,7 +90,7 @@ base.pop("HOTNESS", None)
 
 
 def run(*args, **env):
-    p = subprocess.run([sys.executable, ROOT + "/scripts/board.py", *args], env=dict(base, **env), capture_output=True, text=True)
+    p = subprocess.run([sys.executable, ROOT + "/scripts/launchers/board.py", *args], env=dict(base, **env), capture_output=True, text=True)
     if VERBOSE:
         print("$ board " + " ".join(args) + "\n" + p.stdout + p.stderr)
     return p.stdout + p.stderr, p.returncode

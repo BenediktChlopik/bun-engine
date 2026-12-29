@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/tune.py against a stand-in server whose speed depends on its options: does it keep the right ones? No model needed."""
+"""scripts/launchers/tune.py against a stand-in server whose speed depends on its options: does it keep the right ones? No model needed."""
 import json
 import os
 import subprocess
@@ -60,7 +60,7 @@ if __name__ == "__main__":
                                 ("2", ("--experts misses", "BUN_ENGINE_SPIN_US=200", "--miss-share 0.65"), "CPU_BW")):
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS=cards, TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")
-            r = subprocess.run([sys.executable, here + "/../../scripts/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)
+            r = subprocess.run([sys.executable, here + "/../../scripts/launchers/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)
             print(r.stdout + r.stderr[-2000:])
             start = open(d + "/start-tuned.sh").read() if os.path.exists(d + "/start-tuned.sh") else ""
             print(start)

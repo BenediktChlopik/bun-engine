@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/speak.py without neutts, its model or a network.
+"""scripts/servers/speak.py without neutts, its model or a network.
 
 Stand-ins take the places of neutts, soundfile and huggingface_hub, and a small script that of the environment's Python. They follow the
 interface of neutts 2.0.1; whether the real model speaks is not tested here.
@@ -20,6 +20,7 @@ import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 sys.dont_write_bytecode = True
 import speak  # noqa: E402
 

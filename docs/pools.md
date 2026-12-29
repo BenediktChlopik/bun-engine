@@ -40,7 +40,7 @@ bun-engine pool use qwen qwen-agent          # run exactly these, unload the res
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
 
 ## Hardware pools: several models
-`bin/bun-engine start pool` (it runs [`scripts/pools.py`](../scripts/pools.py)) starts one model server per pool and one address in front of them
+`bin/bun-engine start pool` (it runs [`scripts/pool/pools.py`](../scripts/pool/pools.py)) starts one model server per pool and one address in front of them
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
 
 ```bash

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of the layer split of scripts/muse.py on mixed cards, with a stand-in for llama-fit-params. python3 tests/checks/muse_plan_check.py"""
+"""Check of the layer split of scripts/launchers/muse.py on mixed cards, with a stand-in for llama-fit-params. python3 tests/checks/muse_plan_check.py"""
 import os
 import sys
 from types import SimpleNamespace
@@ -7,6 +7,7 @@ from types import SimpleNamespace
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import launchlib as lib  # noqa: E402
 import muse  # noqa: E402
 

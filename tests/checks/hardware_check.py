@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/hardware.py against made-up /sys and /proc trees, udevadm and nvidia-smi: what it finds and what it calls a limit.
+"""scripts/tools/hardware.py against made-up /sys and /proc trees, udevadm and nvidia-smi: what it finds and what it calls a limit.
 
 usage: python3 tests/checks/hardware_check.py [-v]
 """
@@ -87,7 +87,7 @@ def machine(good):
 
 
 def run(env, *args):
-    r = subprocess.run([sys.executable, ROOT + "/scripts/hardware.py", *args], capture_output=True, text=True, env=env, timeout=60)
+    r = subprocess.run([sys.executable, ROOT + "/scripts/tools/hardware.py", *args], capture_output=True, text=True, env=env, timeout=60)
     if VERBOSE:
         print(r.stdout + r.stderr)
     return r
@@ -111,7 +111,7 @@ for what, words in (("GPU in an x4 slot", "GPU 0000:01:00.0: its slot gives x4 o
                     ("video memory in use before a model is loaded", "RTX 3060: 900 MiB of its memory are in use")):
     check(what, words in found, found)
 check("the NVMe at x4 and 40 C is no limit", "NVMe" not in found and "nvme" not in found, found)
-probe = "import sys; sys.path.insert(0, %r); import tries; print(chr(10).join(tries.machine(%%s)))" % (ROOT + "/scripts")
+probe = "import sys; sys.path.insert(0, %r); import script_folders; import tries; print(chr(10).join(tries.machine(%%s)))" % (ROOT + "/scripts")
 r = subprocess.run([sys.executable, "-c", probe % "0"], capture_output=True, text=True, env=env, timeout=60)
 check("the tuners print these limits before their first start, without the one about the disk", "its slot gives x4 of x16" in r.stdout and "900 MiB of its memory" in r.stdout
       and "The IOMMU translates" in r.stdout and "download" not in r.stdout, r.stdout + r.stderr)
@@ -121,7 +121,7 @@ empty = tempfile.mkdtemp()
 quiet = tempfile.mkdtemp()  # a PATH without nvidia-smi and udevadm
 r = run(dict(os.environ, BUN_ENGINE_SYS=empty, BUN_ENGINE_PROC=empty, PATH=quiet))
 check("nothing readable: unknown, no crash", r.returncode == 0 and "RAM       : unknown" in r.stdout and "GPU       : none found" in r.stdout, r.stdout + r.stderr)
-r = subprocess.run([sys.executable, ROOT + "/scripts/hardware.py"], capture_output=True, text=True, timeout=60)  # this machine, unchanged
+r = subprocess.run([sys.executable, ROOT + "/scripts/tools/hardware.py"], capture_output=True, text=True, timeout=60)  # this machine, unchanged
 check("this machine: runs without root", r.returncode == 0 and "mainboard" in r.stdout, r.stderr)
 print("%d failed" % len(failed))
 sys.exit(1 if failed else 0)

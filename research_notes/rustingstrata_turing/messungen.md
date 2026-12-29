@@ -50,7 +50,7 @@ Closest published match to our 256K window: [RustingStrata USAGE.md](https://git
 - **The speed does not transfer one to one.** UD-IQ3_XXS has bigger experts, so fewer fit in VRAM and more bytes per token come from RAM.
 - Local 1.9.0, checked in the source: every setting named above exists. `--fast-cpu` does nothing together with `--gpu` (`src/main.rs` line 1174: `self.fast_cpu && !self.gpu`), so the 54 against 53 above is probably noise (checked in 1.9.0, not in 1.8.6).
 
-What `scripts/rusting_tune.py` does with these settings (read in the source, not run):
+What `scripts/launchers/rusting_tune.py` does with these settings (read in the source, not run):
 
 | Setting | Tuner today | Suggestion (inferred) |
 |---|---|---|

@@ -26,11 +26,12 @@ import urllib.request
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # also through a link to this file
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import ports  # noqa: E402  every standard port, in one place
 STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
 LAUNCH = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or [sys.executable, os.path.realpath(__file__)]  # the tests replace it
 STRATA = os.environ.get("STRATA_DIR") or ROOT + "/runs/strata"
-STRATA_OWN = STRATA + "/own/build/strata"  # "strata build"; scripts/strata_lookup.py
+STRATA_OWN = STRATA + "/own/build/strata"  # "strata build"; scripts/launchers/strata_lookup.py
 RUSTING = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json")
 READY_WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a start waits for the server
@@ -233,9 +234,8 @@ def env(name, default=""):
 
 
 def script_path(name):
-    """a file of scripts/, or one of benchmarks/, where everything lies that measures or estimates"""
-    file = "%s/scripts/%s" % (ROOT, name)
-    return file if os.path.exists(file) else "%s/benchmarks/%s" % (ROOT, name)
+    """a file of scripts/, whichever folder it is in, or one of benchmarks/, where everything lies that measures or estimates"""
+    return script_folders.where(name) or "%s/benchmarks/%s" % (ROOT, name)
 
 
 def executable(file):
@@ -346,7 +346,7 @@ def hotness():
         return file
     file = RUNS + "/hotness_even.json"
     os.makedirs(RUNS, exist_ok=True)
-    call(["python3", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import board; board.even(sys.argv[2])", ROOT + "/scripts", file])
+    call(["python3", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import script_folders; import board; board.even(sys.argv[2])", ROOT + "/scripts", file])
     if cards() == 1:
         print("note: no measured expert ranking: the CPU keeps 32 % of the experts of every layer, picked at random", file=sys.stderr)
     return file
@@ -628,7 +628,7 @@ def llama_run(args):
 
 
 def cluster(args):
-    """several GPUs and the boards: scripts/cluster.py plans the layers and starts llama-server"""
+    """several GPUs and the boards: scripts/launchers/cluster.py plans the layers and starts llama-server"""
     if "--deepseek" in args or "--rusting" in args:  # two PCs with RustingStrata
         python("rusting.py", ["cluster"] + args)
     n_cards = cards()
@@ -654,7 +654,7 @@ def cluster(args):
 
 
 def muse(args):
-    """Muse Glimmer 1.5 30B, a dense model: scripts/muse.py plans the layers and starts llama-server"""
+    """Muse Glimmer 1.5 30B, a dense model: scripts/launchers/muse.py plans the layers and starts llama-server"""
     n_cards = cards()
     if "--glimmer15" in args:  # another engine, with options of its own
         python("glimmer15.py", ["run"] + [x for x in args if x != "--glimmer15"])
@@ -689,7 +689,7 @@ def muse(args):
 
 
 def small_caches():
-    """llama-server's own copies of earlier chats: 1 GiB, not 8 (as CACHE_ARGS in scripts/launchlib.py; options behind "--" win)"""
+    """llama-server's own copies of earlier chats: 1 GiB, not 8 (as CACHE_ARGS in scripts/launchers/launchlib.py; options behind "--" win)"""
     os.environ.setdefault("LLAMA_ARG_CACHE_RAM", "1024")
     os.environ.setdefault("LLAMA_ARG_CTX_CHECKPOINTS", "8")
 
@@ -1013,7 +1013,7 @@ PORT 50052. Needs "build".""",
 bun-engine bench URL --users N     N requests at once: speed of each one and in total
 bun-engine bench URL --with URL2   each server alone, then both at once: how much they slow each other down""",
     "fpga": """build -DBUN_ENGINE_CUDA=ON: with an NVIDIA card in its pool (docs/gpu-pool.md). run needs the AitherZeal model and 32 GB of RAM (docs/server.md).
-Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/board.py -h).""",
+Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/launchers/board.py -h).""",
     "glimmer15": """First "nix-shell shell-glimmer.nix" (CUDA 13), then build, "download muse-glimmer15" and "start muse --glimmer15" (docs/muse.md).""",
     "strata": """Qwen4 on it: "start qwen --engine strata" or "start strata"; the slower cards hold experts (bun-engine strata -h, docs/strata.md).
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
@@ -1047,10 +1047,10 @@ the GPUs before step 8 of the new FPGA core (docs/plan.md) is built on it (bun-e
     "muse": """bun-engine muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]
 Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
 (docs/muse.md; needs build; MUSE_MODEL = another file). --strata: with Strata's Muse engine instead, after
-"strata setup --muse". --glimmer15: the Muse engine of a Strata fork (scripts/glimmer15.py).""",
+"strata setup --muse". --glimmer15: the Muse engine of a Strata fork (scripts/launchers/glimmer15.py).""",
     "serve": """bun-engine serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 (--muse: Muse Glimmer instead of Qwen4, with muse options)""",
-    "users": """bun-engine users add NAME | remove NAME | list   the keys for "serve" (scripts/users.py)""",
+    "users": """bun-engine users add NAME | remove NAME | list   the keys for "serve" (scripts/servers/users.py)""",
     "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
 Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
 goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
@@ -1059,16 +1059,16 @@ runs/measure/""",
     "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
     "share": """bun-engine share run | status | pause [MINUTES] | resume | play COMMAND | unit   on a PC that is also used for games: the model runs
-only while the card is free, and ends as soon as a game wants it (scripts/share.py; bun-engine share -h). In the background: "start share".
+only while the card is free, and ends as soon as a game wants it (scripts/servers/share.py; bun-engine share -h). In the background: "start share".
 On the PC with the pool: bun-engine pool remote qwen http://ADDRESS:8100""",
-    "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pools.py);
+    "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pool/pools.py);
 "start pool" does the same in the background. --llama: this time on llama.cpp, the file stays as it is.""",
     "pool add": """Qwen4 and Muse run on RustingStrata ("bun-engine rusting build" first), Qwen4 with what "rusting tune" found if you give no options of
 your own. --llama: on llama.cpp ("bun-engine llama build" first), which can share a card with another model (--vram). --engine strata: Qwen4 on Strata.
 Muse on RustingStrata: one answer at a time, without temperature, shown when it is complete, and slower the longer the chat gets, because the CPU
 computes its attention. An option that only llama.cpp's Muse has (--vram, --boards, -- --fast, ...) puts it there.""",
     "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
-for two requests at a time, one chat does not get faster (scripts/dual.py)""",
+for two requests at a time, one chat does not get faster (scripts/launchers/dual.py)""",
     "cpu-speed": """GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share.""",
     "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. The engines themselves are moved to their newest versions by a GitHub job (scripts/update_engine.py).""",
 }
@@ -1211,7 +1211,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py", ROOT + "/scripts/web_service.py", ROOT + "/scripts/live.py"):
+    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pool/pools.py", ROOT + "/scripts/pool/remote.py", ROOT + "/scripts/servers/share.py", ROOT + "/scripts/servers/web_service.py", ROOT + "/scripts/servers/live.py"):
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]
@@ -1358,7 +1358,7 @@ def web_ready():
     say("service : bun-engine-web, starts by itself. Off for now: bun-engine stop web; for good: bun-engine web uninstall")
 
 
-# ---- the pool: runs/pools.json says which models there are, scripts/pools.py runs them
+# ---- the pool: runs/pools.json says which models there are, scripts/pool/pools.py runs them
 
 def binaries_module():
     sys.path.insert(0, ROOT + "/scripts")
@@ -1438,7 +1438,7 @@ def start_pool(waits, llama=False):
     if not jobs and not pools_module().servers_of(cfg):
         die("no model is loaded: bun-engine pool load NAME")
     free_to_start("pool", cfg.get("port", ports.POOL))
-    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"))
+    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"))
     names = [j["name"] for j in jobs]
     if not names:
         wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
@@ -1754,7 +1754,7 @@ def status(names, got, extra):
     for line in engine_lines():
         say("engine  : " + line)
     sys.stdout.flush()
-    subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")])
+    subprocess.call([sys.executable, script_path("hardware.py")])
 
 
 # ---- servers that start with the PC. The web page's service (web install) runs "autostart run" once after every start of the PC.
@@ -1845,7 +1845,7 @@ def autostart_run(names, got, extra):
 @command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed", options=[opt("json", label="as JSON")],
          reads=True)
 def hardware(names, got, extra):
-    sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")] + (["--json"] if "json" in got else [])))
+    sys.exit(subprocess.call([sys.executable, script_path("hardware.py")] + (["--json"] if "json" in got else [])))
 
 
 @command("logs", "the output of a server, also after it ended (-f: keep showing it; --day: where its time went)", args=[arg("SERVER", "servers", required=False)],
@@ -2318,7 +2318,7 @@ def pool_talk(names, got, extra):
         die("--mix is a percentage")
     sides, ear, note = talk_sides(two)
     say("talk    : %s and %s%s" % (sides[0][0], sides[1][0], " (%s)" % note if note else ""))
-    cmd = [sys.executable, ROOT + "/scripts/talk.py"]
+    cmd = [sys.executable, ROOT + "/scripts/pool/talk.py"]
     for side in sides:
         cmd += ["--side", *side]
     if "role-b" in got and "role-a" not in got:

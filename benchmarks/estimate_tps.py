@@ -14,6 +14,7 @@ import random
 import sys
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from board import balanced, best_k, expert_ms, step_ms  # noqa: E402
 
 CLK, JOB, TRIP = 175e6, 400, 2.7e-6
@@ -84,7 +85,7 @@ for g, bw in GPUS.items():
 print("ceiling for boards that work within the token (experts computed in no time, handoffs remain)")
 for g, bw in GPUS.items():
     print("  %-46s = %2.0f - %2.0f tok/s" % (g, 1 / (gpu_time(bw) + HANDOFF[1]), 1 / (gpu_time(bw) + HANDOFF[0])))
-# scripts/cluster.py: whole layers per GPU. Experts in VRAM cost the ~2 ms (all 40 layers, 1660 SUPER) of the profile above, more on
+# scripts/launchers/cluster.py: whole layers per GPU. Experts in VRAM cost the ~2 ms (all 40 layers, 1660 SUPER) of the profile above, more on
 # the slower GTX 1660; only the board's layers need handoffs. Network: two crossings per token, 0.3 .. 1.5 ms each (assumed).
 print("cluster: RTX 2060 (main) + GTX 1660 + 1 board, UD-IQ3_XXS, 16K context")
 

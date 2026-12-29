@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/rusting.py with a stand-in engine, cargo and nvidia-smi: the card, the command and the refusals. No GPU, no model."""
+"""scripts/launchers/rusting.py with a stand-in engine, cargo and nvidia-smi: the card, the command and the refusals. No GPU, no model."""
 import fnmatch
 import glob
 import json
@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory() as d:
         base.pop(name, None)
 
     def rusting(*args, **env):
-        r = subprocess.run([sys.executable, ROOT + "/scripts/rusting.py", *args], capture_output=True, text=True, env=dict(base, **env))
+        r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting.py", *args], capture_output=True, text=True, env=dict(base, **env))
         return r.returncode, r.stdout + r.stderr
 
     code, out = rusting("run")
@@ -378,7 +378,7 @@ with tempfile.TemporaryDirectory() as d:
             f.write(text)
     with open(own, "w") as f:
         f.write("0::/box/job\n")
-    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ram; print(ram.group(*sys.argv[2:]), ram.group(sys.argv[2], '/nowhere'))", ROOT + "/scripts", root, own], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import script_folders; import ram; print(ram.group(*sys.argv[2:]), ram.group(sys.argv[2], '/nowhere'))", ROOT + "/scripts", root, own], capture_output=True, text=True)
     check("a container's limit on RAM counts, its file cache does not", r.stdout.strip() == "(8.0, 3.0) None", r.stdout + r.stderr)
     check("6 GB card: the SSD asked early, side requests leave the RAM first (patch 49)", "STRATA_SSD_ASK=1" in out and "STRATA_KEEP_LONG=2048" in out and "STRATA_RAM_SET" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
@@ -483,18 +483,19 @@ with tempfile.TemporaryDirectory() as d:
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
     check("tune with 16 GB of RAM starts from the bigger pieces that \"rusting run\" sets: the 512 were measured with 31 GiB", code == 0 and "--chunk" not in json.dumps(first)
           and "512 tokens at once, in a buffer of their own" in few and "experts: change places four times as often" in few, str(first) + few)
-    probe = "import sys; sys.path.insert(0, %r); import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce GTX 1660', 6144), 0); print([r['config']['set'] for r in t.results])"
+    probe = "import sys; sys.path.insert(0, %r); import script_folders; import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce GTX 1660', 6144), 0); print([r['config']['set'] for r in t.results])"
     r = subprocess.run([sys.executable, "-c", probe % (ROOT + "/scripts")], capture_output=True, text=True, env=dict(base, RUSTING_RAM_GIB="15.5", RUSTING_DIR=d + "/probe16"))
     check("... and it does not try to keep the experts in the file cache, which costs the first prompt after a restart there", "STRATA_ADAPT_EVERY" in r.stdout and "NO_PAGEOUT" not in r.stdout, r.stdout + r.stderr)
     more = subprocess.run([sys.executable, "-c", probe % (ROOT + "/scripts")], capture_output=True, text=True, env=dict(base, RUSTING_RAM_GIB="31", RUSTING_DIR=d + "/probe31"))
     check("... nor the model file in huge pages, which wrote 8.5 instead of 34 tok/s with 15.4 GB (issue 48); with 31 GB it does", "STRATA_HUGEPAGE" not in r.stdout
           and "STRATA_HUGEPAGE" in more.stdout, r.stdout + more.stdout + more.stderr)
     check("tune: kernel blocks of 128 are not tried, they cannot be compiled (issue 48)", "'STRATA_GEMM_BK': '32'" in more.stdout and "'STRATA_GEMM_BK': '128'" not in more.stdout, more.stdout)
-    ways = "import sys; sys.path.insert(0, %r); import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce RTX 2060', 6144), 0); print([(r['config']['args'].get('--mtp'), r['config']['set'].get(T.RULE)) for r in t.results if r['config']['args'].get('--dflash')], T.by_patch(t.ended).get('not tried here'))" % (ROOT + "/scripts")
+    ways = "import sys; sys.path.insert(0, %r); import script_folders; import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce RTX 2060', 6144), 0); print([(r['config']['args'].get('--mtp'), r['config']['set'].get(T.RULE)) for r in t.results if r['config']['args'].get('--dflash')], T.by_patch(t.ended).get('not tried here'))" % (ROOT + "/scripts")
     told = [subprocess.run([sys.executable, "-c", ways], capture_output=True, text=True, env=dict(base, RUSTING_DIR=d + "/ways", DFLASH_MODEL=x)) for x in (draft, d + "/none.gguf")]
     check("tune: DFlash2 with up to seven and three drafts, if its file is there", "[(None, None), (3, None)" in told[0].stdout and told[1].stdout.startswith("[] ") and "46" in told[1].stdout, told[0].stdout + told[0].stderr + told[1].stdout + told[1].stderr)
     # Strata's rule for drafts (patch 40) from the first try to the settings that stay, with made-up speeds: nothing is started
     probe = """import sys; sys.path.insert(0, %r)
+import script_folders
 import rusting_tune as T
 T.R.ram_gib, T.running, T.profile, T.after_restart, T.last_word = lambda: 16, *[lambda *a: None] * 4
 class Fake(T.Tries):
@@ -528,6 +529,7 @@ run("specfit-wins", {"0.5": 70.0, "specfit": 90.0})
                                                  "quick": ["3", "0.5", "False"], "specfit-wins": ["1", "None", "True"]} and "40" in got["half-sure"][3], str(got) + "\n" + r.stdout[-900:] + r.stderr[-900:])
     # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
     probe = """import sys; sys.path.insert(0, %r)
+import script_folders
 import rusting_tune as T
 a, first = T.start_config([])
 class Fake(T.Tries):
@@ -614,9 +616,10 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     r = subprocess.run(["bash", d + "/state/start-tuned-users.sh", "--dry-run", "--parallel", "3"], capture_output=True, text=True, env=dict(base, **fast))
     check("the file for several users starts, a number of your own wins", r.returncode == 0 and "--parallel 3" in r.stdout and "STRATA_QUEUE=1" in r.stdout, r.stdout + r.stderr)
     check("tune tries the prompts layer by layer, the kernels, the CPU's part of the window", all(x in out for x in ("layer by layer, 8192", "kernels: wider loads", "window in RAM: its CPU part waits", "word by word")), out)
-    known = "".join(open(ROOT + "/scripts/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
+    known = "".join(open(ROOT + "/scripts/launchers/" + f).read() for f in ("rusting.py", "rusting_tune.py"))
     # every setting of the engine: tried, set by "run", or in LEFT_OUT with the reason
     sys.path.insert(0, ROOT + "/scripts")
+    import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
     import rusting_tune  # noqa: E402
     left_out = " ".join(rusting_tune.LEFT_OUT.values()).split()
     source = ROOT + "/third_party/rustingstrata/src"
@@ -624,7 +627,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
         every = {n for p in glob.glob(source + "/**/*.rs", recursive=True) for n in re.findall(r'"STRATA_(\w+)"', open(p).read())}
         odd = sorted(n for n in every if not re.search("STRATA_" + n + r"\b", known) and not any(fnmatch.fnmatch(n, x) for x in left_out))
         check("tune: every setting of the engine is tried or left out for a reason", len(every) > 200 and not odd, str(odd))
-        both = sorted(x for x in left_out if "*" not in x and x in every and re.search('"STRATA_' + x + r'"\s*:', open(ROOT + "/scripts/rusting_tune.py").read()))
+        both = sorted(x for x in left_out if "*" not in x and x in every and re.search('"STRATA_' + x + r'"\s*:', open(ROOT + "/scripts/launchers/rusting_tune.py").read()))
         check("tune: nothing is tried and left out at once", not both, str(both))
     known += " " + " ".join("STRATA_" + x for x in left_out)
     names = {n for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch") for n in re.findall(r'^\+.*var(?:_os)?\("(STRATA_\w+)"\)', open(p).read(), re.M)}
@@ -654,7 +657,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
           and "goal    : 30 tok/s writing and 300 reading: reached" in out, out)
     state = d + "/state/tune-state.json"
     check("tune: a finished run is not used again", json.load(open(state))["done"] is True and "going on" not in rusting("tune", "--quick", "--tokens", "8", "--fill", "0", **fast)[1], out)
-    p = subprocess.Popen([sys.executable, ROOT + "/scripts/rusting.py", "tune", "--tokens", "8"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(base, **fast))
+    p = subprocess.Popen([sys.executable, ROOT + "/scripts/launchers/rusting.py", "tune", "--tokens", "8"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(base, **fast))
     seen = []
     for text in p.stdout:
         seen.append(text)
@@ -717,6 +720,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     code, out = rusting("check", UNSTEADY="1", **fast)
     check("check: a PC that does not repeat its answers", code == 0 and "cannot tell" in out, out)
     probe = """import sys; sys.path.insert(0, %r)
+import script_folders
 import rusting as R, rusting_tune as T
 T.pools.this_pc = lambda: ({0: 6144}, 2, [])
 for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
@@ -729,7 +733,7 @@ for lib in ("/", __file__ if "__file__" in globals() else sys.executable):
     r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(os.environ, RUSTING_DIR=d + "/probe"))
     check("tune tries one board and all of them, and only with their library", r.stdout.startswith("FPGA    : 2 board(s) here, not tried") and "1 FPGA board computes" in r.stdout
           and "2 FPGA boards compute " in r.stdout and re.search(r"'no gain': \[1[^\]]*\b25\b", r.stdout), r.stdout + r.stderr)
-    source = open(ROOT + "/scripts/rusting_tune.py").read()
+    source = open(ROOT + "/scripts/launchers/rusting_tune.py").read()
     check("... with the warning about the answers", "offer=WORSE" in source and "answers can get worse" in source)
     code, out = rusting("run", "--boards", "2", "--dry-run", **fast)
     check("--boards: the library and the boards", code == 0 and "libbun-engine-experts.so" in out and "BUN_ENGINE_FPGA='--fpga --fpga-cards 2'" in out, out)

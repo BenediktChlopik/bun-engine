@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of scripts/share.py and scripts/remote.py without a card or a model: a pool, another PC that lends its card, and somebody who starts a game
+"""Check of scripts/servers/share.py and scripts/pool/remote.py without a card or a model: a pool, another PC that lends its card, and somebody who starts a game
 there. Both PCs are this one; nvidia-smi and the engines are stand-ins. python3 tests/checks/share_check.py"""
 import json
 import os
@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = HERE + "/../../scripts"
 sys.path.insert(0, SCRIPTS)
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 
 if sys.argv[1:2] == ["--smi"]:  # nvidia-smi: the programs on the card are in a file
     d, args = os.environ["FAKE"], sys.argv[2:]
@@ -156,8 +157,8 @@ with tempfile.TemporaryDirectory() as d:
     with open(d + "/clock", "w") as f:
         f.write("210")
     programs((os.getpid(), 40, 900, "firefox-bin"), (1, 60, 2500, "Hyprland"))
-    lend = start("share", SCRIPTS + "/share.py", "run", "--engine", "rusting", "--port", str(there), "--after", "0.02", "--grace", "0", "--every", "0.3", WHERE="far", USERS_FILE=d + "/keys")
-    pool = start("pool", SCRIPTS + "/pools.py", "up", d + "/pools.json", WHERE="near", USERS_FILE=d + "/none")
+    lend = start("share", SCRIPTS + "/servers/share.py", "run", "--engine", "rusting", "--port", str(there), "--after", "0.02", "--grace", "0", "--every", "0.3", WHERE="far", USERS_FILE=d + "/keys")
+    pool = start("pool", SCRIPTS + "/pool/pools.py", "up", d + "/pools.json", WHERE="near", USERS_FILE=d + "/none")
     steam = None
     try:
         check("a desktop does not count as a game: the model is loaded", until(lambda: card() == "ready"), text("share"))
@@ -187,12 +188,12 @@ with tempfile.TemporaryDirectory() as d:
               and "blender" in text("share") and say(stream=False)[0] == "near0", text("share"))
         programs()
         until(lambda: card() == "ready")
-        asked = subprocess.run([sys.executable, SCRIPTS + "/share.py", "play", sys.executable, "-c", "import json; print(json.load(open(%r))['card'])" % (d + "/share/state.json")], env=base, capture_output=True, text=True)
+        asked = subprocess.run([sys.executable, SCRIPTS + "/servers/share.py", "play", sys.executable, "-c", "import json; print(json.load(open(%r))['card'])" % (d + "/share/state.json")], env=base, capture_output=True, text=True)
         check("\"share play\": the card is free before the game starts", asked.stdout.strip() == "busy", asked.stdout + asked.stderr + text("share"))
         until(lambda: card() == "ready")
-        subprocess.run([sys.executable, SCRIPTS + "/share.py", "pause"], env=base, stdout=subprocess.DEVNULL)
+        subprocess.run([sys.executable, SCRIPTS + "/servers/share.py", "pause"], env=base, stdout=subprocess.DEVNULL)
         paused = until(lambda: card() == "busy")
-        subprocess.run([sys.executable, SCRIPTS + "/share.py", "resume"], env=base, stdout=subprocess.DEVNULL)
+        subprocess.run([sys.executable, SCRIPTS + "/servers/share.py", "resume"], env=base, stdout=subprocess.DEVNULL)
         check("pause and resume by hand", paused and until(lambda: card() == "ready"), text("share"))
         until(lambda: say()[0] == "far0")
         got = say(lambda n: n == 4 and lend.kill())

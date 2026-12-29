@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of scripts/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/checks/pools_check.py"""
+"""Check of scripts/pool/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/checks/pools_check.py"""
 import json
 import os
 import select
@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE + "/../../scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 
 if sys.argv[1:2] == ["--fake"]:  # a stand-in engine: says which pool it is and what it was given
     args = sys.argv[2:]
@@ -144,7 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if len(pools.dual.cores()) < 2:
         print("skip  up: needs two physical cores")
     else:
-        p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pool/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
         try:
             url = "http://127.0.0.1:%d" % port
 
@@ -317,7 +318,7 @@ with tempfile.TemporaryDirectory() as tmp:
         f.write("#!/bin/sh\necho 0, 6144\n")
     os.chmod(tmp + "/nvidia-smi", 0o755)
     env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], USERS_FILE=tmp + "/none", POOLS_LAUNCH="%s %s --fake" % (sys.executable, os.path.abspath(__file__)))
-    p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, HERE + "/../../scripts/pool/pools.py", "up", path], env=env, stdout=subprocess.PIPE, text=True)
     url = "http://127.0.0.1:%d" % port
 
     def post(model, **more):

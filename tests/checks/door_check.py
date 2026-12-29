@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/door.py between made-up programs and a stand-in for the engine: what goes through unchanged, a request that comes while the engine loads or is away, an engine
+"""scripts/servers/door.py between made-up programs and a stand-in for the engine: what goes through unchanged, a request that comes while the engine loads or is away, an engine
 that dies before and after its first byte, a program that hangs up, tasks of "later" that give way, and who gets in. No engine, no model, no network beyond 127.0.0.1."""
 import contextlib
 import json

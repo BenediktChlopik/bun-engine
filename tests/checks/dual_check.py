@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/dual.py and "bench --with" against two stand-in servers. No model, GPU or board needed."""
+"""scripts/launchers/dual.py and "bench --with" against two stand-in servers. No model, GPU or board needed."""
 import importlib.util
 import json
 import os
@@ -51,7 +51,7 @@ def serve(kind, args):
 def dual(d, *args, **env):
     me = "%s %s --serve " % (sys.executable, os.path.abspath(__file__))
     e = dict(os.environ, CARDS="4", DUAL_TEST_DIR=d, DUAL_GPU_LAUNCH=me + "gpu", DUAL_BOARD_LAUNCH=me + "board", PYTHONDONTWRITEBYTECODE="1", **env)
-    return subprocess.Popen([sys.executable, SCRIPTS + "/dual.py", *args], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return subprocess.Popen([sys.executable, SCRIPTS + "/launchers/dual.py", *args], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def until(cond):
@@ -69,8 +69,7 @@ def main():
         print("[%s] %s" % ("PASS" if ok else "FAIL", name))
 
     sys.dont_write_bytecode = True
-    sys.path.insert(0, SCRIPTS)  # dual.py takes ports.py from there
-    spec = importlib.util.spec_from_file_location("dual", SCRIPTS + "/dual.py")
+    spec = importlib.util.spec_from_file_location("dual", SCRIPTS + "/launchers/dual.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     two_sockets = [(0, [0, 4]), (0, [1, 5]), (1, [2, 6]), (1, [3, 7])]
@@ -79,7 +78,7 @@ def main():
 
     ports = "--port", "18480", "--board-port", "18481"
     urls = "http://127.0.0.1:18480", "http://127.0.0.1:18481"
-    p = subprocess.run([sys.executable, SCRIPTS + "/dual.py"], env=dict(os.environ, CARDS="0"), capture_output=True, text=True)
+    p = subprocess.run([sys.executable, SCRIPTS + "/launchers/dual.py"], env=dict(os.environ, CARDS="0"), capture_output=True, text=True)
     check("refuses to start without a board", p.returncode != 0 and "no board" in p.stderr)
     if len(m.cores()) < 2:
         print("[SKIP] the rest needs two physical cores")

@@ -11,7 +11,7 @@ qwen   Strata, after "strata setup" (with runs/strata/start-tuned.sh of "strata 
        the window in 4 bits (--kv q4_0), all experts copied into RAM (--ram all) and 2 requests at once; after "strata build" also with
        our own build of the engine, to compare; after "build" and "download UD-IQ3_XXS" also llama.cpp on the same model, with and
        without tandem.cpp's changes, and after "rusting build" RustingStrata. The last row runs Strata with its own clocks on: where the time goes.
-       The fastest engine is noted for "bun-engine start qwen" (scripts/engine_choice.py)
+       The fastest engine is noted for "bun-engine start qwen" (scripts/launchers/engine_choice.py)
        The report has the most RAM and swap in use during each setting. One card alone: -- --main N --helpers none
        (N as nvidia-smi counts); MEASURE_DIR=FOLDER keeps one report per card
 rusting  RustingStrata on one card, after "rusting build": the settings of "rusting tune" if it has run, plain, the 4-bit KV cache, MTP drafts, context drafts, --fast, --fast
@@ -37,6 +37,7 @@ import threading
 import urllib.request
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/scripts"]
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import rusting  # noqa: E402
 import rusting_tune  # noqa: E402
 from bench_tps import TASKS, crowd, environment, summary  # noqa: E402

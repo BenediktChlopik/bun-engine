@@ -99,7 +99,7 @@ Batching users into the shared pass is the best FPGA use for sharing: 4 boards g
 | GPU computes hot experts | large: resident CUDA kernel, mailboxes (board side simulated) | high: GPU latency assumed; GPU also drafts and prefills in 6 GB | exchange latency, VRAM |
 | Layer pipeline / mixed roles / expert-parallel / 16 tokens | medium to large | not worth building | see above |
 | Prefill on GPU, decode on boards | medium: state export/import both ways | medium: GPU needs trunk weights in VRAM too | VRAM, PCIe |
-| Strata `parallel` (software) | hours: `strata run --parallel 2` already passes it through ([strata.py](../../scripts/strata.py)) | low | 6 GB VRAM, CPU experts |
+| Strata `parallel` (software) | hours: `strata run --parallel 2` already passes it through ([strata.py](../../scripts/launchers/strata.py)) | low | 6 GB VRAM, CPU experts |
 
 - Ranking for sharing: (1) Strata `parallel 2` today, mainly for latency; (2) `dual --strata` for a second independent request with one board; (3) if the new core is built, design multi-user state slots in from the start; 4 slots is the sweet spot.
 - The repo's README line "Two people today: Strata --parallel 2, gain not known" can now cite published numbers; the gain on 6 GB cards is still unmeasured.
@@ -118,7 +118,7 @@ Muse is where FPGA sharing is cheapest and relatively largest: today's bitstream
 ### Cited Findings
 - Dense, 52 layers, 15.7 GB Q4_K; the boards compute feed-forward layers and "a board computes 1 to 4 tokens in the same time"; `--dflash` not estimated — [docs/muse.md](../../docs/muse.md)
 - [simulated] 5 real-size layers with 1, 2, 4 boards gave 16 of 16 tokens equal to llama.cpp — [docs/muse.md](../../docs/muse.md)
-- `scripts/muse.py` starts the server with `-np 1` — [muse.py](../../scripts/muse.py)
+- `scripts/launchers/muse.py` starts the server with `-np 1` — [muse.py](../../scripts/launchers/muse.py)
 - [estimated, own, rough: boards without CPU share, GPU time x1.2-1.6 for a batch of 4, CPU-only layers x2] total tok/s 1 user -> 4 users: 1 board 3.0-3.5 -> 8.8-11.7; 2 boards 5.5-5.6 -> 18.8-21.1; 3 boards 7.1-7.3 -> 23.3-27.0; 4 boards 8.4-8.5 -> 26.5-31.4 (per user 6.6-7.8).
 - [estimated, very rough] All of Muse on a new-core-like design, 4 boards: one pass over 15.7 GB takes about 108 ms (15.7e9 / (4 x 36.3e9)), so about 9 tok/s alone and at most about 70 total with 8 tokens per pass. Needs about 3.7 GiB per board for weights before KV, and a dense-attention unit that nc does not have.
 

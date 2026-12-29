@@ -1,0 +1,265 @@
+"""A model of the pool that also runs on another PC ("remote" in runs/pools.json; there: bin/bun-engine share, scripts/servers/share.py).
+
+Requests go to that PC while its card is free, else to the model on this one. An answer that breaks off there because somebody starts a game goes
+on here: from the start if the client has seen no text of it yet, else from the place where it stopped.
+"""
+import collections
+import http.client
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import users  # hung-up clients
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+KEYS = os.environ.get("REMOTE_KEYS") or ROOT + "/runs/remote-keys.json"  # {address: key}, not in pools.json, which people show each other
+TEXT = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")
+PART = 4096  # characters
+# A chat that this PC has read already has to be read again over there. That is worth it at once up to FREE characters (about 8,000 tokens); every answer
+# that stays here for this reason adds WORTH, so that a long chat moves too if it goes on (both are estimates for a GTX 1660 and an RTX 3060)
+FREE, WORTH = 32000, 16000
+GO_ON = ("Your last message was cut off by a technical fault. Continue it from the exact place where it stopped: start with the next word, repeat nothing "
+         "and do not mention the interruption.")
+
+
+def load_keys():
+    try:
+        with open(KEYS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_key(url, key):
+    keys = dict(load_keys(), **{url: key})
+    os.makedirs(os.path.dirname(os.path.abspath(KEYS)), exist_ok=True)
+    with open(os.open(KEYS + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(keys, f)
+    os.replace(KEYS + ".new", KEYS)
+
+
+def split(url):
+    """(host, port) of http://HOST[:PORT], or None"""
+    try:
+        u = urllib.parse.urlsplit(url)
+        return (u.hostname, u.port or 8100) if u.scheme == "http" and u.hostname and not u.path.strip("/") and not u.query and not u.username else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def ask(url, path, key=None, timeout=3):
+    """(status, JSON) of a GET; OSError if nothing answers"""
+    c = http.client.HTTPConnection(*split(url), timeout=timeout)
+    try:
+        c.request("GET", path, headers={"Authorization": "Bearer " + key} if key else {})
+        r = c.getresponse()
+        return r.status, json.loads(r.read() or b"{}")
+    except (http.client.HTTPException, ValueError) as e:
+        raise OSError(str(e))
+    finally:
+        c.close()
+
+
+def parts(body):
+    """what the model has to read, in pieces: two requests of one chat begin with the same ones"""
+    chat = body.get("messages", body.get("input", body.get("prompt")))
+    if isinstance(chat, str):
+        return [chat[i:i + PART] for i in range(0, len(chat), PART)]
+    first = [json.dumps(body[k]) for k in ("system", "tools") if body.get(k)]
+    return first + [json.dumps(m) for m in chat] if isinstance(chat, list) else []
+
+
+def unread(chat, before):
+    """characters of a request that none of the earlier ones began with"""
+    most = 0
+    for old in before:
+        same = 0
+        for a, b in zip(old, chat):
+            if a != b:
+                break
+            same += len(a)
+        most = max(most, same)
+    return sum(map(len, chat)) - most
+
+
+class ClientGone(Exception):
+    pass
+
+
+class Heard:
+    """reads along in a streamed answer: what the client has of it, and whether it is complete"""
+
+    def __init__(self, path):
+        self.path, self.text, self.steps, self.done, self.fixed = path, "", 0, False, False  # fixed: something that cannot be continued
+
+    def add(self, line):
+        if not line.startswith(b"data:"):
+            return
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            self.done = True
+            return
+        try:
+            v = json.loads(data)
+        except ValueError:
+            return
+        if not isinstance(v, dict):
+            return
+        kind = v.get("type") or ""
+        if kind in ("message_stop", "response.completed", "response.incomplete", "response.failed"):
+            self.done = True
+        elif kind.endswith("delta") or kind in ("content_block_start", "response.output_item.added"):
+            self.fixed = True
+        for c in v.get("choices") or []:
+            delta = c.get("delta") or {}
+            more = delta.get("content") or c.get("text") or ""
+            self.text += more if isinstance(more, str) else ""
+            self.steps += bool(more or delta.get("reasoning_content"))
+            self.fixed |= bool(delta.get("tool_calls") or c.get("index"))
+            self.done |= bool(c.get("finish_reason"))
+
+    def rest(self, body):
+        """the request that brings the missing part, or None"""
+        if not self.text and not self.fixed:
+            return body  # at most thoughts were sent: once more from the start
+        if self.fixed or any(body.get(k) for k in ("response_format", "grammar", "json_schema")):
+            return None
+        body = dict(body)
+        for k in ("max_tokens", "max_completion_tokens"):
+            if isinstance(body.get(k), int) and body[k] > 0:
+                body[k] = max(16, body[k] - self.steps)
+        if self.path == "/v1/completions" and isinstance(body.get("prompt"), str):
+            body["prompt"] += self.text
+        elif self.path == "/v1/chat/completions" and isinstance(body.get("messages"), list):
+            body["messages"] = body["messages"] + [{"role": "assistant", "content": self.text}, {"role": "user", "content": GO_ON}]
+            body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=False)
+        else:
+            return None
+        return body
+
+
+class Remote:
+    """the same model on another PC"""
+
+    def __init__(self, name, url, say=print):
+        self.name, self.url, self.say = name, url, say
+        self.state, self.slots, self.running = "asking", 1, 0  # state: ready, busy, freeing, waiting, loading; unreachable, wrong key
+        self.there, self.here = collections.deque(maxlen=4), collections.deque(maxlen=4)  # what each PC read last
+        self.kept = 0
+        self.lock, self.open, self.closed = threading.Lock(), set(), False
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def set(self, state):
+        if state != self.state:
+            self.state = state
+            self.say("%-8s: %s: %s" % (self.name, self.url, {"ready": "its card is free, requests go there", "busy": "its card is needed there, requests stay here",
+                     "wrong key": "it does not take our key: bin/bun-engine pool remote %s %s --key KEY" % (self.name, self.url)}.get(state, state)), flush=True)
+
+    def watch(self):
+        silent, tried = 0, None
+        while not self.closed:
+            try:
+                now = ask(self.url, "/health")[1]
+                silent = 0
+                key = load_keys().get(self.url)
+                if tried != key or self.state in ("wrong key", "unreachable", "asking"):
+                    tried, ok = key, ask(self.url, "/v1/models", key)[0] != 401
+                if not ok:
+                    self.set("wrong key")
+                else:
+                    self.slots = max(1, now.get("slots") or 1)
+                    self.set(str(now.get("card") or "ready"))
+            except OSError:
+                silent += 1
+                if silent >= 3:
+                    self.set("unreachable")
+                    with self.lock:  # switched off or asleep: a running answer would wait for ever
+                        for s in self.open:
+                            try:
+                                s.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass
+            time.sleep(1)
+
+    def first(self, body, here):
+        """is the other PC to answer this request? here: how many this one works on, None if its model is not ready"""
+        chat = parts(body)
+        go = self.state == "ready"
+        if go and here is not None:
+            with self.lock:
+                again = unread(chat, self.there) - unread(chat, self.here)
+                if self.running >= self.slots and here < self.running:
+                    go = False  # it has enough to do, and this one is idle
+                elif again > FREE + self.kept:
+                    self.kept += WORTH
+                    go = False
+        with self.lock:
+            (self.there if go else self.here).append(chat)
+            if go:
+                self.kept = 0
+        return go
+
+    def answer(self, to, path, body):
+        """gives the request to the other PC and the answer to the client. None: done; else (request for the model here or None, are the headers sent?)"""
+        heard, started, sock = Heard(path), False, None
+        c = http.client.HTTPConnection(*split(self.url), timeout=5)
+
+        def send(work, *a):
+            try:
+                work(*a)
+            except OSError:
+                raise ClientGone
+
+        with self.lock:
+            self.running += 1
+        try:
+            c.connect()
+            sock = c.sock
+            sock.settimeout(3600)
+            with self.lock:
+                self.open.add(sock)
+            c.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + load_keys().get(self.url, "")})
+            r = users.answer_for(to.connection, c)
+            if not r:
+                return None
+            if r.status != 200:
+                return body, False
+            kind = r.getheader("Content-Type", "application/json")
+            if body.get("stream") is not True:
+                data = r.read()
+                json.loads(data)  # cut off: not JSON
+                send(to.head, kind)
+                send(to.wfile.write, data)
+                return None
+            while line := r.readline():
+                if not line.endswith(b"\n"):
+                    break
+                if not started:
+                    send(to.head, kind)
+                    started = True
+                send(to.wfile.write, line)
+                if line == b"\n":
+                    send(to.wfile.flush)
+                heard.add(line)
+            if heard.done:
+                return None
+        except ClientGone:
+            return None
+        except (OSError, http.client.HTTPException, ValueError):
+            if heard.done:
+                return None
+        finally:
+            with self.lock:
+                self.running -= 1
+                self.open.discard(sock)
+            c.close()
+        self.say("%-8s: %s broke off, this PC goes on" % (self.name, self.url), flush=True)
+        with self.lock:
+            self.here.append(parts(body))
+        return heard.rest(body), started

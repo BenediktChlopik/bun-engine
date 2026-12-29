@@ -11,6 +11,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__)) + "/rusting_kernels"
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import engines  # noqa: E402
 
 TABLES = (("unsigned long long", "iq2xs_grid"), ("unsigned long long", "iq2xxs_grid"), ("unsigned long long", "iq2s_grid"), ("unsigned long long", "iq1s_grid"),

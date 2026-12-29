@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 tmp = tempfile.mkdtemp()
 os.environ.update(RUSTING_DIR=tmp, TUNE_VMSTAT=tmp + "/vmstat")
 import rusting_tune as T  # noqa: E402

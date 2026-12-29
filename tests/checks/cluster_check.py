@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/cluster.py end to end: two CPU RPC servers stand in for the GPUs, a mock board for the FPGA; greedy tokens vs. llama.cpp alone.
+"""scripts/launchers/cluster.py end to end: two CPU RPC servers stand in for the GPUs, a mock board for the FPGA; greedy tokens vs. llama.cpp alone.
 
 usage: cluster_check.py --bin LLAMA_BIN --plugin SO --model MODEL.gguf --tokens PROMPT.json [--n 16] [--vram RPC0=2100,RPC1=2700] [--board-layers 2] [--mtp] [--cache | --fixed | --misses]
                         [--env NAME=VALUE ...] [--fault fail|hot]
@@ -84,7 +84,7 @@ ref, prob, _ = run("alone", [o.bin + "/llama-server", "-m", o.model, "-cmoe", "-
 workers = [subprocess.Popen([o.bin + "/ggml-rpc-server", "-H", "127.0.0.1", "-p", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for p in ("18071", "18072")]
 try:
     time.sleep(2)
-    cmd = [sys.executable, here + "/../../scripts/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "0" if o.fixed else "1", "--threads", "2",
+    cmd = [sys.executable, here + "/../../scripts/launchers/cluster.py", "--bin", o.bin, "--model", o.model, "--plugin", os.path.abspath(o.plugin), "--cards", "0" if o.fixed else "1", "--threads", "2",
            "--rpc", "127.0.0.1:18071,127.0.0.1:18072", "--main", "RPC1", "--vram", o.vram, "--board-layers", o.board_layers, "--ctx", str(512 * o.users), "--users", str(o.users), "--ub", "64", "--port", "18096"]
     cmd += ["--mtp"] * o.mtp + ["--experts", "cache"] * o.cache + ["--experts", "misses" if o.misses else "main" if o.fixed else "place"] * (not o.cache) + ["--"] + small
     env = dict(clean, BUN_ENGINE_FPGA="--fpga-mock", **dict(x.split("=", 1) for x in o.env))

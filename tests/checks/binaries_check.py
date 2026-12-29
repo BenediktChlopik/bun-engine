@@ -54,12 +54,12 @@ with tempfile.TemporaryDirectory() as d:
     def build(pc, text="#!/bin/sh\necho rustingstrata 1.9.1\n", **change):
         """a finished build there, as "rusting build --any-cpu" leaves it"""
         script(engine(pc), text)
-        code = ("import json, sys; sys.path.insert(0, %r); import binaries as b; b.write_note('rusting', True); p = b.ENGINES['rusting']['folder'] + '/' + b.NOTE; "
+        code = ("import json, sys; sys.path.insert(0, %r); import script_folders; import binaries as b; b.write_note('rusting', True); p = b.ENGINES['rusting']['folder'] + '/' + b.NOTE; "
                 "n = json.load(open(p)); n.update(json.loads(sys.argv[1])); json.dump(n, open(p, 'w'))" % (ROOT + "/scripts"))
         subprocess.run([sys.executable, "-c", code, json.dumps(change)], env=dict(env, RUSTING_DIR=d + "/" + pc), check=True)
 
     def python(code, *args, pc="here"):
-        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import binaries as b; " % (ROOT + "/scripts") + code, *args],
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import script_folders; import binaries as b; " % (ROOT + "/scripts") + code, *args],
                            env=dict(env, RUSTING_DIR=d + "/" + pc), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return r.returncode, r.stdout.decode(errors="replace")
 
@@ -117,7 +117,7 @@ b.build("rusting", compile, %r)""" % again)
     code, out = python('b.refresh("rusting")', )
     check("a PC you named counts as yours: its build is taken", code == 0 and os.path.isfile(engine("here")), out)
     os.remove(engine("here"))
-    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import binaries as b; b.refresh('rusting')" % (ROOT + "/scripts")],
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import script_folders; import binaries as b; b.refresh('rusting')" % (ROOT + "/scripts")],
                        env=dict(env, RUSTING_DIR=d + "/here", BUN_ENGINE_TAKE_BUILDS="0"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     check("BUN_ENGINE_TAKE_BUILDS=0: from nobody", r.returncode == 0 and b"takes no build of another" in r.stdout and not os.path.isfile(engine("here")), r.stdout)
     code, out = rusting_build()

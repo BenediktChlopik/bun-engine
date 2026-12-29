@@ -138,7 +138,7 @@ def run(name, cmd, asks=1, n=100):
 
 
 def muse(name, options, asks=1):
-    cmd = [sys.executable, HERE + "/../../scripts/muse.py", "--bin", o.bin, "--model", model, "--plugin", "none", "--cards", "0", "--threads", "2",
+    cmd = [sys.executable, HERE + "/../../scripts/launchers/muse.py", "--bin", o.bin, "--model", model, "--plugin", "none", "--cards", "0", "--threads", "2",
            "--rpc", "127.0.0.1:" + RPC, "--ctx", "1024", "--ub", "64", "--kv", "f16", "--port", str(PORT), "--no-ngram"] + options + ["--", "--cache-ram", "0"]
     out, log = run(name, cmd, asks)
     same = all(tok == want for tok, _, _ in out)

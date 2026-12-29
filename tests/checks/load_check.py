@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as d:
     env = dict(os.environ, PATH=d + ":" + os.environ["PATH"])
 
     def load(*args, **more):
-        r = subprocess.run([sys.executable, ROOT + "/scripts/rusting.py", "load", *args], capture_output=True, text=True, env=dict(env, **more), timeout=120)
+        r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting.py", "load", *args], capture_output=True, text=True, env=dict(env, **more), timeout=120)
         return r.returncode, r.stdout + r.stderr
 
     s, seen = server(1)

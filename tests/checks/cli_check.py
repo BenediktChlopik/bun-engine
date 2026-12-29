@@ -286,6 +286,7 @@ def service_checks(d, env, cli):
         cli("web", "uninstall", **more)
         cli("stop", **more)
     sys.path.insert(0, ROOT + "/scripts")
+    import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
     import web
     import web_service
     check("web: only private addresses, and those of a VPN", [web.at_home(x) for x in ("192.168.1.5", "10.0.0.1", "127.0.0.1", "100.100.1.1", "8.8.8.8")] == [True] * 4 + [False])
@@ -296,6 +297,7 @@ def service_checks(d, env, cli):
 def live_checks():
     """what the engines say about a running request, in one form"""
     sys.path.insert(0, ROOT + "/scripts")
+    import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
     import live
     answers = {}
 
@@ -640,18 +642,18 @@ def terminal_checks(d, env, cli, started):
         f.write('#!/bin/sh\necho "args: $*"\ngrep SigIgn /proc/$$/status\n')
     os.chmod(f.name, 0o755)
     path = d + "/path:" + env["PATH"]
-    for words, want in ((["strata", "run", "--fill", "2000", "--", "-x"], "scripts/strata.py run --fill 2000 -- -x"),
-                        (["rusting", "run", "--fast", "-h"], "scripts/rusting.py run --fast -h"),
-                        (["pools", "plan", "a.json"], "scripts/pools.py plan a.json"),
-                        (["serve", "--users", "2"], "scripts/users.py serve --users 2"),
-                        (["muse", "--users", "2", "--glimmer15"], "scripts/glimmer15.py run --users 2")):
+    for words, want in ((["strata", "run", "--fill", "2000", "--", "-x"], "scripts/launchers/strata.py run --fill 2000 -- -x"),
+                        (["rusting", "run", "--fast", "-h"], "scripts/launchers/rusting.py run --fast -h"),
+                        (["pools", "plan", "a.json"], "scripts/pool/pools.py plan a.json"),
+                        (["serve", "--users", "2"], "scripts/servers/users.py serve --users 2"),
+                        (["muse", "--users", "2", "--glimmer15"], "scripts/launchers/glimmer15.py run --users 2")):
         r = cli(*words, PATH=path, CARDS="0")
         lines = r.stdout.splitlines()
         check(words[0] + ": the words go on as they are", r.returncode == 0 and lines[0].endswith("/" + want), r.stdout + r.stderr)
-    for words, want in ((["build", "rusting", "--again"], "scripts/rusting.py build --again"), (["tune", "strata", "--quick"], "scripts/strata.py tune --quick"),
-                        (["check", "rusting"], "scripts/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/tune.py --ctx 9"),
-                        (["glimmer15", "build"], "scripts/glimmer15.py build"), (["build", "glimmer15"], "scripts/glimmer15.py build"),
-                        (["fpga", "pack", "--x"], "scripts/board.py pack --x"), (["llama.cpp", "tune"], "scripts/tune.py")):
+    for words, want in ((["build", "rusting", "--again"], "scripts/launchers/rusting.py build --again"), (["tune", "strata", "--quick"], "scripts/launchers/strata.py tune --quick"),
+                        (["check", "rusting"], "scripts/launchers/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/launchers/tune.py --ctx 9"),
+                        (["glimmer15", "build"], "scripts/launchers/glimmer15.py build"), (["build", "glimmer15"], "scripts/launchers/glimmer15.py build"),
+                        (["fpga", "pack", "--x"], "scripts/launchers/board.py pack --x"), (["llama.cpp", "tune"], "scripts/launchers/tune.py")):
         r = cli(*words, PATH=path, CARDS="0")
         check("engines: \"%s\"" % " ".join(words), r.returncode == 0 and r.stdout.splitlines()[:1] and r.stdout.splitlines()[0].endswith("/" + want), r.stdout + r.stderr)
     for tool in ("clang++", "cmake", "ninja", "ctest"):  # stand in for the compiler

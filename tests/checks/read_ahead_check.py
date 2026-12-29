@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/read_ahead.py between a made-up program and a stand-in for the engine: what goes through, what is learned from a chat, when the
+"""scripts/servers/read_ahead.py between a made-up program and a stand-in for the engine: what goes through, what is learned from a chat, when the
 engine is sent a guess and that the guess is the very request the program sends next, that a request of the program ends the reading ahead,
 that wrong guesses stop the guessing, and that no file outside --files is opened. No engine, no model, no network beyond 127.0.0.1."""
 import http.client
@@ -16,6 +16,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import read_ahead as A  # noqa: E402
 
 failed = []

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Several people at the same time.
 
-users_check.py                              the gate of scripts/users.py in front of a stand-in server: keys, turns, closed paths, hang-ups
+users_check.py                              the gate of scripts/servers/users.py in front of a stand-in server: keys, turns, closed paths, hang-ups
 users_check.py --bin LLAMA_BIN --model M    also the engine patch: two answers run while a third person's long prompt is read, with and without it
 """
 import argparse
@@ -19,7 +19,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-USERS = os.path.join(HERE, "..", "..", "scripts", "users.py")
+USERS = os.path.join(HERE, "..", "..", "scripts", "servers", "users.py")
 
 
 def stand_in(args):

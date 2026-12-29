@@ -1,6 +1,6 @@
 # Ternary models from Hugging Face
 
-`bin/bun-engine ternary` ([`scripts/ternary.py`](../scripts/ternary.py)) runs ternary GGUF files with the llama.cpp of
+`bin/bun-engine ternary` ([`scripts/launchers/ternary.py`](../scripts/launchers/ternary.py)) runs ternary GGUF files with the llama.cpp of
 this repository. It does not use the host engine `third_party/tritfabric/host/`, which still loads AitherZeal v2 only, and it does not use the FPGA boards.
 
 ```bash

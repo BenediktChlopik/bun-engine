@@ -27,7 +27,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 - **RustingStrata-Patches 25 bis 51** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 - **Muse auf RustingStrata**, auch nicht mit einem kleinen Modell.
-- **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
+- **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/launchers/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
 - **llama.cpp `fb89eb95f8`:** 14 CUDA-Dateien kompilieren mit CUDA 13.1 (sm_75, sm_80), der IQ3-Kernel rechnet bitgleich. Der ganze Build wurde bei 183 von 219 Schritten abgebrochen, ohne Fehler bis dahin. Nicht gelinkt, nicht gestartet.
 - **Strata-Patches 07 bis 09** (GTX 16): Wirkung auf der Karte nicht gemessen. Ebenso alles mit FPGA-Boards.
 
@@ -35,7 +35,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 | Issue | Ergebnis | Wo |
 |---|---|---|
-| #46, 403 im LAN | Launcher gibt der Engine die eigenen Namen und Adressen mit. Am Server geprüft: vorher 403, nachher 200, fremder Name weiter 403 | `own_names`, `network` in `scripts/rusting.py` |
+| #46, 403 im LAN | Launcher gibt der Engine die eigenen Namen und Adressen mit. Am Server geprüft: vorher 403, nachher 200, fremder Name weiter 403 | `own_names`, `network` in `scripts/launchers/rusting.py` |
 | #45, RTX 2060 | Zahlen in [docs/results.md](docs/results.md#rtx-2060-measured). `measure rusting` nimmt das getunte Fenster statt 16.384 Tokens; das war wohl der Grund, warum `mtp 1` (40,2) schneller aussah als getunt (35,4) | `benchmarks/measure.py` |
 | #43, Lesen „hängt“ | Kein Hänger: Die Engine meldet nur ganze Stücke. Die Anzeige läuft jetzt weiter, das Lesen ist gleich schnell | `patches/strata/10-reading-progress.patch` |
 | #42, llama.cpp-Update | 03, 04 und 12 bis 15 von Hand angepasst, 16 automatisch | `patches/llama.cpp/` |

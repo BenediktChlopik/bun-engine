@@ -120,7 +120,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). The RTX 2060 as a server: 447 and 27.1 tok/s, next turn 349 and 31.5.
   `--quick` tries what gained there: 1 and 2 drafts, up to 3 while the draft layer is 50 % sure, DraftBridge, experts that change places later, 85 MB of the window on the card. **With less than 24 GB of RAM** both runs start from the bigger prompt pieces that `rusting run` sets, not from the 512 tokens that were best with 31 GiB, `--quick` also lets experts change places four times as often (+3 % on a GTX 1660 SUPER with 16 GB), and no run tries to keep the experts in the file cache. `--fill 70000` measures behind as long a prompt.
 
-  What it leaves out, and why, is listed in [`rusting_tune.py`](../scripts/rusting_tune.py) (`LEFT_OUT`); a test compares that list with the engine's source.
+  What it leaves out, and why, is listed in [`rusting_tune.py`](../scripts/launchers/rusting_tune.py) (`LEFT_OUT`); a test compares that list with the engine's source.
 
   <a id="tune-report"></a>**Every run ends with a report to send back,** `runs/fieldtest/REPORT.md` (since 29 December): what this PC is, where a day of your server went (from its log) and the result of the tuning. A full run first measures what
   a report needs besides, about 40 minutes: the engine as it starts by itself, Strata on the same prompt if it is set up, how busy card, CPU and SSD are, whether the answers stay the same, and the tuned engine. By then the settings are written, so Ctrl-C

@@ -42,7 +42,7 @@ The other layouts lose. With 4 boards and code, a one-chat layer pipeline reache
 
 ## Muse: batching is the cheapest large win
 
-Muse is dense, 52 layers and about 15.7 GB as Q4_K, so every token reads nearly all of it ([model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B), [muse.md](../docs/muse.md)). GPUs keep attention, KV, output and 28 feed-forward layers; boards take the other 24. The core computes **1 to 4 tokens in the same board time**, yet the launcher passes `-np 1` ([muse.py](../scripts/muse.py)). Simulated boards matched llama.cpp on 16 of 16 tokens over five real-size layers; batched operation with several users is untested.
+Muse is dense, 52 layers and about 15.7 GB as Q4_K, so every token reads nearly all of it ([model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B), [muse.md](../docs/muse.md)). GPUs keep attention, KV, output and 28 feed-forward layers; boards take the other 24. The core computes **1 to 4 tokens in the same board time**, yet the launcher passes `-np 1` ([muse.py](../scripts/launchers/muse.py)). Simulated boards matched llama.cpp on 16 of 16 tokens over five real-size layers; batched operation with several users is untested.
 
 All figures are estimated, 16K, given for 2 / 3 / 4 boards. Unless marked, the CPU computes no share of the board layers. Per-user speed is the total divided by the number of users.
 

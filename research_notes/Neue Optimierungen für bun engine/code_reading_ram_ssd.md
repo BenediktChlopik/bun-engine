@@ -62,7 +62,7 @@ An expert is copied twice: page cache to a pinned ring of 64 MB, ring to card. T
 - **2,048 tokens use nearly all 256 experts of a layer** (`04-input-speed.md` rows 1-2), so the whole next layer can be asked for without knowing the router's choice.
 - **Gain of 7 (E):** 16 MB of row copies take about 2-3 ms, the shared expert about 1-3 ms (guess), 40 layers: 0.1-0.25 s of 4.5 s.
 - **Gain of 9 (E):** 5,000 pairs a layer on the CPU are 40 MB of results over PCIe, 2,048 summed rows 16 MB; 24 MB less at 12 GB/s = 2 ms a layer = 0.08 s a piece, plus about 100 MB a layer of new memory that is no longer zeroed. The 5,000 are an assumption (30 % of 16,384).
-- **`STRATA_CHUNK_MIN=512` costs little:** about 60 MB of the card, some 45 of 1,706 experts (E: 322 experts for 1,792 more tokens). The tuner tries it already (`scripts/rusting_tune.py:68`). On the server's day 88 of 231 reads had 128 to 511 new tokens (M, `README.md` "gtx-1660-server-day"); those above 256 would no longer move experts.
+- **`STRATA_CHUNK_MIN=512` costs little:** about 60 MB of the card, some 45 of 1,706 experts (E: 322 experts for 1,792 more tokens). The tuner tries it already (`scripts/launchers/rusting_tune.py:68`). On the server's day 88 of 231 reads had 128 to 511 new tokens (M, `README.md` "gtx-1660-server-day"); those above 256 would no longer move experts.
 
 ### Gaps
 - How many experts the CPU really takes on a Ryzen 5 2600 is not known; `cpu_frac` starts at 0.5.
@@ -123,8 +123,8 @@ One background thread asks for missed experts with `MADV_WILLNEED` in steps of 1
 A parked chat costs 66 MB plus about 5.2 KB a token in 4 bits. The oldest goes first, whatever it would cost to read again. A chat larger than `--cache-ram` is dropped without a visible message.
 
 ### Cited Findings
-- **Size (C):** recurrent state 66 MB (`RUSTING_PATCHES.md`), window 5,200 bytes a token in 4 bits (`scripts/rusting.py:220`): 100,000 tokens = 0.59 GB.
-- **Limit (C):** below 24 GiB the launcher gives `min(2048, max(256, what is left))` MB — `scripts/rusting.py:855`. By its own plan a PC with 15.5 GiB and a 6 GB card gets at most about 1,800 MB, and 256 MB if other programs hold 2 GiB (I: 16.0 - 4.2 + 0.3 = 12.1 GiB needed). 256 MB hold a chat of about 39,000 tokens.
+- **Size (C):** recurrent state 66 MB (`RUSTING_PATCHES.md`), window 5,200 bytes a token in 4 bits (`scripts/launchers/rusting.py:220`): 100,000 tokens = 0.59 GB.
+- **Limit (C):** below 24 GiB the launcher gives `min(2048, max(256, what is left))` MB — `scripts/launchers/rusting.py:855`. By its own plan a PC with 15.5 GiB and a 6 GB card gets at most about 1,800 MB, and 256 MB if other programs hold 2 GiB (I: 16.0 - 4.2 + 0.3 = 12.1 GiB needed). 256 MB hold a chat of about 39,000 tokens.
 - **Too large (C):** `if size > cap { ... return Ok(None) }`, told only at the detail level — `gpu_model.rs:4784-4787`. Without `--shelf` the chat is then read again in full.
 - **Eviction (C):** `while total > self.cache_ram && let Some(p) = self.parked.pop()`, newest first in the list — `:5183`. Checkpoints inside a chat share the limit; `save_branch` makes none when it is full (`:4829`).
 - **A side request (C):** with one slot, a title or summary parks the long chat (one full copy), then takes it back (second copy) and is parked itself with at least 66 MB.

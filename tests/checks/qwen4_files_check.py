@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/qwen4_files.py with made-up files in place of the downloads: where a file goes, the n-gram table beside it, the checksums, the
+"""scripts/launchers/qwen4_files.py with made-up files in place of the downloads: where a file goes, the n-gram table beside it, the checksums, the
 room on the disk. No network: the fetch() here writes a small file. And that "rusting model NAME" finds what was put there."""
 import hashlib
 import os
@@ -10,6 +10,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 import qwen4_files as Q  # noqa: E402
 
 failed = []
@@ -105,7 +106,7 @@ with tempfile.TemporaryDirectory() as d:
     there = d + "/q4/GSQ-RCO-IQ3_XXS-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-0000%d-of-00002.gguf"
     check("with Q4_MODELS the file goes beside the other quants, and Bantam's table is taken", got == there % 1 and len(fetched) == 1
           and os.path.samefile(there % 2, engram), "%s %s" % (got, fetched))
-    r = subprocess.run([sys.executable, ROOT + "/scripts/rusting.py", "model", "abliterated"], capture_output=True, text=True,
+    r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting.py", "model", "abliterated"], capture_output=True, text=True,
                        env=dict(os.environ, RUSTING_DIR=d + "/state", RUSTING_MODEL="/other/file.gguf"))
     check("\"rusting model abliterated\" names that file, also where RUSTING_MODEL names another", r.stdout.strip() == there % 1, r.stdout + r.stderr)
     Q.tables = tables

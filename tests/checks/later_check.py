@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/later.py with a stand-in for the engine behind the real front door: the list, a task that waits for quiet, gives way to a real request at once and begins again,
+"""scripts/servers/later.py with a stand-in for the engine behind the real front door: the list, a task that waits for quiet, gives way to a real request at once and begins again,
 one that the engine refuses, one that ends the engine, a crash. No engine, no model, no network beyond 127.0.0.1."""
 import json
 import os

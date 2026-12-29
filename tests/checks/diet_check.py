@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of scripts/diet.py without a model: the chat model and the embedding model are stand-ins. python3 tests/checks/diet_check.py"""
+"""Check of scripts/servers/diet.py without a model: the chat model and the embedding model are stand-ins. python3 tests/checks/diet_check.py"""
 import json
 import os
 import signal
@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-DIET = HERE + "/../../scripts/diet.py"
+DIET = HERE + "/../../scripts/servers/diet.py"
 SAME = {"harbour": "port", "docks": "port"}  # what the stand-in of the embedding model takes for the same thing
 
 

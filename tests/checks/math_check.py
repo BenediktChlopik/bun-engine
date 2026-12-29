@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/math_tool.py, math_core.py and math_jepa.py without Func-JEPA, its weights or a network.
+"""scripts/tools/math_tool.py, math_core.py and math_jepa.py without Func-JEPA, its weights or a network.
 
 SymPy is the real one. A small stand-in takes the place of Func-JEPA: it proposes right and wrong formulas on purpose. What is tested is that a
 wrong one never counts as a solution, that no text is run as a program, and the messages of the tool server. How often the real Func-JEPA
@@ -16,6 +16,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
 sys.dont_write_bytecode = True
 try:
     import sympy as sp
@@ -213,7 +214,7 @@ def processes(folder):
             f.write(text)
     os.environ["PYTHONPATH"] = folder
     try:
-        command = [sys.executable, ROOT + "/scripts/math_jepa.py"]
+        command = [sys.executable, ROOT + "/scripts/tools/math_jepa.py"]
         with tool.Jepa(command + ["weights"]) as jepa:
             q = {"op": "integrate", "expr": "2*x*exp(cos(x))*cos(x^2) - exp(cos(x))*sin(x)*sin(x^2)"}
             out = tool.solve(q, jepa)
@@ -260,7 +261,7 @@ def server():
     assert tool.reply([1], None)["error"]["code"] == -32600
     lines = ['{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}', '{"jsonrpc":"2.0","method":"notifications/initialized"}', "nonsense",
              '{"jsonrpc":"2.0","id":"b","method":"tools/call","params":{"name":"math","arguments":{"op":"derive","expr":"x^2"}}}']
-    done = subprocess.run([sys.executable, ROOT + "/scripts/math_tool.py", "mcp", "--no-jepa"], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, ROOT + "/scripts/tools/math_tool.py", "mcp", "--no-jepa"], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
     got = [json.loads(line) for line in done.stdout.splitlines()]
     assert [g["id"] for g in got] == [1, None, "b"] and "2*x" in got[2]["result"]["content"][0]["text"], (got, done.stderr)
 

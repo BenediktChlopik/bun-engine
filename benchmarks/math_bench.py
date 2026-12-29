@@ -3,7 +3,7 @@
 
   alone      the model answers at once
   thinking   the model thinks first (up to 4096 tokens)
-  tool       the model may call "math" (SymPy, Func-JEPA; scripts/math_tool.py) and answers at once
+  tool       the model may call "math" (SymPy, Func-JEPA; scripts/tools/math_tool.py) and answers at once
 
 SymPy marks the answers, the same way for all three: an antiderivative by its derivative, the rest against the known result. Three of the
 integrals are ones that SymPy 1.14 misses, so there the tool needs Func-JEPA.
@@ -19,6 +19,7 @@ import time
 import urllib.request
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/scripts")
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import math_tool as M  # noqa: E402
 
 HARD = "SymPy misses it"
