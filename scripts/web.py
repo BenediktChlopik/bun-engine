@@ -261,6 +261,8 @@ def main():
             json.dump({"pid": os.getpid(), "start": start, "boot": boot, "port": a.port, "url": "http://127.0.0.1:%d" % a.port, "time": time.time(),
                        "command": shlex.join(sys.argv), "engine": None, "service": True}, f, indent=1)
         os.replace(a.state + ".new", a.state)
+    if a.state:  # what is to start with the PC; the tool knows whether that was done already. A process of its own: it goes on if this one ends
+        subprocess.Popen(CLI + ["autostart", "run"], stdin=subprocess.DEVNULL, start_new_session=True)
     threading.Thread(target=follow_updates, args=(os.stat(SELF).st_mtime_ns,), daemon=True).start()
     server.serve_forever()
 

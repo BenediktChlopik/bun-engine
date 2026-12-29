@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -203,7 +204,7 @@ def service_checks(d, env, cli):
     os.makedirs(d + "/systemd-bin")
     with open(d + "/systemd-bin/fake.py", "w") as f:
         f.write(SYSTEMCTL % {"d": d})
-    for name, text in (("systemctl", 'exec %s %s "$@"' % (shlex.quote(sys.executable), shlex.quote(d + "/systemd-bin/fake.py"))), ("loginctl", "exit 1"), ("journalctl", "echo journal")):
+    for name, text in (("systemctl", 'exec %s %s "$@"' % (shlex.quote(sys.executable), shlex.quote(d + "/systemd-bin/fake.py"))), ("loginctl", "exit 1"), ("journalctl", "echo journal"), ("nvidia-smi", "exit 0")):
         with open(d + "/systemd-bin/" + name, "w") as f:
             f.write("#!/bin/sh\n%s\n" % text)
         os.chmod(d + "/systemd-bin/" + name, 0o755)
@@ -241,6 +242,36 @@ def service_checks(d, env, cli):
         wait_for(lambda: json.loads(cli("status", "--json", **more).stdout)["services"].get("muse", {}).get("state") == "ready")
         r = cli("stop", **more)
         check("service: \"stop\" ends the models, the page stays", "muse   stopped" in r.stdout and "web    stays" in r.stdout and get("/health")[0] == 200, r.stdout + r.stderr)
+
+        # servers that start with the PC: "boot" in the file is the start of the PC that was served last
+        def after_boot(**change):
+            cli("stop", "web", **more)
+            with open(d + "/state/autostart.json") as f:
+                auto = json.load(f)
+            auto.update(boot="the one before", **change)
+            with open(d + "/state/autostart.json", "w") as f:
+                json.dump(auto, f)
+            cli("start", "web", **more)
+            wait_for(lambda: told()["told"] or services().get("muse", {}).get("state") == "ready" and not told()["trying"])
+            return told()["told"]
+
+        state = lambda: json.loads(cli("status", "--json", **more).stdout)
+        told, services = lambda: state()["autostart"], lambda: state()["services"]
+        muse = free_port()
+        code, out = get("/api/run", key=key, body={"command": ["autostart"], "args": ["muse"], "extra": "--port %s --ctx 4096" % muse})
+        check("autostart: from the page, with options; nothing starts now", json.loads(out)["code"] == 0 and told()["servers"] == {"muse": ["--port", muse, "--ctx", "4096"]} and told()["works"]
+              and "muse" not in services(), out)
+        cli("stop", "web", **more)
+        cli("start", "web", **more)
+        time.sleep(1.5)
+        check("... nor when only the page starts again", "muse" not in services())
+        check("... but after a start of the PC", after_boot() == "" and services()["muse"]["state"] == "ready" and services()["muse"]["port"] == int(muse), state())
+        cli("stop", **more)
+        check("... not if the PC went down while it was loading", "went down" in after_boot(trying="muse") and "muse" not in services() and told()["trying"] is None, state())
+        check("... and what did not start is told", cli("autostart", "muse", "--fail", **more).returncode == 0 and "did not start with the PC" in after_boot(), state())
+        r = cli("autostart", "off", "muse", **more)
+        check("... off", r.returncode == 0 and told()["servers"] == {} and cli("autostart", "off", "muse", **more).returncode != 0 and cli("autostart", "web", **more).returncode != 0, r.stderr)
+
         r = cli("web", "install", "--port", port, "--lan", **more)
         check("service: --lan answers under the PC's name, not under a foreign one", "firewall" in r.stdout and get("/", socket.gethostname().split(".")[0] + ".local:" + port)[0] == 200
               and get("/", "evil.example:" + port)[0] == 403 and get("/api/spec")[0] == 401, r.stdout + r.stderr)
@@ -260,6 +291,53 @@ def service_checks(d, env, cli):
     check("web: only private addresses, and those of a VPN", [web.at_home(x) for x in ("192.168.1.5", "10.0.0.1", "127.0.0.1", "100.100.1.1", "8.8.8.8")] == [True] * 4 + [False])
     grid = web_service.qr_modules("http://192.168.1.20:8090/#" + "k" * 24)
     check("the QR code is a square of 37 without holes, and too long a link gets none", len(grid) == 37 and all(x is not None for row in grid for x in row) and web_service.qr("x" * 107) == "")
+
+
+def live_checks():
+    """what the engines say about a running request, in one form"""
+    sys.path.insert(0, ROOT + "/scripts")
+    import live
+    answers = {}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if answers.get("slow"):
+                return time.sleep(live.WAIT + 0.5)
+            known = self.path in answers
+            self.send_response(200 if known else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(answers.get(self.path, {})).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def now(**paths):
+        answers.clear()
+        answers.update({k if k == "slow" else "/" + k.replace("_", "/"): v for k, v in paths.items()})
+        got = live.of("http://127.0.0.1:%d" % server.server_port)
+        return got, got and live.words(got)
+
+    last = {"prompt_tokens": 1000, "cached_tokens": 400, "completion_tokens": 100, "prefill_ms": 2000, "decode_ms": 4000}
+    stats = {"state": "reading", "ctx": 10000, "busy": 1, "live_prompt": 3000, "live_prompt_read": 380, "live_prefill_tok_s": 100.0, "live_tokens": 0, "recent": []}
+    got, text = now(api_stats=stats)
+    check("live: a first prompt", text == "reading 380 of 3,000 new tokens, 100 tok/s, 26 s left; window 3,000 of 10,000 (30 %)", text)
+    got, text = now(api_stats=dict(stats, recent=[last]))
+    check("live: a chat that goes on: only what is new, as a guess", "380 of about 1,900 new tokens, 100 tok/s, about 15 s left" in text, text)
+    got, text = now(api_stats=dict(stats, recent=[last], live_prompt_read=2000))
+    check("... a guess that was too low is taken back", "2,000 of up to 3,000" in text, text)
+    got, text = now(api_stats=dict(stats, recent=[last], state="generating", live_tokens=50))
+    check("live: writing", got["state"] == "writing" and got["written"] == 50 and got["window"] == 3050, text)
+    got, text = now(api_stats=dict(stats, recent=[last], state="idle", live_prompt=0))
+    check("live: idle, with the last answer", text == "idle; last answer wrote 25 tok/s, read 300 tok/s; window 1,100 of 10,000 (11 %)", text)
+    got, text = now(status={"busy": True, "prompt_tokens": 500, "tokens_per_s": 12.5}, v1_status={"context": {"max_positions": 1000}})
+    check("live: Strata", got["state"] == "writing" and got["write_rate"] == 12.5 and got["window"] == 500 and got["ctx"] == 1000, got)
+    got, text = now(slots=[{"n_ctx": 4096, "is_processing": True, "n_prompt_tokens": 700, "n_prompt_tokens_processed": 650, "next_token": [{"n_decoded": 0}]}, {"n_ctx": 4096, "is_processing": False}])
+    check("live: llama.cpp", text == "reading 650 tokens; window 700 of 4,096 (17 %)", text)
+    check("live: an engine that tells nothing, and one that has no time", now()[0] is None and now(slow=True)[1].startswith("busy"))
+    server.shutdown()
 
 
 def update_checks(d, env):
@@ -808,6 +886,7 @@ def main():
             cli("stop")
         web_checks(d, env, cli)
         service_checks(d, env, cli)
+        live_checks()
         update_checks(d, env)
         if len(os.sched_getaffinity(0)) < 2:
             print("skip  the pool: needs two physical cores")

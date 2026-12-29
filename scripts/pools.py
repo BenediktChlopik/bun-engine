@@ -848,7 +848,7 @@ def up(cfg, jobs, path, llama=False):
             return
         now = {"pid": os.getpid(), "seq": seq, "error": error, "models": {n: {
             "state": "ended" if not alive[n] else "ready" if n in ready else "loading",
-            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], **({"remote": far[n].state} if n in far else {})} for n, m in models.items()},
+            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], "port": ports.get(n), **({"remote": far[n].state} if n in far else {})} for n, m in models.items()},
             "far": {n: "ready" if alive[n] else "away" for n in dict(elsewhere)}}
         if now != written:
             with open(state + ".tmp", "w") as f:

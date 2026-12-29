@@ -2072,6 +2072,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
 | `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
+| `autostart NAME [options]`, `autostart off NAME` | this server starts with the PC; needs `web install` |
 | `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
 | `strata`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
@@ -2891,12 +2892,14 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
+![The dashboard: Qwen4 reads a prompt, with its speed, what is left and how full the window is; below it the models to start and the pool](docs/media/web-ui.png)
 
-*Example data: stand-in servers and a made-up GTX 1660, not a real run.*
+*Example data: a stand-in server and a made-up GTX 1660, not a real run. The numbers are invented.*
 
 - **Top:** the video memory of each card.
-- **Servers:** every server of the table above, with a field for your own options, **Start**, **Stop** and **Log**. **Check** shows the plan without starting.
+- **Running:** what runs is on top, and what it does right now: reading (tok/s, how much is left), writing (tok/s) or waiting, and how full the window is. While a model loads: the last line of its log.
+- **Start a model:** Muse and Qwen4; the other servers of the table above are behind **More servers**. **Options** has a field for your own, **Check** (the plan, without starting) and **Start with the PC**.
+- **At the bottom** the answer to your last tap; **Details** shows all of it.
 - **Pool:** start, stop, reload its file. Add models (also a copy of one), load, unload, switch and remove them. **Run these** loads the picked ones and unloads the rest, after a question.
 - **Card pools:** name a group of cards and use it for models.
 - **Below:** the hardware report, what the last command answered, and the logs.
@@ -2918,6 +2921,15 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 - **It comes back by itself** after a crash and when you log in. Already when the PC starts: `sudo loginctl enable-linger $USER`; the command tries it and says if it is still missing.
 - **The models are independent of it.** What you start from the page keeps running when the page restarts or crashes. A plain `stop` ends the models and leaves the page; `stop web` ends the page until the next start.
 - **It starts models with the settings of the shell in which you installed it** (`PATH`, `CARDS`, `CUDA_PATH`, ...). Changed something, or updated Python or CUDA? Run `web install` again, with `--lan` if you had it.
+- **A model that starts with the PC, too:**
+
+  ```bash
+  bin/bun-engine autostart qwen              # or on the page: Options, Start with the PC. With options: autostart qwen --ctx 131072
+  bin/bun-engine autostart off qwen
+  ```
+
+  It starts once after every start of the PC, not when only the page restarts, and a model you stopped stays stopped. If the PC goes down while the model loads, it is left out the next time, so that a crash cannot
+  repeat itself forever; the page says so.
 - **NixOS:** run it inside `nix-shell shell-rusting.nix`; the packages of that shell are then kept from the garbage collection. For the start without a login put this into `configuration.nix`,
   because otherwise a rebuild takes it away again if your `system.stateVersion` is [older than 25.11](https://code.ornl.gov/nix/nixpkgs/-/commit/7e0a5a65f4c64acfd6507e7110e6dc6c48232fc0):
 
@@ -2928,7 +2940,20 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 
 - **`--lan`:** only private addresses and a VPN such as Tailscale get in, and only with the key. But the connection is **not encrypted**: use it in your own network only. Other firewalls:
   `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`. So that the address stays the same, let your router always give this PC the same one.
-- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC, a real phone.
+- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC (only imitated), a real phone.
+
+#### Where the live values come from
+
+`status` and the page ask the engine itself, without changing anything in it. A server with keys tells nothing.
+
+| Engine | Reading | Writing | Window |
+|---|---|---|---|
+| RustingStrata | tok/s, how much, how long still | tok/s | yes |
+| Strata | only that it reads | tok/s | yes |
+| llama.cpp | how much | tok/s | yes |
+
+**"about" and "up to":** RustingStrata does not say how much of a prompt its cache already holds. If a chat goes on, the page takes the last one as known and says "about". In a test it said 90 where 122 tokens were new.
+Read from the real RustingStrata (a tiny model, simulated card) and the real llama.cpp (a tiny model, CPU); Strata only with a stand-in.
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
@@ -5535,6 +5560,8 @@ One line per change; every single commit is in the [history](https://github.com/
 **Dashboard**
 
 - **[As a systemd service](#always-there-the-dashboard-as-a-systemd-service):** `bun-engine web install`, always under the same address, also after a crash or a restart of the PC; `--lan` for the phone, with a QR code. A browser remembers the key.
+- **[The page shows what a model does](#where-the-live-values-come-from):** reading or writing, tok/s, how long still, how full the window is; what runs is on top. `status` says the same in a line.
+- **`autostart qwen`:** a model starts with the PC.
 
 **Several PCs and cards**
 

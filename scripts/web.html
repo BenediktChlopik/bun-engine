@@ -45,6 +45,17 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
 .bar { height: 6px; background: var(--field); border-radius: 9px; overflow: hidden; width: 160px; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 #problem { color: var(--bad); }
+.live { display: grid; gap: 5px; font-size: 14px; }
+.live .bar { width: 100%; }
+.live .big { font-size: 22px; font-weight: 600; }
+.live .bar.thin { height: 3px; } .live .bar.thin i { background: var(--dim); }
+.item details > summary { margin-top: 0; font-size: 13px; }
+.item details > .row { margin-top: 8px; }
+#told { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--accent); padding: 10px 16px; display: flex; gap: 12px;
+        align-items: center; font-size: 13px; }
+#told span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+#told.bad { border-color: var(--bad); }
+main { padding-bottom: 76px; }
 </style>
 </head>
 <body>
@@ -60,9 +71,18 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
     <div id="morestate" class="dim"></div>
   </header>
 
+  <section id="runningsection" hidden>
+    <h2>Running</h2>
+    <div id="running"></div>
+  </section>
+
   <section>
-    <h2>Servers</h2>
+    <h2>Start a model</h2>
     <div id="servers"></div>
+    <details id="moreservers">
+      <summary>More servers</summary>
+      <div id="rare" style="margin-top:10px"></div>
+    </details>
   </section>
 
   <section id="poolsection">
@@ -100,6 +120,8 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
   </section>
 </main>
 
+<div id="told" role="status" hidden><span></span><button type="button">Details</button><button type="button" aria-label="Close">✕</button></div>
+
 <script>
 "use strict";
 // Nothing here names a command: servers, buttons and forms are made from the tool's own table ("bun-engine help --json").
@@ -112,9 +134,9 @@ try {
   } else key = localStorage.getItem("bun-engine-key") || "";
 } catch (e) { /* no storage: the link with the key is needed each time */ }
 const $ = id => document.getElementById(id);
-const SHOWN_STATE = ["version", "services", "pool", "cards", "foreign"];  // of "status --json"; anything new is listed as it is
+const SHOWN_STATE = ["version", "services", "pool", "cards", "foreign", "autostart"];  // of "status --json"; anything new is listed as it is
 let busy = false, spec = null, state = null, drawn = "", reader = null;
-const serverRows = {};
+const serverRows = {}, modelLive = {};
 
 // everything from the server is put in as text, never as markup
 function el(tag, props = {}, ...children) {
@@ -148,17 +170,28 @@ const isForm = c => source(c) === null ? hasFields(c)
   : !inRows(c, "servers");
 const style = c => c.danger ? "danger" : c.when === "stopped" || c.when === "unloaded" ? "main" : "";
 
+// what a command answered, where the thumb is; all of it is under "Last command"
+function tell(text, bad = false) {
+  const lines = text.trim().split("\n");
+  $("told").hidden = false;
+  $("told").className = bad ? "bad" : "";
+  $("told").firstChild.textContent = lines[bad ? lines.length - 1 : 0];
+}
+
 async function run(c, args, { options = {}, extra = "" } = {}) {
   if (busy || (c.confirm && !confirm(c.confirm.replace("{0}", args.join(" "))))) return false;
   busy = true; paint();
   $("output").textContent = ["bun-engine", ...c.words, ...args].join(" ") + " …";
+  tell($("output").textContent);
   let ok = false;
   try {
     const got = await api("/api/run", { command: c.words, args, options, extra });
     $("output").textContent = "$ " + got.command + "\n" + got.output;
     ok = got.code === 0;
+    tell(got.output || "done", !ok);
   } catch (e) {
     $("output").textContent = String(e.message);
+    tell(e.message, true);
   }
   busy = false;
   paint();
@@ -250,18 +283,19 @@ function form(c) {
 // ---- servers: one row each, built once, so that typed options stay while the state is refreshed
 function serverRow(name, server) {
   const commands = offered().filter(c => inRows(c, "servers") && !c.reads);
-  const box = el("div", { className: "row" });
+  const box = el("div", { style: "display:grid;gap:8px" }), fields = el("div", { className: "row" }), more = el("details", {}, el("summary", { textContent: "Options" }), fields);
   if (server.options && commands.some(c => c.extra === "server"))
-    box.append(el("input", { className: "grow", name: "--", placeholder: server.options, ariaLabel: "Options for " + name }));
+    fields.append(el("input", { className: "grow", name: "--", placeholder: server.options, ariaLabel: "Options for " + name }));
   const seen = new Set();
   for (const o of commands.flatMap(choosable)) {
     if (o.button || seen.has(o.name) || (o.needs && !server[o.needs])) continue;
     seen.add(o.name);
-    box.append(labelled(o));
+    fields.append(labelled(o));
   }
-  const buttons = el("span", { className: "row" });
-  box.append(buttons);
-  return { box, buttons };
+  const buttons = el("div", { className: "row" }), rare = el("span", { className: "row" });
+  fields.append(rare);
+  box.append(buttons, more);
+  return { box, buttons, rare };
 }
 
 function showLog(c, name) {
@@ -286,10 +320,13 @@ const plain = () => offered().filter(c => source(c) === null && !hasFields(c)); 
 const inPool = c => c.words[0] === "pool";
 const simple = c => button(c.label, () => run(c, []), style(c), false, c.help);
 
-// the buttons of one server: what changes it, the extra buttons of options (a dry run), then what only reads
+// the buttons of one server: [what changes it and what only reads, behind "Options": the extra buttons of options (a dry run) and the start with the PC]
 function serverButtons(name, box) {
   const server = spec.servers[name], s = state.services[name];
-  const commands = offered().filter(c => inRows(c, "servers"));
+  const auto = name in (state.autostart ? state.autostart.servers : {});
+  const every = offered().filter(c => inRows(c, "servers"));
+  const withPC = every.filter(c => c.when === (auto ? "autostart" : "not autostart")).map(c => button(c.label, () => run(c, [name], c.extra ? values(c, box) : {}), "", false, c.help));
+  const commands = every.filter(c => !(c.when || "").endsWith("autostart"));
   const noModel = server.models && !state.pool.models.some(m => m.state !== "not loaded");
   const one = c => button(c.label, () => c.reads ? showLog(c, name) : run(c, [name], values(c, box)), style(c),
     c.when === "stopped" ? runs(s) || noModel : c.when === "started" ? !s : false, c.help);
@@ -300,18 +337,19 @@ function serverButtons(name, box) {
       run(c, [name], typed);
     }, "", false, o.label)));
   const forPool = server.models ? plain().filter(inPool).map(simple) : [];
-  return [...commands.filter(c => !c.reads).map(one), ...more, ...forPool, ...commands.filter(c => c.reads).map(one)];
+  return [[...commands.filter(c => !c.reads).map(one), ...forPool, ...commands.filter(c => c.reads).map(one)], [...more, ...withPC]];
 }
 
 // ---- build once from the table
 function build() {
   for (const [name, server] of Object.entries(spec.servers)) {
     if (server.web === false) continue;
-    const info = el("span", { className: "url" }), mark = el("span"), row = serverRow(name, server);
+    const info = el("span", { className: "url" }), mark = el("span"), live = el("div", { className: "live" }), row = serverRow(name, server);
     const head = el("div", { className: "row" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info);
     // the server of the pool's models heads the pool section
-    $(server.models ? "poolhead" : "servers").append(el("div", { className: "item" }, head, row.box));
-    serverRows[name] = { ...row, info, mark };
+    const item = el("div", { className: "item" }, head, live, row.box), home = server.models ? "poolhead" : server.usual ? "servers" : "rare";
+    $(home).append(item);
+    serverRows[name] = { ...row, info, mark, live, item, home };
   }
   for (const c of offered().filter(isForm)) {
     if (inPool(c) && ["group", "mode"].includes(c.words[1])) $("poolforms").append(form(c));
@@ -322,6 +360,54 @@ function build() {
   $("logname").replaceChildren(...Object.keys(spec.servers).map(n => el("option", { value: n, textContent: n })));
 }
 
+// ---- what an engine does right now ("live" of a server or a model): reading or writing, how fast, how full its window is
+const count = n => Math.round(n).toLocaleString("en-US");
+const seen = {};  // per engine: the tokens written so far, at the last moments the page asked
+
+// tokens per second of the running answer, from what was written in the last ten seconds
+function writing(id, live) {
+  let list = seen[id] || [];
+  if (live.state !== "writing" || live.written === undefined) { delete seen[id]; return live.write_rate || null; }
+  if (list.length && live.written < list[list.length - 1][1]) list = [];  // another answer
+  if (!list.length || live.at > list[list.length - 1][0]) list.push([live.at, live.written]);
+  while (list.length > 2 && live.at - list[0][0] > 10) list.shift();
+  seen[id] = list;
+  const [t0, n0] = list[0], [t1, n1] = list[list.length - 1];
+  return t1 - t0 >= 1 ? (n1 - n0) / (t1 - t0) : live.write_rate || null;
+}
+
+function bar(share, thin = false) {
+  const fill = el("i");
+  fill.style.width = Math.max(0, Math.min(100, share)) + "%";
+  return el("div", { className: "bar" + (thin ? " thin" : "") }, fill);
+}
+
+function liveView(id, live) {
+  const line = (text, kind = "") => el("div", { textContent: text, className: kind });
+  if (!live) return [];
+  const rate = writing(id, live), last = live.last || {}, out = [], speed = v => v < 10 ? v.toFixed(1) : String(Math.round(v));
+  const chats = live.chats > 1 ? " · " + live.chats + " chats" : "";
+  if (live.state === "busy") return [line("Busy: it does not answer right now", "dim")];
+  if (live.state === "reading") {
+    const done = live.read || 0, all = live.to_read || 0, left = live.read_rate && all > done ? (all - done) / live.read_rate : 0;
+    out.push(line("Reading" + (live.read_rate ? " · " + speed(live.read_rate) + " tok/s" : " …"), "big"));
+    out.push(line(all ? count(done) + " of " + (live.guess || "") + count(all) + " new tokens" + (left ? " · " + (live.guess || "") + since(Math.round(left)) + " left" : "") + chats
+      : (done ? count(done) + " tokens" : live.prompt ? count(live.prompt) + " tokens in the prompt" : "the prompt") + chats, "dim"));
+    if (all) out.push(bar(100 * done / all));
+  } else if (live.state === "writing") {
+    out.push(line("Writing" + (rate ? " · " + speed(rate) + " tok/s" : " …"), "big"));
+    out.push(line((live.written ? count(live.written) + " tokens so far" : "the answer") + chats, "dim"));
+  } else {
+    const rates = [last.write_rate && "wrote " + speed(last.write_rate) + " tok/s", last.read_rate && "read " + speed(last.read_rate) + " tok/s"].filter(Boolean);
+    out.push(line(rates.length ? "Waiting · last answer: " + rates.join(", ") : "Waiting for a question", "dim"));
+  }
+  if (live.ctx && live.window) {
+    const share = 100 * live.window / live.ctx;
+    out.push(line("Window: " + count(live.window) + " of " + count(live.ctx) + " tokens (" + (share < 1 ? "<1" : Math.round(share)) + " %)", "dim"), bar(share, true));
+  }
+  return out;
+}
+
 // ---- show the state
 function paint() {
   if (!spec || !state) return;
@@ -329,6 +415,7 @@ function paint() {
   // texts that change all the time
   for (const [name, row] of Object.entries(serverRows)) {
     const s = services[name];
+    row.live.replaceChildren(...(s && s.state === "loading" && s.last ? [el("div", { className: "dim", textContent: "Loading: " + s.last })] : liveView("server " + name, s && s.live)));
     row.info.textContent = runs(s) ? s.url + "  ·  up " + since(s.up) : s ? s.last : spec.servers[name].models ? pool.file : "";
   }
   $("cards").replaceChildren(...state.cards.map(c => {
@@ -337,7 +424,12 @@ function paint() {
     return el("div", {}, el("div", { className: "dim", textContent: "GPU " + c.index + " " + c.name + " · " + c.used + " / " + c.total }),
       el("div", { className: "bar" }, fill));
   }));
-  $("problem").textContent = state.foreign.length ? "A server not started here answers on port " + state.foreign.join(", ") + "." : "";
+  for (const m of pool.models) {
+    const box = modelLive[m.name];
+    if (box) box.replaceChildren(...liveView("model " + m.name, m.live));
+  }
+  const auto = state.autostart || { servers: {}, told: "" };
+  $("problem").textContent = auto.told ? auto.told : Object.keys(auto.servers).length && !auto.works ? "Nothing starts with the PC yet: bun-engine web install" : state.foreign.length ? "A server not started here answers on port " + state.foreign.join(", ") + "." : "";
   $("morestate").textContent = Object.entries(state).filter(([k]) => !SHOWN_STATE.includes(k))
     .map(([k, v]) => k + ": " + (typeof v === "string" ? v : JSON.stringify(v))).join(" · ");
 
@@ -347,7 +439,7 @@ function paint() {
   for (const b of document.querySelectorAll("form button")) b.disabled = busy;
 
   // buttons are only rebuilt when something changed: a button replaced under the finger would swallow the click
-  const now = JSON.stringify([busy, Object.entries(services).map(([n, s]) => [n, s.state]), pool]);
+  const now = JSON.stringify([busy, Object.entries(services).map(([n, s]) => [n, s.state]), auto.servers, { ...pool, models: pool.models.map(m => ({ ...m, live: null })) }]);
   if (now === drawn) return;
   drawn = now;
 
@@ -355,19 +447,30 @@ function paint() {
   $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
 
   for (const [name, row] of Object.entries(serverRows)) {
-    row.mark.replaceChildren(badge(services[name] ? services[name].state : "off"));
-    row.buttons.replaceChildren(...serverButtons(name, row.box));
+    row.mark.replaceChildren(badge(services[name] ? services[name].state : "off"), ...(name in auto.servers ? [el("span", { className: "badge", style: "margin-left:6px",
+      textContent: "with the PC", title: ["starts with the PC", ...auto.servers[name]].join(" ") })] : []));
+    const [main, rare] = serverButtons(name, row.box);
+    row.buttons.replaceChildren(...main);
+    row.rare.replaceChildren(...rare);
+    // what runs is at the top; the pool keeps its section, where its models are
+    const place = $(row.home !== "poolhead" && services[name] ? "running" : row.home);
+    if (row.item.parentNode !== place) {
+      const order = Object.values(serverRows).map(r => r.item);
+      place.insertBefore(row.item, [...place.children].find(x => order.indexOf(x) > order.indexOf(row.item)) || null);
+    }
   }
+  $("runningsection").hidden = !$("running").childElementCount;
 
   $("models").replaceChildren(...pool.models.map(m => {
     const loaded = m.state !== "not loaded";
     const where = (m.pool ? "pool " + m.pool + " · " : "") + "GPU " + (m.gpus.join(",") || "–");
     const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true))
       .map(c => button(c.label, () => run(c, [m.name]), style(c), false, c.help));
+    modelLive[m.name] = el("div", { className: "live" }, ...liveView("model " + m.name, m.live));
     return el("div", { className: "item" },
       el("div", { className: "row" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
         el("span", { className: "dim", textContent: m.engine + (m.variant ? " · " + m.variant : "") + " · " + where })),
-      el("div", { className: "row" }, ...buttons));
+      modelLive[m.name], el("div", { className: "row" }, ...buttons));
   }));
   if (!pool.models.length) $("models").append(el("p", { className: "dim", textContent: "No models yet." }));
 
@@ -409,6 +512,9 @@ async function refresh() {
   }
 }
 
+const [, more, close] = $("told").children;
+more.onclick = () => { $("told").hidden = true; $("output").scrollIntoView({ behavior: "smooth", block: "center" }); };
+close.onclick = () => { $("told").hidden = true; };
 $("readlog").onclick = readLog;
 $("logname").onchange = readLog;
 
