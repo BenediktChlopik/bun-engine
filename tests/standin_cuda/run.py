@@ -27,6 +27,10 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with STRATA_SHELF (patch 37): two turns of a chat with a system prompt, then the server ends, and another one goes on with
            the third turn and with a new chat behind the same system prompt. Beside it the same requests to one server without the shelf:
            how many tokens each reads, and whether the answers are the same
+       run.py gone ENGINE [-- engine options]
+           its server, where a program hangs up while its long prompt is being read, and another one while it waits (patch 39). Says how long the
+           next chat waited and how much of the long prompt the second try still read. The same answers as with ONLY=calm, where nobody
+           hangs up, = the same results. Compare STRATA_DROP_GONE=0 and 1
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -133,6 +137,7 @@ def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backe
             except OSError:
                 pass
             time.sleep(0.5)
+        send.port = port
         yield send
     finally:
         p.terminate()
@@ -191,6 +196,61 @@ def restart(program, model, env, options):
     two = ask(dict(env, STRATA_SHELF=OUT + "/shelf", STRATA_SHELF_EVERY="256"), [[0, 1], [2, None]])
     for name, a, b in zip(("turn 1", "turn 2", "turn 3", "new chat"), one, two):
         print("%-8s one server read %d of %d tokens, with a restart before turn 3: %d of %d. %s" % (name, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
+
+
+def gone(program, model, env, options):
+    r = random.Random(3)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    first, long, short, last, calm = words(8), words(80), words(4), words(3), os.environ.get("ONLY") == "calm"
+    env.setdefault("STRATA_WARMUP", "0")
+    with server(program, model, env, options, "gone", 4096) as send:
+        def body(*said):  # drawn with a fixed seed: the most probable words of this model hardly depend on the prompt, the drawn ones do
+            return {"messages": list(said), "max_tokens": 12, "temperature": 1.5, "top_k": 0, "top_p": 1, "seed": 7, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}}
+
+        def ask(name, *said):
+            t, a = time.time(), send("/v1/chat/completions", body(*said))
+            m, use = a["choices"][0]["message"], a["timings"]
+            print("%-6s %4s new, %4s kept  %s" % (name, use["prompt_n"], use["cache_n"], json.dumps(m["content"])), flush=True)
+            return m, time.time() - t
+
+        def call(*said):
+            """a program that can hang up: its connection"""
+            data, s = json.dumps(body(*said)).encode(), socket.create_connection(("127.0.0.1", send.port))
+            s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(data), data))
+            return s
+
+        def until(what, true, most=600):
+            end = time.time() + most
+            while not true():
+                if time.time() > end:
+                    sys.exit("did not happen: " + what)
+                time.sleep(0.1)
+
+        say = lambda text: {"role": "user", "content": text}
+        reply, _ = ask("first", say(first))
+        if calm:
+            ask("short", say(short))
+        else:
+            reading = lambda: max(x["n_prompt_tokens_processed"] for x in send("/slots")["slots"] if x["is_processing"]) if any(x["is_processing"] for x in send("/slots")["slots"]) else 0
+            a = call(say(long))
+            until("two pieces of the long prompt are read", lambda: reading() >= 128)
+            b = call(say(last))
+            until("both are there", lambda: send("/health")["waiting"] == 2)
+            got = []
+            c = threading.Thread(target=lambda: got.append(ask("short", say(short))))
+            c.start()
+            until("three are there", lambda: send("/health")["waiting"] == 3)
+            b.close()
+            t = time.time()
+            until("the one that waited is off the queue", lambda: send("/health")["waiting"] == 2 or got)
+            print("hung up while waiting: %s" % ("still in the queue when the next one was answered" if got else "out of the queue after %.1f s" % (time.time() - t)), file=sys.stderr)
+            a.close()
+            c.join()
+            print("the next chat waited %.0f s" % got[0][1], file=sys.stderr)
+        ask("again", say(short))
+        ask("long", say(long))
+        ask("turn", say(first), reply, say(last))
+        until("the queue is empty", lambda: send("/health")["waiting"] == 0, 5)
 
 
 def pictures(program, model, env, options):
@@ -266,13 +326,13 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "pictures", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "gone", "pictures", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
-    if what in ("users", "turns", "restart", "pictures"):
+    if what in ("users", "turns", "restart", "gone", "pictures"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

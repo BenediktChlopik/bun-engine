@@ -1,11 +1,11 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 38 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 39 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 38 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 39 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
-- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34.
+- **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39.
   Always on: 13, 18, 26 and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24 and 32. `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
@@ -17,7 +17,7 @@ without one is [below](#what-was-checked).
 ```bash
 bin/bun-engine rusting build                                      # compiles with all patches; needed again after every update of them
 bin/bun-engine rusting run --set STRATA_EXPERT_TIERING=1          # one more switch
-bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 30, 31, 33 and 34
+bin/bun-engine rusting run --plain                                # without the switches of 02, 12, 14 to 16, 30, 31, 33, 34 and 39
 bin/bun-engine rusting tune                                       # tries them all, check: the line "patches :" at the end
 ```
 
@@ -94,6 +94,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 34 | `STRATA_KEEP_THINKING=1`, set | an earlier reply goes into the next prompt with the tokens the model wrote, so none of its [thinking](README.md#preserved-thinking) is read again. 1.9.1 cuts the text anew and reads the whole last reply again if one token comes out differently: over the Messages API after nearly every edit of a coding agent, because it sends the arguments of a tool call sorted by name | same words |
 | 34 | `--keep-thinking` (`STRATA_KEEP_THINKING=2`) | the same for a program that leaves the thinking out: the model sees it again, as Qwen4's template means it. The window fills faster | the model knows more |
 | 37 | `--shelf GB` (`STRATA_SHELF=DIR`, `STRATA_SHELF_GB`) | [what was read stays on the SSD](README.md#chats-on-the-ssd): after a restart, another model in between or too little `--cache-ram` a chat is loaded in place of being read again, and a new chat starts behind a system prompt that any chat had. 1.9.1's own `--prompt-cache` keeps five states and writes each of them whole after every prompt | meant to be the same as if the chat had gone on; **not tried yet** |
+| 39 | `STRATA_DROP_GONE=1`, set | [a program that hangs up](README.md#a-program-hangs-up) leaves the queue within half a second, and its prompt is no longer read to the end: the next chat starts behind the piece being read. What was read stays for a second try. 1.9.1 keeps the place and reads the whole prompt for nobody | same |
 
 **These change the answers.** `rusting tune` tells what they would give and never turns them on:
 
@@ -174,6 +175,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 31 and 34 | the last reply on the next turn | 31 keeps its state, 34 makes the next prompt fit it |
 | 37 and 21, 31 | states from which a chat goes on | the longest one counts; 37 is only asked for what the RAM does not have |
 | 37 and 34 | replies after a restart | 37 keeps the replies' own tokens too, for 34 |
+| 39 and 37 | a prompt that ends early | 39 keeps what was read in RAM; with 37 it goes to the SSD too, once 4,096 tokens are new |
 | 31, 33 and 35, 36 | a second PC | with `--rpc` a reply's state is not kept (the other PC has room for one state, and that is the history's) and no chat drafts beside others: `rusting run --rpc` sets neither switch |
 | 24 and 33 | several chats that write | 33 only counts while one chat writes, 24 from two on |
 | 32 and `STRATA_CUDA_QSA_GATHER=N` | reading only the chosen blocks | the second is the engine's own switch and says from which token on; with 32 it is 8,192 unless you set it |
@@ -231,6 +233,11 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **34:** three turns of a chat with thinking on the server with the tiny model ([`run.py turns`](tests/standin_cuda/run.py)). For a program that sends the thinking back, the second turn read 50 of 188 tokens: only the new message and the marks
   around it. Without the patch it read 90, because it read the whole short reply again. Over the Messages API: 49 instead of 89. For a program that leaves the thinking out, with `--keep-thinking`: 50 instead of 72. With `--parallel 4` the same numbers. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
+
+- **39:** the server with the tiny model ([`run.py gone`](tests/standin_cuda/run.py)): one program hangs up while its prompt of 349 tokens is being read, another one while it waits. The waiting one was out of the queue after half a second (without the
+  switch it was still there when the next chat was answered), the reading stopped after 222 tokens, and the second try read the other 127. All answers are the ones of a server where nobody hangs up, drawn with a fixed seed: with one chat, with what
+  `rusting run` sets on 6 GB, with that and the shelf of 37, and with four chats and 19, 20, 21 and 33. A connection cut by the firewall was noticed after 121 seconds, also behind the pool's address.
+  All 724 library tests and the server's 128 pass with all 39 patches, that of 37 (`the_shelf_gives_a_chat_back`) among them.
 
 - **38:** a chat with the first layers on a worker, with the settings of `rusting run --rpc` on 6 GB: right and wrong guesses (prescribed ones), a state saved while a guess is with the worker, the next turn, changes between guesses and drafts:
   the bits of plain steps (`qwen4_rpc_guess` in the engine's `tests/rpc.rs`). The tests of 35 and 36 for the history and for several chats and 614 library tests pass with it. Not run again: the long comparison of 29 and 35, and the server with a second process.

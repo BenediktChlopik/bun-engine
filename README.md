@@ -1093,7 +1093,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [a program hangs up](#a-program-hangs-up), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1221,6 +1221,25 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 - **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
 - Not for chats with pictures, not for one model on two PCs, and `rusting tune` and `measure` leave it off.
 - **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
+
+###### A program hangs up
+
+You close the chat window, or a coding agent gives up after some minutes and asks again. RustingStrata 1.9.1 keeps the lost request in the queue until its turn, and a prompt that is being read is read to its end for nobody. With our [patch 39](RUSTING_PATCHES.md):
+
+| The lost request | 1.9.1 | now |
+|---|---|---|
+| waits in the queue | stays until its turn | is out within half a second |
+| its prompt is being read, 30,000 tokens on a GTX 1660 | the next chat waits up to 3 minutes | at most one piece: 2,048 tokens, 6 to 13 seconds |
+| comes again with the same prompt | reads only what is new | the same: what was read before the hang-up stays |
+
+**Calculated, not measured,** from 154 to 366 tok/s. An RTX 2060 reads up to 4,096 tokens in one piece, about 15 seconds.
+
+- **`start rusting` does it by itself,** once you have run `bin/bun-engine rusting build` after the update. Off: `start rusting --set STRATA_DROP_GONE=0`.
+- **A PC that is switched off or loses its network** counts as gone after two minutes. A phone that sleeps longer than that loses its answer.
+- **The pool and `serve`** pass a hang-up on, also before the first word of an answer. Before, they kept the connection to the engine open.
+- **Check:** `bin/bun-engine logs rusting` says `the client left after 4 s in the queue` or `the client left: 12288 of 30000 prompt tokens read`.
+- **Still read to the end:** prompts with pictures, Muse and DeepSeek, one model on two cards or two PCs. Waiting requests leave the queue there too.
+- Tried with a tiny model on a simulated card, never on a real one: the other chats get the same answers as if nobody had hung up.
 
 ###### What we built from it
 
@@ -4229,7 +4248,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
-- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 37, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
+- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 39, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
       same window without swap. `rusting tune` tries them; then drop what gives nothing. Not built: LiteTopK, and loading experts early for CCAMoE.
 - [ ] **RustingStrata on this PC** (GTX 1660, 16 GB): `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
 - [ ] **Where the time goes:** are expert reads from RAM or the SSD the limit? `measure qwen` reports RAM, swap, loading time, what was read
@@ -4788,6 +4807,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[A program that hangs up leaves the queue](#a-program-hangs-up)** (RustingStrata [patch 39](RUSTING_PATCHES.md)): its request goes within half a second, and its prompt is no longer read to the end while others wait. A second try goes on where the first one stopped.
+  A PC that disappears counts as gone after two minutes. The pool and `serve` now pass a hang-up on to every engine. `start rusting` sets it. **Tried on a simulated card only.** After the update: `rusting build`.
 - **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
   **Checked on a simulated card only.** After the update: `rusting build`.

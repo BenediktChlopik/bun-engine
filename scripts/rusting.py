@@ -569,6 +569,8 @@ def start(argv, what):
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
         kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
         mine.update(kept)
+        if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)
+            mine["STRATA_DROP_GONE"] = "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:
