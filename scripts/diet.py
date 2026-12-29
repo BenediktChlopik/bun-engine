@@ -13,10 +13,13 @@ the latest messages word for word. The program keeps its whole chat and notices 
                 still uses the address on this PC
   --db FILE     the database (runs/diet/memory.sqlite where the embedding model runs): vectors and checksums, no text
   --no-embed    find passages by their words only, without the embedding model
+  --no-ahead    prepare nothing ahead (below)
   Q4_HOST=ADDRESS opens it to the network, then with a key (bin/bun-engine users add NAME)
 
 What is shortened stays the same from one request to the next, and new messages are only added behind it: so the engine reads just the new ones. When the
-budget is full it is put together anew, and read once from the system prompt on. The model does not see what was left out; the text in front of the
+budget is full it is put together anew, and read once from the system prompt on. That happens ahead: from three quarters of the budget on the next
+version is put together after an answer and given to the model to read, while you read the answer; your next message then finds it read. A message that
+comes earlier goes on with the old version, and stops the reading if the model takes one chat at a time ("cluster --users 1" cannot stop: --no-ahead). The model does not see what was left out; the text in front of the
 passages says so.  Only /v1/chat/completions is shortened; everything else goes through.
 """
 import argparse
@@ -31,6 +34,7 @@ import os
 import re
 import shlex
 import signal
+import socket
 import sqlite3
 import struct
 import subprocess
@@ -50,6 +54,8 @@ EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engin
 PIECE = 1200  # characters of a passage, about 300 tokens
 KEPT = 200000  # vectors in the database, the longest unused ones go: about 400 MB
 CHATS = 200  # shortened chats remembered
+AHEAD = 0.75  # share of the budget from which on the next version is prepared
+PATIENCE = 1.0  # seconds that a request waits for the vector of its question; then passages are found by their words
 INSTRUCT = "Instruct: Given the latest messages of a chat, retrieve earlier passages of it that help to answer them\nQuery: "
 NOTE = ("[This chat was shortened: %d earlier messages are left out. Below are passages from them that a search found, oldest first; they may be incomplete. "
         "If something you need is missing, say so or look it up again instead of guessing.]\n")
@@ -191,13 +197,13 @@ class Memory:
                 self.db.commit()
 
 
-def rank(pieces, questions, memory):
+def rank(pieces, questions, memory, patience=PATIENCE):
     """the passages, best first: near to one of the questions as a vector, and with its rare words (names, paths, numbers). A passage that has no vector
     yet counts by its words alone"""
     vectors, asked = memory.known([p.key for p in pieces]), []
     if vectors and questions:
         try:
-            asked = memory.embed([INSTRUCT + q for q in questions], timeout=20)
+            asked = memory.embed([INSTRUCT + q for q in questions], timeout=patience)
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             pass
     words = [set(WORD.findall(p.text.lower())) for p in pieces]
@@ -220,6 +226,7 @@ class Diet:
     def __init__(self, memory, budget, share):
         self.memory, self.budget, self.share = memory, budget, budget * share // 100
         self.layouts, self.lock, self.ratio = collections.OrderedDict(), threading.Lock(), 3.5  # characters per token, learned from the answers
+        self.ready = collections.OrderedDict()  # {checksum of the chat's beginning: the next layout, which the model has read}
 
     def cost(self, text):
         return len(text) / self.ratio + 8
@@ -228,11 +235,11 @@ class Diet:
         if characters > 2000 and tokens > 200:
             self.ratio = min(6.0, max(1.5, 0.8 * self.ratio + 0.2 * characters / tokens))
 
-    def pick(self, pieces, questions, room, least=-1.0):
+    def pick(self, pieces, questions, room, least=-1.0, patience=PATIENCE):
         """the best passages that fit into ROOM tokens, oldest first; of two equal ones the later"""
         last = {p.key: p for p in pieces}
         out = []
-        for p, score in rank(list(last.values()), questions, self.memory):
+        for p, score in rank(list(last.values()), questions, self.memory, patience):
             if score < least:
                 break
             if self.cost(p.text) + 6 <= room:
@@ -245,38 +252,79 @@ class Diet:
     def show(pieces, note=""):
         return note + "\n".join("--- message %d, %s:\n%s" % (p.at + 1, p.role, p.text) for p in pieces) + "\n--- end of the passages"
 
+    @staticmethod
+    def lead(messages):
+        """how many messages are the system prompt"""
+        return next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
+
+    @staticmethod
+    def questions(messages, texts, asks):
+        """what passages are looked for"""
+        out = [texts[i][-2000:] for i in asks[-1:]]
+        said = next((t for m, t in zip(reversed(messages), reversed(texts)) if m.get("role") == "assistant" and t.strip()), "")
+        if said and (not asks or messages[-1].get("role") != "user"):  # in the middle of its work: what it does now counts too
+            out.append(said[-1500:])
+        return out
+
+    def store(self, where, mark, layout):
+        with self.lock:
+            where[mark] = layout
+            where.move_to_end(mark)
+            while len(where) > CHATS:
+                where.popitem(last=False)
+
+    def prepare(self, messages):
+        """after an answer to MESSAGES: (mark, the next layout, the messages it makes), or None while there is room or if it is there already"""
+        lead, texts, marks = self.lead(messages), [text_of(m) for m in messages], chain(messages)
+        if lead == len(messages):
+            return None
+        with self.lock:
+            layout = next((self.layouts[h] for h in reversed(marks) if h in self.layouts), None)
+            if marks[-1] in self.ready:
+                return None
+        size = self.size(messages, texts, lead, layout) if layout else sum(map(self.cost, texts[lead:]))
+        if size < AHEAD * self.budget:
+            return None
+        asks = [i for i, m in enumerate(messages) if m.get("role") == "user" and texts[i].strip()]
+        new = self.cut(messages, texts, lead, self.questions(messages, texts, asks), asks, patience=30)
+        if not new or self.size(messages, texts, lead, new) > 0.9 * size:  # one message fills it: nothing would be won
+            return None
+        return marks[-1], new, self.build(messages, lead, new)
+
     def shorten(self, messages):
         """(messages for the model, what was done)"""
-        lead = next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
+        lead = self.lead(messages)
         texts = [text_of(m) for m in messages]
         whole = sum(map(self.cost, texts[lead:]))
         marks = chain(messages)
         with self.lock:
-            layout = next((self.layouts[h] for h in reversed(marks) if h in self.layouts), None)
+            layout = ahead = None
+            for h in reversed(marks):  # the version that was prepared last, unless one was put together after it
+                if h in self.layouts or h in self.ready:
+                    ahead = h in self.ready
+                    layout = self.ready[h] if ahead else self.layouts[h]
+                    break
+            if not ahead:
+                late = next((self.ready[h] for h in reversed(marks) if h in self.ready), None)
+                if late and (not layout or late["cut"] > layout["cut"]):
+                    layout, ahead = late, True
         if not layout and whole <= self.budget or lead == len(messages):
             return messages, "whole, %d tokens" % whole
         asks = [i for i, m in enumerate(messages) if m.get("role") == "user" and texts[i].strip()]
-        questions = [texts[i][-2000:] for i in asks[-1:]]
-        said = next((t for m, t in zip(reversed(messages), reversed(texts)) if m.get("role") == "assistant" and t.strip()), "")
-        if said and (not asks or messages[-1].get("role") != "user"):  # in the middle of its work: what it does now counts too
-            questions.append(said[-1500:])
-        done = "goes on"
+        questions = self.questions(messages, texts, asks)
+        done = "prepared before" if ahead else "goes on"
         if layout:
             layout = {"cut": layout["cut"], "front": layout["front"], "added": dict(layout["added"])}
             new = len(messages) - 1
             if messages[new].get("role") == "user" and new > layout["cut"] and new not in layout["added"]:
                 there = {p.key for ps in [layout["front"], *layout["added"].values()] for p in ps}
                 old = [p for p in pieces_of(messages[:layout["cut"]], lead) if p.key not in there]
-                layout["added"][new] = self.pick(old, questions, self.share / 4, least=0.55 if self.memory.url else 0.2)
+                layout["added"][new] = self.pick(old, [q[-600:] for q in questions], self.share / 4, least=0.55 if self.memory.url else 0.2)
         if not layout or self.size(messages, texts, lead, layout) > self.budget:
             layout, done = self.cut(messages, texts, lead, questions, asks), "put together anew"
         if not layout:
             return messages, "whole, %d tokens: the newest message alone fills the budget" % whole
-        with self.lock:
-            self.layouts[marks[-1]] = layout
-            self.layouts.move_to_end(marks[-1])
-            while len(self.layouts) > CHATS:
-                self.layouts.popitem(last=False)
+        self.store(self.layouts, marks[-1], layout)
         found = len(layout["front"]) + sum(map(len, layout["added"].values()))
         return self.build(messages, lead, layout), "%d -> %d tokens, %d passages, %s" % (whole, self.size(messages, texts, lead, layout), found, done)
 
@@ -298,7 +346,7 @@ class Diet:
         text, most = text_of(messages[i]), int(self.budget / 4 * self.ratio)
         return text if len(text) <= most else text[:most // 2] + "\n[...]\n" + text[-(most // 2):]
 
-    def cut(self, messages, texts, lead, questions, asks):
+    def cut(self, messages, texts, lead, questions, asks, patience=PATIENCE):
         """a new layout: the latest messages in half of what the passages leave, so that the chat can grow before the next one"""
         starts = [i for i in range(lead + 1, len(messages)) if messages[i].get("role") in ("user", "assistant")]
         if not starts:
@@ -315,7 +363,7 @@ class Diet:
         ask = self.asked(messages, lead, at)
         old = [p for p in pieces_of(messages[:at], lead) if p.at != ask]
         layout = {"cut": at, "front": [], "added": {}}
-        layout["front"] = self.pick(old, questions, self.share)
+        layout["front"] = self.pick(old, questions, self.share, patience=patience)
         return layout
 
     def build(self, messages, lead, layout):
@@ -333,11 +381,62 @@ class Diet:
 
 # ---- the server
 
-def server(address, port, url, diet, open_door):
+def server(address, port, url, diet, open_door, ahead=True):
     to = urllib.parse.urlsplit(url)
     if to.scheme not in ("http", "https") or not to.hostname:
         die("--url looks like http://127.0.0.1:8000/v1")
     base = to.path.rstrip("/").removesuffix("/v1")
+    connect = lambda: (http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection)(to.hostname, to.port, timeout=3600)
+    reading, one_at_a_time = {}, threading.Lock()  # "up": the connection over which the model reads a version ahead, "many": it takes several chats at once
+
+    def asks_now():
+        """somebody wants an answer: a model that takes one chat at a time stops to read ahead. What it has read stays with it"""
+        up = reading.get("up")
+        if up and not reading.get("many"):
+            reading["stopped"] = True
+            try:
+                up.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+
+    def read_ahead(path, headers, body, messages):
+        """after an answer: the next version of the chat, before it is needed"""
+        if not ahead or not one_at_a_time.acquire(blocking=False):
+            return
+        up = None
+        try:
+            plan = diet.prepare(messages)
+            if not plan or reading.get("asking"):
+                return
+            mark, layout, less = plan
+            if "many" not in reading:
+                up = connect()
+                up.request("GET", base + "/props", None, {k: v for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")})
+                r = up.getresponse()
+                data = r.read()
+                reading["many"] = r.status == 200 and (json.loads(data).get("total_slots") or 1) > 1
+                up.close()
+            t0, reading["stopped"] = time.monotonic(), False
+            up = connect()
+            up.connect()
+            reading["up"] = up
+            if reading.get("asking") and not reading["many"]:
+                return
+            for k in ("max_completion_tokens", "stream_options", "n"):
+                body.pop(k, None)
+            up.request("POST", base + path, json.dumps(dict(body, messages=less, max_tokens=1, stream=False)).encode(), headers)
+            r = up.getresponse()
+            r.read()
+            if r.status == 200 and not reading["stopped"]:
+                diet.store(diet.ready, mark, layout)
+                print("diet    : the next version of this chat is ready, read ahead in %.0f s" % (time.monotonic() - t0), flush=True)
+        except (OSError, http.client.HTTPException, ValueError, AttributeError):
+            pass  # stopped, or the model is gone: the next version is put together when it is needed
+        finally:
+            reading.pop("up", None)
+            if up:
+                up.close()
+            one_at_a_time.release()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
@@ -379,12 +478,16 @@ def server(address, port, url, diet, open_door):
             n = self.headers.get("Content-Length", "")
             if not n.isdigit() or int(n) > users.MAX_BODY:
                 return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
-            data, sent, messages = self.rfile.read(int(n)), 0, None
+            data, sent, messages, counted = self.rfile.read(int(n)), 0, None, False
             if self.path.split("?")[0].endswith("/chat/completions"):
                 try:
                     body = json.loads(data)
                     messages = body["messages"]
                     t0 = time.monotonic()
+                    with diet.lock:
+                        reading["asking"] = reading.get("asking", 0) + 1
+                    counted = True
+                    asks_now()
                     less, what = diet.shorten(messages)
                     if less is not messages:
                         data = json.dumps(dict(body, messages=less)).encode()
@@ -392,17 +495,33 @@ def server(address, port, url, diet, open_door):
                     print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
                 except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
                     messages = None
-            self.relay("POST", data, sent)
+            try:
+                self.relay("POST", data, sent)
+            finally:
+                if counted:
+                    with diet.lock:
+                        reading["asking"] -= 1
             if messages:  # while the model has nothing to do and the user reads
-                lead = next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
-                diet.memory.want(pieces_of(messages, lead))
+                diet.memory.want(pieces_of(messages, diet.lead(messages)))
+                self.close_now()
+                read_ahead(self.path, self.passed_on(), body, messages)
+
+        def close_now(self):
+            """the client has its answer; what follows is not its business"""
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+        def passed_on(self):
+            return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")}
 
         def relay(self, method, data, sent=0):
-            headers = {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")}
-            up = (http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection)(to.hostname, to.port, timeout=3600)
+            up = connect()
             started, tail = False, b""
             try:
-                up.request(method, base + self.path, data, headers)
+                up.request(method, base + self.path, data, self.passed_on())
                 r = users.answer_for(self.connection, up)
                 if not r:
                     return  # the program hung up; closing our side stops the engine
@@ -463,7 +582,7 @@ def elsewhere(a):
         die("--on needs an --url like http://127.0.0.1:8000/v1")
     there = a.port + 10000  # the model's address, as seen from there
     words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget), "--share", str(a.share),
-             "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else [])
+             "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else [])
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
     listen = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -482,6 +601,7 @@ def main(argv):
     ap.add_argument("--port", type=int, default=8088)
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
+    ap.add_argument("--no-ahead", action="store_true")
     ap.add_argument("--embed-port", type=int, default=8081)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -503,7 +623,7 @@ def main(argv):
     helper = None if a.no_embed else embedding(a.embed_port)
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
-        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share), open_door)
+        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share), open_door, not a.no_ahead)
         print("ready   : http://%s:%d/v1" % (address, a.port), flush=True)
         s.serve_forever()
     except KeyboardInterrupt:

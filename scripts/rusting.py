@@ -69,8 +69,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
-       --endless       a chat may grow longer than its window: when it is full, each attention layer keeps what its latest queries looked at and gives the
-                     rest back (patch 41, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
+       --endless       a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most and gives the rest back,
+                     beside the chat (patch 41, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
                      such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for

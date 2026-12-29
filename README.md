@@ -1794,7 +1794,10 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 2. **passages of the older chat that fit the question. They always get `--share` per cent of the budget (25)**, filled with the best ones there are;
 3. the latest messages word for word. A tool call and its result stay together.
 
-- **It keeps what the engine has read.** What was sent once stays the same, and new messages only follow behind it. When the budget is full, everything is put together anew and read once, 16,000 tokens at most.
+- **It keeps what the engine has read.** What was sent once stays the same, and new messages only follow behind it. When the budget is full, everything is put together anew and read once, about 10,000 tokens.
+- **You should not notice that:** from three quarters of the budget on, the next version is put together after an answer and given to the model to read, while you read the answer. Your next message finds it read. If you are faster, the old version answers at once: a model
+  that takes one chat at a time stops reading ahead, one that takes several (`cluster --users 2`, `--parallel`) reads on beside your answer. With `cluster --users 1` use `--no-ahead`: two PCs cannot stop in the middle of a prompt. If all places of the model are in use, reading ahead can push another chat out.
+- **A question waits one second at most** for its vector. After that, passages are found by their words.
 - **What it gains:** a chat of 160,000 tokens fits a window of 32,000, and after a restart, or when the chat was dropped, 16,000 tokens are read instead of 160,000. While the engine still has the chat, it reads only the new message anyway, and the diet gains nothing there.
 - **What it costs:** the model does not see the rest. A text in front of the passages says how many messages are missing, so that it asks instead of guessing. A list or a file that is spread over many passages may come back with holes.
 - **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
@@ -1809,12 +1812,22 @@ bin/bun-engine start rusting --endless                    # one PC
 bin/bun-engine cluster --rusting me@laptop --endless      # the cluster, typed on the server
 ```
 
-[Patch 41](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is full, each of these
-layers keeps the blocks that its latest 256 tokens looked at, the system prompt and the latest eighth, and frees the rest, down to half a window.
+[Patch 41](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is three quarters full, each of these
+layers keeps the blocks that were looked at most, lately above all, the system prompt and the latest eighth, and frees the rest, down to half a window.
+
+**It runs beside the chat.** Nothing is summarized, and nothing is read again:
+
+| Step | When | What it costs |
+|---|---|---|
+| count which blocks were looked at | with every token | one small kernel a layer |
+| move kept blocks into places that got free | 512 blocks of one layer behind each token, also while the card waits (for the other PC, or for you) | calculated: about 1 MB a token over PCIe, under 1 ms, for some 300 tokens; a full 256K window |
+| switch to the shorter window | once, between two tokens | what was written meanwhile, and one number |
+
+A chat waits only if its window is full before that ends, which takes a quarter of the window in one go without a pause. The times are calculated from the sizes, **nothing is measured.**
 
 - **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
 - **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
-- **In the cluster** the laptop decides when a chat is shortened, and both PCs shorten their own layers at the same moment. Only a few numbers go over the network. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
+- **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
 - Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
 
 ##### Has somebody built this already?

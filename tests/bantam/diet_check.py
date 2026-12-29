@@ -103,7 +103,7 @@ def main():
             r = urllib.request.Request(base + "/v1/chat/completions", json.dumps(dict(more, model="qwen", messages=messages)).encode(), {"Content-Type": "application/json"})
             with urllib.request.urlopen(r, timeout=30) as a:
                 a.read()
-            return seen[-1]["messages"]
+            return [b for b in seen if b.get("max_tokens") != 1][-1]["messages"]
 
         def settle():
             for _ in range(100):
@@ -143,6 +143,18 @@ def main():
             more = long + [{"role": "assistant", "content": "At 6:15."}, {"role": "user", "content": "Thanks, go on."}]
             then = ask(more)
             check("the next request only adds to it, so the engine reads just the new part", then[:len(got)] == got and len(then) == len(got) + 2, json.dumps(then))
+            # a chat that nears the budget: after the answer the model gets the next version to read
+            near = [chat[0], {"role": "user", "content": "Another chat."}, *chat[2:42]]
+            check("a chat that still fits goes whole", ask(near) == near)
+            for _ in range(100):
+                early = [b for b in seen if b.get("max_tokens") == 1]
+                if early:
+                    break
+                time.sleep(.1)
+            check("the next version is read ahead, shortened, one token long", early and len(early[-1]["messages"]) < len(near) and not early[-1].get("stream"), len(early))
+            time.sleep(.5)
+            got = ask(near + [{"role": "assistant", "content": "Fine."}, {"role": "user", "content": "And now?"}])
+            check("... and the next message goes on from it: nothing but the new part is left to read", early and got[:-2] == early[-1]["messages"] and got[-1]["content"].endswith("And now?"), json.dumps(got))
             with urllib.request.urlopen(urllib.request.Request(base + "/v1/chat/completions", json.dumps({"messages": chat[:2], "stream": True}).encode(),
                                                                {"Content-Type": "application/json"})) as r:
                 t0 = time.monotonic()
