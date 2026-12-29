@@ -63,7 +63,7 @@ sys.path.insert(0, ROOT + "/scripts")
 import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
 import engine_choice  # noqa: E402  the settings of Qwen4 on llama.cpp
 import remote  # noqa: E402  the same model on another PC
-import users  # noqa: E402  keys, free_port()
+import users  # noqa: E402  keys, free_port(), hung-up clients
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
@@ -488,6 +488,10 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
         protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
         timeout = 600
 
+        def setup(self):
+            users.watch_peer(self.request)
+            super().setup()
+
         def log_message(self, *a):
             pass
 
@@ -607,7 +611,9 @@ def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=()
             try:
                 upstream = connect(where)
                 upstream.request("POST", self.path, data, headers)
-                r = upstream.getresponse()
+                r = users.answer_for(self.connection, upstream)
+                if not r:
+                    return True
                 if started and r.status != 200:
                     self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
                     return True

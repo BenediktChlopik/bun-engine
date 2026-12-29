@@ -2,7 +2,9 @@
 """Check of scripts/pools.py without GPUs, boards or models: the plan, and "up" with small stand-in servers. python3 tests/bantam/pools_check.py"""
 import json
 import os
+import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -197,6 +199,11 @@ class There(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        for _ in range(body.get("silent", 0)):  # tenths of a second before it says anything, as while it reads a prompt
+            time.sleep(.1)
+            if select.select([self.connection], [], [], 0)[0]:
+                self.server.left = True
+                return
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps({"there": body["model"], "key": self.headers.get("Authorization")}).encode())
@@ -240,6 +247,11 @@ with tempfile.TemporaryDirectory() as tmp:
         check("remote: it answers as soon as the other PC does, under its name there and with its key", until(lambda: post("laptop") == {"there": "qwen", "key": "Bearer k"}))
         check("among: the first of the list answers", post("both:high") == {"there": "qwen:high", "key": "Bearer k"})
         check("among: listed with the others", [m["id"] for m in json.load(urllib.request.urlopen(url + "/v1/models"))["data"]] == ["laptop", "here", "both"])
+        with socket.create_connection(("127.0.0.1", port)) as s:
+            data = json.dumps({"model": "laptop", "silent": 200}).encode()
+            s.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nContent-Length: %d\r\n\r\n%s" % (len(data), data))
+            time.sleep(1)
+        check("a program hangs up before the answer begins: the server behind the pool hears of it", until(lambda: getattr(server, "left", False), 5))
         server.shutdown()
         server.server_close()
         check("among: the other PC is gone, the same request is answered here", "args" in post("both"))

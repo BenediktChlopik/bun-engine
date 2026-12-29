@@ -8,6 +8,7 @@ import argparse
 import http.client
 import json
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -22,7 +23,7 @@ USERS = os.path.join(HERE, "..", "..", "scripts", "users.py")
 
 
 def stand_in(args):
-    """answers after 0.3 s (max_tokens tenths of a second); /slots tells what it saw"""
+    """answers after 0.3 s (max_tokens tenths of a second), with "silent" that much later; /slots tells what it saw"""
     state, lock = {"now": 0, "most": 0, "order": [], "cut": 0}, threading.Lock()
 
     class H(BaseHTTPRequestHandler):
@@ -44,6 +45,10 @@ def stand_in(args):
                 state["most"] = max(state["most"], state["now"])
                 state["order"].append(b["messages"][0]["content"])
             try:
+                for _ in range(b.get("silent", 0)):  # as while it reads a prompt
+                    time.sleep(0.1)
+                    if select.select([self.connection], [], [], 0)[0]:
+                        raise OSError
                 self.send_response(200)
                 self.end_headers()
                 for _ in range(b.get("max_tokens", 3)):
@@ -140,6 +145,14 @@ def check_gate():
             time.sleep(1.5)
             seen = json.loads(call(inner, "/slots")[1])
             expect("hang-up stops the answer", seen["now"] == 0 and seen["cut"] == 1)
+            c = http.client.HTTPConnection("127.0.0.1", p)
+            c.request("POST", "/v1/chat/completions", json.dumps(chat("quiet", silent=300)), {"Authorization": "Bearer " + key["anna"]})
+            time.sleep(0.5)
+            before = json.loads(call(inner, "/slots")[1])["now"]
+            c.close()
+            time.sleep(1.5)
+            seen = json.loads(call(inner, "/slots")[1])
+            expect("... also before its first word", before == 1 and seen["now"] == 0 and seen["cut"] == 2)
             run("remove", "cem")
             expect("a removed key stops working at once", call(p, "/v1/models", key=key["cem"])[0] == 401 and call(p, "/v1/models", key=key["ben"])[0] == 200)
         finally:

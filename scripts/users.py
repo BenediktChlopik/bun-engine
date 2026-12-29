@@ -39,6 +39,33 @@ MAX_BODY = 64 * 2**20
 MAX_WAITING = 8  # per person
 
 
+def watch_peer(connection):
+    """a client that went away without hanging up (power, cable, WLAN) counts as gone after about two minutes"""
+    for level, name, value in ((socket.SOL_SOCKET, "SO_KEEPALIVE", 1), (socket.IPPROTO_TCP, "TCP_KEEPIDLE", 60), (socket.IPPROTO_TCP, "TCP_KEEPINTVL", 15),
+                               (socket.IPPROTO_TCP, "TCP_KEEPCNT", 4), (socket.IPPROTO_TCP, "TCP_USER_TIMEOUT", 120000)):
+        if hasattr(socket, name):
+            connection.setsockopt(level, getattr(socket, name), value)
+
+
+def gone(connection):
+    """did the client hang up?"""
+    try:  # select first: recv would wait for the socket's timeout
+        return bool(select.select([connection], [], [], 0)[0]) and connection.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
+def answer_for(connection, upstream):
+    """the answer of the server behind us. None: the client hung up before it began; closing upstream then ends the work there"""
+    end = time.monotonic() + (upstream.sock.gettimeout() or 7200)
+    while not select.select([upstream.sock], [], [], 1)[0]:
+        if gone(connection):
+            return None
+        if time.monotonic() > end:
+            raise TimeoutError("no answer")
+    return upstream.getresponse()
+
+
 def load_keys():
     """{key: name}"""
     try:
@@ -112,6 +139,10 @@ def gate(address, backend_port, slots, open_door):
         protocol_version = "HTTP/1.1"
         timeout = 600
 
+        def setup(self):
+            watch_peer(self.request)
+            super().setup()
+
         def log_message(self, *a):
             pass
 
@@ -135,20 +166,15 @@ def gate(address, backend_port, slots, open_door):
                     name = n
             return name
 
-        def gone(self):
-            """did the client hang up?"""
-            try:  # select first: recv would wait for the socket's timeout
-                return bool(select.select([self.connection], [], [], 0)[0]) and self.connection.recv(1, socket.MSG_PEEK) == b""
-            except (OSError, ValueError):
-                return True
-
         def relay(self, body):
             c = http.client.HTTPConnection("127.0.0.1", backend_port, timeout=7200)
             started = False
             try:
                 c.request(self.command, self.path, body, {"Content-Type": "application/json"} if body is not None else {})
-                r = c.getresponse()
+                r = answer_for(self.connection, c)
                 self.close_connection = True
+                if not r:
+                    return
                 self.send_response(r.status)
                 self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
                 self.send_header("Connection", "close")
@@ -201,7 +227,7 @@ def gate(address, backend_port, slots, open_door):
                 return self.refuse(429, "%d of your requests are already waiting" % MAX_WAITING)
             try:
                 while not turn.wait(1):
-                    if self.gone():
+                    if gone(self.connection):
                         return
                 self.relay(json.dumps(body).encode())
             finally:

@@ -12,6 +12,8 @@ import threading
 import time
 import urllib.parse
 
+import users  # hung-up clients
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS = os.environ.get("REMOTE_KEYS") or ROOT + "/runs/remote-keys.json"  # {address: key}, not in pools.json, which people show each other
 TEXT = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")
@@ -220,7 +222,9 @@ class Remote:
             with self.lock:
                 self.open.add(sock)
             c.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + load_keys().get(self.url, "")})
-            r = c.getresponse()
+            r = users.answer_for(to.connection, c)
+            if not r:
+                return None
             if r.status != 200:
                 return body, False
             kind = r.getheader("Content-Type", "application/json")
