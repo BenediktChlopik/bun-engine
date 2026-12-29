@@ -18,7 +18,7 @@ to this patch; the patch is under the same licence). Run with a tiny model on a 
 
 diff --git a/src/ahead.rs b/src/ahead.rs
 new file mode 100644
-index 00000000..8cb532d6
+index 0000000..8cb532d
 --- /dev/null
 +++ b/src/ahead.rs
 @@ -0,0 +1,173 @@
@@ -196,7 +196,7 @@ index 00000000..8cb532d6
 +    }
 +}
 diff --git a/src/gone.rs b/src/gone.rs
-index 9e79e6a0..7c49741c 100644
+index 9e79e6a..7c49741 100644
 --- a/src/gone.rs
 +++ b/src/gone.rs
 @@ -48,7 +48,7 @@ fn is_chat(q: &anyhow::Result<Request>) -> bool {
@@ -265,7 +265,7 @@ index 9e79e6a0..7c49741c 100644
      fn without_the_switch_the_queue_is_as_before() {
          let open = Arc::new(AtomicUsize::new(0));
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 3271cfdb..740c24c8 100644
+index 3271cfd..740c24c 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -399,8 +399,8 @@ static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std:
@@ -411,7 +411,7 @@ index 3271cfdb..740c24c8 100644
          Ok(())
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index b94b02be..f4e19c3b 100644
+index b94b02b..f4e19c3 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -783,7 +783,8 @@ impl GpuModel<'_> {
@@ -505,7 +505,7 @@ index b94b02be..f4e19c3b 100644
          Ok(reused)
      }
 diff --git a/src/lib.rs b/src/lib.rs
-index ee658e86..444fa7bf 100644
+index 11eadc9..94e94a3 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -40,6 +40,7 @@ pub mod run_ahead;
@@ -513,19 +513,19 @@ index ee658e86..444fa7bf 100644
  pub mod shelf;
  pub mod gone;
 +pub mod ahead;
+ pub mod cycles;
  pub mod chat;
  pub mod vision;
- pub mod hf;
 diff --git a/src/main.rs b/src/main.rs
-index d9584ec0..73902de9 100644
+index b43af4a..283ff81 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
  use clap::{Args, Parser, Subcommand};
  use anyhow::Context;
  mod score;
--use rusting_strata::{spark, memory, replies, gone, loop_guard};
-+use rusting_strata::{spark, memory, replies, gone, loop_guard, ahead};
+-use rusting_strata::{spark, memory, replies, gone, loop_guard, cycles};
++use rusting_strata::{spark, memory, replies, gone, loop_guard, ahead, cycles};
  use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
  use std::cell::RefCell;
  use std::process::{Command, Stdio};
@@ -706,7 +706,7 @@ index d9584ec0..73902de9 100644
      // The Raon GGUF's steering levels, with the default RaonConfig uses when it names none (src/raon/mod.rs:115).
      let raon_names: Option<Vec<String>> = (arch == rusting_strata::raon::ARCH && g.meta.contains_key("raon1.reasoning_effort.alpha")).then(|| {
          g.meta.get("raon1.reasoning_effort.names")
-@@ -8161,6 +8210,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8205,6 +8254,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              let mut streamed = Vec::new();  // the tool-call arguments a stream has sent
              // A prompt that ends in an open think block makes the reply start with reasoning, up to `</think>`.
              let think_open = prompt.trim_end().ends_with("<think>");
@@ -717,7 +717,7 @@ index d9584ec0..73902de9 100644
              let call_start = |text: &str| {
                  if tpl == Template::MiniCpm5 && (think_open || text.trim_start().starts_with("<think>")) {
                      text.find("</think>").map(|end| end + "</think>".len())
-@@ -8175,6 +8228,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8219,6 +8272,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
              // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
              let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
@@ -725,7 +725,7 @@ index d9584ec0..73902de9 100644
              let mut think = Think::new(think_open);
              let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
              let sys_ids = tok.encode(&system)?;
-@@ -8386,6 +8440,25 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8430,6 +8484,25 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      }
                  }
              }
@@ -751,3 +751,12 @@ index d9584ec0..73902de9 100644
              let wrote = out.len() + guard.as_ref().map_or(0, |g| g.lost);
              last.completion_tokens = wrote;
              last.finish = if called { "tool_calls" } else if stop { "stop" } else { "length" }.into();
+@@ -10834,7 +10907,7 @@ mod loop_guard_tests {
+                 let _ = back.send(Ok(Stepped { next, logits: logits(next), drafts: None, smp: None }));
+             } }
+         });
+-        let mut r = Runner::Slot(Client { tx, slot: Some(0), owner: 0, #[cfg(feature = "cvec")] cvec: false, conn: None, started: None, drafts: false });
++        let mut r = Runner::Slot(Client { tx, slot: Some(0), owner: 0, #[cfg(feature = "cvec")] cvec: false, conn: None, started: None, drafts: false, query: Default::default() });
+         let mut text = String::new();
+         let (out, stopped) = decode(&mut r, &tok, false, &mut Sampler::greedy(), first, most, Some((thinks, 0, false)), guard, &mut |t| { text += t; Ok(false) }).unwrap();
+         (out, stopped, text)

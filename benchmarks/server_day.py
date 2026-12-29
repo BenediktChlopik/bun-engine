@@ -52,8 +52,8 @@ def loops(text):
     for m in LOOP.finditer(text):
         found = re.findall(r"(thinking|answer|tool call) loops at token \d+ \([^)]*\): (\w+)", m[2])
         got["replies"] += bool(found)
-        got["calls"] += m[2].startswith("tool \"")
-        got["acted"] += sum(what != "seen" for _, what in found) + ("was refused" in m[2])
+        got["calls"] += m[2].startswith("calls: ")
+        got["acted"] += sum(what != "seen" for _, what in found) + ("was refused" in m[2]) + m[2].endswith((": ended", ": the model is told"))
         for part, _ in found:
             got["where"][part] = got["where"].get(part, 0) + 1
         doubt = re.search(r"thinking (\d+)\+ tok, words of doubt ([\d.]+) in 1000, last 2048 ([\d.]+)", m[2])
@@ -131,7 +131,7 @@ def report(f):
                        f["cut"]["requests"], minutes(f["cut"]["seconds"]), format(f["cut"]["read"], ",")))
     lp = f.get("loops")
     if lp and (lp["replies"] or lp["calls"]):
-        out.append("circles  : %d replies repeated themselves%s; %d requests came after the same tool call had brought the same result three times%s" % (
+        out.append("circles  : %d replies repeated themselves%s; %d requests came while the agent made the same tool calls again for the same result%s" % (
             lp["replies"], " (%s)" % ", ".join("%s %d" % x for x in lp["where"].items()) if lp["where"] else "", lp["calls"],
             "; something was done about it %d times" % lp["acted"] if lp["acted"] else ". Only counted: --loop-guard act does something about it"))
     if lp and lp["thinking"]:

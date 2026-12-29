@@ -43,9 +43,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py scores PROGRAM
            PROGRAM is ahead_check.rs of this folder, built in the engine's source: whether what is read ahead gives the same bits
        run.py cycles ENGINE [-- engine options]
-           its server and an agent that calls the same tool again and again with the same result, turn after turn (patch 45, STRATA_CYCLES). Says for
-           0 (nobody looks), 1, 2 and 3, each from the second round on, what the server noticed, how many tokens each turn read, and how it ended the third way in every form
-           of reply. "read" must stay small in 2 and 3 as well: the notes to the model must not cost what was read before them
+           its server and an agent that calls the same tool again and again with the same result, turn after turn (patch 43, STRATA_LOOP_GUARD). Says for
+           off, log, note and end, each from the second round on, what the server noticed, how many tokens each turn read, and how it ended with "end" in every form
+           of reply. "read" must stay small with note and end as well: the notes to the model must not cost what was read before them
        run.py drafts ENGINE [-- engine options]
            its server and two turns without drafts, with DFlash2, and with DFlash2 that keeps the last 64 positions (patch 46,
            STRATA_DFLASH_WINDOW), which is all its tiny model looks back at: the same replies, and the same drafts with the window as without
@@ -362,8 +362,8 @@ def cycles(program, model, env, options):
     chat = lambda n: [{"role": "user", "content": "find it"}] + [m for i in range(n) for m in (call(i), {"role": "tool", "tool_call_id": "c%d" % i, "content": "nothing found"})]
     answers = {}
     env.setdefault("STRATA_WARMUP", "0")
-    for mode in "0123":
-        with server(program, model, dict(env, STRATA_CYCLES=mode + ",2"), options, "cycles" + mode, 4096) as send:
+    for mode, asked in enumerate(("off", "log,rounds=2", "note,rounds=2", "end,rounds=2")):
+        with server(program, model, dict(env, STRATA_LOOP_GUARD=asked), options, "cycles%d" % mode, 4096) as send:
             body = lambda n: {"messages": chat(n), "max_tokens": 2, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}}
             rows, said = [], []
             for n in range(1, 5):
@@ -372,8 +372,8 @@ def cycles(program, model, env, options):
                 said.append(m["message"]["content"])
                 rows.append("ended" if t.get("prompt_n") is None else "%s%d" % ("%d in a row, " % t["cycle"]["rounds"] if "cycle" in t else "", t["prompt_n"]))
             answers[mode] = said
-            print("STRATA_CYCLES=%s  tokens read by turn: %s\n                 counted: %s" % (mode, " | ".join(rows), json.dumps(send("/api/stats").get("cycles"))), flush=True)
-            if mode == "3":
+            print("STRATA_LOOP_GUARD=%s  tokens read by turn: %s\n                 counted: %s" % (asked, " | ".join(rows), json.dumps(send("/api/stats").get("cycles"))), flush=True)
+            if mode == 3:
                 print("the end as chat :", json.dumps(a["choices"][0]))
                 url = "http://127.0.0.1:%d" % send.port
                 blocks = [{"role": "user", "content": "find it"}] + [m for i in range(4) for m in (
@@ -383,7 +383,7 @@ def cycles(program, model, env, options):
                                          ("Messages, stream", "/v1/messages", {"messages": blocks, "max_tokens": 6, "stream": True})):
                     r = urllib.request.Request(url + path, json.dumps(what).encode(), {"Content-Type": "application/json"})
                     print("the end as %s:\n%s" % (name, urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60).read().decode().strip()))
-    print("only told, the answers are the same: %s" % (answers["0"] == answers["1"]))
+    print("only told, the answers are the same: %s" % (answers[0] == answers[1]))
 
 
 def drafts(program, model, env, options):
