@@ -773,6 +773,8 @@ def start(argv, what):
         mine.update(kept)
         if not a.plain and "STRATA_DROP_GONE" not in env:  # a program that hangs up leaves the queue at once, and its prompt is not read to the end (39)
             mine["STRATA_DROP_GONE"] = "1"
+        if not a.plain and qwen and "STRATA_CPU_STATS" not in env:  # the server's statistics also tell what the CPU really computed, for "rusting load" (41)
+            mine["STRATA_CPU_STATS"] = "1"
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:

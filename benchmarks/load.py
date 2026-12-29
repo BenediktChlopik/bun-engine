@@ -12,6 +12,9 @@ What the lines mean:
   the CPU and the CPU for the card, and both do it in a loop, so both show about 100 % although each works a part of the time.
   The watts of the card do not have that fault: a card that waits draws less.
   "experts on the card": how many of the experts that the tokens picked were in video memory; the CPU computed the others.
+  "CPU work": what the CPU really computed, by the engine's own clock, as a share of the time the prompt or the reply took. The rest of
+  its "busy" is waiting for the card. The engine tells it with our patch 41 (STRATA_CPU_STATS=1, which "rusting run" sets; first
+  bin/bun-engine rusting build); without, the line is missing.
 Takes a minute or two. Changes nothing. Tried with stand-in servers only (tests/bantam/load_check.py), never on a card.
 """
 import argparse
@@ -101,6 +104,14 @@ def stats(url):
         return {}
 
 
+def worked(before, after, key, seconds):
+    """the share of `seconds` in which the CPU computed experts, by the engine's clock (patch 41); None if the engine does not tell"""
+    a, b = before.get(key), after.get(key)
+    if a is None or b is None or seconds <= 0:
+        return None
+    return min(max(b - a, 0) / seconds, 1.0)
+
+
 def pc(w):
     """the lines about the PC during one phase"""
     out = []
@@ -118,17 +129,27 @@ def report(url, fill, tokens, say=print):
     say("server  : %s on %s, %s" % (first.get("model") or "a model", first.get("device") or first.get("backend") or "its card", "%d chats at once" % slots if slots > 1 else "one chat at a time"))
     stamp = int(time.time() * 1000)
     per_line = ask(url, "Line count %d.\n%s" % (stamp, lines(100)), 1)["prompt_n"] / 100  # also loads what a first request loads
-    w = Watch()
+    before, w = stats(url), Watch()
     t = ask(url, "Report %d of this PC.\n%sSay OK." % (stamp, lines(max(int(fill / per_line), 1))), 1)
     read, got = w.stop(), {"read": t["prompt_per_second"], "read_n": t["prompt_n"]}
     say("reading : %d new tokens at %.0f tok/s" % (t["prompt_n"], t["prompt_per_second"]))
     say("\n".join(pc(read)))
+    took = t["prompt_n"] / t["prompt_per_second"] if t["prompt_per_second"] else 0
+    got["cpu_read"] = worked(before, stats(url), "cpu_prefill_secs", took)
+    if got["cpu_read"] is not None:
+        say("          CPU work: it computed experts for %.0f %% of that time%s" % (100 * got["cpu_read"], "" if got["cpu_read"] > 0 else
+            ": none of the prompt's experts (--prefill-cpu is off, or all of them were on the card)"))
     before, w = stats(url), Watch()
     t = ask(url, STORY % (stamp, stamp % 97), tokens)
     wrote, after = w.stop(), stats(url)
     got.update(gen=t["predicted_per_second"], gen_n=t["predicted_n"])
     say("writing : %d tokens at %.1f tok/s" % (t["predicted_n"], t["predicted_per_second"]))
     say("\n".join(pc(wrote)))
+    took = t["predicted_n"] / t["predicted_per_second"] if t["predicted_per_second"] else 0
+    got["cpu_write"] = worked(before, after, "cpu_secs", took)
+    if got["cpu_write"] is not None:
+        say("          CPU work: it computed experts for %.0f %% of that time, %.1f of the %.1f ms of a token" % (
+            100 * got["cpu_write"], 1000 * got["cpu_write"] * took / max(t["predicted_n"], 1), 1000 * took / max(t["predicted_n"], 1)))
     a, b = before.get("experts"), after.get("experts")
     if a and b and sum(b) > sum(a):
         got["hits"] = (b[0] - a[0]) / (sum(b) - sum(a))
@@ -160,7 +181,10 @@ def report(url, fill, tokens, say=print):
     say("memory  : %sRAM %.1f of %.1f GB in use, swap %.1f GB" % ("card %.1f of %.1f GB, " % (vram[0] / 2**30, vram[1] / 2**30) if vram else "",
         (mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)) / 2**20, mem.get("MemTotal", 0) / 2**20, (mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) / 2**20))
     say("mind    : \"utilization\" and \"busy\" count waiting in a loop as work. While a chat writes, card and CPU take turns in every layer\n"
-        "          and wait for each other that way, so both show about 100 %. The watts and the lines below say more.")
+        "          and wait for each other that way, so both show about 100 %%. The watts%s and the lines below say more."
+        % (", \"CPU work\"" if got.get("cpu_write") is not None else ""))
+    if got.get("cpu_write") is None and first.get("experts") is not None:
+        say("          What the CPU really computed is told by an engine with our patch 41: bin/bun-engine rusting build")
     if "all" in got and got["gen"] > 0 and got["all"] > 0:
         share = min(got["gen"] / got["all"], 1)
         say("result  : one chat alone writes %.1f tok/s, %d at once %.1f together: a single chat uses about %.0f %% of what this PC can write%s"

@@ -2944,7 +2944,8 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 - **One chat cannot load the PC** (measured). A token passes 40 layers one after the other, and in each the card and the CPU take turns. On gredo11dev's RTX 2060 ([#45](#rtx-2060-measured)) one chat
   writes 36.0 tok/s and 8 chats at once 129.1 together: **one chat uses about 28 %** of what that PC writes with eight.
 - **`nvidia-smi` and `htop` show about 100 % all the same** (read in the source, not measured). While the card waits for the CPU, its kernel asks for a flag in a loop, and the CPU threads do the same while
-  they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, and the watts in `nvidia-smi`.
+  they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, the watts in `nvidia-smi`, and since 29 December the engine's own
+  clock: it counts the seconds in which the CPU really computed experts ([patch 41](RUSTING_PATCHES.md), after `bin/bun-engine rusting build`), and `rusting load` prints them as "CPU work".
 - **Video memory of a GTX 1660 at 256K** (simulated with the real model's shapes; 250 MB held by other programs, window in 4 bits in RAM): at most 5,321 of 5,894 MB are taken. At rest 574 MB are free: the
   512 MB that the engine keeps as a margin (`--vram-margin`) and 62 MB. On the card are 2,125 MB of weights that every token needs and 1,722 of the 10,496 experts (2,291 MB). `rusting tune` tries a
   margin of 256 MB, about 190 more experts; the start keeps 512, because a long prompt must not run out of memory.
@@ -2973,7 +2974,7 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 **See it on your PC** (a minute or two, changes nothing; tried with a stand-in server only):
 
 ```bash
-bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prompt of 4,000 tokens, writes 200: card (watts, memory), CPU, SSD, experts on the card
+bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prompt of 4,000 tokens, writes 200: card (watts, memory), CPU, SSD, experts on the card, and "CPU work": the share of the time the CPU really computed
 bin/bun-engine stop && bin/bun-engine start qwen --users 4 && bin/bun-engine rusting load   # also four chats at once: one chat's share of what the PC can write
 ```
 
@@ -4533,7 +4534,8 @@ Measured by gredo11dev on a GTX 1660 with 31 GiB of RAM on 27 December ([#23](ht
 Open are the GTX 1660 with 16 GB of RAM, and a full window.
 
 - [ ] **How busy is the real PC, and does the CPU's help pay off?** `bin/bun-engine rusting load` with `start qwen` and with `start qwen --users 4`, and reading with and without
-      `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone.
+      `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone. Its line "CPU work" says how much of a token's time and of a
+      prompt's time the CPU really computes (after `rusting build`). Nobody has measured that share on a card yet.
 - [ ] **Both engines on the same new prompt**, freshly started: `measure rusting --only =plain --fill 22500` and `measure qwen --only =strata --fill 22500`
       ([commands](#rustingstrata-the-third-engine)). This decides which engine to work on for reading.
 - [ ] **Does a GTX 16 read long prompts faster piece by piece with Strata?** `strata run` sets it since 29 December, from a server log: 146 tok/s from two pieces of a prompt on, 303 below
@@ -5132,6 +5134,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
   shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
 - **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,
   same RAM, `--chat-cache plain` leaves them out). `strata tune` tries the other way of reading on small cards.
+- **[`rusting load`](#hardware-load) tells what the CPU really computes** (RustingStrata [patch 41](RUSTING_PATCHES.md), `STRATA_CPU_STATS=1`, set by `rusting run`): the engine counts the seconds in which the CPU computed experts, for tokens and for prompts, and
+  `rusting load` prints their share as "CPU work". `htop` shows 100 % either way, because waiting for the card looks like work there. Run with a tiny model on a simulated card. After the update: `rusting build`.
 - **`rusting tune` judges by what the PC's figures jump by** ([single tries of the RTX 2060](#rtx-2060-measured)): a gain and a loss count only beyond what two runs of one setting differ by, and another way to draft is judged by
   writing. The laptop's run had not kept two drafts (41.4 against 36.0 tok/s), SpecFit (43.0) and prompts layer by layer (a long prompt at 531 against 416 tok/s). Below 24 GB of RAM the model file in huge pages is not tried
   any more (8.5 tok/s there). Checked with stand-ins.

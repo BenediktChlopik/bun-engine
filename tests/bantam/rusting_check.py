@@ -139,8 +139,11 @@ with tempfile.TemporaryDirectory() as d:
     # nothing idles: the CPU helps to read, and a second free card joins
     check("6 GB card: the CPU computes a part of a prompt's experts, and the start says that answers can differ", out.count("--prefill-cpu") == 2 and "--no-prefill-cpu" in out and "differ" in out, out)
     check("a program that hangs up leaves the queue", "STRATA_DROP_GONE=1" in out, out)
+    check("the server's statistics also tell what the CPU really computed, for \"rusting load\" (patch 41)", "STRATA_CPU_STATS=1" in out, out)
     code, out = rusting("run", "--set", "STRATA_DROP_GONE=0")
     check("... unless you do not want that", "STRATA_DROP_GONE=0" in out and "STRATA_DROP_GONE=1" not in out, out)
+    plain = rusting("run", "--plain")[1] + rusting("run", "--dry-run", "--muse", MUSE_MODEL=d + "/model.gguf")[1]
+    check("the CPU's clock: not with --plain, and not for Muse, whose part of the engine keeps no such clock", "STRATA_CPU_STATS" not in plain and "--alias muse" in plain, plain)
     for name, more, env in (("--no-prefill-cpu", ("--no-prefill-cpu",), {}), ("--plain", ("--plain",), {}), ("24 GB", ("--main", "3"), {}), ("--rpc", ("--rpc", "192.168.1.9:7000"), {}),
                             ("--boards", ("--boards", "1"), {"RUSTING_BOARDS_LIB": d + "/model.gguf"}), ("--muse", ("--muse",), {"MUSE_MODEL": d + "/model.gguf"})):
         code, out = rusting("run", "--dry-run", *more, **env)
@@ -216,7 +219,7 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with --plain", "STRATA_" not in out, out)
     code, out = rusting("run", "--main", "3")
     check("24 GB: the engine decides, only what every card gets is set", not any(x in out for x in ("--kv", "--chunk", "--mtp"))
-          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1")] == [2, 1, 1], out)
+          and [out.count("STRATA_" + x) for x in ("", "KEEP_THINKING=1", "DROP_GONE=1", "CPU_STATS=1")] == [3, 1, 1, 1], out)
     code, out = rusting("run", "--ctx", "16384")
     check("a small window too", "--ctx 16384" in out and "--kv" not in out, out)
     check("a small window: only the switches that do not need the window in RAM", "STRATA_IQ3_FAST=1" in out and "STRATA_PF_LEND" not in out and "STRATA_KV_STEPS" not in out, out)
