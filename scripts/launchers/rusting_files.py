@@ -39,8 +39,13 @@ def die(text):
 
 
 def use_model(name):
-    """--model NAME: from here on model() is that file. NAME: one of scripts/launchers/qwen4_files.py ("abliterated"), else a quant as QUANT_NAME takes it"""
-    if name:
+    """--model NAME: from here on model() is that file. NAME: a .gguf file (such as "get LINK" fetches), one of scripts/launchers/qwen4_files.py
+    ("abliterated"), else a quant as QUANT_NAME takes it"""
+    if name and name.endswith(".gguf"):
+        os.environ["RUSTING_MODEL"] = os.path.abspath(os.path.expanduser(name))
+        if not os.path.isfile(os.environ["RUSTING_MODEL"]):
+            die("no such file: %s" % os.environ["RUSTING_MODEL"])
+    elif name:
         os.environ["QUANT_NAME"] = qwen4_files.quant(name)
         os.environ.pop("RUSTING_MODEL", None)  # what is asked for by name wins over a file from the environment
 

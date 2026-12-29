@@ -63,6 +63,15 @@ def whole(path):
     return os.path.isfile(path) and not os.path.exists(path + ".aria2")
 
 
+def link(table, second):
+    """puts a table that is here already beside a first part: a hard link where it can be one, because then the folder holds the file itself, also for
+    another PC that mounts it"""
+    try:
+        os.link(table, second)
+    except OSError:
+        os.symlink(table, second)
+
+
 def download(name, fetch, say, die, verify_only=False):
     """fetch(repository, file in it, folder): one file from Hugging Face.   verify_only: nothing is fetched, what is there is checked"""
     q, size, wanted = FILES[name]
@@ -85,11 +94,8 @@ def download(name, fetch, say, die, verify_only=False):
     if os.path.islink(second) and not os.path.exists(second):  # a link to a table that is gone
         os.remove(second)
     if not os.path.exists(second):
-        if have:  # a hard link where it can be one: then the folder holds the file itself, also for another PC that mounts it
-            try:
-                os.link(have[0], second)
-            except OSError:
-                os.symlink(have[0], second)
+        if have:
+            link(have[0], second)
             say("n-gram table: the one that is here already, %s" % have[0])
         elif verify_only:
             die("no n-gram table beside it: %s (bin/bun-engine download %s fetches it, 11.5 GB)" % (second, name))
