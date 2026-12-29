@@ -20,7 +20,6 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
-| [`crew.py`](crew.py) | `crew`: several agents on one goal as users of one model server; a solver plans what runs when |
 | [`front.py`](front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`ports.py`](ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, share 8100, pool 8000, worker 50052) |
 | [`read_ahead.py`](read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |

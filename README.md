@@ -1937,21 +1937,6 @@ Read on 29 December 2026, nothing of it measured here. In short: embeddings help
 
 For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
 
-#### Several agents on one goal
-
-`crew` lets one Qwen4 work as several agents at once: each is a user of the same server. The model splits the goal into tasks, a solver ([CP-SAT](https://github.com/google/or-tools)) decides what runs when on the server's places,
-and the last task joins the results. **Tried with a stand-in for the model only.**
-
-```bash
-bin/bun-engine start rusting --users 4
-bin/bun-engine crew "Compare three ways to back up a home server and recommend one"
-```
-
-- **Look at the plan first:** `--plan` only shows it; change `plan.json` in the printed folder, then `crew --continue`. A plan of your own: `--file` ([form](scripts/crew.py)). `--continue` also goes on after an error or Ctrl-C.
-- **The agents only write text.** They open no files, run no commands and look nothing up.
-- **What it can gain:** several chats at once write more in total ([129 tok/s with 8](#rtx-2060-measured) on an RTX 2060), each one slower than alone. Tasks that all wait for each other gain nothing.
-- **OR-Tools is optional** (`pip install ortools`, NixOS `python3Packages.ortools`). Without it the task with the longest way behind it goes first. In 60 made-up plans of 2 to 9 tasks the solver ended earlier in 6, never later.
-
 #### Chats without an end
 
 Two ways, alone or together. **Neither has run with the real model:** the diet was tried with stand-ins for both models, the endless window with a tiny Qwen4 on a simulated card, on one PC and as a cluster. How good the answers are afterwards, and how fast, nobody has measured.
@@ -5508,7 +5493,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram crew load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5548,7 +5533,6 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
-- **[Several agents on one goal](#several-agents-on-one-goal):** `bun-engine crew "GOAL"` splits a goal into tasks and works on them at once, all as users of one Qwen4 (`start rusting --users 4`). Tried with a stand-in for the model only.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
   Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
