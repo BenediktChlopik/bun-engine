@@ -205,7 +205,7 @@ def main(argv):
         print("%-7s %-70s about %2d min   %s" % (s["name"], s["what"], s["minutes"], state["steps"].get(s["name"], {}).get("state", "open")))
     if a.list:
         return
-    busy = running() if left else []
+    busy = running() if any(s["name"] not in ("pc", "day", "build") for s in left) else []
     if busy:
         sys.exit("fieldtest: %s runs and holds the card. First: bin/bun-engine stop" % " and ".join(busy))
     os.makedirs(OUT, exist_ok=True)

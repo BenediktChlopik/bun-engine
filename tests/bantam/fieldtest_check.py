@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as d:
     # as the last step of "rusting tune"
     with open(d + "/told.json", "w") as f:
         json.dump({"minutes": 180.5, "output": ["best    : writes 37.5, reads 300 tok/s", "patches : on: 02"]}, f)
-    code, out, calls = test("--after-tune", d + "/told.json", "--light", "--", "--ctx", "131072")
+    code, out, calls = test("--after-tune", d + "/told.json", "--light", "--", "--ctx", "131072", QWEN="ready")
     check("after a short tuning: nothing that starts the engine, its result is in the report", code == 0 and calls == ["hardware", "logs qwen --day", "logs rusting --day"]
           and "| tune | the fastest settings | done | 180.5 | best    : writes 37.5, reads 300 tok/s |" in text(), (calls, out))
     code, out, calls = test("--after-tune", d + "/told.json", "--", "--ctx", "131072")
