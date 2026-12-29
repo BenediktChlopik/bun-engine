@@ -1,0 +1,96 @@
+"""bin/bun-engine: the commands "job ..." (work in the background, cli_jobs.py), "hf LINK" (what a link of Hugging Face holds) and "jepa"."""
+
+import shlex
+
+from cli_base import alive, die, say
+from cli_build import need_submodule
+from cli_fetch import models
+from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, run_job, start_job, steps_of, stop_job
+from cli_jepa import jepa_overview
+from cli_qwen4 import EXTRAS
+from cli_table import arg, command, opt
+
+
+@command("job", "what runs in the background: downloads, building, tuning, measuring", web=False)
+def job(names, got, extra):
+    info = job_info()
+    if not info:
+        say("no job. Start one: bun-engine job start %s" % " | ".join(JOBS))
+    for lane, i in info.items():
+        say("%-9s %s" % (lane, job_words(i)))
+
+
+def downloads(name, build):
+    """(title, words, the files that grow, their size) of a download: one of EXTRAS, a link, or a name of "download" """
+    if "/" not in name:
+        e = EXTRAS.get(name)
+        return e["label"] if e else name, ["download", name], e["files"]() if e else [], e["bytes"] if e else 0
+    import hugging_face
+    repo, _, path, short = hugging_face.parse(name)  # a wrong link ends here, not in the background
+    if repo == hugging_face.UNSLOTH:
+        need_submodule()  # its files lie in that folder, which has to be there first
+    build = build or short or path.rsplit("/", 1)[-1]
+    return "%s from %s" % (build or "the model", repo), ["get", name] + (["--file", build] if build and not path.endswith(".gguf") else []), [], 0
+
+
+@command("job start", "start work in the background: %s. download NAME or LINK [--file BUILD]; words behind \"--\" go to rusting build | tune | check" % " | ".join(JOBS),
+         args=[arg("KIND"), arg("NAME", required=False)], options=[opt("file", "BUILD", "which build of the link"), opt("restart", label="stop Qwen4 for it and start it again afterwards")],
+         extra="engine", own=True)
+def job_start(names, got, extra):
+    kind = names[0]
+    if kind not in JOBS:
+        die("job start what? %s" % ", ".join(JOBS))
+    j = JOBS[kind]
+    named = kind == "download" or j.get("name")
+    if len(names) > 1 and not named or "file" in got and kind != "download" or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
+        die("%s does not take that" % kind)
+    if j.get("name") and len(names) < 2:
+        die("%s wants a text: bun-engine job start %s \"...\"" % (kind, kind))
+    if kind == "setup":
+        import hugging_face
+        need_submodule()
+        steps = [["get", hugging_face.UNSLOTH, "--file", hugging_face.USUAL] if s[0] == "download" else s for s in models()["qwen"][2]]
+        if not steps:
+            die("nothing to do: Qwen4 and its engine are here")
+        return start_job(kind, j["title"], [{"words": s} for s in steps])
+    if kind == "download":
+        if len(names) < 2:
+            die("job start download what? A link of Hugging Face, or: %s" % ", ".join(k for k, e in EXTRAS.items() if e["job"][0] == "download"))
+        title, words, files, size = downloads(names[1], got.get("file"))
+        return start_job(kind, j["title"].replace("{0}", title), [{"words": words}], files, size)
+    title = j["title"].replace("{0}", names[-1]) + (" (%s)" % shlex.join(extra) if extra else "")
+    start_job(kind, title, steps_of(kind, names[-1] if j.get("name") else "", extra, "restart" in got))
+
+
+@command("job stop", "stop a job; what it has done so far stays. A finished one is taken off the list", args=[arg("LANE", hint=" | ".join(LANES))], own=True)
+def job_stop(names, got, extra):
+    if names[0] not in LANES:
+        die("job stop what? %s" % ", ".join(LANES))
+    stop_job(names[0])
+
+
+@command("job run", "a job's own process; \"job start\" starts it", args=[arg("LANE")], web=False)
+def job_run(names, got, extra):
+    if names[0] not in LANES or alive(job_name(names[0])):
+        die("this job runs already, or there is no such lane")
+    run_job(names[0])
+
+
+@command("hf", "what a link of Hugging Face holds: its GGUF files, their size, what is here already", args=[arg("LINK")],
+         options=[opt("json", label="as JSON")], reads=True, own=True)
+def hf(names, got, extra):
+    import hugging_face
+    hugging_face.show(names[0], "json" in got)
+
+
+@command("job log", "what a job has said so far", args=[arg("LANE")], reads=True, own=True)
+def job_log(names, got, extra):
+    if names[0] not in LANES:
+        die("job log what? %s" % ", ".join(LANES))
+    say("\n".join(last_lines(job_name(names[0]), 200000)) or "nothing yet")
+
+
+@command("jepa", "everything about JEPA here: what uses it, what is there on this PC, numbers, plans", options=[opt("json", label="as JSON, with the chapters of the documents")],
+         reads=True, own=True)
+def jepa(names, got, extra):
+    jepa_overview("json" in got)

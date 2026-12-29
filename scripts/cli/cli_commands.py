@@ -19,6 +19,8 @@ from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, wait, web_link, web_ready
 from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
+from cli_jobs import card_job, job_info, job_words
+from cli_qwen4 import qwen4_info
 
 
 def port_of(got, name):
@@ -35,6 +37,8 @@ def port_of(got, name):
          extra="server", when="stopped")
 def start(names, got, extra):
     name, waits = names[0], "no-wait" not in got
+    if name in ON_GPU and "dry-run" not in got and (job := card_job()):
+        die("%s needs the card for itself. Wait for it, or: bun-engine job stop work" % job["title"])
     if name == "pool":
         if extra or set(got) - {"no-wait", "llama"}:
             die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine pool add ...)" % rel(POOLS))
@@ -111,7 +115,8 @@ def status(names, got, extra):
     foreign = [port for port in sorted(usual - held) if health(address(port))]
     cards = gpu_cards()
     if "json" in got:
-        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "foreign": foreign, "autostart": autostart_info()}))
+        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "foreign": foreign, "autostart": autostart_info(),
+                               "jobs": job_info(), "qwen4": qwen4_info()}))
     for name, i in services.items():
         if i["state"] == "broken":
             say("%-6s %-8s the pool server is gone, its models still run: bun-engine stop pool" % (name, "broken"))
@@ -127,6 +132,8 @@ def status(names, got, extra):
                         say("       %-10s %s%s" % (m["name"], m["state"], ": " + live_module().words(m["live"]) if m["live"] else ""))
     if all(i["state"] == "stopped" for i in services.values()):
         say("nothing is running")
+    for info in job_info().values():
+        say("job     : " + job_words(info))
     for port in foreign:
         say("note   : a server on port %d answers that was not started with bun-engine" % port)
     for c in cards:

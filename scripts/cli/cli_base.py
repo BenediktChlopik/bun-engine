@@ -7,17 +7,21 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_run.py            the servers that run in this terminal: run, cluster, muse, embed, worker, fpga run
   cli_fetch.py          download, and the list of models of "get" and "status"
   cli_engines.py        the table of engines (ENGINES) and the commands made from it
+  cli_qwen4.py          Qwen4's features in plain words, for the web page, and what "status" says about its files
+  cli_jepa.py           everything about JEPA here, for "jepa" and the web page
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start
   cli_pool.py           the pool file, the pool server, what "status" shows
+  cli_jobs.py           work in the background: downloads, building, tuning, measuring
   cli_commands.py       start, stop, status, autostart, hardware, logs, web
   cli_pool_commands.py  pool, pool add | load | use | swap | remote | talk | ...
+  cli_job_commands.py   job start | stop | log, hf LINK, jepa
   cli_terminal.py       the commands that run in this terminal: rusting, llama, strata, fpga, muse, download, ...
   cli_short.py          get, bench, and what start, stop and logs understand in place of a server's name
   cli_help.py           the help texts
   cli_main.py           reads the words and runs the command
 
-A new server is an entry in SERVERS here; a new command is a function with @command in cli_commands.py or cli_pool_commands.py, or a row in
+A new server is an entry in SERVERS here; a new command is a function with @command in one of the files called ..._commands.py, or a row in
 cli_terminal.py. Parser, help text and web page follow from these tables."""
 
 import json

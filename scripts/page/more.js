@@ -1,0 +1,165 @@
+// ---- the other models, the pool and the tools. Nothing here names a command: servers, buttons and forms are made from the tool's table.
+const SHOWN_STATE = ["version", "services", "pool", "cards", "foreign", "autostart", "jobs", "qwen4"];  // of "status --json"; anything new is listed as it is
+const serverRows = {}, modelLive = {};
+
+const offered = () => spec.commands.filter(c => c.web && !c.own);
+const source = c => c.args.length ? c.args[0].from : null;  // whether it names a server, a model or a card pool
+const inRows = (c, from) => source(c) === from && !c.pick && !c.options.some(o => o.required);  // a button beside each of them
+const choosable = c => c.options.filter(o => o.web);
+const hasFields = c => c.args.length > 0 || choosable(c).length > 0 || Boolean(c.extra);
+const isForm = c => source(c) === null ? hasFields(c) && !c.reads
+  : source(c) !== "servers" ? !inRows(c, source(c)) || choosable(c).length > 0 || Boolean(c.extra)
+  : !inRows(c, "servers");
+const style = c => c.danger ? "danger" : c.when === "stopped" || c.when === "unloaded" ? "main" : "";
+const plain = () => offered().filter(c => source(c) === null && (!hasFields(c) || c.reads));  // needs nothing: just a button
+const inPool = c => c.words[0] === "pool";
+const badge = text => el("span", { className: "badge " + text.split(" ")[0], textContent: text });
+const simple = c => button(c.label, () => c.reads ? view(c.label, "…", () => read(c.words.join(" "))) : run(c, []), style(c), false, c.help);
+
+// ---- fields, as the table describes them
+function choices(select, names) {
+  if (select.dataset.names === JSON.stringify(names)) return;
+  const picked = [...select.selectedOptions].map(o => o.value);
+  const none = select.multiple ? [] : [el("option", { value: "", textContent: "–" })];
+  select.replaceChildren(...none, ...names.map(n => el("option", { value: n, textContent: n })));
+  if (select.multiple) for (const o of select.options) o.selected = picked.includes(o.value);
+  else select.value = names.includes(picked[0]) ? picked[0] : "";
+  select.dataset.names = JSON.stringify(names);
+}
+
+// a list to pick from: fixed, or of the servers, models or card pools there are
+function picker(name, from, required = false, multiple = false) {
+  const select = el("select", { name, required, multiple });
+  if (Array.isArray(from)) choices(select, from);
+  else select.dataset.from = from;
+  return select;
+}
+
+function labelled(o) {
+  const input = o.value === null ? el("input", { type: "checkbox", name: o.name }) : o.choices ? picker(o.name, o.choices, o.required)
+    : el("input", { name: o.name, placeholder: o.hint || o.value, required: o.required });
+  return o.value === null ? el("label", { className: "check" }, input, o.label || o.name) : el("label", {}, o.label || o.name, input);
+}
+
+// what was typed for a command, out of the row or form it belongs to
+function values(c, box) {
+  const options = {};
+  for (const o of choosable(c)) {
+    const node = box.querySelector('[name="' + o.name + '"]');
+    if (!node) continue;
+    if (o.value === null) { if (node.checked) options[o.name] = true; }
+    else if (node.value.trim()) options[o.name] = node.value.trim();
+  }
+  const extra = box.querySelector('[name="--"]');
+  return { options, extra: c.extra && extra ? extra.value : "" };
+}
+
+// ---- a form for a command that needs more than a name
+function form(c) {
+  const f = el("form", { id: "form-" + c.words.join("-") });
+  c.args.forEach((a, i) => {
+    const input = a.from ? picker("arg" + i, a.from, a.required, a.many) : el("input", { name: "arg" + i, required: a.required, placeholder: a.hint });
+    f.append(el("label", {}, a.name[0] + a.name.slice(1).toLowerCase(), input));
+  });
+  for (const o of choosable(c)) f.append(labelled(o));
+  if (c.extra) f.append(el("label", { className: "wide" }, c.extra === "engine" ? "Options of the engine" : "Options", el("input", { name: "--", placeholder: c.extra === "engine" ? "--ctx 16384" : "" })));
+  f.append(el("div", {}, el("button", { type: "submit", className: c.danger ? "danger" : "main", textContent: c.label, title: c.help })));
+  f.onsubmit = async event => {
+    event.preventDefault();
+    const args = c.args.flatMap((a, i) => {
+      const input = f.elements["arg" + i];
+      if (input.multiple) return [...input.selectedOptions].map(o => o.value);
+      const value = input.value.trim();
+      return !value ? [] : a.many ? value.split(/\s+/) : [value];
+    });
+    if (await run(c, args, values(c, f))) f.reset();
+  };
+  return f;
+}
+
+// ---- servers: one row each, built once, so that typed options stay while the state is refreshed
+function serverRow(name, server) {
+  const commands = offered().filter(c => inRows(c, "servers") && !c.reads);
+  const box = el("div", { className: "line" }), fields = el("div", { className: "line" }), more = el("details", {}, el("summary", { textContent: "Options" }), fields);
+  if (server.options && commands.some(c => c.extra === "server")) fields.append(el("input", { className: "grow", name: "--", placeholder: server.options, aria: { label: "Options for " + name } }));
+  const seen = new Set();
+  for (const o of commands.flatMap(choosable)) {
+    if (o.button || seen.has(o.name) || (o.needs && !server[o.needs])) continue;
+    seen.add(o.name);
+    fields.append(labelled(o));
+  }
+  const rare = el("span", { className: "line" }), all = el("div", { style: "display:grid;gap:8px" }, box, more);
+  fields.append(rare);
+  return { box: all, buttons: box, rare };
+}
+
+// the buttons of one server: [what changes it and its log, behind "Options": the extra buttons of options (a dry run) and the start with the PC]
+function serverButtons(name, box) {
+  const server = spec.servers[name], s = state.services[name], auto = name in (state.autostart ? state.autostart.servers : {}), every = offered().filter(c => inRows(c, "servers"));
+  const withPC = every.filter(c => c.when === (auto ? "autostart" : "not autostart")).map(c => button(c.label, () => run(c, [name], c.extra ? values(c, box) : {}), "", false, c.help));
+  const commands = every.filter(c => !(c.when || "").endsWith("autostart"));
+  const noModel = server.models && !state.pool.models.some(m => m.state !== "not loaded");
+  const one = c => button(c.label, () => c.reads ? showLog(name) : run(c, [name], values(c, box)), style(c), c.when === "stopped" ? runs(s) || noModel : c.when === "started" ? !s : false, c.help);
+  const more = commands.filter(c => !c.reads).flatMap(c => choosable(c).filter(o => o.button && (!o.needs || server[o.needs])).map(o => button(o.button, async () => {
+    const typed = values(c, box);
+    typed.options[o.name] = true;
+    if (await run(c, [name], typed)) view(o.button + ": " + name, output.text);
+  }, "", false, o.label)));
+  const forPool = server.models ? plain().filter(inPool).map(simple) : [];
+  return [[...commands.filter(c => !c.reads).map(one), ...forPool, ...commands.filter(c => c.reads).map(one)], [...more, ...withPC]];
+}
+
+function buildMore() {
+  for (const [name, server] of Object.entries(spec.servers)) {
+    if (server.web === false || name === spec.qwen4.servers[0]) continue;
+    const info = el("span", { className: "dim" }), mark = el("span", { className: "line" }), live = el("div", { style: "display:grid;gap:6px" }), row = serverRow(name, server);
+    const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info), live, row.box);
+    const home = server.models ? "poolhead" : server.usual ? "servers" : "rare";  // the server of the pool's models heads the pool section
+    $(home).append(item);
+    serverRows[name] = { ...row, info, mark, live };
+  }
+  for (const c of offered().filter(isForm)) {
+    if (inPool(c) && ["group", "mode"].includes(c.words[1])) $("poolforms").append(form(c));
+    else $(inPool(c) ? "modelforms" : "otherforms").append(el("details", { open: c.pick }, el("summary", { textContent: c.label, title: c.help }), form(c)));
+  }
+}
+
+function modelRow(m) {
+  const loaded = m.state !== "not loaded", where = (m.pool ? "pool " + m.pool + ", " : "") + "GPU " + (m.gpus.join(",") || "–");
+  const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true)).map(c => button(c.label, () => run(c, [m.name]), style(c), false, c.help));
+  modelLive[m.name] = el("div", { style: "display:grid;gap:6px" }, ...liveView("model " + m.name, m.live));
+  return el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
+    el("span", { className: "dim", textContent: m.engine + (m.variant ? ", " + m.variant : "") + ", " + where })), modelLive[m.name], el("div", { className: "line" }, ...buttons));
+}
+
+function paintMore() {
+  const { services, pool } = state, auto = state.autostart || { servers: {} };
+  for (const [name, row] of Object.entries(serverRows)) {
+    const s = services[name];
+    row.live.replaceChildren(...(s && s.state === "loading" && s.last ? [dim("Loading: " + s.last)] : liveView("server " + name, s && s.live)));
+    row.info.textContent = runs(s) ? s.url + ", up " + since(s.up) : s ? s.last : spec.servers[name].models ? pool.file : "";
+    const states = [s ? s.state : "off", name in auto.servers, busy, pool.models.map(m => m.state)];
+    redraw(row.mark, states, () => [badge(states[0]), states[1] ? badge("with the PC") : null]);
+    if (row.buttons.dataset.from !== JSON.stringify(states)) {
+      row.buttons.dataset.from = JSON.stringify(states);
+      const [main, rare] = serverButtons(name, row.box);
+      row.buttons.replaceChildren(...main);
+      row.rare.replaceChildren(...rare);
+    }
+  }
+  for (const m of pool.models) if (modelLive[m.name]) modelLive[m.name].replaceChildren(...liveView("model " + m.name, m.live));
+  const names = { servers: Object.keys(spec.servers).filter(n => spec.servers[n].web !== false), models: pool.models.map(m => m.name), gpu_pools: Object.keys(pool.gpu_pools) };
+  for (const select of document.querySelectorAll("select[data-from]")) if (names[select.dataset.from]) choices(select, names[select.dataset.from]);
+  for (const b of document.querySelectorAll("#else form button")) b.disabled = busy;
+
+  redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(simple));
+  $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
+  redraw($("models"), { ...pool, models: pool.models.map(m => ({ ...m, live: null })) }, () => pool.models.length ? pool.models.map(modelRow) : dim("No models yet."));
+  redraw($("gpupools"), pool.gpu_pools, () => names.gpu_pools.map(n => {
+    const g = pool.gpu_pools[n];
+    return el("div", { className: "line item" }, el("span", { className: "name", textContent: n }), el("span", { className: "dim", textContent: "GPU " + g.gpus.join(",") + (g.vram ? ", " + g.vram + " MiB per card" : "") }),
+      ...offered().filter(c => inRows(c, "gpu_pools")).map(c => button(c.label, () => run(c, [n]), style(c), false, c.help)));
+  }));
+  const on = Object.keys(serverRows).filter(n => runs(services[n]) && !spec.qwen4.servers.includes(n)), more = Object.entries(state).filter(([k]) => !SHOWN_STATE.includes(k)).map(([k, v]) => k + ": " + (typeof v === "string" ? v : JSON.stringify(v)));
+  $("elsestate").textContent = [on.length ? "Running: " + on.join(", ") : "", ...more].filter(Boolean).join(". ");
+}

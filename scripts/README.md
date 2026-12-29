@@ -20,7 +20,7 @@ These keep their place.
 | [`update_engine.py`](update_engine.py) | moves an engine to a newer version of its repository and keeps our patches; run by the GitHub job |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`web.py`](web.py) | the web page of `bun-engine`, built from its command table |
-| [`web.html`](web.html) | the page itself |
+| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `jepa.js`, `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
 | [`script_folders.py`](script_folders.py) | puts every folder below on the import path, so that the scripts find each other by their plain names |
 | [`start_server.sh`](start_server.sh) | starts the original engine (boards + CPU) |
 | [`setup_linux_fpga.sh`](setup_linux_fpga.sh) | hands the boards to VFIO |
@@ -38,11 +38,15 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_run.py`](cli/cli_run.py) | the servers that run in this terminal: `run`, `cluster`, `muse`, `embed`, `worker`, `fpga run` |
 | [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
 | [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
+| [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page: a new option that people should find is a row here |
+| [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
 | [`cli_pool.py`](cli/cli_pool.py) | the pool file, the pool server, what `status` shows of servers, models and cards |
+| [`cli_jobs.py`](cli/cli_jobs.py) | work in the background: downloads, building, tuning, measuring (`JOBS`) |
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk` |
+| [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |
 | [`cli_terminal.py`](cli/cli_terminal.py) | the commands that run in this terminal: `rusting`, `llama`, `strata`, `fpga`, `muse`, `download`, `measure`, ... |
 | [`cli_short.py`](cli/cli_short.py) | `get`, `bench`, and what `start`, `stop` and `logs` understand in place of a server's name |
 | [`cli_help.py`](cli/cli_help.py) | the help texts |
@@ -122,6 +126,7 @@ What the others share, and what does a job of its own.
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, door 8092, share 8100, pool 8000, worker 50052) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
+| [`hugging_face.py`](tools/hugging_face.py) | a model from a link: what is there, fetching it with checksums (`hf`, `get LINK`) |
 | [`math_tool.py`](tools/math_tool.py) | mathematics that is checked, for the command line and as a tool of Qwen4 (MCP) ([guide](../docs/extras.md#mathematics-that-is-checked)) |
 | [`math_core.py`](tools/math_core.py) | its calculating half: reads formulas, SymPy, the checks; one process per question |
 | [`math_jepa.py`](tools/math_jepa.py) | its proposing half: Func-JEPA on the CPU |

@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[The web page is new](docs/commands.md#the-dashboard-web-page):** Qwen4 on top with one next step, all of its features as switches in plain words, made for the phone. [A model from a Hugging Face link](docs/commands.md#a-model-from-a-hugging-face-link) with
+  **Tuning** right beside it (issue #58), [work in the background](docs/commands.md#work-in-the-background) with progress (`job`), and an overview of everything about JEPA (`jepa`). Checked in Chrome with stand-ins, not with a real card or a real download.
 - **[Preserved thinking on or off for one chat, while it runs](docs/long-chats.md#preserve-per-chat):** `#preserve on`, `off` or `auto` in the chat, or `bin/bun-engine preserve off`, through the front door (`start door`). No new build of the engine. Checked with a stand-in only.
 - **[`pool tune`](docs/pools.md#pool-tune): settings for the whole pool.** Tunes each PC (GTX 1660, RTX 2060, RTX 3060) alone, through SSH and all at the same time, then tries how requests are shared out, how many chats each takes at once and
   whether the slowest one helps, and writes the fastest into the pool file. Tried with three stand-in PCs, not with cards.

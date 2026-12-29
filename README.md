@@ -119,7 +119,7 @@ bun-engine stop && bun-engine rusting tune --quick    # about 18 starts: finds t
 bun-engine rusting check                              # are the answers still the same?
 bun-engine start qwen && bun-engine bench             # tok/s
 bun-engine status                                     # what runs, and where. Also: logs qwen -f, stop
-bun-engine web                                        # the same as a web page; always there: web install
+bun-engine web                                        # all of it as a web page, also for the phone: Qwen4, its settings, tuning, downloads. Always there: web install
 ```
 
 **Muse as well,** one of the two loaded at a time ([step by step](docs/install.md#pool-qwen-muse)):

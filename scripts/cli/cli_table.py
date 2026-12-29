@@ -4,6 +4,7 @@ import glob
 import hashlib
 
 from cli_base import die, pools_module, ROOT, SERVERS, TOOL
+from cli_qwen4 import qwen4_table
 
 COMMANDS = []
 
@@ -21,16 +22,16 @@ def opt(name, value=None, label="", short=None, choices=None, required=False, we
 
 
 def command(words, help, args=(), options=(), extra=None, label=None, confirm=None, danger=False, when=None, reads=False, web=True,
-            pick=False):
+            pick=False, own=False):
     """puts the function below into the table. extra: "server" (unknown words go to the server), "engine" (words behind "--") or
     "all" (every word, unread).
     For the web page: label of the button, question before it runs ({0}: the name), danger: a red button, when the button works
     ("stopped", "started" for a server; "loaded", "unloaded" for a model), pick: a form with a list to choose several from, reads: it only shows something and its output goes to the
-    Log section, web: False = not on the page at all"""
+    Log section, web: False = not on the page at all, own: the page has a place of its own for it (Qwen4), no button or form made from this table"""
     def add(run):
         COMMANDS.append({"words": words.split(), "help": help, "args": list(args), "options": list(options), "extra": extra,
                          "label": label or words.split()[-1].capitalize(), "confirm": confirm, "danger": danger, "when": when,
-                         "reads": reads, "web": web, "pick": pick, "run": run})
+                         "reads": reads, "web": web, "pick": pick, "own": own, "run": run})
         return run
     return add
 
@@ -103,7 +104,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in [TOOL] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py")) + [ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pool/remote.py", ROOT + "/scripts/servers/share.py", ROOT + "/scripts/servers/web_service.py", ROOT + "/scripts/servers/live.py"]:
+    for file in [TOOL] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py") + glob.glob(ROOT + "/scripts/page/*")) + [ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pool/remote.py", ROOT + "/scripts/servers/share.py", ROOT + "/scripts/servers/web_service.py", ROOT + "/scripts/servers/live.py"]:
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]
@@ -114,7 +115,7 @@ def table():
     engines = list(pools_module().ENGINES)
     commands = [dict({k: v for k, v in c.items() if k != "run"},
                      options=[dict(o, choices=engines) if o["choices"] == "engines" else o for o in c["options"]]) for c in COMMANDS]
-    return {"version": version(), "servers": SERVERS, "commands": commands}
+    return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table()}
 
 
 def terminal(words, help, work):

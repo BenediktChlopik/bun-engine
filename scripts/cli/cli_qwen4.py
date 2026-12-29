@@ -1,0 +1,186 @@
+"""bin/bun-engine: Qwen4's features in plain words, for the web page. "help --json" hands this table out, and the page is drawn from it: a new
+option of "rusting run" that people should find is a row here, and nothing changes in web.html. tests/checks/qwen4_page_check.py compares the
+table with the launcher: every option has to exist there, and what the launcher refuses together has to be refused here ("no").
+
+A feature is a list of choices, a switch or a value:
+  id, label, help    what the page shows. The help says what it is good for, and what it costs
+  choices            [{"id", "label", "words", "help", "no", "needs"}]; the first one is the usual setting, without words
+  words              of a switch: what it adds to "start qwen"
+  flag, unit, hint, form   of a value: its option, and what is allowed (a regular expression)
+  after              its words are for the engine itself and go behind "--"
+  no                 ids of features ("users") or choices ("drafts:text") that it does not go together with; saying it on one side is enough
+  needs              one of EXTRAS that has to be there
+  every              also for Qwen4 on another engine (Strata, llama.cpp); the others are for RustingStrata only
+  pc                 also for Qwen4 on two PCs
+  tune               the tuner gets it too
+  rare               behind "More" """
+
+import os
+
+import ports
+from cli_base import ROOT, RUSTING, qwen4_files
+from cli_build import dflash_file, env
+
+ONE_CHAT = ["users"]  # what is made for a single chat
+
+
+def choice(id, label, help="", words=(), no=(), needs=None):
+    return {"id": id, "label": label, "help": help, "words": list(words), "no": list(no), "needs": needs}
+
+
+def pick(id, label, help, *choices, **more):
+    return dict({"id": id, "label": label, "help": help, "choices": list(choices)}, **more)
+
+
+def switch(id, label, help, *words, **more):
+    return dict({"id": id, "label": label, "help": help, "words": list(words)}, **more)
+
+
+def value(id, label, help, flag, form, hint="", unit="", **more):
+    return dict({"id": id, "label": label, "help": help, "flag": flag, "form": form, "hint": hint, "unit": unit}, **more)
+
+
+SPEED = [
+    pick("drafts", "Guess words ahead", "The engine guesses the next words and checks them, which is faster than writing one by one. The answers stay the same.",
+         choice("", "Automatic", "One word ahead on cards below 24 GB."),
+         choice("text", "From repeated text", "Longer guesses where the answer repeats the chat, as when it edits code. Not measured yet.", ["--bridge"], ONE_CHAT),
+         choice("sure", "Up to three, while it is sure", "Guesses on only while the last guess was at least 50 % likely. In Strata this took an RTX 3060 from 61 to 71-86 tok/s; not measured here.", ["--draft-min-p", "0.5"], ONE_CHAT),
+         choice("pays", "Up to four, while it pays off", "Works out in each step how many guesses are worth checking. Not measured yet.", ["--specfit"], ONE_CHAT),
+         choice("dflash", "With a small second model", "DFlash2 guesses up to seven words at once. Made for one chat on one card; it needs room there.", ["--dflash"],
+                [*ONE_CHAT, "fast", "loops", "boards", "split", "cards:many", "endless"], "dflash2"),
+         choice("skip", "By Qwen4 itself, with fewer layers", "Leaves out layers 20 to 35 while it guesses. Never run on a card.", ["--draft-skip", "20-35"], ONE_CHAT),
+         choice("none", "Off", "For comparing.", ["--mtp", "0"])),
+    switch("fast", "Fast mode", "Smaller memory for the chat, and guesses from repeated text. Answers can differ slightly. Not measured yet.", "--fast"),
+    switch("gpureads", "Only the card reads prompts", "Usually the processor helps, so that it does not idle. Without its help the same question gives the same answer again.", "--no-prefill-cpu", rare=True),
+    switch("anybuild", "Use the build for every processor", "On one PC (i5-10400) it wrote 22 % faster than the build made for that processor. Needs: rusting build --any-cpu.", "--build", "any", needs="anybuild", rare=True),
+]
+LONG = [
+    pick("window", "Window", "How much text a chat can hold. A long window lies in the RAM and fills up only as the chat grows.",
+         choice("", "256K tokens", "The largest one, and the usual setting."),
+         *(choice(str(n), "%dK tokens" % (n // 1024), "", ["--ctx", str(n)]) for n in (131072, 65536, 32768)), every=True, pc=True, tune=True),
+    switch("smooth", "All-day mode", "For a PC that runs all day: chats are kept on the SSD (8 GB, unencrypted), may grow longer than the window, and leave the RAM after ten minutes without a question.", "--smooth"),
+    value("shelf", "Keep chats on the SSD", "After a restart an old chat goes on without being read again. The files are unencrypted and readable for your user only.", "--shelf", r"\d{1,3}(\.\d+)?", "8", "GB"),
+    switch("endless", "Chats longer than the window", "When the window is three quarters full, the least used words are dropped. The model no longer knows them.", "--endless", pc=True),
+    pick("kv", "Precision of the chat memory", "Fewer bits take less room.",
+         choice("", "Automatic", "8 bits; 4 bits on a small card with less than 24 GB of RAM."),
+         *(choice(x, label, "", ["--kv", x]) for x, label in (("q4", "4 bits"), ("q8", "8 bits"), ("f16", "16 bits"))), pc=True, rare=True),
+    pick("kvhost", "Place of the chat memory", "On the card it is faster, but leaves less room for the model.",
+         choice("", "Automatic", "In the RAM on cards of 8 GB or less."), choice("all", "In the RAM", "", ["--kv-host", "all"]), choice("none", "On the card", "", ["--kv-host", "none"]), rare=True),
+]
+THINKING = [
+    pick("effort", "How long it thinks", "Holds for every question that does not ask for something else. Less thinking is the surest way to a quicker answer.",
+         choice("", "As the program asks"), choice("none", "Not at all", "", ["--reasoning-effort", "none"]), choice("low", "Short", "", ["--reasoning-effort", "low"]),
+         choice("medium", "Medium", "", ["--reasoning-effort", "medium"]), choice("high", "Long", "", ["--reasoning-effort", "high"]), after=True),
+    value("budget", "Stop thinking after", "Closes the thinking after so many tokens, and the answer begins.", "--thinking-budget", r"\d{2,6}", "4000", "tokens", after=True),
+    pick("guard", "When it goes round in circles", "Watches for replies that repeat themselves and for agents that make the same call again and again.",
+         choice("", "Only write it to the log", "Changes no answer."), choice("act", "Stop it", "Closes thinking that repeats itself, ends the answer, refuses a call that brought the same result three times.", ["--loop-guard", "act"]),
+         choice("redraw", "Start the thought again", "Looping thinking first starts again another way.", ["--loop-guard", "redraw"]),
+         choice("note", "Stop it and tell the model", "The model also reads that its calls go in circles.", ["--loop-guard", "act,note"]),
+         choice("end", "Stop it, and end endless agents", "After twice as many rounds the server answers itself.", ["--loop-guard", "act,note,end"]), choice("off", "Do not look", "", ["--loop-guard", "off"])),
+    pick("earlier", "Earlier thinking in a chat", "Whether the model sees again what it thought before. For one chat only: write #preserve on or #preserve off in it (needs the front door, below).",
+         choice("", "As the program sends it"), choice("keep", "Always keep it", "Qwen4 is made for that. It takes room in the window.", ["--keep-thinking"]),
+         choice("drop", "Drop it", "Saves window. The model no longer knows it.", ["--drop-thinking"])),
+    pick("loops", "Think in more rounds", "Looped-Qwen4 sends every word several times through the middle layers. Others measured 24 % (2) and 40 % (3) less speed on an RTX 4070 Ti.",
+         choice("", "Off"), choice("2", "2 rounds", "", ["--loops", "2"], needs="loops"), choice("3", "3 rounds", "", ["--loops", "3"], needs="loops")),
+    value("countterm", "Against loops of short lines", "A penalty from 0 to 5; 1 is a guess.", "--count-term", r"[0-5](\.\d+)?", "1", rare=True),
+]
+PICTURES = [
+    pick("vision", "Pictures in the chat", "Send screenshots and photos along with a question. The reader is loaded only while a picture is read.",
+         choice("", "On, once the reader is here", needs="vision"), choice("off", "Off", "", ["--vision", "off"])),
+]
+PEOPLE = [
+    pick("users", "Chats at the same time", "They share the speed, and nobody waits for the end of another answer. Each chat has the whole window, so long chats need more RAM.",
+         choice("", "One"), *(choice(n, n, "", ["--users", n]) for n in ("2", "4", "8")), pc=True, every=True),
+]
+CARDS = [
+    pick("cards", "Graphics cards", "Several cards share one model, each with a part of its layers.", choice("", "Automatic", "Free cards join by themselves."), source="cards", tune=True),
+    value("split", "Share of each card", "In percent, in the order of the cards. Only with several cards.", "--split", r"\d{1,3}(,\d{1,3})+", "40,60", "%", rare=True, pc=True, wants="cards:many"),
+    value("pc", "A second PC", "Both PCs share the model. The other one has the model files and is reached through SSH without a password.", "--rusting", r"([\w.-]+@)?[\w.-]+", "me@laptop", server="cluster", pc=True),
+    pick("boards", "FPGA boards", "Boards compute expert layers in place of the processor. Answers change a little.",
+         choice("", "None"), *(choice(n, n, "", ["--boards", n]) for n in ("1", "2", "3", "4")), rare=True),
+]
+ENGINE = [
+    pick("engine", "Engine", "What runs Qwen4.", choice("", "RustingStrata", "The standard. All of the settings on this page are made for it."), choice("strata", "Strata", "", ["--engine", "strata"]),
+         choice("llama", "llama.cpp", "", ["--engine", "llama.cpp"]), every=True),
+    switch("plain", "Without our changes", "If it does not start otherwise, or to compare.", "--plain", no=["smooth"]),
+    pick("chunk", "Tokens of a prompt read at once", "Larger pieces read faster and need more room on the card. The tuner finds the best one.",
+         choice("", "Automatic"), *(choice(n, "growing" if n == "dynamic" else n, "", ["--chunk", n]) for n in ("512", "1024", "2048", "4096", "dynamic")), rare=True),
+    pick("ple", "n-gram table", "A part of Qwen4, 11.5 GB, that is looked up for every word.", choice("", "Automatic"), choice("disk", "On the SSD", "", ["--ple-rows", "disk"]), choice("ram", "In the RAM", "", ["--ple-rows", "ram"]), rare=True),
+    value("threads", "Processor threads", "The tuner finds the best number.", "--threads", r"\d{1,3}", "6", rare=True),
+    value("margin", "Room to leave on the card", "For other programs.", "--vram-margin", r"\d{1,5}", "300", "MB", rare=True),
+    value("short", "Read word by word below", "Shorter prompts are not read in pieces.", "--short", r"\d{1,5}", "32", "tokens", rare=True),
+    value("tailskip", "Leave out unimportant experts", "Those that every token ranks at this place or lower. Answers change a little.", "--tail-skip", r"\d{1,2}", "6", rare=True),
+    switch("pin", "Tie threads to processor cores", "", "--pin", rare=True),
+    switch("fastcpu", "Faster processor kernels", "They round more. Answers can change.", "--fast-cpu", rare=True),
+]
+GROUPS = [{"id": "speed", "label": "Speed", "items": SPEED}, {"id": "long", "label": "Long chats", "items": LONG}, {"id": "thinking", "label": "Thinking and agents", "items": THINKING},
+          {"id": "pictures", "label": "Pictures", "items": PICTURES}, {"id": "people", "label": "Several people", "items": PEOPLE}, {"id": "cards", "label": "Cards and PCs", "items": CARDS},
+          {"id": "engine", "label": "Engine", "items": ENGINE}]
+# The tuner's own settings: their words go to "rusting tune", with those of the features above that say "tune"
+TUNE = [
+    pick("what", "What to tune", "", choice("", "Everything", "About 75 starts on a 6 GB card, several hours. An RTX 2060 took 2.4 minutes for each."),
+         choice("quick", "Only what mattered most", "About 18 starts, around an hour.", ["--quick"]),
+         choice("prompt", "Only reading prompts", "Looks for faster reading, on top of the settings found so far.", ["--prompt"]),
+         choice("report", "Only the report", "Measures what a report to the project needs, about 40 minutes.", ["--report"], ["each", "fresh", "far", "minutes", "chats"]),
+         choice("math", "Only the questions in mathematics", "Does the mathematics tool pay off? Up to 40 minutes.", ["--math"], ["each", "fresh", "far", "minutes", "chats", "fill"])),
+    value("minutes", "Stop after", "It goes on from there the next time.", "--minutes", r"\d{1,4}", "60", "minutes"),
+    switch("fresh", "Start over", "Forgets what was measured before.", "--fresh"),
+    value("chats", "Tune for several chats", "How many at the same time.", "--parallel", r"[2-9]", "4", rare=True),
+    switch("each", "Every setting alone", "More exact, and about half as many starts more.", "--each", rare=True),
+    value("fill", "Length of the test prompt", "0: without one.", "--fill", r"\d{1,6}", "22500", "tokens", rare=True),
+    value("far", "Length of the very long test prompt", "0: without one.", "--far", r"\d{1,6}", "120000", "tokens", rare=True),
+    switch("nomath", "Without the questions in mathematics", "", "--no-math", rare=True),
+    switch("nojepa", "Without the last comparison", "Thinking in vectors, on the processor. It takes hours and changes no setting.", "--no-jepa", rare=True),
+]
+# What a feature needs beside the model: how "download" (or a job) names it, its size, and the file that shows that it is here
+EXTRAS = {
+    "vision": {"label": "the picture reader", "bytes": 614e6, "job": ["download", "vision"], "files": lambda: [ROOT + "/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf"]},
+    "dflash2": {"label": "the DFlash2 model", "bytes": 431124544, "job": ["download", "dflash2"], "files": lambda: [env("DFLASH_MODEL") or dflash_file()]},
+    "loops": {"label": "the two adapters", "bytes": 47e6, "job": ["download", "loops"], "files": lambda: [ROOT + "/models/loops/%s/loop_adapter_mlx.safetensors" % n for n in "23"]},
+    "anybuild": {"label": "that build (about 5 minutes)", "bytes": 0, "job": ["build"], "extra": "--any-cpu", "files": lambda: [RUSTING + "/target-any/release/rustingstrata"]},
+    "embed": {"label": "the embedding model", "bytes": 640e6, "job": ["download", "embed"], "files": lambda: [env("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"]},
+    "math": {"label": "the mathematics tool", "bytes": 483e6, "job": ["math"], "files": lambda: [ROOT + "/runs/math/venv/bin/python"]},
+}
+# Programs beside Qwen4: servers of SERVERS, or jobs that run until they are stopped
+BESIDE = [
+    {"server": "door", "label": "Front door", "help": "One address that is always there. Questions wait while Qwen4 loads or is tuned. Point your programs at it: http://127.0.0.1:%d/v1" % ports.DOOR},
+    {"job": "night", "label": "Tune while nobody asks", "help": "After 30 quiet minutes it stops Qwen4, tunes for 20 minutes and starts it again. Needs the front door."},
+    {"job": "pooltune", "label": "Tune several PCs together", "help": "Finds the fastest way to share the work between the PCs of the pool; the models have to be stopped. The first time in a terminal, with their names: bun-engine pool tune NAME=USER@PC", "once": True},
+    {"server": "diet", "label": "Context diet", "help": "Shortens long chats to the parts that fit the question. Works better with the embedding model."},
+    {"server": "embed", "label": "Embeddings", "help": "Finds text by its meaning, for the context diet and your own programs.", "needs": "embed"},
+    {"job": "math", "label": "Mathematics tool", "help": "Calculates and checks; Qwen4 can call it. 483 MB. How a program reaches it: bun-engine math connect", "needs": "math", "once": True},
+    {"job": "bench", "label": "Measure the speed", "help": "A few questions to the running Qwen4.", "once": True},
+    {"job": "load", "label": "How busy is this PC?", "help": "Card, processor, RAM and SSD while Qwen4 reads and writes. One to two minutes.", "once": True},
+    {"job": "check", "label": "Check the tuned settings", "help": "Do they leave the answers unchanged? Three texts, up to four starts.", "once": True},
+]
+
+
+def qwen4_table():
+    """what "help --json" says about Qwen4"""
+    from hugging_face import UNSLOTH, USUAL
+    return {"groups": GROUPS, "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
+            "beside": BESIDE, "servers": ["qwen", "rusting", "cluster"], "repo": UNSLOTH, "build": USUAL}
+
+
+def tuned():
+    """what the tuner found so far, as the head of its start file says it; "" without one"""
+    try:
+        with open(RUSTING + "/start-tuned.sh") as f:
+            line = f.read().splitlines()[1]
+        return line.partition("rusting tune: ")[2].partition("   (patches")[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def qwen4_info():
+    """what "status --json" says about it: is the engine built, which files are here, what was tuned"""
+    import hugging_face
+    import rusting
+    first, models = rusting.model(), hugging_face.here()
+    if os.path.isfile(first) and os.path.realpath(first) not in [os.path.realpath(m["model"]) if m["model"].endswith(".gguf") else "" for m in models]:
+        quant = env("QUANT_NAME", hugging_face.USUAL)  # Hugging Face's cache or a folder of the user's: "start" finds it there by itself
+        if quant not in [m["model"] for m in models]:
+            models.append({"name": quant, "model": quant, "bytes": 0, "from": os.path.dirname(first), "whole": qwen4_files().whole(first), "qwen4": True})
+    built = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
+    return {"engine": built, "models": models, "usual": env("QUANT_NAME", hugging_face.USUAL), "tuned": tuned(),
+            "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT)}

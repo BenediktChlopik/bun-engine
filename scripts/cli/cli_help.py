@@ -127,18 +127,20 @@ measured at the start; 0 = the CPU takes only what the boards cannot hold), IMAG
 Q4_BIN, Q4_MODELS, Q4_HOST, Q4_DISPLAY_MIB."""
 
 SHORT = """  bun-engine status               what runs, what is installed, what limits this PC (also plain "bun-engine")
-  bun-engine get [MODEL]          download and prepare; asks first. Without MODEL: the list
+  bun-engine get [MODEL]          download and prepare; asks first. Without MODEL: the list. Also: get LINK of Hugging Face ("hf LINK" shows what is there)
   bun-engine start [MODEL...]     the API of each model; without MODEL: the web page
   bun-engine stop [MODEL...]      without MODEL: everything
   bun-engine web install          the web page always there, also after a restart of the PC; --lan: for the phone, too
   bun-engine autostart MODEL      this model starts with the PC, too; "autostart off MODEL": no longer
   bun-engine logs [MODEL] [-f]
+  bun-engine job                  work in the background: job start setup | download | build | tune | ..., job stop, job log
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
   bun-engine pool remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
   bun-engine pool tune NAME=USER@PC ...  the fastest settings for several PCs together, through SSH
   bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
+  bun-engine jepa                 everything about JEPA here
 
 MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,

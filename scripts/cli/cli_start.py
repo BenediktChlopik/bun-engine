@@ -14,6 +14,7 @@ from cli_base import (
     service_module, signal_group, stat, STATE, STRATA, tail, taken)
 
 PICKED = {}  # {server: (words, engine)} where "start" does not take the usual engine (choose_engine)
+TYPED = {}  # {server: the options as they were typed}: the web page shows them, and a job that stops the server starts it again with them
 
 
 def launch_command(name, options, port):
@@ -63,7 +64,7 @@ def spawn(name, cmd, port, url=None, **env):
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                              env=dict(os.environ, PYTHONUNBUFFERED="1", **env))
     s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or address(port), "time": time.time(), "command": shlex.join(cmd),
-         "engine": PICKED.get(name, (None, None))[1]}
+         "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name)}
     with open(path(name, "json"), "w") as f:
         json.dump(s, f, indent=1)
     return p, s

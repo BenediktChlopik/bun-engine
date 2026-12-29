@@ -238,7 +238,7 @@ def service_info(name):
     s = load(name)
     if not s:
         return None
-    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine")}
+    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine"), "typed": s.get("typed")}
     if name == "pool" and alive(name) and not server_runs(name):
         return dict(got, state="broken")
     if not alive(name):

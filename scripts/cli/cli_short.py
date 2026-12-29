@@ -5,10 +5,10 @@ import os
 import sys
 
 from cli_base import alive, before_dashes, die, engine_choice, load, say, server_runs, SERVERS, TOOL
-from cli_build import become, call, env, python
+from cli_build import become, call, env, need_submodule, python
 from cli_fetch import models
 from cli_table import COMMANDS, terminal
-from cli_start import launch_command, PICKED
+from cli_start import launch_command, PICKED, TYPED
 from cli_pool import cards_now, config, start_pool
 from cli_commands import port_of
 from cli_pool_commands import load_models, models_named
@@ -21,6 +21,16 @@ NOW = {"strata": "start qwen --engine strata", "rusting": "start qwen", "muse": 
        "worker": "start --lend ADDRESS"}  # what "note" says to whoever types an old word
 
 
+def get_link(link, args):
+    import hugging_face
+    build = option(args, "--file")
+    if args:
+        die("get LINK takes only --file BUILD")
+    if hugging_face.parse(link)[0] == hugging_face.UNSLOTH:
+        need_submodule()  # its files lie in that folder, which has to be there first
+    hugging_face.get(link, build or "")
+
+
 def get(args):
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
@@ -30,8 +40,10 @@ def get(args):
             say("%-10s %-9s %s" % (name, "installed" if there else "-", what))
         return say("get one with: bun-engine get MODEL")
     name, more = args[0], args[1:]
+    if "/" in name:  # a link of Hugging Face, or OWNER/REPO (issue #58)
+        return get_link(name, more)
     if name not in known:
-        die("get what? %s (other files: bun-engine download NAME)" % ", ".join(known))
+        die("get what? %s, or a link of Hugging Face (other files: bun-engine download NAME)" % ", ".join(known))
     what, _, steps = known[name]
     if set(more) - {"--dry-run"}:
         die("get %s takes only --dry-run and --yes" % name)
@@ -231,6 +243,7 @@ def six(argv):
     keys = option(args, "--keys")
     if keys is not None:
         return start_with_keys(name, keys, args)
+    TYPED[name] = [w for w in args if w not in ("--no-wait", "--foreground")]
     gpu = option(args, "--gpu") if name != "embed" else None
     several = gpu is not None and (gpu == "all" or "," in gpu and all(x.isdigit() for x in gpu.split(",")))
     if gpu is not None and not gpu.isdigit() and not several:
@@ -253,5 +266,5 @@ def six(argv):
     return ["start", name] + args
 
 
-terminal("get", "download and prepare a model: [MODEL]; without it the list", get)
+terminal("get", "download and prepare a model: [MODEL], or a LINK of Hugging Face [--file BUILD]; without it the list", get)
 terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune]", bench)

@@ -15,6 +15,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shlex
 import socket
@@ -32,6 +33,7 @@ SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
 PAGE = ROOT + "/scripts/web.html"
+PARTS = ROOT + "/scripts/page/"  # its look and its code; the browser gets one file
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}
@@ -67,7 +69,16 @@ def cli(args):
 
 def table_from():
     """the files the tool's "version" is made of: the tool, its parts in scripts/cli/ (a new one counts at once), the pool, the page and this server"""
-    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py")) + [PAGE, SELF]
+    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py") + glob.glob(PARTS + "*")) + [PAGE, SELF]
+
+
+def page():
+    """web.html with the files of scripts/page/ in the places that name them"""
+    def part(m):
+        with open(PARTS + m[1], encoding="utf-8") as f:
+            return f.read()
+    with open(PAGE, encoding="utf-8") as f:
+        return re.sub(r"/\* file: ([a-z0-9]+\.(?:css|js)) \*/", part, f.read())
 
 
 def table():
@@ -179,8 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/health":
             return self.answer(200, {"status": "ok"})
         if url.path == "/":
-            with open(PAGE, "rb") as f:
-                return self.send(200, "text/html; charset=utf-8", f.read())
+            return self.send(200, "text/html; charset=utf-8", page().encode())
         if not self.allowed():
             return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
         if url.path == "/api/spec":

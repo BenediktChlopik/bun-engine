@@ -88,20 +88,56 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The dashboard: Qwen4 reads a prompt, with its speed, what is left and how full the window is; below it the models to start and the pool](media/web-ui.png)
+![The page on a phone, three parts of it: Qwen4 writes at 29 tok/s; the settings in plain words; the overview of JEPA](media/web-ui.png)
 
-*Example data: a stand-in server and a made-up GTX 1660, not a real run. The numbers are invented.*
+*Example data: a stand-in for the engine and made-up cards, not a real run. The numbers are invented.*
 
-- **Top:** the video memory of each card.
-- **Running:** what runs is on top, and what it does right now: reading (tok/s, how much is left), writing (tok/s) or waiting, and how full the window is. While a model loads: the last line of its log.
-- **Start a model:** Muse and Qwen4; the other servers of the table above are behind **More servers**. **Options** has a field for your own, **Check** (the plan, without starting) and **Start with the PC**.
-- **At the bottom** the answer to your last tap; **Details** shows all of it.
-- **Pool:** start, stop, reload its file. Add models (also a copy of one), load, unload, switch and remove them. **Run these** loads the picked ones and unloads the rest, after a question.
-- **Card pools:** name a group of cards and use it for models.
-- **Below:** the hardware report, what the last command answered, and the logs.
-- **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
+Made for the phone, from top to bottom:
+
+- **Qwen4:** what it does right now (tok/s, how much is left to read, how full the window is) and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed
+  of the last two minutes, reading blue and writing green; reading is some ten times as fast, so their height counts powers of ten.
+- **Work in the background:** downloads, building, tuning and measuring show how far they are and how long they still take. They go on when you close the page ([below](#work-in-the-background)).
+- **Model:** the Qwen4 files on this PC, to pick from. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one.
+- **Tuning**, beside it: what to tune, for how long, and start. If Qwen4 runs, it stops meanwhile and starts again afterwards.
+- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, engine. What does not go together cannot be picked, and the page
+  says why. **What will run** shows the command for the terminal; **Check without starting** shows the plan.
+- **Beside Qwen4:** the front door, tuning at night, the context diet, embeddings, the mathematics tool, and measuring.
+- **JEPA:** everything about it here: what uses it, how far each part was tried, what is there on this PC, buttons to run it, and the chapters of these documents with the numbers, the open points and the papers.
+  In the terminal: `bun-engine jepa`.
+- **Other models, pool and tools:** Muse and the other servers, the pool, the hardware report.
+
+Also good to know:
+
+- **All your devices show the same settings:** those with which Qwen4 was started last.
+- **Updates with the tool:** the page is built from the tables of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only,** unless you install it with `--lan`. From another one: `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there, then the same link.
-- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
+- The part after `#` is the key: whoever has the link can start and stop servers, set their options and download models. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
+- **Checked** on 29 December 2026 in Chrome at the size of a phone, with stand-ins for the engine, the tuner and Hugging Face. **Not checked:** a real card, a real download, a real phone.
+
+### A model from a Hugging Face link
+
+```bash
+bun-engine hf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF              # what is there, how big, what is here already
+bun-engine get https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ2_S
+bun-engine start qwen --model UD-IQ2_S                                       # for other owners: --model FILE, as "get" says at its end
+bun-engine rusting tune --quick --model UD-IQ2_S
+```
+
+- **The link** may be the model's page, a folder or a file of it, or just `OWNER/REPO`. Only huggingface.co is asked. Without `--file` it takes UD-IQ3_XXS where there is one.
+- **The n-gram table is fetched once:** 11.5 GB that nearly all builds of Qwen4 share. If it is here already, it is linked; if a repository does not have it, it comes from Unsloth.
+- **Every file is checked** against the SHA-256 of Hugging Face. A stopped download goes on where it was. It needs `aria2c`.
+- **Other models than Qwen4** can be fetched, but this page does not start them; `bun-engine start FILE.gguf` tries them on llama.cpp. A repository that wants a login first is not fetched: do that yourself, then `--model FILE`.
+
+### Work in the background
+
+```bash
+bun-engine job                                      # what runs, how far it is
+bun-engine job start tune --restart -- --quick      # stops Qwen4, tunes, starts it again
+bun-engine job stop work                            # what is done so far stays; the same job goes on from there
+```
+
+`job start` knows `setup` (model and engine), `download NAME-or-LINK`, `build`, `tune`, `pooltune`, `check`, `bench`, `load`, `math`, `formula`, `night`, `later`, and for JEPA `talk`, `talkcheck`, `mathbench`, `jepasteps`, `arm`.
+One job at a time in each lane (`download`, `work`, `talk`, `night`, `later`), so a download and the tuner can run together. While a job needs the card, no model starts. Output: `job log LANE`.
 
 ### Always there: the dashboard as a systemd service
 
@@ -120,7 +156,7 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 - **A model that starts with the PC, too:**
 
   ```bash
-  bin/bun-engine autostart qwen              # or on the page: Options, Start with the PC. With options: autostart qwen --ctx 131072
+  bin/bun-engine autostart qwen              # or on the page: Start with the PC. With options: autostart qwen --ctx 131072
   bin/bun-engine autostart off qwen
   ```
 
@@ -175,6 +211,9 @@ bun-engine stop                       # check: "muse   stopped"
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
+| `get MODEL`, `get LINK [--file BUILD]`, `hf LINK` | fetch a model, also [from a Hugging Face link](#a-model-from-a-hugging-face-link); `hf`: only show what is there |
+| `job`, `job start KIND`, `job stop LANE`, `job log LANE` | [work in the background](#work-in-the-background): downloads, building, tuning, measuring |
+| `jepa` | everything about JEPA here, and what is there on this PC |
 | `web [--port N]` | the web page, port 8090 |
 | `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
 | `autostart NAME [options]`, `autostart off NAME` | this server starts with the PC; needs `web install` |
@@ -184,12 +223,11 @@ bun-engine stop                       # check: "muse   stopped"
 `muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
 Nothing starts by itself after a reboot, except the web page after [`web install`](#always-there-the-dashboard-as-a-systemd-service) and what you gave [`autostart`](#always-there-the-dashboard-as-a-systemd-service).
 
-**Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. The page shows the servers, the pool and the logs, and its buttons run
-the commands above. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
+**Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. [What it shows](#the-dashboard-web-page); its buttons run the commands of this tool. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
 The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link. Servers started from
 the page get the environment (`CARDS`, `Q4_HOST`, ...) of the shell that ran `bun-engine web`.
 
-**Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the table in `bin/bun-engine`. After an update
+**Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the tables in `scripts/cli/` (Qwen4's settings: `cli_qwen4.py`, JEPA: `cli_jepa.py`). After an update
 (`git pull`) the running web server takes over the new table, restarts itself in place if `scripts/web.py` changed, and an open page loads itself
 again; the link stays the same. A web server started before 26 December 2026 cannot do that yet: `bun-engine stop web`, then `bun-engine web`, once.
 A running pool server keeps its old code until it is stopped and started.

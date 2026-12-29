@@ -107,10 +107,13 @@
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   The file itself is 18 lines; its code is in `scripts/cli/`, one file per theme, and each file only uses the ones before it (the list is the docstring of
   `scripts/cli/cli_base.py`). Keep it that way: a helper that two files need goes into the earlier one, never an import backwards.
-  Servers, engines and commands are declared once (`SERVERS` in `cli_base.py`, `ENGINES` in `cli_engines.py`, `@command` in `cli_commands.py` and
-  `cli_pool_commands.py`, the rows of `cli_terminal.py`). `cli_main.py` reads the five files with commands in the order of the help text and of the buttons. Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
+  Servers, engines and commands are declared once (`SERVERS` in `cli_base.py`, `ENGINES` in `cli_engines.py`, `@command` in `cli_commands.py`,
+  `cli_pool_commands.py` and `cli_job_commands.py`, the rows of `cli_terminal.py`). `cli_main.py` reads the six files with commands in the order of the help text and of the buttons. Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
   2026): a new engine is a row of `ENGINES`, not a word like `build-xyz`. The table feeds the rest; parser, help text and web page are built from that, so a new one needs no change
-  to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
+  to `web.py` or `web.html` (`web=False` keeps a command off the page; `own=True`: the page has a place of its own for it).
+  The page (`web.html`, `page/`) puts Qwen4 first, in plain words and for the phone (the owner's wish of 29 December 2026): its settings are the table in `cli_qwen4.py`, its section on JEPA is `cli_jepa.py`, which reads the
+  numbers from the documents. A new option of `rusting run` that people should find gets a row there; `tests/checks/qwen4_page_check.py` compares what the page refuses together with what the launcher refuses. What takes longer than a
+  few seconds is a job (`JOBS` in `cli_jobs.py`), never a command that the page waits for. The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/servers/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`checks/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.

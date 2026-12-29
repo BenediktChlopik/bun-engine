@@ -627,6 +627,7 @@ Ask before downloading models.
 | [#45](https://github.com/BenediktChlopik/bun-engine/issues/45) | RustingStrata tuned and measured on an RTX 2060 (gredo11dev) | [benchmarks 1.1b](results.md#rtx-2060-measured) | tuned against one draft in the same window, without swap; patches 25 to 48 |
 | [#46](https://github.com/BenediktChlopik/bun-engine/issues/46) | `Q4_HOST=0.0.0.0` answered 403 in the LAN (gredo11dev) | [RustingStrata](rustingstrata.md) | a try from a second PC |
 | [#48](https://github.com/BenediktChlopik/bun-engine/issues/48) | every log of three PCs, 27 to 29 December (gredo11dev) | [a day of an agent on the GTX 1660](results.md#gtx-1660-server-day), [single tries on the RTX 2060](results.md#rtx-2060-measured), [what `strata run` sets since](strata.md#strata-chat-cache) | the new settings on a card; the same day on RustingStrata with 16 GB ([plan 1](#1-more-toks-on-the-gtx-1660)). On the NixOS PC the build stopped behind llama.cpp with `Could NOT find Threads`: not looked into |
+| [#58](https://github.com/BenediktChlopik/bun-engine/issues/58) | a field for a Hugging Face link and a button for tuning beside it, on the web page (gredo11dev) | [the web page](commands.md#a-model-from-a-hugging-face-link) | a real download and a real tuning from the page |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these

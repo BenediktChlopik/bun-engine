@@ -1,0 +1,387 @@
+// ---- Qwen4: its state, its files, its settings and tuning. The settings are the table "qwen4" of "help --json" (scripts/cli/cli_qwen4.py);
+// this file draws whatever stands there and names none of them, except the four that change the command itself: MODEL, ENGINE, PC and CARDS.
+const [ENGINE, PC, CARDS] = ["engine", "pc", "cards"], SAVED = "bun-engine-qwen4";
+let chosen = {}, model = "", further = "", base = null, tune = {}, drawnSettings = [], listed = null;
+
+const items = () => spec.qwen4.groups.flatMap(g => g.items);
+const running = () => spec.qwen4.servers.find(n => runs(state.services[n])) || null;
+const runs = service => Boolean(service && service.state !== "stopped");
+const choiceOf = (item, id) => (item.id === CARDS ? cardChoices(item) : item.choices).find(c => c.id === id);
+const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+
+// the cards of this PC as choices; "many" stands for several of them, whatever they are
+function cardChoices(item) {
+  const cards = state ? state.cards : [];
+  return [...item.choices, ...cards.map(c => ({ id: "gpu" + c.index, label: "Only " + c.name + (cards.length > 1 ? " (" + c.index + ")" : ""), words: ["--main", c.index] })),
+    ...(cards.length > 1 ? [{ id: "many", label: "All " + cards.length, words: ["--cards", "all"] }] : [])];
+}
+
+// ---- which settings do not go together
+const isSet = (item, store) => item.choices ? Boolean(store[item.id]) : Boolean(store[item.id]);
+const nameOf = (item, store) => [item.id, item.choices ? item.id + ":" + store[item.id] : item.id];
+const refuses = (item, choice) => (choice && choice.no && choice.no.length ? choice.no : item.no) || [];
+
+// why a setting (or one of its choices) cannot be taken now; "" if it can
+function against(item, choice, store, list) {
+  if (list === tune.items) {
+    const other = list.find(o => o !== item && isSet(o, store) && clash(item, choice, o, store));
+    return other ? "Not together with: " + other.label : "";
+  }
+  if (store[ENGINE] && item.id !== ENGINE && !item.every) return "Only on the standard engine";
+  if (store[PC] && item.id !== PC && !item.pc) return "Not with a second PC";
+  if (item.wants && !store[PC]) {
+    const [id, wanted] = item.wants.split(":");
+    if (store[id] !== wanted) return "Only with several cards";
+  }
+  const other = list.find(o => o !== item && isSet(o, store) && clash(item, choice, o, store));
+  return other ? "Not together with: " + other.label : "";
+}
+
+function clash(item, choice, other, store) {
+  const mine = [item.id, item.id + ":" + (choice ? choice.id : "")], theirs = nameOf(other, store);
+  const otherChoice = other.choices ? choiceOf(other, store[other.id]) : null;
+  return refuses(item, choice).some(n => theirs.includes(n)) || refuses(other, otherChoice).some(n => mine.includes(n));
+}
+
+// ---- the words for the command
+const quote = w => /^[\w@%+=:,./-]+$/.test(w) ? w : "'" + w.replace(/'/g, "'\\''") + "'";
+const valueOk = item => new RegExp("^(?:" + item.form + ")$").test(chosen[item.id] ?? tune.store[item.id] ?? "");
+
+function wordsOf(item, store) {
+  if (!isSet(item, store)) return [];
+  if (item.choices) return (choiceOf(item, store[item.id]) || { words: [] }).words;
+  return item.words || [item.flag, store[item.id].trim()];
+}
+
+function split(text) {  // what was typed as further options: before and behind "--"
+  const parts = (" " + text + " ").split(" -- ");
+  return [parts[0].trim(), parts.slice(1).join(" -- ").trim()];
+}
+
+// {server, extra}: what "start" gets. wrong: a value that its own rule does not allow
+function command() {
+  const all = items(), used = all.filter(i => isSet(i, chosen) && !against(i, i.choices ? choiceOf(i, chosen[i.id]) : null, chosen, all));
+  const first = used.filter(i => i.id === PC), before = [...first, ...used.filter(i => i.id !== PC && !i.after)].flatMap(i => wordsOf(i, chosen));
+  const [more, behind] = split(further), after = [...used.filter(i => i.after).flatMap(i => wordsOf(i, chosen)).map(quote), behind].filter(Boolean);
+  const own = !chosen[ENGINE] && model && model !== state.qwen4.usual ? ["--model", model] : [];
+  const text = [...[...before, ...own].map(quote), more, ...(after.length ? ["--", ...after] : [])].filter(Boolean).join(" ");
+  return { server: chosen[PC] ? spec.qwen4.servers[spec.qwen4.servers.length - 1] : spec.qwen4.servers[0], extra: text, wrong: used.find(i => i.form && !valueOk(i)) };
+}
+
+// the other way round: settings from the words with which it was started
+function fromWords(words) {
+  const at = words.indexOf("--"), sides = at < 0 ? [words, []] : [words.slice(0, at), words.slice(at + 1)], rest = [[], []], store = {};
+  let file = "";
+  sides.forEach((side, behind) => {
+    side = side.flatMap(w => /^--[\w-]+=/.test(w) ? [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1)] : [w]).map(w => w === "--parallel" ? "--users" : w);
+    const known = items().filter(i => Boolean(i.after) === Boolean(behind));
+    for (let i = 0; i < side.length; i++) {
+      if (side[i] === "--no-wait") continue;
+      if (side[i] === "--model" && !behind) { file = side[++i] || ""; continue; }
+      const same = list => list && list.length && list.every((w, n) => side[i + n] === w);
+      const hit = known.map(item => {
+        const c = item.choices && (item.id === CARDS ? cardChoices(item) : item.choices).find(x => same(x.words));
+        return c ? [item, c.id, c.words.length] : same(item.words) ? [item, true, item.words.length] : item.flag === side[i] && side[i + 1] !== undefined ? [item, side[i + 1], 2] : null;
+      }).find(Boolean);
+      if (!hit) { rest[behind].push(quote(side[i])); continue; }
+      store[hit[0].id] = hit[1];
+      i += hit[2] - 1;
+    }
+  });
+  return { chosen: store, model: file, further: [rest[0].join(" "), rest[1].length ? "-- " + rest[1].join(" ") : ""].filter(Boolean).join(" ") };
+}
+
+const lastWords = () => {
+  const s = state.services[running()] || spec.qwen4.servers.map(n => state.services[n]).find(x => x && x.typed);
+  return s && s.typed ? s.typed.filter(w => w !== "--no-wait") : null;
+};
+
+// what was picked in this browser counts until Qwen4 is started with something else, from another device for example
+function remembered() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(SAVED) || "null"); } catch (e) { /* nothing saved */ }
+  const last = lastWords(), now = JSON.stringify(last);
+  if (saved && (saved.base === now || !last)) return { ...saved, base: now };
+  return { ...(last ? fromWords(last) : { chosen: {}, model: "", further: "" }), base: now };
+}
+
+function save() {
+  try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, further, base })); } catch (e) { /* no storage */ }
+}
+
+function changed() {
+  save();
+  paint();
+}
+
+// is what runs started with something else than what is picked?
+function pending() {
+  const name = running();
+  if (!name || !lastWords()) return false;
+  const now = command(), was = fromWords(lastWords()), tidy = o => JSON.stringify(Object.entries(o).filter(([, v]) => v).sort());
+  return now.server !== name && !(name === "rusting" && now.server === "qwen") || tidy(was.chosen) !== tidy(chosen) || (was.model || state.qwen4.usual) !== (model || state.qwen4.usual) || was.further.trim() !== further.trim();
+}
+
+// ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
+function setting(item, store, list, change) {
+  const id = "set-" + (list === tune.items ? "tune-" : "") + item.id, help = el("p", { className: "dim", id: id + "-help" }), need = el("div", { className: "need" }), label = el("label", { htmlFor: id, textContent: item.label });
+  const parts = [label];
+  let input;
+  if (item.choices) {
+    input = el("select", { id });
+    input.onchange = () => { store[item.id] = input.value; change(); };
+  } else if (item.words) {
+    input = el("input", { id, type: "checkbox", aria: { role: "switch" } });
+    input.onchange = () => { store[item.id] = input.checked; change(); };
+  } else {
+    input = el("input", { id, placeholder: item.hint, autocomplete: "off", autocapitalize: "off", spellcheck: false, inputMode: /^[\d.]+$/.test(item.hint) ? "decimal" : "text", className: /^\d*$/.test(item.hint) ? "" : "long" });
+    input.oninput = () => { store[item.id] = input.value.trim(); change(); };
+  }
+  input.setAttribute("aria-describedby", help.id);
+  parts.push(input.tagName === "INPUT" && !item.words ? el("span", { className: "unit" }, input, item.unit) : input, help, need);
+  const node = el("div", { className: "feature" }, ...parts);
+
+  const update = () => {
+    const value = store[item.id], choice = item.choices ? choiceOf(item, value || "") || item.choices[0] : null, why = against(item, choice && choice.id ? choice : null, store, list);
+    if (item.choices) {
+      const every = item.id === CARDS ? cardChoices(item) : item.choices;
+      redraw(input, every.map(c => [c.id, c.label, against(item, c, store, list)]), () => every.map(c => {
+        const no = c.id && !why ? against(item, c, store, list) : "";
+        return el("option", { value: c.id, textContent: c.label + (no ? "  (" + no[0].toLowerCase() + no.slice(1) + ")" : ""), disabled: Boolean(no) });
+      }));
+      input.value = value || "";
+    } else if (item.words) input.checked = Boolean(value);
+    else if (document.activeElement !== input) input.value = value || "";
+    if (item.form) input.classList.toggle("wrong", Boolean(value) && !new RegExp("^(?:" + item.form + ")$").test(value));
+    input.disabled = Boolean(why);
+    help.textContent = why || [item.help, choice && choice.help].filter(Boolean).join(" ");
+    const wanted = (choice && choice.needs) || (item.words && value ? item.needs : null), extra = wanted && !state.qwen4.extras[wanted] ? spec.qwen4.extras[wanted] : null;
+    redraw(need, extra, () => extra ? getExtra(extra) : null);
+  };
+  return { item, node, update };
+}
+
+function getExtra(extra, short = false) {
+  const [kind, name] = extra.job;
+  return button("Get" + (short ? "" : " " + extra.label) + (extra.bytes ? " (" + size(extra.bytes) + ")" : ""), () => job(kind, name, { extra: extra.extra }));
+}
+
+// the usual ones first, the others behind "More"
+function settingList(list, store, change) {
+  const all = list.map(i => setting(i, store, list === tune.items ? list : items(), change)), rare = all.filter(s => s.item.rare), often = all.filter(s => !s.item.rare);
+  const box = el("div", { className: "features" }, ...often.map(s => s.node));
+  if (rare.length) box.append(el("details", {}, el("summary", { textContent: "More" }), el("div", { className: "features" }, ...rare.map(s => s.node))));
+  return { all, box };
+}
+
+// ---- built once from the table
+function buildQwen() {
+  ({ chosen, model, further, base } = remembered());
+  $("settings").replaceChildren(...spec.qwen4.groups.map(g => {
+    const { all, box } = settingList(g.items, chosen, changed), now = el("span"), last = g.items.some(i => i.id === ENGINE);
+    if (last) {
+      const input = el("input", { value: further, className: "grow", id: "further", autocomplete: "off", autocapitalize: "off", spellcheck: false, placeholder: "--set NAME=VALUE" });
+      input.oninput = () => { further = input.value; changed(); };
+      box.append(el("div", { className: "feature" }, el("label", { htmlFor: "further", textContent: "Further options" }), dim("Everything else that \"start qwen\" takes, as in the terminal."), el("div", { className: "need line" }, input)));
+    }
+    drawnSettings.push({ all, now, last });
+    return el("details", { className: "group" }, el("summary", {}, el("b", { textContent: g.label }), now), box);
+  }));
+  tune = { items: spec.qwen4.tune, store: {} };
+  const { all, box } = settingList(tune.items, tune.store, () => paint()), about = el("div", { className: "dim" }), go = el("div", { className: "line" });
+  tune = { ...tune, all, about, go };
+  $("tunepanel").append(about, box, go);
+  buildBeside();
+}
+
+// ---- the files
+function paintFiles() {
+  const q = state.qwen4, here = q.models.filter(m => m.qwen4), other = q.models.filter(m => !m.qwen4), now = model || q.usual;
+  redraw($("files"), [here, other, now, state.jobs.download], () => [
+    ...here.map(m => {
+      const input = el("input", { type: "radio", name: "model", checked: m.model === now, disabled: !m.whole });
+      input.onchange = () => { model = m.model === q.usual ? "" : m.model; changed(); };
+      return el("label", { className: "file" }, input, el("span", {}, m.name, el("small", { textContent: [m.bytes ? size(m.bytes) : "", m.from, m.whole ? "" : "not finished"].filter(Boolean).join(", ") })),
+        m.whole || (state.jobs.download || {}).state === "running" ? null : button("Go on", () => job("download", m.from.includes("/") ? m.from : spec.qwen4.repo, { options: { file: m.name } })));
+    }),
+    ...(here.some(m => m.model === spec.qwen4.build) ? [] : [el("div", { className: "file" }, el("span", {}, spec.qwen4.build, el("small", { textContent: "28.7 GB, made for small cards" })),
+      button("Get", () => job("download", spec.qwen4.repo, { options: { file: spec.qwen4.build } }), "", (state.jobs.download || {}).state === "running"))]),
+    ...other.map(m => el("div", { className: "file" }, el("span", {}, m.name, el("small", { textContent: size(m.bytes) + ", " + m.from + ", no Qwen4: bun-engine start FILE runs it on llama.cpp" }))))]);
+}
+
+async function findFiles(link) {
+  const box = $("found");
+  box.hidden = false;
+  box.replaceChildren(dim("Asking Hugging Face …"));
+  try {
+    listed = { link, ...JSON.parse(await read("hf", [link], { json: true })) };
+    paintFound();
+  } catch (e) {
+    listed = null;
+    box.replaceChildren(el("p", { className: "bad", textContent: e.message }));
+  }
+}
+
+function paintFound() {
+  if (!listed) return;
+  const f = listed, one = b => el("div", { className: "file" }, el("span", {}, b.name, el("small", { textContent: size(b.bytes) + (b.best ? ", made for small cards" : "") + (b.here ? ", here" : b.fetch < b.bytes ? ", " + size(b.fetch) + " to fetch" : "") })),
+    b.here ? null : button("Get", () => job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
+  const list = [...f.builds.filter(b => b.best), ...f.builds.filter(b => !b.best)];
+  $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): it can be fetched, but this page cannot start it.") }),
+    f.login ? el("p", { className: "bad", textContent: "Its owner wants a login first. Fetch it yourself, then pick the file under Engine, Further options: --model FILE" }) : "",
+    list.length ? el("div", { className: "rows" }, ...list.map(one)) : el("p", { textContent: "No GGUF file there. Look for a repository with GGUF in its name." }),
+    dim(size(f.free) + " free on the disk. A download goes on in the background, also after a stop."));
+}
+
+// ---- tuning
+function paintTune() {
+  const name = running(), here = state.jobs.work, all = items();
+  tune.all.forEach(s => s.update());
+  redraw(tune.about, [state.qwen4.tuned, model], () => [el("p", { textContent: (model ? "For the model picked above. " : "") + "It tries settings one after the other and keeps what is faster. A stopped run goes on where it was." }),
+    el("p", { textContent: state.qwen4.tuned ? "So far: " + state.qwen4.tuned : "Not tuned yet on this PC." })]);
+  const wrong = tune.items.find(i => i.form && isSet(i, tune.store) && !new RegExp("^(?:" + i.form + ")$").test(tune.store[i.id]));
+  const busyNow = here && here.state === "running", reason = !state.qwen4.engine ? "The engine has to be built first." : wrong ? wrong.label + ": this value is not possible." : busyNow ? "Not beside: " + here.title : name === "cluster" ? "Stop the two PCs first." : "";
+  redraw(tune.go, [reason, name], () => [button(name ? "Stop Qwen4 and tune" : "Start tuning", startTuning, "main", Boolean(reason)), el("span", { className: "dim", textContent: reason || (name ? "Qwen4 starts again afterwards." : "") })]);
+  function startTuning() {
+    const words = [...tune.items.filter(i => isSet(i, tune.store) && !against(i, i.choices ? choiceOf(i, tune.store[i.id]) : null, tune.store, tune.items)).flatMap(i => wordsOf(i, tune.store)),
+      ...all.filter(i => i.tune && isSet(i, chosen)).flatMap(i => wordsOf(i, chosen)), ...(model ? ["--model", model] : [])];
+    job("tune", "", { extra: words.map(quote).join(" "), options: name ? { restart: true } : {} });
+  }
+}
+
+// ---- the top: state, and the one next step
+function nextStep() {
+  const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
+  const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
+  if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
+  if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
+  if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
+  if (!chosen[ENGINE] && !chosen[PC]) {
+    const missing = !q.models.some(m => m.qwen4 && m.whole);
+    if ((jobs.download || {}).state === "running" && (missing || jobs.download.kind === "setup")) return { text: "Qwen4 can start when this is done.", label: "" };
+    if ((jobs.work || {}).state === "running" && jobs.work.kind === "build" && !q.engine) return { text: "Qwen4 can start when the engine is built.", label: "" };
+    if (missing || !q.engine) return { text: missing && !q.engine ? "Fetches the model (28.7 GB) and builds the engine (several minutes)." : missing ? "Fetches the model (28.7 GB)." : "The model is here. The engine has to be built once, which takes several minutes.",
+      label: missing ? "Set up Qwen4" : "Build the engine", kind: "main", act: () => missing ? job("setup") : job("build") };
+  }
+  return { text: s && s.last || "", label: "Start Qwen4", kind: "main", act: start, bar: true };
+}
+
+const start = () => run(cmd("start"), [command().server], { extra: command().extra });
+async function restart() {
+  if (await run(cmd("stop"), [running()], { sure: true })) await start();
+}
+
+function paintTop() {
+  const name = running(), s = name ? state.services[name] : null, live = s && s.live, ended = !name && spec.qwen4.servers.map(n => state.services[n]).find(Boolean), next = nextStep();
+  const words = { ready: "Ready", loading: "Loading", failed: "Failed", broken: "Failed" };
+  $("qwenstate").textContent = s ? words[s.state] || s.state : ended ? "Ended by itself" : "Off";
+  $("qwenstate").className = s ? s.state : ended ? "failed" : "";
+  $("live").replaceChildren(...(s && s.state === "loading" ? [el("p", { className: "dim", textContent: s.last || "Loading the model …" })] : s ? qwenLive(live) : []));
+  $("address").hidden = !s;
+  if (s) $("address").firstElementChild.textContent = s.url;
+  const text = next.text || (ended && ended.last) || "";
+  $("next").textContent = text;
+  $("next").hidden = !text;
+  const log = name || spec.qwen4.servers.find(n => state.services[n]);
+  redraw($("actions"), [name, next.label, next.off, log, s && s.state], () => [
+    next.label ? button(next.label, () => nextStep().act(), next.kind, next.off) : null,
+    name ? button("Stop", () => run(cmd("stop"), [name]), "danger") : null,
+    log ? button("Log", () => showLog(log)) : null,
+    s && s.state === "ready" ? button("Where the time went", () => showDay(log)) : null]);
+  const auto = state.autostart || { servers: {} }, first = spec.qwen4.servers[0], can = state.qwen4.engine && !chosen[PC];
+  $("withpc").hidden = !can && !(first in auto.servers);
+  $("withpc").firstElementChild.checked = first in auto.servers;
+  $("withpc").firstElementChild.disabled = busy;
+  paintBar();
+}
+
+// the bar at the bottom: the next step, wherever the page is scrolled to
+function paintBar() {
+  const name = running(), next = nextStep(), away = $("qwen").getBoundingClientRect().bottom < 60 && next.bar;
+  $("bar").hidden = !away || !next.label;
+  $("bar").firstElementChild.textContent = name ? next.text : "Qwen4 is off";
+  Object.assign($("bar").lastElementChild, { textContent: next.label, disabled: busy || Boolean(next.off) });
+}
+
+const showLog = name => view("Log of " + name, "", () => read("logs", [name], { lines: "300" }));
+const showDay = name => view("Where the time went", "Counting …", () => read("logs", [name], { day: true }));
+
+// ---- work in the background
+function paintJobs() {
+  redraw($("jobs"), state.jobs, () => Object.entries(state.jobs).map(([lane, j]) => {
+    const going = j.state === "running", ready = { done: "Done", failed: "Did not work", stopped: "Stopped" }[j.state], far = going && j.total ? [meter(100 * j.done / j.total, true),
+      dim((j.unit === "GB" ? j.done.toFixed(1) + " of " + j.total.toFixed(1) + " GB" : j.done + " of about " + plural(j.total, "try").replace("trys", "tries")) + (j.left ? ", about " + since(60 * j.left) + " left" : ""))] : [];
+    return el("div", { className: "job " + j.state }, el("b", { textContent: j.title }), ...far, el("p", { className: "dim", textContent: (ready ? ready + " after " : "For ") + since(j.seconds) + (j.last ? ". " + j.last : "") }),
+      el("div", { className: "line" }, button("Output", () => view(j.title, "", () => read("job log", [lane]))),
+        button(going ? "Stop" : "Close", () => run(cmd("job stop"), [lane]), going ? "danger" : "")));
+  }));
+}
+
+// ---- what stands beside Qwen4
+function buildBeside() {
+  $("beside").append(...spec.qwen4.beside.map(b => {
+    const act = el("div", { className: "line" }), node = el("div", { className: "file" }, el("span", {}, b.label, el("small", { textContent: b.help })), act);
+    b.update = () => {
+      const jobNow = b.job && Object.entries(state.jobs).find(([, j]) => j.kind === b.job && j.state === "running"), on = b.server ? runs(state.services[b.server]) : Boolean(jobNow);
+      const extra = b.needs && !state.qwen4.extras[b.needs] ? spec.qwen4.extras[b.needs] : null, ready = b.once && b.needs && !extra;
+      redraw(act, [on, extra, ready, jobNow && jobNow[0]], () => extra && b.server ? getExtra(extra, true) : ready ? el("span", { className: "dim", textContent: "Ready" })
+        : on ? button("Stop", () => b.server ? run(cmd("stop"), [b.server], { sure: true }) : run(cmd("job stop"), [jobNow[0]]), "danger")
+        : button(b.once ? (extra ? "Set up" : "Run") : "Start", () => b.server ? run(cmd("start"), [b.server]) : job(b.job)));
+    };
+    return node;
+  }));
+}
+
+function paintQwen() {
+  const last = JSON.stringify(lastWords());
+  if (base !== last) {  // started anew, perhaps from another device: its settings count, unless they are what is picked here
+    const fresh = lastWords() ? fromWords(lastWords()) : null;
+    if (fresh && running()) {
+      for (const k of Object.keys(chosen)) delete chosen[k];
+      Object.assign(chosen, fresh.chosen);
+      model = fresh.model;
+      further = fresh.further;
+      $("further").value = further;
+    }
+    base = last;
+    save();
+  }
+  paintTop();
+  paintJobs();
+  paintFiles();
+  for (const { all, now, last: engineGroup } of drawnSettings) {
+    all.forEach(s => s.update());
+    const set = all.filter(s => isSet(s.item, chosen)).map(s => s.item.choices ? s.item.label + ": " + (choiceOf(s.item, chosen[s.item.id]) || { label: "" }).label : s.item.words ? s.item.label : s.item.label + ": " + chosen[s.item.id]);
+    if (engineGroup && further.trim()) set.push(further.trim());
+    now.textContent = set.length > 1 ? plural(set.length, "change") : set[0] || "Usual";
+    now.className = set.length ? "set" : "";
+  }
+  if (!$("tunepanel").hidden) paintTune();
+  const now = command();
+  $("whatruns").querySelector("code").textContent = ["bun-engine start", now.server, now.extra].filter(Boolean).join(" ");
+  $("dryrun").disabled = busy;
+  spec.qwen4.beside.forEach(b => b.update());
+}
+
+$("address").lastElementChild.onclick = () => copy($("address").firstElementChild.textContent);
+$("copyrun").onclick = () => copy($("whatruns").querySelector("code").textContent);
+$("dryrun").onclick = async () => {
+  const now = command();
+  if (await run(cmd("start"), [now.server], { extra: now.extra, options: { "dry-run": true } })) view("What would run", output.text);
+};
+$("usual").onclick = () => {
+  for (const k of Object.keys(chosen)) delete chosen[k];
+  further = $("further").value = "";
+  changed();
+};
+$("withpc").firstElementChild.onchange = event => run(cmd(event.target.checked ? "autostart" : "autostart off"), [spec.qwen4.servers[0]], event.target.checked ? { extra: command().extra } : {});
+$("bar").lastElementChild.onclick = () => nextStep().act();
+$("link").onsubmit = event => {
+  event.preventDefault();
+  findFiles(event.target.elements.link.value.trim() || spec.qwen4.repo);
+};
+$("tuning").onclick = () => {
+  $("tunepanel").hidden = !$("tunepanel").hidden;
+  $("tuning").setAttribute("aria-expanded", String(!$("tunepanel").hidden));
+  paint();
+};
