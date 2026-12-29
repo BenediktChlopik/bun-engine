@@ -182,6 +182,33 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](../logs/2026-12-29/IND
 3. **Long new prompts on the RTX 2060:** pieces of 4,096 tokens read 605 instead of 416 tok/s, and in that one start wrote 27.9 instead of 30.8 behind the prompt. Even bigger ones bring little: about 655 at 8,192, never more than about 710 (calculated).
 4. **Not worth it:** a smaller margin of video memory (29.7 instead of 35.7 tok/s in its one start), 16 CPU threads (29.6), a smaller window for the sake of more experts.
 
+<a id="free-cluster"></a>
+### The whole cluster: laptop, server and gaming PC
+
+Analysed on 29 December 2026 from the logs of the two PCs that have one. **Not measured by us, and not at the same time:** the two logs are from different days and engines. The gaming PC (RTX 3060) has no log with Qwen4, so nothing is known about it.
+
+| PC | Log | Free | Working |
+|---|---|---:|---:|
+| Laptop, RTX 2060 | 23.2 h, 518 requests, llama.cpp with another file of Qwen4 | **13.7 h (59 %)** | 9.5 h |
+| Server, GTX 1660 | 21.6 h, 325 requests, Strata | **14.4 h (66 %)** | 7.2 h |
+| Gaming PC, RTX 3060 | none | unknown | unknown |
+| both logs together | 44.8 h | **28.0 h (63 %)** | 16.7 h |
+
+- **Both days' work would fill about a quarter of three PCs** (16.7 of 72 hours a day, calculated at the speeds of the logs).
+- **One chat uses one PC.** The others stand still meanwhile, and of its own PC it uses about 28 % while it writes (RTX 2060, measured; the other two cards: unknown). [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) also leaves about a third of both cards free (calculated).
+- **Free and waiting at once:** on the server 40 requests stood in line for 72 minutes. Replayed with a second PC of the same speed, nobody waits. The replay does not count that a chat has to be read anew when it changes the PC.
+  The agent there sends its tasks to a fixed PC (`fast` to the laptop, `deep` to the server), so one can wait while the other is free.
+- **Work for nothing:** the laptop spent 2.3 of its 9.5 hours on 86 requests that the program broke off, half of it reading; the server 74 minutes on 13. Together about a fifth of the working time.
+- **Always full:** the video memory of all cards, and the RAM of a PC with 16 GB.
+
+**What uses it, by what it could bring:**
+
+1. **One address for all PCs:** [the pool with the name `all`](two-pcs.md#rusting-three-pcs) gives a request to a free PC. The programs have to ask the pool, not one PC. Never run with three PCs.
+2. **Several tasks at once** instead of one long chat: only they use more than one PC.
+3. **The night:** [`night`](quiet-hours.md) tunes each PC by itself. [`later`](quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not) does one task after the other and so uses one PC; nothing yet spreads such tasks over several.
+
+**Measure it for real,** on each PC with its server running: `bin/bun-engine rusting load`, and after a day `bin/bun-engine logs --day` (Strata and RustingStrata; it does not read llama.cpp's log).
+
 ## How this was counted
 
 - **The day:** `logs/2026-12-29/tower/docker-bun-qwen4.log`, 27 December 22:43 to 28 December 20:22, 325 requests. It covers more than [`run.log`](results.md#gtx-1660-server-day), so its figures differ a little. The engine worked 34 to 37 % of that
@@ -191,6 +218,8 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](../logs/2026-12-29/IND
 - **Reading:** a prompt of 22,500 tokens at 416 tok/s in pieces of up to 1,024 and at 605 in pieces of up to 4,096 means 1.03 seconds for each piece, whatever its size, and 1.4 ms for each token. For pieces of 512 that gives 1.74 seconds;
   1.84 were measured. The fixed second fits what must be copied: the experts that are not on the card are about 11.4 GB, so 11 GB/s, about what PCIe 3.0 x16 does. Each speed is one start on a laptop whose runs differ by 6 to 8 %.
 - **Video memory:** the plan of the engine with patches 01 to 48 for a GTX 1660, 4-bit window, one draft, pieces of up to 1,024, on a simulated card.
+- **The cluster:** the laptop from `logs/2026-12-29/home/qwen4-server.log`, which counts milliseconds from its start and names no date: working is from "processing task" to "stop processing", one request at a time. Of its pauses two took 8.6 hours,
+  95 between 30 seconds and 30 minutes 4.8 hours. The server as above. The replay takes the 37 requests that waited and were answered, with the times of the log; with one PC it gives 77 minutes instead of the 72 that the server wrote.
 - **Missing:** the watts and the CPU's working time on a real card. `bin/bun-engine rusting load` shows both.
 
 ## Speed estimates with a 256K window (tok/s)

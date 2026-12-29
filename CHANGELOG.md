@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[Where the whole cluster is still free](docs/speed.md#free-cluster):** laptop and server were free 28 of 44.8 logged hours; there is no log of the RTX 3060 yet.
 - **The repository was put in order.** What it does is the same, with one exception: the old words `build`, `build-fast`, `build-host`, `build-glimmer15`, `tune`, `check`, `board`, `start host` and `model ...` are gone, and whoever types one is told what it is now (`llama build`, `fpga build`, `pool add`, ...).
   `scripts/` has [a folder per theme](scripts/README.md), `bin/bun-engine` is 18 lines with its code in `scripts/cli/`, and `tests/bantam` is `tests/checks`.
   The big files are cut into parts (`rusting.py`, `rusting_tune.py`, `pools.py`), and no function is longer than 80 lines any more (15 were, the longest 245). Checked with the stand-in checks only.
