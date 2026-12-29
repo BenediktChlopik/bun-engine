@@ -365,9 +365,9 @@ def update_checks(d, env):
     try:
         link, key = link_key(cli("web", "--port", port))
         before = json.loads(get("/api/spec", key)[1])
-        update("bin/bun-engine", '@command("help",', '@command("hello", "says hello", args=[arg("WHOM")])\n'
+        update("scripts/cli/cli_help.py", '@command("help",', '@command("hello", "says hello", args=[arg("WHOM")])\n'
                'def hello(names, got, extra):\n    say("hello " + names[0])\n\n\n@command("help",')
-        update("bin/bun-engine", '    "web": {"port": ports.WEB,', '    "extra": {"run": ["extra"], "port": 8095, "path": "/v1", "options": "--x", "help": "new"},\n'
+        update("scripts/cli/cli_base.py", '    "web": {"port": ports.WEB,', '    "extra": {"run": ["extra"], "port": 8095, "path": "/v1", "options": "--x", "help": "new"},\n'
                '    "web": {"port": ports.WEB,')
         after = json.loads(get("/api/spec", key)[1])
         state = json.loads(get("/api/state", key)[1])

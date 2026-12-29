@@ -1,0 +1,145 @@
+"""bin/bun-engine: fetching models with their checksums ("download"), and the models that "get" and "status" know."""
+
+import hashlib
+import json
+import os
+import shutil
+
+from cli_base import die, pools_module, qwen4_files, ROOT, RUSTING, say
+from cli_build import (
+    BANTAM, call, cards, dflash_file, engine_built, env, MUSE_DIR, MUSE_DRAFT_SMALL, MUSE_FAST, need_submodule, output, python, TRUNK)
+
+
+def fetch(repo, file, folder, version=None):
+    """one file from Hugging Face; version: the commit there, for a repository that still changes"""
+    if not shutil.which("aria2c"):
+        die("install aria2c")
+    os.makedirs(folder, exist_ok=True)
+    if version:
+        call(["aria2c", "-x4", "--console-log-level=error", "--summary-interval=0", "--auto-file-renaming=false", "--allow-overwrite=true",
+              "-d", folder, "-o", os.path.basename(file), "https://huggingface.co/%s/resolve/%s/%s" % (repo, version, file)])
+        return
+    call(["bash", BANTAM + "/scripts/dl.sh", repo, file, folder])  # not executed directly: its #!/bin/bash does not exist on NixOS
+
+
+def check_sha256(file, wanted):
+    if not os.path.isfile(file):
+        die("no such file: " + file)
+    digest = hashlib.sha256()
+    with open(file, "rb") as f:
+        for block in iter(lambda: f.read(1 << 22), b""):
+            digest.update(block)
+    if digest.hexdigest() != wanted:
+        die("wrong checksum: delete %s and download it again" % file)
+    say("checksum ok: " + file)
+
+
+def download(args):
+    cards()
+    name = args[0] if args else ""
+    if name.startswith("neutts"):
+        python("speak.py", ["download"] + args)
+    need_submodule()
+    verify_only = args[1:2] == ["--verify-only"]
+
+    def get(repo, file, folder=MUSE_DIR):
+        if not verify_only:
+            fetch(repo, file, folder)
+
+    def muse_fast_file():
+        get("ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF", os.path.basename(MUSE_FAST))
+        check_sha256(MUSE_FAST, "744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762")
+    # the checksums are the hub's of 25 and 26 December 2026
+    if name == "muse-q4k":  # the boards take only this one
+        get("meta-models/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        check_sha256(MUSE_DIR + "/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91")
+    elif name == "muse-ternary":  # ternary feed-forward weights (HCHs), TQ1_0 repacks: GPUs only, the boards cannot take them
+        fetch("HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF", "compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-TQ1_0.gguf", MUSE_DIR)
+    elif name in ("muse", "muse-ternary-hybrid"):
+        get("HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF", "compat/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf")
+        check_sha256(MUSE_DIR + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf", "8f3efe68862e4ab8109b3c3d32a09777354ab06ef7d9667323d2654aef6643fd")
+    elif name == "muse-iq3":  # IQ3_XXS (AtomicChat, Apache 2.0), 3 bit: fits a 12 GB card whole
+        get("AtomicChat/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-IQ3_XXS.gguf")
+        # --verify-only [FILE]: check a file that is already there
+        check_sha256(args[2] if len(args) > 2 and args[2] else MUSE_DIR + "/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf", "53393fa7715f5e9b02cc9a0e6fddbb0d2ee751bfe32563ebb28d2c0796e1f7ff")
+    elif name == "muse-glimmer15":  # the engine of "glimmer15 build": muse-fast's model file, and the tokenizer of Meta's packed repo
+        muse_fast_file()
+        folder = MUSE_DIR + "/packed-int4"
+        for file in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+            get("meta-models/Muse-Glimmer-1.5-30B-INT4", file, folder)
+        check_sha256(folder + "/tokenizer.json", "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d")
+        for file, wanted in (("tokenizer_config.json", "1423a32f774322ffa8d7158c45783a7f3c2bc66a"), ("chat_template.jinja", "57cf3bfd886ecc129d2a8e529c76fb7c83942915")):
+            if output(["git", "hash-object", folder + "/" + file]) != wanted:
+                die("wrong checksum: delete %s/%s and download it again" % (folder, file))
+    elif name == "muse-dflash":
+        fetch("meta-models/Muse-Glimmer-1.5-30B-GGUF", "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", MUSE_DIR)
+    elif name == "muse-fast":  # both Apache 2.0
+        muse_fast_file()
+        get("ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM", os.path.basename(MUSE_DRAFT_SMALL))
+        check_sha256(MUSE_DRAFT_SMALL, "e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f")
+    elif name == "deepseek":  # for "rusting run --deepseek"
+        from launchlib import DEEPSEEK_DIR, DEEPSEEK_FILES, DEEPSEEK_REPO
+        if not verify_only:
+            os.makedirs(DEEPSEEK_DIR, exist_ok=True)
+            have = lambda file: os.path.getsize(DEEPSEEK_DIR + "/" + file) if os.path.isfile(DEEPSEEK_DIR + "/" + file) else 0
+            need, free = sum(max(size - have(file), 0) for file, size, _ in DEEPSEEK_FILES), shutil.disk_usage(DEEPSEEK_DIR).free
+            if need > free:
+                die("DeepSeek needs %.0f GB more in %s, only %.0f GB are free" % (need / 1e9, DEEPSEEK_DIR, free / 1e9))
+        for file, _, wanted in DEEPSEEK_FILES:
+            get(DEEPSEEK_REPO, file, DEEPSEEK_DIR)
+            check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
+    elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
+        get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
+        check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
+    elif name == "aitherzeal":  # the checksum is the one of configs/models/qwen4-35b-a3b-mote.yaml
+        folder = ROOT + "/models/qwen4-ternary"
+        get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)
+        check_sha256(folder + "/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", "100ba4d5f1bcc919d419416a03ae137d26d902785e11f52207d28cbfbf97c637")
+    elif name == "loops":  # Looped-Qwen4 2.2 (MIT), for "rusting run --loops 2|3"
+        for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
+            folder = "%s/models/loops/%s" % (ROOT, n)
+            for file in ("loop_adapter_mlx.json", "loop_adapter_mlx.safetensors"):
+                if not verify_only and not os.path.isfile(folder + "/" + file):
+                    fetch("sliderforthewin/Looped-Qwen4-35B-A3B", "sushi/default_t%s/%s" % (n, file), folder, "1574631bdf25566d969a65292cc41234da4228c8")
+            check_sha256(folder + "/loop_adapter_mlx.safetensors", wanted)
+            with open(folder + "/loop_adapter_mlx.json") as f:
+                if json.load(f).get("sha256") != wanted:
+                    die("the two files in %s do not belong together: delete them and download them again" % folder)
+    elif name == "vision":  # Qwen4's image reader, for "rusting run"
+        folder = ROOT + "/models/vision"
+        if not verify_only and not os.path.isfile(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf"):
+            fetch("ggml-org/Qwen4-35B-A3B-GGUF", "mmproj-Qwen4-35B-A3B-Q8_0.gguf", folder, "5582a44ed7ba36fa308da296ca31b1fd8874bb23")
+        check_sha256(folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf", "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")
+    elif name == "dflash2":  # small draft model for --dflash
+        fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
+    elif name in qwen4_files().FILES:  # a file of Qwen4 that is not Unsloth's, with its n-gram table beside it: "start rusting --model NAME"
+        qwen4_files().download(name, fetch, say, die, verify_only)
+    else:
+        call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=BANTAM)
+
+
+def muse_file():
+    return MUSE_DIR + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
+
+
+def models():
+    """MODEL: (what it is, is it there, the steps of "get" as words of this tool)"""
+    embed_file = env("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
+    build = [] if engine_built() else [["llama", "build"]]
+    pools_module()
+    import rusting
+    ready = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
+    engine, qwen = [] if ready else [["rusting", "build"]], os.path.isfile(rusting.model())
+    return {
+        "qwen": ("Qwen4 on RustingStrata (about 28 GB)", qwen and ready, ([] if qwen else [["download", env("QUANT_NAME", "UD-IQ3_XXS")]]) + engine),
+        "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB), on RustingStrata", os.path.isfile(muse_file()) and ready, [["download", "muse"]] + engine),
+        "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
+        "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
+                  os.path.isdir(env("SPEAK_MODEL") or ROOT + "/models/speak/neutts-mini-1"), [["speak", "setup"], ["download", "neutts"]]),
+        "aitherzeal": ("AitherZeal, ternary Qwen4 (23.5 GB, 16 GB more for the split file; wants 32 GB of RAM)",
+                       os.path.isfile(TRUNK) and engine_built(), [["download", "aitherzeal"]] + build + [["split-model"]]),
+    }
+
+
+def installed():
+    return ", ".join(n for n, m in models().items() if m[1]) or "nothing yet (bun-engine get)"

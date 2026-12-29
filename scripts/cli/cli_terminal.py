@@ -1,0 +1,45 @@
+"""bin/bun-engine: the commands that run in this terminal, some of them for hours, so the web page has no buttons for them."""
+
+from cli_build import of_script, pack, split_model
+from cli_run import cluster, cpu_speed, embed, layers, llama_run, muse, worker
+from cli_fetch import download
+from cli_engines import of_engine, update, words_of
+from cli_table import terminal
+
+for row in (
+        ("rusting", words_of("rusting"), of_script("rusting.py")),
+        ("llama", words_of("llama"), of_engine("llama")),
+        ("strata", words_of("strata"), of_script("strata.py")),
+        ("fpga", words_of("fpga"), of_engine("fpga")),
+        ("glimmer15", words_of("glimmer15"), of_engine("glimmer15")),
+        ("muse", "Muse Glimmer (--fast, --strata, --glimmer15, ...)", muse),
+        ("run", "llama.cpp, with the FPGA boards if there are any", llama_run),
+        ("cluster", "one model on several GPUs and the boards", cluster),
+        ("worker", "lend this PC's GPU to another one: ADDRESS [PORT], trusted LAN only", worker),
+        ("share", "lend this PC's card to a pool while nobody plays here: run | status | pause | resume | play COMMAND | unit", of_script("share.py")),
+        ("dual", "two servers: GPUs on 8080, boards on 8081", of_script("dual.py", with_cards=True)),
+        ("serve", "several people at once: --users N", of_script("users.py", "serve", with_cards=True)),
+        ("ternary", "ternary models: list | check | build | download | run", of_script("ternary.py")),
+        ("embed", "embeddings", embed),
+        ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
+        ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
+        ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
+        ("door", "one address that is always there: requests wait while the engine loads or restarts", of_script("door.py")),
+        ("later", "tasks that the model does only while nobody asks: \"TASK\" | list | show N | drop N | run", of_script("later.py")),
+        ("night", "\"rusting tune\" in slices while nobody asks; the server stops meanwhile and comes back", of_script("night.py")),
+        ("download", "fetch a model: [NAME]", download),
+        ("split-model", "the trunk file of the AitherZeal model, for Bantam", split_model),
+        ("pack", "expert images for the boards behind llama.cpp (AitherZeal)", pack),
+        ("layers", "which expert layers go to the boards", layers),
+        ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]", update),
+        ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
+        ("fieldtest", "the measurements this project misses most, one after the other, in one file to send back: --short | --list | --fresh", of_script("fieldtest.py")),
+        ("tandem", "compare llama.cpp with and without tandem.cpp's changes: tandem MODEL.gguf", of_script("tandem_compare.py")),
+        ("cpu-speed", "how fast the CPU works through expert weights", cpu_speed),
+        ("lora", "a coding adapter for Qwen4: prepare | train | convert | check | fit | merge | on | off | compare", of_script("lora.py")),
+        ("trunk4", "the model's big matrices at 4 bits, to judge the quality", of_script("trunk4.py")),
+        ("users", "keys for \"serve\": add | remove | list", of_script("users.py")),
+        ("pool example", "write an example pool file", of_script("pools.py", "example")),
+        ("pool plan", "what the pool file would start", of_script("pools.py", "plan")),
+        ("pool up", "run the pool in this terminal", of_script("pools.py", "up"))):
+    terminal(*row)

@@ -1,0 +1,125 @@
+"""bin/bun-engine: the table of engines (ENGINES), what each of them can do, and the commands made from it: ENGINE build | run | tune | check."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+from cli_base import die, ROOT, RUSTING, say, STRATA, STRATA_OWN, TOOL
+from cli_build import boards_source, build, call, cards, check_plugin, engine_built, env, executable, of_script
+from cli_run import cluster, host_server
+
+
+def update(args):
+    """the newest bun-engine with its engines ("git pull": a GitHub job moves them to their newest versions), then built: the named engines, else
+    those that are built on this PC, else the standard one. cmake options alone: llama.cpp, as before"""
+    names = [engine_word(a) for a in args if not a.startswith("-")]
+    options = [a for a in args if a.startswith("-")]
+    if None in names or names and options:
+        die("update [ENGINE...]: %s" % ", ".join(ENGINES))
+    if not names:
+        names = ["llama"] if options else [n for n, e in ENGINES.items() if e["built"]()] or ["rusting"]
+    call(["git", "-C", ROOT, "pull", "--ff-only"])
+    call(["git", "-C", ROOT, "submodule", "update", "--init", "third_party/bantam"])
+    failed = []
+    for name in names:
+        say("update  : %s" % name)
+        if subprocess.run([sys.executable, TOOL, name, "build"] + options).returncode:
+            failed.append(name)
+    if failed:
+        die("not built (message above): %s. On NixOS each engine has its own shell; then: %s" % (
+            ", ".join(failed), "; ".join("bun-engine %s build" % n for n in failed)))
+
+
+def build_engine(args):
+    """bun-engine's own engine (third_party/tritfabric with patches/tritfabric), into build-linux/; further words are cmake options"""
+    for tool in ("clang++", "cmake", "ninja"):
+        shutil.which(tool) or die("no %s: on NixOS run this inside nix-shell, elsewhere install clang, cmake and ninja-build" % tool)
+    args = [x for x in args if x != "--again"]  # it is never taken from another PC, so always compiled
+    call(["cmake", "-S", boards_source(ROOT + "/build-linux"), "-B", ROOT + "/build-linux", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+          "-DCMAKE_CXX_COMPILER=clang++", *args])
+    call(["ninja", "-C", ROOT + "/build-linux"])
+    say("built   : build-linux/bun-engine-server\nnow     : bin/bun-engine fpga check, then bin/bun-engine start fpga")
+
+
+def check_engine(args):
+    """the tests of our own engine that need no model and no board"""
+    if args:
+        die("fpga check takes no options")
+    if not executable(ROOT + "/build-linux/bun-engine-server"):
+        die("not built (bun-engine fpga build)")
+    call(["ctest", "--test-dir", ROOT + "/build-linux", "-R", "^(%s)$" % "|".join(ENGINE_TESTS), "--output-on-failure", "--no-tests=error"])
+    say("result  : our own engine works without a model and a board; these tests do not run the model")
+
+
+ENGINE_TESTS = ("toolchain_smoke", "qsa_kernels", "balance", "board_guard", "multicard", "tq1_repack", "dense_ffn", "server_access")
+
+
+def of_engine(name):
+    """"bun-engine ENGINE WORD ..." for the engines that have no launcher script with these words of its own"""
+    def run(args):
+        does = ENGINES[name]["does"]
+        if name == "fpga" and args and args[0].startswith("-") and args[0] not in ("-h", "--help"):  # as before it had words
+            args = ["run"] + args
+        if not args or args[0] not in does:
+            say(engine_usage(name))
+            sys.exit(0 if args[:1] in (["-h"], ["--help"]) else "bun-engine: %s %s" % (name, "wants one of these words" if not args else "does not know \"%s\"" % args[0]))
+        does[args[0]][1](args[1:])
+    return run
+
+
+def engine_usage(name):
+    e = ENGINES[name]
+    wide = max(map(len, e["does"]))
+    return "\n".join(["%s: %s" % (name, e["what"])] + ["  bun-engine %s %-*s  %s" % (name, wide, word, text) for word, (text, _) in e["does"].items()])
+
+
+def engine_word(word):
+    """the engine that is meant; None: none is"""
+    word = {"llama.cpp": "llama", "rustingstrata": "rusting", "tritfabric": "fpga"}.get(word, word)
+    return word if word in ENGINES else None
+
+
+def check_only(args):
+    cards()
+    sys.exit(0 if check_plugin() else 1)
+
+
+# The engines. All have the words build and run, and tune and check where there is something to try or to compare. "does": {word: (text, what it calls)}; None: the engine's
+# script takes the word itself. "built": is it compiled here? "ready": or there without compiling? Also read by "help", "status" and "update"
+ENGINES = {
+    "rusting": {"what": "RustingStrata, the standard for Qwen4 and Muse", "built": lambda: bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata"),
+                "does": {"build": ("compile it, or take it from another PC of yours (--again: compile all the same)", None), "run": ("the server in this terminal", None),
+                         "tune": ("find the fastest settings for this card", None), "check": ("are the answers still the same with them?", None),
+                         "load": ("how busy card and CPU are while it works", None), "calibrate": ("the engine's own search", None)}},
+    "llama": {"what": "llama.cpp, for Qwen4, Muse and any GGUF file", "built": lambda: engine_built(),
+              "does": {"build": ("compile it with the boards' plugin, or take it from another PC of yours (--again); further words are cmake options", build),
+                       "run": ("Qwen4 on one or several cards, in this terminal: the options of \"cluster\"", cluster),
+                       "tune": ("find the fastest settings for \"llama run\"", of_script("tune.py")),
+                       "check": ("the devices it sees, and does it accept the boards' plugin?", check_only)}},
+    "strata": {"what": "Strata, for Qwen4 and Muse", "built": lambda: executable(STRATA_OWN), "ready": lambda: os.path.isdir(STRATA + "/data"),
+               "does": {"setup": ("the ready-made engine and its files, nothing to compile", None), "build": ("compile it with our patches (then: run --own)", None),
+                        "run": ("the server in this terminal", None), "tune": ("find the fastest settings for these cards", None),
+                        "check": ("are the answers still the same with them?", None), "lookup": ("drafts from the text of your own project", None)}},
+    "fpga": {"what": "our own engine in C++, for the ternary AitherZeal on FPGA boards or the CPU", "built": lambda: executable(ROOT + "/build-linux/bun-engine-server"),
+             "does": {"build": ("compile it (clang, cmake, ninja); further words are cmake options", build_engine),
+                      "run": ("the server in this terminal: --port N, --dry-run, options of bun-engine-server", host_server),
+                      "tune": ("measure the real board and keep the fastest shares", of_script("board.py", "tune", with_cards=True)),
+                      "check": ("its tests that need no model and no board", check_engine),
+                      "plan": ("the shares of board and CPU for this PC", of_script("board.py", "plan", with_cards=True)),
+                      "rank": ("which experts do your texts use? Before pack", of_script("board.py", "rank", with_cards=True)),
+                      "pack": ("the images for the boards", of_script("board.py", "pack", with_cards=True)),
+                      "table": ("estimates for other CPUs and more boards", of_script("board.py", "table", with_cards=True))}},
+    "glimmer15": {"what": "the Muse engine of a Strata fork, for RTX 30 cards and CUDA 13", "built": lambda: executable(ROOT + "/runs/glimmer15/build/glimmer_runner"),
+                  "does": {"build": ("compile it (nix-shell shell-glimmer.nix)", of_script("glimmer15.py", "build")),
+                           "run": ("Muse in this terminal, as \"muse --glimmer15\"", of_script("glimmer15.py", "run"))}},
+}
+ENGINE_WORDS = ("build", "run", "tune", "check")  # "build ENGINE" is the same as "ENGINE build"
+# words that went on 29 December 2026. They are no commands any more; whoever types one is told what it is now
+GONE = {"build": "llama build", "build-fast": "llama build", "build-glimmer15": "glimmer15 build", "build-host": "fpga build", "tune": "llama tune", "check": "llama check",
+        "board": "fpga plan | rank | pack | tune | table", "host": "fpga run   (in the background: start fpga)", "model": "pool add | load | unload | use | switch | swap | remove",
+        "models": "pool"}
+
+
+def words_of(name):
+    return "%s: %s" % (ENGINES[name]["what"], " | ".join(ENGINES[name]["does"]))

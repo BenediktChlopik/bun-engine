@@ -1,0 +1,181 @@
+"""bin/bun-engine: the help texts: the short list, "help --all", and more about single commands ("help COMMAND")."""
+
+import json
+
+from cli_base import die, say, SERVERS
+from cli_engines import engine_usage, engine_word, ENGINE_WORDS, ENGINES, words_of
+from cli_table import arg, command, COMMANDS, opt, table, usage
+
+ABOUT = "bun-engine: the command line of this repository: servers in the background, the pool, building, fetching and measuring."
+NOTES = """Qwen4 and Muse run on RustingStrata; --llama puts them on llama.cpp (start, pool add, pool mode, start pool), --engine strata Qwen4 on Strata.
+A request to the pool (port 8000) picks a model with "model". --engine can be left out for a model named muse or qwen... (qwen, qwen2, qwen-code). Several Qwen4 models run side by side, each with its own card; --quant and --label pick its files.
+A model has to be there already (bun-engine download ..., "bun-engine rusting build"). State and logs are in runs/cli/.
+CARDS, Q4_HOST, CUDA_VISIBLE_DEVICES and other variables of the shell count: "bun-engine help run" lists them."""
+
+# "bun-engine help COMMAND"
+MORE = {
+    "llama": """build: the one llama.cpp (third_party/llama.cpp with patches/llama.cpp) into runs/llama.cpp, and the plugin for the boards.
+Needs the CUDA toolkit; -DGGML_CUDA=OFF for a PC without one. Further words are cmake options. Both machines of --rpc need it.
+Your own edits in third_party/llama.cpp are built and saved as a patch by themselves.
+tune [cluster options]: starts the model with one setting after another, measures, keeps the fastest (expert placement, --mtp, CPU share, NUMA, --ub,
+with / without --rpc).""",
+    "split-model": """Splits the AitherZeal GGUF (MODEL) into the trunk file for Bantam: ~16 GB more disk space.""",
+    "pack": """Experts-only DDR4 images for CARDS boards, into IMAGES.""",
+    "run": """bun-engine run [bantam options]   same options as Bantam's run.sh: --ctx N --port P --dry-run -- llama args
+bun-engine run --quant UD-IQ3_XXS [bantam options]   that model: experts on the boards as far as they fit, the other layers'
+    experts in Bantam's GPU cache; no split-model / pack step
+bun-engine run --quant UD-IQ3_XXS --mtp   also draft with the model's MTP head (speculative decoding), its experts on the boards
+    too; MTP_N = drafted tokens per step (default 1)
+bun-engine run --quant UD-IQ3_XXS --dflash   draft with a DFlash2 model; planned by "cluster" (--ctx default 16384)""",
+    "download": """bun-engine download [QUANT]   ordinary Unsloth quant for Bantam (default UD-IQ3_XXS, ~28 GB with the n-gram table)
+abliterated      Qwen4 that refuses less (by SC117, Apache 2.0): the GSQ-RCO IQ3_XXS file, 15.5 GB, checksum checked, and the n-gram table
+                 (11.5 GB) unless one is on this PC already. abliterated-iq3s: 16.6 GB, abliterated-iq2s: 13.4 GB (2 bits).
+                 Then "start rusting --model abliterated"; on two PCs "cluster --rusting OTHER_PC --model abliterated --download",
+                 which fetches it on the other PC. Never run here
+dflash2          a small draft model for "rusting run --dflash" and "cluster --dflash" (instead of --mtp)
+vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
+loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
+embed            the embedding model of "embed"
+deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
+neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
+muse, muse-dflash    Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
+muse-ternary, muse-q4k    all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
+muse-iq3         IQ3_XXS (11.1 GB, checksum checked), fits one 12 GB card whole; use it with MUSE_MODEL=...
+                 (a file you already have: download muse-iq3 --verify-only [FILE])
+muse-glimmer15   for "glimmer15 build" and "muse --glimmer15"
+muse-fast        for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft model (0.9 GB),
+                 checksums checked; then "muse --fast" (docs/muse.md)""",
+    "layers": """bun-engine layers [QUANT]   which of its expert layers go to the CARDS boards""",
+    "cluster": """bun-engine cluster [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   several GPUs + the boards for one model,
+e.g. RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS), CLUSTER_MODEL another file
+bun-engine cluster --rusting [USER@]OTHER_PC [--users N] [--dry-run]    Qwen4 on this PC and another one with RustingStrata: each computes a part
+    of the layers, with two chats or more both at the same time. The model is on the other PC, everything goes through SSH
+bun-engine cluster --deepseek [USER@]OTHER_PC [--dir DIR] [--dry-run]   DeepSeek V4.1 Flash the same way ("bun-engine cluster --rusting --help")""",
+    "worker": """On the second machine: lend its GPU. No login, no encryption: trusted LAN only. ADDRESS is this machine's LAN address,
+PORT 50052. Needs "build".""",
+    "bench": """bun-engine bench [URL] [--fill N] [--runs N] [--german] [--json FILE]   tok/s of the running server; --fill: after a prompt
+    of about N tokens
+bun-engine bench URL --users N     N requests at once: speed of each one and in total
+bun-engine bench URL --with URL2   each server alone, then both at once: how much they slow each other down""",
+    "fpga": """build -DBUN_ENGINE_CUDA=ON: with an NVIDIA card in its pool (docs/gpu-pool.md). run needs the AitherZeal model and 32 GB of RAM (docs/server.md).
+Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/launchers/board.py -h).""",
+    "glimmer15": """First "nix-shell shell-glimmer.nix" (CUDA 13), then build, "download muse-glimmer15" and "start muse --glimmer15" (docs/muse.md).""",
+    "strata": """Qwen4 on it: "start qwen --engine strata" or "start strata"; the slower cards hold experts (bun-engine strata -h, docs/strata.md).
+lookup: drafts from project files and earlier requests (docs/lookup.md)""",
+    "rusting": """load takes a minute or two, while a server runs. calibrate is not needed for tune.
+run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
+run --loops 2: every token twice through the middle layers, shorter thinking for less tok/s; "download loops" first;
+run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting"
+(bun-engine rusting -h: every option)""",
+    "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
+("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
+    "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
+the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
+    "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
+mathematics that is checked: SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks the proposal; on the CPU, for you and as a
+tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
+    "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
+A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
+embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; docs/long-chats.md)""",
+    "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]
+A server in front of the engine. While the engine loads, restarts or is being tuned, a request waits there instead of failing, --wait seconds at most.
+GET /door says how long nobody has asked for anything; "later" and "night" go by it (bun-engine door -h; docs/quiet-hours.md)""",
+    "later": """bun-engine later "TASK" [--file F] | list | show N | drop N | run [--quiet 120] [--stay]
+Tasks for the model that run only after --quiet seconds in which nobody asked, and end at once when somebody does. Needs the front door ("start door").
+Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",
+    "night": """bun-engine night [--quiet 30] [--minutes 20] [--dry-run] [-- options of "rusting tune"]
+After --quiet minutes in which nobody asked: stops the server, tunes for --minutes, starts it again with the same options. A request at the front door
+("start door") ends the tuning at once and waits there for the server (bun-engine night -h; docs/quiet-hours.md)""",
+    "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
+the GPUs before step 8 of the new FPGA core (docs/plan.md) is built on it (bun-engine trunk4 -h)""",
+    "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",
+    "muse": """bun-engine muse [--ctx N] [--users N] [--dflash] [--fast] [--draft-alpha A] [--lookup DIR] [--mmproj FILE] [--dry-run]
+Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
+(docs/muse.md; needs build; MUSE_MODEL = another file). --strata: with Strata's Muse engine instead, after
+"strata setup --muse". --glimmer15: the Muse engine of a Strata fork (scripts/launchers/glimmer15.py).""",
+    "serve": """bun-engine serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
+(--muse: Muse Glimmer instead of Qwen4, with muse options)""",
+    "users": """bun-engine users add NAME | remove NAME | list   the keys for "serve" (scripts/servers/users.py)""",
+    "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
+Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
+goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
+    "measure": """bun-engine measure muse | qwen | rusting [--lookup DIR] [--list]   all measuring steps of docs/plan.md in one go, report in
+runs/measure/""",
+    "lora": """bun-engine lora prepare | train | convert | check | fit | merge | on | off | compare   a LoRA adapter for Qwen4: train it on
+a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
+    "share": """bun-engine share run | status | pause [MINUTES] | resume | play COMMAND | unit   on a PC that is also used for games: the model runs
+only while the card is free, and ends as soon as a game wants it (scripts/servers/share.py; bun-engine share -h). In the background: "start share".
+On the PC with the pool: bun-engine pool remote qwen http://ADDRESS:8100""",
+    "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pool/pools.py);
+"start pool" does the same in the background. --llama: this time on llama.cpp, the file stays as it is.""",
+    "pool add": """Qwen4 and Muse run on RustingStrata ("bun-engine rusting build" first), Qwen4 with what "rusting tune" found if you give no options of
+your own. --llama: on llama.cpp ("bun-engine llama build" first), which can share a card with another model (--vram). --engine strata: Qwen4 on Strata.
+Muse on RustingStrata: one answer at a time, without temperature, shown when it is complete, and slower the longer the chat gets, because the CPU
+computes its attention. An option that only llama.cpp's Muse has (--vram, --boards, -- --fast, ...) puts it there.""",
+    "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
+for two requests at a time, one chat does not get faster (scripts/launchers/dual.py)""",
+    "cpu-speed": """GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share.""",
+    "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. The engines themselves are moved to their newest versions by a GitHub job (scripts/update_engine.py).""",
+}
+ENVIRONMENT = """Variables: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
+CPU_EXPERTS (AitherZeal, one board: at least so many of the 8 experts per layer on the CPU, default 4), CPU_SHARE (UD quants: how much
+of the expert rows the CPU may take when the boards are full, default 0.5; 0 = none), CPU_BW (GB/s of the CPU on Q4_K rows; default:
+measured at the start; 0 = the CPU takes only what the boards cannot hold), IMAGES, THREADS (CPU threads of the expert path),
+Q4_BIN, Q4_MODELS, Q4_HOST, Q4_DISPLAY_MIB."""
+
+SHORT = """  bun-engine status               what runs, what is installed, what limits this PC (also plain "bun-engine")
+  bun-engine get [MODEL]          download and prepare; asks first. Without MODEL: the list
+  bun-engine start [MODEL...]     the API of each model; without MODEL: the web page
+  bun-engine stop [MODEL...]      without MODEL: everything
+  bun-engine web install          the web page always there, also after a restart of the PC; --lan: for the phone, too
+  bun-engine autostart MODEL      this model starts with the PC, too; "autostart off MODEL": no longer
+  bun-engine logs [MODEL] [-f]
+  bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
+  bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")
+  bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
+  bun-engine pool remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
+  bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
+
+MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
+start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
+the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
+"bun-engine help --all": the older commands, which still work."""
+
+
+def help_text(full=True):
+    lines = [ABOUT, ""]
+    if not full:
+        return "\n".join(lines + [SHORT])
+    for c in COMMANDS:
+        if c["extra"] != "all":
+            lines += ["  " + usage(c), "      " + c["help"]]
+    lines += ["", "Servers:"] + ["  %-7s port %d  %s" % (n, s["port"], s["help"]) for n, s in SERVERS.items()]
+    lines += ["", "Engines, all with the same words (\"bun-engine build ENGINE\" is the same as \"bun-engine ENGINE build\"):"] + ["  %-16s %s" % (n, words_of(n)) for n in ENGINES]
+    lines += ["", "In this terminal; what follows goes on as it is (\"bun-engine help COMMAND\" says more):"]
+    lines += ["  %-16s %s" % (" ".join(c["words"]), c["help"]) for c in COMMANDS if c["extra"] == "all" and c["words"][0] not in ENGINES]
+    return "\n".join(lines + ["", NOTES])
+
+
+@command("help", "this text; help COMMAND: more about one (--json: the commands as the web page reads them)",
+         args=[arg("COMMAND", required=False, many=True)], options=[opt("json", label="as JSON"), opt("all", label="every command")], web=False)
+def show_help(names, got, extra):
+    if "json" in got:
+        return say(json.dumps(table()))
+    if not names:
+        return say(help_text("all" in got))
+    words = ["pool" if n == "pools" else engine_word(n) or n for n in names]
+    if words[0] in ENGINE_WORDS and words[1:] and engine_word(words[1]):
+        words = [engine_word(words[1])]
+    elif words[0] in ENGINES:
+        words = words[:1]  # "help rusting build": the word is in the list
+    found = [c for c in COMMANDS if c["words"][:len(words)] == words]
+    if not found:
+        die("no such command: %s" % " ".join(names))
+    for c in found:
+        more = MORE.get(" ".join(c["words"]))
+        if c["words"][0] in ENGINES:
+            say("\n".join([engine_usage(c["words"][0])] + (["", more] if more else [])))
+            continue
+        say("\n".join([usage(c), "    " + c["help"]] + (["", more] if more else [])))
+    if found[0]["extra"] == "all":
+        say("\n" + ENVIRONMENT)

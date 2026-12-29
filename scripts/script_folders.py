@@ -11,10 +11,10 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# launchers: plan, start and tune an engine.   servers: what stands in front of an engine or beside it.   pool: several models behind one address.
-# tools: what the others share (ports, RAM) and what does a job of its own (hardware, LoRA, mathematics).
+# cli: the parts of bin/bun-engine.   launchers: plan, start and tune an engine.   servers: what stands in front of an engine or beside it.
+# pool: several models behind one address.   tools: what the others share (ports, RAM) and what does a job of its own (hardware, LoRA, mathematics).
 # Here at the top: what something outside this checkout calls by its path (a git hook, a systemd unit, the GitHub job, another PC, the docs).
-ALL = ("launchers", "servers", "pool", "tools")
+ALL = ("cli", "launchers", "servers", "pool", "tools")
 
 sys.path[:0] = [p for p in [HERE] + [os.path.join(HERE, d) for d in ALL] if p not in sys.path]
 

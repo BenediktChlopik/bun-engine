@@ -10,6 +10,7 @@ command needs the key from the link ("#..."), and the Host header has to name th
 read nor start anything.
 """
 import argparse
+import glob
 import hmac
 import ipaddress
 import json
@@ -31,7 +32,6 @@ SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
 PAGE = ROOT + "/scripts/web.html"
-TABLE_FROM = (ROOT + "/bin/bun-engine", ROOT + "/scripts/pool/pools.py", PAGE, SELF)  # the files the tool's "version" is made of
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}
@@ -65,10 +65,15 @@ def cli(args):
     return r.returncode, r.stdout + r.stderr
 
 
+def table_from():
+    """the files the tool's "version" is made of: the tool, its parts in scripts/cli/ (a new one counts at once), the pool, the page and this server"""
+    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py")) + [ROOT + "/scripts/pool/pools.py", PAGE, SELF]
+
+
 def table():
     """the tool's servers and commands, read again when one of its files has changed"""
     with TABLE_LOCK:
-        stamp = tuple(os.stat(f).st_mtime_ns for f in TABLE_FROM)
+        stamp = tuple((f, os.stat(f).st_mtime_ns) for f in table_from())
         if table_read["stamp"] != stamp:
             code, out = cli(["help", "--json"])
             if code:
