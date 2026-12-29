@@ -33,7 +33,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      of the options for Qwen4 below. Never run with the real model. On llama.cpp: "bin/bun-engine start muse --llama"
        --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare
        --boards N    N FPGA 1768 boards compute whole expert layers in place of the CPU (patch 25): one board holds 10 of the 40. First
-                     "rusting build --boards"; the boards' setup is section 6 of README.md. They round the experts once more, so
+                     "rusting build --boards"; the boards' setup is in docs/fpga.md. They round the experts once more, so
                      answers change a little. Which layers: --set STRATA_BOARD_LAYERS=0,1,2. BUN_ENGINE_FPGA="--fpga-mock" simulates them
        --loops N     every token goes 2 or 3 times through the middle layers (Looped-Qwen4, patch 27; first "bin/bun-engine download loops",
                      47 MB). Its makers saw shorter thinking in planning and bug fixing and no better answers; others measured 24 % (2)
@@ -125,8 +125,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      prompt (--far, 120000; 0 = never), where the search of the window counts, and with 2, 4 and 8 chats at once (or --parallel N):
                      total speed, how long a short message waits while a long prompt is read, a second question about the same text; writes
                      runs/rusting/start-tuned-users.sh ("start rusting --users N")
+                     Then it asks Qwen4 twelve mathematical questions alone, with thinking and with "bun-engine math" as a tool, and says whether the tool
+                     pays here (up to about 40 minutes). Needs "math setup", else it is left out; also with --no-math, --quick or --minutes
                      The very last step is no setting: it compares thinking in vectors (StepJEPA) with written thinking on a tiny model of its own, on the
                      CPU, for hours. Needs Python with torch and transformers, else it is left out; also with --no-jepa, --quick or --minutes
+       bin/bun-engine rusting tune --math          only the questions, with the settings of start-tuned.sh; goes on where it stopped
        bin/bun-engine rusting tune --jepa          only that last step; goes on where it stopped
        bin/bun-engine rusting tune --prompt [--goal N] [--fill N] [--minutes N]
                      only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels and which parts of a
@@ -908,7 +911,7 @@ def start(argv, what):
         print("prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds\n"
               "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
     if what == "run" and a.loops:
-        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (README.md, \"loops\")" % a.loops)
+        print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:

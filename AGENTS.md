@@ -7,7 +7,7 @@
   and reads a new 16K prompt at 154 (goal: 30 and 300; the 368 of issue #31 do not hold for long prompts). 8,192 tokens of the window on the card (`--kv-resident`) are the default on 8 GB or less;
   do not raise that default without a measurement. A day's log of that server (issue #48, 31 GiB of RAM): 79 % of a coding agent's time was reading prompts; those of two pieces or more were read at 146 tok/s, shorter ones at 303, and
   eleven times a chat fell back to its first 16,896 tokens. So `strata run` lets a GTX 16 read piece by piece (`reading()` in `scripts/strata.py`) and sets Strata's own options that keep a changed chat (`chat_options()`, `--chat-cache plain`:
-  without). **Neither has run on a card:** take them back if a measurement says so ([README](README.md#gtx-1660-server-day)). `bin/bun-engine logs --day` counts such a day from a log. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
+  without). **Neither has run on a card:** take them back if a measurement says so ([details](docs/results.md#gtx-1660-server-day)). `bin/bun-engine logs --day` counts such a day from a log. FPGA boards are optional helpers. On the GTX 1660, `strata tune --own` tries
   our own switches for it; nothing has been measured there by us.
 - **One RTX 3060 alone** (not the target card any more): for speed, Muse as IQ3_XXS with drafting from repeated text and a small DFlash2 model (`muse --fast`,
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
@@ -26,7 +26,7 @@
   - No FPGA board listed: commands for this PC use `CARDS=0`.
 - **The tester's two PCs** (gredo11dev; told by the user on 29 December 2026): plan both with **16 GB of RAM**: the laptop with the RTX 2060 (Debian, 15.4 GiB) and the server with the GTX 1660
   (Unraid, Ryzen 5 2600, SATA SSD). The server's figures in the issues (28-32 tok/s, prompts 343-366) were measured with 31 GiB and do not carry over; say so where they are quoted. What
-  holds a 16 GB PC down, in order: [README](README.md#bottlenecks). For these two as one model (`cluster --rusting`) the user also wants SC117's abliterated GSQ-RCO IQ3_XXS
+  holds a 16 GB PC down, in order: [details](docs/speed.md#bottlenecks). For these two as one model (`cluster --rusting`) the user also wants SC117's abliterated GSQ-RCO IQ3_XXS
   (`--model abliterated`, 29 December 2026; `scripts/qwen4_files.py`): it is downloaded on the laptop, which has the room, never on the server.
 - **Second PC** (told by the user on 28 December 2026): Linux, **RTX 3060**, used for games. It runs the same Qwen4 only while its card is free (`scripts/share.py`), and games come first:
   nothing may keep that card, its RAM or its CPU while somebody plays. The main PC must always work without it.
@@ -63,7 +63,7 @@
   dual-format streaming matrix core (`PTQ1_0` + `Q4_K`/`Q6_K`/`BF16`, `B=1..64`)
   over DDR4-resident weights (ADR 0006 / ADR 0007).
 - **No GPU dependency.** Deployment is strictly CPU + FPGA 1768.
-- **Image input is host-only and optional** in the `fpga` engine. (RustingStrata has its own: `rusting run --vision`, README.md.) The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
+- **Image input is host-only and optional** in the `fpga` engine. (RustingStrata has its own: `rusting run --vision`, docs/rustingstrata.md.) The model's vision tower (`mmproj-Qwen4-35B-A3B-*.gguf`) runs on the
   host (`third_party/tritfabric/host/src/vision/`, library `tritfabric_vision`), bit-exact to the oracle's `mtmd`; its embeddings enter the
   trunk as image cells (`Qwen4Engine::forward_image`, 2-D M-RoPE positions in `StateCache::ImageSpan`). A text-only
   run must not load, allocate or execute any of it, and core edits for it stay PGO-neutral (new branches in new
@@ -75,6 +75,9 @@
 
 ## Layout
 
+- **Documents:** [README.md](README.md) is the first page only: speeds, what is set by itself, the commands for each wish, the index. Keep it below 20 KB. Everything else has one place in
+  [docs/](docs/README.md) (installation, engines, long chats, several PCs, speed, results, plan, ...), and a change goes there, once, not into the README as well. What changed: a line in [CHANGELOG.md](CHANGELOG.md).
+  Titles are link targets: rename one only together with its links.
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
 - `docs/server.md` — `bun-engine-server` (OpenAI-compatible API in `third_party/tritfabric/host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
@@ -88,7 +91,7 @@
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
   (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `scripts/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/bantam/ports_check.py`).
-- `scripts/door.py`, `later.py`, `night.py` — for the time in which nobody asks ([guide](README.md#idle-tools)). The door is the only one that knows when somebody last asked: whatever wants to run in quiet times asks
+- `scripts/door.py`, `later.py`, `night.py` — for the time in which nobody asks ([guide](docs/quiet-hours.md)). The door is the only one that knows when somebody last asked: whatever wants to run in quiet times asks
   `door.Quiet` and sends its requests with the header `X-Bun-Engine-Later`, which the door ends when a real one comes. A request is sent a second time only if the engine gave no byte of an answer. `night` has to bring the
   server back on every way out; `tests/bantam/night_check.py` kills it in the middle.
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
@@ -99,7 +102,7 @@
   `web install` makes it a systemd service of the user (`scripts/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
 - `research_notes/` — research behind the plan: notes and reports on single questions.
-- **Security** ([what was found](README.md#security)): a server of ours that stands in front of an engine passes only the API on and says that it forwards, because to the engine it looks like
+- **Security** ([what was found](docs/security.md#security)): a server of ours that stands in front of an engine passes only the API on and says that it forwards, because to the engine it looks like
   the owner at the PC itself; one that asks for no key turns away what is not a program of this PC. All of that is in `scripts/front.py`, once: a new server calls `front.shut()` first in every request, `front.key_name()` for keys and `front.pass_back()` (or sends `front.forwarded()`), and writes none of it again. A program from another PC is run only if the user named that PC (`binaries.trusted`).
   `logs/` holds testers' logs: mask the addresses of their networks before a commit, and never commit keys or the text of chats.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
@@ -118,7 +121,7 @@
   fast as 1.9.0 is not measured yet.** Patch 13 fixes 1.9.1 itself: it counted a window in RAM as video memory and left no room for experts. `rusting run` sets the switches of
   12, 15, 16, 30 (its first switch), 31 and 49 (`STRATA_SSD_ASK`, `STRATA_KEEP_LONG`; its `STRATA_RAM_SET` and `STRATA_ADAPT_TOKENS` only by `rusting tune`) below 24 GB, 33 with `--parallel` from 8 GB on, 34 (value 1), 39 and 43 (`STRATA_LOOP_GUARD=log`: replies and agents in circles are only reported; `--loop-guard act|redraw|note|end` changes answers and stays the owner's choice; it holds the former 45, `STRATA_CYCLES`) on every card, 46 (`STRATA_DFLASH_WINDOW=2048`) only with `--dflash`, 47 only with `--endless` (chats longer than the window), 37 only with `--shelf GB` (chats on the SSD; not run in the engine yet: first `cargo test the_shelf_gives_a_chat_back` and `tests/standin_cuda/run.py restart`; a full `rusting tune` tries it after a restart and only tells the result), 14 with the window in RAM (`--plain`: none), with one MTP draft and the window in 4 bits (8 GB or less and under 24 GB of RAM) or 8 bits; 01, 03-11, 19-24, 32 and 40 (Strata's draft rule, `--draft-min-p`) are off, for `rusting tune` to try. So is 42 (`--draft-skip`, and `STRATA_ROUTE_NEAR=F,J`, which changes answers and is only told; neither has run in the engine). `rusting ahead` (`scripts/read_ahead.py`) stands in front of the engine and only guesses what it can know: keep it off unless started, on 127.0.0.1, and opening files only inside `--files`. 41 (`STRATA_CPU_STATS=1`, set with Qwen4) adds the CPU's own compute time to `GET /api/stats` (`cpu_secs`, `cpu_prefill_secs`), which `rusting load` prints as "CPU work". 44 (`STRATA_READ_AHEAD=1`, set with Qwen4) reads a chat again in idle time when its earlier thinking leaves it (`--drop-thinking`, or a program that does not send it back); not to be confused with `rusting ahead`, a server that lets the engine read tool results early. A new switch goes into one of the tuner's lists (`scripts/rusting_tune.py`): the settings of a list share a start, five at once, and are tried alone only if that start differs, so a switch that changes what others do belongs in a `go()` of its own. The tuner counts a gain, and a loss elsewhere, only beyond what two runs of one setting differ by on that PC (`Tries.spread`, issue #48); a change that cannot touch reading passes `WRITES`, so the short prompt's figure does not speak against it. What each does and how it was checked: `RUSTING_PATCHES.md`; keep it up to date. 25 (`--boards N`) hands expert layers to FPGA boards through `libbun-engine-experts.so` (`patches/tritfabric/05`); it changes answers, so `tune` only tells it. 27 (`--loops 2|3`) runs the middle layers several times with an adapter of `download loops`; slower, other answers, so nothing sets it. 28, 29, 35, 36, 38 (one chat, `STRATA_RPC_GUESS`) and 48 (pictures) are for one model on two PCs (`cluster --deepseek`, `cluster --rusting`: the engine's `--rpc` and `rpc-worker`); `rusting run --rpc` sets the switches of 35, and after a change to them the engine's `tests/rpc.rs` runs through `tests/standin_cuda/run.py test`. After a change to a patch run `tests/standin_cuda/run.py` (the CUDA path without a
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
-  **Nothing idles** (the owner's wish of 29 December 2026; [what was found](README.md#hardware-load)): below 24 GB `rusting run` also sets the engine's own `--prefill-cpu`, so that the CPU computes a part of a
+  **Nothing idles** (the owner's wish of 29 December 2026; [what was found](docs/speed.md#hardware-load)): below 24 GB `rusting run` also sets the engine's own `--prefill-cpu`, so that the CPU computes a part of a
   prompt's experts instead of only copying (`--no-prefill-cpu`: off; answers can differ a little with it, also between two runs, so `rusting check` runs without), and one chat takes every free small card of
   the PC (`free_cards` in `scripts/rusting.py`; `--main N`: one). Neither is measured on a card; `rusting tune` compares both with the old way. One chat still uses only about a third of the PC while it
   writes: do not promise more.
@@ -144,6 +147,6 @@
 ## Build, test, and commits
 
 - Zero compiler/linker warnings under `clang-cl /W4` (TritFabric's `scripts/verify_tritfabric.ps1 -Mode build`).
-- Linux, without model, GPU or board: the Python checks listed in [the plan](README.md#tests).
+- Linux, without model, GPU or board: the Python checks listed in [the plan](tests/README.md#run-them).
 - Report `bytes/token`, `tok/s` (3-rep median), peak RAM, FPGA DDR4 bytes, and die temp together.
 - One logical change per commit; prefixes: `docs:`, `host:`, `fpga:`, `bench:`, `fix:`, `chore:`.

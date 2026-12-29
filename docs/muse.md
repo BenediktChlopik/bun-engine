@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5 30B on GPUs + FPGAs
 
-**This page is about Muse on llama.cpp:** `bun-engine muse`, or `start muse --llama`. Without `--llama`, `start muse` runs on RustingStrata since 29 December 2026 ([how, and its limits](../README.md#rusting-muse)).
+**This page is about Muse on llama.cpp:** `bun-engine muse`, or `start muse --llama`. Without `--llama`, `start muse` runs on RustingStrata since 29 December 2026 ([how, and its limits](rustingstrata.md#rusting-muse)).
 
 [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) is a **dense** model: 52 layers, 6,656 wide, feed-forward
 size 19,968. It has no experts, so every token reads all weights (15.7 GB as Q4_K). Two 6 GB cards hold a bit more than half of them.
@@ -49,7 +49,7 @@ assumes enough RAM.
 
 - **The figures of the 3060 are probably too high.** The same simple model gives 26 tok/s for the IQ3_XXS file below, where 21 were measured.
 - **All three cards for Muse** add nothing over 3060 + 2060 in this estimate. The third card is better used for a second model.
-- **The target PC has one RTX 3060 and 16 GB RAM: run one model at a time, never both.** Two need 24 GB or more.
+- **With 16 GB of RAM run one model at a time, never both.** Two need 24 GB or more.
 - **Qwen4 on the 2060, Muse on the 3060 + 1660:** [`configs/pools-rtx3060.json`](../configs/pools-rtx3060.json). It assumes card 0 = 2060,
   1 = 1660, 2 = 3060; check with `nvidia-smi -L` and change the numbers if needed.
 
@@ -287,7 +287,7 @@ CARDS=4 bin/bun-engine serve --muse --users 4            # a key per person, --c
 ```
 
 A board computes 1 to 4 tokens in the same time, so answers that run together share its passes over the weights. A dense model gains most from that.
-Each answer is slower than alone; the total is higher ([estimates](../README.md#several-users-what-could-be-done)). Every user needs own KV cells on the
+Each answer is slower than alone; the total is higher ([estimates](plan.md#several-users-what-could-be-done)). Every user needs own KV cells on the
 GPUs, so the boards get more layers. With `serve`, a long prompt of one user does not stall the others (needs a fresh `llama build`).
 
 ## How the boards compute it

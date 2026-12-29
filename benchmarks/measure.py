@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bin/bun-engine measure muse|qwen|rusting [--lookup DIR] [--only TEXT] [--fill N] [--ctx N] [--list] [-- options for every start]
 
-The measuring steps of the plan in README.md in one go. Starts the model once per setting, measures it (bench_tps.py), stops it, and writes
+The measuring steps of docs/plan.md in one go. Starts the model once per setting, measures it (bench_tps.py), stops it, and writes
 runs/measure/muse.md, qwen.md or rusting.md (send this back) with the .json beside it. Nothing is downloaded: a setting whose files are missing is left
 out, and the report names the download. Close other programs that use the card first; every setting loads the model again.
 muse   the ternary hybrid at 16K, 64K, 128K, 256K and 256K with --kv-host (from 64K on also behind a long prompt), and three sample answers;

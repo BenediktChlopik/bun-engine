@@ -110,7 +110,7 @@ def collect():
     return {"board": " ".join(x for x in (read(dmi + "board_vendor"), read(dmi + "board_name")) if x) or None,
             "bios": " ".join(x for x in (read(dmi + "bios_version"), read(dmi + "bios_date")) if x) or None,
             "cpu": cpu(), "memory": memory(), "numa_nodes": len(glob.glob(SYS + "/devices/system/node/node[0-9]*")) or None,
-            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": shutil.disk_usage(disk).free / GIB,
+            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": float(os.environ.get("BUN_ENGINE_FREE_GIB") or shutil.disk_usage(disk).free / GIB),
             "iommu": sorted({x for x in (read(p) for p in glob.glob(SYS + "/kernel/iommu_groups/*/type")) if x})}  # "identity": passed through
 
 
@@ -168,7 +168,7 @@ def limits(f, speed=False):
         if t > limit:
             out.append("%s is at %d C (more than %d): check the cooling." % (chip, t, limit))
     if f["free_disk_gib"] < 30 and not speed:
-        out.append("%.0f GiB free where the models go: a download may not fit (Muse Q4_K is 23.5 GB)." % f["free_disk_gib"])
+        out.append("%.0f GiB free where the models go: a download may not fit (Qwen4 UD-IQ3_XXS is about 28 GB)." % f["free_disk_gib"])
     return out
 
 

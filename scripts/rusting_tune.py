@@ -15,6 +15,7 @@ import rusting as R
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/benchmarks")
 from bench_tps import ask, lines  # noqa: E402
+import math_bench  # noqa: E402
 from rusting import die, say  # noqa: E402
 from strata_tune import TEXTS, joined  # noqa: E402
 from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn  # noqa: E402
@@ -203,10 +204,11 @@ def start_config(argv):
     ap.add_argument("--each", action="store_true")
     ap.add_argument("--minutes", type=float, default=0)
     ap.add_argument("--no-jepa", action="store_true")
+    ap.add_argument("--no-math", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
     R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa", "no_math")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -672,10 +674,62 @@ def jepa():
     say("jepa    : all numbers in %s; please report them" % out)
 
 
+def with_math(config):
+    """the step before that: does the tool "math" (SymPy, Func-JEPA) pay for this model on this PC? One start with the tuned settings, twelve questions
+    without and with it. It is only told: "math connect" is the owner's choice. Every answer is kept, so a run that is stopped goes on there"""
+    if os.environ.get("TUNE_MATH") == "0":  # the tests
+        return
+    later = "Later, alone: bin/bun-engine rusting tune --math"
+    tool = math_bench.M
+    try:
+        tool.python()
+    except tool.Wrong:
+        return say("math    : left out, SymPy is not there: bin/bun-engine math setup. " + later)
+    missing, path = tool.jepa_there(), R.STATE + "/tune-math.json"
+    now = [stamp(R.BIN), stamp(R.model()), command(config), bool(missing), stamp(math_bench.__file__)]
+    now, old = json.loads(json.dumps(now)), {}
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        pass
+    done = old.get("done", {}) if old.get("about") == now else {}
+    if len(done) < len(math_bench.WAYS) * len(math_bench.QUESTIONS):
+        say("math    : does Qwen4 answer mathematics better with \"math\" as a tool? 12 questions alone, with thinking, and with the tool; up to about 40 minutes at\n"
+            "          30 tok/s, %d of 36 answers are there. Changes no setting; Ctrl-C loses nothing: bin/bun-engine rusting tune --math goes on. Leave it out: --no-math%s"
+            % (len(done), "\n          SymPy alone: " + missing if missing else ""))
+        os.makedirs(R.STATE, exist_ok=True)
+
+        def keep(done):
+            with open(path + ".new", "w") as f:
+                json.dump({"about": now, "done": done}, f, indent=1)
+            os.replace(path + ".new", path)
+
+        jepa, port = missing or tool.Jepa(), free_port()
+        try:
+            r = run_once(LAUNCH + command(config, port), dict(os.environ), R.STATE + "/tune-math.log", port, 1,
+                         then=lambda url: {"math": len(math_bench.run(lambda body: math_bench.request(url, body), jepa, done, keep, say))})
+        finally:
+            if not missing:
+                jepa.close()
+        if "error" in r:
+            return say("math    : stopped, %s (see %s/tune-math.log). It goes on with: bin/bun-engine rusting tune --math" % (r["error"], R.STATE))
+    say("math    : the numbers (%s)" % path)
+    math_bench.report(done, say)
+
+
+def math_alone(argv):
+    a, config = start_config(joined(tuned_options(), [x for x in argv if x != "--math"]))
+    opening(a, config)
+    with_math(config)
+
+
 def tune(argv):
     os.environ.pop("RUSTING_SHELF", None)  # reading is what it measures
     if "--jepa" in argv:
         return stoppable(jepa, "bin/bun-engine rusting tune --jepa")
+    if "--math" in argv:
+        return stoppable(lambda: math_alone(argv), "bin/bun-engine rusting tune --math")
     try:
         return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
     except SystemExit as e:
@@ -861,7 +915,9 @@ def tune_all(argv):
         say("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
-            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (README.md, \"Is the hardware always fully used?\")" % (100 * min(best["gen"] / users["all"], 1), n))
+            say("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
+    if not a.quick and not a.minutes and not a.no_math:
+        with_math(best["config"])
     if not a.quick and not a.minutes and not a.no_jepa:
         jepa()
 
