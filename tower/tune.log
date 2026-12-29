@@ -1,0 +1,39 @@
+every try loads the model again: about 70 minutes in all
+as set up                                  22.1 tok/s, prompt   134 tok/s   <- best
+drafts: up to 2 tokens at once             25.5 tok/s, prompt   144 tok/s   <- best
+drafts: up to 4 tokens at once             23.8 tok/s, prompt   152 tok/s
+drafts: the smaller draft layer            23.7 tok/s, prompt   152 tok/s
+drafts: word table in 4 bits               23.4 tok/s, prompt   146 tok/s
+experts: decoded in one go                 28.4 tok/s, prompt   152 tok/s   <- best
+experts: inputs in shared memory           25.3 tok/s, prompt   151 tok/s
+experts: gate and up in one kernel         24.1 tok/s, prompt   136 tok/s
+layers: independent work side by side      16.9 tok/s, prompt   143 tok/s
+layers: fewer launches                     21.1 tok/s, prompt   144 tok/s
+tables: inputs loaded once                 16.7 tok/s, prompt   145 tok/s
+tables: unrolled loops                     20.4 tok/s, prompt   144 tok/s
+attention: two cells per step              22.3 tok/s, prompt   141 tok/s
+attention: queries in registers            28.3 tok/s, prompt   138 tok/s
+GPU: priorities in the graph               28.0 tok/s, prompt   144 tok/s
+cache: new experts one step later          31.7 tok/s, prompt   153 tok/s   <- best
+drafts: length follows their cost          29.2 tok/s, prompt   130 tok/s
+CPU: 3-bit rows with AVX2                  30.8 tok/s, prompt   150 tok/s
+CPU: read likely experts ahead             21.5 tok/s, prompt   142 tok/s
+GTX 16: without the newer Turing kernels   30.8 tok/s, prompt   137 tok/s
+GTX 16: draft checks unrolled              31.4 tok/s, prompt   153 tok/s
+drafts: from the text too (DraftBridge)    31.8 tok/s, prompt   153 tok/s
+now behind a long prompt
+the best so far                            30.9 tok/s, behind 70000 tokens   29.2 tok/s
+long window: queries in registers          29.8 tok/s, prompt   146 tok/s, behind 70000 tokens   30.5 tok/s   <- best
+long window: search on many units          29.7 tok/s, prompt   144 tok/s, behind 70000 tokens   26.5 tok/s
+GTX 16: window search (SELECT_SIMT=1)      32.0 tok/s, prompt   152 tok/s, behind 70000 tokens   28.4 tok/s
+GTX 16: attention without MMA, FP32        28.9 tok/s, prompt   153 tok/s, behind 70000 tokens   31.1 tok/s   (faster, but changes the answers a little: your choice)
+GTX 16: attention without MMA, fp16        30.2 tok/s, prompt   152 tok/s, behind 70000 tokens   27.8 tok/s
+16384 tokens of the window on the card     23.5 tok/s, prompt   218 tok/s, behind 70000 tokens   24.2 tok/s
+8192 tokens of the window on the card      33.4 tok/s, prompt   368 tok/s, behind 70000 tokens   32.4 tok/s   <- best
+4096 tokens of the window on the card      32.6 tok/s, prompt   358 tok/s, behind 70000 tokens   20.1 tok/s
+65536 tokens of the window on the card     29.5 tok/s, prompt   137 tok/s, behind 70000 tokens   26.9 tok/s
+131072 tokens of the window on the card  failed:   strata serve: prefill: device buffers for a chunk of 512 tokens do not fit (3 of 5761 MiB free at the failure; 468 MiB taken, the failing buffer wanted 4 MiB)
+the window in 4 bits (--kv q4_0)           29.9 tok/s, prompt   367 tok/s, behind 70000 tokens   29.8 tok/s
+best    : 33.4 tok/s (as set up: 22.1)
+start it: /work/repo/runs/strata/start-tuned.sh
+then    : bin/bun-engine strata check
