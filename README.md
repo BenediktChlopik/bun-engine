@@ -38,6 +38,8 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **Pictures in the chat (Qwen4):** `download vision`, then `start rusting`: [how, and other add-ons](#rusting-vision) (untested with the real file)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](#embeddings-for-search-in-your-own-files) on the CPU,
   port 8081 (untested with the real model)
+- **Long chats in a small window:** `start diet` in front of a running model finds the passages that fit the question; `start rusting --endless` lets a chat outgrow its window:
+  [chats without an end](#chats-without-an-end) (neither has run yet)
 - **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](#speech-text-to-speech) on the CPU, port 8082
   (untested with the real model)
 - **Muse Glimmer 30B:** `download muse`, then `start muse`, or `start muse --llama` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
@@ -1766,6 +1768,58 @@ It takes about 1.5 GB of memory of its own ([measured](#3-this-fork-cpu-only) wi
 and changes the numbers a little (then embed all files again). `--gpu N` puts it on card N instead, which then has that much less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
 
+#### Chats without an end
+
+Two ways, alone or together. **Neither has run yet:** the first is a script without a test run, the second a patch that is not even compiled.
+
+| | [Context diet](#context-diet) (`start diet`) | Endless window (`start rusting --endless`) |
+|---|---|---|
+| What it does | finds old passages with the embedding model and sends only those | the engine drops from its memory what the model no longer looks at |
+| The model sees | the exact words of a few old passages, the latest messages | everything it read, but old details only as far as they were used lately |
+| Works with | every engine, the pool, the [cluster](#qwen4-as-one-model-on-two-pcs) | Qwen4 on RustingStrata, one card |
+| Costs | about 1.5 GB of RAM for the embedding model | nothing while the chat fits the window |
+
+##### Context diet
+
+```bash
+bin/bun-engine download embed                                        # once, 640 MB, on the PC that searches
+bin/bun-engine start diet --url http://127.0.0.1:8080/v1             # in front of the model on port 8080
+bin/bun-engine start diet --on me@laptop --url http://127.0.0.1:8080/v1   # the same, but embedding model and database are on the laptop
+```
+
+Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget` tokens (16,384) goes through unchanged. Of a longer one the model gets, in this order:
+
+1. the system prompt and the tools, always whole;
+2. **passages of the older chat that fit the question. They always get `--share` per cent of the budget (25)**, filled with the best ones there are;
+3. the latest messages word for word. A tool call and its result stay together.
+
+- **It keeps what the engine has read.** What was sent once stays the same, and new messages only follow behind it. When the budget is full, everything is put together anew and read once, 16,000 tokens at most.
+- **What it gains:** a chat of 160,000 tokens fits a window of 32,000, and after a restart, or when the chat was dropped, 16,000 tokens are read instead of 160,000. While the engine still has the chat, it reads only the new message anyway, and the diet gains nothing there.
+- **What it costs:** the model does not see the rest. A text in front of the passages says how many messages are missing, so that it asks instead of guessing. A list or a file that is spread over many passages may come back with holes.
+- **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
+- **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
+- `/v1/messages` and `/v1/responses` go through unchanged; only `/v1/chat/completions` is shortened.
+
+##### Endless window
+
+`start rusting --endless` ([patch 42](RUSTING_PATCHES.md)). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is full, each of these
+layers keeps the blocks that its latest 256 tokens looked at, the system prompt and the latest eighth, and frees the rest, down to half a window.
+
+- **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
+- **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
+- Not with `--rpc`, the cluster, several cards or a draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
+
+##### Has somebody built this already?
+
+Yes, both halves, and the tricks come from there. No code was taken.
+
+| Work | What it does | Here |
+|---|---|---|
+| [Practical Online KV Cache Compaction for LLM Agents](https://arxiv.org/abs/2608.00902) | keeps the most attended original pairs in a running agent chat; on a hybrid Qwen3.5-27B 52.0 % solved instead of 52.5 % without, with a fifth of the pairs | the rule of `--endless`. Theirs waits for later queries to choose, ours too; a tenth instead of a fifth hurt there, so ours keeps half a window |
+| [Fast KV Compaction via Attention Matching](https://arxiv.org/abs/2602.16284) | fits new values to the kept keys, without training | not used: fitting was not always better in the paper above |
+| [REFRAG](https://arxiv.org/abs/2509.01092) | gives a model chunks as vectors and expands the relevant ones to text | the diet expands only; the vectors stay in the database |
+| [Cartridges](https://arxiv.org/abs/2506.06266), gist tokens, ICAE, [xRAG](https://arxiv.org/abs/2405.13792) | press a text into a few hundred **learned** vectors | **not built.** It takes training through the whole model, which 6 GB cards cannot do and the engine has no backward pass for. The vectors of an embedding model do not help: the chat model cannot read them without a trained translator. And a fixed prompt is read only once anyway, then it is [kept](#chats-on-the-ssd) |
+
 #### Speech (text to speech)
 
 [NeuTTS Mini 1](https://huggingface.co/neuphonic/neutts-mini-1) speaks text in nine languages (German and English among them) with 22 built-in
@@ -2609,6 +2663,7 @@ bun-engine bench                  # tok/s of the running server
 | `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `build-host`, its model |
 | `embed` | 8081 | embeddings | `build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
+| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `build`, `download embed`, a model that runs |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -5100,7 +5155,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5120,6 +5175,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 42) lets a chat outgrow its window. **Not tested, the patch not compiled.** After the update: `rusting build`.
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). Compiled and unit-tested, **not measured on a card.**

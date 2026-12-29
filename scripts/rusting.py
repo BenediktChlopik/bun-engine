@@ -69,6 +69,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --endless       a chat may grow longer than its window: when it is full, each attention layer keeps what its latest queries looked at and gives the
+                     rest back (patch 42, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
+                     such passages again. One card, not with --rpc or --deepseek. Never run
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
@@ -148,7 +151,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--keep-thinking", "--endless", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -392,6 +395,7 @@ def run_parser(what):
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--endless", action="store_true")
     ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
@@ -642,6 +646,8 @@ def start(argv, what):
     sure = getattr(a, "draft_min_p", None)
     if sure is not None and (not 0 < sure <= 1 or bridge or specfit or a.mtp == 0 or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
+    if getattr(a, "endless", False) and (a.rpc or a.deepseek or a.cards and a.cards != "auto" and ("," in a.cards or a.cards == "all")):
+        die("--endless is for Qwen4 on one card, not for --rpc, --deepseek or several cards")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
     ds = getattr(a, "deepseek", False)
@@ -668,7 +674,7 @@ def start(argv, what):
         a.cards = ",".join(str(c[0]) for c in sorted(found, key=lambda c: ("GTX 16" in c[1].upper(), -c[2])))
     if ds and a.main is None and a.cards is None and len(found) > 1:  # the engine puts its layers on every card
         a.cards = "all"
-    by_itself = what == "run" and join_free(a, found)
+    by_itself = what == "run" and not a.endless and join_free(a, found)
     use = picked(a, found)
     if what == "run" and a.split and len(use) < 2 and not getattr(a, "rpc", None):
         die("--split is for a model on several cards: --cards 0,1")
@@ -739,6 +745,10 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
             if "STRATA_MTP_ADAPT" not in env:  # its rule (all drafts only after 11 right ones of 12) would decide before SpecFit does
                 mine["STRATA_MTP_ADAPT"] = "0"
+        if getattr(a, "endless", False):
+            mine["STRATA_ENDLESS"] = "1"
+            if "STRATA_MTP_WINDOW" not in env:  # the draft layer has to count its own rows then
+                mine["STRATA_MTP_WINDOW"] = LONG_ENV["STRATA_MTP_WINDOW"]
         if sure:
             mine["STRATA_DRAFT_MIN_P"] = "%g" % sure
         if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
@@ -792,6 +802,8 @@ def start(argv, what):
     if what == "run" and qwen:
         print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
+    if what == "run" and a.endless:
+        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 42, never run)")
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
     if ram_says:
