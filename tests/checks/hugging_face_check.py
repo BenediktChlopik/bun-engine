@@ -143,6 +143,14 @@ def main():
         check("another build: the n-gram table that is here is linked, not fetched", len(asked()) == n + 1 and os.path.samefile(second, file.replace("-00001-of", "-00002-of")), text)
         said(H.get, H.UNSLOTH)
         check("once more: nothing is fetched", len(asked()) == n + 1, asked())
+        first_file, mine = part.replace("%s/", d + "/models/%s/", 1) % ("UD-IQ3_XXS", "UD-IQ3_XXS", 1), first + b"UD-IQ3_XXS"
+        repos[H.UNSLOTH][2][part % ("UD-IQ3_XXS", "UD-IQ3_XXS", 1)] = newer = b"N" * 9500  # as Unsloth did on 29 December 2026
+        b, (_, text) = H.look(H.UNSLOTH)["builds"][1], said(H.get, H.UNSLOTH)
+        check("the maker has another version now: the one here stays as it is, and get says so", b["here"] and b["newer"] and b["fetch"] == 9500 and open(first_file, "rb").read() == mine and "--new" in text
+              and len(asked()) == n + 1, (b, text))
+        _, text = said(H.get, H.UNSLOTH, "", True)
+        check("... with --new it takes the place of the old one, checked, and nothing is left over", open(first_file, "rb").read() == newer and "replaced" in text and not H.look(H.UNSLOTH)["builds"][1]["newer"]
+              and len(os.listdir(os.path.dirname(first_file))) == 2, (text, os.listdir(os.path.dirname(first_file))))
         half = H.look("maker/Qwen4-half")
         file, text = said(H.get, "https://huggingface.co/maker/Qwen4-half")
         check("a build without its table gets the one that is here", half["builds"][0]["fetch"] == 9000 and os.path.isfile(file.replace("-00001-of", "-00002-of")) and "start qwen --model " + file in text, (half, text))

@@ -296,7 +296,8 @@ async function findFiles(link) {
 
 function paintFound() {
   if (!listed) return;
-  const f = listed, one = b => el("div", { className: "file" }, el("span", {}, b.name, el("small", { textContent: size(b.bytes) + (b.best ? ", made for small cards" : "") + (b.here ? ", here" : b.fetch < b.bytes ? ", " + size(b.fetch) + " to fetch" : "") })),
+  const f = listed, one = b => el("div", { className: "file" }, el("span", {}, b.name, el("small", { textContent: size(b.bytes) + (b.best ? ", made for small cards" : "") + (b.newer ? ", here in an earlier version" : b.here ? ", here" : b.fetch < b.bytes ? ", " + size(b.fetch) + " to fetch" : "") })),
+    b.newer ? button("Update", () => job("download", f.repo, { options: { file: b.name, new: true } }), "", b.fetch > f.free, b.fetch > f.free ? "Too little room on the disk" : "The old file stays until the new one is here and checked") :
     b.here ? null : button("Get", () => f.qwen4 ? getModel({ name: b.name, model: b.model, bytes: b.bytes, link: f.repo, file: b.name }) : job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
   const list = [...f.builds.filter(b => b.best), ...f.builds.filter(b => !b.best)];
   $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): it can be fetched, but this page cannot start it.") }),

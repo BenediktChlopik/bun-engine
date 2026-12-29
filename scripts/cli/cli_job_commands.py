@@ -34,7 +34,7 @@ def downloads(name, build):
 
 
 @command("job start", "start work in the background: %s. download NAME or LINK [--file BUILD]; setup [LINK --file BUILD]: that model and the engine; words behind \"--\" go to rusting build | tune | check" % " | ".join(JOBS),
-         args=[arg("KIND"), arg("NAME", required=False)], options=[opt("file", "BUILD", "which build of the link"), opt("restart", label="stop Qwen4 for it and start it again afterwards")],
+         args=[arg("KIND"), arg("NAME", required=False)], options=[opt("file", "BUILD", "which build of the link"), opt("new", label="also in place of an earlier version of the file"), opt("restart", label="stop Qwen4 for it and start it again afterwards")],
          extra="engine", own=True)
 def job_start(names, got, extra):
     kind = names[0]
@@ -42,7 +42,7 @@ def job_start(names, got, extra):
         die("job start what? %s" % ", ".join(JOBS))
     j = JOBS[kind]
     named = kind in ("download", "setup") or j.get("name")
-    if len(names) > 1 and not named or "file" in got and kind not in ("download", "setup") or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
+    if len(names) > 1 and not named or "file" in got and kind not in ("download", "setup") or "new" in got and (kind != "download" or "/" not in names[-1]) or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
         die("%s does not take that" % kind)
     if j.get("name") and len(names) < 2:
         die("%s wants a text: bun-engine job start %s \"...\"" % (kind, kind))
@@ -60,7 +60,7 @@ def job_start(names, got, extra):
         if len(names) < 2:
             die("job start download what? A link of Hugging Face, or: %s" % ", ".join(k for k, e in EXTRAS.items() if e["job"][0] == "download"))
         title, words, files, size = downloads(names[1], got.get("file"))
-        return start_job(kind, j["title"].replace("{0}", title), [{"words": words}], files, size)
+        return start_job(kind, j["title"].replace("{0}", title), [{"words": words + (["--new"] if "new" in got else [])}], files, size)
     title = j["title"].replace("{0}", names[-1]) + (" (%s)" % shlex.join(extra) if extra else "")
     start_job(kind, title, steps_of(kind, names[-1] if j.get("name") else "", extra, "restart" in got))
 

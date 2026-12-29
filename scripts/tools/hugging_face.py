@@ -186,8 +186,14 @@ def written(path):
         return 0
 
 
+def replaced(file, f):
+    """is a whole file here that has another size than the one there now? Unsloth did that to the Qwen4 files on 29 December 2026"""
+    return qwen4_files.whole(file) and not os.path.islink(file) and os.path.getsize(file) != f["bytes"] > 0
+
+
 def look(link):
-    """{"repo", "commit", "architecture", "qwen4", "login", "free", "builds": [{"name", "model": the word for --model, "bytes", "fetch": bytes still missing here, "here", "best"}]}"""
+    """{"repo", "commit", "architecture", "qwen4", "login", "free", "builds": [{"name", "model": the word for --model, "bytes", "fetch": bytes still missing here, "here",
+    "newer": here, but its maker has another version now, "best"}]}"""
     repo, revision, path, wanted = parse(link)
     got = ask(repo, revision)
     every = builds(got.get("siblings") or [])
@@ -206,7 +212,8 @@ def look(link):
         b["fetch"] = sum(max(f["bytes"] - written(t), 0) for f, t in zip(b["files"], there) if not qwen4_files.whole(t) and not (table and f["sha256"] == qwen4_files.TABLE[3]))
         b["fetch"] += qwen4_files.TABLE[2] if lacks and not table else 0
         b["here"] = all(qwen4_files.whole(t) for t in there) and (not lacks or os.path.exists(there[0].replace("-00001-of-", "-00002-of-")))
-        b["fetch"] = 0 if b["here"] else b["fetch"]
+        b["newer"] = b["here"] and any(replaced(t, f) for f, t in zip(b["files"], there))  # its maker has changed the file since
+        b["fetch"] = sum(f["bytes"] for f, t in zip(b["files"], there) if replaced(t, f)) if b["here"] else b["fetch"]
         b["best"] = b["name"] == USUAL
     return {"repo": repo, "commit": got.get("sha") or revision, "architecture": arch, "qwen4": arch == QWEN4, "login": bool(got.get("gated")),
             "free": free(place(repo, "x")), "builds": sorted(out, key=lambda b: b["bytes"])}
@@ -290,13 +297,19 @@ def fetch(url, file, size):
         die("the download stopped (aria2c, code %d). The same command goes on from here" % p.returncode)
 
 
-def add_part(f, repo, commit, folder, table):
-    """one part of a build: linked if it is the n-gram table that is here already, else fetched and checked"""
+def add_part(f, repo, commit, folder, table, new=False):
+    """one part of a build: linked if it is the n-gram table that is here already, else fetched and checked. A whole file of another size is an earlier version:
+    it stays, or with NEW the one of today takes its place once it is here and checked. Never goes on writing at its end"""
     file = folder + "/" + os.path.basename(f["path"])
     if os.path.islink(file) and not os.path.exists(file):  # a link to a table that is gone
         os.remove(file)
-    if qwen4_files.whole(file) and (os.path.islink(file) or os.path.getsize(file) == f["bytes"]):
-        return print("here    : " + os.path.basename(file), flush=True)
+    old = replaced(file, f)
+    if qwen4_files.whole(file) and not (old and new):
+        return print("here    : %s%s" % (os.path.basename(file), ", %.2f GB. Its maker has another version now, %.2f GB. To replace it: the same command with --new" % (
+            os.path.getsize(file) / 1e9, f["bytes"] / 1e9) if old else ""), flush=True)
+    to = file
+    if old:
+        file += ".new"
     if table and f["sha256"] == qwen4_files.TABLE[3]:
         qwen4_files.link(table, file)
         return print("n-gram table: the one that is here already, %s" % table, flush=True)
@@ -307,16 +320,19 @@ def add_part(f, repo, commit, folder, table):
             os.replace(file, file + ".wrong")  # so that nothing starts it
             die("wrong checksum: the file is now called %s.wrong. Delete it and download it again" % file)
         print("checksum ok: " + os.path.basename(file), flush=True)
+    if old:
+        os.replace(file, to)
+        print("replaced: the earlier version of it. What still runs with that one keeps it until it is started again", flush=True)
 
 
-def get(link, name=""):
-    """fetches a build; returns its first file"""
+def get(link, name="", new=False):
+    """fetches a build; returns its first file. new: also where an earlier version of it is here"""
     found = look(link)
     b = pick(found, name)
     repo, (folder, word) = found["repo"], home(found["repo"], b)
     if found["login"]:
         die("the owner of %s wants a login first. Fetch it yourself (https://huggingface.co/%s), then: bin/bun-engine start qwen --model FILE" % (repo, repo))
-    if b["fetch"] > found["free"]:
+    if b["fetch"] > found["free"] and (new or not b["newer"]):
         die("%s needs %.1f GB more in %s, only %.1f GB are free there" % (b["name"], b["fetch"] / 1e9, folder, found["free"] / 1e9))
     if len(b["files"]) < b["parts"] and not b["table"]:
         die("%s has only %d of its %d parts there" % (b["name"], len(b["files"]), b["parts"]))
@@ -326,7 +342,7 @@ def get(link, name=""):
         with open(folder + "/" + NOTE, "w") as f:
             json.dump({"repo": repo, "commit": found["commit"], "name": b["name"], "architecture": found["architecture"], "first": os.path.basename(first), "bytes": b["bytes"]}, f, indent=1)
     for f in b["files"]:
-        add_part(f, repo, found["commit"], folder, table_here())
+        add_part(f, repo, found["commit"], folder, table_here(), new)
     if b["table"]:
         source, path, size, sha = qwen4_files.TABLE
         second = first.replace("-00001-of-", "-00002-of-")

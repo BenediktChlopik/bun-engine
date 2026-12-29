@@ -23,12 +23,12 @@ NOW = {"strata": "start qwen --engine strata", "rusting": "start qwen", "muse": 
 
 def get_link(link, args):
     import hugging_face
-    build = option(args, "--file")
-    if args:
-        die("get LINK takes only --file BUILD")
+    build, new = option(args, "--file"), "--new" in args
+    if [a for a in args if a != "--new"]:
+        die("get LINK takes only --file BUILD and --new")
     if hugging_face.parse(link)[0] == hugging_face.UNSLOTH:
         need_submodule()  # its files lie in that folder, which has to be there first
-    hugging_face.get(link, build or "")
+    hugging_face.get(link, build or "", new)
 
 
 def get(args):
@@ -266,5 +266,5 @@ def six(argv):
     return ["start", name] + args
 
 
-terminal("get", "download and prepare a model: [MODEL], or a LINK of Hugging Face [--file BUILD]; without it the list", get)
+terminal("get", "download and prepare a model: [MODEL], or a LINK of Hugging Face [--file BUILD] [--new: also in place of an earlier version]; without it the list", get)
 terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune]", bench)

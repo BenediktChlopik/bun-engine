@@ -128,6 +128,8 @@ bun-engine rusting tune --quick --model UD-IQ2_S
 - **The link** may be the model's page, a folder or a file of it, or just `OWNER/REPO`. Only huggingface.co is asked. Without `--file` it takes UD-IQ3_XXS where there is one.
 - **The n-gram table is fetched once:** 11.5 GB that nearly all builds of Qwen4 share. If it is here already, it is linked; if a repository does not have it, it comes from Unsloth.
 - **Every file is checked** against the SHA-256 of Hugging Face; one with a wrong checksum is put aside as `FILE.wrong`. A stopped download goes on where it was. With `aria2c` it uses 16 connections, without it one.
+- **The maker has a newer version of a file that is here?** Then the page shows **Update**. In the terminal: `bun-engine get LINK --file BUILD --new`. The old file stays until the new one is complete and checked; without `--new` it stays altogether. Unsloth did this
+  with its Qwen4 files on 28 December 2026: `bin/bun-engine get unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ3_XXS --new` (17.3 GB; the n-gram table is the same).
 - **Is it a Qwen4?** Hugging Face does not say it for every repository (not for SC117's, for example). Then the first 64 KB of the file tell, and if they cannot be read, its name.
 - **What is picked is what is fetched and started.** The page's list shows the models on this PC, also those in the other folders where `start` looks, and below them those it can fetch. If only one model is here, that one is started.
 - **Other models than Qwen4** can be fetched, but this page does not start them; `bun-engine start FILE.gguf` tries them on llama.cpp. A repository that wants a login first is not fetched: do that yourself, then `--model FILE`.
