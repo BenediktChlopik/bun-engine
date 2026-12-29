@@ -5139,7 +5139,7 @@ On `main`, without a step above. None of this has run with the real files on a G
 
 ### From the issues
 
-The issues up to #39 were closed on 27 and 28 December 2026, after their content was moved into this README; #42 to #46 followed on 29 December; #48 is open. **Closed does not mean done:** the open steps are
+The issues up to #39 were closed on 27 and 28 December 2026, after their content was moved into this README; #42 to #46 and #48 followed on 29 December. **Closed does not mean done:** the open steps are
 listed here and in the sections named. Issues with nothing left to do are deleted from this table (#28, #32, #33, #42). Speed figures from the issues are estimates or were reported by others; none was measured by us.
 Ask before downloading models.
 
@@ -5163,7 +5163,7 @@ Ask before downloading models.
 | [#43](https://github.com/BenediktChlopik/bun-engine/issues/43) | Strata's count stands still while reading (gredo11dev) | [troubleshooting](#9-troubleshooting) | reading itself is as slow as before on a GTX 1660 |
 | [#45](https://github.com/BenediktChlopik/bun-engine/issues/45) | RustingStrata tuned and measured on an RTX 2060 (gredo11dev) | [benchmarks 1.1b](#rtx-2060-measured) | tuned against one draft in the same window, without swap; patches 25 to 37 |
 | [#46](https://github.com/BenediktChlopik/bun-engine/issues/46) | `Q4_HOST=0.0.0.0` answered 403 in the LAN (gredo11dev) | [RustingStrata](#rustingstrata-the-third-engine) | a try from a second PC |
-| [#48](https://github.com/BenediktChlopik/bun-engine/issues/48) | every log of three PCs, 27 to 29 December (gredo11dev; open) | [a day of an agent on the GTX 1660](#gtx-1660-server-day), [single tries on the RTX 2060](#rtx-2060-measured), [what `strata run` sets since](#strata-chat-cache) | the new settings on a card; the same day on RustingStrata with 16 GB ([plan 1](#1-more-toks-on-the-gtx-1660)). On the NixOS PC the build stopped behind llama.cpp with `Could NOT find Threads`: not looked into |
+| [#48](https://github.com/BenediktChlopik/bun-engine/issues/48) | every log of three PCs, 27 to 29 December (gredo11dev) | [a day of an agent on the GTX 1660](#gtx-1660-server-day), [single tries on the RTX 2060](#rtx-2060-measured), [what `strata run` sets since](#strata-chat-cache) | the new settings on a card; the same day on RustingStrata with 16 GB ([plan 1](#1-more-toks-on-the-gtx-1660)). On the NixOS PC the build stopped behind llama.cpp with `Could NOT find Threads`: not looked into |
 
 **256K on a 6 GB card** (#16): Qwen4 UD-IQ3_XXS through the pinned Strata, each card on its own, 16 GB RAM. Estimates assuming enough RAM
 (new chat / full window): GTX 1660 34-48 / 30-43 tok/s, code 42-60 / 37-54; RTX 2060 43-62 / 39-55, code 54-77 / 48-69. No fork for these
