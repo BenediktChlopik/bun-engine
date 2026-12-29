@@ -1369,6 +1369,31 @@ bin/bun-engine cluster --rusting me@laptop --dry-run      # shows the commands
 bin/bun-engine cluster --rusting me@laptop                # check: "ready   : http://127.0.0.1:8080/v1". Ctrl-C stops both PCs
 ```
 
+<a id="abliterated"></a>**Another file of the model: `--model abliterated`** (asked for by the owner on 29 December 2026). [SC117's abliterated Qwen4](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF) is a GSQ-RCO IQ3_XXS file of
+15.5 GB, Apache 2.0, whose maker changed a part of the weights so that the model refuses less. It is fetched **on the laptop**, which has the room; the server stores nothing of it and reads the
+weights of its own layers from the laptop once, as above.
+
+```bash
+# server: all three typed here
+bin/bun-engine cluster --rusting me@laptop --model abliterated --download --dry-run   # shows what would run on which PC, and does nothing
+bin/bun-engine cluster --rusting me@laptop --model abliterated --download             # asks, fetches on the laptop (15.5 GB, the n-gram table only if none is there), then starts both
+bin/bun-engine cluster --rusting me@laptop --model abliterated                        # from then on. Check: "ready   : http://127.0.0.1:8080/v1"
+
+# or on the laptop itself, and for one PC alone
+bin/bun-engine download abliterated          # check: "checksum ok" and "ready   :"
+bin/bun-engine start rusting --model abliterated
+```
+
+- **What is fetched:** the model's first file into `models/qwen4-abliterated` on the laptop, checked against the checksum of its maker's list. A file of this model needs the n-gram table beside it as its
+  second file: the one of `download UD-IQ3_XXS` is linked if it is there (its maker names that table as usable), else Unsloth's table is fetched, 11.5 GB.
+- **RAM:** the file is 1.7 GB smaller than UD-IQ3_XXS, and on two PCs each holds only the experts of its own layers. `abliterated-iq3s` (16.6 GB) and `abliterated-iq2s` (13.4 GB, 2 bits) are the maker's other two.
+- **What its maker measured** ([his page](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF)): with the IQ3_S file 5 refusals in 40 test prompts, and 1 with high reasoning effort; in his reference with another file of the model 99 of 100 before the change and 10 after. For IQ3_XXS 9 of 10
+  quality questions right, as many as the file it was made from. Nothing of it was measured here. It answers what the original would not: what you do with that is yours to answer for.
+- **Drafts:** another abliterated GSQ-RCO file of this model [kept its draft head useful](https://github.com/nicoloproietti/qwen4-gtx1660) on RustingStrata 1.8.6 (99 % of drafts accepted on rewrites, 67-69 % on prose), so `--users 1` drafts as usual.
+- **Never run here:** that RustingStrata 1.9.1 takes this file with Unsloth's table is read in the engine's code only, and `cluster --rusting` has not run on two PCs with any file. The first start will show it:
+  the laptop's line `n-gram table:` and the server's `listening on`. Found while building this: the server could not open a model whose n-gram table is a link into another folder, which is how every
+  `download UD-...` stores it; its mount of the laptop's folder now follows links.
+
 | | what the two PCs do | against one PC |
 |---|---|---|
 | a prompt is read | both at the same time: while the laptop computes a piece of 512 tokens, the server computes the next | each has only its part of the layers to do; at best the two speeds add up |
@@ -2803,7 +2828,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 
 | # | What holds it down | What is known | What removes it | State here |
 |---|---|---|---|---|
-| 1 | **16 GB of RAM, in both PCs.** About 12 GiB of the 17 GB file stay in RAM beside a 6 GB card; the system, containers or a desktop take 1 to 3 more. What does not fit is read from the SSD again: while it writes, and for the pieces of a prompt, of which one reads up to 11 GB at worst ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)). The server's SSD is a SATA one, about 0.5 GB a second | The laptop (15.4 GiB): 4 to 5 GiB of swap in use while it tuned, the same setting measured twice differed by 6 to 8 %, and it read 218 to 416 tok/s; another RTX 2060, whose owner reports 31 GB of RAM, read 542 to 855 with a larger file at 128K ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45), [others](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)). The server with 16 GB: **not measured**; its 28-32 and 343-366 tok/s were with 31 GiB | A file that fits: UD-IQ2_S and GSQ-RCO IQ3_XXS have 14.0 instead of 17.2 GB, about 17 to 25 % more experts on the card and 2 to 3 GB less RAM (calculated, [notes](research_notes/rustingstrata_three_cards/08-files-and-machine.md)); answers change a little. Or [one model on both PCs](#qwen4-as-one-model-on-two-pcs): each keeps only the experts of its own layers, about 5 GB on the server and 9 GB on the laptop instead of 14 GB on each (calculated, never run on two PCs). And: less RAM for chats put aside, nothing else running on that PC | `start rusting` gives chats put aside what the model leaves (`--cache-ram`) and says in a line `ram     :` when it is short (new). The window is in 4 bits below 24 GB. `download UD-IQ2_S` and `cluster --rusting` are there; GSQ-RCO IQ3_XXS has no download here yet |
+| 1 | **16 GB of RAM, in both PCs.** About 12 GiB of the 17 GB file stay in RAM beside a 6 GB card; the system, containers or a desktop take 1 to 3 more. What does not fit is read from the SSD again: while it writes, and for the pieces of a prompt, of which one reads up to 11 GB at worst ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)). The server's SSD is a SATA one, about 0.5 GB a second | The laptop (15.4 GiB): 4 to 5 GiB of swap in use while it tuned, the same setting measured twice differed by 6 to 8 %, and it read 218 to 416 tok/s; another RTX 2060, whose owner reports 31 GB of RAM, read 542 to 855 with a larger file at 128K ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45), [others](#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)). The server with 16 GB: **not measured**; its 28-32 and 343-366 tok/s were with 31 GiB | A file that fits: UD-IQ2_S and GSQ-RCO IQ3_XXS have 14.0 instead of 17.2 GB, about 17 to 25 % more experts on the card and 2 to 3 GB less RAM (calculated, [notes](research_notes/rustingstrata_three_cards/08-files-and-machine.md)); answers change a little. Or [one model on both PCs](#qwen4-as-one-model-on-two-pcs): each keeps only the experts of its own layers, about 5 GB on the server and 9 GB on the laptop instead of 14 GB on each (calculated, never run on two PCs). And: less RAM for chats put aside, nothing else running on that PC | `start rusting` gives chats put aside what the model leaves (`--cache-ram`) and says in a line `ram     :` when it is short (new). The window is in 4 bits below 24 GB. `download UD-IQ2_S` and `cluster --rusting` are there. A GSQ-RCO IQ3_XXS file has a download since 29 December: [`download abliterated`](#abliterated), SC117's abliterated one (15.5 GB); ISTA's own has none yet |
 | 2 | **Reading new text.** A piece of a prompt needs most experts of every layer, and five in six are not on the card. They are copied to it for every piece, then the card computes | GTX 1660 with 31 GiB of RAM: 343-366 tok/s with RustingStrata 1.9.0 in pieces of 512 tokens, 154 with Strata ([measured](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)). RTX 2060 with 15.4 GiB and our patches: 218 in pieces of 512, after tuning 275, behind a long prompt 416 ([measured](#rtx-2060-measured), with swap in use). A GTX 1660 SUPER with 16 GB of RAM: about 550 in pieces of 2048 ([measured](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file) | Bigger pieces mean fewer rounds of copying, and with 16 GB fewer rounds of reading from the SSD: 512 → 2048 should give a GTX 1660 about 420 to 470 tok/s if the RAM holds the model (calculated, [notes](research_notes/rustingstrata_three_cards/04-input-speed.md)). Long new prompts on a faster card: [the other PC](#the-gaming-pc-helps-while-nobody-plays); an RTX 3060 read about 1,000 tok/s at 128K ([measured by its owner](https://github.com/RustingStudio/RustingStrata/pull/400)) | Pieces of up to 2048 tokens (GTX 16) or 4096 are the default, through our patch 16, **never run on a GTX 1660**. `rusting tune` now also tries the engine's own fixed pieces of 1024 and 2048, and with less than 24 GB of RAM it starts from the bigger pieces, not from 512 |
 | 3 | **Reading known text again:** after a restart, after another model, when the RAM had no room for the chat, or when the program changed its chat | 30,000 tokens take 1.5 to 3 minutes again (calculated from the speeds above). A day of a coding agent on the server (Strata, 31 GiB): 79 % of the time was reading, a third of that for chats that came back changed and a fifth for requests ended early ([measured](#gtx-1660-server-day)) | [`--shelf`](#chats-on-the-ssd): about a second from the SSD (calculated) | Off unless asked; compiled, never run. A full `rusting tune` now tries it at its end |
 | 4 | **Writing: experts on the CPU.** Every token needs a few experts of each layer; those that are not on the card are computed by the CPU from RAM | On the GTX 1660 SUPER above: pieces of 2048 instead of 4096 leave more room on the card and wrote 53 instead of 47 tok/s; experts changing places four times as often +3 %; `--tail-skip 6` +8 %, where answers change. The engine built for every CPU with AVX2 wrote 22 % faster there than built for its own CPU (an i5-10400) | all of these | Tried by `rusting tune`; the second build after `bin/bun-engine rusting build --any-cpu` (new) |
@@ -2823,8 +2848,8 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 
 **Still open, by what it could bring:**
 
-1. A download for GSQ-RCO IQ3_XXS that uses the n-gram table you have (`--ple`; read in the code only). With 16 GB in both PCs this is the first thing to try: it stays at 3 bits and fits the RAM.
-   And the first run of `cluster --rusting` on the two PCs, which needs no other file.
+1. The first run of [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs) on the two PCs, with UD-IQ3_XXS or with the [abliterated GSQ-RCO IQ3_XXS](#abliterated) (15.5 GB, built on 29 December, never run). With 16 GB in
+   both PCs this is the first thing to try. A download for ISTA's own GSQ-RCO IQ3_XXS, the same size without the changed weights, is still missing.
 2. A fixed set of the most used experts in RAM where the file does not fit: PolyStrata wrote 8 to 48 % faster with it at a limit of 12 GB ([notes](research_notes/rustingstrata_three_cards/02-gtx1660-rtx2060.md)). And reading what is
    not in RAM past the file cache: +24 to +67 % reading in llama.cpp where the experts are 1.4 times the RAM or more, nothing at 1.13 times ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)).
 3. A long new prompt read on the other PC's faster card, and its state sent over: about 0.4 GB for 30,000 tokens.
@@ -5029,7 +5054,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries tune users bench measure rusting rusting_cluster rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5049,6 +5074,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
+  fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
+  n-gram table is a link, as every `download UD-...` stores it. **Checked with stand-ins only: no download, no engine and no second PC ran.**
 - **[A day of a coding agent on the GTX 1660, from the raw logs](#gtx-1660-server-day)** ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), gredo11dev; Strata, 31 GiB of RAM): 79 % of the time was reading prompts. Prompts of two pieces or more were read at 146 tok/s,
   shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
 - **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,

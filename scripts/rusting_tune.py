@@ -169,6 +169,7 @@ def start_config(argv):
     ap.add_argument("--minutes", type=float, default=0)
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
+    R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
     own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}

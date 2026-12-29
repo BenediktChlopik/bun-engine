@@ -105,7 +105,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        bin/bun-engine rusting calibrate [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
                      the engine's own search over prompt pieces, draft counts and CPU threads, with prompts of up to 2048 tokens. It keeps
                      the result in ~/.cache/rusting_strata/, which every later run reads by itself. "tune" does not need it
-The model is the one of "bin/bun-engine download UD-IQ3_XXS" (QUANT_NAME picks another quant, RUSTING_MODEL another file).
+The model is the one of "bin/bun-engine download UD-IQ3_XXS". --model NAME (run, tune, check, calibrate) takes another one: a quant of
+Unsloth such as UD-IQ2_S, or "abliterated" ("bin/bun-engine download abliterated": Qwen4 that refuses less, by SC117, a GSQ-RCO IQ3_XXS
+file of 15.5 GB; never run here). QUANT_NAME in the environment does the same, RUSTING_MODEL names any file.
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
 It answers under this PC's own names and addresses; another name, such as that of the PC around a container: STRATA_ALLOWED_HOSTS=NAME,NAME.
@@ -125,6 +127,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binaries  # noqa: E402
 import engines  # noqa: E402
+import qwen4_files  # noqa: E402
 from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -198,6 +201,13 @@ def say(*a):
 
 def die(text):
     raise SystemExit("rusting: " + text)
+
+
+def use_model(name):
+    """--model NAME: from here on model() is that file. NAME: one of scripts/qwen4_files.py ("abliterated"), else a quant as QUANT_NAME takes it"""
+    if name:
+        os.environ["QUANT_NAME"] = qwen4_files.quant(name)
+        os.environ.pop("RUSTING_MODEL", None)  # what is asked for by name wins over a file from the environment
 
 
 def model():
@@ -354,6 +364,7 @@ class Where(argparse.Action):
 def run_parser(what):
     """the options of "rusting run"; "tune" and "check" take them too"""
     ap = argparse.ArgumentParser(prog="bin/bun-engine rusting " + what, allow_abbrev=False)
+    ap.add_argument("--model", metavar="NAME")
     ap.add_argument("--main", type=int, action=Where)
     ap.add_argument("--cards", action=Where)
     ap.add_argument("--ctx", type=int, default=262144)
@@ -525,7 +536,7 @@ def ready_to_run(ds=False, muses=False):
     elif muses:
         os.path.isfile(muse()) or die("no model at %s: bin/bun-engine download muse" % muse())
     elif not os.path.isfile(model()):
-        die("no model at %s: bin/bun-engine download %s" % (model(), os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
+        die("no model at %s: bin/bun-engine download %s" % (model(), qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))))
 
 
 def ram_gib():
@@ -608,6 +619,7 @@ def card_env(use, env):
 def start(argv, what):
     cut = argv.index("--") if "--" in argv else len(argv)
     a = run_parser(what).parse_args(argv[:cut])
+    use_model(a.model)
     bridge, specfit = (a.bridge, a.specfit) if what == "run" else (False, False)
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
@@ -615,6 +627,8 @@ def start(argv, what):
     if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
         die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
     muses = getattr(a, "muse", False)
+    if a.model and (ds or muses):
+        die("--model names a file of Qwen4: not with --deepseek or --muse (their files: DEEPSEEK_MODEL, MUSE_MODEL)")
     if muses:
         wrong = [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
         if ds or wrong or (a.parallel or 1) > 1:
@@ -797,7 +811,8 @@ if __name__ == "__main__":
     elif what == "cluster":
         import rusting_cluster
         rusting_cluster.cluster(rest)
-    elif what == "model" and not rest:  # for "cluster --rusting" on another PC
+    elif what == "model" and len(rest) < 2:  # for "cluster --rusting" on another PC; NAME: as "run --model NAME"
+        use_model(rest[0] if rest else None)
         print(model())
     elif what in ("tune", "check"):
         import rusting_tune

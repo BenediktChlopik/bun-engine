@@ -132,6 +132,7 @@ with tempfile.TemporaryDirectory() as d:
     serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
     check("rusting: both engines run and the API answers here", "ready   : http://127.0.0.1:%s/v1" % port in out, out + did)
     check("rusting: the other PC is asked for its model and card first", "rusting model" in asked and "sshfs me@laptop:%s/q4 " % home in did, did)
+    check("rusting: links in the model's folder are followed, as the one to the n-gram table of an Unsloth quant", "follow_symlinks" in did, did)
     check("rusting: the faster card gets more layers, and it is said", "layers  : 36 % here (NVIDIA GeForce GTX 1660), the rest there (NVIDIA GeForce RTX 2060)" in out and "--split 36,64" in serve, out + did)
     check("rusting, this PC: a worker with the mounted model and the window in RAM", "--addr 127.0.0.1:50052 --model %s/other-pc/%s --kv q4 --kv-host all card=0" % (state, QWEN) in worker, did)
     check("rusting, this PC: the worker has our switches for a small card, and none that is the main engine's", "STRATA_SAVED_HOST=1" in worker and "STRATA_KV_STEPS=1" in worker
@@ -164,5 +165,33 @@ with tempfile.TemporaryDirectory() as d:
     out, did, left, code = live(*q, "--dir", "elsewhere")
     serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
     check("rusting --dir: that folder of the other PC, given from its home folder on", "sshfs me@laptop:elsewhere " in did and "--model %s/elsewhere/%s" % (home, QWEN) in serve and not left, out + did)
+
+    # another file of Qwen4, by its name: SC117's abliterated GSQ-RCO IQ3_XXS
+    ABL = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf"
+    there = home + "/abl/GSQ-RCO-IQ3_XXS-abliterated"
+    os.makedirs(there)
+    for name in (ABL, ABL.replace("00001", "00002")):
+        open(there + "/" + name, "w").close()
+    code, out, did = run(*q, "--model", "abliterated", "--download", "--dry-run")
+    check("rusting --model abliterated --download --dry-run: shows the download on the other PC and the file both engines would load, and does nothing",
+          code == 0 and not did and "download: on me@laptop, in its folder bun-engine: bin/bun-engine download abliterated" in out and "other-pc/" + ABL in out
+          and "rusting run --rpc" in out and "--model abliterated" in out, out + did)
+    out, did, left, code = live(*q, "--model", "abliterated", Q4_MODELS=home + "/abl")
+    asked = next((x for x in did.splitlines() if x.startswith("ssh -o BatchMode=yes")), "")
+    worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting --model abliterated: the other PC is asked for that file, its folder is mounted, and both engines load it", "rusting model abliterated" in asked
+          and "sshfs me@laptop:%s " % there in did and "--model %s/other-pc/%s" % (state, ABL) in worker and "--model %s/%s" % (there, ABL) in serve and not left, out + did)
+    code, out, did = run(*q, "--model", "abliterated", "--download", Q4_MODELS=home + "/abl")
+    check("rusting --download: it asks first; without a terminal it wants --yes, and the other PC is not touched", code != 0 and "--yes" in out and not did, out + did)
+    code, out, did = run(*q, "--model", "abliterated", "--download", "--yes", "--dir", "abl")
+    check("rusting --download does not go together with --dir", code != 0 and "not together with --dir" in out and not did, out + did)
+    script(d + "/bin/aria2c", "#!/bin/sh\necho \"aria2c $*\" >> \"$LOG\"\nexit 1\n")
+    code, out, did = run(*q, "--model", "abliterated", "--download", "--yes", Q4_MODELS=home + "/fetch")
+    lines = did.splitlines()
+    check("rusting --download --yes: the other PC fetches the file from its maker's repository into its own folder, before anything else",
+          lines and "bin/bun-engine download abliterated" in lines[0] and any(x.startswith("aria2c") and "-d %s/fetch/GSQ-RCO-IQ3_XXS-abliterated" % home in x
+          and "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF/resolve/main/" + ABL in x for x in lines), out + did)
+    check("... and a download that fails starts nothing", code != 0 and "the download on the other PC failed" in out and "sshfs" not in did and "rpc-worker" not in did, out + did)
 
 sys.exit("rusting_cluster_check: %d failed" % len(failed) if failed else 0)
