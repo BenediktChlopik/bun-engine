@@ -115,7 +115,7 @@ computes its attention. An option that only llama.cpp's Muse has (--vram, --boar
     "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 for two requests at a time, one chat does not get faster (scripts/launchers/dual.py)""",
     "cpu-speed": """GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share.""",
-    "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. The engines themselves are moved to their newest versions by a GitHub job (scripts/update_engine.py).""",
+    "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. A GitHub job offers new versions of RustingStrata as a pull request (scripts/update_engine.py).""",
 }
 ENVIRONMENT = """Variables: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
 CPU_EXPERTS (AitherZeal, one board: at least so many of the 8 experts per layer on the CPU, default 4), CPU_SHARE (UD quants: how much

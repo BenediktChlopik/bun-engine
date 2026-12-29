@@ -122,4 +122,24 @@ with tempfile.TemporaryDirectory() as d:
     r = update("llama.cpp", "--to", start, "--no-build")
     check("--to moves to a named version", r.returncode == 0 and pin() == start, r.stdout + r.stderr)
 
+    with open(top + "/.gitmodules", "a") as f:
+        f.write("\tfollow = off\n")
+    r, by_hand = update("--matrix"), update()
+    check("follow = off: not in the matrix, the list says so", r.stdout.strip() == "[]" and "behind (the daily job leaves it alone)" in by_hand.stdout, r.stdout + by_hand.stdout + by_hand.stderr)
+    with open(top + "/.gitmodules") as f:
+        text = f.read()
+    with open(top + "/.gitmodules", "w") as f:
+        f.write(text.replace("follow = off", "follow = releases"))
+    git(up, "tag", "v1.9.0", start)
+    r = update("--matrix")
+    check("follow = releases: at the newest one, nothing to do, though the branch is ahead", r.returncode == 0 and r.stdout.strip() == "[]", r.stdout + r.stderr)
+    git(up, "tag", "-a", "v1.10.0", "-m", "x", far)
+    git(up, "tag", "v2.0.0-rc1", near)
+    r = update("--matrix")
+    check("... 1.10 is newer than 1.9, a release candidate does not count", r.stdout.strip() == '["llama.cpp"]', r.stdout + r.stderr)
+    with open(patch, "w") as f:
+        f.write(original)
+    r = update("llama.cpp", "--no-build")
+    check("... and the engine moves to it", r.returncode == 0 and pin() == far and applies(far), r.stdout + r.stderr)
+
 sys.exit("update_engine_check: %d failed" % len(failed) if failed else 0)

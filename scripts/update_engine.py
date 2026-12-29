@@ -2,17 +2,19 @@
 """Move an engine to a newer version of its repository and keep our patches.
 
   update_engine.py                      recorded and newest commit of every engine
-  update_engine.py NAME [--to REF]      move third_party/NAME to REF (default: the newest commit of its branch in .gitmodules):
+  update_engine.py NAME [--to REF]      move third_party/NAME to REF (default: the newest commit of its branch in .gitmodules, or
+                                        the newest release where it says "follow = releases"):
                                         merge our patches into it, build and test, then record the commit
                         [--no-build]    only merge and record, run nothing of the engine
   update_engine.py NAME --test          build and test what is recorded now (after --no-build)
-  update_engine.py --matrix             the engines that are behind, as JSON (for the GitHub job)
+  update_engine.py --matrix             the engines that are behind, as JSON (for the GitHub job); not those with "follow = off"
 
 Exit status 2: the new version does not fit (a patch clashes, or build or tests fail). Nothing is changed then.
 A patch that no longer applies as it is, but merges without a clash, is written anew. Commit and push stay yours.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +27,9 @@ git = engines.git
 word = engines.word
 
 
+VERSION = re.compile(r"refs/tags/v?(\d+)\.(\d+)(?:\.(\d+))?(\^\{\})?$")  # no release candidates
+
+
 class Blocked(Exception):
     pass
 
@@ -33,8 +38,21 @@ def known():
     return [name for name in engines.ENGINES if engines.setting(name, "url")]
 
 
+def release(name):
+    """the commit of the highest version among the tags"""
+    found = []
+    for line in word(ROOT, "ls-remote", "--tags", engines.setting(name, "url")).split("\n"):
+        commit, _, tag = line.partition("\t")
+        m = VERSION.fullmatch(tag)
+        if m:  # an annotated tag comes twice; the line with ^{} is the commit
+            found.append((tuple(int(x or 0) for x in m.groups()[:3]), bool(m[4]), commit))
+    return max(found)[2] if found else engines.die("%s has no version tag" % engines.setting(name, "url"))
+
+
 def newest(name, ref=""):
-    """the commit of the branch, tag or hash ref in the engine's repository; without ref of the branch in .gitmodules"""
+    """the commit of the branch, tag or hash ref in the engine's repository; without ref what .gitmodules follows"""
+    if not ref and engines.setting(name, "follow") == "releases":
+        return release(name)
     if len(ref) == 40 and all(c in "0123456789abcdef" for c in ref):
         return ref
     ref = ref or engines.setting(name, "branch") or "HEAD"
@@ -176,12 +194,13 @@ def update(name, ref="", build=True):
 
 def main(argv):
     if argv == ["--matrix"]:
-        print(json.dumps([name for name in known() if newest(name) != engines.pin(name)]))
+        print(json.dumps([name for name in known() if engines.setting(name, "follow") != "off" and newest(name) != engines.pin(name)]))
         return
     if not argv:
         for name in known():
             old, new = engines.pin(name), newest(name)
-            print("%-14s recorded %s  newest %s  %s" % (name, old[:10], new[:10], "up to date" if old == new else "behind"))
+            print("%-14s recorded %s  newest %s  %s%s" % (name, old[:10], new[:10], "up to date" if old == new else "behind",
+                                                          " (the daily job leaves it alone)" if engines.setting(name, "follow") == "off" else ""))
         return
     name, rest = argv[0], argv[1:]
     ref, build, only_test = "", True, False

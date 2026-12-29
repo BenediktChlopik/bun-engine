@@ -1,5 +1,6 @@
 # Keeps the engines in third_party/ current. Every day: for each engine that is behind, move our patches onto the newest version and
-# test; then open a pull request. main changes only when you merge it. No CUDA here: try a new version on the card before merging.
+# test; then open a pull request. RustingStrata: every new release. llama.cpp and Strata: off since 29 December 2026 ("follow = off" in .gitmodules).
+# main changes only when you merge it. No CUDA here: try a new version on the card before merging.
 # Pull requests need Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests", else an issue is opened.
 name: engines
 

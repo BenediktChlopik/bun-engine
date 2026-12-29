@@ -13,18 +13,21 @@
 	path = third_party/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp
 	branch = master
+	# what the daily job (.github/workflows/engines.yml) does: off = nothing, releases = every new version tag, without it: every commit of the branch
+	follow = off
 	shallow = true
 	ignore = dirty
 [submodule "third_party/strata"]
 	path = third_party/strata
 	url = https://github.com/Niko1221/Strata
 	branch = main
+	follow = off
 	shallow = true
 	ignore = dirty
 [submodule "third_party/rustingstrata"]
 	path = third_party/rustingstrata
 	url = https://github.com/RustingStudio/RustingStrata
-	# a tag, not main: stays at 1.9.1, which patch 02 is written for (the speed of 1.9.0 on a 6 GB card)
-	branch = v1.9.1
+	# held at 1.9.1, which patch 02 is written for (the speed of 1.9.0 on a 6 GB card): a newer release comes as a pull request, main moves when it is merged
+	follow = releases
 	shallow = true
 	ignore = dirty

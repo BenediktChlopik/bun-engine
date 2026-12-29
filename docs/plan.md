@@ -336,13 +336,14 @@ and are applied to a copy by every build.
 | Engine | Git source | Our changes |
 |---|---|---|
 | llama.cpp | `ggml-org/llama.cpp` | `patches/llama.cpp` |
-| RustingStrata, held at 1.9.1 | `RustingStudio/RustingStrata` | `patches/rustingstrata`, 48 files |
+| RustingStrata, held at 1.9.1 | `RustingStudio/RustingStrata` | `patches/rustingstrata`, 51 files |
 | Strata | `Niko1221/Strata` | `patches/strata` |
 | TritFabric | `flufy3d/TritFabric` | `patches/tritfabric` |
 | Bantam (launcher and download only) | `BenediktChlopik/bantam` | none; its engine changes are in `patches/llama.cpp` |
 
 `scripts/update_engine.py NAME` moves an engine to a newer version, builds and tests, and changes nothing if a patch no longer fits. A GitHub job
-does the same every day and opens a pull request; `main` changes only when you merge it. The tests run on tiny models **without a GPU**, so try a
+does the same every day and opens a pull request; `main` changes only when you merge it. If a patch clashes, it opens an issue instead. **It follows new releases of RustingStrata; for llama.cpp and Strata it is off** since
+29 December 2026 (`follow = off` in `.gitmodules`; by hand the script still moves them). The tests run on tiny models **without a GPU**, so try a
 new version on the card before merging. The planned flake has to set `inputs.self.submodules = true`.
 
 ### To decide

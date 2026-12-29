@@ -11,7 +11,7 @@ from cli_run import cluster, host_server
 
 
 def update(args):
-    """the newest bun-engine with its engines ("git pull": a GitHub job moves them to their newest versions), then built: the named engines, else
+    """the newest bun-engine with its engines ("git pull": a newer engine comes with it once its pull request is merged), then built: the named engines, else
     those that are built on this PC, else the standard one. cmake options alone: llama.cpp, as before"""
     names = [engine_word(a) for a in args if not a.startswith("-")]
     options = [a for a in args if a.startswith("-")]

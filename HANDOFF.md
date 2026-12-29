@@ -74,7 +74,7 @@ Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/plan.m
 
 - **Mehrere Sitzungen schreiben gleichzeitig nach `main`.** Vor jedem Commit und Merge `git fetch origin main`. Patchnummern stoßen zusammen, dann umnummerieren und bei Konflikten beide Seiten behalten.
 - **Zahlen nur bei gleichem Fenster vergleichen.** Einstellungen für 256K legen das Fenster in den RAM und wirken bei 16K langsamer.
-- **RustingStrata bleibt auf 1.9.1.** Der tägliche Job rührt es absichtlich nicht an.
+- **RustingStrata bleibt auf 1.9.1.** Der tägliche Job bietet neue Versionen als Pull Request an, `main` ändert sich erst beim Mergen. Für llama.cpp und Strata ist er aus (`follow = off` in `.gitmodules`).
 - **llama.cpp blockiert beim Update?** `python3 scripts/update_engine.py llama.cpp --no-build` nennt den ersten Patch, der klemmt. Danach können weitere klemmen: Bei #42 waren es sechs, gemeldet war einer.
 - **CUDA 12.0 aus Ubuntu reicht nicht:** `hc-fused.cu` bricht dort ab (`__bfloat1622float2`). Mit 13.1 geht es.
 - **`tests/checks/rusting_check.py` startet den Tuner** mit einer Ersatz-Engine. Wer das nicht will: `rusting run --dry-run` startet nichts.
