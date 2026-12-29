@@ -85,6 +85,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --endless       a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most and gives the rest back,
+                     beside the chat (patch 47, STRATA_ENDLESS=1). Words that nothing looked at lately are lost to the model; "bun-engine diet" finds
+                     such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
        --drop-thinking   the opposite, to save the window: with your next message the thinking of earlier turns leaves the chat (the engine's
                      --preserve-thinking false). The model no longer knows it. What must be read again for that is read while you read the
                      answer (STRATA_READ_AHEAD=1, patch 44; set in any case, since a program can do the same. --set STRATA_READ_AHEAD=0: not)
@@ -181,7 +184,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -431,6 +434,7 @@ def run_parser(what):
     ap.add_argument("--dflash", nargs="?", const="usual", metavar="FILE")
     ap.add_argument("--cycles", choices=tuple(CYCLES))
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--endless", action="store_true")
     ap.add_argument("--drop-thinking", action="store_true")
     ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
     ap.add_argument("--count-term", type=float, metavar="X")
@@ -702,6 +706,8 @@ def start(argv, what):
     sure = getattr(a, "draft_min_p", None)
     if sure is not None and (not 0 < sure <= 1 or bridge or specfit or a.mtp == 0 or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-min-p is a number above 0 and up to 1 for one chat of Qwen4, and not for --bridge, --specfit, --mtp 0, --parallel, --rpc or --deepseek")
+    if getattr(a, "endless", False) and (a.deepseek or a.dflash):
+        die("--endless is for Qwen4, and not for --dflash or --deepseek")
     skip = getattr(a, "draft_skip", None)
     if skip is not None and (not skip_range(skip) or bridge or specfit or sure is not None or a.mtp or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-skip is A-B with 1 <= A <= B for one chat of Qwen4 (20-35), and not with --mtp, --bridge, --specfit, --draft-min-p, --parallel, --rpc or --deepseek")
@@ -730,8 +736,8 @@ def start(argv, what):
     rpc = getattr(a, "rpc", None) and not ds  # DeepSeek takes --rpc as it is
     if rpc and muses:
         die("--rpc is for Qwen4 and --deepseek, not for --muse")
-    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf or a.vision not in (None, "off")):
-        die("pictures, --boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
+    if rpc and (a.boards or a.loops or a.fast or bridge or specfit or a.shelf):
+        die("--boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     found = cards()
@@ -792,7 +798,7 @@ def start(argv, what):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
-        theirs = next((x for x in extra if x.split("=")[0] in ("--mmproj", "--rpc")), "--rpc" if rpc else None)
+        theirs = next((x for x in extra if x.split("=")[0] == "--mmproj"), None)
         reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
             cmd += ["--mmproj", reader]
@@ -812,6 +818,10 @@ def start(argv, what):
             mine["STRATA_SPECFIT"] = "1"
             if "STRATA_MTP_ADAPT" not in env:  # its rule (all drafts only after 11 right ones of 12) would decide before SpecFit does
                 mine["STRATA_MTP_ADAPT"] = "0"
+        if getattr(a, "endless", False):
+            mine["STRATA_ENDLESS"] = "1"
+            if "STRATA_MTP_WINDOW" not in env:  # the draft layer has to count its own rows then
+                mine["STRATA_MTP_WINDOW"] = LONG_ENV["STRATA_MTP_WINDOW"]
         if sure:
             mine["STRATA_DRAFT_MIN_P"] = "%g" % sure
         if skip:
@@ -884,8 +894,10 @@ def start(argv, what):
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and qwen:
-        print("pictures: " + ("as behind \"--\"" if theirs and "mmproj" in theirs else "off, the engine takes none with --rpc" if theirs else "off" if reader == "none" else
+        print("pictures: " + ("as behind \"--\"" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
+    if what == "run" and a.endless:
+        print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 47)")
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
     if ram_says:

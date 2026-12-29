@@ -38,6 +38,8 @@ Set up for one PC ([issue #5](https://github.com/BenediktChlopik/bun-engine/issu
 - **Pictures in the chat (Qwen4):** `download vision`, then `start rusting`: [how, and other add-ons](#rusting-vision) (untested with the real file)
 - **Search in your own files:** `download embed`, then `embed`: [embeddings](#embeddings-for-search-in-your-own-files) on the CPU,
   port 8081 (untested with the real model)
+- **Long chats in a small window:** `start diet` in front of a running model finds the passages that fit the question; `start rusting --endless` lets a chat outgrow its window:
+  [chats without an end](#chats-without-an-end) (tried with stand-ins only)
 - **Text to speech:** `speak setup`, `download neutts`, then `speak`: [speech](#speech-text-to-speech) on the CPU, port 8082
   (untested with the real model)
 - **Muse Glimmer 30B:** `download muse`, then `start muse`, or `start muse --llama` (one RTX 3060: [the 3-bit file](docs/muse.md#one-rtx-3060-alone))
@@ -1521,7 +1523,7 @@ bin/bun-engine pool reload                                                  # ch
 ##### Qwen4 as one model on two PCs
 
 For a laptop with the RTX 2060 that has the model on its SSD, and a server with the GTX 1660 that starts everything. Both run RustingStrata with
-[our patches 29, 35, 36 and 38](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
+[our patches 29, 35, 36, 38, 47 and 48](patches/rustingstrata/README.md): the server computes the first layers, the laptop the rest, the n-gram table and the output.
 **Checked with a tiny Qwen4 on one PC only** (a simulated GTX 1660, the same bits as two cards in one PC): never with the real model, on a card or between two PCs.
 **No tok/s is measured.**
 
@@ -1592,7 +1594,10 @@ bin/bun-engine start rusting --model abliterated
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
   own SSD instead (a file that holds only the n-gram table is not needed there).
 - **Wired Ethernet, not Wi-Fi:** a piece of 512 tokens is 16 MB on its way back.
-- **Not with it:** pictures, saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
+- **Chats longer than the window:** `--endless` ([how, and what it costs](#endless-window)).
+- <a id="pictures-on-two-pcs"></a>**Pictures** ([patch 48](RUSTING_PATCHES.md)): `bin/bun-engine download vision` on the PC with the model files, the laptop; it reads the picture and hands the server its rows. The start then finds the
+  file by itself, `-- --vision off` leaves it out. A chat with a picture writes without drafts and without guesses, so slower than one with text alone. Checked on a simulated card with made-up pictures, **never with the real file or on two PCs.**
+- **Not with it:** saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
 - By hand, without SSH: the engine's `rpc-worker` on one PC and `bin/bun-engine rusting run --rpc HOST:PORT` on the other; both need the same `--kv`. The connection is then not encrypted.
@@ -1904,6 +1909,79 @@ Read on 29 December 2026, nothing of it measured here. In short: embeddings help
 | **JEPA losses while fine-tuning** | [LLM-JEPA](https://arxiv.org/abs/2509.14252) reports clear gains. [A later audit](https://arxiv.org/abs/2605.15394) of 22 added training goals, JEPA among them, found none that holds up statistically (Llama 3.2 1B) | nothing to gain for a finished Qwen4 on these PCs. More: [research notes](<research_notes/JEPA Nutzen für bun engine/02_llm_inference.md>) |
 
 For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
+
+#### Chats without an end
+
+Two ways, alone or together. **Neither has run with the real model:** the diet was tried with stand-ins for both models, the endless window with a tiny Qwen4 on a simulated card, on one PC and as a cluster. How good the answers are afterwards, and how fast, nobody has measured.
+
+| | [Context diet](#context-diet) (`start diet`) | Endless window (`start rusting --endless`) |
+|---|---|---|
+| What it does | finds old passages with the embedding model and sends only those | the engine drops from its memory what the model no longer looks at |
+| The model sees | the exact words of a few old passages, the latest messages | everything it read, but old details only as far as they were used lately |
+| Works with | every engine, the pool, the [cluster](#qwen4-as-one-model-on-two-pcs) | Qwen4 on RustingStrata, also in the [cluster](#qwen4-as-one-model-on-two-pcs) |
+| Costs | about 1.5 GB of RAM for the embedding model | nothing while the chat fits the window |
+
+##### Context diet
+
+```bash
+bin/bun-engine download embed                                        # once, 640 MB, on the PC that searches
+bin/bun-engine start diet --url http://127.0.0.1:8080/v1             # in front of the model on port 8080
+bin/bun-engine start diet --on me@laptop --url http://127.0.0.1:8080/v1   # the same, but embedding model and database are on the laptop
+```
+
+Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget` tokens (16,384) goes through unchanged. Of a longer one the model gets, in this order:
+
+1. the system prompt and the tools, always whole;
+2. **passages of the older chat that fit the question. They always get `--share` per cent of the budget (25)**, filled with the best ones there are;
+3. the latest messages word for word. A tool call and its result stay together.
+
+- **It keeps what the engine has read.** What was sent once stays the same, and new messages only follow behind it. When the budget is full, everything is put together anew and read once, about 10,000 tokens.
+- **You should not notice that:** from three quarters of the budget on, the next version is put together after an answer and given to the model to read, while you read the answer. Your next message finds it read. If you are faster, the old version answers at once: a model
+  that takes one chat at a time stops reading ahead, one that takes several (`cluster --users 2`, `--parallel`) reads on beside your answer. With `cluster --users 1` use `--no-ahead`: two PCs cannot stop in the middle of a prompt. If all places of the model are in use, reading ahead can push another chat out.
+- **A question waits one second at most** for its vector. After that, passages are found by their words.
+- **What it gains:** a chat of 160,000 tokens fits a window of 32,000, and after a restart, or when the chat was dropped, 16,000 tokens are read instead of 160,000. While the engine still has the chat, it reads only the new message anyway, and the diet gains nothing there.
+- **What it costs:** the model does not see the rest. A text in front of the passages says how many messages are missing, so that it asks instead of guessing. A list or a file that is spread over many passages may come back with holes.
+- **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
+- **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
+- `/v1/messages` and `/v1/responses` go through unchanged; only `/v1/chat/completions` is shortened.
+
+##### Endless window
+
+```bash
+bin/bun-engine rusting build                              # once: patch 47 is new; in the cluster the other PC gets the build by itself
+bin/bun-engine start rusting --endless                    # one PC
+bin/bun-engine cluster --rusting me@laptop --endless      # the cluster, typed on the server
+```
+
+[Patch 47](RUSTING_PATCHES.md). Three quarters of Qwen4's layers keep a state of fixed size, which has no end. The others keep something of every token, and that fills the window, but each token only looks at a few blocks of it. When the window is three quarters full, each of these
+layers keeps the blocks that were looked at most, lately above all, the system prompt and the latest eighth, and frees the rest, down to half a window.
+
+**It runs beside the chat.** Nothing is summarized, and nothing is read again:
+
+| Step | When | What it costs |
+|---|---|---|
+| count which blocks were looked at | with every token | one small kernel a layer |
+| move kept blocks into places that got free | 512 blocks of one layer behind each token, also while the card waits (for the other PC, or for you) | calculated: about 1 MB a token over PCIe, under 1 ms, for some 300 tokens; a full 256K window |
+| switch to the shorter window | once, between two tokens | what was written meanwhile, and one number |
+
+A chat waits only if its window is full before that ends, which takes a quarter of the window in one go without a pause. The times are calculated from the sizes, **nothing is measured.**
+
+- **Not the same as a larger window.** What nothing looked at lately is gone. Together with `start diet --budget N` close to the window, such passages come back as text.
+- **Checked on the simulated card:** which blocks stay and that they stay whole, a prompt of two windows, a chat put aside and taken back, and the cluster gives the same bits as two cards in one PC. Its server kept a chat of 1,059 tokens going in a window of 768.
+- **Unknown:** whether Qwen4 still answers well at positions beyond the length it was trained for.
+- **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
+- Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
+
+##### Has somebody built this already?
+
+Yes, both halves, and the tricks come from there. No code was taken.
+
+| Work | What it does | Here |
+|---|---|---|
+| [Practical Online KV Cache Compaction for LLM Agents](https://arxiv.org/abs/2608.00902) | keeps the most attended original pairs in a running agent chat; on a hybrid Qwen3.5-27B 52.0 % solved instead of 52.5 % without, with a fifth of the pairs | the rule of `--endless`. Theirs waits for later queries to choose, ours too; a tenth instead of a fifth hurt there, so ours keeps half a window |
+| [Fast KV Compaction via Attention Matching](https://arxiv.org/abs/2602.16284) | fits new values to the kept keys, without training | not used: fitting was not always better in the paper above |
+| [REFRAG](https://arxiv.org/abs/2509.01092) | gives a model chunks as vectors and expands the relevant ones to text | the diet expands only; the vectors stay in the database |
+| [Cartridges](https://arxiv.org/abs/2506.06266), gist tokens, ICAE, [xRAG](https://arxiv.org/abs/2405.13792) | press a text into a few hundred **learned** vectors | **not built.** It takes training through the whole model, which 6 GB cards cannot do and the engine has no backward pass for. The vectors of an embedding model do not help: the chat model cannot read them without a trained translator. And a fixed prompt is read only once anyway, then it is [kept](#chats-on-the-ssd) |
 
 #### Speech (text to speech)
 
@@ -2748,6 +2826,7 @@ bun-engine bench                  # tok/s of the running server
 | `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](#fpga-the-fourth-engine)) | `build-host`, its model |
 | `embed` | 8081 | embeddings | `build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
+| `diet` | 8088 | long chats, shortened, in front of a running model ([how](#context-diet)) | `build`, `download embed`, a model that runs |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -5279,7 +5358,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5299,6 +5378,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 47), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. Tried with stand-ins and on a simulated card only. After the update: `rusting build`.
+- **[Pictures with Qwen4 on two PCs](#pictures-on-two-pcs)** (patch 48): `cluster --rusting` takes photos and screenshots once the image reader is on the laptop. Simulated card only.
 - **What embeddings and JEPA can do for better answers** ([overview with sources](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)): search by meaning is the most promising, JEPA losses the least. Also written down: `rusting tune`
   looks at speed only, not at RAM, swap or power. Documentation only.
 - **No pause of minutes when earlier thinking leaves a chat** ([what happens and what helps](#dropped-thinking), RustingStrata [patch 44](RUSTING_PATCHES.md), set by `rusting run` for Qwen4): the engine keeps the state behind your last message and

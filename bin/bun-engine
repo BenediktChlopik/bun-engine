@@ -62,6 +62,8 @@ SERVERS = {
     "pool": {"port": 8000, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
     "share": {"run": ["share", "run"], "port": 8100, "path": "/v1", "gpu": True, "options": "--engine strata",
               "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},
+    "diet": {"run": ["diet"], "port": 8088, "path": "/v1", "options": "--on me@laptop --url http://127.0.0.1:8080/v1", "dry_run": True,
+             "help": "long chats, shortened to what fits the question, in front of a model that runs already (\"bun-engine help diet\")"},
     "web": {"port": 8090, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))
@@ -965,6 +967,9 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
+    "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
+A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
+embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; README.md "Context diet")""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
 the GPUs before step 8 of the new FPGA core (README.md) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",
@@ -2100,6 +2105,7 @@ for row in (
         ("fpga", "bun-engine's own engine, the fourth (FPGA boards, or the CPU alone): --port N", host_server),
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
+        ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
         ("download", "fetch a model: [NAME]", download),
         ("build", "llama.cpp and the plugin for the boards", build),
         ("build-fast", "the same as build", build),
