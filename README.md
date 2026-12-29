@@ -3165,6 +3165,8 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 
 **Still open, by what it could bring:**
 
+Ten more, found in our code and settings on 29 December, ranked, with places in the code and how to test them: [report, in German](<reports/Neue Optimierungen für bun engine.md>). Nothing of it is built or was run on a card.
+
 1. The first run of [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs) on the two PCs, with UD-IQ3_XXS or with the [abliterated GSQ-RCO IQ3_XXS](#abliterated) (15.5 GB, built on 29 December, never run). With 16 GB in
    both PCs this is the first thing to try. A download for ISTA's own GSQ-RCO IQ3_XXS, the same size without the changed weights, is still missing.
 2. A fixed set of the most used experts in RAM where the file does not fit: PolyStrata wrote 8 to 48 % faster with it at a limit of 12 GB ([notes](research_notes/rustingstrata_three_cards/02-gtx1660-rtx2060.md)). And reading what is
@@ -5527,6 +5529,81 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[StepJEPA repaired](research_notes/stepjepa/README.md#29-december-a-fault-found)** (thinking in vectors): 100 / 80 / 42 % right with 1 / 2 / 3 steps instead of 32 / 26 / 29 %, one seed, a tiny model. The comparison is the last step of `rusting tune`.
 - **[What JEPA can bring here](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s.
 - **This README revised:** a first page with speeds, state and defaults, one table per question, old statements and the banner corrected, the commit lists removed. **[HANDOFF.md](HANDOFF.md)** (German) for whoever goes on here.
+- **Research: what else can be made faster** ([report, in German](<reports/Neue Optimierungen für bun engine.md>)): a look through the engine's code, our defaults, the raw logs, other engines and new papers. Most is to be had in our own code. First measure whether the SSD
+  is read while a prompt is read (`vmstat 1`), since the largest calculated gain hangs on it.
+- **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 47), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. Tried with stand-ins and on a simulated card only. After the update: `rusting build`.
+- **[Pictures with Qwen4 on two PCs](#pictures-on-two-pcs)** (patch 48): `cluster --rusting` takes photos and screenshots once the image reader is on the laptop. Simulated card only.
+- **What embeddings and JEPA can do for better answers** ([overview with sources](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)): search by meaning is the most promising, JEPA losses the least. Also written down: `rusting tune`
+  looks at speed only, not at RAM, swap or power. Documentation only.
+- **No pause of minutes when earlier thinking leaves a chat** ([what happens and what helps](#dropped-thinking), RustingStrata [patch 44](RUSTING_PATCHES.md), set by `rusting run` for Qwen4): the engine keeps the state behind your last message and
+  reads the shorter chat while you read the answer. New: `start rusting --drop-thinking`, which saves the window. With the default nothing changes: the thinking stays and is not read again. **Run on a simulated card only.** After the update: `rusting build`.
+- **Research: thinking that leaves a chat** ([report, in German](<reports/Erhaltenes Denken ohne Neulesen.md>)): papers and code of other engines, and the likely cause of the long pauses in [issue #48](#gtx-1660-server-day).
+- **Thinking in vectors (StepJEPA): a fault of ours found,** and the comparison is now the last step of `rusting tune` (alone: `rusting tune --jepa`). Repaired and from a model that already reasons in writing, it solves 100 / 80 / 42 % of
+  tasks with 1 / 2 / 3 steps instead of 32 / 26 / 29 % ([numbers](research_notes/stepjepa/README.md#29-december-a-fault-found)). **One seed, a tiny model;** three seeds are still to be run. It changes nothing for Qwen4 yet.
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+  `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
+- **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
+  Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
+- **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
+  `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
+  Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
+- **[An agent that goes in circles](#agents-in-circles) is noticed by RustingStrata itself** (patch 45, after [arXiv 2511.10650](https://arxiv.org/abs/2511.10650)): on by itself, only reports. `--cycles note` tells the model, `--cycles end` stops the agent. After the update: `rusting build`.
+- **[DFlash2 for Qwen4](#rusting-dflash)** in `rusting run --dflash` and `rusting tune`, and patch 46: its window takes 11 MB of the card instead of 0.7 GB at 256K. Simulated only, no speed measured.
+- **JEPA: [what it can bring here and what not](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s, two small tests are worth it. Our prototype has four ideas of [jepa.cpp](https://github.com/aselimc/jepa.cpp) now, among them
+  [`plan`](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture): the arm goes to what a picture shows.
+- **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
+  chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
+- **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,
+  `start rusting` uses it by itself. Checked with made-up speeds only; no tuner run yet.
+- **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). Compiled and unit-tested, **not measured on a card.**
+- **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
+  fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
+  n-gram table is a link, as every `download UD-...` stores it. **Checked with stand-ins only: no download, no engine and no second PC ran.**
+- **[A day of a coding agent on the GTX 1660, from the raw logs](#gtx-1660-server-day)** ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), gredo11dev; Strata, 31 GiB of RAM): 79 % of the time was reading prompts. Prompts of two pieces or more were read at 146 tok/s,
+  shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
+- **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,
+  same RAM, `--chat-cache plain` leaves them out). `strata tune` tries the other way of reading on small cards.
+- **[`rusting load`](#hardware-load) tells what the CPU really computes** (RustingStrata [patch 41](RUSTING_PATCHES.md), `STRATA_CPU_STATS=1`, set by `rusting run`): the engine counts the seconds in which the CPU computed experts, for tokens and for prompts, and
+  `rusting load` prints their share as "CPU work". `htop` shows 100 % either way, because waiting for the card looks like work there. Run with a tiny model on a simulated card. After the update: `rusting build`.
+- **`rusting tune` judges by what the PC's figures jump by** ([single tries of the RTX 2060](#rtx-2060-measured)): a gain and a loss count only beyond what two runs of one setting differ by, and another way to draft is judged by
+  writing. The laptop's run had not kept two drafts (41.4 against 36.0 tok/s), SpecFit (43.0) and prompts layer by layer (a long prompt at 531 against 416 tok/s). Below 24 GB of RAM the model file in huge pages is not tried
+  any more (8.5 tok/s there). Checked with stand-ins.
+- **[Is the hardware always fully used?](#hardware-load) No:** one chat uses about 28 % of what the PC can write (measured on a user's RTX 2060: 36 tok/s alone, 129 with eight chats), because a token passes 40 layers one
+  after the other and card and CPU take turns. `nvidia-smi` and `htop` show 100 % all the same, since both wait in a loop. **Changed:** while a prompt is read the CPU now computes a part of the experts (`--prefill-cpu`
+  by itself below 24 GB; `--no-prefill-cpu`), and a free second card of the PC joins by itself (`--gpu N`: one). `rusting tune` measures both against the old way. New: `bin/bun-engine rusting load` shows in a
+  minute or two how busy card and CPU are with a running server. **Checked without a card only.** Settings of an earlier `rusting tune` were measured without both: `rusting tune --quick` measures again.
+- **[`rusting tune` is shorter, and a stopped run is not lost](#rustingstrata-the-third-engine).** A full run on an RTX 2060 had taken 4 hours for 105 starts. Now settings that mostly change nothing share a start
+  (about 75 starts instead of 110 on a 6 GB card), the settings for one chat are written after about 57 of them, every gain is written at once, and `--minutes N` stops by itself.
+  New in it: prompt pieces of 1024 and 2048 tokens in a buffer of their own, a second build for every CPU (`rusting build --any-cpu`), which part of reading takes the time, and `--shelf` after
+  a restart. Fixed: a setting tried behind the 22,500-token prompt was skipped behind the 120,000-token one. **Checked with a stand-in engine only.**
+- **[Where the time goes](#bottlenecks):** the bottlenecks of a 6 GB card with 16 GB of RAM in order, with what is known about each, what removes it and what is still open. Both PCs of the tester are planned with
+  16 GB now, the server with the GTX 1660 too: its measured speeds had 31 GiB and do not carry over, and the RAM comes first in the list. With less than 24 GB `rusting tune` starts from the bigger prompt pieces.
+- **`bin/bun-engine hardware`** also names video memory that is in use before a model is loaded, and an IOMMU that translates every copy to the card (elsewhere 30 % slower reading).
+  Both tuners print the limits it finds before their first start.
+- **16 GB of RAM:** `start rusting` works out how much of the model file stays in RAM. Where that leaves little, chats put aside get less than 2 GB (`--cache-ram`), and a line `ram     :` says
+  what helps. On a laptop with 15.4 GiB, 4 to 5 GiB of swap were in use during the tuning (#45). The figures are estimates.
+- **[A program that hangs up leaves the queue](#a-program-hangs-up)** (RustingStrata [patch 39](RUSTING_PATCHES.md)): its request goes within half a second, and its prompt is no longer read to the end while others wait. A second try goes on where the first one stopped.
+  A PC that disappears counts as gone after two minutes. The pool and `serve` now pass a hang-up on to every engine. `start rusting` sets it. **Tried on a simulated card only.** After the update: `rusting build`.
+- **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
+- **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
+  **Checked on a simulated card only.** After the update: `rusting build`.
+- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
+  too. **Checked with stand-ins only,** never between two PCs or with a real engine.
+- **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
+  (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
+- **[HANDOFF.md](HANDOFF.md)** (German): what is measured, what has never run, the next steps and the traps, for whoever goes on here. State of 01:00.
+- **[Raw logs](logs/2026-12-29/INDEX.md)** of gredo11dev's three PCs (builds, tuning, servers, the 190K test), 3.7 MB.
+- **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
+- **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
+  It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
+  `--engine strata` keeps Strata. Pool files you already have keep their engine. **[Muse on RustingStrata](#rusting-muse) is new and has never run, not even with a small model;** the pool part was tried with
+  stand-in servers, the rest is untested.
+- **[First numbers from an RTX 2060](#rtx-2060-measured)** (#45, gredo11dev): RustingStrata with our patches writes 36 and reads 275 tok/s at 256K. `measure rusting` now uses the tuned window; `rusting tune` looks at drafts again at the end
+  (this part has not been run yet).
+- **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`. Checked on the real server: 403 before, 200 after, and a foreign name still gets 403.
+- **Strata's "reading the prompt" moves on inside a piece** (#43, [patch 10](patches/strata/README.md)): no more 30 s that look like a hang. The speed is the same.
+- **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. The 14 CUDA files with our changes compile with CUDA 13.1 for GTX 16/RTX 20 and RTX 30, and our IQ3 kernel gives the same bits. A whole build was stopped after 183 of 219 steps, without an error so far: **not linked, not run, speed not measured.**
 
 ### 2026-12-28
 
