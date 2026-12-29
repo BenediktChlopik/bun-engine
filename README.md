@@ -1373,7 +1373,7 @@ a loop. Our [patch 43](RUSTING_PATCHES.md) does. The rules come from papers ([re
 | the thinking repeats itself | one block 4 times back to back over 256 tokens, or 90 % of the last 2,048 tokens as before (also a loop with a counter in it) | the thinking is closed, the answer follows |
 | the answer repeats itself | the same over 1,024 tokens, or 95 % of the last 8,192 | the answer ends as at its token limit (`length`) |
 | a tool call repeats itself inside, such as a file full of zeros | only word for word, over 4,096 tokens | ends too |
-| the agent makes the same call for the same result, 3 times since your last message and without a change in between | from the chat that the program sends | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
+| the agent makes the same call for the same result ([more](#agents-in-circles)) | from the chat that the program sends: 3 times since your last message, without a change in between | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
 | the thinking turns in other words | words of doubt ("wait", "maybe") and how unsure the model is | nothing: no cheap rule is proven. `--thinking-budget` is the brake |
 
 ```bash
@@ -1386,10 +1386,10 @@ bin/bun-engine start rusting --loop-guard redraw    # looping thinking first sta
 - **Count first.** If one reply in fifty really loops, a rule that is wrong once in a hundred is wrong at every third alarm. `log` shows on your own chats whether it is right.
 - **`redraw` throws the thinking away,** up to all that was written so far, and writes it again. It brought 104 instead of 89 of 130 coding tasks with a model cut down hard ([2611.20419](https://arxiv.org/abs/2611.20419)), at the price of
   time. A program that reads along sees both tries, and its next turn reads that reply again.
-- **For one request:** `"loop_guard": "act"` (or `"redraw"`, `"log"`, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
+- **For one request:** `"loop_guard": "act"` (or the other words of the switch, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
 - **`--count-term 1`** (`"count_multiplier": 1`): a penalty against loops of short lines, as in lists and JSON, which DRY lets through. Alone it cost next to no accuracy in the paper ([2610.24715](https://arxiv.org/html/2610.24715)); DRY cost a small
   thinking model 14 points in maths. How strong it was there we did not find: 1 is a guess, so it is off.
-- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. Muse and DeepSeek have no guard.
+- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. With Muse and DeepSeek only [an agent's calls](#agents-in-circles) are looked at, not the reply.
 - Off: `start rusting --loop-guard off`.
 
 ###### A program hangs up
@@ -1414,29 +1414,28 @@ You close the chat window, or a coding agent gives up after some minutes and ask
 <a id="agents-in-circles"></a>
 ###### An agent goes in circles
 
-A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server now notices it by itself
-([patch 45](RUSTING_PATCHES.md), after [a paper on finding such cycles](https://arxiv.org/abs/2511.10650)): the same calls, with the same arguments and results that say the same, three times in a row.
+A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server notices it by itself, from the chat that the program
+sends. It belongs to the same switch, [`--loop-guard`](#replies-that-go-in-circles) ([patch 43](RUSTING_PATCHES.md)); `--cycles` and patch 45, which did a part of this until 29 December, are gone.
 
-**Two rules look at tool calls,** both only tell unless you ask for more:
-
-| | [`--loop-guard`](#replies-that-go-in-circles) (patch 43) | `--cycles` (patch 45) |
-|---|---|---|
-| sees | one call that comes back with **exactly** the same result, not after a change and not while something is waited for | also circles of **several** calls (test, read, test, read), and results that are only **alike** (another time stamp) |
-| can do | refuse the call while the model writes it | tell the model why, or end the agent's turn |
-| false alarms | fewer, by its stricter rule | more to be expected; nobody has counted either |
-
-| `start rusting ...` | What happens |
+| What it notices, three times | Example |
 |---|---|
-| nothing, or `--cycles report` | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats`. **No answer changes** |
-| `--cycles note` | the model is told, too: a sentence behind the last tool result |
-| `--cycles end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
-| `--cycles off` | nobody looks |
+| the same calls in a row, one or up to 8 of them, with the same arguments and results that **say the same** | test, read, test, read, test, read; also with another time stamp |
+| one call with **exactly** the same result, with only looking around in between. Not after a change, and not while something is waited for | the same file read again between other files |
 
-- **First structure, then meaning,** as in the paper. Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
+| `start rusting --loop-guard ...` | What happens |
+|---|---|
+| `log` (set by itself) | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats` and in `logs --day`. **No answer changes** |
+| `act` or `redraw` | the call of the second row cannot be ended once more in this reply, so the model adds an argument or does something else |
+| `note` | the model is told: a sentence behind the last tool result. In tests with other small models such a hint hardly helped ([2610.19376](https://arxiv.org/abs/2610.19376)) |
+| `end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
+| `off` | nobody looks, also not at the replies |
+
+Several with commas: `--loop-guard act,end`. What counts as a circle: `--loop-guard log,rounds=5,similar=0.9` = after 5 rounds, results at least 90 % alike.
+
+- **First structure, then meaning,** as in [the paper on finding such cycles](https://arxiv.org/abs/2511.10650). Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
 - **Ours is different in two ways:** it looks while the agent runs, not afterwards, and it compares words and pairs of words instead of asking a second model. So it needs no memory on the card, but does not notice when the same thing is said in other words.
-- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. Who polls a running job on purpose does the same call often, too. That is why it only reports unless you ask for more.
-- **Set by hand:** `--set STRATA_CYCLES=2,5,0.9` = tell the model, after 5 rounds, steps at least 90 % alike.
-- Tried with a made-up agent and a tiny model on a simulated card: on `report` the replies are the same as without. Never with a real agent.
+- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. That is why it only reports unless you ask for more.
+- Before the two switches became one, tried with a made-up agent and a tiny model on a simulated card: the replies were the same as without while it only reported. Since then only unit tests. Never with a real agent.
 
 ###### Early exit, router, reading ahead: what works without training
 
@@ -2869,7 +2868,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `tune` (cluster) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Two PCs as one | `cluster --rusting me@laptop` (Qwen4), `cluster --deepseek` |
-| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act`, `--cycles note\|end`; `start diet` |
+| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet` |
 | Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
 | FPGA boards | `split-model`, `pack`, `check`, `layers`, `board pack\|tune\|plan`, `dual` |
@@ -4262,7 +4261,7 @@ No answer here has a speed measured on your cards yet.
 | ✅ AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 (Layered Prefill and the checkpoints of FrontierReplay and HiState were slower elsewhere) ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | ✅ [CIPHER](https://arxiv.org/abs/2310.06272) | none | in RustingStrata (patch 17) for [`pool talk`](#two-qwen4-talk-with-each-other); never run |
 | ✅ [Marconi](https://arxiv.org/abs/2411.19379) | none | the idea, in RustingStrata (patch 37, `rusting run --shelf GB`): [chats stay on the SSD](#chats-on-the-ssd); never run |
-| ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 45), **on by itself, only reports**: [an agent goes in circles](#agents-in-circles). Word counts instead of embeddings |
+| ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 43), **on by itself, only reports**: [an agent goes in circles](#agents-in-circles). Word counts instead of embeddings |
 | ✅ [jepa.cpp](https://github.com/aselimc/jepa.cpp) (a program, MIT) | none | four of its ideas in our [JEPA prototype](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp): no convolution, half precision with a check, features in 8 bits, search for actions. The program itself was not run |
 | Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([plan 8](#8-stepjepa)) |
 
@@ -5455,6 +5454,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **Tidied up, nothing behaves differently:** `scripts/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
 **Engine and speed**
 
 - **[RustingStrata is the standard engine](#which-engine-start-takes)** for `start qwen`, `start muse`, `start share` and the pool; `--llama` and `--engine strata` are the others. [Muse on it](#rusting-muse) has never run.
@@ -5473,7 +5473,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 - **[Chats without an end](#chats-without-an-end):** `start rusting --endless` (patch 47), and `start diet`, which sends only the passages that fit the question. Simulated and with stand-ins.
 - **[No pause of minutes when earlier thinking leaves a chat](#dropped-thinking)** (patch 44), [report in German](<reports/Erhaltenes Denken ohne Neulesen.md>). Simulated.
-- **[Replies](#replies-that-go-in-circles) and [agents](#agents-in-circles) that go in circles** are noticed (patches 43 and 45). By default only counted; `--loop-guard act` and `--cycles note` or `end` do something. [Report in German](<reports/Anti Loop Papers für Inference Engines.md>).
+- **[Replies](#replies-that-go-in-circles) and [agents](#agents-in-circles) that go in circles** are noticed (patch 43, which now holds patch 45 too). By default only counted; `--loop-guard act`, `note` or `end` do something. `--cycles` is gone. [Report in German](<reports/Anti Loop Papers für Inference Engines.md>).
 - **[What was read stays on the SSD](#chats-on-the-ssd)** with `--shelf 8` (patch 37): 30,000 tokens back in about a second (calculated).
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**

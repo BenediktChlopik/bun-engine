@@ -71,11 +71,6 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      (STRATA_DFLASH_WINDOW=2048, patch 46), which is as far as it looks back. Elsewhere, with the whole model on the
                      card, it wrote code 1.5 times as fast as MTP and prose as fast; with experts on the CPU it was slower on an RTX 3060.
                      So "rusting tune" tries it once the file is there. For one chat on one card. Never run here
-       --cycles X    what happens when an agent goes round in circles: the same calls with the same arguments and like results, three times in a
-                     row (patch 45, after arXiv 2511.10650). report: a line in the log, a count in /api/stats and "cycle" in the reply's
-                     timings; set by itself, changes no answer. note: the model is also told, behind the last tool result. end: after three
-                     more rounds the server answers itself, without a call, so the agent stops. off: nobody looks. How many rounds,
-                     and how alike: --set STRATA_CYCLES=2,4,0.9. Beside --loop-guard, which sees one call with exactly the same result
        --kv X (q8 | q4 | f16)   --kv-host X (all | N | none)   --chunk N (tokens of a prompt read at once, or dynamic)   --threads N
        --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
@@ -91,10 +86,14 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --drop-thinking   the opposite, to save the window: with your next message the thinking of earlier turns leaves the chat (the engine's
                      --preserve-thinking false). The model no longer knows it. What must be read again for that is read while you read the
                      answer (STRATA_READ_AHEAD=1, patch 44; set in any case, since a program can do the same. --set STRATA_READ_AHEAD=0: not)
-       --loop-guard X  replies that go round in circles (patch 43): text that repeats itself, and the same tool call with the same result three
-                     times. log (what "run" sets): only a line in the log. act: the thinking is closed, an answer ends, the repeated call
-                     cannot come out again. redraw: thinking that loops first starts again with another seed. off. A request can ask for its
-                     own with "loop_guard". Never run on a card
+       --loop-guard X  replies and agents that go round in circles (patch 43). Words with commas, such as act,note:
+                     log (what "run" sets): only a line in the log and a count; no answer changes
+                     act: thinking that repeats itself is closed, an answer ends, a tool call that brought the same result three times is refused
+                     redraw: as act, but thinking that loops first starts again with another seed
+                     note: the model is told, behind the last tool result, that its calls go in circles
+                     end: also, after twice as many rounds the server answers itself, without a call, so the agent stops
+                     off: nobody looks. What counts as a circle: rounds=3,similar=0.83. A request can ask for its own with "loop_guard". Never
+                     run on a card
        --count-term X  a penalty against loops of short lines, which DRY lets through (patch 43; X = 1 is a guess, 0 to 5, off by default)
        --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
@@ -184,7 +183,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -225,7 +224,6 @@ TOGETHER = 20000  # MiB of all cards of one model: see window_size
 VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
           "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
 SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
-CYCLES = {"off": "0", "report": "1", "note": "2", "end": "3"}  # patch 45: agents that go round in circles
 DFLASH_DRAFTS = 7  # tokens a step at most: its block has 8 places, and the first one is the token that is there already
 DFLASH_WINDOW = "2048"  # tokens DFlash2 for Qwen4-35B looks back (its sliding_window)
 # Nothing idles (the owner's wish of 29 December 2026). While a prompt is read, the card computes and the CPU only copies: with CPU_READS the
@@ -404,6 +402,15 @@ class Where(argparse.Action):
             a.split = None
 
 
+def loop_guard(text):
+    """checks --loop-guard here: the engine takes a setting that it does not know as log"""
+    words = [w.strip() for w in text.split(",")]
+    numbers = {"rounds": r"[2-9]|[1-9]\d+", "similar": r"0?\.\d+|0", "tokens": r"\d+"}
+    if words != ["off"] and not all(w in ("log", "act", "redraw", "note", "end") or re.fullmatch(numbers.get(w.partition("=")[0], "-"), w.partition("=")[2]) for w in words):
+        raise argparse.ArgumentTypeError('"%s": off, or words with commas: log, act, redraw, note, end, rounds=N (2 or more), similar=0.X, tokens=N' % text)
+    return ",".join(words)
+
+
 def run_parser(what):
     """the options of "rusting run"; "tune" and "check" take them too"""
     ap = argparse.ArgumentParser(prog="bin/bun-engine rusting " + what, allow_abbrev=False)
@@ -432,11 +439,11 @@ def run_parser(what):
     ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--draft-skip", metavar="A-B")
     ap.add_argument("--dflash", nargs="?", const="usual", metavar="FILE")
-    ap.add_argument("--cycles", choices=tuple(CYCLES))
+    ap.add_argument("--cycles", help=argparse.SUPPRESS)  # until 29 December 2026; says what took its place
     ap.add_argument("--keep-thinking", action="store_true")
     ap.add_argument("--endless", action="store_true")
     ap.add_argument("--drop-thinking", action="store_true")
-    ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
+    ap.add_argument("--loop-guard", type=loop_guard, metavar="X")
     ap.add_argument("--count-term", type=float, metavar="X")
     ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
@@ -719,6 +726,8 @@ def start(argv, what):
             dflash = dflash_file(dflash) or die("no DFlash2 draft model: bin/bun-engine download dflash2   (or --dflash FILE)")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
+    if getattr(a, "cycles", None) or "STRATA_CYCLES" in os.environ or any(x.startswith("STRATA_CYCLES=") for x in getattr(a, "set", [])):
+        die("--cycles and STRATA_CYCLES are a part of --loop-guard now: note, end, rounds=N, similar=X, such as --loop-guard act,note")
     if getattr(a, "keep_thinking", False) and getattr(a, "drop_thinking", False):
         die("either --keep-thinking or --drop-thinking")
     ds = getattr(a, "deepseek", False)
@@ -864,8 +873,8 @@ def start(argv, what):
             cmd += ["--preserve-thinking", "false"]
         if not a.plain and qwen and not rpc and "STRATA_READ_AHEAD" not in env:  # where earlier thinking leaves a chat, the rest is read again while nobody waits (44)
             mine["STRATA_READ_AHEAD"] = "1"
-        # Replies that go in circles (43): counting them changes nothing; doing something about them is asked for by name
-        if qwen and "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
+        # Replies and agents that go in circles (43): counting them changes nothing; doing something about them is asked for by name
+        if "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
@@ -875,8 +884,6 @@ def start(argv, what):
             mine["STRATA_DROP_GONE"] = "1"
         if not a.plain and qwen and "STRATA_CPU_STATS" not in env:  # the server's statistics also tell what the CPU really computed, for "rusting load" (41)
             mine["STRATA_CPU_STATS"] = "1"
-        if a.cycles or not a.plain and "STRATA_CYCLES" not in env:  # an agent that goes round in circles is noticed; only told, unless --cycles says more (45)
-            mine["STRATA_CYCLES"] = CYCLES[a.cycles or "report"]
         if a.boards:
             mine.update(board_env(a.boards, env))
         if not any(given(x) for x in ("--allowed-hosts", "--api-key", "--api-keys")) and "STRATA_API_KEY" not in env:

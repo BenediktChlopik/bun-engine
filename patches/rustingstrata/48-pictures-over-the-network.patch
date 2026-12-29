@@ -292,7 +292,7 @@ index 68f913a..35c92cf 100644
      fn rpc_prefill(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
          self.rpc_check(pos, toks.len(), rows.len(), pe.len())?;
 diff --git a/src/main.rs b/src/main.rs
-index a975156..562a5f0 100644
+index 18cb141..3283d64 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -3248,7 +3248,6 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
