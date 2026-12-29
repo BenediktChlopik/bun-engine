@@ -9,6 +9,7 @@ Everything that measures, simulates or estimates. Results of a run go to `runs/`
 |---|---|
 | [`bench_tps.py`](bench_tps.py) | tok/s of a running server, prompt and answer apart: `bin/bun-engine bench` |
 | [`measure.py`](measure.py) | all measuring steps in one report: `bin/bun-engine bench muse\|qwen\|rusting --report` |
+| [`server_day.py`](server_day.py) | where the time of a server went, from its log: reading prompts or writing answers, what the cache saved, which reads were long and why, requests that were ended early; Strata and RustingStrata: `bin/bun-engine logs --day` ([what it found](../README.md#gtx-1660-server-day)) |
 | [`load.py`](load.py) | how busy card, CPU, RAM and SSD are while a running RustingStrata reads and writes, and one chat against several at once: `bin/bun-engine rusting load` ([what it is for](../README.md#hardware-load)) |
 | [`tandem_compare.py`](tandem_compare.py) | llama.cpp with and without tandem.cpp's changes: `bin/bun-engine tandem MODEL.gguf` |
 | [`run_quality_bench.py`](run_quality_bench.py) | Standard benchmarks through any OpenAI-compatible server (stdlib only): BFCL v4 function calling, HumanEval+, IFEval, GSM8K, MMLU-Pro on the fixed items of [`quality_bench_items.json`](quality_bench_items.json); per-item seeds, client-side loop detection, Wilson intervals, paired McNemar comparison of two servers |

@@ -1607,8 +1607,9 @@ def hardware(names, got, extra):
     sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")] + (["--json"] if "json" in got else [])))
 
 
-@command("logs", "the output of a server, also after it ended (-f: keep showing it)", args=[arg("SERVER", "servers", required=False)],
-         options=[opt("follow", short="f", web=False), opt("lines", "N", "lines", short="n")], label="Log", when="started", reads=True)
+@command("logs", "the output of a server, also after it ended (-f: keep showing it; --day: where its time went)", args=[arg("SERVER", "servers", required=False)],
+         options=[opt("follow", short="f", web=False), opt("lines", "N", "lines", short="n"),
+                  opt("day", label="where the time went: reading prompts or writing, what the cache saved, long reads and why")], label="Log", when="started", reads=True)
 def logs(names, got, extra):
     follow, name, n = "follow" in got, names[0] if names else None, got.get("lines", "40")
     if not n.isdigit():
@@ -1618,6 +1619,8 @@ def logs(names, got, extra):
     name = name or max(have, key=lambda x: os.path.getmtime(path(x, "log")), default=None)
     if name not in have:
         die("no log yet: nothing was started%s" % (" as " + name if name else ""))
+    if "day" in got:  # from the lines that Strata and RustingStrata write for every request (issue #48)
+        sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "benchmarks", "server_day.py"), path(name, "log")]))
     with open(path(name, "log"), errors="replace") as f:
         lines = f.read().splitlines(True)
         sys.stdout.write("".join(lines[-n:] if n else []))
