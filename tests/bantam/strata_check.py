@@ -163,6 +163,21 @@ def main():
         out = strata("run", "--dry-run", "--helpers", "none").stdout
         check("reading: your own value wins, an RTX 20 keeps Strata's way", c["env"]["STRATA_PREFILL_LAYER_MAJOR"] == "1" and "STRATA_PREFILL_LAYER_MAJOR" not in c2.get("env", {})
               and "STRATA_PREFILL_LAYER_MAJOR" not in c3.get("env", {}) and "prompts :" not in out, (c, c2, c3, out))
+        c, a = config()
+        out = strata("run", "--dry-run").stdout
+        check("chats: the points to go on from spread over the chat, one near the end, short requests not parked; told (issue 48)", "--prompt-cache-spread" in a
+              and "--prompt-cache-tail" in a and opt(a, "--conversation-cache-min-tokens") == "2048" and "chats   : " in out and "--chat-cache plain" in out, (a, out))
+        c, a = config("--chat-cache", "plain")
+        out = strata("run", "--dry-run", "--chat-cache", "plain").stdout
+        check("chats: --chat-cache plain is Strata's own way", not any(x.startswith(("--prompt-cache", "--conversation-cache-min")) for x in a) and "chats   :" not in out, (a, out))
+        c, a = config("--", "--prompt-cache-spread", "--conversation-cache-min-tokens", "512")
+        check("chats: your own options win, each once", a.count("--prompt-cache-spread") == 1 and a.count("--conversation-cache-min-tokens") == 1
+              and opt(a, "--conversation-cache-min-tokens") == "512", a)
+        _, a1 = config("--split", "12")
+        _, a2 = config("--helpers", "peer:0")
+        check("chats: no point near the end where two cards compute", "--prompt-cache-tail" not in a1 + a2 and "--prompt-cache-spread" in a1 and "--prompt-cache-spread" in a2, (a1, a2))
+        c, _ = config("--muse", "--chat-cache", "plain")
+        check("refused: --muse --chat-cache", isinstance(c, str) and "--chat-cache does not go with --muse" in c, c)
         for bad in ("some", "0", "-3"):
             c, _ = config("--ram", bad)
             check("refused: --ram " + bad, isinstance(c, str) and "strata" in c, c)
@@ -340,6 +355,12 @@ def main():
               r7.stdout + r7.stderr)
         os.makedirs(d + "/strata/own/build")
         open(d + "/strata/own/build/strata", "w").close()
+        _, a = config("--own")
+        check("chats: an engine of \"strata build\" that does not know the options is started without them", not any(x.startswith(("--prompt-cache", "--conversation-cache-min")) for x in a), a)
+        with open(d + "/strata/own/build/strata", "wb") as f:
+            f.write(b"\x7fELF unknown argument\0--prompt-cache-spread\0--prompt-cache-tail\0--conversation-cache-min-tokens\0")
+        _, a = config("--own")
+        check("chats: one that knows them gets them", "--prompt-cache-spread" in a and "--prompt-cache-tail" in a and opt(a, "--conversation-cache-min-tokens") == "2048", a)
         r = strata("tune", "--own", "--tokens", "8", "--fill", "0", BIG="1")
         check("tune --own on an RTX 3060: keeps the fork kernels that are faster, only those", r.returncode == 0 and "--own" in tuned() and
               "STRATA_HC_Q8_UP32=1" in tuned() and "STRATA_I8_MMA=1" in tuned() and "STRATA_Q8_HOIST" not in tuned() and "table rows read together" in r.stdout,

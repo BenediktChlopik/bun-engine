@@ -22,6 +22,9 @@ run     server on http://127.0.0.1:8080/v1. The fastest card computes the model,
                        is free and gives up when a program needs it) | N (the most used N GiB fixed in RAM, the rest in the file) |
                        all (all fixed in RAM, about 14 GB more: for 32 GB of RAM). With file and N the RAM copy of the window grows
                        with the chat, and parked chats take 2 GiB at most
+        --chat-cache X spread (usual): a chat that your program changed some turns back goes on near the change, not behind the system prompt;
+                       another question behind the same long text reads only its end again; requests under 2048 tokens are not parked.
+                       plain: as Strata does by itself (issue #48)
         --lookup DIR[:DIR]  drafts also from earlier requests and the files of these folders   (first: strata build)
         --lookup-text FILE[:FILE]  and from these texts          --lookup-session   from earlier requests only
         --own          the engine of "strata build" instead of the installed one (with the fork kernels of patches/strata)
@@ -72,11 +75,12 @@ MUSE_FILES = {"Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": ("GSQ-RCO-IQ3_XXS", "
 MUSE_KV = ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0")
 QWEN_KV = ("int8", "q4_0", "fp16")  # k8v4: less than half the speed once old context is in RAM
 QWEN_ONLY = ("helpers", "experts", "vocab", "small_draft", "draft_q4", "kv_resident", "split", "pipeline", "tokens", "fill", "quick", "fresh", "dflash2",
-             "lookup", "lookup_text", "lookup_session", "own", "label", "ram", "prefill", "prompt")  # options that --muse does not take
+             "lookup", "lookup_text", "lookup_session", "own", "label", "ram", "prefill", "prompt", "chat_cache")  # options that --muse does not take
 EXPERTS_GIB = 14  # UD-IQ3_XXS, all of them
 DOWNLOAD_GB = 28  # both files of UD-IQ3_XXS
 SMALL_CARD = 8192  # MiB: an RTX 2060 or GTX 1660 has 6144
 CHATS_MIB = 2048  # parked chats in RAM, about 150,000 tokens with --kv int8. Strata alone takes 40 % of the free RAM, up to 8 GiB
+SIDE = 2048  # tokens: a shorter request (a title, a summary that a program asks for itself) is not parked, so it cannot push a long chat out
 KV_BYTES = {"int8": 1056, "q4_0": 576, "fp16": 2112}  # per token and layer (13 of them), terminal/strata_control/vram_fit.py
 # engine, settings and data stay in our folder, also next to another Strata on this PC
 ENV = dict(os.environ, XDG_CONFIG_HOME=STATE + "/config", XDG_DATA_HOME=STATE + "/share")
@@ -247,6 +251,7 @@ def options(muse=False):
     ap.add_argument("--own", action="store_true")
     ap.add_argument("--label", default="")
     ap.add_argument("--ram", default="file")
+    ap.add_argument("--chat-cache", default="spread", choices=("spread", "plain"))
     return ap
 
 
@@ -326,6 +331,33 @@ def other_reading(name):
     return "long prompts piece by piece (as on a GTX 16)", {"STRATA_PREFILL_LAYER_MAJOR": "0"}
 
 
+def knows(exe, option):
+    """does this engine take the option? An engine of "strata build" is asked, as Strata's server asks its own; the installed one is the recorded release, which does"""
+    try:
+        with open(exe, "rb") as f:
+            return option.encode() in f.read()
+    except OSError:
+        return True
+
+
+def chat_options(a, exe):
+    """engine options that keep more of a chat when its program changes what it sent before; none with --chat-cache plain. Options behind "--" win.
+    From the server log of a user's GTX 1660 (issue #48), where reading a chat again takes minutes. Strata's own options, off there unless asked; not run by us.
+    --prompt-cache-spread: eleven times in 4.8 hours a chat of 41,000 to 130,000 tokens came back with only its first 16,896 tokens known, a third of all
+        the reading. Strata keeps 6 points to go on from, the first one and the 5 used last. A program that changes something further back than those 5
+        (cuts old tool output, replaces a turn that it interrupted) is left with the first one. Spread back from the end, the same 6 take the same RAM, and
+        a change N tokens back reads about N again (docs/DETAILS.md there).
+    --prompt-cache-tail: one more point near the end of a long prompt. Another question behind the same text read its last 9,400 tokens again there, 64 s
+        each time. On one card only (docs/PROMPT_CACHE_TAIL.md there); it is the first point to go when the 6 are full.
+    --conversation-cache-min-tokens: requests of some hundred tokens ran between the turns (titles, summaries). They take none of the places for parked chats"""
+    if a.chat_cache == "plain":
+        return {}
+    change = {"--prompt-cache-spread": True, "--conversation-cache-min-tokens": SIDE}
+    if not a.split and not a.helpers.startswith("peer:"):
+        change["--prompt-cache-tail"] = True
+    return {k: v for k, v in change.items() if k not in a.extra and knows(exe, k)}
+
+
 def ram_options(a):
     """(engine options, environment) that leave the RAM to other programs; nothing with --ram all. Options behind "--" win"""
     if a.ram == "all":  # Strata's own way: a page-locked copy of all experts, the whole window locked from the start
@@ -397,6 +429,7 @@ def configure(base, a, gpus):
     if lookup:
         import strata_lookup
         env.update(strata_lookup.store_env(a, cfg.get("tokenizer")))
+    change.update(chat_options(a, cfg.get("exe") or ""))
     env.update(x.split("=", 1) for x in a.set)
     if env:
         cfg["env"] = env
@@ -528,6 +561,9 @@ def run(argv):
     say("window  : %d tokens%s" % (a.ctx, ", %s of them on the card, older ones in RAM" % option(cfg["args"], "--kv-resident") if option(cfg["args"], "--kv-resident") else ""))
     if cfg.get("env", {}).get("STRATA_PREFILL_LAYER_MAJOR") == "0" and "STRATA_PREFILL_LAYER_MAJOR=0" not in a.set:
         say("prompts : read piece by piece, long ones too (a GTX 16; Strata's own way, layer by layer from two pieces on: --set STRATA_PREFILL_LAYER_MAJOR=1)")
+    if "--prompt-cache-spread" in cfg["args"] and "--prompt-cache-spread" not in a.extra:
+        say("chats   : the points to go on from are spread over a chat%s; requests under %d tokens are not parked (Strata's own way: --chat-cache plain)"
+            % (", one more near the end of a long prompt" if "--prompt-cache-tail" in cfg["args"] else "", SIDE))
     say("ram     : " + ram_text(a))
     if ram_gib() < 24:
         say("warning : %.0f GB of RAM; the experts take %d GB, what does not fit is read from the SSD (offloading, slower)" % (ram_gib(), EXPERTS_GIB))
