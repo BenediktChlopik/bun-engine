@@ -675,7 +675,9 @@ def tune_all(argv):
     a, first = start_config(argv)
     card = opening(a, first)
     if card[2] <= R.SMALL and usual_options(a, card) and not a.chunk and not any(x == "--chunk" or x.startswith("--chunk=") for x in first["extra"]):
-        if os.environ.get("TUNE_START") != "engine":  # the tests: their stand-in's speeds are made for the engine's usual start
+        # That PC had 31 GiB of RAM. With less, a part of the model lies on the SSD and every piece of a prompt reads it again, so smaller pieces cost more
+        # there: both 16 GB PCs that were measured read faster with bigger ones (issue #45, 218 -> 275 tok/s; qwen4-gtx1660). Then "rusting run"'s own start
+        if os.environ.get("TUNE_START") != "engine" and R.ram_gib() >= R.FEW_RAM:  # the tests: their stand-in's speeds are made for the engine's usual start
             first["args"].update(GREDO)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
     far = 0 if a.quick or min(a.far, a.ctx - 8192) < 80000 else min(a.far, a.ctx - 8192)
@@ -904,8 +906,11 @@ def tries(t, card, fill):
             t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4})
             if not several:  # the engine does that on one card only
                 t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, OWN_DRAFTS[1])
+    few = R.ram_gib() < R.FEW_RAM  # then the model does not fit the RAM, and what was measured with 31 GiB says less
     if a.quick:
         t.go(LATER[0], env=LATER[1])
+        if few:  # +3 % writing on a GTX 1660 SUPER with 16 GB of RAM (github.com/nicoloproietti/qwen4-gtx1660)
+            t.go(SWITCHES[1][0], env=SWITCHES[1][1])
     else:
         if a.threads is None:
             physical, logical = cores()
@@ -916,7 +921,8 @@ def tries(t, card, fill):
             t.go("CPU: the build for every CPU with AVX2 instead of the one for this CPU (rusting build --any-cpu)", {"--build": "any"})
         if not a.ple_rows:
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
-        t.many([(label, None, env) for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS])
+        # Not with little RAM: what STRATA_NO_PAGEOUT turns off took the first prompt after a restart from 94 to 334 tok/s on another PC, and these tries only see later ones
+        t.many([(label, None, env) for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS if not (few and "STRATA_NO_PAGEOUT" in env)])
         if drafting(t, card) or t.counting:
             t.many([(label, None, env) for label, env in DRAFTS_ON])
             t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)

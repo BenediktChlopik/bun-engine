@@ -347,6 +347,14 @@ with tempfile.TemporaryDirectory() as d:
     check("tune --each: every setting alone, more starts, and the same settings at the end as with several in a start", code == 0 and "these " in out and "these " not in each
           and each.count("\n[") > out.count("\n[") and lots and sorted(tuned().splitlines()[-1].split()) == lots, "%s\n%s\n%s" % (lots, tuned(), each))
 
+    code, few = rusting("tune", "--quick", "--tokens", "8", "--fill", "0", "--fresh", **dict(gredo, RUSTING_RAM_GIB="15.5"))
+    first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
+    check("tune with 16 GB of RAM starts from the bigger pieces that \"rusting run\" sets: the 512 were measured with 31 GiB", code == 0 and "--chunk" not in json.dumps(first)
+          and "512 tokens at once, in a buffer of their own" in few and "experts: change places four times as often" in few, str(first) + few)
+    probe = "import sys; sys.path.insert(0, %r); import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce GTX 1660', 6144), 0); print([r['config']['set'] for r in t.results])"
+    r = subprocess.run([sys.executable, "-c", probe % (ROOT + "/scripts")], capture_output=True, text=True, env=dict(base, RUSTING_RAM_GIB="15.5", RUSTING_DIR=d + "/probe16"))
+    check("... and it does not try to keep the experts in the file cache, which costs the first prompt after a restart there", "STRATA_ADAPT_EVERY" in r.stdout and "NO_PAGEOUT" not in r.stdout, r.stdout + r.stderr)
+
     def clean():
         for f in glob.glob(d + "/state/*"):
             if os.path.isfile(f):

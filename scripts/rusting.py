@@ -68,7 +68,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
        --build any   the second build of "rusting build --any-cpu" instead of the usual one; if it is older than the source, the usual one runs
        bin/bun-engine rusting tune [run options] [--tokens N] [--fill N] [--minutes N] [--each]
-                     on a card of 8 GB or less with a long window it starts from --chunk 512, the best measured on a GTX 1660 (issue #23)
+                     on a card of 8 GB or less with a long window and 24 GB of RAM or more it starts from --chunk 512, the best measured on a
+                     GTX 1660 with 31 GiB of RAM (issue #23); with less RAM from the bigger pieces that "rusting run" sets by itself
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches, keeps what is faster and writes
                      runs/rusting/start-tuned.sh, which "start rusting" uses; also behind a long prompt (--fill, 22500 tokens; 0 = never).
                      What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
@@ -96,7 +97,7 @@ The source is third_party/rustingstrata (a git submodule) with patches/rustingst
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
 It answers under this PC's own names and addresses; another name, such as that of the PC around a container: STRATA_ALLOWED_HOSTS=NAME,NAME.
 The version is 1.9.1 with patches/rustingstrata, never run on a card with them. On a card below 24 GB their switches are set; one of them
-off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660: 28-32 tok/s, prompts 343-366 (issue #23).
+off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660 with 31 GiB of RAM: 28-32 tok/s, prompts 343-366 (issue #23). With 16 GB expect less: the model does not fit the RAM then.
 """
 import argparse
 import ipaddress
@@ -498,7 +499,8 @@ def ram_words(need, spare):
     if spare >= 0:
         return "about %.1f GiB of the model and its window stay in RAM, and only %.1f GiB are left: close other programs before a long chat" % (need, spare)
     return ("about %.1f GiB of the model and its window stay in RAM, %.1f more than this PC has free: the SSD helps out, which is slower and makes speeds jump. "
-            "What helps: closing other programs, no desktop, or a smaller file (bin/bun-engine download UD-IQ2_S: 3 GB less, answers change a little)" % (need, -spare))
+            "What helps: closing other programs, no desktop, a smaller file (bin/bun-engine download UD-IQ2_S: 3 GB less, answers change a little), or one "
+            "model on two PCs, each with its part of it (bin/bun-engine cluster --rusting)" % (need, -spare))
 
 
 def own_names():
