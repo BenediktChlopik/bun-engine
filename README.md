@@ -5465,7 +5465,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5545,6 +5545,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 - **Own engine's server:** a web page open in a browser on the same PC could use the model, read the answers and stop `bun-engine-server`. Not any more ([who may use it](docs/server.md#who-may-use-it)): other PCs now need
   `API_KEY`, a page needs `--cors-origin`. After an update: `build-host`. The request handling was tested, not a run with the real model.
+- **Quality benchmark:** `run_quality_bench.py grade` ran the code that a model wrote with all your rights and with network. Now in a `bubblewrap` jail (`sudo apt install bubblewrap`, in `shell.nix` already);
+  without it `grade` stops, unless `--no-jail` is given ([more](reports/quality-benchmarks.md#8-reproduce)). Tested with all 164 HumanEval+ tasks.
 
 **Research and docs**
 

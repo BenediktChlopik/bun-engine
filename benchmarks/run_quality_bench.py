@@ -22,7 +22,9 @@ Subcommands:
   run      send every item of the chosen tasks to --base-url, one request at a time, streamed. Records go to
            <out>/<label>/<task>.jsonl, one JSON object per item (raw reasoning, answer, tool calls, finish, timing);
            a run resumes where it stopped.
-  grade    grade the records of one or more labels (code runs in a throwaway directory under <out>/sandbox).
+  grade    grade the records of one or more labels. humaneval runs code that the model wrote: in a bubblewrap jail
+           (Linux, package bubblewrap) without network, that sees only Python and can write only to a throwaway directory
+           under <out>/sandbox. Without bwrap it stops; --no-jail runs the code with your rights instead.
   report   accuracy with Wilson 95 % intervals, truncation / loop-abort rates, tokens per answer; --pair A B adds
            the paired comparison (exact McNemar) and the share of identical answers.
 
@@ -56,6 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import types
 import urllib.error
@@ -645,6 +648,15 @@ def grade_bfcl(rec: dict, it: dict) -> dict:
 
 HARNESS = r'''
 import json, math, pickle, sys, copy, time
+try:
+    import resource
+    for name, value in json.loads(sys.argv[4]).items():
+        try:
+            resource.setrlimit(getattr(resource, name), (value, value))
+        except (OSError, ValueError):  # a lower limit is set already
+            pass
+except ImportError:  # Windows
+    pass
 def _poly(xs, x):
     return sum(coeff * math.pow(x, i) for i, coeff in enumerate(xs))
 def is_floats(x):
@@ -668,7 +680,8 @@ if mode == "canon":
     outs, t = [], []
     for inp in inputs:
         t0 = time.perf_counter(); outs.append(fn(*copy.deepcopy(inp))); t.append(time.perf_counter() - t0)
-    pickle.dump({"out": outs, "t": t}, open(sys.argv[3], "wb"))
+    pickle.dump({"out": outs}, open("canon.pkl", "wb"))
+    json.dump(sum(t), open("canon.time.json", "w"))
     sys.exit(0)
 exp = pickle.load(open(sys.argv[3], "rb"))["out"]
 atol0 = job["atol"]
@@ -688,6 +701,72 @@ print("PASS")
 '''
 
 
+# What the code that is graded may use. The memory counts per process, and in the jail it cannot start a second one.
+MEMORY = 4 << 30
+FILE_SIZE = 16 << 20         # of each file it writes, and of what it prints
+CANON_FILE_SIZE = 1 << 30    # the expected outputs, computed by the dataset's own solution
+JAIL_HELP = """The answers to humaneval are programs that the model wrote. They run in a bubblewrap jail, and %s.
+Install it (Debian, Ubuntu: sudo apt install bubblewrap; NixOS: nix-shell in this repository), or, only on a machine where such code
+may do whatever you may do, network included: grade --no-jail"""
+
+
+def python_folders() -> list:
+    """The folders that this Python needs, beyond the system's."""
+    found = [os.path.realpath(x) for x in (sys.base_prefix, sys.base_exec_prefix, os.path.dirname(os.path.realpath(sys.executable)))]
+    return [x for x in dict.fromkeys(found) if x != "/" and not (x + "/").startswith(("/usr/", "/nix/store/", "/bin/"))]
+
+
+def jail(work: Path, readable: list) -> list:
+    """bwrap's command line up to the program: an empty file system with the system's programs, Python and the files of `readable`, all
+    read-only; `work` can be written to. Nothing else is there, so no home folder and no socket of another program either (a socket can be
+    used in a read-only file system too). Own network without a connection, own processes, no privileges; ends with this program."""
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--setenv", "LANG", "C.UTF-8"]
+    for folder in ("/usr", "/nix/store"):
+        args += ["--ro-bind-try", folder, folder]
+    for folder in ("/bin", "/lib", "/lib32", "/lib64"):  # links into /usr, or folders of their own
+        if os.path.islink(folder):
+            args += ["--symlink", os.readlink(folder), folder]
+        else:
+            args += ["--ro-bind-try", folder, folder]
+    args += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--proc", "/proc", "--dev", "/dev"]
+    for path in [*python_folders(), *map(str, readable)]:
+        args += ["--ro-bind", path, path]
+    return args + ["--bind", str(work), str(work), "--remount-ro", "/dev", "--remount-ro", "/", "--chdir", str(work), "--"]
+
+
+def check_jail() -> None:
+    """Stops the program when the jail does not work here."""
+    if not shutil.which("bwrap"):
+        raise SystemExit(JAIL_HELP % "bwrap is not installed")
+    with tempfile.TemporaryDirectory() as folder:
+        p = subprocess.run([*jail(Path(folder).resolve(), []), os.path.realpath(sys.executable), "-I", "-c", "import json, math, pickle"],
+                           capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    if p.returncode:
+        raise SystemExit(JAIL_HELP % ("bwrap does not work here: " + ((p.stderr.strip().splitlines() or ["exit %d" % p.returncode])[-1])[:300])
+                         + "\nSome systems forbid user namespaces to programs without a profile (Ubuntu: kernel.apparmor_restrict_unprivileged_userns).")
+
+
+def run_harness(harness: Path, job: dict, mode: str, work: Path, seconds: float, canon: Path = None, jailed: bool = True) -> tuple:
+    """(exit code, end of what it printed, end of its errors); raises subprocess.TimeoutExpired. What it prints goes to files, because the
+    limit for file sizes then holds for it too: it would fill this program's memory otherwise."""
+    job_file = work / "job.json"
+    job_file.write_text(json.dumps(job), encoding="utf-8")
+    limits = {"RLIMIT_CPU": math.ceil(seconds) + 1, "RLIMIT_AS": MEMORY, "RLIMIT_CORE": 0,
+              "RLIMIT_FSIZE": CANON_FILE_SIZE if mode == "canon" else FILE_SIZE}
+    if jailed:  # outside it would count all processes of the user. The kernel does not hold root to it
+        limits["RLIMIT_NPROC"] = 1
+    command = [os.path.realpath(sys.executable) if jailed else sys.executable, "-I", str(harness), str(job_file), mode, str(canon), json.dumps(limits)]
+    if jailed:
+        command = jail(work, [harness] + ([canon] if canon else [])) + command
+
+    def end(f) -> str:
+        f.seek(max(0, f.seek(0, 2) - 65536))
+        return f.read().decode("utf-8", "replace").strip()
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.run(command, cwd=work, timeout=seconds, stdout=out, stderr=err, stdin=subprocess.DEVNULL)
+        return p.returncode, end(out), end(err)
+
+
 def extract_code(text: str) -> str:
     blocks = re.findall(r"```(?:python|py|Python)?[^\n]*\n(.*?)```", text, re.S)
     if blocks:
@@ -695,7 +774,7 @@ def extract_code(text: str) -> str:
     return text
 
 
-def grade_humaneval(rec: dict, row: dict, sandbox: Path, timeout_s: float) -> dict:
+def grade_humaneval(rec: dict, row: dict, sandbox: Path, timeout_s: float, jailed: bool = True) -> dict:
     code = extract_code(rec.get("content") or "")
     if not code.strip():
         return {"correct": False, "detail": "no code"}
@@ -707,30 +786,25 @@ def grade_humaneval(rec: dict, row: dict, sandbox: Path, timeout_s: float) -> di
     canon_prog = row["prompt"] + row["canonical_solution"]
     inputs = row["base_input"] + row["plus_input"]
     sandbox.mkdir(parents=True, exist_ok=True)
+    sandbox = sandbox.resolve()
     tag = re.sub(r"\W", "_", row["task_id"])
-    canon_job = sandbox / ("%s.canon.json" % tag)
-    canon_pkl = sandbox / ("%s.canon.pkl" % tag)
+    canon, canon_time = sandbox / ("%s.canon.pkl" % tag), sandbox / ("%s.canon.time.json" % tag)
     harness = sandbox / "harness.py"
     with open(harness, "w", encoding="utf-8", newline="\n") as f:
         f.write(HARNESS)
-    if not canon_pkl.exists():
-        canon_job.write_text(json.dumps({"code": canon_prog, "entry": entry, "inputs": inputs,
-                                         "atol": row["atol"]}), encoding="utf-8")
-        subprocess.run([sys.executable, "-I", str(harness), str(canon_job), "canon", str(canon_pkl)], cwd=sandbox,
-                       check=True, timeout=600, capture_output=True)
-    import pickle
-    t_canon = sum(pickle.load(open(canon_pkl, "rb"))["t"])
-    work = sandbox / ("run_%s_%d" % (tag, os.getpid()))
-    work.mkdir(exist_ok=True)
-    job = work / "job.json"
-    job.write_text(json.dumps({"code": program, "entry": entry, "inputs": inputs, "atol": row["atol"]}),
-                   encoding="utf-8")
-    limit = max(timeout_s, 20 * t_canon + 5)
+    job = {"entry": entry, "inputs": inputs, "atol": row["atol"]}
+    work = Path(tempfile.mkdtemp(prefix="run_%s_" % tag, dir=sandbox))  # all that the jail can write to
+    if not (canon.exists() and canon_time.exists()):
+        code, _, err = run_harness(harness, dict(job, code=canon_prog), "canon", work, 600, jailed=jailed)
+        if code:
+            raise SystemExit("%s: the dataset's own solution did not run: %s" % (row["task_id"], (err.splitlines() or ["exit %d" % code])[-1][:300]))
+        os.replace(work / "canon.pkl", canon)  # only the harness unpickles it: a pickle can run code
+        os.replace(work / "canon.time.json", canon_time)
+    limit = max(timeout_s, 20 * json.loads(canon_time.read_text()) + 5)
     try:
-        p = subprocess.run([sys.executable, "-I", str(harness), str(job), "check", str(canon_pkl)], cwd=work,
-                           timeout=limit, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        ok = p.returncode == 0 and p.stdout.strip().endswith("PASS")
-        detail = "" if ok else (p.stderr.strip().splitlines() or ["exit %d" % p.returncode])[-1][:300]
+        code, out, err = run_harness(harness, dict(job, code=program), "check", work, limit, canon, jailed)
+        ok = code == 0 and out.endswith("PASS")
+        detail = "" if ok else (err.splitlines() or ["exit %d" % code])[-1][:300]
     except subprocess.TimeoutExpired:
         ok, detail = False, "timeout %.0fs" % limit
     shutil.rmtree(work, ignore_errors=True)
@@ -868,6 +942,11 @@ def grade_mmlupro(rec: dict, row: dict) -> dict:
 
 
 def cmd_grade(a) -> None:
+    if any((Path(a.out) / label / "humaneval.jsonl").exists() for label in a.labels):
+        if a.no_jail:
+            print("--no-jail: code that the model wrote runs with your rights and with network", file=sys.stderr)
+        else:
+            check_jail()
     items = load_items(a.items)
     data = Path(a.data_dir)
     rows_he = {json.loads(l)["task_id"]: json.loads(l) for l in gzip.open(data / "HumanEvalPlus.jsonl.gz", "rt",
@@ -898,7 +977,7 @@ def cmd_grade(a) -> None:
                     g = grade_bfcl(r, its[str(r["id"])])
                     g["category"] = its[str(r["id"])]["meta"]["category"]
                 elif task == "humaneval":
-                    g = grade_humaneval(r, rows_he[r["id"]], Path(a.out) / "sandbox", a.timeout)
+                    g = grade_humaneval(r, rows_he[r["id"]], Path(a.out) / "sandbox", a.timeout, not a.no_jail)
                 elif task == "ifeval":
                     g = grade_ifeval(r, rows_if[r["id"]], data)
                 elif task == "gsm8k":
@@ -1048,6 +1127,7 @@ def main() -> None:
     p = sub.add_parser("grade")
     p.add_argument("labels", nargs="+")
     p.add_argument("--timeout", type=float, default=20)
+    p.add_argument("--no-jail", action="store_true", help="run the model's code for humaneval without bubblewrap, with your rights and network")
     p.set_defaults(func=cmd_grade)
 
     p = sub.add_parser("report")
