@@ -1,8 +1,8 @@
 # The patches for RustingStrata
 
-State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 37 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 38 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](README.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others showed no gain above a noise of 6 to 8 %. **25 to 36 have not run on a real card.** What was checked
+others showed no gain above a noise of 6 to 8 %. **25 to 38 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch) and 31; with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34.
@@ -11,7 +11,7 @@ without one is [below](#what-was-checked).
 - **Only for [`pool talk`](README.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](README.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](README.md#rusting-loops)).
-- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35 and 36 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
+- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](README.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36 and 38 for Qwen4 ([`cluster --rusting`](README.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 
 ```bash
@@ -137,6 +137,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 29 | the engine's `--rpc HOST:PORT`, and `rpc-worker` on the other PC | a second PC computes the first layers of Qwen4, so each PC holds only its part of the model in RAM and on its card. 1.9.1 refuses this for Qwen4 | the same bits as with the same layers on a second card of one PC |
 | 35 | `STRATA_RPC_AHEAD=1`, `STRATA_RPC_EXIT=1` and `STRATA_RPC_HISTORY=1`, set by `rusting run --rpc HOST:PORT` | while a prompt is read, the other PC computes the next piece while this one computes the one before: both cards work at the same time. In 1.9.1 each waits for the other. The first of them also gets the tokens in place of their vectors, so less crosses the network. The server ends when the other PC is lost, instead of failing every later request. And a next turn starts where the history ended and reads only the last reply again; 1.9.1 keeps the reply instead, and reads the whole chat again whenever the next prompt words it differently, as after thoughts | the same bits, with the switches and without |
 | 36 | the engine's `--parallel N` with `--rpc`, set by [`cluster --rusting --users N`](README.md#qwen4-as-one-model-on-two-pcs) | several chats on two PCs, which 1.9.1 refuses. While two or more write, one PC computes the step of one half of the chats and the other PC the other half's, so both cards work all the time. A chat that writes alone goes through one PC after the other, and none drafts | the same bits |
+| 38 | `STRATA_RPC_GUESS=auto`, set by `cluster --rusting --users 1` and `rusting run --rpc` with one chat; `1`: always | one chat keeps both PCs busy: while one computes a token, the other computes its layers for the token that the draft head expects next, and takes it back if it was wrong. `auto` measures it against the usual drafts and stays with what is faster | those without drafts |
 
 **DeepSeek V4.1 Flash**
 
@@ -231,6 +232,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **34:** three turns of a chat with thinking on the server with the tiny model ([`run.py turns`](tests/standin_cuda/run.py)). For a program that sends the thinking back, the second turn read 50 of 188 tokens: only the new message and the marks
   around it. Without the patch it read 90, because it read the whole short reply again. Over the Messages API: 49 instead of 89. For a program that leaves the thinking out, with `--keep-thinking`: 50 instead of 72. With `--parallel 4` the same numbers. A tool call with its arguments out of order was tried with the server's own functions and Qwen4's template, over both APIs.
 
+- **38: not compiled yet, nothing of it has run.** The test is written: `qwen4_rpc_guess` in the engine's `tests/rpc.rs`, with right and wrong guesses, a saved state beside a guess and changes between guesses and drafts.
 - **37:** the files by themselves: a chat that goes on after a restart, at every kind of length, from a shorter state in RAM, with a changed message, behind a shared system prompt; the limit of the folder; damaged, cut and missing files; a disk that takes no more;
   the replies' tokens after a restart (17 tests of `src/shelf.rs` and `src/replies.rs`, run outside the engine). **What puts them into the engine compiles and has not been run:** neither its test (`cargo test the_shelf_gives_a_chat_back`), nor
   [`run.py restart`](tests/standin_cuda/run.py), nor a card.

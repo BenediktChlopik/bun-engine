@@ -143,6 +143,7 @@ RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KE
 # the history ended, because the other PC cannot hold a reply's state beside it: a reply whose thoughts the next prompt leaves out would
 # make both read the whole chat again (35)
 RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
+RPC_ONE = {"STRATA_RPC_GUESS": "auto"}  # one chat: the other PC computes a guessed token ahead (38), if that is faster than drafts
 SHELF_FREE = 10  # GB of the disk that --shelf does not touch
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
@@ -557,7 +558,7 @@ def start(argv, what):
             mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and size > SMALL, given("--kv-host")).items() if k not in env})
         if rpc:
             mine = {k: v for k, v in mine.items() if k not in RPC_OFF}
-            mine.update({} if a.plain else {k: v for k, v in RPC_ENV.items() if k not in env})
+            mine.update({} if a.plain else {k: v for k, v in dict(RPC_ENV, **(RPC_ONE if many == 1 else {})).items() if k not in env})
         if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
         if not a.plain and qwen and not rpc and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
