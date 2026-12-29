@@ -13,7 +13,7 @@ A real request ends a running task at once: the door hangs up on it, and Rusting
 was written until then is kept ("later show N"), but the task begins from the start the next time: the engine cannot go on with a half answer of a chat.
 The model only writes text here. No command is run, no file of yours is changed, and it gets no tools. An answer can be wrong, as always.
 The list is in runs/later/, one file for each task, readable for you only. A task with --file holds a copy of that text.
-Checked against a stand-in (tests/bantam/later_check.py), not with an engine."""
+Checked against a stand-in (tests/checks/later_check.py), not with an engine."""
 import argparse
 import fcntl
 import http.client

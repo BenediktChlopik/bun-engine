@@ -90,17 +90,17 @@
 - `scripts/` — on Linux everything starts through `bin/bun-engine` with the planners of the 3-bit path (`cluster.py`, `muse.py`, ...). List: [scripts/README.md](scripts/README.md).
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
   (`patches/llama.cpp/LICENSE-0xVirlx`).
-- `scripts/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/bantam/ports_check.py`).
+- `scripts/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/checks/ports_check.py`).
 - `scripts/door.py`, `later.py`, `night.py` — for the time in which nobody asks ([guide](docs/quiet-hours.md)). The door is the only one that knows when somebody last asked: whatever wants to run in quiet times asks
   `door.Quiet` and sends its requests with the header `X-Bun-Engine-Later`, which the door ends when a real one comes. A request is sent a second time only if the engine gave no byte of an answer. `night` has to bring the
-  server back on every way out; `tests/bantam/night_check.py` kills it in the middle.
+  server back on every way out; `tests/checks/night_check.py` kills it in the middle.
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   Servers, engines and commands are declared once (`SERVERS`, `ENGINES`, `@command`). Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
   2026): a new engine is a row of `ENGINES`, not a word like `build-xyz`. The table feeds the rest; parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/web_service.py`).
-- `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
+- `tests/` — Python checks of the launchers and tools (`checks/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - **Security** ([what was found](docs/security.md#security)): a server of ours that stands in front of an engine passes only the API on and says that it forwards, because to the engine it looks like
   the owner at the PC itself; one that asks for no key turns away what is not a program of this PC. All of that is in `scripts/front.py`, once: a new server calls `front.shut()` first in every request, `front.key_name()` for keys and `front.pass_back()` (or sends `front.forwarded()`), and writes none of it again. A program from another PC is run only if the user named that PC (`binaries.trusted`).

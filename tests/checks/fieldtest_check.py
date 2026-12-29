@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """benchmarks/fieldtest.py against a stand-in for bin/bun-engine: what it runs, what a stop, a fault and an update leave. No model or card needed.
 
-usage: python3 tests/bantam/fieldtest_check.py"""
+usage: python3 tests/checks/fieldtest_check.py"""
 import json
 import os
 import socket

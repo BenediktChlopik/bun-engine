@@ -11,7 +11,7 @@ weights, SigLIP or CLIP with real weights, a real robot or its demonstrations, a
 # needs numpy, torch and transformers. Everything on the made-up arm: about 75 minutes on two CPU cores; goes on where it stopped
 python3 research_notes/jepa_vla/jepa_vla.py all
 python3 research_notes/jepa_vla/jepa_vla.py plan              # after "all" or "predictor": the arm goes to what a picture shows
-python3 tests/bantam/jepa_vla_check.py                        # about a minute; without torch only the contract and the planner
+python3 tests/checks/jepa_vla_check.py                        # about a minute; without torch only the contract and the planner
 ```
 
 ## The steps, one at a time

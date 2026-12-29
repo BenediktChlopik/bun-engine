@@ -63,7 +63,7 @@ NOT_OWN = {"STRATA_CACHE_DRAFT": None, SKIP: None}  # another way to draft takes
 # 16384 on everything was slower (issue #39). Here that is a cache for the picked parts; 8192 tokens take 85 MB with --kv q8
 BLOCKS = [("window in RAM: %s MB of it on the card (patch 09)" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("85", "43", "170")]
 # The other settings of the engine that can change the speed on an NVIDIA card with this model; the standard tune tries every one. What is left
-# out, and why, is in LEFT_OUT (tests/bantam/rusting_check.py compares both with the engine's source).
+# out, and why, is in LEFT_OUT (tests/checks/rusting_check.py compares both with the engine's source).
 PROMPTS = [("prompts: experts placed freely after each", {"STRATA_PREFILL_PROTECT": "0"}),
            ("prompts: experts placed after every second piece", {"STRATA_PF_ADAPT": "2"}),
            ("prompts: 96 experts copied ahead of each layer", {"STRATA_STAGE_EARLY": "96"}),

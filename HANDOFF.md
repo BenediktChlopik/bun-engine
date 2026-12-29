@@ -66,7 +66,7 @@ Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/plan.m
 - **RustingStrata bleibt auf 1.9.1.** Der tägliche Job rührt es absichtlich nicht an.
 - **llama.cpp blockiert beim Update?** `python3 scripts/update_engine.py llama.cpp --no-build` nennt den ersten Patch, der klemmt. Danach können weitere klemmen: Bei #42 waren es sechs, gemeldet war einer.
 - **CUDA 12.0 aus Ubuntu reicht nicht:** `hc-fused.cu` bricht dort ab (`__bfloat1622float2`). Mit 13.1 geht es.
-- **`tests/bantam/rusting_check.py` startet den Tuner** mit einer Ersatz-Engine. Wer das nicht will: `rusting run --dry-run` startet nichts.
+- **`tests/checks/rusting_check.py` startet den Tuner** mit einer Ersatz-Engine. Wer das nicht will: `rusting run --dry-run` startet nichts.
 - **`Q4_HOST=0.0.0.0` hat keinen Schlüssel und keine Verschlüsselung,** nur für vertraute Netze. Im Container kennt der Launcher deinen Namen nicht: `STRATA_ALLOWED_HOSTS=NAME`.
 - **Das README ist seit dem 29. Dezember nur noch die erste Seite** (vorher 475 KB, GitHub zeigt höchstens 500 KB). Alles andere steht in `docs/`; alte Links auf README-Abschnitte in Issues landen deshalb oben auf der Seite.
 - Lizenz: Die Zeile „Uses RustingStrata by Vasyl Trefilov.“ und `LICENSE-RustingStrata` bleiben in jeder Kopie.

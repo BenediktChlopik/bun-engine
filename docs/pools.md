@@ -102,7 +102,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
-- Not tested: real GPUs, boards and models. Check: `python3 tests/bantam/pools_check.py` and `cli_check.py` (stand-in servers).
+- Not tested: real GPUs, boards and models. Check: `python3 tests/checks/pools_check.py` and `cli_check.py` (stand-in servers).
 
 ### Add, load, unload and swap models while the pool runs
 With [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.

@@ -26,7 +26,7 @@ d = tmp.name
 os.makedirs(d + "/rusting")
 port, front = Engine().port, Engine().port  # two free ones
 env = dict({k: v for k, v in os.environ.items() if k not in ("QUANT_NAME", "RUSTING_BIN")}, BUN_ENGINE_STATE=d + "/state", RUSTING_DIR=d + "/rusting", STANDIN=d, NIGHT_MINUTE="1", USERS_FILE=d + "/none",
-           BUN_ENGINE_LAUNCH=shlex.join([sys.executable, ROOT + "/tests/bantam/quiet_standin.py"]))
+           BUN_ENGINE_LAUNCH=shlex.join([sys.executable, ROOT + "/tests/checks/quiet_standin.py"]))
 TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 
 

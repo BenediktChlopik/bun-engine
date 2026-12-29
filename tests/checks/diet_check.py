@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check of scripts/diet.py without a model: the chat model and the embedding model are stand-ins. python3 tests/bantam/diet_check.py"""
+"""Check of scripts/diet.py without a model: the chat model and the embedding model are stand-ins. python3 tests/checks/diet_check.py"""
 import json
 import os
 import signal

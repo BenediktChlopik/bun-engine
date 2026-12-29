@@ -17,7 +17,7 @@ What it costs: chats that the engine had put aside in RAM are gone after a slice
 SSD). The server starts with the best settings found so far, if you gave none of your own.
 The server is started again whatever happens: at the end, after Ctrl-C, "kill" or an error. Only "kill -9" or a power cut prevents that; the next "night" makes up for
 it. It ends nothing but this server and its own tuning, starts only when you start it, and never with the PC.
-Checked with stand-ins (tests/bantam/night_check.py), not with an engine or a card."""
+Checked with stand-ins (tests/checks/night_check.py), not with an engine or a card."""
 import argparse
 import json
 import os

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """benchmarks/expert_groups.py on a made-up trace whose experts come in hidden fours: does it find them? No model needed.
 
-usage: python3 tests/bantam/expert_groups_check.py [-v]
+usage: python3 tests/checks/expert_groups_check.py [-v]
 """
 import json
 import os

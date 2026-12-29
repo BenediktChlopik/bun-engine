@@ -1,5 +1,5 @@
 """A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
-model.py MAKER OUT.gguf [--hole | --echo]: MAKER is tests/bantam/make_synthetic_model.py, whose functions are reused.
+model.py MAKER OUT.gguf [--hole | --echo]: MAKER is tests/checks/make_synthetic_model.py, whose functions are reused.
 --echo: after word t mostly comes t + 1 (not where t is a multiple of 3), which the draft layer guesses: about two of three drafts are right."""
 import struct, sys, types
 import numpy as np

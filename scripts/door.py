@@ -18,7 +18,7 @@ GET /door: {"engine": "ok" | "loading" | "away" | "busy", "waiting", "running", 
 "later" sends its tasks with the header X-Bun-Engine-Later: such a request never waits here and is ended the moment a real one comes.
 
 It listens on this PC only and answers no web page of another site; with Q4_HOST=0.0.0.0 in the network, and only for the keys of "bun-engine users".
-What it adds is one question to the engine (/health) before each request. Checked against a stand-in (tests/bantam/door_check.py), not against an engine."""
+What it adds is one question to the engine (/health) before each request. Checked against a stand-in (tests/checks/door_check.py), not against an engine."""
 import argparse
 import http.server
 import json

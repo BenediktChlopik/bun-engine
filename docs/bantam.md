@@ -104,7 +104,7 @@ build/bin/ggml-rpc-server -H <LAN address> -p 50052          # on the GPU machin
   layer of transfer time on 1 Gbit/s, or 24 ms per token for 40 layers, before any latency; about 2.5 ms on 10 Gbit/s.
 
 ## What has been tested
-On a random-weight model with the real shapes (`tests/bantam/make_synthetic_model.py`), CPU build of Bantam's llama.cpp:
+On a random-weight model with the real shapes (`tests/checks/make_synthetic_model.py`), CPU build of Bantam's llama.cpp:
 
 | Check | Result |
 |---|---|
@@ -122,10 +122,10 @@ kernels, which round differently from bun-engine's.
 
 ```bash
 # repeat it (12 GB RAM or more for two mock boards; needs numpy and ~26 GB of disk)
-python3 tests/bantam/make_synthetic_model.py /tmp/orig.gguf && python3 scripts/make_trunk_gguf.py /tmp/orig.gguf /tmp/trunk.gguf
+python3 tests/checks/make_synthetic_model.py /tmp/orig.gguf && python3 scripts/make_trunk_gguf.py /tmp/orig.gguf /tmp/trunk.gguf
 python3 -c "import json,random; json.dump([random.randrange(248000) for _ in range(40)], open('/tmp/p.json','w'))"
 build-linux/bun-engine --model /tmp/orig.gguf --tokens-file /tmp/p.json --n-ctx 512 --n-gen 12 --no-stop --trace-out /tmp/ref.trace
-python3 tests/bantam/e2e_check.py --server third_party/bantam/llama.cpp/build/bin/llama-server --plugin build-bantam/libggml-bun-engine.so \
+python3 tests/checks/e2e_check.py --server third_party/bantam/llama.cpp/build/bin/llama-server --plugin build-bantam/libggml-bun-engine.so \
   --trunk /tmp/trunk.gguf --experts /tmp/orig.gguf --tokens /tmp/p.json --trace /tmp/ref.trace
 ```
 
@@ -147,7 +147,7 @@ Checked with simulated boards (`test_board_guard`); the mock's faults: `--fpga-m
 ## Draft head (MTP)
 
 `bin/bun-engine run --quant UD-IQ3_XXS --mtp` adds llama.cpp's `--spec-type draft-mtp` (one token per step, `MTP_N` to change) and
-puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `tests/bantam/mtp_check.py` checks with simulated
+puts the draft layer's experts (blk.40) on the boards. Untested on hardware; `tests/checks/mtp_check.py` checks with simulated
 boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 
 ## Cluster: several GPUs + the boards
@@ -183,7 +183,7 @@ boards that the greedy tokens stay those of llama.cpp alone, up to near ties.
 Second machine: `bin/bun-engine llama build --rpc` on both, `worker <LAN address>` there, `cluster --rpc <LAN address>:50052` here. RPC has no
 login and no encryption: trusted LAN only, and block the port in the firewall for everyone else.
 
-Tested with `tests/bantam/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
+Tested with `tests/checks/cluster_check.py`: two CPU RPC servers in place of the GPUs, one mock board or (`--cache`) the shared cache, all on one machine. No draft was accepted
 (random weights), and pinned loading (`-lm none`) did not fit the test machine. Real GPUs, CUDA
 over RPC and a real network are untested.
 
@@ -213,7 +213,7 @@ Within one token the boards can only save expert time: GPU and boards take turns
 - **Stopping:** Ctrl-C stops both; if one server ends, the other is stopped too.
 - **Measuring:** `bench URL --with URL2` measures each server alone and then both at once.
 
-Tested with stand-in servers only (`tests/bantam/dual_check.py`).
+Tested with stand-in servers only (`tests/checks/dual_check.py`).
 
 ## Tuning (`bin/bun-engine llama tune`)
 Starts `cluster` with one change after another and keeps a change if generation gets at least 2 % faster (`--ub`: if the prompt gets 10 %
@@ -227,7 +227,7 @@ engine only, instead of `--mtp`. It sits on the main GPU and takes its VRAM from
 only: neither the real draft model nor the download has been tried.
 
 ### Which combinations work (`bin/bun-engine cluster`)
-From the launcher's command lines (`tests/bantam/spec_matrix_check.py --table`, stand-in binaries, two 6 GB GPUs) and the engine's source.
+From the launcher's command lines (`tests/checks/spec_matrix_check.py --table`, stand-in binaries, two 6 GB GPUs) and the engine's source.
 No GPU or board was involved. "Boards" means `CARDS` of 1 or more.
 
 | Engine | Draft | `--experts` | Without boards | With boards |
@@ -289,7 +289,7 @@ GPU graph is off while recording: slower, and not a speed measurement. Every sta
 
 Check first: `sim FILE --cache <the server's --moe-cache-mib>MiB --policies engine --skip 0` should give the hit rate that the server logs when it
 stops (`llama_moe_cache: ... hits =`, needs `-lv 4`). If not, the cache lent layers to the compute buffer (log: `moved N layers`); the trace does not say so.
-At least 4,000 tokens per trace, better 10,000. `tests/bantam/cache_sim_check.py` tests the simulator without a model.
+At least 4,000 tokens per trace, better 10,000. `tests/checks/cache_sim_check.py` tests the simulator without a model.
 
 **Groups of four for the boards:** a board job computes the down matrix of a whole group of four experts, by default experts 0-3, 4-7, ...
 Experts that are chosen together can share a group instead:
@@ -298,7 +298,7 @@ Experts that are chosen together can share a group instead:
     BUN_ENGINE_EXPERT_GROUPS=$PWD/runs/groups.json bin/bun-engine cluster       # or any other Qwen run with boards
 
 The script reports, on tokens it held out, how many groups a token touches compared with today's layout and with random groups; the fewer,
-the fewer down matrices the boards compute. Tested on a mock board and on made-up traces (`tests/bantam/expert_groups_check.py`); the gain on
+the fewer down matrices the boards compute. Tested on a mock board and on made-up traces (`tests/checks/expert_groups_check.py`); the gain on
 real traces has not been measured. Outputs stay the same up to rounding (`test_kquant_experts`).
 
 ## Several users (`bin/bun-engine serve`)
@@ -311,7 +311,7 @@ real traces has not been measured. Outputs stay the same up to rounding (`test_k
 - **Gate:** keys in `runs/bantam/users.txt`; only the OpenAI and Anthropic generation paths, `/v1/models` and `/health` are open, because
   `/slots` shows the chats of others. No web page.
 - **Above 8 tokens per step** (users x (1 + draft)) the newer engine leaves its fast expert lookup; `cluster` prints a note.
-- **Tested:** `tests/bantam/users_check.py`; with `--bin` and `--model` also the time split on a CPU (55 % against 12 % of the speed kept with
+- **Tested:** `tests/checks/users_check.py`; with `--bin` and `--model` also the time split on a CPU (55 % against 12 % of the speed kept with
   two answers and one prompt; two thirds would be ideal). `cluster_check.py --users 2`. Not on a GPU.
 
 ## The host's part of the time

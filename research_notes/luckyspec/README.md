@@ -50,7 +50,7 @@ differ slightly (UD-Q4_K_XL, RTX 5090); only rank 7 was measured.
 | `profiler/events.schema.json` | one routing event per line, for a later engine hook |
 | `results/baseline/` | results go here; raw traces stay out of git |
 
-Test: `python3 tests/bantam/luckyspec_check.py`.
+Test: `python3 tests/checks/luckyspec_check.py`.
 
 ## Measuring on your PC
 

@@ -112,7 +112,7 @@ def prepare(hole):
     echo = not hole and os.environ.get("FK_ECHO") == "1"
     model = OUT + ("/shapes.gguf" if hole else "/echo.gguf" if echo else "/tiny.gguf")
     if not newer(model, HERE + "/model.py"):
-        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/bantam/make_synthetic_model.py", model] + ["--hole"] * hole + ["--echo"] * echo, check=True)
+        subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/checks/make_synthetic_model.py", model] + ["--hole"] * hole + ["--echo"] * echo, check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=OUT, STRATA_NVRTC=OUT + "/libnvrtc.so", XDG_CACHE_HOME=OUT + "/cache", FK_SRC=HERE, FK_CACHE=OUT + "/cache")
     return model, env
 

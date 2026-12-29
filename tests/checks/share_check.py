@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check of scripts/share.py and scripts/remote.py without a card or a model: a pool, another PC that lends its card, and somebody who starts a game
-there. Both PCs are this one; nvidia-smi and the engines are stand-ins. python3 tests/bantam/share_check.py"""
+there. Both PCs are this one; nvidia-smi and the engines are stand-ins. python3 tests/checks/share_check.py"""
 import json
 import os
 import signal

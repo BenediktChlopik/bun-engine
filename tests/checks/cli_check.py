@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bin/bun-engine against stand-in servers: start, status, logs, stop, the pool with several models, and what it must not do.
-No model, GPU or board needed. python3 tests/bantam/cli_check.py"""
+No model, GPU or board needed. python3 tests/checks/cli_check.py"""
 import http.client
 import json
 import os

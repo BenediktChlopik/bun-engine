@@ -20,7 +20,7 @@ A wrong guess is not free: the engine has then read text that nobody asked for, 
 to read a part of the chat again from the last state it kept.
 So the server counts: with fewer than half of the last 8 guesses right it stops guessing for 20 tool calls, and GET /ahead (and the line
 at the end) says how long the first word took after right, wrong and no guesses. Only /v1/chat/completions; the Messages API goes through
-unread. Checked against a stand-in server (tests/bantam/read_ahead_check.py), never against the engine: measure before you rely on it."""
+unread. Checked against a stand-in server (tests/checks/read_ahead_check.py), never against the engine: measure before you rely on it."""
 import argparse
 import collections
 import copy

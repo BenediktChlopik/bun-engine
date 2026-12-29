@@ -15,7 +15,7 @@ What the lines mean:
   "CPU work": what the CPU really computed, by the engine's own clock, as a share of the time the prompt or the reply took. The rest of
   its "busy" is waiting for the card. The engine tells it with our patch 41 (STRATA_CPU_STATS=1, which "rusting run" sets; first
   bin/bun-engine rusting build); without, the line is missing.
-Takes a minute or two. Changes nothing. Tried with stand-in servers only (tests/bantam/load_check.py), never on a card.
+Takes a minute or two. Changes nothing. Tried with stand-in servers only (tests/checks/load_check.py), never on a card.
 """
 import argparse
 import json

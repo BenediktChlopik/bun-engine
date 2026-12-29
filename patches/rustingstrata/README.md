@@ -59,7 +59,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
 
 **Checked without a card:** the engine's own tests (694 and 128 passed with all 34 patches, without 12 that need NVIDIA's compiler or a card), every kernel compiled for a GTX 16 and an RTX 20 (NVRTC), the kernels of 06 to 09 run on the
-CPU (`python3 tests/bantam/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
+CPU (`python3 tests/checks/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
 01 to 24 ran on a user's RTX 2060 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 51 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".

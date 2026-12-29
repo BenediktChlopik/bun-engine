@@ -56,7 +56,7 @@ All gains are **[estimate]** for writing with one chat, not additive, and smalle
 - Without a card: record the routing of a few real chats on a CPU run, replay the rules offline and compare misses. This is the cheapest safe test in the list.
 
 **4. BF16 hyper-connections in GSQ-RCO files.**
-- GSQ-RCO files hold these matrices as BF16, Unsloth's UD files as Q8_0 — `research_notes/rustingstrata_three_cards/04-input-speed.md` l. 19. From the shapes (`tests/bantam/make_synthetic_model.py`): 41 layers × 2 × (256 × 8,192 + 8,192 × 260) values = 693 MB in BF16, 368 MB in Q8_0, all read for every token.
+- GSQ-RCO files hold these matrices as BF16, Unsloth's UD files as Q8_0 — `research_notes/rustingstrata_three_cards/04-input-speed.md` l. 19. From the shapes (`tests/checks/make_synthetic_model.py`): 41 layers × 2 × (256 × 8,192 + 8,192 × 260) values = 693 MB in BF16, 368 MB in Q8_0, all read for every token.
 - [code] Patch 30's joined kernels refuse BF16: `if !self.hc_fuse || up.ty != GgmlType::Q8_0 …{ return Ok(false); }` (`cuda/mod.rs` l. 3097), `!Self::float_ty(a.ty)` (l. 2322).
 - [estimate] 325 MB less to read at the GTX 1660's 192 GB/s is 1.7 ms of about 31 ms (5 %); the room holds about 270 more experts of that file (+16 %, about 4 points more hits, 1 ms). RTX 2060 (336 GB/s): about half of the first part. Patch 30 starts to work on top.
 - It matters because README names this 15.5 GB file as the thing to try with 16 GB of RAM. It does nothing for UD-IQ3_XXS. The type should be read from the downloaded header first; if the file already has Q8_0, drop this point.

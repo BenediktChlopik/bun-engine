@@ -68,7 +68,7 @@ bin/bun-engine math connect                                # the lines for openc
   Qwen4 after thinking, Qwen4 with the tool. SymPy marks all answers the same way; three of the integrals are ones that SymPy misses. It names how many are right and the seconds a question, and says whether to connect the tool. It changes no
   setting. Up to about 40 minutes at 30 tok/s (calculated); a run that is stopped goes on where it was. Left out with `--no-math`, `--quick`, `--minutes`, or without `math setup`.
 
-**Not tried yet:** the real Func-JEPA. Its weights could not be fetched where this was written, so `math setup` was not run there either; its place was taken by a stand-in that makes right and wrong proposals (`tests/bantam/math_check.py`).
+**Not tried yet:** the real Func-JEPA. Its weights could not be fetched where this was written, so `math setup` was not run there either; its place was taken by a stand-in that makes right and wrong proposals (`tests/checks/math_check.py`).
 SymPy, the checks and the tool server ran for real; Qwen4 has not called the tool yet. Func-JEPA: MIT licence, © 2026 Alejandro Moreno Arcas ([paper](https://arxiv.org/abs/2611.19542)).
 
 ## Speech (text to speech)

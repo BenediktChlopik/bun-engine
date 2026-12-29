@@ -4,7 +4,7 @@ No model, GPU or board is needed; stand-ins take their place. The command that r
 
 | Folder | What is checked |
 |---|---|
-| [`bantam/`](bantam) | the command line, the pool, the launchers, the tuning and measuring tools, embeddings, speech, LoRA, the research prototypes |
+| [`checks/`](checks) | the command line, the pool, the launchers, the tuning and measuring tools, embeddings, speech, LoRA, the research prototypes |
 | [`ternary/`](ternary) | ternary GGUF models |
 | `engines_check.py`, `update_engine_check.py` | fetching, patching and updating the engines, with small made-up repositories |
 | `strata_f16_check.py`, `strata_tu11x_check.py` | two Strata patches for the GTX 16, computed on the CPU |
@@ -20,12 +20,12 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure fieldtest rusting rusting_cluster qwen4_files rusting_kernels read_ahead door later night ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure fieldtest rusting rusting_cluster qwen4_files rusting_kernels read_ahead door later night ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/checks/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 50); "rest": chats that leave the RAM (51)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
-python3 tests/bantam/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (the engine of "llama build", numpy)
-python3 tests/bantam/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of "llama build")
-python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
+python3 tests/checks/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (the engine of "llama build", numpy)
+python3 tests/checks/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of "llama build")
+python3 tests/checks/lora_check.py --llama /path/llama.cpp   # the whole LoRA chain with a tiny model: needs a built llama.cpp, torch, transformers, peft, trl
 ```

@@ -156,7 +156,7 @@ Read from the real RustingStrata (a tiny model, simulated card) and the real lla
 ## bun-engine: start, stop, status and a web page
 [`bin/bun-engine`](../bin/bun-engine) is the one command line of the repo. `start` runs a server of the sections above in the background; build and
 download first, as described there. It took over from `scripts/bantam.sh`, which is gone: the commands have the same names (only `model` is now
-`split-model`), and `bun-engine help NAME` explains one. Tried with stand-ins only (`python3 tests/bantam/cli_check.py`), and the background
+`split-model`), and `bun-engine help NAME` explains one. Tried with stand-ins only (`python3 tests/checks/cli_check.py`), and the background
 servers also with llama-server and a tiny model on the CPU; not with a card or a real model file.
 On NixOS run it inside `nix-shell`.
 

@@ -273,7 +273,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **41:** the server with the tiny model on a simulated card of 650 MB, which holds a part of the experts. The build with all 41 patches: with the switch the statistics have both figures; without it they have
   neither, and the record is the one of 1.9.1. Measured in the build before, with 01 to 39 and this patch: one request of 497 prompt tokens and 24 written ones, with `--prefill-cpu`: `cpu_prefill_secs` went from 0.42 to 0.79
   and `cpu_secs` from 0.03 to 0.16; without `--prefill-cpu` `cpu_prefill_secs` stayed at 0 and `cpu_secs` went from 0.03 to 0.19. `rusting load` was tried with a stand-in server that tells these figures and with one that
-  does not ([`load_check.py`](tests/bantam/load_check.py)). Not run: a real card, and the engine's own tests with 41 patches. The patch adds up times that the engine measures anyway and computes nothing else.
+  does not ([`load_check.py`](tests/checks/load_check.py)). Not run: a real card, and the engine's own tests with 41 patches. The patch adds up times that the engine measures anyway and computes nothing else.
 
 - **47:** the tiny model on a simulated card, a window of 768 tokens in 4 bits in RAM. One PC: which blocks stay, that each is there once and that K, V and search keys belong together, a chat put aside and taken back (the same bits), a prompt of two windows
   (`a_chat_outgrows_its_window`). With half of the layers on a worker: the same bits as two cards in one PC for a prompt longer than the window, the next turn, drafts, and two chats that share steps; and a squeeze beside a guess, with the work done while a machine waits (`qwen4_rpc_endless`).
@@ -291,7 +291,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
   kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
 
 - **28:** a synthetic DeepSeek model of five layers on two processes, the first one without the Engram table, gives the logits of one process bit for bit: prompts in pieces, single tokens and a second
-  conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/bantam/rusting_cluster_check.py)).
+  conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/checks/rusting_cluster_check.py)).
   593 of the engine's library tests pass with all 28 patches; those that compile kernels were not repeated, the patch changes none. Two real PCs, a real network and the real model were never tried.
 
 - **29:** the tiny Qwen4 on the simulated GTX 1660, its first layers on a worker ([`run.py test`](tests/standin_cuda/run.py) with the engine's `tests/rpc.rs`): every logit of prompts in several pieces, of chats that go on

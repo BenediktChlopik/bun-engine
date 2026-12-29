@@ -171,7 +171,7 @@ bin/bun-engine pool                                                 # check: "fi
 - **`pool remote qwen off`** ends it. The connection has a key but **no encryption**: only in your own network or through a VPN.
 
 **Speed, estimated:** 54-77 tok/s on the 3060, against 33 tok/s that a user measured on a GTX 1660. **Never run with a real card, a real game or two PCs:** tested with stand-ins for the cards, the
-engines and the game (`python3 tests/bantam/share_check.py`). How fast a real engine leaves the card is not measured; after 3 seconds it is ended by force.
+engines and the game (`python3 tests/checks/share_check.py`). How fast a real engine leaves the card is not measured; after 3 seconds it is ended by force.
 
 ## One build for all PCs
 
@@ -192,7 +192,7 @@ After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on 
 - **What is checked before the old program is replaced:** same commit of the engine and same patches, CPU, and that it starts. A server that runs goes on with the old one until it is started again.
 - **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`llama build --again` makes the plugin). `rusting tune` stays a matter of each PC.
 - **Security:** programs go from one PC to the other. Whoever controls one of them controls the others' engine: only PCs of your own.
-- **Never run between two PCs or with a real engine.** The check with stand-ins for ssh, the compiler and the engine passes (`tests/bantam/binaries_check.py`).
+- **Never run between two PCs or with a real engine.** The check with stand-ins for ssh, the compiler and the engine passes (`tests/checks/binaries_check.py`).
 
 ## DeepSeek V4.1 Flash on two PCs
 

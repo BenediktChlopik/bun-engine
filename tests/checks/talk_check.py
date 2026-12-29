@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bin/bun-engine pool talk with stand-ins for the models: who says what to whom, when it ends, and whether JEPA learns only what is there to
-learn. No GPU, no model. python3 tests/bantam/talk_check.py"""
+learn. No GPU, no model. python3 tests/checks/talk_check.py"""
 import hashlib
 import json
 import os

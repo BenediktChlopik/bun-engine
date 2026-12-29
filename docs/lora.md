@@ -151,6 +151,6 @@ larger coding tasks yourself.
 ## Tests
 
 ```bash
-python3 tests/bantam/lora_check.py                          # data, formats, pairs, switching, comparing (merge needs numpy and --llama)
-python3 tests/bantam/lora_check.py --llama /path/llama.cpp  # also the whole chain: train, convert, load, switch, merge, pairs (some minutes)
+python3 tests/checks/lora_check.py                          # data, formats, pairs, switching, comparing (merge needs numpy and --llama)
+python3 tests/checks/lora_check.py --llama /path/llama.cpp  # also the whole chain: train, convert, load, switch, merge, pairs (some minutes)
 ```
