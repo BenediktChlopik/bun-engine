@@ -382,6 +382,34 @@ with tempfile.TemporaryDirectory() as d:
     probe = "import sys; sys.path.insert(0, %r); import rusting_tune as T; a, c = T.start_config([]); t = T.tries(T.Tries(a, c, 'p', counting=True), (0, 'NVIDIA GeForce GTX 1660', 6144), 0); print([r['config']['set'] for r in t.results])"
     r = subprocess.run([sys.executable, "-c", probe % (ROOT + "/scripts")], capture_output=True, text=True, env=dict(base, RUSTING_RAM_GIB="15.5", RUSTING_DIR=d + "/probe16"))
     check("... and it does not try to keep the experts in the file cache, which costs the first prompt after a restart there", "STRATA_ADAPT_EVERY" in r.stdout and "NO_PAGEOUT" not in r.stdout, r.stdout + r.stderr)
+    more = subprocess.run([sys.executable, "-c", probe % (ROOT + "/scripts")], capture_output=True, text=True, env=dict(base, RUSTING_RAM_GIB="31", RUSTING_DIR=d + "/probe31"))
+    check("... nor the model file in huge pages, which wrote 8.5 instead of 34 tok/s with 15.4 GB (issue 48); with 31 GB it does", "STRATA_HUGEPAGE" not in r.stdout
+          and "STRATA_HUGEPAGE" in more.stdout, r.stdout + more.stdout + more.stderr)
+    check("tune: kernel blocks of 128 are not tried, they cannot be compiled (issue 48)", "'STRATA_GEMM_BK': '32'" in more.stdout and "'STRATA_GEMM_BK': '128'" not in more.stdout, more.stdout)
+    # how a try is judged on a PC whose figures jump (issue 48: 4 GiB of swap in use, the short prompt read at 151 to 384 tok/s whatever was set)
+    probe = """import sys; sys.path.insert(0, %r)
+import rusting_tune as T
+a, first = T.start_config([])
+class Fake(T.Tries):
+    def measure(self, label, c, fill=0, tokens=None, again=0, log=None, then=None):
+        r = dict(zip(("gen", "prompt"), self.script[label][min(again, 1)]), label=label, config=c, fill=fill)
+        self.results.append(dict(r, turn=T.turn(r)))
+        return self.results[-1]
+t = Fake(a, first, "jumps")
+t.script = {"as set up": [(36.0, 300), (33.0, 240)], "two drafts": [(41.0, 235), (42.0, 250)], "lucky": [(50.0, 240), (36.0, 240)], "reads at half": [(60.0, 120), (60.0, 120)]}
+t.steady("as set up", "turn")
+print("spread %%.3f %%.3f" %% (t.spread("gen"), t.spread("prompt")))
+print("drafts", t.go("two drafts", {"--mtp": 2}, **T.WRITES), "lucky", t.go("lucky", {"--threads": 3}, key="gen"), "half", t.go("reads at half", {"--threads": 5}, key="gen"))
+q = Fake(a, first, "quiet")
+q.script = {"as set up": [(36.0, 300), (36.0, 300)], "reads slower": [(40.0, 260), (40.0, 260)], "free": [(40.0, 260), (40.0, 260)]}
+q.steady("as set up", "turn")
+print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}, key="gen"), q.go("free", {"--threads": 5}, **T.WRITES))
+""" % (ROOT + "/scripts")
+    r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=dict(base, RUSTING_DIR=d + "/probe-jumps"))
+    check("tune: how far two runs of one setting are apart is noted for writing and reading each", "spread 1.083 1.200" in r.stdout, r.stdout + r.stderr)
+    check("tune on a PC that jumps: another way to draft is kept for what it writes, a lucky start is not, and reading at half the speed still counts against a gain",
+          "drafts True lucky False half False" in r.stdout, r.stdout + r.stderr)
+    check("tune on a quiet PC: a loss of 13 % in reading still ends a gain in writing, unless the change cannot touch reading", "quiet 1.000 False True" in r.stdout, r.stdout + r.stderr)
 
     def clean():
         for f in glob.glob(d + "/state/*"):

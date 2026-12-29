@@ -69,8 +69,7 @@ KERNELS = [("kernels: wider loads", {"STRATA_GEMV_LOADW": "1"}),
            ("kernels: 512 threads a block", {"STRATA_GEMV_BLOCK": "512"}),
            ("kernels: 4 expert rows a warp", {"STRATA_RPW_MOE": "4"}),
            ("kernels: 2 rows a warp for the other layers", {"STRATA_RPW_DENSE": "2"}),
-           ("kernels: prompts in blocks of 32", {"STRATA_GEMM_BK": "32"}),
-           ("kernels: prompts in blocks of 128", {"STRATA_GEMM_BK": "128"}),
+           ("kernels: prompts in blocks of 32", {"STRATA_GEMM_BK": "32"}),  # 128 does not compile: 0xcc00 bytes of shared memory, 0xc000 is the most (issue #48)
            ("kernels: at least 2 blocks at once on a core", {"STRATA_GEMM_MIN_BLOCKS": "2"}),
            ("kernels: attention for long chats from the first token", {"STRATA_ATT_GQA_MIN": "0"}),
            ("kernels: attention for long chats from 8192 tokens", {"STRATA_ATT_GQA_MIN": "8192"})]
@@ -134,6 +133,9 @@ TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f be
 # Settings that have nothing to do with each other are tried so many in one start (Tries.many). On an RTX 2060 the 105 starts of a full run took
 # 4 hours and about 95 of them changed nothing (issue #45); every start loads the model again (issue #34)
 GROUP = 5
+# Another way to draft where a draft head is on the card already: it changes how fast answers are written and nothing about reading a prompt. So writing
+# is what counts, and the short prompt's reading, the figure that jumps most, cannot speak against it (issue #48: 41 to 43 instead of 36 tok/s were not kept)
+WRITES = {"key": "gen", "free": ("prompt",)}
 LOT = "these %d at once"
 SO_FAR = "so far, the run is not finished"  # in start-tuned.sh while a run goes on or after it was stopped
 # the parts of a prompt piece that STRATA_PF_PROF=1 times (src/gpu_model/pf_prof.rs there), under the names a reader would give them
@@ -259,6 +261,7 @@ class Tries:
         self.saved, self.counting, self.count, self.ended = saved, counting, 0, []
         # deadline: --minutes, as time.time(); cut: it has passed and tries were left out.   kept_now(r): called for every gain that is kept
         self.deadline, self.cut, self.kept_now, self.proven = None, False, None, False  # proven: the settings ran behind a long prompt
+        self.pairs = {}  # {figure: [how far two runs of one setting were apart, as a share]}
         os.makedirs(R.STATE, exist_ok=True)
 
     def say(self, *text):
@@ -301,6 +304,19 @@ class Tries:
         self.best = r
         self.high = {k: max(r[k], 0 if anew else self.high.get(k, 0)) for k in HOLD if k in r} | ({} if anew else {k: v for k, v in self.high.items() if k not in r})
 
+    def twice(self, a, b):
+        """notes for every figure how far two runs of one setting are apart"""
+        for k in set(HOLD) | {"turn"}:
+            if k in a and k in b and max(a[k], b[k]) > 0:
+                self.pairs.setdefault(k, []).append(abs(a[k] - b[k]) / max(a[k], b[k]))
+
+    def spread(self, k):
+        """the factor by which two runs of one setting differ in this figure on this PC: the mean of the pairs seen so far, 25 % at most; before the first
+        pair, the noise of the first two starts. A gain has to be bigger than that, and so has a loss elsewhere (issue #48: on a laptop with 4 GiB of swap
+        in use the short prompt was read at 151 to 384 tok/s whatever was set, and a fixed 3 % or 10 % threw out what read a long prompt 28 % faster)"""
+        got = self.pairs.get(k)
+        return 1 + min(sum(got) / len(got), 0.25) if got else self.noise
+
     def begin(self, key, card=None):
         """the first starts: one that only brings the model from the disk into the file cache, then twice as set up. How far those two are apart
         is what a gain must beat (issue #30: the same settings wrote 22 tok/s after a cold start and 32 later)"""
@@ -321,6 +337,7 @@ class Tries:
             if "error" not in again:
                 a, b = self.best[key], again[key]
                 self.noise = 1 + min(abs(a - b) / max(a, b), 0.1)
+                self.twice(self.best, again)
                 self.keep(self.both(self.best, again), anew=True)
                 self.say("noise   : the same setting twice differs by %.1f %%; smaller gains do not count" % (100 * (self.noise - 1)))
                 if self.noise > 1.05 and not self.counting:  # issue #45: 6 to 8 % with 4 GiB of swap in use; most patches bring less than that
@@ -337,9 +354,10 @@ class Tries:
     def set(self, name):
         return self.best["config"]["set"].get(name)
 
-    def go(self, label, args=None, env=None, key="turn", margin=1.01, offer="", fill=0):
-        """tries a change of the best setting and keeps it if `key` gets better by the margin, twice, and nothing else suffers (HOLD).
-        key "turn": reading and writing together, over one turn of an agent.   offer: why it is only told, never kept"""
+    def go(self, label, args=None, env=None, key="turn", margin=1.01, offer="", fill=0, free=()):
+        """tries a change of the best setting and keeps it if `key` gets better by the margin, twice, and nothing else suffers (HOLD). Both count only
+        beyond what two runs of one setting differ by (spread).   key "turn": reading and writing together, over one turn of an agent.
+        offer: why it is only told, never kept.   free: figures that this change cannot touch, so they do not speak against it"""
         c = self.changed(args, env)
         # Tried already, behind a prompt of the same length (one of 22500 tokens says nothing about the search of a window of 120000)? A lot is no
         # try of its own: once its first half is kept, the lot is the second half on top of it, and that result is read again here, not skipped
@@ -350,11 +368,13 @@ class Tries:
             self.ended.append((label, "failed"))
             self.say("failed: %s" % r["error"])
             return False
-        gains = lambda r: not best or key not in best or r[key] > best[key] * max(margin, self.noise)
-        suffers = lambda r: [k for k in HOLD if k in r and r[k] < self.high.get(k, 0) * HOLD[k]]
-        if best and gains(r) and not suffers(r) and not self.counting:  # one lucky start is not a gain
+        gains = lambda r: not best or key not in best or r[key] > best[key] * max(margin, self.spread(key))
+        suffers = lambda r: [k for k in HOLD if k in r and k not in free and r[k] < self.high.get(k, 0) * HOLD[k] / self.spread(k)]
+        if best and gains(r) and not self.counting:  # one lucky start is not a gain, and one unlucky figure beside it is not a loss
             again = self.measure(label, c, fill, again=1)
-            r = r if "error" in again else self.both(r, again)
+            if "error" not in again:
+                self.twice(r, again)
+                r = self.both(r, again)
         faster, worse = gains(r), suffers(r)
         said = "" if not faster else "   (not kept: slower elsewhere)" if worse else "   (faster, but %s: your choice)" % offer if offer else "   <- best"
         self.say("%s tok/s%s" % (", ".join(TIMES[k] % r[k] for k in TIMES if k in r), said))
@@ -393,9 +413,9 @@ class Tries:
         for lot in lots:
             self.lot(lot, **how)
 
-    def lot(self, lot, key="turn", margin=1.01, offer="", fill=0):
+    def lot(self, lot, key="turn", margin=1.01, offer="", fill=0, free=()):
         if len(lot) == 1:
-            return self.go(lot[0][0], lot[0][1], lot[0][2], key=key, margin=margin, offer=offer, fill=fill)
+            return self.go(lot[0][0], lot[0][1], lot[0][2], key=key, margin=margin, offer=offer, fill=fill, free=free)
         args, env = {}, {}
         for _, a, e in lot:
             args.update(a or {})
@@ -405,11 +425,13 @@ class Tries:
             return
         for name, _, _ in lot:
             self.say("          + " + name)
-        r, best, band = self.measure(label, c, fill), self.best, max(margin, self.noise)
+        r, best, band = self.measure(label, c, fill), self.best, max(margin, self.spread(key))
         apart = lambda r: key in best and not best[key] / band <= r[key] <= best[key] * band
         if "error" not in r and apart(r) and not self.counting:  # one odd start is not a difference
             again = self.measure(label, c, fill, again=1)
-            r = r if "error" in again else self.both(r, again)
+            if "error" not in again:
+                self.twice(r, again)
+                r = self.both(r, again)
         same = "error" not in r and not apart(r)
         self.say("failed: %s   (now in two halves)" % r["error"] if "error" in r else "%s tok/s   (%s)" % (
             ", ".join(TIMES[k] % r[k] for k in TIMES if k in r), "no difference: none of them is tried alone" if same else "a difference: now in two halves"))
@@ -418,7 +440,7 @@ class Tries:
             return
         half = (len(lot) + 1) // 2
         for part in (lot[:half], lot[half:]):
-            self.lot(part, key=key, margin=margin, offer=offer, fill=fill)
+            self.lot(part, key=key, margin=margin, offer=offer, fill=fill, free=free)
 
 
 def by_patch(ended):
@@ -870,7 +892,7 @@ def drafts_again(t, card):
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
         t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, key="gen")
     if not t.counting and (not drafting(t, card) or t.on("--mtp") not in (None, 1)) or t.counting:
-        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, {"STRATA_CACHE_DRAFT": None}, key="gen")
+        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, {"STRATA_CACHE_DRAFT": None}, **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
 
 
 def last_word(t):
@@ -919,14 +941,15 @@ def tries(t, card, fill):
     if alone and a.mtp is None and not (a.fast or a.bridge or a.specfit):
         if one_draft(a, card):  # it starts with one
             t.go("drafts: none", {"--mtp": 0})
+        head = WRITES if one_draft(a, card) else {}  # the draft head is there already: more drafts take no more of the card
         for n in (1, 2) if a.quick else (1, 2, 3):
-            if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}) and n > 1:
+            if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}, **head) and n > 1:
                 break
         if not a.quick:
-            t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"})
-        t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None})
+            t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
+        t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, {"STRATA_SNAP_DRAFTS": None}, **WRITES)
         if not a.quick:
-            t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4})
+            t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, **head)
             if not several:  # the engine does that on one card only
                 t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, OWN_DRAFTS[1])
     few = R.ram_gib() < R.FEW_RAM  # then the model does not fit the RAM, and what was measured with 31 GiB says less
@@ -944,13 +967,14 @@ def tries(t, card, fill):
             t.go("CPU: the build for every CPU with AVX2 instead of the one for this CPU (rusting build --any-cpu)", {"--build": "any"})
         if not a.ple_rows:
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
-        # Not with little RAM: what STRATA_NO_PAGEOUT turns off took the first prompt after a restart from 94 to 334 tok/s on another PC, and these tries only see later ones
-        t.many([(label, None, env) for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS if not (few and "STRATA_NO_PAGEOUT" in env)])
+        # Not with little RAM: what STRATA_NO_PAGEOUT turns off took the first prompt after a restart from 94 to 334 tok/s on another PC, and these tries only see later ones.
+        # Nor the model file in huge pages: with 15.4 GB of RAM it wrote 8.5 instead of 34 tok/s, and the laptop hardly answered meanwhile (issue #48)
+        t.many([(label, None, env) for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS if not (few and ("STRATA_NO_PAGEOUT" in env or "STRATA_HUGEPAGE" in env))])
         if drafting(t, card) or t.counting:
-            t.many([(label, None, env) for label, env in DRAFTS_ON])
+            t.many([(label, None, env) for label, env in DRAFTS_ON], **WRITES)
             t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)
         if t.on("--bridge") or t.on("--spec") or t.counting:
-            t.go("drafts from the text: up to 16 words", env={"STRATA_SNAP_DRAFTS": "16"})
+            t.go("drafts from the text: up to 16 words", env={"STRATA_SNAP_DRAFTS": "16"}, **WRITES)
         t.many([(label, None, env) for label, env in KERNELS_ROUND + SHORT] + [("short messages: word by word below 128 tokens", {"--short": 128}, None)], offer=ROUNDS)
         if in_ram:
             physical, logical = cores()
@@ -992,6 +1016,10 @@ def tries(t, card, fill):
         if "error" in r:
             t.say("failed: %s\nwarning : nothing ran behind the long prompt; see %s/tune.log" % (r["error"], R.STATE))
         else:
+            again = r if t.counting or t.over() else t.measure("the best so far", r["config"], fill, again=1)  # twice: how far reading and writing behind a long prompt jump here
+            if "error" not in again and again is not r:
+                t.twice(r, again)
+                r = t.both(r, again)
             t.keep(r, anew=True)
             t.proven = True
             t.say("%s tok/s" % ", ".join(TIMES[k] % r[k] for k in TIMES if k in r))

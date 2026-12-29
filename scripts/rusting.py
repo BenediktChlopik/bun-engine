@@ -82,6 +82,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      With cards that joined by themselves it first tries each one alone, and later prompts without the CPU's help.
                      What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
                      can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     A gain, and a loss elsewhere, count only beyond what two runs of one setting differ by on this PC; another way to draft is
+                     judged by writing alone. Below 24 GB of RAM the model file in huge pages is not tried (issue #48).
                      Goes through every setting of the engine and of our patches that can matter on this card. Settings that mostly change nothing
                      share a start, five at once, and are tried alone only if that start differs: about 75 starts on a 6 GB card, where one
                      by one would be about 110 (--each). An RTX 2060 took 2.4 minutes a start (issue #45).
