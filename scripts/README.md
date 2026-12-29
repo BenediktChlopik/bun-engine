@@ -24,6 +24,27 @@ These keep their place.
 | [`gpu_driver.sh`](gpu_driver.sh) | checks the NVIDIA driver |
 | [`bun-engine-server.service`](bun-engine-server.service) | a systemd unit for the original engine, to copy and adapt |
 
+## cli
+
+The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the files build on each other: each one only uses those above it.
+
+| Script | Purpose |
+|---|---|
+| [`cli_base.py`](cli/cli_base.py) | where things are, the table of servers (`SERVERS`), which of them run, their addresses; lists the files below |
+| [`cli_build.py`](cli/cli_build.py) | where llama.cpp and the boards' files are, running a program, building |
+| [`cli_run.py`](cli/cli_run.py) | the servers that run in this terminal: `run`, `cluster`, `muse`, `embed`, `worker`, `fpga run` |
+| [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
+| [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
+| [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
+| [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
+| [`cli_pool.py`](cli/cli_pool.py) | the pool file, the pool server, what `status` shows of servers, models and cards |
+| [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
+| [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk` |
+| [`cli_terminal.py`](cli/cli_terminal.py) | the commands that run in this terminal: `rusting`, `llama`, `strata`, `fpga`, `muse`, `download`, `measure`, ... |
+| [`cli_short.py`](cli/cli_short.py) | `get`, `bench`, and what `start`, `stop` and `logs` understand in place of a server's name |
+| [`cli_help.py`](cli/cli_help.py) | the help texts |
+| [`cli_main.py`](cli/cli_main.py) | reads the words and runs the command |
+
 ## launchers
 
 Plan, start and tune an engine.

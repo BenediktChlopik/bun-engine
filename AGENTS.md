@@ -87,8 +87,9 @@
   `tritfabric` is bun-engine's own engine: `host/` (C++20, incl. the vision tower and the plugin that gives llama.cpp the boards), `fpga/` (Arria 10
   matrix core RTL, shell, Quartus project, simulations), Xbyak and `stb_image`.
 - `benchmarks/` — everything that measures, simulates or estimates, and results of single machines. New tools of this kind go here, not into `scripts/`.
-- `scripts/` — what is behind `bin/bun-engine`, one folder per theme: `launchers/` (plan, start and tune an engine), `servers/` (what stands in front of an engine or
-  beside it), `pool/` (several models behind one address), `tools/` (what the others share, and jobs of their own). List: [scripts/README.md](scripts/README.md).
+- `scripts/` — what is behind `bin/bun-engine`, one folder per theme: `cli/` (the tool's own code), `launchers/` (plan, start and tune an engine), `servers/` (what
+  stands in front of an engine or beside it), `pool/` (several models behind one address), `tools/` (what the others share, and jobs of their own).
+  List: [scripts/README.md](scripts/README.md).
   Every name is there once: a script imports another by its plain name, and `scripts/script_folders.py` puts the folders on the import path. At the top of
   `scripts/` is only what something outside this checkout calls by its path (the git hook `engines.py`, the service of `web.py`, the GitHub job
   `update_engine.py`, `binaries.py` on another PC, the shell scripts): those keep their place.
@@ -99,7 +100,10 @@
   `door.Quiet` and sends its requests with the header `X-Bun-Engine-Later`, which the door ends when a real one comes. A request is sent a second time only if the engine gave no byte of an answer. `night` has to bring the
   server back on every way out; `tests/checks/night_check.py` kills it in the middle.
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
-  Servers, engines and commands are declared once (`SERVERS`, `ENGINES`, `@command`). Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
+  The file itself is 18 lines; its code is in `scripts/cli/`, one file per theme, and each file only uses the ones before it (the list is the docstring of
+  `scripts/cli/cli_base.py`). Keep it that way: a helper that two files need goes into the earlier one, never an import backwards.
+  Servers, engines and commands are declared once (`SERVERS` in `cli_base.py`, `ENGINES` in `cli_engines.py`, `@command` in `cli_commands.py` and
+  `cli_pool_commands.py`, the rows of `cli_terminal.py`). `cli_main.py` reads the five files with commands in the order of the help text and of the buttons. Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
   2026): a new engine is a row of `ENGINES`, not a word like `build-xyz`. The table feeds the rest; parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
