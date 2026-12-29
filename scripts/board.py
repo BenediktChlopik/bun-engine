@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine board plan|rank|pack|tune|table [options]: the boards' own server (AitherZeal on board + CPU), fitted to this PC
+"""bin/bun-engine fpga plan|rank|pack|tune|table [options]: the boards' own server (AitherZeal on board + CPU), fitted to this PC
 
   plan    measures the CPU, shows how board and CPU share the work and the expected speed
   rank [FILE ...]   one board: lets the model read some texts (yours, or German, English and code from this repository) and counts which
@@ -120,7 +120,7 @@ def program(name):
     for d in BUILDS:
         if os.access(d + "/" + name, os.X_OK):
             return d + "/" + name
-    raise SystemExit("board: %s is not built: bin/bun-engine build-host" % name)
+    raise SystemExit("board: %s is not built: bin/bun-engine fpga build" % name)
 
 
 def counted():
@@ -164,7 +164,7 @@ def rank(files):
             say("reading  : " + os.path.basename(f))
             if subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode:
                 raise SystemExit("board: that failed: " + shlex.join(cmd))
-    say("counted  : %d prompt and %d answer tokens so far, %s; next: bin/bun-engine board pack" % (*counted(), OWN))
+    say("counted  : %d prompt and %d answer tokens so far, %s; next: bin/bun-engine fpga pack" % (*counted(), OWN))
 
 
 def even(path):
@@ -257,7 +257,7 @@ def corrected(shares, kinds):
 def tune(cards, cpu, cpus, threads, logical):
     plan = json.load(open(IMAGES + "/board.json"))
     if plan["cards"] != cards:
-        raise SystemExit("board: the images in %s are for %d board(s): CARDS=%d bin/bun-engine board pack" % (IMAGES, plan["cards"], cards))
+        raise SystemExit("board: the images in %s are for %d board(s): CARDS=%d bin/bun-engine fpga pack" % (IMAGES, plan["cards"], cards))
     shares, k = plan["shares"], plan["cpu_experts"]
     log = os.path.dirname(IMAGES.rstrip("/")) + "/board-tune.log"
     open(log, "w").close()
@@ -377,7 +377,7 @@ def main():
         raise SystemExit("board: model not found: %s (set MODEL=...)" % MODEL)
     run_pack(shares, k, cpu, cards, hot, IMAGES)
     settings(IMAGES, shares, k, cards, cpu_gbs=gbs, board_cores=len(part))
-    say("ready    : %s; next: bin/bun-engine board tune, then CARDS=%d bin/bun-engine dual --strata" % (IMAGES, cards))
+    say("ready    : %s; next: bin/bun-engine fpga tune, then CARDS=%d bin/bun-engine dual --strata" % (IMAGES, cards))
 
 
 if __name__ == "__main__":

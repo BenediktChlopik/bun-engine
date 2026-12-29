@@ -5,7 +5,7 @@ usage: bin/bun-engine tandem MODEL.gguf [--ctx N] [--tokens N] [--port N] [-- op
 
 The same build holds both: llama-server (llama.cpp's defaults) and tandem-server (tandem.cpp's, its own defaults for what you do
 not set). One server runs at a time. Answers are greedy, so a difference is a difference in the arithmetic. Build first:
-bin/bun-engine build. Nothing here has been run on a GPU yet.
+bin/bun-engine llama build. Nothing here has been run on a GPU yet.
 """
 import argparse
 import json
@@ -31,7 +31,7 @@ def run(name, a, more):
     """(prompt tok/s, answer tok/s, answers) of one server, or None when it does not come up"""
     exe = (os.environ.get("Q4_BIN") or ROOT + "/runs/llama.cpp/build/bin") + "/" + name
     if not os.path.isfile(exe):
-        raise SystemExit("tandem: %s is missing: bin/bun-engine build" % exe)
+        raise SystemExit("tandem: %s is missing: bin/bun-engine llama build" % exe)
     log = "%s/runs/tandem-%s.log" % (ROOT, name)
     os.makedirs(ROOT + "/runs", exist_ok=True)
     url = "http://127.0.0.1:%d" % a.port

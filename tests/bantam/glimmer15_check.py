@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as d:
     for f in [G.MODEL] + [G.MODELS + "/packed-int4/" + x for x in G.TOKENIZER]:
         open(f, "w").close()
     r = said(["--dry-run"])
-    check("without the engine it says how to build it", "build-glimmer15" in r, r)
+    check("without the engine it says how to build it", "glimmer15 build" in r, r)
     open(G.RUNNER, "w").close()
     r = said(["--dry-run"])
     check("the RTX 30 card, 256K, no draft model, a 12 GB budget", all(x in r for x in

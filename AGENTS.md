@@ -89,7 +89,8 @@
   (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `scripts/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/bantam/ports_check.py`).
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
-  Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
+  Servers, engines and commands are declared once (`SERVERS`, `ENGINES`, `@command`). Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
+  2026): a new engine is a row of `ENGINES`, not a word like `build-xyz`. The table feeds the rest; parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/web_service.py`).
@@ -120,7 +121,7 @@
   writes: do not promise more.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
-- **One PC compiles, all PCs of the pool use it** (the user's wish of 29 December 2026): `rusting build`, `build` and the starts do it by themselves (`scripts/binaries.py`); no command of its own for it. A build has a note beside it with the hash of the recorded
+- **One PC compiles, all PCs of the pool use it** (the user's wish of 29 December 2026): `rusting build`, `llama build` and the starts do it by themselves (`scripts/binaries.py`); no command of its own for it. A build has a note beside it with the hash of the recorded
   commit and our patches; another PC takes it only if its own repository gives the same hash, its CPU knows the instructions and the program starts there. A new way to compile RustingStrata
   or llama.cpp has to drop the note first and write it after success.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."

@@ -29,7 +29,7 @@ BIN="${BIN:-$ROOT/build-linux/bun-engine-server}"
 PRIORITY="${PRIORITY:-high}"; NUMA="${NUMA:-auto}"; EXTRA_ARGS="${EXTRA_ARGS:-}"
 phys_cores() { lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l; }
 PREFILL_THREADS="${PREFILL_THREADS:-$(nproc)}"
-# bin/bun-engine board tune notes there whether all logical CPUs are faster than one thread per core
+# bin/bun-engine fpga tune notes there whether all logical CPUs are faster than one thread per core
 if [[ -z "${THREADS:-}" ]] && grep -q '"all_threads": true' "$FPGA_IMAGES/board.json" 2>/dev/null; then THREADS="$PREFILL_THREADS"; fi
 THREADS="${THREADS:-$(phys_cores)}"
 
@@ -60,7 +60,7 @@ esac
 
 running && { echo "already running (pid $(cat "$STATE"))"; exit 0; }
 [[ -f "$MODEL" ]] || { echo "model not found: $MODEL (set MODEL=...)"; exit 2; }
-[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build it with: bin/bun-engine build-host)"; exit 2; }
+[[ -x "$BIN" ]] || { echo "binary not found: $BIN (build it with: bin/bun-engine fpga build)"; exit 2; }
 
 use_fpga=0; BDF=""; live=--fpga
 if [[ "$BACKEND" == mock ]]; then use_fpga=1; BDF=simulated; live=--fpga-mock
@@ -77,14 +77,14 @@ args=(--model "$MODEL" --host "$HOST" --port "$PORT" --alias "$ALIAS" --n-ctx "$
       --threads-prefill "$PREFILL_THREADS" --spec-ngram "$SPEC_K" --reasoning-effort "$EFFORT"
       --cache-dir "$ROOT/runs/server-cache" --cache-max-gb "$CACHE_GB" --priority "$PRIORITY")
 [[ -n "$API_KEY" ]] && args+=(--api-key "$API_KEY")
-# which experts are used on this PC: "bin/bun-engine board pack" puts those on the board
+# which experts are used on this PC: "bin/bun-engine fpga pack" puts those on the board
 if [[ "$("$BIN" --help 2>&1 || true)" == *--expert-counts* ]]; then args+=(--expert-counts "${EXPERT_COUNTS:-$ROOT/runs/oracle/hotness_own.json}"); fi
 export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.hugetlb=1}"  # large tables in 2 MB pages (glibc 2.35 or newer, ignored before)
 if (( use_fpga )); then
   if (( GPU )); then args+=(--gpu --gpu-weight "$GPU_WEIGHT"); fi
   if (( CARDS > 1 || GPU )); then args+=("$live" --fpga-cards "$CARDS" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 0 --fpga-chunks 32 --fpga-prefill off)
   else args+=("$live" --fpga-images "$FPGA_IMAGES" --fpga-moe-host-share 4 --fpga-chunks 32 --fpga-prefill auto); fi
-  # what "bin/bun-engine board pack / tune" found for this PC, one argument per line; later options win
+  # what "bin/bun-engine fpga pack / tune" found for this PC, one argument per line; later options win
   if [[ -f "$FPGA_IMAGES/server.args" ]]; then mapfile -t fitted < "$FPGA_IMAGES/server.args"; args+=("${fitted[@]/#@/$FPGA_IMAGES}"); fi
 fi
 (( use_gpu_only )) && args+=(--gpu --gpu-share "${GPU_SHARE:-auto}")

@@ -69,6 +69,7 @@ def main():
         print("[%s] %s" % ("PASS" if ok else "FAIL", name))
 
     sys.dont_write_bytecode = True
+    sys.path.insert(0, SCRIPTS)  # dual.py takes ports.py from there
     spec = importlib.util.spec_from_file_location("dual", SCRIPTS + "/dual.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)

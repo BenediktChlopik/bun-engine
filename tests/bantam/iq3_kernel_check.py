@@ -120,7 +120,7 @@ def cut(text, name, path):
     """the text of a static function"""
     m = re.search(r"^(?:template <[^\n]*>\n)?static [^\n;]*\b%s\(" % name, text, re.M)
     if not m:
-        raise SystemExit("%s has no %s: is llama.cpp patched? (bin/bun-engine build)" % (path, name))
+        raise SystemExit("%s has no %s: is llama.cpp patched? (bin/bun-engine llama build)" % (path, name))
     depth = 0
     for i in range(text.index("{", m.end()), len(text)):
         depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -135,7 +135,7 @@ def main():
     a = ap.parse_args()
     src = a.llama + "/ggml/src"
     if not os.path.isfile(src + "/ggml-cuda/mmvq.cu"):
-        raise SystemExit("no llama.cpp in %s (bin/bun-engine build, or --llama DIR)" % a.llama)
+        raise SystemExit("no llama.cpp in %s (bin/bun-engine llama build, or --llama DIR)" % a.llama)
     parts = []
     for file, name in CUT:
         path = src + "/ggml-cuda/" + file
