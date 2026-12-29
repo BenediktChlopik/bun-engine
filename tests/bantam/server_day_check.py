@@ -48,6 +48,16 @@ rows = server_day.requests(RUSTING)
 f = server_day.figures(rows)
 check("RustingStrata: its lines are read too, the reading time from tokens and speed", len(rows) == 3 and abs(rows[0]["read_s"] - 16355 / 447.0) < 1e-6 and rows[1]["read"] == 2782 and rows[0]["write_s"] == 18.45, rows)
 check("RustingStrata: a request that its program ended counts as ended, without a time", f["cut"]["requests"] == 1 and f["cut"]["read"] == 12288 and f["cut"]["seconds"] == 0, f["cut"])
+CIRCLES = """request 7: loop guard: tool "read" called 3 times with the same arguments and the same result
+request 7: loop guard: a repeated tool call was refused 1 times
+request 8: loop guard: thinking loops at token 4096 (period 61, nearly the same): closed; answer loops at token 1024 (period 1, exact): ended; thinking 3840+ tok, words of doubt 4.2 in 1000, last 2048 11.0, entropy 0.31, last 512 x0.40
+request 9: loop guard: thinking 2048+ tok, words of doubt 3.0 in 1000, last 2048 3.0
+"""
+lp = server_day.loops(CIRCLES)
+check("RustingStrata: loops are counted (patch 43)", lp == {"replies": 1, "where": {"thinking": 1, "answer": 1}, "acted": 3, "calls": 1, "thinking": [[3840, 4.2, 11.0], [2048, 3.0, 3.0]]}, lp)
+said = "\n".join(server_day.report(dict(f, loops=lp)))
+check("... and told", "circles  : 1 replies repeated themselves (thinking 1, answer 1); 1 requests" in said and "in 1 of them words of doubt" in said, said)
+check("... only where there are any", "circles" not in "\n".join(server_day.report(dict(f, loops=server_day.loops(RUSTING)))))
 check("a log without requests says which lines it looks for", "no request in this log" in server_day.report(server_day.figures([]))[0])
 
 with tempfile.TemporaryDirectory() as d:

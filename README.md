@@ -1148,7 +1148,7 @@ Researched on 28 December 2026 with ten agents, about 120 web pages: [full repor
 `--kv q8` keeps it in 8. `--plain` leaves everything out. `rusting tune` compares each of these settings on your card, and says at the end whether several chats at once write more in total than a queue.
 
 The chapters below hold what the ten agents found: [measured speeds](#what-others-measured), [experts on the card](#how-much-of-the-model-lies-on-the-card), [the window](#the-window-256k-in-8-or-4-bits),
-[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [a program hangs up](#a-program-hangs-up), [early exit, router, reading ahead](#early-exit-router-reading-ahead-what-works-without-training), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
+[reading](#reading-long-prompts), [writing](#writing), [16 GB of RAM](#with-16-gb-of-ram), [several users](#several-users-on-one-card), [preserved thinking](#preserved-thinking), [chats on the SSD](#chats-on-the-ssd), [replies in circles](#replies-that-go-in-circles), [a program hangs up](#a-program-hangs-up), [early exit, router, reading ahead](#early-exit-router-reading-ahead-what-works-without-training), [what we built](#what-we-built-from-it), [open questions](#open-questions). For two PCs see [below](#rusting-two-pcs).
 
 ###### What others measured
 
@@ -1289,6 +1289,35 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 - **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
 - Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
 - **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
+
+###### Replies that go in circles
+
+A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
+a loop. Our [patch 43](RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+
+| What goes in circles | How it is noticed | With `--loop-guard act` |
+|---|---|---|
+| the thinking repeats itself | one block 4 times back to back over 256 tokens, or 90 % of the last 2,048 tokens as before (also a loop with a counter in it) | the thinking is closed, the answer follows |
+| the answer repeats itself | the same over 1,024 tokens, or 95 % of the last 8,192 | the answer ends as at its token limit (`length`) |
+| a tool call repeats itself inside, such as a file full of zeros | only word for word, over 4,096 tokens | ends too |
+| the agent makes the same call for the same result, 3 times since your last message and without a change in between | from the chat that the program sends | that call cannot be ended once more in this reply: the model adds an argument (another part of the file) or does something else. At most 3 times, and such a reply is written without drafts |
+| the thinking turns in other words | words of doubt ("wait", "maybe") and how unsure the model is | nothing: no cheap rule is proven. `--thinking-budget` is the brake |
+
+```bash
+bin/bun-engine start rusting                        # counts loops, changes no answer (log)
+bin/bun-engine logs --day                           # after a day: the lines "circles  :" and "thinking :"
+bin/bun-engine start rusting --loop-guard act       # does something about them
+bin/bun-engine start rusting --loop-guard redraw    # looping thinking first starts again with another seed; the second loop is closed
+```
+
+- **Count first.** If one reply in fifty really loops, a rule that is wrong once in a hundred is wrong at every third alarm. `log` shows on your own chats whether it is right.
+- **`redraw` throws the thinking away,** up to all that was written so far, and writes it again. It brought 104 instead of 89 of 130 coding tasks with a model cut down hard ([2611.20419](https://arxiv.org/abs/2611.20419)), at the price of
+  time. A program that reads along sees both tries, and its next turn reads that reply again.
+- **For one request:** `"loop_guard": "act"` (or `"redraw"`, `"log"`, `false`, or a number: act, and an answer may repeat itself over so many tokens). `timings.loop_guard` in the answer says what was found and done.
+- **`--count-term 1`** (`"count_multiplier": 1`): a penalty against loops of short lines, as in lists and JSON, which DRY lets through. Alone it cost next to no accuracy in the paper ([2610.24715](https://arxiv.org/html/2610.24715)); DRY cost a small
+  thinking model 14 points in maths. How strong it was there we did not find: 1 is a guess, so it is off.
+- **Not noticed:** waiting for something (`sleep`, `status`) is no loop on purpose. A program that shortens old tool results hides its repeats. Muse and DeepSeek have no guard.
+- Off: `start rusting --loop-guard off`.
 
 ###### A program hangs up
 
@@ -5146,6 +5175,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+  `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
+- **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
+  Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
 - **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
   `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
   Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
