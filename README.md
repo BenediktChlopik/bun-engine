@@ -69,6 +69,7 @@ All run as `bin/bun-engine <command>`.
 | Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit) |
 | A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](docs/long-chats.md#preserved-thinking), [circles](docs/long-chats.md#replies-that-go-in-circles) |
 | Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night` | [quiet hours](docs/quiet-hours.md) |
+| The model's earlier thinking kept or dropped, chat by chat | `start door`, then `#preserve off` in the chat, or `preserve off` | [how](docs/long-chats.md#preserve-per-chat) |
 | Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](docs/long-chats.md#chats-on-the-ssd) |
 | **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [in the engine itself](docs/quiet-hours.md#quiet-times) |
 | Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](docs/long-chats.md#chats-without-an-end) |

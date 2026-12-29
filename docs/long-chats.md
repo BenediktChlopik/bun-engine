@@ -30,6 +30,30 @@ the thinking back, your next message takes the thinking of the whole turn before
 **What it costs:** the card works while you read the answer, for nothing if you never write again. The model no longer knows its earlier thinking: agents got worse by that in some tests, chats hardly
 ([papers and code, in German](<../reports/Erhaltenes Denken ohne Neulesen.md>)). Never run on a real card. Not with `--rpc` or pictures.
 
+<a id="preserve-per-chat"></a>**On or off for one chat, while it runs.** The [front door](quiet-hours.md) does it, in front of any engine and without a new build of it:
+
+```bash
+bin/bun-engine start door            # then point your program at http://127.0.0.1:8092/v1 (Messages API: http://127.0.0.1:8092)
+```
+
+| In the chat, as a message of its own or as the first or last line of one | In the terminal | From the next message on |
+|---|---|---|
+| `#preserve on` | `bin/bun-engine preserve on` | the model goes on seeing its thinking of earlier turns |
+| `#preserve off` | `bin/bun-engine preserve off` | with each new message of yours the thinking of the turns before it leaves the chat |
+| `#preserve auto` | `bin/bun-engine preserve auto` | what the program or the server wants |
+| `#preserve` | `bin/bun-engine preserve` | (says what holds; the terminal lists the latest chats, and `preserve off 3` switches the third one) |
+
+- **The last word counts,** in the chat or in the terminal. The model never sees these lines, and the door answers a message with nothing else in it by itself.
+- **For all other chats:** `start door --preserve off` (or `on`) holds where a chat has no setting of its own.
+- **It is not the switch for thinking itself.** The model thinks as before, and the turn it is working on always keeps its thinking.
+- **A switch costs one pause:** the chat is read again from the first thinking that comes or goes.
+- **`on` cannot bring back what your program does not send.** For such programs start the engine with `--keep-thinking`; `#preserve off` then still works over `/v1/chat/completions`. Over the Messages API it does not, because RustingStrata puts
+  the thinking back there: with Claude Code leave `--keep-thinking` out.
+- **In the terminal a chat is found** by the session number some programs send, else by its first message. Two chats that begin with the same words share what `preserve` sets; a line in the chat always counts for its own chat only. Without a
+  number the command takes the latest chat, and that can be a side request of an agent (a title): the answer names the chat.
+- Past the door, on port 8080, the lines are ordinary text for the model. So they are in RustingStrata's own chat page.
+- Checked with a stand-in for the engine only (`tests/checks/preserve_check.py`), not with RustingStrata itself or a card.
+
 ## Chats on the SSD
 
 After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.1 reads the whole chat again. With our [patch 37](../RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:

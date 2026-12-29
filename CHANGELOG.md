@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[Preserved thinking on or off for one chat, while it runs](docs/long-chats.md#preserve-per-chat):** `#preserve on`, `off` or `auto` in the chat, or `bin/bun-engine preserve off`, through the front door (`start door`). No new build of the engine. Checked with a stand-in only.
 - **[An idea in the plan: `pool tune`](docs/plan.md#pool-tuning)**, tuning for the whole pool instead of one model on one PC. Nothing built.
 - **The daily GitHub job now follows [RustingStrata's releases](docs/plan.md):** a new one comes as a pull request with our patches moved and the engine built, or as an issue if a patch clashes. For llama.cpp and Strata the job is off.
 - **[Qwen4 no longer sees its earlier loops](docs/long-chats.md#thinking-that-looped-is-not-shown-again)** (patch 52, and the template for llama.cpp), after clothespin's loop guard v2.1.0. On by itself; needs `rusting build`. Not run with the real model.

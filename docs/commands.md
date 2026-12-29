@@ -56,7 +56,7 @@ bun-engine bench                  # tok/s of the running server
 | `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](long-chats.md#context-diet)) | `llama build`, `download embed`, a model that runs |
-| `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)) | nothing; the engine may come later |
+| `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)); [preserved thinking per chat](long-chats.md#preserve-per-chat) | nothing; the engine may come later |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -69,7 +69,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Two PCs as one | `cluster --rusting me@laptop` (Qwen4), `cluster --deepseek` |
-| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet` |
+| Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet`; for one chat while it runs `preserve on\|off\|auto [N]` |
 | Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
 | FPGA boards | `fpga plan\|rank\|pack\|tune\|table`, `dual`; behind llama.cpp `split-model`, `pack`, `llama check`, `layers` |

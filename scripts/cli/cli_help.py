@@ -80,6 +80,9 @@ embedding model finds, which always fill --share per cent. --on: embedding model
     "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]
 A server in front of the engine. While the engine loads, restarts or is being tuned, a request waits there instead of failing, --wait seconds at most.
 GET /door says how long nobody has asked for anything; "later" and "night" go by it (bun-engine door -h; docs/quiet-hours.md)""",
+    "preserve": """bun-engine preserve | preserve on|off|auto [N]
+Does the model go on seeing its thinking of earlier turns? For one chat, from its next message on. The same in the chat itself: a line "#preserve off".
+Needs the front door ("start door"), with your program behind it (bun-engine preserve -h; docs/long-chats.md)""",
     "later": """bun-engine later "TASK" [--file F] | list | show N | drop N | run [--quiet 120] [--stay]
 Tasks for the model that run only after --quiet seconds in which nobody asked, and end at once when somebody does. Needs the front door ("start door").
 Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",

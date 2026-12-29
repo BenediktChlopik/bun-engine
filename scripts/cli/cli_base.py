@@ -71,7 +71,7 @@ SERVERS = {
               "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},
     "diet": {"run": ["diet"], "port": ports.DIET, "path": "/v1", "options": "--on me@laptop --url http://127.0.0.1:8080/v1", "dry_run": True,
              "help": "long chats, shortened to what fits the question, in front of a model that runs already (\"bun-engine help diet\")"},
-    "door": {"run": ["door"], "port": ports.DOOR, "path": "/v1", "options": "--wait 300",
+    "door": {"run": ["door"], "port": ports.DOOR, "path": "/v1", "options": "--wait 300 --preserve on",
              "help": "one address that is always there: requests wait while the engine behind it loads or restarts (\"bun-engine help door\")"},
     "web": {"port": ports.WEB, "path": "/", "web": False, "help": "the web page"},
 }

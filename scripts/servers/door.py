@@ -2,10 +2,13 @@
 """The front door: one address that is always there. While the engine behind it loads, restarts or is being tuned, a request waits here instead
 of failing, and goes on as soon as the engine is ready.
 
-usage: bin/bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]        in the background: bin/bun-engine start door
+usage: bin/bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300] [--preserve on|off]        in the background: bin/bun-engine start door
        Point your programs at http://127.0.0.1:8092/v1 instead of the engine. Everything of the API (/v1/..., /health, /props) goes through as it is,
        streams too; the engine's own pages stay at its own address.
        --wait N   how many seconds a request waits for the engine at most; then it is refused with 503
+       --preserve on|off   preserved thinking for every chat that has no setting of its own (default: what the program or the server wants)
+
+A line "#preserve on" or "#preserve off" in a chat, or "bin/bun-engine preserve", switches preserved thinking for that chat alone (preserve.py -h). Only then is a request changed.
 
 What it does with a request:
   engine ready         it goes on at once. If the program hangs up, so does the door: the engine then stops working for it
@@ -20,6 +23,7 @@ GET /door: {"engine": "ok" | "loading" | "away" | "busy", "waiting", "running", 
 It listens on this PC only and answers no web page of another site; with Q4_HOST=0.0.0.0 in the network, and only for the keys of "bun-engine users".
 What it adds is one question to the engine (/health) before each request. Checked against a stand-in (tests/checks/door_check.py), not against an engine."""
 import argparse
+import http.client
 import http.server
 import json
 import os
@@ -37,6 +41,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import front  # noqa: E402  who may ask and what goes on to the engine: the same for every server in front of one
 import live  # noqa: E402  what an engine is doing, whichever it is
 import ports  # noqa: E402  every standard port, in one place
+import preserve  # noqa: E402  preserved thinking, on or off for each chat
 import users  # noqa: E402  keys
 from read_ahead import HOP, Dechunk  # noqa: E402
 
@@ -91,9 +96,9 @@ def engine_state(engine):
 class Door(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, engine, wait=300, open_door=True):
+    def __init__(self, address, engine, wait=300, open_door=True, chats=None):
         super().__init__(address, Handler)
-        self.engine, self.wait, self.open_door = engine, wait, open_door
+        self.engine, self.wait, self.open_door, self.chats = engine, wait, open_door, chats or preserve.Chats()
         self.lock = threading.Lock()
         self.running, self.waiting, self.requests, self.last, self.ended = 0, 0, 0, None, None
         self.since = time.monotonic()  # when it was last busy with a real request, or began
@@ -159,16 +164,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
         n = self.headers.get("Content-Length", "0")
         return self.rfile.read(int(n)) if n.isdigit() and int(n) <= front.MAX_BODY else None
 
+    def whole(self, status, kind, data):
+        self.connection.sendall(b"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (
+            status, http.client.responses[status].encode(), kind.encode(), len(data)) + data)
+
     def json(self, value):
-        data = json.dumps(value).encode()
-        self.connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(data) + data)
+        self.whole(200, "application/json", json.dumps(value).encode())
+
+    def chats(self, data, who):
+        """GET: the chats of this key and what holds for each; POST {"id", "preserve": "on" | "off" | "auto"}: sets it"""
+        if self.command == "GET":
+            return self.json(self.server.chats.list(who))
+        try:
+            ask = json.loads(data)
+            done = self.command == "POST" and self.server.chats.set(ask["id"], ask["preserve"], who)
+        except (ValueError, KeyError, TypeError):
+            done = False
+        return self.json({"ok": True}) if done else front.refuse(self, 400, 'no such chat, or not {"id": ..., "preserve": "on" | "off" | "auto"}')
 
     def handle_one(self):
         srv, path = self.server, self.path.split("?")[0]
         self.close_connection = True
-        if front.shut(self, srv.open_door, api_only=path != "/door"):
+        if front.shut(self, srv.open_door, api_only=path not in ("/door", "/door/chats")):
             return
-        if path != "/health" and not srv.open_door and front.key_name(self.headers, users.load_keys()) is None:
+        who = "" if srv.open_door else front.key_name(self.headers, users.load_keys())
+        if path != "/health" and who is None:
             return front.refuse(self, 401, "unknown key")
         try:
             data = self.body()
@@ -176,6 +196,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return front.refuse(self, 413, "a body of at most %d bytes, please" % front.MAX_BODY)
             if self.command == "GET" and path == "/door":
                 return self.json(dict(srv.state(), engine=engine_state(srv.engine), address="http://%s:%d" % srv.engine))
+            if path == "/door/chats":
+                return self.chats(data, who)
             self.sent = False  # has the program been sent anything?
             asks = self.command not in ("GET", "HEAD", "OPTIONS")
             if path in ("/health", "/props"):
@@ -187,6 +209,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.sent or self.fail(503, "the engine at %s:%d is not ready" % srv.engine)
             if self.headers.get(LATER):
                 return self.task(data)
+            if self.command == "POST" and path in preserve.PATHS:
+                data, said = srv.chats.take(path, self.headers, data, who)
+                if said:
+                    return self.whole(200, *preserve.answer(path, json.loads(data), said))
             if asks:
                 srv.begin()
             try:
@@ -419,13 +445,14 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=ports.DOOR)
     ap.add_argument("--engine", default="http://%s:%d" % (host, ports.ENGINE))
     ap.add_argument("--wait", type=float, default=300)
+    ap.add_argument("--preserve", choices=("on", "off"), default="auto")
     a = ap.parse_args(argv)
     engine, address = split(a.engine), os.environ.get("Q4_HOST") or "127.0.0.1"
     if engine[0] in HERE and engine[1] == a.port:
         sys.exit("error: --engine is this door itself")
     if address not in HERE and not users.load_keys():
         sys.exit("error: open to the network only with keys: bin/bun-engine users add NAME")
-    srv = Door((address, a.port), engine, a.wait, address in HERE)
+    srv = Door((address, a.port), engine, a.wait, address in HERE, preserve.Chats(default=a.preserve))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print("door    : http://%s:%d/v1 for the engine at %s:%d; a request waits up to %.0f s for it. What it knows: GET /door" % (address, a.port, *engine, a.wait), flush=True)
     try:

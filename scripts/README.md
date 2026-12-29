@@ -86,6 +86,7 @@ What stands in front of an engine or beside it.
 | Script | Purpose |
 |---|---|
 | [`door.py`](servers/door.py) | `door`: one address in front of the engine that holds requests while it loads or restarts, and knows how long nobody has asked ([guide](../docs/quiet-hours.md)) |
+| [`preserve.py`](servers/preserve.py) | `preserve`: preserved thinking on or off for one chat, by a line in the chat or by the command; `door.py` applies it ([guide](../docs/long-chats.md#preserve-per-chat)) |
 | [`later.py`](servers/later.py) | `later`: tasks for the model that run only while nobody asks, through the front door ([guide](../docs/quiet-hours.md)) |
 | [`night.py`](servers/night.py) | `night`: `rusting tune` in slices while nobody asks; stops the server and always brings it back |
 | [`diet.py`](servers/diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../docs/long-chats.md#context-diet)) |

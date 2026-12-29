@@ -19,6 +19,7 @@ Point your programs at `http://127.0.0.1:8092/v1`. While the engine loads, resta
 | dies in the middle of its answer | Nothing is sent again, or you would get half the answer twice. It breaks off, as without the door |
 
 - `GET /door` says how long nobody has asked for anything.
+- It also switches [preserved thinking for one chat](long-chats.md#preserve-per-chat): `#preserve off` in the chat, or `bin/bun-engine preserve off`. Only then does it change a request.
 - After the first comment line an answer has the status 200. An error then comes inside the stream.
 - `GET /health` at the door says `ok` while the engine is away too, because the door takes requests then.
 - **The pool is different:** it answers 503 at once for a model that is not loaded, so that a program can take another one. To let requests for the pool wait: `start door --engine http://127.0.0.1:8000`.
