@@ -42,8 +42,21 @@ def reached(r):
     return "goal    : %d tok/s writing and %d reading: %s" % (GOAL + ("missing " + " and ".join(missing) if missing else "reached",))
 
 
-def conditions(folder):
-    """what makes measurements on this PC jump, as lines to print"""
+def machine(card=None):
+    """what limits an engine on this PC whatever its settings are, as lines to print (scripts/hardware.py); nothing is changed here.
+    card: as nvidia-smi counts it ("0,1": several); what other cards hold of their memory is then left out"""
+    try:
+        import hardware
+        found = hardware.collect()
+        if card is not None:
+            found["gpus"] = [g for g in found["gpus"] if g.get("index") in str(card).split(",")]
+        return hardware.limits(found, speed=True)
+    except Exception:  # a report: never a reason not to tune
+        return []
+
+
+def conditions(folder, card=None):
+    """what makes measurements on this PC jump or holds them down, as lines to print"""
     try:
         with open("/proc/meminfo") as f:
             kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
@@ -55,6 +68,7 @@ def conditions(folder):
     disk = shutil.disk_usage(folder)
     if disk.free < 0.05 * disk.total:
         yield "the disk of %s is %.0f %% full: an SSD gets slower then" % (folder, 100 - 100 * disk.free / disk.total)
+    yield from machine(card)
 
 
 class Saved:

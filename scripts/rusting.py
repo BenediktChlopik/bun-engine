@@ -4,6 +4,8 @@
 usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
        bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
                                                         If another PC of the pool has this version, it is taken from there (--again: compiled all the same)
+       bin/bun-engine rusting build --any-cpu           a second build beside it, for every CPU with AVX2 instead of this PC's own (about 5 minutes). On
+                                                        another PC (i5-10400) that one wrote 22 % faster; "rusting tune" compares the two
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
@@ -15,7 +17,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                        below 24 GB    the window on the card in 8 bits (--kv q8) instead of the engine's 16; from token 65536 on a prompt
                                       only loads the cells it has picked (STRATA_CUDA_QSA_GATHER, +22 % at 128K on an RTX 3060)
                        both           1 MTP draft, prompts in pieces of up to 4096 tokens (GTX 16: 2048) that borrow the experts' room, and
-                                      the memory switches of our patches (printed as "env"); 2 GB for chats put aside below 24 GB of RAM
+                                      the memory switches of our patches (printed as "env"); below 24 GB of RAM up to 2 GB for chats put aside,
+                                      less where the model leaves no room for them (the line "ram" then says so)
        --deepseek    DeepSeek V4.1 Flash (1214) instead of Qwen4: first "bin/bun-engine download deepseek" (214 GB; DEEPSEEK_DIR=/folder
                      for another disk, DEEPSEEK_MODEL=/path for the first file of another build). Every card is used (--main N: one). Greedy decoding only, and none of
                      the switches below that are about Qwen4. Never run with the real model
@@ -63,20 +66,26 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        --short N       prompts below N tokens go word by word (32)
        --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
-       bin/bun-engine rusting tune [run options] [--tokens N] [--fill N]
+       --build any   the second build of "rusting build --any-cpu" instead of the usual one; if it is older than the source, the usual one runs
+       bin/bun-engine rusting tune [run options] [--tokens N] [--fill N] [--minutes N] [--each]
                      on a card of 8 GB or less with a long window it starts from --chunk 512, the best measured on a GTX 1660 (issue #23)
-                     as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches one after the other, keeps
-                     what is faster and writes runs/rusting/start-tuned.sh, which "start rusting" uses. In the end also behind a long
-                     prompt (--fill, 22500 tokens; 0 = never) and once behind a very long one (--far, 120000; 0 = never), where the search of
-                     the window counts. What changes the answers is only told, not taken.
-                     With FPGA boards in the PC it also tries --boards, and says that answers can get worse with them
-                     Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
-                     Goes through every setting of the engine and of our patches that can matter on this card: about 100 starts, plan a night.
-                     At the end with 2, 4 and 8 chats at once (or --parallel N): total speed, how long a short message waits while a long prompt
-                     is read, a second question about the same text; writes runs/rusting/start-tuned-users.sh ("start rusting --users N")
-                     --quick: only what mattered on a GTX 1660. A stopped run (Ctrl-C) goes on with the same command; --fresh starts over
-       bin/bun-engine rusting tune --prompt [--goal N] [--fill N]
-                     only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels take the time
+                     as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches, keeps what is faster and writes
+                     runs/rusting/start-tuned.sh, which "start rusting" uses; also behind a long prompt (--fill, 22500 tokens; 0 = never).
+                     What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
+                     can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     Goes through every setting of the engine and of our patches that can matter on this card. Settings that mostly change nothing
+                     share a start, five at once, and are tried alone only if that start differs: about 75 starts on a 6 GB card, where one
+                     by one would be about 110 (--each). An RTX 2060 took 2.4 minutes a start (issue #45).
+                     Every gain is written to start-tuned.sh at once: a run that is stopped (Ctrl-C) or out of time (--minutes N) leaves its best
+                     so far, and the same command goes on from there; --fresh starts over. --quick: only what mattered on a GTX 1660, about 18 starts.
+                     At the end it says which part of reading a prompt takes the time, and tries --shelf after a restart in a folder of its own.
+                     Once the settings for one chat are written it goes on for those who need more, and Ctrl-C there loses nothing: behind a very long
+                     prompt (--far, 120000; 0 = never), where the search of the window counts, and with 2, 4 and 8 chats at once (or --parallel N):
+                     total speed, how long a short message waits while a long prompt is read, a second question about the same text; writes
+                     runs/rusting/start-tuned-users.sh ("start rusting --users N")
+       bin/bun-engine rusting tune --prompt [--goal N] [--fill N] [--minutes N]
+                     only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels and which parts of a
+                     prompt take the time
        bin/bun-engine rusting check [run options]
                      do the settings of start-tuned.sh leave the answers unchanged? (three texts, up to four starts)
        bin/bun-engine rusting calibrate [--main N] [--ctx N] [--minutes N (30, 0 = no limit)] [--dry-run] [-- calibrate options]
@@ -108,6 +117,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 SRC = os.environ.get("RUSTING_SRC") or STATE + "/src"  # RUSTING_SRC: a source folder of your own, taken as it is; else the recorded commit with patches/rustingstrata (scripts/engines.py)
 BIN = os.environ.get("RUSTING_BIN") or STATE + "/target/release/rustingstrata"
+# A second build beside it, for every CPU with AVX2 (x86-64-v3) where the first is for this PC's own CPU: "rusting build --any-cpu", "rusting run --build any".
+# On an i5-10400 the engine's own target-cpu=native was 22 % slower than x86-64-v3 (github.com/nicoloproietti/qwen4-gtx1660); "rusting tune" compares the two
+ANY = STATE + "/target-any/release/rustingstrata"
 BOARDS_BUILD = STATE + "/boards"
 BOARDS = os.environ.get("RUSTING_BOARDS_LIB") or BOARDS_BUILD + "/libbun-engine-experts.so"  # patches/tritfabric/05
 LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders 2 and 3: a loop adapter each (patch 27)
@@ -145,6 +157,11 @@ RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KE
 RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
 RPC_ONE = {"STRATA_RPC_GUESS": "auto"}  # one chat: the other PC computes a guessed token ahead (38), if that is faster than drafts
 SHELF_FREE = 10  # GB of the disk that --shelf does not touch
+# What a start can count on in RAM, in GiB (estimates from research_notes/rustingstrata_three_cards/08-files-and-machine.md): a card holds its size less
+# CARD_REST of weights (buffers, the room kept free); the rest of the model file stays in RAM. A window takes KV_BYTES a token; one in RAM grows with
+# the chat (patch 14), so WINDOW_COUNTED tokens of it count. SYSTEM_RAM is for the system itself. UD-IQ3_XXS, 6 GB card, 16 GB of RAM: 12 of 14 GiB
+CARD_REST, SYSTEM_RAM, WINDOW_COUNTED = 1.8, 1.5, 65536
+KV_BYTES = {"q4": 5200, "q8": 10400, "f16": 20800}
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
 # our option: the engine's, where it takes a value; and those that are only on or off
@@ -221,10 +238,37 @@ def build(again=False):
     engines.ready("rustingstrata")  # first: it saves edits, which make another version
     if not binaries.build("rusting", compile_here, again):
         print("built   : %s/target/release/rustingstrata" % STATE)
+    if os.path.isfile(ANY) and any_build():  # the second build follows the source too
+        build_any()
 
 
-def compile_here(any_cpu):
-    """any_cpu: also for the CPUs of other PCs"""
+def build_any():
+    """the same source for every CPU with AVX2, beside the usual build"""
+    if not os.environ.get("RUSTING_SRC"):
+        engines.ready("rustingstrata")  # as build() does: it saves edits, which make another version
+    compile_here(True, beside=True)
+
+
+def any_build():
+    """why the second build cannot be used; "": it can"""
+    if not os.path.isfile(ANY):
+        return "there is no build for every CPU yet"
+    try:
+        with open(ANY + ".made-of") as f:
+            made = f.read().strip()
+    except OSError:
+        made = ""
+    return "" if os.environ.get("RUSTING_SRC") or made == binaries.wanted("rusting") else "the build for every CPU is older than the source"
+
+
+def native_build():
+    """is the usual build made for this PC's own CPU? (One that the pool shares is for every CPU already)"""
+    note = binaries.read_note("rusting")
+    return os.path.isfile(BIN) and not (note or {}).get("any")
+
+
+def compile_here(any_cpu, beside=False):
+    """any_cpu: also for the CPUs of other PCs.   beside: into the folder of the second build, which no other PC takes"""
     cargo = shutil.which("cargo") or die("no cargo: on NixOS run this inside nix-shell shell-rusting.nix, elsewhere install Rust 1.95 or newer")
     out = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
     found = re.match(r"rustc (\d+)\.(\d+)", out)
@@ -232,17 +276,24 @@ def compile_here(any_cpu):
         die("%s is too old, it wants %d.%d or newer (NixOS: nix-shell shell-rusting.nix)" % ((out.strip(),) + NEEDS))
     if not os.environ.get("RUSTING_SRC"):
         engines.checkout("rustingstrata", SRC)
-    target = STATE + "/target"
-    binaries.drop_note("rusting")
+    target = os.path.dirname(os.path.dirname(ANY)) if beside else STATE + "/target"
+    if beside and os.path.exists(ANY + ".made-of"):
+        os.remove(ANY + ".made-of")
+    if not beside:
+        binaries.drop_note("rusting")
     env = dict(os.environ)
     if any_cpu:
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + binaries.ANY_CPU_RUST).strip()  # takes the place of target-cpu=native
     # from inside the folder, so that its .cargo/config.toml (target-cpu=native) counts; --locked: only the listed versions
     if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC, env=env):
         die("the build failed (see above)")
-    if not os.environ.get("RUSTING_SRC"):
+    if beside:
+        os.makedirs(os.path.dirname(ANY), exist_ok=True)
+        with open(ANY + ".made-of", "w") as f:
+            f.write("" if os.environ.get("RUSTING_SRC") else binaries.wanted("rusting"))
+    elif not os.environ.get("RUSTING_SRC"):
         binaries.write_note("rusting", any_cpu)
-    print("built   : %s/release/rustingstrata" % target)
+    print("built   : %s/release/rustingstrata%s" % (target, "   (\"rusting tune\" compares it with the usual build; by hand: rusting run --build any)" if beside else ""))
 
 
 def build_boards():
@@ -303,6 +354,7 @@ def run_parser(what):
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--specfit", action="store_true")
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--build", choices=("any",))
     ap.add_argument("--shelf", type=float, metavar="GB")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     for flag in VALUES:
@@ -419,6 +471,36 @@ def ram_gib():
         return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) / 2**20
 
 
+def ram_now():
+    """(GiB of RAM in this PC, GiB that a new program can get now)"""
+    if os.environ.get("RUSTING_RAM_GIB"):  # the tests: another PC's
+        return (float(os.environ["RUSTING_RAM_GIB"]),) * 2
+    with open("/proc/meminfo") as f:
+        kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", f.read(), re.M)}
+    return kb["MemTotal"] / 2**20, kb.get("MemAvailable", kb["MemTotal"]) / 2**20
+
+
+def ram_plan(file, cards, tokens, kv, in_ram):
+    """an estimate in GiB: (what the model and its window keep in RAM, what this PC has left beside that; below 0: the SSD has to help).
+    cards: MiB of all cards together, tokens: the window of all chats, in_ram: the window lies in RAM"""
+    weights = os.path.getsize(file) / 2**30 if os.path.isfile(file) else 0
+    each = KV_BYTES.get(kv, KV_BYTES["f16"]) / 2**30
+    on_card = max(cards / 1024 - CARD_REST - (0 if in_ram else tokens * each), 0)
+    need = max(weights - on_card, 0) + (min(tokens, WINDOW_COUNTED) * each if in_ram else 0)
+    total, free = ram_now()
+    return need, min(total - SYSTEM_RAM, free) - need
+
+
+def ram_words(need, spare):
+    """what to say about ram_plan; "" while there is room"""
+    if spare >= 1:
+        return ""
+    if spare >= 0:
+        return "about %.1f GiB of the model and its window stay in RAM, and only %.1f GiB are left: close other programs before a long chat" % (need, spare)
+    return ("about %.1f GiB of the model and its window stay in RAM, %.1f more than this PC has free: the SSD helps out, which is slower and makes speeds jump. "
+            "What helps: closing other programs, no desktop, or a smaller file (bin/bun-engine download UD-IQ2_S: 3 GB less, answers change a little)" % (need, -spare))
+
+
 def own_names():
     """the names and addresses under which other PCs reach this one"""
     name = socket.gethostname().split(".")[0].lower()
@@ -491,8 +573,12 @@ def start(argv, what):
         die("--split is for a model on several cards: --cards 0,1")
     shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else muse() if muses else model(), "--ctx", str(a.ctx)]
     host = os.environ.get("Q4_HOST") or "127.0.0.1"
+    binary, other = BIN, ""
+    if what == "run" and a.build == "any":
+        other = any_build()  # settings of "rusting tune" may name it long after an update made it old
+        binary = BIN if other else ANY
     if what == "run":
-        cmd = [BIN, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", "deepseek" if ds else "muse" if muses else "qwen4"]
+        cmd = [binary, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", "deepseek" if ds else "muse" if muses else "qwen4"]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
         for flag, value in (("--mtp", a.mtp), ("--parallel", a.parallel)):
@@ -541,7 +627,7 @@ def start(argv, what):
             cmd += [flag, value]
     cmd += extra
     env = dict(os.environ)
-    mine = {}
+    mine, ram_says = {}, ""
     if what == "run":
         if bridge:
             mine["STRATA_DRAFTBRIDGE"] = "1"
@@ -561,8 +647,18 @@ def start(argv, what):
             mine.update({} if a.plain else {k: v for k, v in dict(RPC_ENV, **(RPC_ONE if many == 1 else {})).items() if k not in env})
         if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
-        if not a.plain and qwen and not rpc and 0 < size < LARGE and ram_gib() < FEW_RAM and not given("--cache-ram"):  # chats put aside: 4096 MB is much of 16 GB
-            cmd += ["--cache-ram", "1024" if os.environ.get("RUSTING_INSTANCE") else "2048"]  # less in the pool, where another model may run beside it
+        if not a.plain and qwen and not rpc and 0 < size < LARGE:
+            value = lambda flag: next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == flag), None)
+            need, spare = ram_plan(model(), sum(c[2] for c in use), a.ctx * many, value("--kv"), given("--kv-host"))
+            ram_says = ram_words(need, spare)
+            # Chats put aside and the checkpoints of the one in use: the engine's 4096 MB is much of 16 GB, and less still where the model leaves no room
+            # for them, because the experts would go to the SSD instead (issue #45: 4 to 5 GiB of swap in use on a laptop with 15.4 GiB)
+            if ram_gib() < FEW_RAM and not given("--cache-ram"):
+                most = 1024 if os.environ.get("RUSTING_INSTANCE") else 2048  # less in the pool, where another model may run beside it
+                cache = min(most, max(256, int(spare * 1024) // 256 * 256))
+                cmd += ["--cache-ram", str(cache)]
+                if cache < most:
+                    ram_says += "%schats put aside get %d instead of %d MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)" % ("; " if ram_says else "", cache, most)
         # Earlier replies keep the model's own tokens, so their thinking is not read again; 2: also where the program leaves it out. Not with a
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
@@ -587,6 +683,10 @@ def start(argv, what):
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
+    if ram_says:
+        print("ram     : " + ram_says)
+    if other:
+        print("build   : %s, so the usual one runs: bin/bun-engine rusting build --any-cpu" % other)
     if mine:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in mine.items()))
     if "STRATA_ALLOWED_HOSTS" in mine:
@@ -608,13 +708,15 @@ def start(argv, what):
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)
     os.chdir(folder)  # whatever the server writes lands here
-    os.execve(BIN, cmd, env)
+    os.execve(binary, cmd, env)
 
 
 if __name__ == "__main__":
     what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
     if what == "build" and rest in ([], ["--again"]):
         build(bool(rest))
+    elif what == "build" and rest == ["--any-cpu"]:
+        build_any()
     elif what == "build" and rest == ["--boards"]:
         build_boards()
     elif what in ("run", "calibrate"):

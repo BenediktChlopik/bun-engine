@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What limits this PC: mainboard, PCIe width and speed, NUMA, RAM speed, temperatures, free disk. No root, changes nothing.
+"""What limits this PC: mainboard, PCIe width and speed, NUMA, RAM speed, IOMMU, video memory in use, temperatures, free disk. No root, changes nothing.
 
 usage: bin/bun-engine hardware [--json]
 Reads /sys and /proc, udev's memory data (udevadm) and nvidia-smi; what none of them says is "unknown".
@@ -83,12 +83,12 @@ def pci():
 
 
 def gpus():
-    fields = ["pci.bus_id", "name", "memory.total", "temperature.gpu", "power.limit"]
+    fields = ["pci.bus_id", "name", "memory.total", "temperature.gpu", "power.limit", "index", "memory.used"]
     out = []
     for line in output(["nvidia-smi", "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"]).splitlines():
         v = [x.strip() for x in line.split(",")]
         if len(v) == len(fields):
-            out.append({"address": v[0].lower()[-12:], "name": v[1], "mib": number(v[2]), "temp": number(v[3]), "watt": number(v[4])})
+            out.append({"address": v[0].lower()[-12:], "name": v[1], "mib": number(v[2]), "temp": number(v[3]), "watt": number(v[4]), "index": v[5], "used": number(v[6])})
     return out
 
 
@@ -110,7 +110,8 @@ def collect():
     return {"board": " ".join(x for x in (read(dmi + "board_vendor"), read(dmi + "board_name")) if x) or None,
             "bios": " ".join(x for x in (read(dmi + "bios_version"), read(dmi + "bios_date")) if x) or None,
             "cpu": cpu(), "memory": memory(), "numa_nodes": len(glob.glob(SYS + "/devices/system/node/node[0-9]*")) or None,
-            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": shutil.disk_usage(disk).free / GIB}
+            "pci": pci(), "gpus": gpus(), "temperatures": temperatures(), "free_disk_gib": shutil.disk_usage(disk).free / GIB,
+            "iommu": sorted({x for x in (read(p) for p in glob.glob(SYS + "/kernel/iommu_groups/*/type")) if x})}  # "identity": passed through
 
 
 def best(dev, what):
@@ -125,8 +126,8 @@ def describe_link(speed, width):
     return "gen%s x%d" % (GEN.get(speed, "?"), width) + (", %.1f GB/s" % (LANE[speed] * width) if speed in LANE else "")
 
 
-def limits(f):
-    """one line per thing that costs speed or safety here"""
+def limits(f, speed=False):
+    """one line per thing that costs speed or safety here. speed: only what slows an engine down ("strata tune" and "rusting tune" print it)"""
     out = []
     for d in f["pci"]:
         name = {"gpu": "GPU", "fpga": "FPGA board", "nvme": "NVMe SSD"}[d["kind"]] + " " + d["address"]
@@ -152,14 +153,21 @@ def limits(f):
         out.append("CPU governor powersave: set it to performance or schedutil.")
     if (f["numa_nodes"] or 1) > 1:
         out.append("%d memory nodes: pin the server to one of them or interleave its memory (numactl)." % f["numa_nodes"])
+    translating = sorted(set(f.get("iommu") or ()) & {"DMA", "DMA-FQ"})
+    if translating:  # research_notes/rustingstrata_three_cards/08-files-and-machine.md: 7.7-9.2 GB/s to a card, 12.3 with iommu=pt
+        out.append("The IOMMU translates every copy to a card (%s). On another PC prompts were read about 30 %% faster with iommu=pt on the kernel command line; "
+                   "that changes the system, so ask its owner first." % ", ".join(translating))
     for g in f["gpus"]:
         if (g["temp"] or 0) > 80:
             out.append("%s is at %d C: check its cooling." % (g["name"], g["temp"]))
+        if (g.get("used") or 0) > 300:  # an expert of Qwen4 UD-IQ3_XXS takes about 1.4 MB
+            out.append("%s: %d MiB of its memory are in use. If no engine runs now, that is a desktop or a browser, and a model has that much less: about %d experts of Qwen4 "
+                       "fewer fit on the card." % (g["name"], g["used"], g["used"] * 0.72))
     for chip, t in f["temperatures"].items():
         limit = 70 if chip == "nvme" else 85
         if t > limit:
             out.append("%s is at %d C (more than %d): check the cooling." % (chip, t, limit))
-    if f["free_disk_gib"] < 30:
+    if f["free_disk_gib"] < 30 and not speed:
         out.append("%.0f GiB free where the models go: a download may not fit (Muse Q4_K is 23.5 GB)." % f["free_disk_gib"])
     return out
 
@@ -172,6 +180,8 @@ def show(f):
     mods = ", ".join("%d GiB at %s MT/s" % (x["gib"], "%d" % x["runs"] if x["runs"] else "?") for x in m["modules"])
     print("RAM       : %s, swap %.0f GiB; modules: %s" % ("%.0f GiB" % m["gib"] if m["gib"] else "unknown", m["swap_gib"], mods or "unknown (udevadm says nothing)"))
     print("NUMA      : %s node(s)" % value(f["numa_nodes"]))
+    kinds = f.get("iommu") or []
+    print("IOMMU     : %s" % ("translates what goes to a card (%s)" % ", ".join(kinds) if set(kinds) & {"DMA", "DMA-FQ"} else "passes it through" if kinds else "off, or unknown"))
     names = {g["address"]: g for g in f["gpus"]}
     for d in f["pci"]:
         g = names.get(d["address"].lower()[-12:])

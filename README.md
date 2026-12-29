@@ -875,10 +875,11 @@ bin/bun-engine start rusting                    # check: "ready   : http://127.0
 
 ```bash
 bin/bun-engine stop rusting
-bin/bun-engine rusting tune --quick             # about 16 settings. Check: "best    :" and "goal    :"
-bin/bun-engine rusting tune                     # about 100, every setting that can matter here: plan a night. Uses the results of --quick; Ctrl-C stops, the same command goes on
+bin/bun-engine rusting tune --quick             # about 18 starts. Check: "best    :" and "goal    :"
+bin/bun-engine rusting tune --minutes 90        # every setting that can matter here, as far as 90 minutes go; the same command goes on another day
+bin/bun-engine rusting tune                     # or to the end: about 75 starts on a 6 GB card. Uses what the runs before measured; Ctrl-C stops
 bin/bun-engine rusting check                    # are the answers still the same? check: a line starting with "result  :"
-bin/bun-engine start rusting                    # now with the tuned settings
+bin/bun-engine start rusting                    # now with the tuned settings; after a stopped run: with its best so far
 ```
 
 **3. Measure:** all settings in one report (`runs/measure/rusting.md`, takes long), or both engines on the same prompt of 22.5K tokens (column
@@ -899,13 +900,27 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   It judges by one turn of an agent (4,000 tokens read, 500 written), so reading and writing count together, and says at the end whether **30 tok/s
   writing and 300 reading** are reached. Gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata-recommended-for-gpus).
 
+  **How long it takes** (changed on 29 December, after a full run on an RTX 2060 took [4 hours for 105 starts](#rtx-2060-measured) and about 95 of them changed nothing):
+
+  - **Settings that mostly change nothing share a start,** five at once. Only if that start is faster or slower than the best one are they tried in halves, down to the single
+    setting. About 75 starts instead of 110 on a 6 GB card; `--each` tries every one alone as before. Two settings whose effects cancel each other exactly are missed this way.
+  - **The settings for one chat are written first,** after about 57 starts. Then it goes on behind a prompt of 120,000 tokens and with several chats at once, and says so: Ctrl-C there loses nothing.
+  - **Every gain is written at once.** A run that you stop leaves `start rusting` its best so far, not nothing. The file of a finished run before it is kept as `start-tuned.sh.before`.
+  - **`--minutes N`** stops by itself when the time is up, and the same command goes on from there another day.
+  - Each start still loads the model again (2.4 minutes a start on that RTX 2060). Both engines read their switches only when they start.
+
+  **Before the first start it names what holds this PC down** whatever the settings are, and changes none of it: swap in use, too little RAM for the model file, and the limits of
+  `bin/bun-engine hardware`: a card in a slot with too few lanes, RAM below its rated speed or as one module, the CPU governor `powersave`, and since 29 December also video memory
+  taken by a desktop and an IOMMU that translates every copy to the card.
+
   **Progress is saved** after every try (`runs/rusting/tune-state.json`). The same command goes on after a stop, and the full run also uses what a finished `--quick` measured. After
   `rusting build`, with another model file or with other options it starts over, because old results would not count then.
 
   | What it tries | kept or only told |
   |---|---|
   | no, 2 or 3 MTP drafts (it starts with one), drafts from the text, DraftBridge, SpecFit | kept if faster |
-  | prompts in pieces of up to 1024, 2048 or 4096 tokens, or always 512 as in 1.9.0 | kept if faster |
+  | prompts in pieces of up to 1024, 2048 or 4096 tokens that borrow the experts' room (our patch 16), or always 512, 1024 or 2048 in a buffer of their own, the engine's own way: on a GTX 1660 SUPER with 16 GB of RAM [2048 read 550 tok/s and wrote 53](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file | kept if faster |
+  | the build for every CPU with AVX2 against the one for this PC's CPU, if you made it: `bin/bun-engine rusting build --any-cpu`, about 5 minutes. On an i5-10400 it [wrote 22 % faster](https://github.com/nicoloproietti/qwen4-gtx1660); unknown for a Ryzen | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |
   | CPU threads, pinned threads, the n-gram table from the SSD, how experts change places, the window search | kept if faster |
   | 85, 43 and 170 MB of the window on the card, as much as 8,192, 4,096 and 16,384 tokens take: 8,192 was the best size with Strata on a GTX 1660 ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)) | kept if faster |
@@ -920,6 +935,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
 
   Without `--quick` it tries every patch that fits the card. The line `patches :` at the end says what became of each: turned on, stays on, no gain, only told.
+
+  **At the end of a full run** it starts the best setting twice more. Once with the engine's own clock in every piece of a prompt: the line `reading    :` says how much of the time the card
+  computes, how much goes into copying experts to it, and what that means. And once with [`--shelf`](#chats-on-the-ssd) in a folder of its own, stopped and started again: how long
+  does the same chat of 16,000 tokens take after a restart? That is the first run of patch 37 on a card; it only tells the result.
 
   At the end it runs the best setting as a server in use, as [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) did: an unseen prompt of 16,000 tokens, then the next turn of the same chat with 2,800 new ones. It
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). For an RTX 2060 there are none yet.
@@ -1213,13 +1232,13 @@ export RUSTING_SHELF=8                       # or for every start, also of the p
 
 **Calculated, not measured:** 154 to 366 tok/s ([measured by a user](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)), a window in 8 bits (10.4 KB a token, half of that in 4 bits) and 66 MB of state, SSDs with 0.5 to 2 GB a second.
 
-- **New text is not read faster.** There the card is the limit; `rusting tune` finds the best settings for it.
+- **New text is not read faster by this.** How fast it is read depends on the size of the pieces, on free RAM and on the card; `rusting tune` tries the settings for it and says at the end which part takes the time.
 - **A new chat** with the same system prompt starts behind that prompt, also after a restart. If your program writes the time or another changing word at the start of it, everything behind that word is read anew.
 - **What is written:** the window in blocks of 1,024 tokens, each once, and the 66 MB of state when 4,096 tokens are new and at the end. If the PC goes off without a stop, up to 4,096 tokens and the last reply are read again.
 - **Room:** what you did not use for longest goes first, and 10 GB of the disk stay free. Another model file, `--kv` or LoRA starts its own shelf. You can delete the folder while the server is stopped.
 - **The chats lie there unencrypted,** readable for your user. That is one reason why it is off unless you ask for it.
 - **Check:** `bin/bun-engine logs rusting` says `shelf: 29800 of 30100 tokens from the SSD in 0.6 s`.
-- Not for chats with pictures, not for one model on two PCs, and `rusting tune` and `measure` leave it off.
+- Not for chats with pictures, not for one model on two PCs, and `measure` leaves it off. A full `rusting tune` tries it once at the end, in a folder of its own, and says how long a chat took after a restart.
 - **The files and the replies' tokens are tested by themselves (17 tests); built into the engine it has only been compiled, never run.** First try it with a chat that you can check: ask something about its start after a restart.
 
 ###### A program hangs up
@@ -4807,6 +4826,14 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[`rusting tune` is shorter, and a stopped run is not lost](#rustingstrata-the-third-engine).** A full run on an RTX 2060 had taken 4 hours for 105 starts. Now settings that mostly change nothing share a start
+  (about 75 starts instead of 110 on a 6 GB card), the settings for one chat are written after about 57 of them, every gain is written at once, and `--minutes N` stops by itself.
+  New in it: prompt pieces of 1024 and 2048 tokens in a buffer of their own, a second build for every CPU (`rusting build --any-cpu`), which part of reading takes the time, and `--shelf` after
+  a restart. Fixed: a setting tried behind the 22,500-token prompt was skipped behind the 120,000-token one. **Checked with a stand-in engine only.**
+- **`bin/bun-engine hardware`** also names video memory that is in use before a model is loaded, and an IOMMU that translates every copy to the card (elsewhere 30 % slower reading).
+  Both tuners print the limits it finds before their first start.
+- **16 GB of RAM:** `start rusting` works out how much of the model file stays in RAM. Where that leaves little, chats put aside get less than 2 GB (`--cache-ram`), and a line `ram     :` says
+  what helps. On a laptop with 15.4 GiB, 4 to 5 GiB of swap were in use during the tuning (#45). The figures are estimates.
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)** (RustingStrata [patch 39](RUSTING_PATCHES.md)): its request goes within half a second, and its prompt is no longer read to the end while others wait. A second try goes on where the first one stopped.
   A PC that disappears counts as gone after two minutes. The pool and `serve` now pass a hang-up on to every engine. `start rusting` sets it. **Tried on a simulated card only.** After the update: `rusting build`.
 - **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).

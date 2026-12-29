@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import threading
 import time
@@ -130,6 +131,16 @@ HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95, "all": 0.95, "
 TIMES = {"gen": "writes %.1f", "prompt": "reads %.0f", "filled": "writes %.1f behind the long prompt", "read": "reads the long prompt at %.0f",
          "all": "all chats together write %.1f", "wait": "a short message waits %.1f s behind a long prompt", "busy": "which is read at %.0f",
          "again": "another question about it takes %.1f s"}
+# Settings that have nothing to do with each other are tried so many in one start (Tries.many). On an RTX 2060 the 105 starts of a full run took
+# 4 hours and about 95 of them changed nothing (issue #45); every start loads the model again (issue #34)
+GROUP = 5
+LOT = "these %d at once"
+SO_FAR = "so far, the run is not finished"  # in start-tuned.sh while a run goes on or after it was stopped
+# the parts of a prompt piece that STRATA_PF_PROF=1 times (src/gpu_model/pf_prof.rs there), under the names a reader would give them
+PARTS = (("the card computes experts", ("moe_gate", "moe_up", "moe_down", "moe_shared", "moe_shared_down", "moe")),
+         ("experts are copied to the card", ("moe_copy",)), ("experts are chosen and sorted", ("moe_setup",)), ("attention", ("attn_proj", "attn")),
+         ("the search of the window", ("qsa_idx", "qsa_sel")), ("the recurrent layers", ("delta",)), ("between the pieces", ("gap",)),
+         ("the rest", ("in", "pre", "post", "tail", "out")))
 
 
 def command(c, port=None):
@@ -152,9 +163,11 @@ def start_config(argv):
     ap.add_argument("--prompt", action="store_true")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--each", action="store_true")
+    ap.add_argument("--minutes", type=float, default=0)
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
@@ -167,6 +180,17 @@ def tuned_options():
         return words[words.index("run") + 1:]
     except (OSError, IndexError, ValueError):
         return []
+
+
+def set_aside(path=START):
+    """before a run writes its best so far: the file of a finished run stays as .before, in case the new run is given up"""
+    try:
+        with open(path) as f:
+            finished = SO_FAR not in f.read().splitlines()[1]
+    except (OSError, IndexError):
+        return
+    if finished:
+        os.replace(path, path + ".before")
 
 
 def write_start(config, note, path=START):
@@ -198,6 +222,32 @@ def kernels(log):
     return sorted(((100 * ms / everything, name) for name, ms in total.items()), reverse=True) if everything else []
 
 
+def parts(log):
+    """[(share in %, part)] of the time that reading takes, from the lines that STRATA_PF_PROF=1 prints for every piece of a prompt"""
+    total = {}
+    for line in re.findall(r"pf_prof part \S+ pos \d+ t \d+ total [\d.]+(.*)", log):
+        inside, _, outside = line.partition("|")
+        got = dict(re.findall(r"([a-z_]+) ([\d.]+)", inside), **{k: v for k, v in re.findall(r"([a-z_]+) ([\d.]+)", outside) if k == "gap"})
+        for name, keys in PARTS:
+            total[name] = total.get(name, 0) + sum(float(got.get(k, 0)) for k in keys)
+    everything = sum(total.values())
+    return sorted(((100 * ms / everything, name) for name, ms in total.items()), reverse=True) if everything else []
+
+
+def reading(found):
+    """two lines about parts(): the shares, and what they mean for the user"""
+    share = lambda *names: sum(p for p, n in found if n in names)
+    copies, computes = share("experts are copied to the card"), share("the card computes experts", "attention", "the search of the window", "the recurrent layers")
+    out = "  reading    : " + ", ".join("%s %.0f %%" % (n, p) for p, n in found if p >= 0.5)
+    if copies >= 30:
+        out += ("\n  in a line  : copying experts to the card takes %.0f %% of it. That is RAM, SSD and PCIe, not the card's speed: more free RAM, a smaller\n"
+                "               model file or bigger pieces help here, kernel switches hardly" % copies)
+    elif computes >= 70:
+        out += ("\n  in a line  : the card's own computing takes %.0f %% of it. Settings change little now; a faster card reads faster\n"
+                "               (another PC's: bin/bun-engine pool remote qwen URL)" % computes)
+    return out
+
+
 class Tries:
     """starts the engine with one setting after the other; `best` is the fastest one so far"""
 
@@ -207,6 +257,8 @@ class Tries:
         self.a, self.first, self.file, self.then, self.tag = a, first, "%s/%s.json" % (R.STATE, name), then, tag
         self.results, self.best, self.high, self.noise = [], None, {}, 1.0
         self.saved, self.counting, self.count, self.ended = saved, counting, 0, []
+        # deadline: --minutes, as time.time(); cut: it has passed and tries were left out.   kept_now(r): called for every gain that is kept
+        self.deadline, self.cut, self.kept_now, self.proven = None, False, None, False  # proven: the settings ran behind a long prompt
         os.makedirs(R.STATE, exist_ok=True)
 
     def say(self, *text):
@@ -217,7 +269,7 @@ class Tries:
         """again: the same setting once more (or COLD).   log(text of the engine's output), then(url): more for the result"""
         if self.counting:
             self.count += again < 1
-            r = dict({k: 1.0 for k in ("gen", "prompt")}, **({k: 1.0 for k in ("filled", "read", "all", "quick", "share")} if fill or self.then else {}), label=label, config=c)
+            r = dict({k: 1.0 for k in ("gen", "prompt")}, **({k: 1.0 for k in ("filled", "read", "all", "quick", "share")} if fill or self.then else {}), label=label, config=c, fill=fill)
             self.results.append(r)
             return dict(r, turn=1.0)
         if self.saved and again != 1:
@@ -234,7 +286,7 @@ class Tries:
             return r
 
         r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)] + ([then.__name__] if then else []) + ([self.tag] if self.tag else []), start) if self.saved else start()
-        r = dict(r, label=label, config=c)
+        r = dict(r, label=label, config=c, fill=fill)
         if "error" not in r:
             r["turn"] = turn(r)
         if again == COLD:
@@ -249,13 +301,14 @@ class Tries:
         self.best = r
         self.high = {k: max(r[k], 0 if anew else self.high.get(k, 0)) for k in HOLD if k in r} | ({} if anew else {k: v for k, v in self.high.items() if k not in r})
 
-    def begin(self, key):
+    def begin(self, key, card=None):
         """the first starts: one that only brings the model from the disk into the file cache, then twice as set up. How far those two are apart
         is what a gain must beat (issue #30: the same settings wrote 22 tok/s after a cold start and 32 later)"""
         if self.saved.found:
             say("going on: %d results of the run before are used again" % self.saved.found)
-        for line in conditions(R.STATE):
-            say("note    : " + line)
+        for line in list(conditions(R.STATE, card and card[0])) + ([ram_line(self.a, card)] if card else []):
+            if line:
+                say("note    : " + line)
         r = self.measure("as set up, to fill the file cache", self.first, again=COLD)
         say("failed: %s" % r["error"] if "error" in r else "%s tok/s, not counted" % TIMES["gen"] % r["gen"])
         self.steady("as set up", key)
@@ -287,10 +340,10 @@ class Tries:
     def go(self, label, args=None, env=None, key="turn", margin=1.01, offer="", fill=0):
         """tries a change of the best setting and keeps it if `key` gets better by the margin, twice, and nothing else suffers (HOLD).
         key "turn": reading and writing together, over one turn of an agent.   offer: why it is only told, never kept"""
-        old = self.best["config"] if self.best else self.first
-        c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
-        c = dict(c, args={k: v for k, v in c["args"].items() if v is not None and v is not False}, set={k: v for k, v in c["set"].items() if v is not None})
-        if any(r["config"] == c and (key in r or "error" in r) for r in self.results):
+        c = self.changed(args, env)
+        # Tried already, behind a prompt of the same length (one of 22500 tokens says nothing about the search of a window of 120000)? A lot is no
+        # try of its own: once its first half is kept, the lot is the second half on top of it, and that result is read again here, not skipped
+        if any(r["config"] == c and r.get("fill", 0) == fill and (key in r or "error" in r) and not r["label"].startswith(LOT[:6]) for r in self.results) or self.over():
             return False
         r, best = self.measure(label, c, fill), self.best
         if "error" in r:
@@ -308,8 +361,64 @@ class Tries:
         self.ended.append((label, "no gain" if not faster else "slower elsewhere" if worse else "faster, your choice" if offer else "kept"))
         if faster and not worse and not offer:
             self.keep(r)
+            if self.kept_now and best and not self.counting:  # not the start itself: nothing was gained yet
+                self.kept_now(r)
             return True
         return False
+
+    def changed(self, args=None, env=None):
+        """the best setting with these changes"""
+        old = self.best["config"] if self.best else self.first
+        c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
+        return dict(c, args={k: v for k, v in c["args"].items() if v is not None and v is not False}, set={k: v for k, v in c["set"].items() if v is not None})
+
+    def over(self):
+        """--minutes: is the time used up? Then no further setting starts; the best so far is written, and the same command goes on another time"""
+        if self.deadline and not self.counting and time.time() > self.deadline:
+            self.cut = True
+        return self.cut
+
+    def many(self, items, **how):
+        """settings that have nothing to do with each other, up to GROUP of them in one start. A lot that changes nothing ends them all; only a lot
+        that is faster or slower is taken apart, down to the single setting, which is then judged as by go(). items: [(label, args, env)];
+        how: as for go(). --each: every one alone"""
+        lots = []
+        for item in items:
+            names = set(item[1] or ()) | set(item[2] or ())  # no two of a lot change the same option
+            lot = None if self.a.each else next((x for x in lots if len(x) < GROUP and not any(names & (set(i[1] or ()) | set(i[2] or ())) for i in x)), None)
+            if lot is None:
+                lots.append([item])
+            else:
+                lot.append(item)
+        for lot in lots:
+            self.lot(lot, **how)
+
+    def lot(self, lot, key="turn", margin=1.01, offer="", fill=0):
+        if len(lot) == 1:
+            return self.go(lot[0][0], lot[0][1], lot[0][2], key=key, margin=margin, offer=offer, fill=fill)
+        args, env = {}, {}
+        for _, a, e in lot:
+            args.update(a or {})
+            env.update(e or {})
+        c, label = self.changed(args, env), LOT % len(lot)
+        if self.over():
+            return
+        for name, _, _ in lot:
+            self.say("          + " + name)
+        r, best, band = self.measure(label, c, fill), self.best, max(margin, self.noise)
+        apart = lambda r: key in best and not best[key] / band <= r[key] <= best[key] * band
+        if "error" not in r and apart(r) and not self.counting:  # one odd start is not a difference
+            again = self.measure(label, c, fill, again=1)
+            r = r if "error" in again else self.both(r, again)
+        same = "error" not in r and not apart(r)
+        self.say("failed: %s   (now in two halves)" % r["error"] if "error" in r else "%s tok/s   (%s)" % (
+            ", ".join(TIMES[k] % r[k] for k in TIMES if k in r), "no difference: none of them is tried alone" if same else "a difference: now in two halves"))
+        if same:
+            self.ended += [(name, "no gain") for name, _, _ in lot]
+            return
+        half = (len(lot) + 1) // 2
+        for part in (lot[:half], lot[half:]):
+            self.lot(part, key=key, margin=margin, offer=offer, fill=fill)
 
 
 def by_patch(ended):
@@ -349,6 +458,23 @@ def usual_env(t, card):
     return {} if t.a.plain else R.our_switches(card[2], [card[1]], in_ram or bool(usual) and card[2] > R.SMALL, in_ram)
 
 
+def ram_line(a, card):
+    """what "rusting run" would say about the RAM at every start (its own lines go to tune.log)"""
+    usual = usual_options(a, card)
+    need, spare = R.ram_plan(R.model(), card[2], a.ctx * max(a.parallel or 1, 1), a.kv or usual.get("--kv"), (a.kv_host or usual.get("--kv-host") or "none") != "none")
+    return "" if a.plain else R.ram_words(need, spare)
+
+
+def other_build():
+    """is there a second build to compare, made of this source? (asked once: the counting and the run must agree)"""
+    if OTHER_BUILD is None:
+        globals()["OTHER_BUILD"] = not R.any_build()
+    return OTHER_BUILD
+
+
+OTHER_BUILD = None
+
+
 def one_draft(a, card):
     """does "rusting run" start with an MTP draft by itself?"""
     return 0 < card[2] < R.LARGE and not a.plain and (a.parallel or 1) == 1
@@ -368,7 +494,9 @@ def chunks(t, card, **how):
             t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, **how)
         for n in lent(t, card):
             t.go("prompts: up to %s tokens at once" % n, size, {"STRATA_CHUNK_MAX": n}, **how)
-        return t.go(*FIXED, **how)
+        for n in FIXED_SIZES[::2] if t.a.quick else FIXED_SIZES:
+            t.go(*fixed(n), **how)
+        return
     for n in CHUNKS[:2] if t.a.quick else CHUNKS:
         if n != usual and (not n.isdigit() or int(n) < t.a.ctx) and not (n == "dynamic" and (t.a.parallel or 1) > 1):
             t.go("prompts: %s" % ("pieces as big as each prompt needs" if n == "dynamic" else "%s tokens at once" % n), {"--chunk": n}, **how)
@@ -376,8 +504,15 @@ def chunks(t, card, **how):
                 t.go(*BORROW, **how)
 
 
-# the other way round (patches 03 and 10): the prompts' room is small and holds experts between prompts
-FIXED = ("prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)", {"--chunk": "512"}, dict({"STRATA_PF_LEND": "0", "STRATA_CHUNK_MAX": None}, **LEND[1], **GROW[1]))
+# The other way round (patches 03 and 10): the prompts have a buffer of one size, which holds experts between prompts. 512 is what 1.9.0 ran with on a
+# GTX 1660 (issue #23). With 2048 a GTX 1660 SUPER with 16 GB of RAM read about 550 tok/s and wrote 53, against 580 and 47 with 4096, and the engine's own
+# "dynamic" (without our patch 16) left it 1372 instead of 2378 experts on the card (github.com/nicoloproietti/qwen4-gtx1660, 1.8.6, a 2-bit file)
+FIXED_SIZES = ("512", "1024", "2048")
+
+
+def fixed(n):
+    return ("prompts: %s tokens at once, in a buffer of their own (patches 03, 10 instead of 16)" % n, {"--chunk": n},
+            dict({"STRATA_PF_LEND": "0", "STRATA_CHUNK_MAX": None}, **LEND[1], **GROW[1]))
 
 
 WORSE = "answers can get worse, because the boards round the experts once more"
@@ -404,9 +539,88 @@ def lent(t, card):
     return [n for n in (("2048", "4096") if t.a.quick else ("1024", "2048", "4096")) if n != usual_env(t, card).get("STRATA_CHUNK_MAX")]
 
 
+WRITTEN = []  # start-tuned.sh, once this run has written it
+
+
 def tune(argv):
     os.environ.pop("RUSTING_SHELF", None)  # reading is what it measures
-    return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
+    try:
+        return stoppable(lambda: (tune_prompt if "--prompt" in argv else tune_all)(argv), " ".join(["bin/bun-engine rusting tune"] + argv))
+    except SystemExit as e:
+        if e.code == 130 and WRITTEN:
+            before = START + ".before"
+            say("          \"bin/bun-engine start rusting\" uses the best so far (%s)%s" % (START, "; the settings of the run before are in " + before if os.path.exists(before) else ""))
+        raise
+
+
+def so_far(t, r, fill=0, done=False, words=None):
+    """writes start-tuned.sh, also on the way: a run that is stopped or runs out of time leaves "start rusting" its best so far, not nothing"""
+    c = r["config"]
+    if not done and fill >= 2048 and not t.proven:  # less room kept free has not met a long prompt yet, which may need that room
+        c = dict(c, args={k: v for k, v in c["args"].items() if k != "--vram-margin"})
+    if not done:
+        set_aside()
+    words = words or ", ".join(TIMES[k] % r[k] for k in TIMES if k in r) + " tok/s"
+    WRITTEN.append(write_start(c, words if done else "%s: %s" % (SO_FAR, words)))
+    return WRITTEN[-1]
+
+
+def profile(t, fill):
+    """the best setting once more with the engine's own clock in every piece of a prompt: what takes the time while it reads?"""
+    if fill < 2048:
+        return
+    c = t.best["config"]
+    r = t.measure("where the time goes while it reads", dict(c, set=dict(c["set"], STRATA_PF_PROF="1")), fill, tokens=1, log=parts)
+    if not t.counting:
+        say("failed: %s" % r["error"] if "error" in r else "done\n" + reading(r["log"]) if r.get("log") else "nothing in the log")
+
+
+SHELF = "chats on the SSD (--shelf, patch 37)"
+
+
+def reads_once(tokens):
+    """a prompt of so many tokens, the same at every start: {"shelf": [tokens read, tokens taken over, seconds to the first word]}"""
+    def read(url):
+        per_line = ask(url, "Count these lines.\n" + lines(200), 1)["prompt_n"] / 200
+        r = talk(url, [{"role": "user", "content": "Ship's log.\n%sWhich station is the last one?" % lines(int(tokens / per_line))}], 4)
+        time.sleep(float(os.environ.get("TUNE_SHELF_WAIT", 5)))  # the shelf is written beside the answer
+        return {"shelf": [r["prompt_n"], r.get("cache_n", 0), r["prompt_ms"] / 1000]}
+
+    return read
+
+
+def after_restart(t):
+    """--shelf had never run on a card: two starts with a folder of their own. The first reads a prompt, the second gets the same one.
+    Not through the saved results: one of the two alone says nothing"""
+    size = min(16000, t.a.ctx - 8192)
+    if size < 4096 or (t.a.parallel or 1) > 1 or t.a.plain:
+        return
+    if t.counting:
+        t.count += 2
+        return
+    folder, c, got = R.STATE + "/tune-shelf", t.best["config"], []
+    c = dict(c, set=dict(c["set"], STRATA_SHELF=folder, STRATA_SHELF_GB="2"))
+    shutil.rmtree(folder, ignore_errors=True)
+    for label in (SHELF + ": a new prompt", "the same prompt after a restart"):
+        t.saved.begin(label, 46)
+        port = free_port()
+        r = run_once(LAUNCH + command(c, port), dict(os.environ), R.STATE + "/tune.log", port, 1, then=reads_once(size))
+        if "error" in r:
+            say("failed: %s" % r["error"])
+            break
+        got.append(r["shelf"])
+        say("%d tokens read, first word after %.0f s" % (got[-1][0], got[-1][2]))
+    shutil.rmtree(folder, ignore_errors=True)
+    if len(got) < 2:
+        return t.ended.append((SHELF, "failed"))
+    (n, _, wait), (again, _, back) = got
+    if back < 0.5 * wait:
+        t.ended.append((SHELF, "faster, your choice"))
+        say("  after a restart : the chat was back after %.0f s instead of %.0f; %d of its %d tokens had to be read again\n"
+            "  keep it         : bin/bun-engine start rusting --shelf 8   (the chats then lie unencrypted in %s/shelf, up to 8 GB)" % (back, wait, again, n, R.STATE))
+    else:
+        t.ended.append((SHELF, "no gain"))
+        say("  after a restart : the chat took %.0f s again (%.0f the first time), so the shelf gave nothing back. Please report it with %s/tune.log" % (back, wait, R.STATE))
 
 
 def talk(url, chat, n):
@@ -464,22 +678,48 @@ def tune_all(argv):
         if os.environ.get("TUNE_START") != "engine":  # the tests: their stand-in's speeds are made for the engine's usual start
             first["args"].update(GREDO)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
+    far = 0 if a.quick or min(a.far, a.ctx - 8192) < 80000 else min(a.far, a.ctx - 8192)
     dry = tries(Tries(a, first, "tune", counting=True), card, fill)
+    one = dry.count + 1
+    if far:
+        far_away(dry, card, far)
     if not a.quick:
         chats_at_once(dry, card, fill)
     planned = dry.count + 1
     t = Tries(a, first, "tune", saved=Saved(R.STATE + "/tune-state.json", about(a, first, card, fill), a.fresh, planned, "quick" if a.quick else "full"))
     say("card    : %s (%s)" % card[:2])
-    say("tries   : about %d, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on" % planned)
-    t.begin("turn")
+    say("tries   : about %d, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on%s" % (planned, "" if a.quick or a.each else
+        "\n          Settings that mostly change nothing are tried %d in one start (\"+\"), and alone only if that start differs: more starts then. --each: all alone" % GROUP))
+    began, t.kept_now = time.time(), lambda r: so_far(t, r, fill)
+    if not a.quick and not a.build and not other_build() and R.native_build():
+        say("note    : not compared: a build for every CPU with AVX2. On another PC (i5-10400) it wrote 22 %% faster than the build for that PC's own CPU, which is\n"
+            "          what you have. To compare: Ctrl-C, bin/bun-engine rusting build --any-cpu (about 5 minutes), then this command again")
+    t.begin("turn", card)
+    t.deadline = a.minutes and began + 60 * a.minutes  # the first starts are not left out: without them there is nothing to compare with
     tries(t, card, fill)
-    users = None if a.quick else chats_at_once(t, card, fill)
-    t.saved.write(done=True)
+    if t.cut:
+        say("time    : the %g minutes are used up after %d of about %d tries. The same command goes on from here (without --minutes: to the end)" % (a.minutes, t.saved.n, planned))
     best, start = t.best, next(r for r in t.results if "gen" in r)
-    path = write_start(best["config"], ", ".join(TIMES[k] % best[k] for k in TIMES if k in best) + " tok/s")
-    say("patches : " + "; ".join("%s: %s" % (what, " ".join("%02d" % n for n in got)) for what, got in by_patch(t.ended).items()) + "   (patches/rustingstrata)")
+    # a run that was cut has written every gain already; one without a gain leaves the file of the run before alone
+    path = (START if os.path.exists(START) else "no settings yet: nothing was faster so far") if t.cut else so_far(t, best, fill, done=True)
+    told, t.kept_now = t.cut, None  # from here on the file is written at the end of a phase
+    said = lambda r: ", ".join(TIMES[k] % r[k] for k in TIMES if k in r)
     say("best    : %s tok/s (as set up: %s)\n%s\nstart it: bin/bun-engine start rusting   (%s)\nthen    : bin/bun-engine rusting check\nall     : %s"
-        % (", ".join(TIMES[k] % best[k] for k in TIMES if k in best), ", ".join(TIMES[k] % start[k] for k in ("gen", "prompt")), reached(best), path, t.file))
+        % (said(best), ", ".join(TIMES[k] % start[k] for k in ("gen", "prompt")), reached(best), path, t.file))
+    users = None
+    if planned > one and not t.over():  # what only some need comes last, when the settings for one chat are written
+        say("more    : %d further starts, %swith several chats at once. The settings above are written, so Ctrl-C from here on loses nothing"
+            % (planned - one, "behind a prompt of %d tokens and " % far if far else ""))
+        if far:
+            far_away(t, card, far)
+            if t.best["config"] != best["config"] and not t.cut:
+                best = t.best
+                say("best    : faster far into a long prompt with another setting, written to %s" % so_far(t, best, fill, done=True))
+        users = None if t.over() else chats_at_once(t, card, fill)
+    t.saved.write(done=not t.cut)
+    if t.cut and not told:
+        say("time    : the %g minutes are used up. The same command goes on from here (without --minutes: to the end)" % a.minutes)
+    say("patches : " + "; ".join("%s: %s" % (what, " ".join("%02d" % n for n in got)) for what, got in by_patch(t.ended).items()) + "   (patches/rustingstrata)")
     if users:
         n = users["config"]["args"]["--parallel"]
         path = write_start(users["config"], "%s chats at once: %s tok/s" % (n, TIMES["all"] % users["all"]), START_USERS)
@@ -550,6 +790,9 @@ def chats_at_once(t, card, fill):
         first["args"]["--mtp"] = drafts
         first["set"].update(kept)
     u = Tries(a, first, "tune-users", then=together(min(fill, 8192)), saved=t.saved, counting=t.counting, tag="users")
+    u.deadline = t.deadline
+    if u.over():
+        return None
     u.say("now with several chats at once (--parallel %s)" % first["args"]["--parallel"])
     if t.counting:
         u.go("%s chats at once" % first["args"]["--parallel"])
@@ -669,28 +912,31 @@ def tries(t, card, fill):
             for n in sorted({max(physical - 1, 1), logical} - {physical}):
                 t.go("CPU: %d threads" % n, {"--threads": n})
         t.go("CPU: threads pinned to cores", {"--pin": True})
+        if not a.build and other_build():
+            t.go("CPU: the build for every CPU with AVX2 instead of the one for this CPU (rusting build --any-cpu)", {"--build": "any"})
         if not a.ple_rows:
             t.go("the n-gram table always from the SSD", {"--ple-rows": "disk"})
-        for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS:
-            t.go(label, env=env)
+        t.many([(label, None, env) for label, env in SWITCHES + OURS + PROMPTS + SYSTEM + KERNELS])
         if drafting(t, card) or t.counting:
-            for label, env in DRAFTS_ON:
-                t.go(label, env=env)
+            t.many([(label, None, env) for label, env in DRAFTS_ON])
             t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)
         if t.on("--bridge") or t.on("--spec") or t.counting:
             t.go("drafts from the text: up to 16 words", env={"STRATA_SNAP_DRAFTS": "16"})
-        for label, env in KERNELS_ROUND + SHORT:
-            t.go(label, env=env, offer=ROUNDS)
-        t.go("short messages: word by word below 128 tokens", {"--short": 128}, offer=ROUNDS)
+        t.many([(label, None, env) for label, env in KERNELS_ROUND + SHORT] + [("short messages: word by word below 128 tokens", {"--short": 128}, None)], offer=ROUNDS)
         if in_ram:
             physical, logical = cores()
             if logical > physical:
                 t.go("window in RAM: its CPU part on %d threads" % physical, env={"STRATA_HA_THREADS": str(physical)})
-        drafts, ours = drafting(t, card), usual_env(t, card)
+        drafts, ours, plain = drafting(t, card), usual_env(t, card), []
         for label, name, on, off, why in SET:
             if (in_ram or name != "STRATA_KV_STEPS") and (drafts and a.ctx > 32768 or t.counting or name != "STRATA_MTP_WINDOW"):
                 now = t.set(name) or ours.get(name)
-                t.go(("without " if now == on else "with ") + label, env={name: off if now == on else on}, offer=why if now == on else "")
+                change = (("without " if now == on else "with ") + label, None, {name: off if now == on else on})
+                if why and now == on:
+                    t.go(change[0], env=change[2], offer=why)
+                else:
+                    plain.append(change)
+        t.many(plain)
         if "RTX 20" in card[1]:
             for label, env in RTX20:
                 t.go(label, env=env)
@@ -706,7 +952,7 @@ def tries(t, card, fill):
             t.go("the experts locked in RAM, copied without a detour", env={"STRATA_MLOCK_EXPERTS": "1"}, margin=1.03, offer="keeps about 14 GB of RAM (and wants \"ulimit -l unlimited\")")
             t.go("the n-gram table read into RAM", {"--ple-rows": "ram"})
         drafts_again(t, card)
-    if fill >= 2048:
+    if fill >= 2048 and not t.over():
         t.say("now behind a prompt of about %d tokens" % fill)
         best = t.best
         r = t.measure("the best so far", best["config"], fill)
@@ -718,6 +964,7 @@ def tries(t, card, fill):
             t.say("failed: %s\nwarning : nothing ran behind the long prompt; see %s/tune.log" % (r["error"], R.STATE))
         else:
             t.keep(r, anew=True)
+            t.proven = True
             t.say("%s tok/s" % ", ".join(TIMES[k] % r[k] for k in TIMES if k in r))
             if not small and not in_ram and usual and not a.kv_host:
                 in_ram = t.go("the window in RAM (--kv-host all)", {"--kv-host": "all"}, key="filled", margin=1.03, fill=fill)
@@ -729,8 +976,7 @@ def tries(t, card, fill):
             if not a.quick:
                 if not t.set("STRATA_QSA_TC"):
                     t.go(GATHER_AT[0], env=GATHER_AT[1], key="read", margin=1.02, fill=fill)
-                for label, env in SEARCH + (HOST_KV if in_ram else []):
-                    t.go(label, env=env, key="filled", margin=1.02, fill=fill)
+                t.many([(label, None, env) for label, env in SEARCH + (HOST_KV if in_ram else []) + [WHOLE_CARD]], key="filled", margin=1.02, fill=fill)
                 if in_ram:
                     t.go(HOST_KV_FAST[0], env=HOST_KV_FAST[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
             if in_ram:
@@ -745,10 +991,12 @@ def tries(t, card, fill):
                         t.go("the window in 8 bits (--kv q8)", {"--kv": "q8"}, key="filled", fill=fill, offer="it takes twice the RAM")
                     else:
                         t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
-    if not a.quick and min(a.far, a.ctx - 8192) >= 80000:
-        far_away(t, card, min(a.far, a.ctx - 8192))
-    last_word(t)
-    running(t, card)
+    if not t.over():
+        last_word(t)
+        running(t, card)
+    if not a.quick and not t.over():
+        profile(t, fill)
+        after_restart(t)
     return t
 
 
@@ -771,7 +1019,8 @@ def tune_prompt(argv):
         return {"read": sum(speeds[1:]) / 2, "read_n": got["prompt_n"]}
 
     usual = usual_options(a, card).get("--chunk")
-    t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 14 + (card[2] <= R.SMALL) + 3 * ("RTX 20" in card[1])))
+    t = Tries(a, first, "tune-prompt", then=read, saved=Saved(R.STATE + "/tune-prompt-state.json", about(a, first, card, fill), a.fresh, 21 + (card[2] <= R.SMALL) + 3 * ("RTX 20" in card[1])))
+    began, t.kept_now = time.time(), lambda r: so_far(t, r, words="reads %.0f tok/s, writes %.1f" % (r["read"], r["gen"]))
 
     def go(label, args=None, env=None, offer=""):
         if not t.best or not a.goal or t.best["read"] < a.goal:
@@ -787,16 +1036,17 @@ def tune_prompt(argv):
     say("goal    : %s for unseen prompts of about %d tokens. Each try loads the model again. Ctrl-C stops, the same command goes on" % ("%.0f tok/s" % a.goal if a.goal else "as fast as it gets", fill))
     if known:
         say("from    : the settings of start-tuned.sh")
-    t.begin("read")
+    t.begin("read", card)
     if not t.best:
         die("it does not start; see %s/tune.log" % R.STATE)
-    start = t.best
+    start, t.deadline = t.best, a.minutes and began + 60 * a.minutes
     where(start["config"])
     go(GATHER[0], env=GATHER[1])
     if usual == "dynamic" and not t.on("--chunk"):
         for n in lent(t, card):
             go("up to %s tokens at once" % n, env={"STRATA_CHUNK_MAX": n})
-        go(*FIXED)
+        for n in FIXED_SIZES:
+            go(*fixed(n))
     if usual == "dynamic":
         for label, env in WAVES:
             go(label, {"--chunk": "dynamic"}, dict(BORROW[2], **env))
@@ -808,12 +1058,20 @@ def tune_prompt(argv):
     if "RTX 20" in card[1]:
         for label, env in RTX20 + ([TENSOR] if fill > 8192 else []):
             go(label, env=env)
+    if not a.goal or t.best["read"] < a.goal:  # how a prompt places, copies and computes its experts, and how the CPU waits for the card meanwhile
+        in_ram = (t.on("--kv-host") or usual_options(a, card).get("--kv-host") or "none") != "none"
+        t.many([(label, None, env) for label, env in PROMPTS + KERNELS[4:] + SYSTEM[3:] + (HOST_KV if in_ram else [])], key="read", margin=1.02)
     go("some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, offer=ROUNDS)
     best = t.best
-    if best is not start:
+    if best is not start and not t.over():
         where(best["config"])
-    t.saved.write(done=True)
-    path = write_start(best["config"], "reads %.0f tok/s, writes %.1f" % (best["read"], best["gen"]))
+    if not t.over():
+        found = t.measure("where the time goes, part by part", dict(best["config"], set=dict(best["config"]["set"], STRATA_PF_PROF="1")), tokens=1, log=parts)
+        say("failed: %s" % found["error"] if "error" in found else "done\n" + reading(found["log"]) if found.get("log") else "nothing in the log")
+    t.saved.write(done=not t.cut)
+    if t.cut:
+        say("time    : the %g minutes are used up. The same command goes on from here" % a.minutes)
+    path = (START if os.path.exists(START) else "no settings yet") if t.cut else so_far(t, best, done=True, words="reads %.0f tok/s, writes %.1f" % (best["read"], best["gen"]))
     goal = "" if not a.goal else "goal    : reached\n" if best["read"] >= a.goal else "goal    : NOT reached, %.0f tok/s are missing\n" % (a.goal - best["read"])
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%sstart it: bin/bun-engine start rusting   (%s)\nall     : %s"
         % (best["read"], start["read"], best["gen"], start["gen"], goal, path, t.file))

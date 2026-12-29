@@ -40,6 +40,7 @@ def serve(args):
         sys.exit("error: out of video memory")
     gen = 28 + {None: 0, "0": 0, "1": 3, "2": 2, "4": 0}.get(value("--mtp"), 1) + 2 * ("STRATA_DRAFTBRIDGE" in env) + 1.5 * (value("--vram-margin") == "256")
     gen += ({"512": -9} if lent else {"1024": -1, "dynamic": -9}).get(chunk, 0) + 10 * (env.get("STRATA_ROUTE_NEAR") == "1.5") + (env.get("STRATA_MOE_PREFETCH") == "1")
+    gen -= 2 * (env.get("STRATA_PF_LEND") == "0" and chunk != "512")  # a bigger buffer of the prompts' own takes room from the experts
     gen += 1.5 * (env.get("STRATA_LEND_PREFILL") == "1") + 9 * ("STRATA_COPRUNE" in env) - 2 * ("STRATA_SWAP_DEFER" in env) - 3 * (env.get("STRATA_ADAPT_EVERY") == "4")
     reads = ({"512": 900, "1024": 420, "2048": 350} if lent else {"512": 350, "1024": 360, "2048": 420, "dynamic": 900})[chunk] * (1.4 if "STRATA_TURING_I8" in env else 1)
     if "STRATA_KPROF" in env:
@@ -54,6 +55,10 @@ def serve(args):
         other = os.getpid()
 
     before = []  # the prompts of this server: the real one keeps a prompt in pieces of about 4096 tokens and starts from the longest that fits
+    shelf = env.get("STRATA_SHELF")  # patch 37: what was read is there again after a restart
+    if shelf:
+        os.makedirs(shelf, exist_ok=True)
+        before += [open(f).read() for f in sorted(glob.glob(shelf + "/*.txt"))]
 
     def reused(text):
         same = max((len(os.path.commonprefix([text, x])) // 4 for x in before), default=0)
@@ -76,6 +81,12 @@ def serve(args):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             text = "\n".join(m["content"] for m in body["messages"])
             n, had = len(text) // 4, reused(text)
+            if shelf:
+                with open("%s/%d.txt" % (shelf, len(before)), "w") as f:
+                    f.write(text)
+            if "STRATA_PF_PROF" in env and n > 5000:  # the engine's line for a piece of a prompt, part by part
+                print("pf_prof part L0 pos 0 t 2048 total 100.0 in 1.0 pre 1.0 delta 8.0 attn_proj 4.0 qsa_idx 1.0 qsa_sel 2.0 (score 1.0) attn 8.0 post 1.0 moe 2.0 tail 1.0 out 1.0 "
+                      "moe_setup 4.0 moe_shared 5.0 moe_gate 20.0 moe_up 20.0 moe_down 10.0 moe_copy 9.0 moe_shared_down 2.0 | wait_prev 0.0 wait_next 0.0 gap 2.0 setup 1.0 embed 1.0", flush=True)
             if n > 15000 and value("--vram-margin") == "256":  # the experts took the room that a long prompt needs
                 os._exit(1)
             long = n > 5000
@@ -108,6 +119,7 @@ with tempfile.TemporaryDirectory() as d:
     os.mkdir(d + "/source")
     base.pop("Q4_HOST", None)
     base["TUNE_HEAD_START"] = "0.1"
+    base["TUNE_SHELF_WAIT"] = "0"
     base["RUSTING_RAM_GIB"] = "31"
     for name in ("STRATA_DRAFTBRIDGE", "STRATA_SPECFIT", "STRATA_SNAP_DRAFTS"):
         base.pop(name, None)
@@ -250,6 +262,25 @@ with tempfile.TemporaryDirectory() as d:
           and "--kv q8" not in out and "drafts=1,," in out, out)
     code, out = rusting("run", "--tail-skip", "6")
     check("--tail-skip arrives", code == 0 and "--tail-skip 6" in out, out)
+    code, out = rusting("run", "--build", "any", "--dry-run")
+    check("--build any without that build: the usual one runs, and it says how to make the other", code == 0 and "command : %s/engine serve" % d in out
+          and "build   : there is no build for every CPU yet, so the usual one runs: bin/bun-engine rusting build --any-cpu" in out, out)
+    code, out = rusting("build", "--any-cpu")
+    made = d + "/state/target-any/release/rustingstrata.made-of"
+    check("build --any-cpu: for x86-64-v3, into a folder of its own, and no other PC is asked", code == 0 and "--target-dir %s/state/target-any" % d in out and os.path.exists(made)
+          and "\"rusting tune\" compares it" in out, out)
+    os.remove(made)
+    big = d + "/big.gguf"
+    with open(big, "w") as f:
+        f.truncate(17200000000)  # as large as UD-IQ3_XXS, and no byte on the disk
+    code, out = rusting("run", RUSTING_RAM_GIB="15.5", RUSTING_MODEL=big)
+    check("16 GB of RAM and the 17 GB file: less RAM for chats put aside, said in a line", "--cache-ram 1792" in out and "ram     : chats put aside get 1792 instead of 2048 MB" in out, out)
+    code, out = rusting("run", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
+    check("... the model does not fit the RAM: said, with what helps", "--cache-ram 256" in out and "more than this PC has free" in out and "download UD-IQ2_S" in out, out)
+    code, out = rusting("run", "--", "--cache-ram", "3000", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
+    check("... your own --cache-ram wins", "--cache-ram 256" not in out and "--cache-ram 3000" in out and "chats put aside get" not in out, out)
+    code, out = rusting("run", RUSTING_RAM_GIB="31", RUSTING_MODEL=big)
+    check("... nothing of it with 32 GB", "ram     :" not in out and "--cache-ram" not in out, out)
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 
@@ -311,17 +342,38 @@ with tempfile.TemporaryDirectory() as d:
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
     check("tune on a small card starts from gredo11dev's --chunk 512 (issue #23)", '"--chunk": "512"' in json.dumps(first), str(first) + out)
     check("tune from that start still tries the pieces as big as needed and their limits", all(x in out for x in ("pieces as big as each prompt needs", "up to 1024 tokens", "up to 4096 tokens", "in a buffer of their own")), out)
-    for f in glob.glob(d + "/state/*"):
-        if os.path.isfile(f):
-            os.remove(f)
+    lots = sorted(tuned().splitlines()[-1].split()) if tuned() else []
+    code, each = rusting("tune", "--tokens", "8", "--fill", "0", "--each", **gredo)
+    check("tune --each: every setting alone, more starts, and the same settings at the end as with several in a start", code == 0 and "these " in out and "these " not in each
+          and each.count("\n[") > out.count("\n[") and lots and sorted(tuned().splitlines()[-1].split()) == lots, "%s\n%s\n%s" % (lots, tuned(), each))
+
+    def clean():
+        for f in glob.glob(d + "/state/*"):
+            if os.path.isfile(f):
+                os.remove(f)
+
+    clean()
+    code, out = rusting("tune", "--tokens", "8", "--minutes", "0.0001", **fast)
+    check("tune --minutes: when the time is up no further setting starts, and without a gain nothing is written", code == 0 and "the 0.0001 minutes are used up" in out and not tuned()
+          and "no settings yet" in out and json.load(open(d + "/state/tune-state.json"))["done"] is False and out.count("\n[") < 4, out)
+    code, out = rusting("tune", "--tokens", "8", "--minutes", "0.0001", **fast)
+    check("... and the same command goes on from there", code == 0 and "going on: " in out, out)
+    clean()
     code, out = rusting("tune", "--dry-run", "--main", "0", "--mtp", "0", **fast)
     check("tune: card 0 and 0 drafts are values, not \"off\"", code == 0 and "--main 0" in out and "--mtp 0" in out, out)
     code, out = rusting("tune", "--plain", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
     check("tune --plain: from the engine's own way on; experts in the prompt buffer (patches 03 and 10)", code == 0 and all(x in line for x in ("--plain", "--chunk 2048", "STRATA_LEND_PREFILL=1"))
           and all(x in out for x in ("pieces as big as each prompt needs", "prompt buffer between prompts", "buffers on the card grow with the chat")) and "PF_LEND" not in line, line + "\n" + out)
+    os.makedirs(d + "/state/target-any/release", exist_ok=True)
+    script(d + "/state/target-any/release/rustingstrata", 'exec "%s" "%s" --serve "$@"\n' % (sys.executable, os.path.abspath(__file__)))
+    code, out = rusting("run", "--build", "any", "--dry-run", **fast)
+    check("--build any: the second build, of \"rusting build --any-cpu\"", code == 0 and "command : %s/state/target-any/release/rustingstrata serve" % d in out and "build   :" not in out, out)
     code, out = rusting("tune", "--tokens", "8", **fast)
     line = tuned().splitlines()[-1] if tuned() else ""
+    check("tune compares the second build with the usual one if it is there", "CPU: the build for every CPU with AVX2 instead of the one for this CPU" in out and "--build" not in line, line + out)
+    check("tune: the settings for one chat are written before the long chats and the several users, which only some need", out.index("start it: ") < out.index("more    : ")
+          < out.index("now behind a prompt of about 120000 tokens") < out.index("now with several chats at once") < out.index("patches : "), out)
     check("tune keeps what is faster", code == 0 and "--mtp" not in line and all(x in line for x in ("--bridge", "STRATA_CHUNK_MAX=1024", "STRATA_MOE_PREFETCH=1", "STRATA_CUDA_QSA_GATHER=16384")), line + "\n" + out)
     check("tune: the window search also far into a long prompt; several chats at once against a queue", "now behind a prompt of about 120000 tokens" in out and "window search: all cells, also far into a prompt" in out and "in a line : " in out, out)
     check("tune tries every switch of the patches", all(x in out for x in ("in a buffer of their own", "outside the pinned CPU threads", "in RAM while others load", "without the experts' rows fetched ahead", "without the faster way to unpack IQ3",
@@ -332,7 +384,15 @@ with tempfile.TemporaryDirectory() as d:
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
     check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
           and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33", "34", "37")]
-          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on", "only with --shelf"], str(ends) + out)
+          == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on", "faster, your choice"], str(ends) + out)
+    check("tune: settings that mostly change nothing share a start, and only a lot that differs is taken apart", "these 5 at once" in out and "no difference: none of them is tried alone" in out
+          and "a difference: now in two halves" in out and re.search(r"\+ experts: change places four times as often\n(.*\n)*\[\d+/\d+[^\]]*\] experts: change places four times as often", out), out)
+    check("tune: where the time goes while it reads, from the engine's own clock", "the card computes experts 58 %" in out and "experts are copied to the card 9 %" in out
+          and "the card's own computing takes 80 %" in out, out)
+    check("tune: the chats on the SSD (patch 37) after a restart, in a folder of its own that is gone again", "the chat was back after" in out and "start rusting --shelf 8" in out
+          and not os.path.exists(d + "/state/tune-shelf") and not os.path.exists(d + "/state/shelf"), out)
+    check("tune: pieces of 1024 and 2048 tokens in a buffer of their own too, the engine's own way", "prompts: 1024 tokens at once, in a buffer of their own" in out
+          and "prompts: 2048 tokens at once, in a buffer of their own" in out, out)
     users = open(d + "/state/start-tuned-users.sh").read().splitlines()[-1] if os.path.exists(d + "/state/start-tuned-users.sh") else ""
     check("tune: then with several chats at once, the drafts only for one that writes alone, into a file of its own", all(x in users for x in ("--parallel 4", "--mtp 1", "STRATA_QUEUE=1", "STRATA_CKPT=1",
           "STRATA_RIGHT_SIZE=1")) and not any(x in users for x in ("--bridge", "STEP_ROWS")) and "a short message waits" in out and "start rusting --users 4" in out, users + "\n" + out)
@@ -371,9 +431,9 @@ with tempfile.TemporaryDirectory() as d:
     done = [r for r in json.load(open(d + "/state/tune.json")) if "error" not in r]
     check("tune: the long prompt is unseen, none of it comes from the cache (issue #39)", all(r["long_read"][0] > 21000 for r in done if "long_read" in r)
           and any("long_read" in r for r in done), str([r.get("long_read") for r in done]))
-    new, turn = done[-1].get("live", [[0] * 5] * 2)
+    new, turn = next((r["live"] for r in done if "live" in r), [[0] * 5] * 2)
     check("tune ends with a running server: a new prompt and the next turn, told apart", new[0] > 15000 and new[1] == 0 and turn[1] > 12000 and turn[0] < 8000
-          and "new prompt : " in out and "came from the cache" in out and "to compare : Strata" in out and "16023 new tokens at 154 and 28.3" in out, str(done[-1].get("live")) + out)
+          and "new prompt : " in out and "came from the cache" in out and "to compare : Strata" in out and "16023 new tokens at 154 and 28.3" in out, str([new, turn]) + out)
     r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run", "--port", "8300"], capture_output=True, text=True, env=dict(base, **fast))
     check("the script it writes starts these settings, and takes a port", r.returncode == 0 and ":8300" in r.stdout and "STRATA_CHUNK_MAX=1024" in r.stdout, r.stdout + r.stderr)
     check("tune counts its tries, warms up first and names the goal", "[1/" in out and "to fill the file cache" in out and "not counted" in out and "noise   : " in out
@@ -390,17 +450,22 @@ with tempfile.TemporaryDirectory() as d:
     rest = p.communicate(timeout=60)[0]
     left = subprocess.run(["pgrep", "-f", d + "/model.gguf"], capture_output=True, text=True).stdout
     check("tune stopped with kill: ends its engine and says how to go on", p.returncode == 130 and "stopped : " in rest and "rusting tune --tokens 8" in rest and not left, "".join(seen) + rest + left)
+    check("... and leaves \"start rusting\" the best so far; the settings of the finished run before are kept beside it", "uses the best so far" in rest and "so far, the run is not finished" in tuned()
+          and "STRATA_CHUNK_MAX=1024" in tuned() and "--bridge" not in tuned() and "--bridge" in open(d + "/state/start-tuned.sh.before").read(), rest + tuned())
+    r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run"], capture_output=True, text=True, env=dict(base, **fast))
+    check("... as a file that starts", r.returncode == 0 and "STRATA_CHUNK_MAX=1024" in r.stdout, r.stdout + r.stderr)
     before = sum("error" not in x for x in json.load(open(state))["tries"].values())  # what failed is tried again
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune: the same command goes on from there and ends the same way", code == 0 and before >= 4 and "going on: %d results" % before in again and "STRATA_CHUNK_MAX=1024" in tuned()
-          and "--bridge" in tuned(), again)
+          and "--bridge" in tuned() and "so far" not in tuned(), again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
     check("tune --fresh starts over", code == 0 and "going on" not in again, again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
-          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "beside the next token", "up to 2 at once", "85 MB of it", "a running server")) and again.count("\n[") < 19, again)
+          and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "85 MB of it", "a running server"))
+          and "these " not in again and "after a restart" not in again and again.count("\n[") < 21, again)
     measured = sum("error" not in x for x in json.load(open(state))["tries"].values())
     code, again = rusting("tune", "--tokens", "8", **fast)
     check("tune after a finished --quick: its results are used again", code == 0 and "going on: %d results" % measured in again, again)

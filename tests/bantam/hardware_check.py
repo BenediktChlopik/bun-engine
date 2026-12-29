@@ -79,7 +79,9 @@ def machine(good):
     for k, (slot, rated, runs) in enumerate(mods, 1):
         udev += ["MEMORY_DEVICE_%d_%s=%s" % (k, a, b) for a, b in (("LOCATOR", slot), ("SIZE", 8 << 30), ("SPEED_MTS", rated), ("CONFIGURED_SPEED_MTS", runs))]
     tool(bin_dir, "udevadm", "\n".join(udev))
-    tool(bin_dir, "nvidia-smi", "00000000:01:00.0, NVIDIA GeForce RTX 3060, 12288, %d, 170.00" % (38 if good else 84))
+    tool(bin_dir, "nvidia-smi", "00000000:01:00.0, NVIDIA GeForce RTX 3060, 12288, %d, 170.00, 0, %d" % ((38, 12) if good else (84, 900)))
+    for n in range(3):  # the IOMMU: passes everything through, or translates every copy to a card
+        write(sys_dir, "kernel/iommu_groups/%d/type" % n, "identity" if good else "DMA-FQ")
     env = dict(os.environ, BUN_ENGINE_SYS=sys_dir, BUN_ENGINE_PROC=proc, PATH=bin_dir + os.pathsep + os.environ["PATH"])
     return t, env
 
@@ -105,9 +107,16 @@ for what, words in (("GPU in an x4 slot", "GPU 0000:01:00.0: its slot gives x4 o
                     ("board trained narrower than possible", "FPGA board 0000:03:00.0: the link runs at x4 although x8 is possible"),
                     ("RAM below its rating", "RAM runs at 2133 MT/s, the modules are rated for 3200"), ("one module", "single channel"),
                     ("powersave on acpi-cpufreq", "governor powersave"), ("two memory nodes", "2 memory nodes"), ("hot GPU", "RTX 3060 is at 84 C"),
-                    ("hot CPU", "k10temp is at 91 C")):
+                    ("hot CPU", "k10temp is at 91 C"), ("an IOMMU that translates", "The IOMMU translates every copy to a card (DMA-FQ)"),
+                    ("video memory in use before a model is loaded", "RTX 3060: 900 MiB of its memory are in use")):
     check(what, words in found, found)
 check("the NVMe at x4 and 40 C is no limit", "NVMe" not in found and "nvme" not in found, found)
+probe = "import sys; sys.path.insert(0, %r); import tries; print(chr(10).join(tries.machine(%%s)))" % (ROOT + "/scripts")
+r = subprocess.run([sys.executable, "-c", probe % "0"], capture_output=True, text=True, env=env, timeout=60)
+check("the tuners print these limits before their first start, without the one about the disk", "its slot gives x4 of x16" in r.stdout and "900 MiB of its memory" in r.stdout
+      and "The IOMMU translates" in r.stdout and "download" not in r.stdout, r.stdout + r.stderr)
+r = subprocess.run([sys.executable, "-c", probe % "1"], capture_output=True, text=True, env=env, timeout=60)
+check("... what another card holds of its memory is not this card's limit", "its slot gives x4 of x16" in r.stdout and "900 MiB" not in r.stdout, r.stdout + r.stderr)
 empty = tempfile.mkdtemp()
 quiet = tempfile.mkdtemp()  # a PATH without nvidia-smi and udevadm
 r = run(dict(os.environ, BUN_ENGINE_SYS=empty, BUN_ENGINE_PROC=empty, PATH=quiet))

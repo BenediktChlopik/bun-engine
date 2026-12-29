@@ -243,7 +243,8 @@ A wrong token is one that the model, asked again without any shortcut, would not
   the bits of plain steps (`qwen4_rpc_guess` in the engine's `tests/rpc.rs`). The tests of 35 and 36 for the history and for several chats and 614 library tests pass with it. Not run again: the long comparison of 29 and 35, and the server with a second process.
 - **37:** the files by themselves: a chat that goes on after a restart, at every kind of length, from a shorter state in RAM, with a changed message, behind a shared system prompt; the limit of the folder; damaged, cut and missing files; a disk that takes no more;
   the replies' tokens after a restart (17 tests of `src/shelf.rs` and `src/replies.rs`, run outside the engine). **What puts them into the engine compiles and has not been run:** neither its test (`cargo test the_shelf_gives_a_chat_back`), nor
-  [`run.py restart`](tests/standin_cuda/run.py), nor a card.
+  [`run.py restart`](tests/standin_cuda/run.py), nor a card. A full `rusting tune` now runs it on the user's card at its end: a prompt of 16,000 tokens, a restart, the same prompt again, in a
+  folder of its own, and it says both times.
 
 - **26:** a small synthetic DeepSeek model with Q1_0 experts gives the CPU reference's values within 1.4 % on the simulated RTX 2060, RTX 3060 and GTX 1660 SUPER, and the engine's log shows that the new kernels ran. NVRTC 12.9 takes the
   kernels for sm_75 and sm_86. The real model (214 GB) was never loaded; an Engram table in a file of its own was tried with the tiny model only. The engine's library tests pass with all 26 patches (685; one more needs a real card), and several chats run on the simulated GTX 1660.
