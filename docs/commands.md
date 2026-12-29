@@ -106,7 +106,7 @@ Made for the phone, from top to bottom:
 - **Beside Qwen4:** the front door, tuning at night, the context diet, embeddings, the mathematics tool, and measuring.
 - **JEPA:** everything about it here: what uses it, how far each part was tried, what is there on this PC, buttons to run it, and the chapters of these documents with the numbers, the open points and the papers.
   In the terminal: `bun-engine jepa`.
-- **Other models, pool and tools:** Muse and the other servers, the pool, the hardware report.
+- **Other models, pool and tools:** Muse and the other servers, the pool, the hardware report. **Start models on request** ([how](pools.md#models-on-request)): what waits for room, and why, then stands near the top.
 
 Also good to know:
 

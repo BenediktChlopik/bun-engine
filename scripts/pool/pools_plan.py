@@ -105,7 +105,7 @@ def keeps_copy(args):
 
 def ram_gib():
     """0 if unknown"""
-    return ram.total()
+    return float(os.environ.get("POOLS_RAM_GIB") or ram.total())  # the tests: another PC's
 
 
 def this_pc():
@@ -185,6 +185,16 @@ def check_spread(cfg):
         die('"spread": "chats" is how many chats each name takes at once, like {"laptop": 2}')
 
 
+def check_auto(cfg):
+    """die if "auto" (models are started on request, pools_demand.py) or what a model says about it cannot be read"""
+    auto = cfg.get("auto", False)
+    if not isinstance(auto, (dict, bool)) or isinstance(auto, dict) and (set(auto) - {"idle", "wait"} or not all(number(v) for v in auto.values())):
+        die('"auto" is true, false or {"idle": seconds, "wait": seconds}')
+    for name, p in cfg["pools"].items():
+        if not all(isinstance(p.get(k, False), bool) for k in ("keep", "wanted")):
+            die('%s: "keep" and "wanted" are true or false' % name)
+
+
 def good_name(name):
     return bool(name) and ":" not in name and "/" not in name
 
@@ -228,7 +238,7 @@ def check_settings(name, p):
     """die if the settings of a model do not fit its engine"""
     if not good_name(name):
         die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote"}
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted"}
     if unknown:
         die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
     engine = p.get("engine")
@@ -383,6 +393,7 @@ def launch(name, p, part, first_board, copies, shared=False):
 def plan(cfg, gpus, boards, phys):
     """[{name, engine, port, env, cmd}], or die; port 0 is replaced by "up" """
     check_spread(cfg)
+    check_auto(cfg)
     pools, copies = loaded_pools(cfg)
     warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
@@ -391,7 +402,7 @@ def plan(cfg, gpus, boards, phys):
         env, cmd = launch(name, p, part, board, many, shared=len(pools) > 1)
         out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd,
-                    "spec": dict({k: v for k, v in p.items() if k != "remote"}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server
+                    "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0)})  # another number of copies restarts the server
         board += cards
     return out, warnings
 

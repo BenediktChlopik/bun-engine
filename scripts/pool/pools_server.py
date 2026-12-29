@@ -128,6 +128,7 @@ class Spread:
             self.work[name].remove(min(self.work[name]) if end is None else end)
 
 
+BEAT = float(os.environ.get("POOLS_BEAT", 10))  # seconds between two comment lines to a request that waits; the tests take less
 NO_REST = "the answer broke off on the other PC and cannot be continued: ask again"
 
 
@@ -238,14 +239,40 @@ def for_server(where, body, data):
 class Desk:
     """what the address of the pools knows: which name is answered by which servers. The arguments are those of gate()"""
 
-    def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None):
+    def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
+        self.demand = demand  # models on request (pools_demand.py), or None
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
 
     def count(self, name, n):
+        """one request more or less at work there. False: that server does not run any more"""
         with self.lock:
+            if n > 0 and not self.alive.get(name):
+                return False
             self.running[name] = self.running.get(name, 0) + n
+        if self.demand:
+            self.demand.used(name)
+        return True
+
+    def close(self, name):
+        """no further request goes to this model, because it makes room for another one. False: one is at work there"""
+        with self.lock:
+            if self.running.get(name):
+                return False
+            self.alive[name] = False
+            return True
+
+    def missing(self, name):
+        """the model that has to be started before a request for this name can be answered, or None"""
+        want = self.demand and self.demand.model_for(name)
+        if not want or name in self.among and (self.answering().get(name) or any(self.there(n) for n in self.demand.groups.get(name, ()))):
+            return None
+        return None if self.here(want) or self.there(want) else want
+
+    def here(self, name):
+        """is the model of this name loaded and ready?"""
+        return name not in self.off and dict(self.like).get(name, name) in self.ready
 
     def answering(self):
         """{every name: does it answer?}"""
@@ -315,7 +342,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(401, "unknown key")
         if path != "/v1/models":
             return self.refuse(404, "not available here")
-        self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n, on in self.desk.answering().items() if on or self.desk.there(n)]})
+        on = [n for n, on in self.desk.answering().items() if on or self.desk.there(n)]
+        if self.desk.demand and self.desk.demand.auto:  # those that a request would start, too
+            on += [n for n in self.desk.demand.mine if n not in on]
+        self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n in on]})
 
     def read_body(self):
         """(the name it asks for, the request, its bytes), or None: refused"""
@@ -342,10 +372,13 @@ class Handler(BaseHTTPRequestHandler):
         if not got:
             return
         name, body, data = got
+        started = self.wait_for_model(name, body)
+        if started is None:
+            return
         way = self.desk.route(name, body)
         if len(way) == 2:
-            return self.refuse(*way)
-        (name, servers, marks), spread, started = way, self.desk.spread, False
+            return self.fail(True, way[1]) if started else self.refuse(*way)
+        (name, servers, marks), spread = way, self.desk.spread
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
             until = spread.begin(server, marks) if marks else None
@@ -361,6 +394,35 @@ class Handler(BaseHTTPRequestHandler):
             body, started = left
         self.fail(started, "the pool %s is not running" % name)
 
+    def wait_for_model(self, name, body):
+        """a pool that starts models on request: waits until the one for this name is ready. A streamed request gets a comment line now and then, so that
+        the program does not give up. -> has the client got a part of the answer (the head of a stream)? None: there is nothing more to do"""
+        desk, want, started = self.desk, self.desk.missing(name), False
+        if not want:
+            return False
+        demand, most, began, beat = desk.demand, desk.demand.auto["wait"], time.monotonic(), BEAT
+        stream = body.get("stream") is True and self.path.split("?")[0] in remote.TEXT
+        demand.ask(want)
+        try:
+            while not desk.here(want):
+                waited, why = time.monotonic() - began, demand.no(want)
+                if why or waited > most:
+                    return self.fail(started, "%s was not started: %s" % (want, why or "%s (waited %d s)" % (demand.why(want) or "it is still loading", waited)))
+                if front.gone(self.connection):
+                    return None
+                if stream and waited >= beat:
+                    beat += BEAT
+                    if not started:
+                        self.head("text/event-stream")
+                        started = True
+                    self.send(b": waiting for %s\n\n" % want.encode())
+                time.sleep(0.2)
+            return started
+        except (OSError, remote.ClientGone):
+            return None
+        finally:
+            demand.leave(want)
+
     def turn(self, server, where, name, body, data, more, started, watch=None):
         """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
         (request, has the client got a part of the answer?). more: there is a next one"""
@@ -374,9 +436,8 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self.fail(started, NO_REST)
             data, watch = json.dumps(body).encode(), None
-        if not desk.alive.get(server):
+        if not desk.count(server, 1):
             return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
-        desk.count(server, 1)
         try:
             return self.relay(server, where, data, started, name, body, more, watch)
         finally:

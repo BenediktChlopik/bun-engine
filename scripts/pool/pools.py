@@ -27,6 +27,8 @@ FILE (default runs/pools.json):
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
+                      "wanted": false,    true, with "off": it is started as soon as there is room, without taking any away ("pool load NAME --when-free")
+                      "keep": false,      true: it never makes room for another model that somebody asks for ("auto")
                       "model": "",        Muse, fpga: a GGUF file; ternary: a file or org/repo
                       "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
                                           share). Requests go there first; this PC's model answers when it is busy, off or already has one
@@ -40,6 +42,9 @@ FILE (default runs/pools.json):
                       pool. Nothing of it runs on this PC. For a PC on which somebody plays: "remote" above
              "BOTH": {"among": ["FAR", "NAME"]}}}     a name for several of them: each request goes to the one that knows the chat, else to the
                       one with the fewest requests, in this order. One that does not answer is left out. Two chats then write at the same time
+"auto": true, or {"idle": 60, "wait": 600} beside "pools" ("bin/bun-engine pool auto on"): a request for a model that is not loaded waits, and the model
+is started as soon as there is room, beside the others if they fit. If one is in the way that nobody has asked for "idle" seconds, it makes room. After "wait"
+seconds the request is refused with the reason. How "room" is judged: scripts/pool/pools_demand.py.
 Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users add NAME
 """
 
@@ -56,13 +61,15 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
-# Its parts: pools_plan.py (the pool file, checked against this PC, and the commands) and pools_server.py (the one address in front of the models).
+# Its parts: pools_plan.py (the pool file, checked against this PC, and the commands), pools_server.py (the one address in front of the models) and
+# pools_demand.py (models that are started when somebody asks for them).
 # Here: starting and ending the models' servers, and the words of the command line. Others take names from this file (pools.NAME); they are passed on below.
 
 import ports as standard
 import dual
 import remote
 import users
+from pools_demand import decide, Demand, settings  # noqa: F401  settings: for bin/bun-engine
 from pools_plan import die, EXAMPLE, groups_of, on_llama, plain_http, plan, read, ROOT, servers_of, show, this_pc
 from pools_server import answers, copies_of, Desk, Handler, remotes_of, Server
 
@@ -71,11 +78,12 @@ from pools_plan import ENGINES, is_muse, llama_args, ram_gib, rusting_tuned, SMA
 from pools_server import connect, Spread  # noqa: F401
 
 
-def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None, spread=None):
+def gate(address, ports, alive, open_door, off=(), like=None, far=None, ready=(), running=None, only=None, about=dict, among=None, speeds=None, spread=None, demand=None):
     """one address for all pools; ports: {name: port, or an entry of servers_of()}, alive: {name: bool}, off: names that are not loaded, like: {copy: model},
     far: {name: remote.Remote}, ready: names that answer, running: {name: requests at work}, among: {name: the names behind it}. up() changes them while
-    it serves. speeds: a file that keeps how fast they are, spread: how requests are given to them. only: every request is for this model; about(): more for /health"""
-    desk = Desk(ports, alive, off, like, far, ready, running, among, speeds, spread)
+    it serves. speeds: a file that keeps how fast they are, spread: how requests are given to them. only: every request is for this model; about(): more for /health;
+    demand: models on request (pools_demand.Demand)"""
+    desk = Desk(ports, alive, off, like, far, ready, running, among, speeds, spread, demand)
     return Server(address, type("Gate", (Handler,), {"desk": desk, "open_door": open_door, "only": only, "about": staticmethod(about)}))
 
 
@@ -127,12 +135,26 @@ class Running:
 
     def __init__(self, cfg, state):
         """state: a file that says what runs, for bin/bun-engine, or None"""
-        self.cfg, self.state, self.written = cfg, state, None
+        self.file, self.on, self.out = cfg, set(), set()  # what the file says; models that a request started, and those that made room for one
+        self.demand, self.desk = Demand(cfg), None
+        self.cfg, self.state, self.written = self.with_names(), state, None
         self.ports, self.alive, self.models, self.ready, self.far = {}, {}, {}, set(), {}  # models: {name: {"job", "proc", "start"}}
         self.off, self.like, self.among, self.elsewhere = set(), {}, {}, {}
         self.seq, self.error = 0, None
         self.names()
         self.other_servers()
+
+    def with_names(self, more=(), less=()):
+        """the pool file as it holds now: with what requests started and what made room for them; more, less: and with these, without those"""
+        on, out, pools = self.on | set(more), (self.out | set(less)) - set(more), {}
+        for n, p in self.file["pools"].items():
+            pools[n] = {k: v for k, v in p.items() if k != "wanted" and (k != "off" or n not in on or n in less)}
+            if n in out:
+                pools[n]["off"] = True
+        for p in pools.values():
+            if "like" in p and pools.get(p["like"], {}).get("off"):  # a copy without its model
+                p["off"] = True
+        return dict(self.file, pools=pools)
 
     def names(self):
         """the names of the file that need no server of their own"""
@@ -181,7 +203,8 @@ class Running:
             "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], "port": self.ports.get(n),
             **({"remote": self.far[n].state} if n in self.far else {})}
             for n, m in self.models.items()},
-            "far": {n: "ready" if self.alive[n] else "away" for n in dict(self.elsewhere)}}
+            "far": {n: "ready" if self.alive[n] else "away" for n in dict(self.elsewhere)},
+            "auto": bool(self.demand.auto), "waiting": self.demand.shown(), "on": sorted(self.on), "out": sorted(self.out)}
         if now != self.written:
             with open(self.state + ".tmp", "w") as f:
                 json.dump(now, f)
@@ -205,10 +228,65 @@ class Running:
         self.ready.discard(name)
         self.publish()
 
+    def cores_for(self, job, others):
+        """the job on cores that none of these models has. If they hold all of them, on some of theirs: nobody is stopped for a core"""
+        taken, phys = {int(c) for n in others for c in self.models[n]["job"]["cpus"].split(",")}, dual.cores()
+        free = [c for c in phys if not taken & set(c[1])]
+        part = free[:job["cores"]] if len(free) >= job["cores"] or not self.demand.auto else (free + [c for c in reversed(phys) if c not in free])[:job["cores"]]
+        return dict(job, cpus=dual.cpu_list(part))
+
+    def leave(self, names):
+        """these models make room for one that somebody waits for"""
+        gone = [n for n in names if n not in self.models or not self.alive[n] or self.desk.close(n)]
+        for n in gone:
+            print("room    : %s ends for another model" % n, flush=True)
+            self.ready.discard(n)
+        end([self.models[n]["proc"] for n in gone if n in self.models])
+        for n in gone:
+            if n in self.models:
+                del self.models[n], self.ports[n], self.alive[n]
+            self.on.discard(n)
+            if not self.file["pools"][n].get("off"):
+                self.out.add(n)
+            elif self.file["pools"][n].get("wanted"):  # back in the queue
+                self.demand.wish(n)
+        self.cfg = self.with_names()
+        self.names()
+
+    def serve(self):
+        """starts what somebody waits for, as far as there is room"""
+        for name, asked, waited in self.demand.turn():
+            base = self.demand.like.get(name, name)
+            if base in self.models and self.alive[base] and base not in self.ready:
+                self.demand.say(name, "it is loading")
+                continue
+            what, more = decide(self, name, not asked, waited)
+            if what == "wait":
+                self.demand.say(name, more)
+            elif what == "never":
+                self.demand.fail(name, more)
+            elif what == "leave":
+                self.leave(more)
+                break  # what is free now is looked at anew
+            else:
+                self.on |= {n for n in (name, base) if self.file["pools"][n].get("off")}
+                self.out -= {name, base}
+                self.cfg = self.with_names()
+                self.names()
+                if what == "load":
+                    print("asked   : %s is started" % name, flush=True)
+                    if base in self.models:  # it ended by itself; nothing of it may be left
+                        end([self.models[base]["proc"]])
+                    self.load(self.cores_for(more, [n for n in self.models if n != base and self.alive[n]]))
+                if not asked and (what == "name" or base in self.ready):
+                    self.demand.done(name)
+
     def change(self, jobs):
         """make what runs match the file: stop what is gone, changed or ended, then start what is missing"""
         new = {j["name"]: j for j in jobs}
-        keep = {n for n, m in self.models.items() if n in new and self.alive[n] and stays(m["job"], new[n])}
+        # with models on request each start would share the cores anew: what runs keeps those it has
+        same = (lambda a, b: a["spec"] == b["spec"] and a["boards"] == b["boards"]) if self.demand.auto else stays
+        keep = {n for n, m in self.models.items() if n in new and self.alive[n] and same(m["job"], new[n])}
         leave = [n for n in self.models if n not in keep]
         for n in leave:
             self.alive[n] = False
@@ -217,23 +295,32 @@ class Running:
         for n in leave:
             self.ready.discard(n)
             del self.models[n], self.ports[n], self.alive[n]
-        held = {int(c) for n in keep for c in self.models[n]["job"]["cpus"].split(",")}
-        phys = dual.cores()
         for n, job in new.items():
             if n not in keep:
-                part = [c for c in phys if not held & set(c[1])][:job["cores"]]
-                held.update(c for _, cpus in part for c in cpus)
-                self.load(dict(job, cpus=dual.cpu_list(part)))
+                self.load(self.cores_for(job, self.models))
 
     def read_again(self, path, llama):
         """the file changed. One that does not fit changes nothing but the error in the state"""
+        said = asked_for(self.state)
         try:
-            cfg, jobs, warnings = planned(path, llama)
+            file, jobs, warnings = planned(path, llama)
         except SystemExit as e:
             self.error = str(e)
             print(self.error, flush=True)
         else:
-            self.cfg, self.error = cfg, None
+            self.file, self.error = file, None
+            self.demand.follow(file)
+            for n in set(said["unload"]) & set(self.demand.waiting):
+                self.demand.fail(n, "it was taken off the list")
+            is_off = {n for n, p in file["pools"].items() if p.get("off")}
+            on, out = (self.on & is_off) - set(said["unload"]), {n for n in self.out if n in file["pools"] and n not in is_off} - set(said["load"])
+            for self.on, self.out in ((on, out), (set(), out), (set(), set())):  # what the user says goes before what requests started
+                self.cfg = self.with_names()
+                try:
+                    jobs, warnings = plan(self.cfg, *this_pc())
+                    break
+                except SystemExit:
+                    continue
             show(jobs, warnings)
             self.names()
             self.forget_servers()  # before change(): a model may take over the name
@@ -247,10 +334,14 @@ class Running:
         for name, m in self.models.items():
             if self.alive[name] and m["proc"].poll() is not None:
                 self.alive[name] = False
+                if name not in self.ready:  # somebody may wait for it
+                    self.demand.fail(name, "it ended while it was loading (exit code %d). See: bin/bun-engine logs pool" % m["proc"].returncode)
                 self.ready.discard(name)
                 print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
             elif self.alive[name] and name not in self.ready and dual.healthy(self.ports[name]):
+                self.demand.used(name)  # those who waited for it have a moment to begin
                 self.ready.add(name)
+                self.demand.done(name)
                 print("ready   : %s" % name, flush=True)
 
 
@@ -265,7 +356,8 @@ def up(cfg, jobs, path, llama=False):
         if not tls and there not in ("127.0.0.1", "localhost", "::1"):
             print(plain_http(name, there, its_port, key), flush=True)
     door = gate((host, port), run.ports, run.alive, open_door, run.off, run.like, run.far, run.ready, among=run.among,
-                speeds=state + ".speed" if state else None, spread=cfg.get("spread"))  # first, so that a busy port shows before a model is loaded
+                speeds=state + ".speed" if state else None, spread=cfg.get("spread"), demand=run.demand)  # first, so that a busy port shows before a model is loaded
+    run.desk = door.RequestHandlerClass.desk
 
     def interrupted(*_):
         raise KeyboardInterrupt
@@ -283,12 +375,16 @@ def up(cfg, jobs, path, llama=False):
         threading.Thread(target=door.serve_forever, daemon=True).start()
         threading.Thread(target=run.look, daemon=True).start()
         print("address : http://%s:%d/v1, models: %s" % (host, port, ", ".join([*run.ports, *run.among])), flush=True)
-        while state or run.elsewhere or any(run.alive.values()):  # under bun-engine the address stays up with nothing loaded
+        looked = 0
+        while state or run.elsewhere or run.demand.auto or run.demand.waiting or any(run.alive.values()):  # under bun-engine the address stays up with nothing loaded
             if wanted:
                 wanted.clear()
                 run.read_again(path, llama)
                 door.RequestHandlerClass.desk.spread.follow(run.cfg.get("spread"))
             run.check()
+            if run.demand.waiting and time.monotonic() - looked >= 1:
+                run.serve()
+                looked = time.monotonic()
             run.publish()
             time.sleep(1 if not state else 0.3)
         die("every pool has ended")
@@ -298,6 +394,17 @@ def up(cfg, jobs, path, llama=False):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         end([m["proc"] for m in run.models.values()])
+
+
+def asked_for(state):
+    """{"load", "unload": names} that the command behind this signal is about (cli_pool.py writes them)"""
+    try:
+        with open(state + ".asked") as f:
+            said = json.load(f)
+        os.remove(state + ".asked")
+        return {"load": said.get("load", []), "unload": said.get("unload", [])}
+    except (OSError, ValueError, TypeError):
+        return {"load": [], "unload": []}
 
 
 def planned(path, llama):

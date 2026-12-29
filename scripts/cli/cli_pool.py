@@ -14,6 +14,7 @@ from cli_base import (
     address, alive, die, endpoint, engine_choice, forget, groups, health, live_module, load, members, path, pool_state, POOLS, pools_module,
     rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_group, STATE, STOP_WAIT, tail)
 from cli_build import env
+from cli_fetch import models
 from cli_start import free_to_start, spawn, wait
 
 
@@ -77,16 +78,21 @@ def loaded_all(names, s):
 
 def start_pool(waits, llama=False):
     cfg = config()
-    if not cfg["pools"]:
-        die("no models yet: bun-engine pool add qwen")
+    if not cfg["pools"]:  # every model that is here, started when somebody asks for it
+        for line in on_request(cfg):
+            say(line)
+        if not cfg["pools"]:
+            die("no models yet: bun-engine pool add qwen")
+        save(cfg)
     if llama:  # this time; the pool server does the same to what it reads
         cfg, notes = pools_module().on_llama(cfg)
         for n in notes:
             say("note    : " + n)
     jobs, _ = checked(cfg)
     note_missing(jobs)
-    if not jobs and not pools_module().servers_of(cfg):
-        die("no model is loaded: bun-engine pool load NAME")
+    later = cfg.get("auto") or any(m.get("wanted") for m in cfg["pools"].values())
+    if not jobs and not pools_module().servers_of(cfg) and not later:
+        die("no model is loaded: bun-engine pool load NAME   (or: bun-engine pool auto on, then a request starts them)")
     free_to_start("pool", cfg.get("port", ports.POOL))
     for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
         os.remove(old)
@@ -94,7 +100,8 @@ def start_pool(waits, llama=False):
     names = [j["name"] for j in jobs]
     if not names:
         wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
-        return say("address : %s/v1; only servers on other PCs answer there\nstop    : bun-engine stop pool" % s["url"])
+        return say("address : %s/v1; %s\nstop    : bun-engine stop pool" % (s["url"], "a model starts when somebody asks for it, or as soon as there is room: %s" % ", ".join(
+            n for n, m in cfg["pools"].items() if "url" not in m) if later else "only servers on other PCs answer there"))
     if not waits:
         say("starting: pool (%s). See: bun-engine status, bun-engine logs pool -f" % ", ".join(names))
         return
@@ -113,13 +120,28 @@ def start_pool(waits, llama=False):
     say("address : %s/v1 (after %.0f s); \"model\" in a request picks one\nstop    : bun-engine stop pool" % (s["url"], seconds))
 
 
+def on_request(cfg, idle=None, wait=None):
+    """sets "auto" in the pool file's settings, and puts every model that is on this PC into it, not loaded. Returns what to say about it"""
+    now = cfg.get("auto") if isinstance(cfg.get("auto"), dict) else {}
+    cfg["auto"] = {**{"idle": 60, "wait": 600}, **now, **{k: v for k, v in (("idle", idle), ("wait", wait)) if v is not None}}
+    here, there, said = models(), cfg["pools"], []
+    cards = list(pools_module().this_pc()[0] or [])
+    for name, m in (("qwen", {"engine": "rusting", "gpus": cards[:1]}), ("muse", {"engine": "rusting", "gpus": cards[1:2] or cards[:1], "args": ["--muse"]}),
+                    ("embed", {"engine": "embed", "cores": 1}), ("speak", {"engine": "speak"})):
+        if name not in there and here[name][1] and (cards or "gpus" not in m):
+            there[name] = dict(m, off=True)
+            said.append("added   : %s%s" % (name, ", GPU %d" % m["gpus"][0] if "gpus" in m else ""))
+    return said
+
+
 def note_missing(models):
     if any(m.get("engine") == "rusting" for m in models) and not env("RUSTING_BIN") and not os.path.isfile(RUSTING + "/target/release/rustingstrata"):
         say("note    : RustingStrata is not built yet: bun-engine rusting build (or on llama.cpp: --llama)")
 
 
-def apply(cfg, asked=(), waits=True, hint="", write=True):
-    """check the file, save it, and have a running pool server follow it"""
+def apply(cfg, asked=(), waits=True, hint="", write=True, leave=()):
+    """check the file, save it, and have a running pool server follow it. asked, leave: the models that the user wants loaded, and unloaded: that goes
+    before what requests have started (pool auto)"""
     checked(cfg, hint)
     if write:
         save(cfg)
@@ -132,6 +154,8 @@ def apply(cfg, asked=(), waits=True, hint="", write=True):
     gone = lambda: not members(s["pid"], s["start"])
     wait("pool", lambda: pool_state(s) is not None, gone)  # it takes the signal from now on
     before = pool_state(s)
+    with open(path("pool", "state.json") + ".asked", "w") as f:
+        json.dump({"load": list(asked), "unload": list(leave)}, f)
     os.kill(s["pid"], signal.SIGHUP)
     wait("pool", lambda: pool_state(s)["seq"] > before["seq"], gone)
     after = pool_state(s)
@@ -187,8 +211,11 @@ def pool_info():
     live, far = now.get("models", {}), now.get("far", {})
     models = []
     for name, m in cfg["pools"].items():
-        of = base_of(cfg, name)
-        if m.get("off"):
+        of, waits = base_of(cfg, name), now.get("waiting", {}).get(name)
+        off = name in now.get("out", []) or m.get("off") and name not in now.get("on", [])
+        if off and waits:
+            state = "waiting"
+        elif off:
             state = "not loaded"
         elif not running:
             state = "loads with the server"
@@ -207,20 +234,23 @@ def pool_info():
         models.append({"name": name, "engine": base.get("engine") or ("among" if "among" in m else "server"), "variant": "copy of " + of if of != name else m.get("url") or variant(m),
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
-                       "gpus": sorted(cards_of(cfg, m)), "state": state,
+                       "gpus": sorted(cards_of(cfg, m)), "state": state, "why": waits["why"] if off and waits else "", "asked": waits["asked"] if waits else 0, "keep": bool(m.get("keep")),
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
-    return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models}
+    return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "auto": pools_module().settings(cfg)}
 
 
 def overview():
     info = pool_info()
     say("file    : %s" % info["file"])
     say("server  : %s" % (info["url"] or "not running (bun-engine start pool)"))
+    if info["auto"]:
+        say("requests: they start models; one that nobody asked for %d s makes room, a request waits up to %d s" % (info["auto"]["idle"], info["auto"]["wait"]))
     for name, g in info["gpu_pools"].items():
         say("pool  %-10s GPU %s%s" % (name, ",".join(map(str, g.get("gpus", []))), ", %d MiB per card" % g["vram"] if "vram" in g else ""))
     for m in info["models"]:
         where = "pool %s" % m["pool"] if m["pool"] else "GPU %s" % (",".join(map(str, m["gpus"])) or "-")
-        what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload"}.get(m["state"], m["state"])
+        what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload", "not loaded": "not loaded, a request starts it" if info["auto"] else "not loaded",
+                "waiting": "waits%s: %s" % (" (%d request%s)" % (m["asked"], "" if m["asked"] == 1 else "s") if m["asked"] else "", m["why"] or "for its turn")}.get(m["state"], m["state"])
         say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
         if m["remote"]:
             say("      %-10s first: %s, %s" % ("", m["remote"], {"ready": "its card is free", "busy": "its card is needed there"}.get(m["far"], m["far"])))

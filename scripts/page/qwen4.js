@@ -5,6 +5,8 @@ let chosen = {}, model = "", further = "", base = null, tune = {}, drawnSettings
 
 const items = () => spec.qwen4.groups.flatMap(g => g.items);
 const running = () => spec.qwen4.servers.find(n => runs(state.services[n])) || null;
+// Qwen4 as a model of the pool, if it runs there and not as a server of its own
+const pooled = () => running() ? null : state.pool.models.find(m => m.name.startsWith("qwen") && ["ready", "loading"].includes(m.state)) || null;
 const runs = service => Boolean(service && service.state !== "stopped");
 const choiceOf = (item, id) => (item.id === CARDS ? cardChoices(item) : item.choices).find(c => c.id === id);
 const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
@@ -254,6 +256,7 @@ function nextStep() {
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
   const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
+  if (pooled()) return { text: "Runs in the pool as \"" + pooled().name + "\". Its settings are those of the pool, below.", label: "" };
   if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
   if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
   if (!chosen[ENGINE] && !chosen[PC]) {
@@ -272,7 +275,7 @@ async function restart() {
 }
 
 function paintTop() {
-  const name = running(), s = name ? state.services[name] : null, live = s && s.live, ended = !name && spec.qwen4.servers.map(n => state.services[n]).find(Boolean), next = nextStep();
+  const name = running(), s = name ? state.services[name] : pooled() && { ...pooled(), url: state.pool.url }, live = s && s.live, ended = !s && spec.qwen4.servers.map(n => state.services[n]).find(Boolean), next = nextStep();
   const words = { ready: "Ready", loading: "Loading", failed: "Failed", broken: "Failed" };
   $("qwenstate").textContent = s ? words[s.state] || s.state : ended ? "Ended by itself" : "Off";
   $("qwenstate").className = s ? s.state : ended ? "failed" : "";
@@ -287,7 +290,7 @@ function paintTop() {
     next.label ? button(next.label, () => nextStep().act(), next.kind, next.off) : null,
     name ? button("Stop", () => run(cmd("stop"), [name]), "danger") : null,
     log ? button("Log", () => showLog(log)) : null,
-    s && s.state === "ready" ? button("Where the time went", () => showDay(log)) : null]);
+    name && s.state === "ready" ? button("Where the time went", () => showDay(log)) : null]);
   const auto = state.autostart || { servers: {} }, first = spec.qwen4.servers[0], can = state.qwen4.engine && !chosen[PC];
   $("withpc").hidden = !can && !(first in auto.servers);
   $("withpc").firstElementChild.checked = first in auto.servers;
@@ -308,13 +311,16 @@ const showDay = name => view("Where the time went", "Counting …", () => read("
 
 // ---- work in the background
 function paintJobs() {
-  redraw($("jobs"), state.jobs, () => Object.entries(state.jobs).map(([lane, j]) => {
+  const waiting = state.pool.models.filter(m => m.state === "waiting");
+  redraw($("jobs"), [state.jobs, waiting.map(m => [m.name, m.why, m.asked])], () => [...waiting.map(m => el("div", { className: "job stopped" },
+    el("b", { textContent: m.name + " starts as soon as there is room" }), dim((m.asked ? plural(m.asked, "request") + " waiting. " : "") + (m.why ? m.why[0].toUpperCase() + m.why.slice(1) + "." : "")),
+    el("div", { className: "line" }, button("Do not wait", () => run(cmd("pool unload"), [m.name]))))), ...Object.entries(state.jobs).map(([lane, j]) => {
     const going = j.state === "running", ready = { done: "Done", failed: "Did not work", stopped: "Stopped" }[j.state], far = going && j.total ? [meter(100 * j.done / j.total, true),
       dim((j.unit === "GB" ? j.done.toFixed(1) + " of " + j.total.toFixed(1) + " GB" : j.done + " of about " + plural(j.total, "try").replace("trys", "tries")) + (j.left ? ", about " + since(60 * j.left) + " left" : ""))] : [];
     return el("div", { className: "job " + j.state }, el("b", { textContent: j.title }), ...far, el("p", { className: "dim", textContent: (ready ? ready + " after " : "For ") + since(j.seconds) + (j.last ? ". " + j.last : "") }),
       el("div", { className: "line" }, button("Output", () => view(j.title, "", () => read("job log", [lane]))),
         button(going ? "Stop" : "Close", () => run(cmd("job stop"), [lane]), going ? "danger" : "")));
-  }));
+  })]);
 }
 
 // ---- what stands beside Qwen4

@@ -8,7 +8,7 @@ const inRows = (c, from) => source(c) === from && !c.pick && !c.options.some(o =
 const choosable = c => c.options.filter(o => o.web);
 const hasFields = c => c.args.length > 0 || choosable(c).length > 0 || Boolean(c.extra);
 const isForm = c => source(c) === null ? hasFields(c) && !c.reads
-  : source(c) !== "servers" ? !inRows(c, source(c)) || choosable(c).length > 0 || Boolean(c.extra)
+  : source(c) !== "servers" ? !inRows(c, source(c)) || choosable(c).some(o => !o.button) || Boolean(c.extra)
   : !inRows(c, "servers");
 const style = c => c.danger ? "danger" : c.when === "stopped" || c.when === "unloaded" ? "main" : "";
 const plain = () => offered().filter(c => source(c) === null && (!hasFields(c) || c.reads));  // needs nothing: just a button
@@ -126,10 +126,12 @@ function buildMore() {
 
 function modelRow(m) {
   const loaded = m.state !== "not loaded", where = (m.pool ? "pool " + m.pool + ", " : "") + "GPU " + (m.gpus.join(",") || "–");
-  const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true)).map(c => button(c.label, () => run(c, [m.name]), style(c), false, c.help));
+  const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true)).flatMap(c => [
+    button(c.label, () => run(c, [m.name]), style(c), false, c.help),
+    ...choosable(c).filter(o => o.button).map(o => button(o.button, () => run(c, [m.name], { options: { [o.name]: true } }), "", false, o.label))]);
   modelLive[m.name] = el("div", { style: "display:grid;gap:6px" }, ...liveView("model " + m.name, m.live));
   return el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
-    el("span", { className: "dim", textContent: m.engine + (m.variant ? ", " + m.variant : "") + ", " + where })), modelLive[m.name], el("div", { className: "line" }, ...buttons));
+    el("span", { className: "dim", textContent: m.engine + (m.variant ? ", " + m.variant : "") + ", " + where })), m.why ? dim("Waits: " + m.why) : m.state === "not loaded" && state.pool.auto ? dim("A request starts it.") : null, modelLive[m.name], el("div", { className: "line" }, ...buttons));
 }
 
 function paintMore() {
@@ -155,6 +157,12 @@ function paintMore() {
   redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(simple));
   $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
   redraw($("models"), { ...pool, models: pool.models.map(m => ({ ...m, live: null })) }, () => pool.models.length ? pool.models.map(modelRow) : dim("No models yet."));
+  redraw($("poolauto"), [pool.auto, pool.models.length], () => {
+    const input = el("input", { type: "checkbox", checked: Boolean(pool.auto), disabled: busy, aria: { role: "switch" } }), auto = pool.auto || { idle: 60, wait: 600 };
+    input.onchange = () => run(cmd("pool auto"), [input.checked ? "on" : "off"]);
+    return [el("label", { className: "toggle" }, input, el("span", { textContent: "Start models on request" })),
+      dim("A request for a model that is not loaded waits, and the pool starts it as soon as there is room, beside the others if they fit. One that nobody has asked for " + since(auto.idle) + " makes room; no running answer is cut off.")];
+  });
   redraw($("gpupools"), pool.gpu_pools, () => names.gpu_pools.map(n => {
     const g = pool.gpu_pools[n];
     return el("div", { className: "line item" }, el("span", { className: "name", textContent: n }), el("span", { className: "dim", textContent: "GPU " + g.gpus.join(",") + (g.vram ? ", " + g.vram + " MiB per card" : "") }),

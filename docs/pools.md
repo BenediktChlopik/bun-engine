@@ -97,6 +97,7 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 | `boards`, `cores` | how many FPGA boards and physical CPU cores |
 | `args`, `model`, `env` | further options of the engine; the GGUF (`muse`) or repo (`ternary`); environment |
 | `off` | `true`: in the file, but not loaded; it takes no card, board or core |
+| `wanted`, `keep` | `true`: with `off`, started as soon as there is room; never makes room for another model ([models on request](#models-on-request)) |
 | `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
@@ -123,6 +124,7 @@ bin/bun-engine pool                                         # card pools, models
 |---|---|
 | `pool add NAME [--engine E \| --llama] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
+| `pool load NAME --when-free`, `pool auto on\|off [--idle S] [--wait S]`, `pool keep NAME` | started when there is room, or when somebody asks ([how](#models-on-request)) |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
 | `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](two-pcs.md#the-gaming-pc-helps-while-nobody-plays)) |
@@ -133,8 +135,39 @@ bin/bun-engine pool                                         # card pools, models
 
 - Cores are split equally unless a model has `--cores`. Loading a model can then take cores from a running one, which is restarted (the command
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
-- A request for a model that is not loaded gets HTTP 503; it is not loaded by itself. Requests to a model that is being unloaded are cut off.
+- A request for a model that is not loaded gets HTTP 503, unless the pool [starts models on request](#models-on-request). Requests to a model that you unload are cut off.
 - A model on RustingStrata without options of its own starts with what `rusting tune` found; one on Strata does not use `strata tune` by itself ([table](#pool-engines)).
+
+### Models on request
+
+A request for a model that does not run waits, and the pool starts that model as soon as there is room, beside the others if they all fit.
+
+```bash
+bin/bun-engine pool auto on               # also puts every model that is on this PC into the pool, not loaded
+bin/bun-engine start pool                 # nothing is loaded yet; an empty pool is set up this way by itself
+curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{"model": "muse", "messages": [{"role": "user", "content": "Hello"}]}'
+bin/bun-engine pool                       # what runs, what waits, and why
+bin/bun-engine pool auto off              # refused at once again (HTTP 503)
+```
+
+On the web page: **Other models, pool and tools**, the switch **Start models on request**. What waits stands near the top, with the reason.
+
+| What counts as room | |
+|---|---|
+| cards and boards | as in the pool file: two models share a card only if both have a `vram`. So Qwen4 on the RTX 2060 and Muse on the GTX 1660 run at the same time |
+| other programs | 1 GB or more of the card in use by something else (a game, a server started without the pool): it waits until that is over |
+| RAM | an estimate: what of the model files does not fit the cards, and 1 GB for each model. With 16 GB Qwen4 and Muse do not run at once, with 32 GB they do. One model alone always may |
+| CPU cores | if a running model has all of them, the new one shares some. Nobody is restarted for it |
+
+- **Is a model in the way?** It makes room once nobody has asked for it for 60 seconds (`pool auto on --idle N`). If somebody waits longer than that, 3 quiet seconds are enough. **A running answer is never cut off.**
+- **The waiting request** gets a comment line every 10 seconds if it is streamed, so that the program does not give up. After 600 seconds (`--wait N`) it is refused with the reason. A program that hangs up is taken off the list.
+- **`pool keep NAME`:** this model never makes room for another one (`--not`: it may again).
+- **Without a request:** `pool load NAME --when-free` starts a model as soon as there is room. It takes none away from others, and comes back after it had to make room. `pool unload NAME` takes it off the list.
+- **A model that does not start** is not tried again for a minute, and whoever waits is told why.
+- `pool load`, `unload` and `switch` go before what requests have started. The pool file keeps what you set; what requests started is forgotten when the pool stops.
+- **Changing models costs time:** each start reads the model anew, and the chats of the model that left are read again (`--shelf` keeps those of Qwen4 on the SSD).
+- **Names without a server of their own:** a copy (`--like`) starts its model. For an `among` nothing is started while one of them answers.
+- Checked with stand-ins for the engines and for `nvidia-smi` (`python3 tests/checks/demand_check.py`), **not with a card or a model.** The RAM figures are estimates.
 
 ### Muse ternary on one RTX 3060 12 GB (the main path for Muse)
 

@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-29
 
+- **[Models on request](docs/pools.md#models-on-request):** with `pool auto on` a request for a model that does not run waits, and the pool starts it as soon as card and RAM have room, several at the same time if they fit. `pool load NAME --when-free` does it without a request.
+  An empty pool is set up this way by `start pool`. Also as a switch on the web page. Checked with stand-ins, not with a card.
 - **[`bin/bun-engine featuretest`](docs/plan.md#featuretest):** uses every special feature with the real model (endless chats, diet, SSD, loops, JEPA, mathematics, two PCs and more) and packs all logs into one file. Two hours with `--short`, overnight in full. Tried with a stand-in, not on a card.
 - **[The logs of all models in one](docs/commands.md#the-dashboard-web-page), live:** a terminal under the start button of the web page, and `bun-engine logs all -f`. Each model of the pool now writes a log of its own. Checked with stand-ins.
 - **[The web page is new](docs/commands.md#the-dashboard-web-page):** Qwen4 on top with one next step, all of its features as switches in plain words, made for the phone. [A model from a Hugging Face link](docs/commands.md#a-model-from-a-hugging-face-link) with

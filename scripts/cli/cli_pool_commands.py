@@ -9,7 +9,7 @@ from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, pat
 from cli_build import become, env
 from cli_fetch import models
 from cli_table import arg, command, NO_WAIT, opt
-from cli_pool import apply, base_of, cards_of, checked, config, note_missing, numbers, overview, save, start_pool, url_of
+from cli_pool import apply, base_of, cards_of, checked, config, note_missing, numbers, on_request, overview, save, start_pool, url_of
 
 
 @command("pool", "card pools, models and what is loaded", web=False)
@@ -261,22 +261,70 @@ def models_named(names):
     return cfg
 
 
-def load_models(cfg, names, waits, switching=False):
-    bases = [base_of(cfg, n) for n in names]
+def load_models(cfg, names, waits, switching=False, leave=()):
+    bases, leave = [base_of(cfg, n) for n in names], list(leave)
     for name in [*names, *bases]:  # a copy needs the model it is a copy of
-        cfg["pools"].get(name, {}).pop("off", None)
+        for key in ("off", "wanted"):
+            cfg["pools"].get(name, {}).pop(key, None)
     if switching:
         mine = cards_of(cfg, cfg["pools"][bases[0]])
         for name, m in cfg["pools"].items():
-            if base_of(cfg, name) != bases[0] and not m.get("off") and mine & cards_of(cfg, m):
-                m["off"] = True
-    apply(cfg, list(dict.fromkeys(bases)), waits, hint="To load it in place of the other one: bun-engine pool switch %s" % names[0])
+            if base_of(cfg, name) != bases[0] and mine & cards_of(cfg, m):
+                leave.append(name)
+                if not m.get("off"):
+                    m["off"] = True
+    apply(cfg, list(dict.fromkeys([*bases, *names])), waits, hint="To load it in place of the other one: bun-engine pool switch %s\nTo start it when there is room: bun-engine pool load %s --when-free" % (names[0], names[0]), leave=leave)
 
 
-@command("pool load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
-         when="unloaded")
+@command("pool load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)],
+         options=[opt("when-free", label="start it as soon as there is room, without taking any away from others", button="Load when there is room"), NO_WAIT], when="unloaded")
 def model_load(names, got, extra):
-    load_models(models_named(names), names, "no-wait" not in got)
+    cfg = models_named(names)
+    if "when-free" not in got:
+        return load_models(cfg, names, "no-wait" not in got)
+    for name in names:
+        m = cfg["pools"][name]
+        if {"url", "among"} & set(m):
+            die("%s does not run on this PC" % name)
+        if m.get("off"):
+            m["wanted"] = True
+        else:
+            say("loaded  : %s, or it is as soon as the pool runs" % name)
+    apply(cfg, waits=False)
+    say("waits   : %s. It starts as soon as there is room; no other model is stopped for it. See: bun-engine pool; not any more: bun-engine pool unload %s" % (", ".join(names), names[0]))
+
+
+@command("pool auto", "on: a request for a model that is not loaded waits, and the model is started as soon as there is room; off: it is refused at once. Without a word: what holds",
+         args=[arg("ON|OFF", hint="on", required=False)], options=[opt("idle", "SECONDS", "Without a question for so long, a model makes room", hint="60"), opt("wait", "SECONDS", "A request waits at most", hint="600"), NO_WAIT],
+         own=True)
+def pool_auto(names, got, extra):
+    cfg = config()
+    if not names and not got.keys() & {"idle", "wait"}:
+        return say("requests: they %s" % ("start models (pool auto off: no longer)" if cfg.get("auto") else "start no model (pool auto on)"))
+    if names and names[0] not in ("on", "off"):
+        die("pool auto on, or pool auto off")
+    if names == ["off"]:
+        cfg.pop("auto", None)
+        say("off     : a request for a model that is not loaded is refused at once")
+    else:
+        for line in on_request(cfg, *(numbers(got[k], "--" + k)[0] if k in got else None for k in ("idle", "wait"))):
+            say(line)
+        say("on      : a request for a model that is not loaded waits until it is started; one that nobody asked for %d s makes room" % cfg["auto"]["idle"])
+    if not cfg["pools"]:
+        say("note    : no model is in the pool yet: bun-engine get qwen, then bun-engine pool auto on")
+    apply(cfg, waits=False)
+
+
+@command("pool keep", "this model never makes room for another one that somebody asks for (pool auto); --not: it may again", args=[arg("NAME", "models")],
+         options=[opt("not", label="it may make room again"), NO_WAIT], web=False)
+def model_keep(names, got, extra):
+    cfg = models_named(names)
+    m = cfg["pools"][base_of(cfg, names[0])]
+    m.pop("keep", None)
+    if "not" not in got:
+        m["keep"] = True
+    say("%s: %s" % ("may go " if "not" in got else "stays  ", names[0]))
+    apply(cfg, waits=False)
 
 
 @command("pool use", "run exactly these models: load them and unload all others", args=[arg("NAME", "models", many=True)], options=[NO_WAIT],
@@ -287,7 +335,8 @@ def model_use(names, got, extra):
     for name, m in cfg["pools"].items():
         if name not in keep:
             m["off"] = True
-    load_models(cfg, names, "no-wait" not in got)
+            m.pop("wanted", None)
+    load_models(cfg, names, "no-wait" not in got, leave=[n for n in cfg["pools"] if n not in keep])
 
 
 @command("pool unload", "unload models; they stay in the file", args=[arg("NAME", "models", many=True)], options=[NO_WAIT], when="loaded")
@@ -296,7 +345,8 @@ def model_unload(names, got, extra):
     for name, m in cfg["pools"].items():
         if name in names or m.get("like") in names:  # without its model a copy answers nothing
             m["off"] = True
-    apply(cfg, waits="no-wait" not in got)
+            m.pop("wanted", None)
+    apply(cfg, waits="no-wait" not in got, leave=[n for n, m in cfg["pools"].items() if n in names or m.get("like") in names])
 
 
 @command("pool switch", "load NAME in place of the models on its cards", args=[arg("NAME", "models")], options=[NO_WAIT],
@@ -324,7 +374,7 @@ def pool_swap(names, got, extra):
     for name, m in cfg["pools"].items():
         if name == old or m.get("like") == old:
             m["off"] = True
-    load_models(cfg, [new], "no-wait" not in got)
+    load_models(cfg, [new], "no-wait" not in got, leave=[n for n, m in cfg["pools"].items() if n == old or m.get("like") == old])
 
 
 @command("pool remote", "another PC answers first for NAME while its card is free (there: bun-engine start share); off: no longer",

@@ -137,6 +137,8 @@ th { font-weight: 600; }
 .badge.ready { color: var(--green); } .badge.loading { color: var(--warn); } .badge.failed, .badge.stopped, .badge.broken { color: var(--bad); }
 #else form { display: grid; gap: 10px; margin: 10px 0; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 #else label { display: grid; gap: 3px; font-size: .9rem; color: var(--dim); }
+#poolauto { display: grid; gap: 4px; padding: 6px 0; }
+#else label.toggle { display: flex; gap: 10px; align-items: center; font-size: 1rem; color: var(--text); }
 #else label.check { display: flex; gap: 10px; align-items: center; }
 #else .wide { grid-column: 1 / -1; }
 

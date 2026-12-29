@@ -33,7 +33,7 @@ async function refresh() {
     const next = await api("/api/state");
     if (updated(next.version)) return location.reload();
     state = next;
-    sample((state.services[running()] || {}).live);
+    sample((state.services[running()] || pooled() || {}).live);
     if (first) { buildQwen(); buildMore(); }
     paint();
   } catch (e) {
