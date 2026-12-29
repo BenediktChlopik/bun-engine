@@ -931,7 +931,9 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
   | behind a prompt of 120,000 tokens (`--far N`, 0 = never): the attention loads only the cells it has picked, from token 65,536 or 102,400 on; the whole card searches the window while it writes ([patch 30](RUSTING_PATCHES.md)). Each of these tries reads for 2 minutes on an RTX 3060, about 7 on a GTX 1660 | kept if faster |
   | on a card above 8 GB: the window in RAM instead of on the card | kept if faster |
-  | `--prefill-cpu`, the window in 4 instead of 8 bits or the other way round, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM) | only told |
+  | prompts with the card alone (`--no-prefill-cpu`): below 24 GB the CPU [helps to read](#hardware-load) by itself | left out if reading is faster without |
+  | two free cards: each one alone against one model on both, which is the start now | kept if faster |
+  | the window in 4 instead of 8 bits or the other way round, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM); with `--plain` or `--boards` also `--prefill-cpu` | only told |
   | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660. And the search of a long window on the tensor cores ([patch 32](RUSTING_PATCHES.md)), behind 22,500 and 120,000 tokens | kept if faster |
   | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
   | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
@@ -1053,10 +1055,16 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   With one model on both, the cards work one after the other: the gain is that fewer experts come from the CPU, not twice the speed. The last card also computes the output and the
   drafts, so `all` puts the GTX 16 first. `--split 40,60` sets the layers per card by hand, `bin/bun-engine rusting tune --cards all` tries that too. **On 16 GB of RAM one model on both is the safer
   choice;** what two servers need there is not measured. Then `bin/bun-engine start pool` (check: `ready   : qwen`). Checked with two simulated cards (right answers), never on real ones.
+
+  **Since 29 December a free second card joins by itself,** so that it does not idle: `start qwen` without `--gpu` takes the usual card and every other one with 4 GB or more, below 24 GB, of which programs hold
+  less than 1 GB (no game, no other model). The start says so (`every free card joined by itself`). One card only: `--gpu N` or `--main N`. Only for one chat: with `--users`, `--plain`, `--boards`, `--loops`,
+  `--rpc` and in the pool it stays on one card, because nothing else was tried with two simulated cards. `rusting tune` measures each card alone against both and keeps the faster.
 - **Model files elsewhere:** the [usual folders](#1-qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
 - **256K is the default.** What that needs on your card is set by itself ([table](#all-three-cards-best-settings-several-users-window)): on 8 GB or less `--kv-host all --chunk dynamic` (the window in RAM, in 4 bits below 24 GB of RAM, else in 8), below 24 GB
   `--kv q8 --chunk dynamic`, on both one MTP draft and the switches of [our patches](patches/rustingstrata/README.md). Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
+- **The CPU helps to read** on every card below 24 GB (the engine's `--prefill-cpu`, set since 29 December; [why](#hardware-load)). Answers can differ a little with it, also between two runs.
+  Without: `start rusting --no-prefill-cpu`. `--plain` and `--boards` leave it out too.
 - <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft:
 
   | | 1.9.1 as it is | with our patches |
@@ -2836,6 +2844,54 @@ By llama.cpp's memory estimate even [256K fits](docs/muse.md#one-rtx-3060-and-iq
 
 </details>
 
+<a id="hardware-load"></a>
+### Is the hardware always fully used?
+
+**No.** For Qwen4 on RustingStrata with a GTX 1660 or RTX 2060 and 16 GB of RAM, analysed on 29 December: from the engine's source, a simulated plan of the video memory and gredo11dev's numbers.
+**Nothing here ran on a card of ours.** What could be changed is changed (below); one limit stays. What makes it slow, part by part: [where the time goes](#bottlenecks).
+
+| While | The card | The CPU (8 cores, 16 threads) |
+|---|---|---|
+| one chat writes | computes, then waits for the CPU, in each of the 40 layers | 8 threads compute the experts that are not on the card, then wait for the card |
+| a prompt is read | computes or takes in experts the whole time (which of the two sets the pace is not measured) | **was almost idle:** it only copied experts to the card. Now it computes a part of them |
+| nobody asks | idle | idle |
+
+- **One chat cannot load the PC** (measured). A token passes 40 layers one after the other, and in each the card and the CPU take turns. On gredo11dev's RTX 2060 ([#45](#rtx-2060-measured)) one chat
+  writes 36.0 tok/s and 8 chats at once 129.1 together: **one chat uses about 28 %** of what that PC writes with eight.
+- **`nvidia-smi` and `htop` show about 100 % all the same** (read in the source, not measured). While the card waits for the CPU, its kernel asks for a flag in a loop, and the CPU threads do the same while
+  they wait for the card. Waiting looks like work there. What tells more: the tok/s of one chat against several at once, which `rusting tune` measures at its end, and the watts in `nvidia-smi`.
+- **Video memory of a GTX 1660 at 256K** (simulated with the real model's shapes; 250 MB held by other programs, window in 4 bits in RAM): at most 5,321 of 5,894 MB are taken. At rest 574 MB are free: the
+  512 MB that the engine keeps as a margin (`--vram-margin`) and 62 MB. On the card are 2,125 MB of weights that every token needs and 1,722 of the 10,496 experts (2,291 MB). `rusting tune` tries a
+  margin of 256 MB, about 190 more experts; the start keeps 512, because a long prompt must not run out of memory.
+- **CPU threads:** the engine computes with the 8 cores, not the 16 threads. Its author: the experts' work is bound by the speed of the RAM, so the second thread of a core does not help. `rusting tune` tries 16 and 7.
+- **RAM and SSD:** full by design. The experts alone take about 14 GB, so with 16 GB of RAM a part of them comes from the SSD ([row 3 above](#bottlenecks)).
+- **A second card in the same PC was idle:** `start qwen` took one card.
+
+**Changed on 29 December** (in `scripts/rusting.py`, no new patch; checked without a card only):
+
+| What idled | Now | The old way |
+|---|---|---|
+| the CPU while a prompt is read | it computes a part of the experts that are not on the card (the engine's own `--prefill-cpu`). The engine moves that part layer by layer until CPU and card need the same time, so neither waits for long | `--no-prefill-cpu` |
+| a second free card (4 GB or more, below 24 GB, less than 1 GB in use) | [joins by itself](#rusting-two-cards), for one chat: one model on both, 5,618 instead of 1,706 experts in video memory (simulated) | `--gpu N` |
+
+- **Answers can differ a little with the CPU's help,** also between two runs: the CPU rounds an expert differently from the card (it does so for every token that is written, too), and how many it takes
+  follows the clock. `rusting check` therefore compares without it.
+- **`rusting tune` measures both** and keeps what is faster: prompts without the CPU, and each card alone against both. How much either brings on a GTX 1660 is not known. The engine's own benchmark commands use `--prefill-cpu`,
+  there with the whole model in RAM (`--arena`), which 16 GB do not allow: here the CPU reads its experts from the file cache or the SSD, as it does while writing.
+- On the simulated card (a tiny model with random weights) a short chat of two turns with the start's settings wrote the same tokens with and without the CPU's help, once with all experts on
+  the card and once with 15 % of them. On two simulated cards with every expert on the CPU the same chat wrote these tokens too, with the CPU's help. That shows that it runs with our
+  switches, not how fast it is.
+
+**See it on your PC** (a minute or two, changes nothing; tried with a stand-in server only):
+
+```bash
+bin/bun-engine start qwen && bin/bun-engine rusting load      # reads a new prompt of 4,000 tokens, writes 200: card (watts, memory), CPU, SSD, experts on the card
+bin/bun-engine stop && bin/bun-engine start qwen --users 4 && bin/bun-engine rusting load   # also four chats at once: one chat's share of what the PC can write
+```
+
+**What stays:** while it writes, one chat alone uses under a third of what the PC can do (on that RTX 2060). Ways to use the rest: several chats at once ([`start qwen --users 4`](#rtx-2060-measured)), one model on each card
+(`pool mode per-card`), and the MTP draft that is on anyway (40.2 against 35.9 tok/s on that RTX 2060, at a 16K window).
+
 ## 📏 Benchmarks
 
 <details>
@@ -4286,6 +4342,8 @@ Measured by gredo11dev on a GTX 1660 with 31 GiB of RAM on 27 December ([#23](ht
 **Goal: 30 tok/s writing and 300 reading. Reached on the RTX 2060 behind a long prompt. On the GTX 1660 writing is reached, and reading only if the figure of RustingStrata 1.9.0 holds for a new prompt.**
 Open are the GTX 1660 with 16 GB of RAM, and a full window.
 
+- [ ] **How busy is the real PC, and does the CPU's help pay off?** `bin/bun-engine rusting load` with `start qwen` and with `start qwen --users 4`, and reading with and without
+      `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone.
 - [ ] **Both engines on the same new prompt**, freshly started: `measure rusting --only =plain --fill 22500` and `measure qwen --only =strata --fill 22500`
       ([commands](#rustingstrata-the-third-engine)). This decides which engine to work on for reading.
 - [ ] **Is it the window on the card?** The same with `--fill 6000` and `--fill 16000`. If the short prompt is read at more than 300 tok/s and the longer one at 150, then reading slows down where the
@@ -4845,7 +4903,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries tune users bench measure rusting rusting_cluster rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries tune users bench measure rusting rusting_cluster rusting_kernels load embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -4865,6 +4923,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[Is the hardware always fully used?](#hardware-load) No:** one chat uses about 28 % of what the PC can write (measured on a user's RTX 2060: 36 tok/s alone, 129 with eight chats), because a token passes 40 layers one
+  after the other and card and CPU take turns. `nvidia-smi` and `htop` show 100 % all the same, since both wait in a loop. **Changed:** while a prompt is read the CPU now computes a part of the experts (`--prefill-cpu`
+  by itself below 24 GB; `--no-prefill-cpu`), and a free second card of the PC joins by itself (`--gpu N`: one). `rusting tune` measures both against the old way. New: `bin/bun-engine rusting load` shows in a
+  minute or two how busy card and CPU are with a running server. **Checked without a card only.** Settings of an earlier `rusting tune` were measured without both: `rusting tune --quick` measures again.
 - **[`rusting tune` is shorter, and a stopped run is not lost](#rustingstrata-the-third-engine).** A full run on an RTX 2060 had taken 4 hours for 105 starts. Now settings that mostly change nothing share a start
   (about 75 starts instead of 110 on a 6 GB card), the settings for one chat are written after about 57 of them, every gain is written at once, and `--minutes N` stops by itself.
   New in it: prompt pieces of 1024 and 2048 tokens in a buffer of their own, a second build for every CPU (`rusting build --any-cpu`), which part of reading takes the time, and `--shelf` after
