@@ -38,6 +38,7 @@ import threading
 import time
 import urllib.request
 
+import binaries
 import rusting
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
@@ -85,6 +86,7 @@ def ask(a):
     """what the other PC says about itself: {"commit", "model", "card": its name, "mib": of its memory, "ram": GiB}"""
     line = ("echo commit=$(git rev-parse HEAD); echo model=$(bin/bun-engine rusting model); "
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
+            "python3 scripts/binaries.py here rusting 2>/dev/null; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
     try:
         r = subprocess.run(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=600)
@@ -110,6 +112,8 @@ def qwen(a, use):
     said = {} if a.dry_run else ask(a)
     if said.get("commit") and said["commit"] != commit():
         print("warning : the other PC has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (said["commit"][:7], commit()[:7]), flush=True)
+    if said.get("build"):  # the engine is compiled on one of the two
+        binaries.two("%s:%s" % (a.other, a.repo), binaries.answer("build=" + said["build"]))
     name = os.path.basename(said.get("model") or rusting.model())
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
     split = a.split

@@ -890,7 +890,7 @@ bin/bun-engine measure rusting --ctx 262144 --only =plain --fill 22500
 bin/bun-engine measure qwen --only =strata --fill 22500
 ```
 
-**After an update:** `git pull && git submodule update --init`, then `rusting build` again.
+**After an update:** `git pull && git submodule update --init`, then `rusting build` again. With several PCs [once for all of them](#one-build-for-all-pcs): `pool build`.
 
 - **Tuning, as for Strata:** `rusting tune` starts the model with one setting after the other, keeps what is faster without making something else slower, and
   writes `runs/rusting/start-tuned.sh`. `start rusting`, `start qwen --engine rusting` and `bench qwen --report` use it. **Tested with a stand-in engine only,
@@ -1296,7 +1296,7 @@ For a laptop with the RTX 2060 that has the model on its SSD, and a server with 
 # both PCs: the same commit of this repository
 git pull && git submodule update --init third_party/rustingstrata
 nix-shell shell-rusting.nix                   # NixOS only; brings Rust, the CUDA libraries, ssh and sshfs
-bin/bun-engine rusting build                  # check: a line starting with "built   :"
+bin/bun-engine rusting build                  # on one of the two is enough, the other gets it at the start. Check: a line starting with "built   :"
 
 # laptop, once: the model (28 GB)
 bin/bun-engine download UD-IQ3_XXS
@@ -1789,6 +1789,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
+| `pool build [me@laptop...] [--llama] [--pull]` | compiles the engine once and gives it to the other PCs ([how](#one-build-for-all-pcs)) |
 | `pool remote NAME URL [--key KEY]` / `pool remote NAME off` | another PC answers first while its card is free ([how](#the-gaming-pc-helps-while-nobody-plays)) |
 | `pool talk TOPIC` | two models of the pool talk with each other, JEPA listens in between ([how](#two-qwen4-talk-with-each-other)) |
 | `pool swap OLD NEW` | unloads OLD, then loads NEW; a `muse` or `qwen...` not in the file yet takes OLD's cards |
@@ -2561,6 +2562,28 @@ bun-engine pool use qwen qwen-agent          # run exactly these, unload the res
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+### One build for all PCs
+
+**An engine is compiled once, on one PC, and the others of the pool get the finished program** through SSH. If one of them has the version already, it comes from there. In the repository on the PC that compiles:
+
+```bash
+git pull                                            # the newest version
+nix-shell shell-rusting.nix                         # NixOS only
+bin/bun-engine pool build me@laptop --pull          # --pull: "git pull" there too. Check: "got it" or "has it already" for every PC
+bin/bun-engine pool build                           # after every later update: the PCs are remembered
+bin/bun-engine pool build --llama                   # the same for llama.cpp (NixOS: in plain "nix-shell")
+```
+
+- **What it needs:** `ssh me@laptop true` without a question (`ssh-copy-id me@laptop`), and this repository in `~/bun-engine` there, else `me@laptop:DIR`. No Rust on the PCs that only receive.
+- **`cluster --rusting` does it by itself** if only one of the two PCs has the current version.
+- **Different cards are no problem:** RustingStrata compiles its GPU code when it starts, llama.cpp's fits every card from the GTX 10 on. **The CPU part** is made for every CPU with AVX2 (Intel since 2013,
+  every Ryzen) and not for one model; if that costs speed is not measured. `rusting build --again` compiles for the CPU of that PC alone.
+- **The same kind of Linux:** a program from NixOS does not start on Ubuntu, nor the other way round, and llama.cpp needs the same CUDA version. The PC then keeps what it has and says so; compile it there.
+- **What is checked before the old program is replaced:** same commit of the engine and same patches, CPU, and that it starts. A server that runs goes on with the old one until it is started again.
+- **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards. `rusting tune` stays a matter of each PC.
+- **Security:** a program of another PC runs on yours. Only name PCs that are your own.
+- **Never run:** not between two PCs and not with a real engine; the check with stand-ins (`tests/bantam/binaries_check.py`) is written, but has not been run either.
 
 ### The gaming PC helps while nobody plays
 
@@ -4761,7 +4784,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** running on CUDA, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in tune users bench measure rusting rusting_cluster rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries tune users bench measure rusting rusting_cluster rusting_kernels embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -4781,6 +4804,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **[One build for all PCs](#one-build-for-all-pcs):** `pool build me@laptop` compiles RustingStrata (or with `--llama` llama.cpp) once and copies it to the other PCs through SSH; `cluster --rusting` does it by itself
+  if one of the two lacks the version. **Never run, not even with stand-ins.**
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
   (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
 - **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.

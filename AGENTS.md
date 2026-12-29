@@ -105,6 +105,9 @@
   card). `.gitmodules` names the tag `v1.9.1` as its branch, so `update_engine.py` and the daily job do not move it.
   gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
+- **One PC compiles, all PCs of the pool use it** (the user's wish of 29 December 2026): `pool build` (`scripts/binaries.py`). A build has a note beside it with the hash of the recorded
+  commit and our patches; another PC takes it only if its own repository gives the same hash, its CPU knows the instructions and the program starts there. A new way to compile RustingStrata
+  or llama.cpp has to drop the note first and write it after success.
 - RustingStrata has its own licence: every copy keeps `LICENSE-RustingStrata` and the line "Uses RustingStrata by Vasyl Trefilov."
 - `third_party/bantam` is the user's own fork, used for its launcher `run.sh` and the model download (the models lie in it: never clean or re-clone it).
   What Bantam changes in the engine is in `patches/llama.cpp/*-bantam-*`.

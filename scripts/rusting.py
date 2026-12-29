@@ -3,6 +3,8 @@
 
 usage: bin/bun-engine rusting build --boards            only the library for --boards (clang 17 or newer, cmake, ninja; on NixOS: nix-shell)
        bin/bun-engine rusting build                     compile it with patches/rustingstrata (Rust 1.95 or newer; on NixOS: nix-shell shell-rusting.nix)
+                                                        --any-cpu: also for the CPUs of other PCs. Once for all PCs: "bin/bun-engine pool build me@laptop";
+                                                        what came from there is not compiled again (--again: it is)
        bin/bun-engine rusting run [options] [-- engine options]
        --main N      the card, as nvidia-smi counts (default: the first GTX 16, else the first card)
        --cards 0,1   one model on several cards, its layers divided ("all": every card, the GTX 16 first; the last one also computes
@@ -99,6 +101,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import binaries  # noqa: E402
 import engines  # noqa: E402
 from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen  # noqa: E402
 
@@ -211,7 +214,11 @@ def cards():
     return [(int(p[0]), p[1], int(p[2])) for p in rows if len(p) == 3 and p[0].isdigit() and p[2].isdigit()]
 
 
-def build():
+def build(any_cpu=False, again=False):
+    """any_cpu: also for the CPUs of other PCs ("pool build"). again: also if this version came from another PC already"""
+    have = None if again or any_cpu else binaries.received("rusting")
+    if have:
+        return print("built   : %s   (this version, compiled on %s; --again compiles it here)" % (BIN, have["by"]))
     cargo = shutil.which("cargo") or die("no cargo: on NixOS run this inside nix-shell shell-rusting.nix, elsewhere install Rust 1.95 or newer")
     out = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
     found = re.match(r"rustc (\d+)\.(\d+)", out)
@@ -221,9 +228,15 @@ def build():
         engines.ready("rustingstrata")
         engines.checkout("rustingstrata", SRC)
     target = STATE + "/target"
+    binaries.drop_note("rusting")
+    env = dict(os.environ)
+    if any_cpu:
+        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + binaries.ANY_CPU_RUST).strip()  # takes the place of target-cpu=native
     # from inside the folder, so that its .cargo/config.toml (target-cpu=native) counts; --locked: only the listed versions
-    if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC):
+    if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC, env=env):
         die("the build failed (see above)")
+    if not os.environ.get("RUSTING_SRC"):
+        binaries.write_note("rusting", any_cpu)
     print("built   : %s/release/rustingstrata" % target)
 
 
@@ -384,7 +397,7 @@ def slot_drafts(size, many, window, plain=False):
 
 def ready_to_run(ds=False, muses=False):
     if not os.path.isfile(BIN):
-        die("not built yet: bin/bun-engine rusting build")
+        die("not built yet: bin/bun-engine rusting build (or on a PC that has it: bin/bun-engine pool build THIS-PC)")
     if ds:
         for file in deepseek():
             os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)
@@ -591,8 +604,8 @@ def start(argv, what):
 
 if __name__ == "__main__":
     what, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("-h", [])
-    if what == "build" and not rest:
-        build()
+    if what == "build" and not set(rest) - {"--any-cpu", "--again"}:
+        build("--any-cpu" in rest, "--again" in rest)
     elif what == "build" and rest == ["--boards"]:
         build_boards()
     elif what in ("run", "calibrate"):
