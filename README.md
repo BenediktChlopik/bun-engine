@@ -2071,6 +2071,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
 | `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
+| `autostart NAME [options]`, `autostart off NAME` | this server starts with the PC; needs `web install` |
 | `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
 | `strata`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
@@ -2890,12 +2891,14 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
+![The dashboard: Qwen4 reads a prompt, with its speed, what is left and how full the window is; below it the models to start and the pool](docs/media/web-ui.png)
 
-*Example data: stand-in servers and a made-up GTX 1660, not a real run.*
+*Example data: a stand-in server and a made-up GTX 1660, not a real run. The numbers are invented.*
 
 - **Top:** the video memory of each card.
-- **Servers:** every server of the table above, with a field for your own options, **Start**, **Stop** and **Log**. **Check** shows the plan without starting.
+- **Running:** what runs is on top, and what it does right now: reading (tok/s, how much is left), writing (tok/s) or waiting, and how full the window is. While a model loads: the last line of its log.
+- **Start a model:** Muse and Qwen4; the other servers of the table above are behind **More servers**. **Options** has a field for your own, **Check** (the plan, without starting) and **Start with the PC**.
+- **At the bottom** the answer to your last tap; **Details** shows all of it.
 - **Pool:** start, stop, reload its file. Add models (also a copy of one), load, unload, switch and remove them. **Run these** loads the picked ones and unloads the rest, after a question.
 - **Card pools:** name a group of cards and use it for models.
 - **Below:** the hardware report, what the last command answered, and the logs.
@@ -2917,6 +2920,15 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 - **It comes back by itself** after a crash and when you log in. Already when the PC starts: `sudo loginctl enable-linger $USER`; the command tries it and says if it is still missing.
 - **The models are independent of it.** What you start from the page keeps running when the page restarts or crashes. A plain `stop` ends the models and leaves the page; `stop web` ends the page until the next start.
 - **It starts models with the settings of the shell in which you installed it** (`PATH`, `CARDS`, `CUDA_PATH`, ...). Changed something, or updated Python or CUDA? Run `web install` again, with `--lan` if you had it.
+- **A model that starts with the PC, too:**
+
+  ```bash
+  bin/bun-engine autostart qwen              # or on the page: Options, Start with the PC. With options: autostart qwen --ctx 131072
+  bin/bun-engine autostart off qwen
+  ```
+
+  It starts once after every start of the PC, not when only the page restarts, and a model you stopped stays stopped. If the PC goes down while the model loads, it is left out the next time, so that a crash cannot
+  repeat itself forever; the page says so.
 - **NixOS:** run it inside `nix-shell shell-rusting.nix`; the packages of that shell are then kept from the garbage collection. For the start without a login put this into `configuration.nix`,
   because otherwise a rebuild takes it away again if your `system.stateVersion` is [older than 25.11](https://code.ornl.gov/nix/nixpkgs/-/commit/7e0a5a65f4c64acfd6507e7110e6dc6c48232fc0):
 
@@ -2927,7 +2939,20 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 
 - **`--lan`:** only private addresses and a VPN such as Tailscale get in, and only with the key. But the connection is **not encrypted**: use it in your own network only. Other firewalls:
   `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`. So that the address stays the same, let your router always give this PC the same one.
-- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC, a real phone.
+- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC (only imitated), a real phone.
+
+#### Where the live values come from
+
+`status` and the page ask the engine itself, without changing anything in it. A server with keys tells nothing.
+
+| Engine | Reading | Writing | Window |
+|---|---|---|---|
+| RustingStrata | tok/s, how much, how long still | tok/s | yes |
+| Strata | only that it reads | tok/s | yes |
+| llama.cpp | how much | tok/s | yes |
+
+**"about" and "up to":** RustingStrata does not say how much of a prompt its cache already holds. If a chat goes on, the page takes the last one as known and says "about". In a test it said 90 where 122 tokens were new.
+Read from the real RustingStrata (a tiny model, simulated card) and the real llama.cpp (a tiny model, CPU); Strata only with a stand-in.
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
@@ -3161,7 +3186,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 - Thinning out a prompt before it is read was 1.8 times as fast on a similar 35B model, but needs a helper model of about 3 GB, which does not fit beside Qwen4 on 6 GB. Fewer experts for the
   tokens of a prompt brought about 14 % in its paper.
 - **JEPA.** It learns features of pictures and videos; here time goes into reading prompts and into experts. We found no way in which it brings tok/s ([report, German](<reports/JEPA Nutzen für bun engine.md>)). What it can
-  do is in the [plan, item 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla).
+  do is in the [plan, item 0](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
 **Still open, by what it could bring:**
@@ -4733,7 +4758,7 @@ Steps that need an RTX 3060 or more RAM are at the end. The 1660 has no tensor c
 
 **All steps, in order:**
 
-0. [JEPA embeddings and A2A for robotics and VLA](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla)
+0. [JEPA embeddings and A2A for robotics and VLA](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla)
 1. [More tok/s on the GTX 1660](#1-more-toks-on-the-gtx-1660)
 2. [One binary, few commands](#2-one-binary-few-commands)
 3. [Qwen4 with Strata, for coding](#3-qwen4-with-strata-for-coding)
@@ -4752,122 +4777,124 @@ Later, needs more than the 1660:
 The [FPGA boards](#fpga-boards-optional) are optional. Papers: [what is built](#papers-and-their-state). Also here:
 [built, never run for real](#built-never-run-for-real) and [what the issues left open](#from-the-issues).
 
-### 0. Knowledge Handoff: JEPA (Embeddings & A2A) für Robotik & VLA
+### 0. Knowledge handoff: JEPA (embeddings & A2A) for robotics and VLA
 
-Gebaut als eigener Prototyp in PyTorch neben den Engines: [research_notes/jepa_vla](research_notes/jepa_vla/README.md). **Bisher nur mit einem kleinen,
-selbst trainierten JEPA und einem simulierten Arm geprüft**, nicht mit den echten V-JEPA-2-Gewichten und nicht mit einem Roboter.
+<a id="0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla"></a>Built as a prototype of its own in PyTorch beside the engines: [research_notes/jepa_vla](research_notes/jepa_vla/README.md). **So far only checked with a small
+JEPA that we trained ourselves and a simulated arm**, not with the real V-JEPA 2 weights and not with a robot.
 
-- [ ] Echte Gewichte: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, auch die Zeit pro Bild auf der GTX 1660. Im Simulator war das JEPA-Training
-      **kein Vorteil**: ein untrainierter Encoder war genauso gut.
-- [ ] Eigene Teleoperation-Daten. Im Simulator reichten 100 Demos pro Aufgabe nicht (12 % Erfolg), 1000 schon.
-- [ ] [`pool talk`](#two-qwen4-talk-with-each-other) (zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu) auf dem PC laufen lassen: was die
-      Prüfung vor dem ersten Gespräch sagt (versteht Qwen4 die Vektoren?), dann ob JEPA nach
-      fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
-- [ ] Dem Arm ein Zielbild geben (`plan`), statt ihm vorzumachen, wie es geht: gebaut und am simulierten Arm probiert. Er erreichte
-      das Ziel in 6 von 20 Szenen ([Zahlen](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture)), mit Vorführungen gelernt waren es 100 %. Offen: länger trainieren, echter Encoder.
-- [ ] Den Planer (`start rusting`, dann `agents --order "..."`) mit dem echten Qwen4 laufen lassen.
+- [ ] Real weights: `inspect --encoder facebook/vjepa2-vitl-fpc64-256`, also the time per picture on the GTX 1660. In the simulator the JEPA training was
+      **no advantage**: an untrained encoder did as well.
+- [ ] Teleoperation data of our own. In the simulator 100 demonstrations per task were not enough (12 % success), 1000 were.
+- [ ] Run [`pool talk`](#two-qwen4-talk-with-each-other) (two Qwen4 talk in vectors, JEPA listens) on the PC: what the
+      check before the first talk says (does Qwen4 understand the vectors?), then whether JEPA guesses better than the simple comparisons after
+      five talks, and whether 0.9 fits as the limit for "nothing new".
+- [ ] Give the arm a picture of the goal (`plan`) instead of showing it how: built and tried on the simulated arm. It reached
+      the goal in 6 of 20 scenes ([numbers](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture)); learned from demonstrations it was 100 %. Open: train longer, the real encoder.
+- [ ] Run the planner (`start rusting`, then `agents --order "..."`) with the real Qwen4.
 
-#### Was JEPA hier bringen kann und was nicht (recherchiert am 29. Dezember 2026)
+#### What JEPA can bring here and what not (researched on 29 December 2026)
 
-Ganzer Bericht: [JEPA hilft hier beim Sehen, nicht beim Tempo](<reports/JEPA Nutzen für bun engine.md>), Quellen in den [Notizen](<research_notes/JEPA Nutzen für bun engine/>). StepJEPA war ausgenommen. **Nichts davon ist auf unseren Karten gemessen.**
+The whole report (in German): [JEPA hilft hier beim Sehen, nicht beim Tempo](<reports/JEPA Nutzen für bun engine.md>), sources in the [notes](<research_notes/JEPA Nutzen für bun engine/>). StepJEPA was left out. **None of it is measured on our cards.**
 
-**Was uns bremst, nach Gewicht:**
+**What holds us back, by weight:**
 
-1. **Falscher Engpass:** Zeit kosten bei uns lange Prompts und Experten, nicht das Sehen. Einen Weg zu mehr tok/s haben wir nicht gefunden.
-2. **Keine Brücke zu Qwen4:** [V-JEPA-LM](https://arxiv.org/abs/2611.17831) hat dafür das ganze Sprachmodell mittrainiert, 229 bis 648 Stunden auf einer H100.
-3. **Kein Platz:** neben Qwen4 mit 256K sind auf 6 GB nur etwa 60 MB übrig (simuliert). Jedes JEPA auf der Karte verdrängt Experten.
-4. **Freier Text lässt sich schlecht vorhersagen** ([JEPA Paradox](https://arxiv.org/abs/2607.23531)), siehe [`pool talk`](#two-qwen4-talk-with-each-other).
-5. **Keine Roboterdaten.** Und unser eigener Test konnte nichts zeigen: Mit 1.000 Vorführungen schafften beide Encoder 100 %, mit 100 nur 12 und 14 %.
+1. **The wrong bottleneck:** our time goes into long prompts and experts, not into seeing. We found no way to more tok/s.
+2. **No bridge to Qwen4:** [V-JEPA-LM](https://arxiv.org/abs/2611.17831) trained the whole language model along for it, 229 to 648 hours on an H100.
+3. **No room:** beside Qwen4 with 256K only about 60 MB are left on 6 GB (simulated). Every JEPA on the card pushes experts off it.
+4. **Free text is hard to predict** ([JEPA Paradox](https://arxiv.org/abs/2607.23531)), see [`pool talk`](#two-qwen4-talk-with-each-other).
+5. **No robot data.** And our own test could show nothing: with 1,000 demonstrations both encoders reached 100 %, with 100 only 12 and 14 %.
 
-Gewichte und Programme fehlen dagegen **nicht** mehr: [jepa.cpp](https://github.com/aselimc/jepa.cpp) läuft ohne Python. Seine Tricks stecken jetzt in unserem [Prototyp](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp).
+Weights and programs are **not** missing any more: [jepa.cpp](https://github.com/aselimc/jepa.cpp) runs without Python. Its tricks are in our [prototype](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp) now.
 
-| Lohnt sich | Warum | Aufhören, wenn |
+| Worth it | Why | Stop if |
 |---|---|---|
-| **klein testen:** gespeicherte V-JEPA-2-Merkmale auf dem Roboter-Datensatz LIBERO (RTX 3060) | mit einem Zehntel der Daten 25,8 → 41,0 %, DINOv2 nur 31,2 % ([JEPA-VLA](https://arxiv.org/abs/2602.11832)) | weniger als 5 Punkte vor DINOv2 |
-| **klein testen:** Wecker für Kamerabilder, damit Qwen4 nur bei Wichtigem liest | erkennt Bewegungsrichtung besser als SigLIP (80,8 gegen 65,3 %, V-JEPA-LM) | nicht weniger Fehlalarme als ein einfacher Pixelvergleich |
-| **lassen:** JEPA-Verluste für Qwen4, VL-JEPA, Bildschirme und Dokumente, Serverlast, Ausbau von `pool talk` | kein gesicherter Gewinn oder keine Gewichte | |
+| **a small test:** stored V-JEPA 2 features on the robot data set LIBERO (RTX 3060) | with a tenth of the data 25.8 → 41.0 %, DINOv2 only 31.2 % ([JEPA-VLA](https://arxiv.org/abs/2602.11832)) | less than 5 points ahead of DINOv2 |
+| **a small test:** an alarm for camera pictures, so that Qwen4 reads only what matters | tells the direction of a movement better than SigLIP (80.8 against 65.3 %, V-JEPA-LM) | no fewer false alarms than a simple comparison of pixels |
+| **leave it:** JEPA losses for Qwen4, VL-JEPA, screens and documents, server load, more of `pool talk` | no proven gain, or no weights | |
 
-**Ohne JEPA besser gelöst:** [Schleifen von Agenten](#agents-in-circles) (jetzt gebaut), [DFlash2](#rusting-dflash) (jetzt im Tuner), Änderungen im Kamerabild mit einem Pixelvergleich und das Vorauslesen von der SSD ([offen](#bottlenecks)).
+**Solved better without JEPA:** [agents in circles](#agents-in-circles) (built now), [DFlash2](#rusting-dflash) (in the tuner now), changes in a camera picture with a comparison of pixels, and reading ahead from the SSD ([open](#bottlenecks)).
 
-**Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
-Modell. Dazu passen [StepJEPA](#8-stepjepa) (latentes Schließen statt CoT; im ersten Versuch hier ohne Vorteil) und Plato's Key unten
-(Hidden States zwischen Modellen übertragen). Nichts gebaut.
+**An idea for later** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA instead of or beside chain-of-thought where one model talks to
+another. [StepJEPA](#8-stepjepa) fits that (latent reasoning instead of CoT; no advantage in the first try here), and so does Plato's Key below
+(hidden states handed from model to model). Nothing built.
 
-#### Kernfokus: Embeddings & A2A
+#### The core: embeddings & A2A
 
-- **JEPA-Embeddings:** Vortrainierte JEPA-Backbones (z. B. V-JEPA / I-JEPA) liefern latente Raum-Zeit-Repräsentationen (`z_vis`) statt Pixel-Rekonstruktionen. Sie sind robuster gegen Rauschen, aber nicht direkt semantisch auf Sprache oder Motorräume ausgerichtet.
-- **Kein rohes Ankoppeln:** Externe Embeddings (Text `e_txt`, Propriozeption `q_t`, Aktionen `e_act`) dürfen nicht unkalibriert direkt an `z_vis` gehängt werden (Dimensionen, Normen, Zeitachsen und Repräsentationsräume weichen ab).
-- **A2A-Schnittstellen (Alignment / Adapter-to-Action & Agent-to-Agent):**
-  - **Alignment / Adapter-to-Action:** Projektions-MLPs + `LayerNorm` + Cross-Attention/Fusion übersetzen `z_vis` + `e_txt` + `q_t` in den Aktionsraum des Policy-Heads (ACT, Diffusion, Flow Matching).
-  - **Action- / Predictor-Conditioning:** `e_act` über AdaLN/FiLM/Cross-Attention in den Predictor einspeisen, um zukünftige latente Zustände zu schätzen.
-  - **Agent-to-Agent (A2A):** Falls ein Planner/VLM-Agent Subgoals oder Aktionspläne an einen JEPA-Ausführungsagenten übergibt, über standardisierte Embedding-/Token-Verträge (inkl. Versionierung, Masking-Info und Zeithorizont) entkoppeln.
+- **JEPA embeddings:** pretrained JEPA backbones (V-JEPA, I-JEPA) give latent representations of space and time (`z_vis`) instead of rebuilt pixels. They stand noise better, but are not aligned with language or with a motor space by themselves.
+- **No raw coupling:** other embeddings (text `e_txt`, proprioception `q_t`, actions `e_act`) must not be hung onto `z_vis` uncalibrated: dimensions, norms, time axes and representation spaces differ.
+- **A2A interfaces (alignment / adapter-to-action, and agent-to-agent):**
+  - **Alignment / adapter-to-action:** projection MLPs + `LayerNorm` + cross-attention or fusion turn `z_vis` + `e_txt` + `q_t` into the action space of the policy head (ACT, diffusion, flow matching).
+  - **Conditioning the predictor on actions:** feed `e_act` into the predictor through AdaLN, FiLM or cross-attention, to estimate future latent states.
+  - **Agent-to-agent (A2A):** where a planner or VLM agent hands subgoals or action plans to a JEPA agent that carries them out, decouple the two through fixed contracts for embeddings and tokens (with a version, what is masked, and the time horizon).
 
-#### Zielarchitektur (Hybrid-VLA)
+#### Target architecture (hybrid VLA)
 
-1. **JEPA-Encoder (frozen / optional LoRA):** Erzeugt `z_vis` (Patch-Sequenz über Zeit/Raum).
-2. **Embedding-Bridge:** Separate Projektoren für Text (`e_txt`), Zustand (`q_t`) und Ziel-/Plan-Tokens auf `d_model` mit `LayerNorm` vor Fusion.
-3. **A2A-Layer:**
-   - *Intra-Stack (Adapter-to-Action):* Fusioniert `z_vis`, `e_txt`, `q_t` -> Policy-Head (`ACT` / `Diffusion` / `Flow Matching`).
-   - *Inter-Agent (Agent-to-Agent):* Übergibt Aufgaben-Embeddings / Rollout-Feedback zwischen Planer-Agent und Steuer-Agent.
-4. **Predictor (optional):** Action-conditioned latent rollouts für Planung/Simulation.
+1. **JEPA encoder (frozen, LoRA optional):** makes `z_vis` (a sequence of patches over time and space).
+2. **Embedding bridge:** separate projectors for text (`e_txt`), state (`q_t`) and goal or plan tokens onto `d_model`, with `LayerNorm` before the fusion.
+3. **A2A layer:**
+   - *Inside the stack (adapter-to-action):* fuses `z_vis`, `e_txt`, `q_t` -> policy head (`ACT` / `Diffusion` / `Flow Matching`).
+   - *Between agents (agent-to-agent):* hands task embeddings and rollout feedback between the planning agent and the controlling agent.
+4. **Predictor (optional):** latent rollouts conditioned on actions, for planning and simulation.
 
-#### Kritische Checks & Failure Modes
+#### Critical checks and failure modes
 
-- **Embedding-Drift / Norm-Dominanz:** Unnormierte Vektoren überschreiben Attention -> `LayerNorm` und getrennte Learning Rates erzwingen.
-- **Frozen Encoder + Token-Injection:** Fremde Embeddings nicht direkt in eingefrorene JEPA-Attention-Blöcke injizieren (OOD-Risiko); lieber am Output oder im Predictor ansetzen.
-- **Latenz / Frequenz:** Bei 30–50 Hz Action Chunking nutzen; A2A-Kommunikation asynchron vom Control-Loop trennen.
-- **Vertragsprüfung bei A2A:** Shape, `dtype`, Zeitstempel/Horizon und Frame-of-Reference (z. B. Kamera vs. Roboterbasis) bei jedem Handoff validieren.
+- **Embedding drift, one norm dominating:** vectors that are not normalised override the attention -> enforce `LayerNorm` and separate learning rates.
+- **Frozen encoder + injected tokens:** do not inject foreign embeddings into frozen JEPA attention blocks (out of distribution); rather at the output or in the predictor.
+- **Latency and rate:** at 30 to 50 Hz use action chunking; keep A2A communication asynchronous, apart from the control loop.
+- **Checking the contract in A2A:** validate shape, `dtype`, time stamp and horizon, and the frame of reference (camera or robot base) at every handoff.
 
-#### Ergänzung: eigene VLA-Architektur auf JEPA-Basis
+<a id="ergänzung-eigene-vla-architektur-auf-jepa-basis"></a>
+#### Addition: a VLA architecture of our own on JEPA
 
-**Was ist JEPA?** Eine selbstüberwachte Architektur (u. a. I-JEPA für Bilder, V-JEPA für Videos), die nicht einzelne Pixel rekonstruiert,
-sondern abstrakte latente Repräsentationen maskierter oder zukünftiger Bereiche vorhersagt.
+**What is JEPA?** A self-supervised architecture (I-JEPA for pictures, V-JEPA for videos, among others) that does not rebuild single pixels
+but predicts abstract latent representations of masked or future parts.
 
-**Warum für Robotik?** Filtert unwichtiges Rauschen (Licht, Hintergrund, Texturen) heraus, legt den Fokus auf räumlich-zeitliche Dynamik statt
-auf fotorealistische Generierung und rechnet sparsamer als pixelbasierte Video-World-Models.
+**Why for robots?** It filters out noise that does not matter (light, background, textures), looks at how things move in space and time instead
+of at photorealistic generation, and needs less compute than world models that work on pixels.
 
-**Einordnung im Robotik-Stack**
+**Where it stands in a robot's stack**
 
-- **Reines VLA:** Bild + Sprache -> direkte Motoraktion (Policy).
-- **World Model (z. B. JEPA mit Predictor):** Zustand + (optional) Aktion -> zukünftiger latenter Zustand.
-- **WAM / hybrider Eigenbau:** JEPA als visuelles Backbone/World Model, daran eine Policy und optional Sprache.
+- **A pure VLA:** picture + language -> motor action directly (a policy).
+- **A world model (such as JEPA with a predictor):** state + (optionally) action -> future latent state.
+- **WAM, or a hybrid of our own:** JEPA as the visual backbone or world model, a policy on it, language optional.
 
-**Bausteine** (JEPA selbst vorzutrainieren ist extrem rechenintensiv, also vortrainierte Gewichte koppeln)
+**Building blocks** (pretraining a JEPA takes enormous compute, so couple pretrained weights)
 
-1. **Encoder:** eingefrorener (oder per LoRA angepasster) V-JEPA liefert `z_vis`; der Predictor ist optional.
-2. **Sprache:** JEPA versteht keine. Externen, eingefrorenen Text-Encoder anbinden (SigLIP, CLIP oder kleines Sprachmodell) -> `e_txt`.
-   Bei 1-2 festen Aufgaben kann Sprache zunächst wegbleiben.
-3. **Fusion:** kleine Projektions-MLPs + `LayerNorm` auf eine Dimension, dann Cross-Attention oder Sequenz-Konkatenation; im Predictor
-   `e_act` über AdaLN, FiLM oder Cross-Attention.
-4. **Action-Head:** MLP / ACT (schnell, stabil, gut für Einstiegs-Setups wie Desktop-Arme im LeRobot-Ökosystem) oder Diffusion Policy /
-   Flow Matching (besser für multimodale Bewegungsbahnen).
+1. **Encoder:** a frozen V-JEPA (or one adapted with LoRA) gives `z_vis`; the predictor is optional.
+2. **Language:** JEPA understands none. Attach an external, frozen text encoder (SigLIP, CLIP or a small language model) -> `e_txt`.
+   With one or two fixed tasks language can be left out at first.
+3. **Fusion:** small projection MLPs + `LayerNorm` onto one dimension, then cross-attention or concatenated sequences; in the predictor
+   `e_act` through AdaLN, FiLM or cross-attention.
+4. **Action head:** MLP or ACT (fast, stable, good for a first setup such as desktop arms in the LeRobot ecosystem), or a diffusion policy or
+   flow matching (better for movements with several possible paths).
 
-**Stolpersteine** (zusätzlich zu den Checks oben)
+**Stumbling blocks** (beside the checks above)
 
-- Große ViT-Backbones können für 30-50 Hz zu langsam sein: Action Chunking (einmal inferieren, 10-50 Schritte abfahren) oder kleinerer Encoder.
-- `d_model`-Mismatch zwischen externen Embeddings und JEPA-Tokens.
-- Zu hohe Lernraten auf neuen Projektionen destabilisieren den Policy-Head.
+- Large ViT backbones can be too slow for 30 to 50 Hz: action chunking (infer once, carry out 10 to 50 steps) or a smaller encoder.
+- A `d_model` mismatch between external embeddings and JEPA tokens.
+- Learning rates that are too high on new projections unsettle the policy head.
 
-**MVP, genauer**
+**The MVP, more exactly**
 
-1. Vortrainierten V-JEPA-Encoder einfrieren.
-2. Kleines 2-Layer-MLP + `LayerNorm` für Text- und Zustands-Embeddings bauen.
-3. Mit `z_vis` fusionieren und einen ACT- oder Diffusion-Head auf eigenen Teleoperation-Daten trainieren (z. B. 50-100 Demos pro Aufgabe).
-4. Erst wenn das stabil läuft: Predictor für latentes Action-Conditioning oder LoRA-Finetuning.
+1. Freeze a pretrained V-JEPA encoder.
+2. Build a small two-layer MLP + `LayerNorm` for the text and state embeddings.
+3. Fuse with `z_vis` and train an ACT or diffusion head on teleoperation data of our own (for instance 50 to 100 demonstrations per task).
+4. Only when that runs steadily: a predictor for latent conditioning on actions, or LoRA fine-tuning.
 
-#### Papers: gemeinsame Repräsentationen (Platonic Representation Hypothesis)
+<a id="papers-gemeinsame-repräsentationen-platonic-representation-hypothesis"></a>
+#### Papers: shared representations (Platonic Representation Hypothesis)
 
-Ausgewertet am 28. Dezember 2026: Plato's Key, und von den vier PDFs jeweils die ersten 100.000 Zeichen. **Gebaut ist aus der rechten Spalte nur, was dort steht.**
+Read on 28 December 2026: Plato's Key, and of each of the four PDFs the first 100,000 characters. **Of the right column only that is built which says so.**
 
-| Paper | Was es zeigt | Was wir daraus lernen |
+| Paper | What it shows | What we learn from it |
 |---|---|---|
-| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | Je besser die Modelle, desto ähnlicher ihre Repräsentationen. Zwischen Bild und Sprache aber nur 0,16 von 1; für Robotik noch keine Angleichung | Vektoren eines fremden Modells passen nicht von selbst. [Patch 17](patches/rustingstrata/README.md) lehnt sie deshalb ab (Fingerabdruck der Embedding-Tabelle) |
-| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | Getrennt trainierte JEPAs kommen bis auf eine Rotation zum selben Ergebnis, wenn die Paare **gute Ansichten** sind: zwei Aufnahmen derselben Szene mit unabhängigen Störungen. Ausschnitte oder Masken **einer** Aufnahme sind schlechte Ansichten: Störungen werden mitgelernt. Gilt ohne Prädiktor, also nicht für Weltmodelle mit Aktionen | Unser kleines JEPA lernte nur mit Masken einer Aufnahme. Das kann erklären, warum es [keinen Vorteil](research_notes/jepa_vla/README.md#first-run) brachte. **Nächster Versuch:** dieselbe Armstellung mit anderem Licht, Hintergrund und Kamerawinkel als Paar; am echten Roboter zwei Kameras zur selben Zeit |
-| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg ersetzt Lehrer-Netz und Stop-Gradient. Empfohlen: Gewicht 0,05, ab 128 Beispiele pro Schritt, angewandt auf das Embedding jeder Ansicht. Der Trainings-Loss sagt die spätere Qualität gut voraus | Unser Versuch mit SIGReg war **nicht** das LeJEPA-Rezept (auf jedem Bildteil, 32 Beispiele, mit Lehrer). Dass es schadete, sagt also nichts über LeJEPA |
-| [DINOv2](https://arxiv.org/abs/2304.07193) | Eingefrorene Merkmale reichen oft: ViT-S/14 erreicht 81,1 % auf ImageNet nur mit linearer Schicht, Feintuning bringt beim größten Modell etwa 2 Punkte. Gute Merkmale auch pro Bildteil. Kennt keine Sprache | Ein kleiner Kandidat für die GTX 1660, falls V-JEPA 2 (304 Mio. Parameter) zu langsam ist. Sieht nur Einzelbilder, keine Bewegung |
-| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Mittelwert abziehen, drehen, skalieren: So nutzt ein LLM einen Zustand aus der Mitte eines anderen. Im Median 40,3 % richtige Fakten über 132 Modellpaare (eigener Zustand: 56,5 %; Zufallsdrehung: höchstens 1,7 %), mit weniger als 5.000 Beispielen. Geometrische Ähnlichkeit wählt die falschen Schichten | **1.** Zwei Qwen4 mit denselben Gewichten brauchen keine Drehung. **2.** Muse und Qwen4 könnten mit so einer Drehung Vektoren austauschen; das wäre ein neuer Patch, denn unsere Vektoren gehen am Eingang hinein, nicht in der Mitte. **3.** Erst abziehen, dann anpassen: denselben Schritt brauchte unser `z_vis`. **4.** Prüfen, ob es wirkt, nicht ob es ähnlich aussieht: genau das macht `pool talk --check` |
+| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | The better the models, the more alike their representations. Between pictures and language only 0.16 of 1, though; for robotics no convergence yet | Vectors of a foreign model do not fit by themselves. [Patch 17](patches/rustingstrata/README.md) therefore refuses them (fingerprint of the embedding table) |
+| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | JEPAs trained apart arrive at the same result up to a rotation, if the pairs are **good views**: two recordings of the same scene with independent disturbances. Crops or masks of **one** recording are bad views: the disturbances are learned along. Holds without a predictor, so not for world models with actions | Our small JEPA learned only from masks of one recording. That may explain why it brought [no advantage](research_notes/jepa_vla/README.md#first-run). **Next try:** the same arm position with other light, background and camera angle as a pair; on the real robot two cameras at the same time |
+| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg replaces the teacher network and the stop-gradient. Recommended: weight 0.05, from 128 examples a step on, applied to the embedding of each view. The training loss predicts the later quality well | Our try with SIGReg was **not** LeJEPA's recipe (on every patch, 32 examples, with a teacher). That it did harm says nothing about LeJEPA |
+| [DINOv2](https://arxiv.org/abs/2304.07193) | Frozen features are often enough: ViT-S/14 reaches 81.1 % on ImageNet with a linear layer alone, fine-tuning brings about 2 points for the largest model. Good features per patch, too. Knows no language | A small candidate for the GTX 1660 in case V-JEPA 2 (304 million parameters) is too slow. Sees single pictures only, no movement |
+| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Subtract the mean, rotate, scale: that is how an LLM uses a state from the middle of another. In the median 40.3 % correct facts over 132 pairs of models (its own state: 56.5 %; a random rotation: 1.7 % at most), with fewer than 5,000 examples. Geometric similarity picks the wrong layers | **1.** Two Qwen4 with the same weights need no rotation. **2.** Muse and Qwen4 could exchange vectors with such a rotation; that would be a new patch, because our vectors go in at the input, not in the middle. **3.** Subtract first, then fit: our `z_vis` needed the same step. **4.** Check whether it works, not whether it looks alike: that is what `pool talk --check` does |
 
-#### Referenzen (YouTube, EN)
+#### References (YouTube, English)
 
 - [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)
 - [How This Robot Thinks While It Moves](https://www.youtube.com/watch?v=sgh0_q-xCoQ) (`@jbhuang0604`)
@@ -5263,7 +5290,7 @@ Ask before downloading models.
 | [#21](https://github.com/BenediktChlopik/bun-engine/issues/21) | more tok/s on the GTX 1660 | [plan 1](#1-more-toks-on-the-gtx-1660) | reading new prompts; 16 GB of RAM |
 | [#23](https://github.com/BenediktChlopik/bun-engine/issues/23) | Qwen4 measured on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | a full 256K prompt |
 | [#26](https://github.com/BenediktChlopik/bun-engine/issues/26) | Docker: zombies and `/run/user/0` (gredo11dev) | [Docker](#11-docker-linux-host-only), [troubleshooting](#9-troubleshooting) | `enable-linger` on Unraid; our images have no init of their own |
-| [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
+| [#27](https://github.com/BenediktChlopik/bun-engine/issues/27) | JEPA instead of or beside chain-of-thought between models (gredo11dev) | [plan 0](#0-knowledge-handoff-jepa-embeddings--a2a-for-robotics-and-vla), [plan 8](#8-stepjepa) | an idea for later, nothing built |
 | [#30](https://github.com/BenediktChlopik/bun-engine/issues/30) | every row of `strata tune --own` on a GTX 1660 (gredo11dev) | [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | llama.cpp on that PC, a run over hours (190K tokens came with #48) |
 | [#31](https://github.com/BenediktChlopik/bun-engine/issues/31) | reading prompts: 153 against 366 tok/s (gredo11dev) | [the window on a 6 GB card](#each-card-alone-at-256k-tune-and-measure), [benchmarks 1.1](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) | **not solved:** new long prompts are read at about 150 tok/s ([plan 1](#1-more-toks-on-the-gtx-1660)) |
 | [#34](https://github.com/BenediktChlopik/bun-engine/issues/34) | `tune` takes hours (gredo11dev) | [tuning](#7a-nvidia-gpus-with-strata) | the model is still loaded again for every try ([plan 1](#1-more-toks-on-the-gtx-1660)) |
@@ -5506,6 +5533,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
+  Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
   a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. The quality benchmark now runs a model's code in a jail, from that session too. `rusting ahead` moved to port 8091.
 - **Tidied up, nothing behaves differently:** `scripts/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
@@ -5535,6 +5564,8 @@ One line per change; every single commit is in the [history](https://github.com/
 **Dashboard**
 
 - **[As a systemd service](#always-there-the-dashboard-as-a-systemd-service):** `bun-engine web install`, always under the same address, also after a crash or a restart of the PC; `--lan` for the phone, with a QR code. A browser remembers the key.
+- **[The page shows what a model does](#where-the-live-values-come-from):** reading or writing, tok/s, how long still, how full the window is; what runs is on top. `status` says the same in a line.
+- **`autostart qwen`:** a model starts with the PC.
 
 **Several PCs and cards**
 

@@ -958,7 +958,8 @@ class Running:
             return
         now = {"pid": os.getpid(), "seq": self.seq, "error": self.error, "models": {n: {
             "state": "ended" if not self.alive[n] else "ready" if n in self.ready else "loading",
-            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], **({"remote": self.far[n].state} if n in self.far else {})}
+            "pid": m["proc"].pid, "start": m["start"], "engine": m["job"]["engine"], "cores": m["job"]["cores"], "port": self.ports.get(n),
+            **({"remote": self.far[n].state} if n in self.far else {})}
             for n, m in self.models.items()},
             "far": {n: "ready" if self.alive[n] else "away" for n in dict(self.elsewhere)}}
         if now != self.written:

@@ -40,11 +40,11 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy 
 
 # The servers. "run": the command of this tool that is started; "path": of the API; "gpu": it wants the card; "options": it takes further ones (the
 # text is the example in the web page's field); "dry_run": it can show its plan only; "models": it serves the models of the pool file; "llama": --llama puts it on llama.cpp;
-# "web": False = the web page does not start or stop it.
+# "web": False = the web page does not start or stop it; "usual": it has a place of its own there, the others are behind "More servers".
 SERVERS = {
-    "muse": {"run": ["rusting", "run", "--muse"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True, "llama": True,
+    "muse": {"run": ["rusting", "run", "--muse"], "usual": True, "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True, "llama": True,
              "help": "Muse Glimmer on RustingStrata; with --llama, or with an option of \"bun-engine muse\" (--fast, --dflash, --glimmer15, ...), on llama.cpp"},
-    "qwen": {"run": ["rusting", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True, "llama": True,
+    "qwen": {"run": ["rusting", "run"], "usual": True, "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True, "llama": True,
              "help": "Qwen4 on RustingStrata; options as for \"bun-engine rusting run\", with runs/rusting/start-tuned.sh of \"rusting tune\". --llama: on llama.cpp; --engine strata: on Strata"},
     "rusting": {"run": ["rusting", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--mtp 1", "dry_run": True,
                 "help": "the same as qwen, under the name of its engine"},
@@ -1062,6 +1062,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine start [MODEL...]     the API of each model; without MODEL: the web page
   bun-engine stop [MODEL...]      without MODEL: everything
   bun-engine web install          the web page always there, also after a restart of the PC; --lan: for the phone, too
+  bun-engine autostart MODEL      this model starts with the PC, too; "autostart off MODEL": no longer
   bun-engine logs [MODEL] [-f]
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
@@ -1137,7 +1138,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py", ROOT + "/scripts/web_service.py"):
+    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py", ROOT + "/scripts/web_service.py", ROOT + "/scripts/live.py"):
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]
@@ -1473,7 +1474,8 @@ def pool_info():
         models.append({"name": name, "engine": base.get("engine") or ("among" if "among" in m else "server"), "variant": "copy of " + of if of != name else m.get("url") or variant(m),
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
-                       "gpus": sorted(cards_of(cfg, m)), "state": state})
+                       "gpus": sorted(cards_of(cfg, m)), "state": state,
+                       "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models}
 
 
@@ -1514,6 +1516,12 @@ def since(seconds):
     return "%.0f s" % seconds if seconds < 90 else "%.0f min" % (seconds / 60) if seconds < 5400 else "%.1f h" % (seconds / 3600)
 
 
+def live_module():
+    sys.path.insert(0, ROOT + "/scripts")
+    import live
+    return live
+
+
 def service_info(name):
     """a server that bun-engine started (running or ended), or None"""
     s = load(name)
@@ -1529,7 +1537,9 @@ def service_info(name):
         return dict(got, state="loading")
     if models and all(m["state"] == "ended" for m in models.values()):
         return dict(got, state="failed")
-    return dict(got, state="ready" if health(s["url"]) == "ready" else "loading")
+    if health(s["url"]) != "ready":  # its last line shows that something happens
+        return dict(got, state="loading", last=next((x for x in reversed(tail(name, 5)) if x.strip()), "")[:150])
+    return dict(got, state="ready", live=live_module().of(s["url"]) if SERVERS[name]["path"] == "/v1" and name != "pool" else None)
 
 
 def gpu_cards():
@@ -1567,7 +1577,8 @@ def start(names, got, extra):
     if name == "web":
         if extra or set(got) - {"port"}:
             die("start web [--port N]")
-        return start_web(port)
+        service = service_module().installed(STATE)
+        return start_web(service["port"] if service and "port" not in got else port)
     cut = extra.index("--") if "--" in extra else len(extra)
     if name == "ternary" and all(x.startswith("-") for x in extra[:cut]):
         die("start ternary MODEL: \"bun-engine ternary list\" names them")
@@ -1632,7 +1643,7 @@ def status(names, got, extra):
     foreign = [port for port in sorted(usual - held) if health(address(port))]
     cards = gpu_cards()
     if "json" in got:
-        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "foreign": foreign}))
+        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "foreign": foreign, "autostart": autostart_info()}))
     for name, i in services.items():
         if i["state"] == "broken":
             say("%-6s %-8s the pool server is gone, its models still run: bun-engine stop pool" % (name, "broken"))
@@ -1640,21 +1651,113 @@ def status(names, got, extra):
             say("%-6s %-8s it ended by itself; bun-engine logs %s%s" % (name, "stopped", name, "\n       " + i["last"] if i["last"] else ""))
         else:
             say("%-6s %-8s %-36s process %d, up %s%s" % (name, i["state"], i["url"], i["pid"], since(i["up"]), ", engine " + i["engine"] if i["engine"] else ""))
+            if i.get("live"):
+                say("       %s" % live_module().words(i["live"]))
             if name == "pool":
                 for m in pool_info()["models"]:
                     if m["state"] != "not loaded":
-                        say("       %-10s %s" % (m["name"], m["state"]))
+                        say("       %-10s %s%s" % (m["name"], m["state"], ": " + live_module().words(m["live"]) if m["live"] else ""))
     if all(i["state"] == "stopped" for i in services.values()):
         say("nothing is running")
     for port in foreign:
         say("note   : a server on port %d answers that was not started with bun-engine" % port)
     for c in cards:
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
+    auto = autostart_info()
+    if auto["servers"]:
+        say("with PC : %s%s" % (", ".join(" ".join([n] + v) for n, v in auto["servers"].items()), "" if auto["works"] else "  (needs: bun-engine web install)"))
+    if auto["told"]:
+        say("          " + auto["told"])
     say("models  : %s" % installed())
     for line in engine_lines():
         say("engine  : " + line)
     sys.stdout.flush()
     subprocess.call([sys.executable, os.path.join(ROOT, "scripts", "hardware.py")])
+
+
+# ---- servers that start with the PC. The web page's service (web install) runs "autostart run" once after every start of the PC.
+
+AUTOSTART = STATE + "/autostart.json"  # {"servers": {name: its options}, "boot": the start of the PC that was served, "trying": name, "told": what came of it}
+
+
+def autostart_read():
+    return dict({"servers": {}, "boot": "", "trying": None, "told": ""}, **(read_json(AUTOSTART) or {}))
+
+
+def autostart_write(auto):
+    os.makedirs(STATE, exist_ok=True)
+    with open(AUTOSTART + ".new", "w") as f:
+        json.dump(auto, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())  # "trying" has to be on the disk if the PC hangs next
+    os.replace(AUTOSTART + ".new", AUTOSTART)
+
+
+def autostart_info():
+    auto = autostart_read()
+    return {"servers": auto["servers"], "told": auto["told"], "trying": auto["trying"], "works": bool(service_module().installed(STATE))}
+
+
+@command("autostart", "start this server with the PC from now on, with these options (needs \"web install\"); starts nothing now", args=[arg("SERVER", "servers")],
+         options=[opt("llama", label="on llama.cpp", needs="llama")], extra="server", label="Start with the PC", when="not autostart")
+def autostart(names, got, extra):
+    name = names[0]
+    if name == "web":
+        die("that is \"bun-engine web install\"")
+    if name == "pool" and extra:
+        die("the pool takes no options; its models are in %s" % rel(POOLS))
+    auto = autostart_read()
+    # this start of the PC counts as served: the server starts with the next one
+    auto.update(boot=boot(), told="")
+    auto["servers"][name] = (["--llama"] if "llama" in got else []) + extra
+    autostart_write(auto)
+    say("%-6s starts with the PC from now on%s" % (name, ", with " + shlex.join(auto["servers"][name]) if auto["servers"][name] else ""))
+    if not service_module().installed(STATE):
+        say("note    : the web page's service does it, and that is not there yet: bun-engine web install")
+    others = [n for n in auto["servers"] if n != name and n in ON_GPU]
+    if name in ON_GPU and others:
+        say("note    : %s too; together they have to fit the card" % ", ".join(others))
+
+
+@command("autostart off", "do not start this server with the PC any more; a running one goes on", args=[arg("SERVER", "servers")], label="Do not start with the PC", when="autostart")
+def autostart_off(names, got, extra):
+    auto = autostart_read()
+    if auto["servers"].pop(names[0], None) is None:
+        die("%s does not start with the PC" % names[0])
+    auto["told"] = ""
+    autostart_write(auto)
+    say("%-6s does not start with the PC any more" % names[0])
+
+
+@command("autostart run", "what the service does once after a start of the PC", web=False)
+def autostart_run(names, got, extra):
+    auto = autostart_read()
+    if auto["boot"] == boot() or not auto["servers"]:
+        return
+    if auto["trying"]:  # the PC went down while this one was loading: once more could end the same way, again and again
+        auto.update(boot=boot(), trying=None, told="%s was not started with the PC: the PC went down while it was loading the last time. By hand: bun-engine start %s" % (auto["trying"], auto["trying"]))
+        autostart_write(auto)
+        return say(auto["told"])
+    auto["boot"] = boot()
+    if shutil.which("nvidia-smi"):  # the driver can be later than this
+        end = time.time() + float(os.environ.get("BUN_ENGINE_DRIVER_WAIT", 60))
+        while subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode and time.time() < end:
+            time.sleep(2)
+    failed = []
+    for name, options in list(auto["servers"].items()):
+        if alive(name):
+            continue
+        auto["trying"] = name
+        autostart_write(auto)
+        r = subprocess.run([sys.executable, os.path.realpath(__file__), "start", name] + options, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        say((r.stdout + r.stderr).strip())
+        now = autostart_read()  # it may have been changed in the meantime
+        now.update(boot=boot(), trying=None)
+        if r.returncode:
+            failed.append("%s did not start with the PC: %s" % (name, ((r.stderr or r.stdout).strip().splitlines() or ["no message"])[-1][:200]))
+        now["told"] = " ".join(failed)
+        autostart_write(now)
+        auto = now
 
 
 @command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed", options=[opt("json", label="as JSON")],
