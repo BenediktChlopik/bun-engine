@@ -440,18 +440,18 @@ def pool_checks(d, env, cli):
     port = int(free_port())
     write({"port": port})
     url = "http://127.0.0.1:%d" % port
-    cli("pool", "add", "big", "--gpus", "0")
-    r = cli("pool", "add", "small", "--gpus=1", "--vram", "3000")
-    check("the old \"pool add NAME --gpus\" still names a group of cards", r.returncode == 0 and cfg()["gpu_pools"] == {"big": {"gpus": [0]}, "small": {"gpus": [1], "vram": 3000}}, out(r))
-    r = cli("pool", "add", "gone", "--gpus", "5")
-    check("pool add: a card this PC does not have is refused", r.returncode != 0 and "no GPU 5" in r.stderr and "gone" not in cfg()["gpu_pools"], out(r))
-    r = cli("model", "add", "muse", "--pool", "big", "--", "--ctx", "4096")
+    cli("pool", "group", "big", "--gpus", "0")
+    r = cli("pool", "group", "small", "--gpus=1", "--vram", "3000")
+    check("pool group names a group of cards", r.returncode == 0 and cfg()["gpu_pools"] == {"big": {"gpus": [0]}, "small": {"gpus": [1], "vram": 3000}}, out(r))
+    r = cli("pool", "group", "gone", "--gpus", "5")
+    check("pool group: a card this PC does not have is refused", r.returncode != 0 and "no GPU 5" in r.stderr and "gone" not in cfg()["gpu_pools"], out(r))
+    r = cli("pool", "add", "muse", "--pool", "big", "--", "--ctx", "4096")
     check("model add: saved for the next start", r.returncode == 0 and "bun-engine start pool" in r.stdout
           and cfg()["pools"]["muse"] == {"engine": "rusting", "gpus": "big", "args": ["--muse", "--ctx", "4096"]}, out(r))
-    r = cli("model", "add", "qwen", "--pool", "big")
+    r = cli("pool", "add", "qwen", "--pool", "big")
     check("model add: two models on one card are refused, with the way out", r.returncode != 0 and "GPU 0 is in" in r.stderr
           and "--off" in r.stderr and "qwen" not in cfg()["pools"], out(r))
-    r = cli("model", "add", "qwen", "--pool", "big", "--off")
+    r = cli("pool", "add", "qwen", "--pool", "big", "--off")
     check("model add --off: in the file, not loaded", r.returncode == 0 and cfg()["pools"]["qwen"]["off"] is True and cfg()["pools"]["qwen"]["engine"] == "rusting"
           and "RustingStrata is not built yet" in r.stdout, out(r))
 
@@ -466,26 +466,26 @@ def pool_checks(d, env, cli):
     r = cli("pool")
     check("pool: every model with where it is and what it does", "model muse" in r.stdout and "pool big" in r.stdout and "not loaded" in r.stdout
           and url + "/v1" in r.stdout, out(r))
-    r = cli("model", "load", "qwen")
+    r = cli("pool", "load", "qwen")
     check("load on a taken card is refused, naming switch", r.returncode != 0 and "pool switch qwen" in r.stderr and cfg()["pools"]["qwen"]["off"] is True, out(r))
 
     first = server()
-    r = cli("model", "switch", "qwen")
+    r = cli("pool", "switch", "qwen")
     check("switch: the other model on the card is unloaded", r.returncode == 0 and "unloaded: muse" in r.stdout and "ready   : qwen" in r.stdout, out(r))
     check("... with everything it started, the server stays", not running(muse["pid"]) and not running(muse["child"]) and server() == first and running(first))
     code, qwen = ask("qwen")
     check("requests follow the switch", code == 200 and qwen["args"][:2] == ["rusting", "run"] and ask("muse")[0] == 503, qwen)
 
-    r = cli("model", "add", "tiny", "--engine", "muse", "--pool", "small")
+    r = cli("pool", "add", "tiny", "--engine", "muse", "--pool", "small")
     code, tiny = ask("tiny")
     check("a second model on another card is loaded alongside", r.returncode == 0 and "ready   : tiny" in r.stdout and code == 200 and tiny["gpus"] == "1", out(r))
     check("... vram of the pool reaches it", "CUDA0=3000" in tiny["args"], tiny)
     code, again = ask("qwen")
     check("... the running one gave cores up: restarted, and said so", code == 200 and again["pid"] != qwen["pid"] and not running(qwen["pid"])
           and "qwen is restarted" in r.stdout, out(r))
-    r = cli("model", "unload", "tiny")
+    r = cli("pool", "unload", "tiny")
     check("unload never restarts the others", r.returncode == 0 and ask("qwen")[1].get("pid") == again["pid"] and "restarted" not in r.stdout, out(r))
-    r = cli("model", "load", "tiny")
+    r = cli("pool", "load", "tiny")
     check("... and loading it again neither: the cores are free", r.returncode == 0 and ask("qwen")[1].get("pid") == again["pid"] and "restarted" not in r.stdout, out(r))
     value = cfg()
     value["pools"]["qwen"]["cores"] = value["pools"]["tiny"]["cores"] = 1
@@ -493,23 +493,23 @@ def pool_checks(d, env, cli):
     r = cli("pool", "reload")
     check("reload takes over a file edited by hand", r.returncode == 0 and cfg() == value, out(r))
     code, qwen = ask("qwen")
-    r = cli("model", "unload", "tiny")
+    r = cli("pool", "unload", "tiny")
     check("unload: that model ends, the other keeps running untouched", r.returncode == 0 and "unloaded: tiny" in r.stdout and ask("tiny")[0] == 503
           and ask("qwen")[1].get("pid") == qwen["pid"], out(r))
-    r = cli("model", "load", "tiny")
+    r = cli("pool", "load", "tiny")
     check("load: back again, nothing else restarts", r.returncode == 0 and ask("tiny")[0] == 200 and ask("qwen")[1].get("pid") == qwen["pid"]
           and "restarted" not in r.stdout, out(r))
 
-    r = cli("model", "add", "bad", "--engine", "muse", "--gpus", "1", "--vram", "1000", "--cores", "1", "--", "--fail")
+    r = cli("pool", "add", "bad", "--engine", "muse", "--gpus", "1", "--vram", "1000", "--cores", "1", "--", "--fail")
     check("two physical cores are not enough for a third model: refused, not saved", len(os.sched_getaffinity(0)) > 3 or
           (r.returncode != 0 and "cores" in r.stderr and "bad" not in cfg()["pools"]), out(r))
-    cli("model", "remove", "tiny")
-    r = cli("model", "add", "bad", "--engine", "muse", "--gpus", "1", "--cores", "1", "--", "--fail")
+    cli("pool", "remove", "tiny")
+    r = cli("pool", "add", "bad", "--engine", "muse", "--gpus", "1", "--cores", "1", "--", "--fail")
     check("a model that does not start: said, with the log; the others keep running", r.returncode != 0 and "bad did not start" in r.stderr
           and "not even attention" in r.stdout and ask("qwen")[0] == 200 and server() == first, out(r))
     r = cli("status")
     check("... status shows it as failed", "bad        failed" in r.stdout, out(r))
-    r = cli("model", "remove", "bad")
+    r = cli("pool", "remove", "bad")
     check("model remove", r.returncode == 0 and "bad" not in cfg()["pools"] and ask("bad")[0] == 404, out(r))
     r = cli("pool", "swap", "qwen", "muse")
     check("pool swap: the old one is unloaded, the new one answers", r.returncode == 0 and ask("muse")[0] == 200 and ask("qwen")[0] == 503, out(r))
@@ -520,43 +520,43 @@ def pool_checks(d, env, cli):
     check("a copy answers under its own name, from the one server; on RustingStrata they take turns", r.returncode == 0 and code == 200
           and copy["pid"] == ask("qwen")[1]["pid"] and "--parallel" not in copy["args"] and server() == first, out(r))
     check("... and status lists it", "copy of qwen" in cli("pool").stdout, cli("pool").stdout)
-    r = cli("model", "remove", "qwen")
+    r = cli("pool", "remove", "qwen")
     check("a model with copies is not removed", r.returncode != 0 and "has copies" in r.stderr, out(r))
-    r = cli("model", "unload", "qwen")
+    r = cli("pool", "unload", "qwen")
     check("unloading a model unloads its copies", r.returncode == 0 and ask("qwen2")[0] == 503 and cfg()["pools"]["qwen2"]["off"] is True, out(r))
-    r = cli("model", "use", "qwen2")
+    r = cli("pool", "use", "qwen2")
     check("model use: exactly these, and what a copy needs", r.returncode == 0 and ask("qwen2")[0] == 200 and ask("qwen")[0] == 200 and ask("muse")[0] == 503, out(r))
-    r = cli("model", "use", "muse")
+    r = cli("pool", "use", "muse")
     check("... the others are unloaded", r.returncode == 0 and ask("muse")[0] == 200 and ask("qwen")[0] == 503 and ask("qwen2")[0] == 503, out(r))
-    cli("model", "use", "qwen")
-    r = cli("model", "remove", "qwen2")
+    cli("pool", "use", "qwen")
+    r = cli("pool", "remove", "qwen2")
     check("a removed copy is gone, the model stays", r.returncode == 0 and ask("qwen2")[0] == 404 and ask("qwen")[0] == 200, out(r))
-    r = cli("model", "add", "q4", "--engine", "cluster", "--gpus", "1", "--cores", "1", "--quant", "UD-IQ2_XXS", "--off")
+    r = cli("pool", "add", "q4", "--engine", "cluster", "--gpus", "1", "--cores", "1", "--quant", "UD-IQ2_XXS", "--off")
     check("model add --quant picks the Qwen4 files", r.returncode == 0 and cfg()["pools"]["q4"]["env"] == {"QUANT_NAME": "UD-IQ2_XXS"}
           and "UD-IQ2_XXS" in cli("pool").stdout, out(r))
-    cli("model", "remove", "q4")
+    cli("pool", "remove", "q4")
     llama = ["--mtp", "--ctx", "262144"]
     r = cli("pool", "add", "q4", "--llama", "--gpus", "1", "--cores", "1", "--off")
     check("pool add --llama: Qwen4 on llama.cpp, with the settings of start qwen --engine llama.cpp", r.returncode == 0 and "model q4 (llama.cpp)" in r.stdout
           and cfg()["pools"]["q4"] == {"engine": "cluster", "gpus": [1], "cores": 1, "args": llama, "off": True}, out(r))
-    cli("model", "remove", "q4")
+    cli("pool", "remove", "q4")
     r = cli("pool", "add", "qwen4", "--llama", "--gpus", "1", "--vram", "4000", "--cores", "1", "--off", "--", "--ctx", "8192", "--no-ngram")
     check("... own options win, and it can share a card", r.returncode == 0 and cfg()["pools"]["qwen4"]["args"] == ["--mtp", "--ctx", "8192", "--no-ngram"] and cfg()["pools"]["qwen4"]["vram"] == 4000, out(r))
-    cli("model", "remove", "qwen4")
+    cli("pool", "remove", "qwen4")
     r = [cli("pool", "add", "q5", "--llama", "--engine", "strata", "--gpus", "1"), cli("pool", "add", "embed", "--llama", "--off"), cli("start", "embed", "--llama"), cli("pool", "add", "q5", "--gpus", "1", "--engine", "rusting", "--vram", "4000")]
     check("... not with another engine or model; a shared card names --llama", all(x.returncode for x in r) and "no --engine" in r[0].stderr
           and "the name embed" in r[1].stderr and "qwen, muse and pool" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
     r = cli("pool", "add", "qwen-own", "--label", "mine", "--gpus", "1", "--cores", "1", "--off")
     check("... files of one's own (--label) stay with Strata", r.returncode == 0 and cfg()["pools"]["qwen-own"]["engine"] == "strata", out(r))
-    cli("model", "remove", "qwen-own")
+    cli("pool", "remove", "qwen-own")
 
-    r = cli("pool", "remove", "big")
-    check("pool remove: refused while a model uses it", r.returncode != 0 and "used by" in r.stderr and "big" in cfg()["gpu_pools"], out(r))
-    r = cli("pool", "remove", "small")
-    check("pool remove", r.returncode == 0 and "small" not in cfg()["gpu_pools"], out(r))
-    r = cli("model", "unload", "qwen")
+    r = cli("pool", "ungroup", "big")
+    check("pool ungroup: refused while a model uses it", r.returncode != 0 and "used by" in r.stderr and "big" in cfg()["gpu_pools"], out(r))
+    r = cli("pool", "ungroup", "small")
+    check("pool ungroup", r.returncode == 0 and "small" not in cfg()["gpu_pools"], out(r))
+    r = cli("pool", "unload", "qwen")
     check("everything unloaded: the address stays up", r.returncode == 0 and ask("qwen")[0] == 503 and running(first), out(r))
-    r = cli("model", "load", "muse")
+    r = cli("pool", "load", "muse")
     code, muse = ask("muse")
     check("... and takes a model again", r.returncode == 0 and code == 200, out(r))
     r = cli("start", "pool")
@@ -612,7 +612,7 @@ def pool_checks(d, env, cli):
     check("pool mode bundled: every card for one model, the other one waits; RustingStrata gets the fastest card last", r.returncode == 0
           and got["qwen"] == {"engine": "rusting", "gpus": [1, 0, 2]} and got["muse"]["gpus"] == [2, 0, 1]
           and got["muse"]["off"] is True and "off" not in got["qwen"], out(r))
-    r = cli("model", "switch", "muse")
+    r = cli("pool", "switch", "muse")
     got = cfg()["pools"]
     check("... and model switch changes over", r.returncode == 0 and got["qwen"]["off"] is True and "off" not in got["muse"], out(r))
     with open(d + "/nvidia-smi", "w") as f:  # a PC with the two target cards
@@ -631,8 +631,8 @@ def pool_checks(d, env, cli):
 def terminal_checks(d, env, cli, started):
     """the commands that were scripts/bantam.sh: all there, words in their order, and the servers "start" got with them"""
     listed = [" ".join(c["words"]) for c in json.loads(cli("help", "--json").stdout)["commands"]]
-    old = ("build split-model pack check run build-fast cluster worker tune muse build-glimmer15 embed speak strata trunk4 lora ternary serve users "
-           "dual board cpu-speed hardware rusting bench measure download layers update").split() + ["pool example", "pool plan", "pool up"]
+    old = ("split-model pack run cluster worker muse embed speak strata trunk4 lora ternary serve users "
+           "dual cpu-speed hardware rusting bench measure download layers update").split() + ["pool example", "pool plan", "pool up"]
     check("every command of the old bantam.sh is a command", not [x for x in old if x not in listed], [x for x in old if x not in listed])
 
     os.makedirs(d + "/path")
@@ -644,23 +644,22 @@ def terminal_checks(d, env, cli, started):
                         (["rusting", "run", "--fast", "-h"], "scripts/rusting.py run --fast -h"),
                         (["pools", "plan", "a.json"], "scripts/pools.py plan a.json"),
                         (["serve", "--users", "2"], "scripts/users.py serve --users 2"),
-                        (["build-glimmer15"], "scripts/glimmer15.py build"),
                         (["muse", "--users", "2", "--glimmer15"], "scripts/glimmer15.py run --users 2")):
         r = cli(*words, PATH=path, CARDS="0")
         lines = r.stdout.splitlines()
         check(words[0] + ": the words go on as they are", r.returncode == 0 and lines[0].endswith("/" + want), r.stdout + r.stderr)
     for words, want in ((["build", "rusting", "--again"], "scripts/rusting.py build --again"), (["tune", "strata", "--quick"], "scripts/strata.py tune --quick"),
-                        (["check", "rusting"], "scripts/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/tune.py --ctx 9"), (["tune", "--ctx", "9"], "scripts/tune.py --ctx 9"),
+                        (["check", "rusting"], "scripts/rusting.py check"), (["llama", "tune", "--ctx", "9"], "scripts/tune.py --ctx 9"),
                         (["glimmer15", "build"], "scripts/glimmer15.py build"), (["build", "glimmer15"], "scripts/glimmer15.py build"),
-                        (["fpga", "pack", "--x"], "scripts/board.py pack --x"), (["board", "pack", "--x"], "scripts/board.py pack --x"), (["llama.cpp", "tune"], "scripts/tune.py")):
+                        (["fpga", "pack", "--x"], "scripts/board.py pack --x"), (["llama.cpp", "tune"], "scripts/tune.py")):
         r = cli(*words, PATH=path, CARDS="0")
         check("engines: \"%s\"" % " ".join(words), r.returncode == 0 and r.stdout.splitlines()[:1] and r.stdout.splitlines()[0].endswith("/" + want), r.stdout + r.stderr)
     for tool in ("clang++", "cmake", "ninja", "ctest"):  # stand in for the compiler
         with open(d + "/path/" + tool, "w") as f:
             f.write('#!/bin/sh\necho "%s: $*"\n' % tool)
         os.chmod(f.name, 0o755)
-    built = [cli(*w, PATH=path, CARDS="0", BUN_ENGINE_SYNC="0") for w in (("fpga", "build", "--again", "-DX=1"), ("build", "fpga", "-DX=1"), ("build-host", "-DX=1"))]
-    check("engines: fpga build, build fpga and build-host do the same", all(r.returncode == 0 and "-DX=1" in r.stdout and "built   : build-linux/bun-engine-server" in r.stdout and "--again" not in r.stdout
+    built = [cli(*w, PATH=path, CARDS="0", BUN_ENGINE_SYNC="0") for w in (("fpga", "build", "--again", "-DX=1"), ("build", "fpga", "-DX=1"))]
+    check("engines: fpga build and build fpga do the same", all(r.returncode == 0 and "-DX=1" in r.stdout and "built   : build-linux/bun-engine-server" in r.stdout and "--again" not in r.stdout
                                                                             for r in built) and len({r.stdout for r in built}) == 1, [r.stdout + r.stderr for r in built])
     shown = cli("help", "--all").stdout
     for name in ("rusting", "llama", "strata", "fpga"):
@@ -679,10 +678,15 @@ def terminal_checks(d, env, cli, started):
     r = cli("help", "run")
     check("help COMMAND says more about it", "--quant UD-IQ3_XXS --mtp" in r.stdout and "CPU_SHARE" in r.stdout, r.stdout + r.stderr)
     check("help of an unknown command is refused", cli("help", "nothing").returncode != 0)
-    r = cli("host", "--port", "9001", "--threads", "4", "--dry-run")
-    check("host: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
+    gone = {w: cli(*w.split()) for w in ("build", "build-host -DX=1", "tune --ctx 9", "check", "board pack", "host --port 1", "model add muse", "models", "start host")}
+    check("the words that went on 29 December are refused, and the error names what is typed now", all(r.returncode != 0 and not r.stdout for r in gone.values())
+          and all(now in gone[w].stderr for w, now in (("build", "llama build"), ("build-host -DX=1", "fpga build"), ("tune --ctx 9", "llama tune"), ("check", "llama check"),
+                                                        ("board pack", "fpga plan | rank"), ("host --port 1", "fpga run"), ("model add muse", "pool add"), ("models", "bun-engine pool"),
+                                                        ("start host", "start what?"))), {w: r.stderr for w, r in gone.items()})
+    r = cli("fpga", "run", "--port", "9001", "--threads", "4", "--dry-run")
+    check("fpga run: port and options reach start_server.sh", 'PORT=9001 EXTRA_ARGS="--threads 4" scripts/start_server.sh fg' in r.stdout, r.stdout + r.stderr)
 
-    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga", "run"]), ("host", ["fpga", "run"]), ("ternary", ["ternary", "run"])):
+    for name, words in (("bantam", ["run"]), ("cluster", ["cluster"]), ("fpga", ["fpga", "run"]), ("ternary", ["ternary", "run"])):
         port = free_port()
         more = ["some-model"] if name == "ternary" else []
         r = cli("start", name, "--port", port, *more)
@@ -705,7 +709,7 @@ def six_checks(d, env, cli):
     r, full = cli("help"), cli("help", "--all")
     check("six: help is short, --all has the older commands", "bun-engine get [MODEL]" in r.stdout and "pool add" not in r.stdout
           and "pool add MODEL" in full.stdout, r.stdout)
-    r, old = cli("pool", "swap", "muse"), cli("model", "unload", "nothing")
+    r, old = cli("pool", "swap", "muse"), cli("pool", "unload", "nothing")
     check("pool: swap wants two names; the old word \"model\" still works", "usage: bun-engine pool swap OLD NEW" in r.stderr
           and "no model \"nothing\"" in old.stderr, r.stderr + old.stderr)
     r = cli("get")

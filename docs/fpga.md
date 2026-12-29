@@ -35,7 +35,7 @@ Research: [first round, German](<../research_notes/Mehr Nutzen für die FPGAs/be
 ## `fpga`: the fourth engine
 
 Our own engine, written in C++: [TritFabric](https://github.com/flufy3d/TritFabric) (`third_party/`) with [our patches](../patches/tritfabric). It runs one model, the ternary **AitherZeal** (a smaller-precision Qwen4 that
-[answers worse](faq.md#is-this-a-1-bit-model-how-good-is-it)), on FPGA 1768 boards, or without a board on the CPU alone. It was called `host` before; `start host` still works.
+[answers worse](faq.md#is-this-a-1-bit-model-how-good-is-it)), on FPGA 1768 boards, or without a board on the CPU alone.
 
 ```bash
 bin/bun-engine fpga build                 # once; clang 17 or newer, cmake, ninja

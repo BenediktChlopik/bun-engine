@@ -956,7 +956,7 @@ def engine_usage(name):
 
 def engine_word(word):
     """the engine that is meant; None: none is"""
-    word = {"llama.cpp": "llama", "rustingstrata": "rusting", "host": "fpga", "tritfabric": "fpga"}.get(word, word)
+    word = {"llama.cpp": "llama", "rustingstrata": "rusting", "tritfabric": "fpga"}.get(word, word)
     return word if word in ENGINES else None
 
 
@@ -971,7 +971,9 @@ def of_script(name, *first, with_cards=False):
 MORE = {
     "llama": """build: the one llama.cpp (third_party/llama.cpp with patches/llama.cpp) into runs/llama.cpp, and the plugin for the boards.
 Needs the CUDA toolkit; -DGGML_CUDA=OFF for a PC without one. Further words are cmake options. Both machines of --rpc need it.
-Your own edits in third_party/llama.cpp are built and saved as a patch by themselves.""",
+Your own edits in third_party/llama.cpp are built and saved as a patch by themselves.
+tune [cluster options]: starts the model with one setting after another, measures, keeps the fastest (expert placement, --mtp, CPU share, NUMA, --ub,
+with / without --rpc).""",
     "split-model": """Splits the AitherZeal GGUF (MODEL) into the trunk file for Bantam: ~16 GB more disk space.""",
     "pack": """Experts-only DDR4 images for CARDS boards, into IMAGES.""",
     "run": """bun-engine run [bantam options]   same options as Bantam's run.sh: --ctx N --port P --dry-run -- llama args
@@ -1013,8 +1015,6 @@ bun-engine bench URL --with URL2   each server alone, then both at once: how muc
     "fpga": """build -DBUN_ENGINE_CUDA=ON: with an NVIDIA card in its pool (docs/gpu-pool.md). run needs the AitherZeal model and 32 GB of RAM (docs/server.md).
 Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/board.py -h).""",
     "glimmer15": """First "nix-shell shell-glimmer.nix" (CUDA 13), then build, "download muse-glimmer15" and "start muse --glimmer15" (docs/muse.md).""",
-    "tune": """bun-engine llama tune [cluster options]   start the model with one setting after another, measure, keep the fastest
-(expert placement, --mtp, CPU share, NUMA, --ub, with / without --rpc)""",
     "strata": """Qwen4 on it: "start qwen --engine strata" or "start strata"; the slower cards hold experts (bun-engine strata -h, docs/strata.md).
 lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """load takes a minute or two, while a server runs. calibrate is not needed for tune.
@@ -1069,8 +1069,6 @@ Muse on RustingStrata: one answer at a time, without temperature, shown when it 
 computes its attention. An option that only llama.cpp's Muse has (--vram, --boards, -- --fast, ...) puts it there.""",
     "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 for two requests at a time, one chat does not get faster (scripts/dual.py)""",
-    "board": """bun-engine board pack | tune | plan   the board server of "dual" fitted to this PC: shares of board and CPU from the measured
-CPU speed (scripts/board.py -h)""",
     "cpu-speed": """GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share.""",
     "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. The engines themselves are moved to their newest versions by a GitHub job (scripts/update_engine.py).""",
 }
@@ -1113,7 +1111,7 @@ def command(words, help, args=(), options=(), extra=None, label=None, confirm=No
 
 
 NO_WAIT = opt("no-wait", label="return without waiting", web=False)
-SHORTHANDS = {("pool", "list"): ["pool"], ("pool", "status"): ["pool"], ("model", "list"): ["pool"], ("pool", "start"): ["start", "pool"],
+SHORTHANDS = {("pool", "list"): ["pool"], ("pool", "status"): ["pool"], ("pool", "start"): ["start", "pool"],
               ("pool", "stop"): ["stop", "pool"], ("pool", "logs"): ["logs", "pool"]}
 
 
@@ -1159,8 +1157,7 @@ def help_text(full=True):
     lines += ["", "Servers:"] + ["  %-7s port %d  %s" % (n, s["port"], s["help"]) for n, s in SERVERS.items()]
     lines += ["", "Engines, all with the same words (\"bun-engine build ENGINE\" is the same as \"bun-engine ENGINE build\"):"] + ["  %-16s %s" % (n, words_of(n)) for n in ENGINES]
     lines += ["", "In this terminal; what follows goes on as it is (\"bun-engine help COMMAND\" says more):"]
-    lines += ["  %-16s %s" % (" ".join(c["words"]), c["help"]) for c in COMMANDS if c["extra"] == "all" and c["words"][0] not in [*ENGINES, *OLD_WORDS]]
-    lines += ["", "Older words, they still work:"] + ["  %-16s now: %s" % x for x in OLD_WORDS.items()]
+    lines += ["  %-16s %s" % (" ".join(c["words"]), c["help"]) for c in COMMANDS if c["extra"] == "all" and c["words"][0] not in ENGINES]
     return "\n".join(lines + ["", NOTES])
 
 
@@ -2252,9 +2249,6 @@ def pool_remote(names, got, extra):
 @command("pool remove", "take a model out of the file", args=[arg("NAME", "models")], options=[NO_WAIT],
          confirm="Remove {0} from the pool file?", danger=True)
 def model_remove(names, got, extra):
-    cfg = config()
-    if names[0] not in cfg["pools"] and names[0] in cfg["gpu_pools"]:  # the old words for a group of cards
-        return pool_ungroup(names, got, extra)
     cfg = models_named(names)
     copies = [n for n, m in cfg["pools"].items() if m.get("like") == names[0]]
     if copies:
@@ -2389,9 +2383,10 @@ ENGINES = {
                            "run": ("Muse in this terminal, as \"muse --glimmer15\"", of_script("glimmer15.py", "run"))}},
 }
 ENGINE_WORDS = ("build", "run", "tune", "check")  # "build ENGINE" is the same as "ENGINE build"
-# the words from before every engine had the same ones: they still work, and "help" lists them apart
-OLD_WORDS = {"build": "llama build", "build-fast": "llama build", "build-glimmer15": "glimmer15 build", "build-host": "fpga build", "tune": "llama tune", "check": "llama check",
-             "board": "fpga plan | rank | pack | tune | table"}
+# words that went on 29 December 2026. They are no commands any more; whoever types one is told what it is now
+GONE = {"build": "llama build", "build-fast": "llama build", "build-glimmer15": "glimmer15 build", "build-host": "fpga build", "tune": "llama tune", "check": "llama check",
+        "board": "fpga plan | rank | pack | tune | table", "host": "fpga run   (in the background: start fpga)", "model": "pool add | load | unload | use | switch | swap | remove",
+        "models": "pool"}
 
 
 def words_of(name):
@@ -2420,21 +2415,14 @@ for row in (
         ("later", "tasks that the model does only while nobody asks: \"TASK\" | list | show N | drop N | run", of_script("later.py")),
         ("night", "\"rusting tune\" in slices while nobody asks; the server stops meanwhile and comes back", of_script("night.py")),
         ("download", "fetch a model: [NAME]", download),
-        ("build", "llama.cpp and the plugin for the boards", build),
-        ("build-fast", "the same as build", build),
-        ("build-glimmer15", "the Muse engine of a Strata fork", of_script("glimmer15.py", "build")),
-        ("build-host", "bun-engine's own engine", build_engine),
         ("split-model", "the trunk file of the AitherZeal model, for Bantam", split_model),
         ("pack", "expert images for the boards behind llama.cpp (AitherZeal)", pack),
-        ("check", "does llama.cpp accept the plugin?", check_only),
         ("layers", "which expert layers go to the boards", layers),
         ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]", update),
-        ("tune", "try the settings of \"cluster\" and keep the fastest", of_script("tune.py")),
         ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
         ("fieldtest", "the measurements this project misses most, one after the other, in one file to send back: --short | --list | --fresh", of_script("fieldtest.py")),
         ("tandem", "compare llama.cpp with and without tandem.cpp's changes: tandem MODEL.gguf", of_script("tandem_compare.py")),
         ("cpu-speed", "how fast the CPU works through expert weights", cpu_speed),
-        ("board", "the board server: pack | tune | plan", of_script("board.py", with_cards=True)),
         ("lora", "a coding adapter for Qwen4: prepare | train | convert | check | fit | merge | on | off | compare", of_script("lora.py")),
         ("trunk4", "the model's big matrices at 4 bits, to judge the quality", of_script("trunk4.py")),
         ("users", "keys for \"serve\": add | remove | list", of_script("users.py")),
@@ -2445,9 +2433,9 @@ for row in (
 
 
 # ---- the short commands (docs/plan.md, section 2): status, get, start, stop, logs, bench (and "pool", above). MODEL stands for the server or engine behind it;
-# the older words below still work.
+# the longer words below still work.
 
-ALIASES = {"aitherzeal": "bantam", "host": "fpga"}  # the second: the name of that engine before
+ALIASES = {"aitherzeal": "bantam"}  # a model's name for the server that runs it
 CHATS = ("muse", "qwen")  # the two that can run side by side in the pool
 NOW = {"strata": "start qwen --engine strata", "rusting": "start qwen", "muse": "start muse --llama", "run": "start aitherzeal",
        "cluster": "start cluster", "ternary": "start FILE.gguf", "embed": "start embed", "speak": "get speak, start speak",
@@ -2769,8 +2757,6 @@ def show_help(names, got, extra):
         if c["words"][0] in ENGINES:
             say("\n".join([engine_usage(c["words"][0])] + (["", more] if more else [])))
             continue
-        if c["words"][0] in OLD_WORDS:
-            more = "Now: bun-engine %s%s" % (OLD_WORDS[c["words"][0]], "\n" + more if more else "")
         say("\n".join([usage(c), "    " + c["help"]] + (["", more] if more else [])))
     if found[0]["extra"] == "all":
         say("\n" + ENVIRONMENT)
@@ -2791,27 +2777,10 @@ def old_start_files():
             continue
 
 
-def pool_words(argv):
-    """the words from before "pool" took over "model": they keep working and say the new form"""
-    note = None
-    if argv[0] == "model":
-        argv = ["pool"] + argv[1:]
-        note = " ".join(argv[:2])
-    elif argv[:2] == ["pool", "add"] and len(argv) > 2:  # "pool add NAME --gpus 0" alone named a group of cards
-        name, flags = argv[2], {a.split("=")[0] for a in argv[3:] if a.startswith("-")}
-        model = name in ("muse", "embed", "speak", "aitherzeal") or name.startswith("qwen") or name.endswith(".gguf")
-        if not model and "--gpus" in flags and flags <= {"--gpus", "--vram", "--no-wait"}:
-            argv = ["pool", "group"] + argv[2:]
-            note = "pool group"
-    if note and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
-        print("note    : the short form is now: bun-engine %s" % note, file=sys.stderr)
-    return argv
-
-
 def main(argv):
     old_start_files()
     argv = list(argv) or ["status"]
-    argv[0] = {"pools": "pool", "models": "model", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
+    argv[0] = {"pools": "pool", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
     if tuple(argv[:2]) in SHORTHANDS:
         argv[:2] = SHORTHANDS[tuple(argv[:2])]
     if argv[0] in ENGINE_WORDS and argv[1:] and engine_word(argv[1]):  # "build rusting" = "rusting build"
@@ -2820,10 +2789,9 @@ def main(argv):
     if argv[0] in ENGINES:
         now = NOW.get(argv[0]) if argv[1:2] == ["run"] else None  # the other words are the only form
     else:
-        now = None if argv[:2] in (["web", "install"], ["web", "uninstall"]) else NOW.get(argv[0]) or OLD_WORDS.get(argv[0])
+        now = None if argv[:2] in (["web", "install"], ["web", "uninstall"]) else NOW.get(argv[0])
     if now and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
         print("note    : the short form is now: bun-engine %s" % now, file=sys.stderr)
-    argv = pool_words(argv)
     os.environ["BUN_ENGINE_INTERNAL"] = "1"  # what this tool starts itself gets no such note
     if argv[0] in ("start", "stop", "logs"):
         argv = six(argv)
@@ -2833,6 +2801,8 @@ def main(argv):
         c = next((c for c in COMMANDS if c["words"] == argv[:n]), None)
         if c:
             return c["run"](*parse(c, argv[n:]))
+    if argv[0] in GONE:
+        die("no such command any more: %s. It is: bun-engine %s" % (argv[0], GONE[argv[0]]))
     say(help_text())
     die("no such command: %s" % argv[0])
 

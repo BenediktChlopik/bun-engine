@@ -3,7 +3,7 @@
 ## Priority: 3-bit first ([ADR 0008](docs/decisions/0008-three-bit-first.md))
 
 - **Main targets:** Qwen4-35B-A3B **UD-IQ3_XXS** and Muse Glimmer 1.5 30B **ternary hybrid (TQ1_0)**. Plan and test new work for these first.
-- **Main path:** RustingStrata on NVIDIA GPUs (Qwen4 and Muse), the standard of `start`, `share` and the pool since 29 December 2026 (the owner's decision). `--llama`: llama.cpp; `--engine strata`: Strata (Qwen4). Fourth: our own C++ engine (`fpga`, before `host`; source: `third_party/tritfabric`). On a user's GTX 1660 (issue #39) Strata writes 33 tok/s
+- **Main path:** RustingStrata on NVIDIA GPUs (Qwen4 and Muse), the standard of `start`, `share` and the pool since 29 December 2026 (the owner's decision). `--llama`: llama.cpp; `--engine strata`: Strata (Qwen4). Fourth: our own C++ engine (`fpga`; source: `third_party/tritfabric`). On a user's GTX 1660 (issue #39) Strata writes 33 tok/s
   and reads a new 16K prompt at 154 (goal: 30 and 300; the 368 of issue #31 do not hold for long prompts). 8,192 tokens of the window on the card (`--kv-resident`) are the default on 8 GB or less;
   do not raise that default without a measurement. A day's log of that server (issue #48, 31 GiB of RAM): 79 % of a coding agent's time was reading prompts; those of two pieces or more were read at 146 tok/s, shorter ones at 303, and
   eleven times a chat fell back to its first 16,896 tokens. So `strata run` lets a GTX 16 read piece by piece (`reading()` in `scripts/strata.py`) and sets Strata's own options that keep a changed chat (`chat_options()`, `--chat-cache plain`:

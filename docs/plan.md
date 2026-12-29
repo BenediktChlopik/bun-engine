@@ -262,7 +262,7 @@ llama.cpp, llama.cpp with tandem.cpp's changes, and RustingStrata (once `rusting
 ## 2. One binary, few commands
 
 Asked for on 27 December 2026: all programs merged into one binary, and much fewer commands. Step 2 is built; the one binary is not. It is written for the GTX 1660
-PC of [AGENTS.md](../AGENTS.md). Since 29 December every engine has the same words (`ENGINE build | run | tune | check`). Today there are still about 40 command words, 7 of them only older names, about 16,000 lines of Python, three build shells and
+PC of [AGENTS.md](../AGENTS.md). Since 29 December every engine has the same words (`ENGINE build | run | tune | check`). Today there are still about 33 command words (the older names went on 29 December), about 17,000 lines of Python, three build shells and
 four engines.
 
 ### Commands: 7 instead of 39

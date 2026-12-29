@@ -14,8 +14,6 @@ bun-engine pool swap qwen muse             # and back: frees the card first, the
 bun-engine pool                            # what there is and what is loaded
 ```
 
-`pool` manages all of it; the older `model ...` words still work and print the new form.
-
 **The engine of Qwen4 in the pool.** A name starting with `qwen` gets RustingStrata by itself (first: `bun-engine rusting build`); any other name needs `--engine rusting`. Options after `--` go
 to the engine:
 
