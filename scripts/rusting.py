@@ -74,6 +74,9 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      between two runs. Not measured on a card by us
        --keep-thinking   the model sees its earlier thinking again also when your program leaves it out (Qwen4 is made for that); it takes room in
                      the window. Without this option only what your program sends back counts, and is not read again (patch 34)
+       --drop-thinking   the opposite, to save the window: with your next message the thinking of earlier turns leaves the chat (the engine's
+                     --preserve-thinking false). The model no longer knows it. What must be read again for that is read while you read the
+                     answer (STRATA_READ_AHEAD=1, patch 44; set in any case, since a program can do the same. --set STRATA_READ_AHEAD=0: not)
        --loop-guard X  replies that go round in circles (patch 43): text that repeats itself, and the same tool call with the same result three
                      times. log (what "run" sets): only a line in the log. act: the thinking is closed, an answer ends, the repeated call
                      cannot come out again. redraw: thinking that loops first starts again with another seed. off. A request can ask for its
@@ -166,7 +169,7 @@ VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for fol
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--keep-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--keep-thinking", "--drop-thinking", "--loop-guard", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -411,6 +414,7 @@ def run_parser(what):
     ap.add_argument("--draft-min-p", type=float, metavar="P")
     ap.add_argument("--draft-skip", metavar="A-B")
     ap.add_argument("--keep-thinking", action="store_true")
+    ap.add_argument("--drop-thinking", action="store_true")
     ap.add_argument("--loop-guard", choices=("off", "log", "act", "redraw"))
     ap.add_argument("--count-term", type=float, metavar="X")
     ap.add_argument("--build", choices=("any",))
@@ -674,6 +678,8 @@ def start(argv, what):
         die("--draft-skip is A-B with 1 <= A <= B for one chat of Qwen4 (20-35), and not with --mtp, --bridge, --specfit, --draft-min-p, --parallel, --rpc or --deepseek")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
+    if getattr(a, "keep_thinking", False) and getattr(a, "drop_thinking", False):
+        die("either --keep-thinking or --drop-thinking")
     ds = getattr(a, "deepseek", False)
     if ds and (a.fast or a.bridge or a.specfit or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
         die("--fast, --bridge, --specfit, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
@@ -803,6 +809,10 @@ def start(argv, what):
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
             mine["STRATA_KEEP_THINKING"] = "2" if a.keep_thinking else "1"
+        if a.drop_thinking and not given("--preserve-thinking"):
+            cmd += ["--preserve-thinking", "false"]
+        if not a.plain and qwen and not rpc and "STRATA_READ_AHEAD" not in env:  # where earlier thinking leaves a chat, the rest is read again while nobody waits (44)
+            mine["STRATA_READ_AHEAD"] = "1"
         # Replies that go in circles (43): counting them changes nothing; doing something about them is asked for by name
         if qwen and "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"

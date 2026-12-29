@@ -1255,6 +1255,7 @@ Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in it
 | sends the thinking back (`reasoning_content`) | nothing, if every token comes out as the model wrote it, else the whole reply | nothing |
 | speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name and not as the model wrote them | **nothing** |
 | leaves the thinking out | the answer. The model no longer sees its thinking | the same; with `--keep-thinking` nothing, and the model sees its thinking |
+| leaves it out only from your next message on, or asks for `preserve_thinking: false` | everything since your last message, or more | the same, but [while you read the answer](#dropped-thinking) (patch 44) |
 
 - **What that saves:** 10,000 tokens take about 29 seconds to read on a GTX 1660, 12 on an RTX 2060 and 10 on an RTX 3060, calculated from the speeds in this README. Now the next turn only reads your new message.
 - **`start rusting` does it by itself.** `bin/bun-engine start rusting --keep-thinking` also gives back thinking that your program leaves out. It fills the window faster, and stops when less than an eighth of it is free.
@@ -1262,6 +1263,18 @@ Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in it
 - **After a restart** of the server a chat is read once anew, unless it [stays on the SSD](#chats-on-the-ssd).
 - **The thinking itself does not get faster by this.** To keep it short: `"reasoning_effort": "low"` in a request, or for all of them `start rusting -- --reasoning-effort low` or `-- --thinking-budget 4096`. Answers to hard questions can get worse.
 - Counted with a tiny model on a simulated card, never run on a real one.
+
+<a id="dropped-thinking"></a>**When the thinking leaves the chat: the pause of minutes.** With `preserve_thinking: false` (in Strata a setting of its chat page, which then also counts for other programs), or with a program that does not send
+the thinking back, your next message takes the thinking of the whole turn before it out of the chat at once. The cached state still holds it, so everything behind the first of that thinking is read again while you wait:
+[2 to 11 minutes](#gtx-1660-server-day) in a user's log of Strata. Two ways out:
+
+- **Keep the thinking.** It is Qwen4's and RustingStrata's default, and then nothing is read again. In Strata: turn `preserve_thinking` on again. It costs room in the window.
+- **Let it go without the pause:** `bin/bun-engine start rusting --drop-thinking`. With [patch 44](RUSTING_PATCHES.md) RustingStrata keeps the state where your message ended (about 66 MB of RAM), and once the answer is
+  written and nothing was asked for a second, it already reads the shorter chat. Your next message ends that behind the piece being read (some seconds), and what was read stays. `start rusting` sets this in any case for
+  Qwen4 (`STRATA_READ_AHEAD=1`), since a program can leave the thinking out by itself. From a pause that is too short you still gain what was read in it. `bin/bun-engine logs rusting` says `read ahead: ...`.
+
+**What it costs:** the card works while you read the answer, for nothing if you never write again. The model no longer knows its earlier thinking: agents got worse by that in some tests, chats hardly
+([papers and code, in German](<reports/Erhaltenes Denken ohne Neulesen.md>)). Never run on a real card. Not with `--rpc` or pictures.
 
 ###### Chats on the SSD
 
@@ -3302,6 +3315,8 @@ Writing did not depend on the chat's length (answers of 200 tokens and more, med
 - **Eleven times back to 16,896 tokens.** A chat of 41,000 to 130,000 tokens had more than 99 % of its prompt known in the turn before. Then only its first 16,896 tokens were, and 17,000 to 95,000 tokens were read again,
   2 to 11 minutes each time. In nine of the eleven the new prompt was 600 to 7,000 tokens shorter than the one before: the program had cut or replaced something inside its chat. Strata keeps six points to go on from,
   the first one and the five used last. Those five lie at the last turns, so a change further back leaves only the first.
+  **The likely cause:** all eleven came after a restart with the chat setting `preserve_thinking=False` (line 1,363 of the log), none before it. A new message of the user then takes out the thinking of the turn before.
+  The log does not say who wrote each request, so this is not proven ([what helps](#dropped-thinking)).
 - **Eleven requests were ended early** by their program while the prompt was read: 44 minutes, a fifth of the reading, and 362,879 tokens read for requests that got no answer. Eight ended after 6 to 162 seconds, three after 483, 597 and
   889 seconds. The next try went on from the last point the engine had kept; 81,820 tokens were lost when two other requests came between, and 11,260 because the first point comes after 16,896.
 - **The test with 206,523 tokens** (79 % of the window, the longest prompt so far): 22.7 minutes to read from the start (151.8 tok/s), then 29.0 tok/s. Another question behind the same text read 9,414 tokens again each
@@ -4589,6 +4604,8 @@ Open are the GTX 1660 with 16 GB of RAM, and a full window.
 - [ ] **How busy is the real PC, and does the CPU's help pay off?** `bin/bun-engine rusting load` with `start qwen` and with `start qwen --users 4`, and reading with and without
       `--no-prefill-cpu` ([what was found without a card](#hardware-load)). If reading is not faster with the CPU, the start goes back to the card alone. Its line "CPU work" says how much of a token's time and of a
       prompt's time the CPU really computes (after `rusting build`). Nobody has measured that share on a card yet.
+- [ ] **Does the pause go away when thinking leaves a chat?** `start rusting --drop-thinking` and a coding agent for a day ([patch 44](#dropped-thinking)), then `bin/bun-engine logs rusting`: how often was a chat read ahead to its end,
+      how much did the next message still read, and does the reply after it write slower because other experts are on the card? Then the same day with the thinking kept.
 - [ ] **Both engines on the same new prompt**, freshly started: `measure rusting --only =plain --fill 22500` and `measure qwen --only =strata --fill 22500`
       ([commands](#rustingstrata-the-third-engine)). This decides which engine to work on for reading.
 - [ ] **Does a GTX 16 read long prompts faster piece by piece with Strata?** `strata run` sets it since 29 December, from a server log: 146 tok/s from two pieces of a prompt on, 303 below
@@ -5176,6 +5193,9 @@ Newest first: highlights per day, and every commit of this repository in the fol
 
 ### 2026-12-29
 
+- **No pause of minutes when earlier thinking leaves a chat** ([what happens and what helps](#dropped-thinking), RustingStrata [patch 44](RUSTING_PATCHES.md), set by `rusting run` for Qwen4): the engine keeps the state behind your last message and
+  reads the shorter chat while you read the answer. New: `start rusting --drop-thinking`, which saves the window. With the default nothing changes: the thinking stays and is not read again. **Run on a simulated card only.** After the update: `rusting build`.
+- **Research: thinking that leaves a chat** ([report, in German](<reports/Erhaltenes Denken ohne Neulesen.md>)): papers and code of other engines, and the likely cause of the long pauses in [issue #48](#gtx-1660-server-day).
 - **Thinking in vectors (StepJEPA): a fault of ours found,** and the comparison is now the last step of `rusting tune` (alone: `rusting tune --jepa`). Repaired and from a model that already reasons in writing, it solves 100 / 80 / 42 % of
   tasks with 1 / 2 / 3 steps instead of 32 / 26 / 29 % ([numbers](research_notes/stepjepa/README.md#29-december-a-fault-found)). **One seed, a tiny model;** three seeds are still to be run. It changes nothing for Qwen4 yet.
 - **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
