@@ -13,6 +13,9 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`engines.py`](engines.py) | the engines of other repositories: fetched, patched and local edits saved as patches, without anyone running it |
 | [`diet.py`](diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../README.md#context-diet)) |
+| [`math_tool.py`](math_tool.py) | mathematics that is checked, for the command line and as a tool of Qwen4 (MCP) ([guide](../README.md#mathematics-that-is-checked)) |
+| [`math_core.py`](math_core.py) | its calculating half: reads formulas, SymPy, the checks; one process per question |
+| [`math_jepa.py`](math_jepa.py) | its proposing half: Func-JEPA on the CPU |
 | [`speak.py`](speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../README.md#speech-text-to-speech)) |
 | [`glimmer15.py`](glimmer15.py) | Muse on the engine of a Strata fork, on one RTX 30 card ([guide](../README.md#strata-forks-faster-kernels-and-a-second-muse-engine-rtx-3060)) |
 | [`lora.py`](lora.py), [`lora_train.py`](lora_train.py) | data, training, conversion, switching, merging and comparing of a LoRA adapter ([`docs/lora.md`](../docs/lora.md)) |
@@ -20,7 +23,6 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
-| [`crew.py`](crew.py) | `crew`: several agents on one goal as users of one model server; a solver plans what runs when |
 | [`front.py`](front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`ports.py`](ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, share 8100, pool 8000, worker 50052) |
 | [`read_ahead.py`](read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |

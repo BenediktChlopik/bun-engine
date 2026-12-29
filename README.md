@@ -1963,20 +1963,42 @@ Read on 29 December 2026, nothing of it measured here. In short: embeddings help
 
 For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
 
-#### Several agents on one goal
+#### Mathematics that is checked
 
-`crew` lets one Qwen4 work as several agents at once: each is a user of the same server. The model splits the goal into tasks, a solver ([CP-SAT](https://github.com/google/or-tools)) decides what runs when on the server's places,
-and the last task joins the results. **Tried with a stand-in for the model only.**
+Qwen4 guesses when it calculates. `math` does not: [SymPy](https://www.sympy.org) calculates, [Func-JEPA](https://github.com/amorarc/Func-JEPA) proposes a formula where SymPy gets no further, and SymPy checks
+the proposal. All of it on the CPU, so the card stays with the chat model. You can ask it yourself or give it to Qwen4 as a tool.
 
 ```bash
-bin/bun-engine start rusting --users 4
-bin/bun-engine crew "Compare three ways to back up a home server and recommend one"
+bin/bun-engine math setup                                  # about 1.5 GB of programs, 483 MB of weights; check: "checksum ok", "Func-JEPA on x*cos(3*x): ... (proven)"
+bin/bun-engine math integrate "x*cos(3x)"                  # check: "proof  : proven"
+bin/bun-engine math integrate "exp(-x^2)" --from -oo --to oo
+bin/bun-engine math ode "y''+y=sin(x)" --at "y(0)=1, y'(0)=0"
+bin/bun-engine math solve "x^2-5x+6=0"
+bin/bun-engine math check "sqrt(x^2)" "x"                  # "equal only for positive values"
+bin/bun-engine math formula measured.csv --x 1 --y 2       # a formula for measured points
+bin/bun-engine math connect rusting                        # Qwen4 gets it as a tool on RustingStrata's chat page
+bin/bun-engine math connect                                # the lines for opencode and Claude Code
 ```
 
-- **Look at the plan first:** `--plan` only shows it; change `plan.json` in the printed folder, then `crew --continue`. A plan of your own: `--file` ([form](scripts/crew.py)). `--continue` also goes on after an error or Ctrl-C.
-- **The agents only write text.** They open no files, run no commands and look nothing up.
-- **What it can gain:** several chats at once write more in total ([129 tok/s with 8](#rtx-2060-measured) on an RTX 2060), each one slower than alone. Tasks that all wait for each other gain nothing.
-- **OR-Tools is optional** (`pip install ortools`, NixOS `python3Packages.ortools`). Without it the task with the longest way behind it goes first. In 60 made-up plans of 2 to 9 tasks the solver ended earlier in 6, never later.
+`math setup --no-jepa` takes SymPy alone, a few hundred MB. Also there: `derive`, `limit`, `series`, `sum`, `simplify`, `expand`, `factor`, `value` (`bin/bun-engine math -h`).
+
+| The answer says | It means |
+|---|---|
+| `proven` | put back into the question (derivative, substitution) and simplified to exactly 0; numbers agree too |
+| `checked` | only numbers agree, to the digits named |
+| `unproven` | nothing confirms it: SymPy's word alone, or a formula fitted to points |
+| `wrong` | `check`: the two sides differ, with a place where they do |
+
+- **A proposal is never believed.** It becomes an answer only if it passes the same check as SymPy's own results, which are thrown away too when they fail it. "Proven" relies on SymPy's rules; it is not a formal proof.
+- **Where Func-JEPA is asked:** integrals and differential equations (with initial values) that SymPy cannot do, and formulas for points. One variable, no letters for constants, functions with real values. For example SymPy 1.14 misses
+  `2x·exp(cos x)·cos(x²) − exp(cos x)·sin(x)·sin(x²)`, whose antiderivative is `exp(cos x)·sin(x²)`; handed in as a proposal, it is proven at once.
+- **How good it is, by its authors:** 62 % of 60 integrals with the part used here (SymPy: 99.3 % of their test set, so expect help only now and then), 76 % of formulas from 64 clean values, 16 to 25 % of differential equations.
+- **RAM and time:** SymPy runs per question, with at most 2 GB, and is stopped after 35 seconds. Func-JEPA starts only when it is needed, has 50 seconds, and leaves the RAM after ten minutes without a question.
+- **Safe with text from a model:** formulas are read by a parser of our own that knows only numbers, names and a fixed list of functions; nothing is run as a program. The weights are taken only with the recorded checksum.
+- The tool costs about 500 tokens of every chat it is switched on in.
+
+**Not tried yet:** the real Func-JEPA. Its weights could not be fetched where this was written, so `math setup` was not run there either; its place was taken by a stand-in that makes right and wrong proposals (`tests/bantam/math_check.py`).
+SymPy, the checks and the tool server ran for real; Qwen4 has not called the tool yet. Func-JEPA: MIT licence, © 2026 Alejandro Moreno Arcas ([paper](https://arxiv.org/abs/2611.19542)).
 
 #### Chats without an end
 
@@ -5534,7 +5556,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram crew load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 49); "rest": chats that leave the RAM (50)
@@ -5575,7 +5597,6 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
-- **[Several agents on one goal](#several-agents-on-one-goal):** `bun-engine crew "GOAL"` splits a goal into tasks and works on them at once, all as users of one Qwen4 (`start rusting --users 4`). Tried with a stand-in for the model only.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
   Behind the scenes: every standard port is in `scripts/ports.py`, the servers in front of an engine share `scripts/front.py`, and item 0 of the plan is in English now. No port and no default changed.
 - **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
@@ -5603,6 +5624,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[Replies](#replies-that-go-in-circles) and [agents](#agents-in-circles) that go in circles** are noticed (patch 43, which now holds patch 45 too). By default only counted; `--loop-guard act`, `note` or `end` do something. `--cycles` is gone. [Report in German](<reports/Anti Loop Papers für Inference Engines.md>).
 - **[What was read stays on the SSD](#chats-on-the-ssd)** with `--shelf 8` (patch 37): 30,000 tokens back in about a second (calculated).
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
+- **[Mathematics that is checked](#mathematics-that-is-checked):** `bun-engine math`, also as a tool for Qwen4. SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks. The real Func-JEPA has not run yet.
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**
 
 **Dashboard**

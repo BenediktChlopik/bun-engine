@@ -1024,6 +1024,9 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
+    "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
+mathematics that is checked: SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks the proposal; on the CPU, for you and as a
+tool for Qwen4 ("math connect"; bun-engine math -h; README.md "Mathematics that is checked")""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; README.md "Context diet")""",
@@ -1034,9 +1037,6 @@ the GPUs before step 8 of the new FPGA core (README.md) is built on it (bun-engi
 Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole feed-forward layers that do not fit the GPUs
 (docs/muse.md; needs build; MUSE_MODEL = another file). --strata: with Strata's Muse engine instead, after
 "strata setup --muse". --glimmer15: the Muse engine of a Strata fork (scripts/glimmer15.py).""",
-    "crew": """bun-engine crew "GOAL" [--users N] [--tasks N] [--words N] [--url URL] [--file PLAN.json] [--plan] [--continue] [--yes]
-several agents work on one goal at the same time, all as users of one model server (first: bun-engine start rusting --users 4). The model splits
-the goal into tasks, a solver decides what runs when. They only write text. More: bun-engine crew --help""",
     "serve": """bun-engine serve --users N [cluster options]   several people at the same time, everybody with the same share of the speed
 (--muse: Muse Glimmer instead of Qwen4, with muse options)""",
     "users": """bun-engine users add NAME | remove NAME | list   the keys for "serve" (scripts/users.py)""",
@@ -2389,10 +2389,10 @@ for row in (
         ("share", "lend this PC's card to a pool while nobody plays here: run | status | pause | resume | play COMMAND | unit", of_script("share.py")),
         ("dual", "two servers: GPUs on 8080, boards on 8081", of_script("dual.py", with_cards=True)),
         ("serve", "several people at once: --users N", of_script("users.py", "serve", with_cards=True)),
-        ("crew", "several agents work on one goal at once, as users of one model: crew \"GOAL\"", of_script("crew.py")),
         ("ternary", "ternary models: list | check | build | download | run", of_script("ternary.py")),
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
+        ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
         ("download", "fetch a model: [NAME]", download),
         ("build", "llama.cpp and the plugin for the boards", build),
