@@ -2581,7 +2581,7 @@ After an update: `git pull` on every PC, then `bin/bun-engine rusting build` on 
 - **What is checked before the old program is replaced:** same commit of the engine and same patches, CPU, and that it starts. A server that runs goes on with the old one until it is started again.
 - **Not shared:** Strata (its setup downloads a finished engine), the library and the plugin for FPGA boards (`build --again` makes the plugin). `rusting tune` stays a matter of each PC.
 - **Security:** programs go from one PC to the other. Whoever controls one of them controls the others' engine: only PCs of your own.
-- **Never run:** not between two PCs and not with a real engine; the check with stand-ins (`tests/bantam/binaries_check.py`) is written, but has not been run either.
+- **Never run between two PCs or with a real engine.** The check with stand-ins for ssh, the compiler and the engine passes (`tests/bantam/binaries_check.py`).
 
 ### The gaming PC helps while nobody plays
 
@@ -4803,7 +4803,7 @@ Newest first: highlights per day, and every commit of this repository in the fol
 ### 2026-12-29
 
 - **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
-  too. **Never run, not even with stand-ins.**
+  too. **Checked with stand-ins only,** never between two PCs or with a real engine.
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
   (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
 - **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
