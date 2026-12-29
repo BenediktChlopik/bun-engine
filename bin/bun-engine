@@ -968,6 +968,9 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
+    "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
+mathematics that is checked: SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks the proposal; on the CPU, for you and as a
+tool for Qwen4 ("math connect"; bun-engine math -h; README.md "Mathematics that is checked")""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; README.md "Context diet")""",
@@ -2285,6 +2288,7 @@ for row in (
         ("fpga", "bun-engine's own engine, the fourth (FPGA boards, or the CPU alone): --port N", host_server),
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
+        ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
         ("download", "fetch a model: [NAME]", download),
         ("build", "llama.cpp and the plugin for the boards", build),
