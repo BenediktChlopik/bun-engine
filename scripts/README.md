@@ -26,6 +26,8 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`front.py`](front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`ports.py`](ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, door 8092, share 8100, pool 8000, worker 50052) |
 | [`door.py`](door.py) | `door`: one address in front of the engine that holds requests while it loads or restarts, and knows how long nobody has asked ([guide](../README.md#idle-tools)) |
+| [`later.py`](later.py) | `later`: tasks for the model that run only while nobody asks, through the front door ([guide](../README.md#idle-tools)) |
+| [`night.py`](night.py) | `night`: `rusting tune` in slices while nobody asks; stops the server and always brings it back |
 | [`read_ahead.py`](read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |
 | [`qwen4_files.py`](qwen4_files.py) | files of Qwen4 that are not Unsloth's quants (`download abliterated`, `--model abliterated`): where they come from, their checksums, the n-gram table beside them |
 | [`rusting_cluster.py`](rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |

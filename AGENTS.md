@@ -88,6 +88,9 @@
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
   (`patches/llama.cpp/LICENSE-0xVirlx`).
 - `scripts/ports.py` — every standard port, in one place. A new server takes a free number there; nothing else writes one as a number (`tests/bantam/ports_check.py`).
+- `scripts/door.py`, `later.py`, `night.py` — for the time in which nobody asks ([guide](README.md#idle-tools)). The door is the only one that knows when somebody last asked: whatever wants to run in quiet times asks
+  `door.Quiet` and sends its requests with the header `X-Bun-Engine-Later`, which the door ends when a real one comes. A request is sent a second time only if the engine gave no byte of an answer. `night` has to bring the
+  server back on every way out; `tests/bantam/night_check.py` kills it in the middle.
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   Servers, engines and commands are declared once (`SERVERS`, `ENGINES`, `@command`). Every engine has the same words (`ENGINE build | run | tune | check`, the owner's wish of 29 December
   2026): a new engine is a row of `ENGINES`, not a word like `build-xyz`. The table feeds the rest; parser, help text and web page are built from that, so a new one needs no change

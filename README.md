@@ -3332,7 +3332,7 @@ Analysed on 29 December 2026 from gredo11dev's [raw logs](logs/2026-12-29/INDEX.
 
 | When | Free | How much | Taken | What uses it |
 |---|---|---|---|---|
-| **Nobody asks** | everything | GTX 1660, a coding agent's day: **about 14 of 21.6 hours** (measured) | nothing | [`rusting tune --minutes N`](#rustingstrata-the-standard-engine) at night, with the server stopped; [a second task for the model](#two-qwen4-talk-with-each-other) |
+| **Nobody asks** | everything | GTX 1660, a coding agent's day: **about 14 of 21.6 hours** (measured) | nothing | [`night` and `later`](#idle-tools): `rusting tune` in slices, and tasks for the model; [a second task for the model](#two-qwen4-talk-with-each-other) |
 | **Short pauses of an agent** (a tool runs, you type) | everything | the same day: 200 pauses below 30 minutes, **1.6 hours** together (measured) | nothing | [`rusting ahead`](#early-exit-router-reading-ahead-what-works-without-training) reads a tool's result early; [reading behind the answer](#dropped-thinking) is on by itself |
 | **One chat writes** | card, CPU, RAM speed, PCIe, in turns | RTX 2060: **72 %** of what 8 chats write together (measured). GTX 1660: about 1.8 GB/s from RAM and 2.7 GB/s over PCIe are needed (calculated), a fraction of what both can do | nothing for long: card and CPU wait for each other | [`--users 4`](#several-users-on-one-card), drafts |
 | **A long prompt is read** | the card's computing | RTX 2060: about **42 %** of the time in pieces of 1,024 tokens, 15 % in pieces of 4,096 (calculated) | PCIe, about 11 GB/s | bigger pieces (4,096 is the RTX 2060's start setting now, 2,048 the GTX 1660's); [the CPU helps](#hardware-load) |
@@ -3404,6 +3404,35 @@ free     : 14.4 of 21.6 h, 4 pauses over 30 min (12.8 h), 120 shorter ones (1.5 
 - It works for Strata and RustingStrata. Both write times in whole seconds, so gaps of up to one second do not count; counted with them it was 200 shorter pauses.
 - RustingStrata writes the time without the date. A pause of more than a day therefore looks shorter than it was.
 - `--json` (`benchmarks/server_day.py LOG --json`) has the same figures by length.
+
+**Tasks for later: the model works while you do not**
+
+```bash
+bin/bun-engine later "Write tests for this file, as text" --file src/app.py
+bin/bun-engine later run            # does the list, each task after 120 quiet seconds
+bin/bun-engine later list
+bin/bun-engine later show 1
+```
+
+- **A real request comes first.** It ends the running task at once, and the task begins from the start in the next quiet time. RustingStrata 1.9.1 cannot go on with a half answer of a chat. What was written stays readable with `later show`.
+- **It only writes text.** No command is run, no file of yours is changed, and the model gets no tools.
+- `later run` needs the front door, with your programs behind it. It ends when the list is done; `--stay` waits for new tasks.
+- The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.
+
+**The night shift: tuning while nobody asks**
+
+```bash
+bin/bun-engine night --dry-run      # only says what it would stop and start
+bin/bun-engine night                # stays in this terminal; Ctrl-C ends it
+```
+
+After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, and starts the server again with the same options. The next slice goes on where this one stopped, until everything is tried.
+
+- **Somebody asks meanwhile:** the front door holds the request, the tuning ends, the server starts. On a laptop with the model still in RAM a start took 10 seconds (one start in its log); from the disk it takes longer.
+- **The server comes back whatever happens:** after an error, Ctrl-C or `kill`. After `kill -9` or a power cut the next `night` starts it.
+- **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](#chats-on-the-ssd) keeps them on the SSD.
+- A program that uses port 8080 itself, past the door, finds nobody there during a slice.
+- Only for Qwen4 on RustingStrata, started with `start qwen`. It never starts with the PC.
 
 ## 📏 Benchmarks
 
@@ -5571,7 +5600,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead door ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead door later night ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5611,6 +5640,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **[`later` and `night`](#idle-tools)** use the hours in which nobody asks: tasks for the model that give way to every real request, and `rusting tune` in slices. Both need the front door. Checked with stand-ins, not with an engine.
 - **`logs --day` also says [when nothing was to do](#idle-tools):** 14.4 of 21.6 hours on the GTX 1660's day, in one line and in `--json`.
 - **[A front door](#idle-tools)** (`start door`, port 8092): requests wait while the engine loads, restarts or is tuned, instead of failing. Checked with a stand-in, not with an engine.
 - **`rusting tune` looks at the RAM too:** it counts how often the PC waits for the SSD while a setting is measured; as fast and far less waiting is kept, faster by under 3 % with far more waiting is not ([how](#rustingstrata-the-third-engine)).
