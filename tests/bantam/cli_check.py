@@ -68,6 +68,17 @@ def free_port():
         return str(s.getsockname()[1])
 
 
+def taken(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", int(port))) == 0
+
+
+def wait_for(done):
+    end = time.time() + 30
+    while not done() and time.time() < end:
+        time.sleep(0.2)
+
+
 def running(pid):
     try:
         with open("/proc/%d/stat" % pid) as f:
@@ -167,6 +178,88 @@ def web_checks(d, env, cli):
         check("stop without a name ends the web server too", "web    stopped" in r.stdout and "nothing is running" in cli("status").stdout, r.stdout)
     finally:
         cli("stop")
+
+
+SYSTEMCTL = """import json, os, re, shlex, signal, subprocess, sys
+# systemctl --user for one service, without systemd: notes what it was asked and does what "restart", "stop" and "disable" mean for its main process
+unit, main, asked = os.environ["XDG_CONFIG_HOME"] + "/systemd/user/bun-engine-web.service", %(d)r + "/main.pid", sys.argv[2:]
+with open(%(d)r + "/systemctl.txt", "a") as f:
+    f.write(" ".join(asked) + "\\n")
+if asked[0] in ("restart", "stop") or "--now" in asked:
+    if os.path.exists(main):
+        os.kill(int(open(main).read()), signal.SIGTERM)
+        os.remove(main)
+if asked[0] in ("restart", "start") and not os.path.exists(main):
+    text = open(unit).read()
+    words = shlex.split(re.search("ExecStart=(.*)", text)[1])
+    settings = dict(shlex.split(x)[0].split("=", 1) for x in re.findall("Environment=(.*)", text))
+    p = subprocess.Popen(words, env=settings, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(main, "w").write(str(p.pid))
+"""
+
+
+def service_checks(d, env, cli):
+    """the web page as a systemd service, with a stand-in for systemctl. Against a real systemd it was run once by hand (README, "Always there")"""
+    os.makedirs(d + "/systemd-bin")
+    with open(d + "/systemd-bin/fake.py", "w") as f:
+        f.write(SYSTEMCTL % {"d": d})
+    for name, text in (("systemctl", 'exec %s %s "$@"' % (shlex.quote(sys.executable), shlex.quote(d + "/systemd-bin/fake.py"))), ("loginctl", "exit 1"), ("journalctl", "echo journal")):
+        with open(d + "/systemd-bin/" + name, "w") as f:
+            f.write("#!/bin/sh\n%s\n" % text)
+        os.chmod(d + "/systemd-bin/" + name, 0o755)
+    more = {"PATH": d + "/systemd-bin:" + env["PATH"], "XDG_CONFIG_HOME": d + "/config 100%", "BUN_ENGINE_LINGER": d, "BUN_ENGINE_POOLS": d + "/service-pools.json",
+            "BUN_ENGINE_LAUNCH": "env STARTS=%s %s" % (shlex.quote(env["STARTS"]), env["BUN_ENGINE_LAUNCH"]), "CARDS": "a \"b\" 5%"}
+    unit = d + "/config 100%/systemd/user/bun-engine-web.service"
+    port = free_port()
+
+    def get(path, host=None, key="", body=None):
+        c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=60)
+        head = {"X-Bun-Key": key, "Content-Type": "application/json", "Host": host or "127.0.0.1:" + port}
+        c.request("POST" if body else "GET", path, json.dumps(body) if body else None, head)
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    try:
+        r = cli("web", "install", "--port", port, "--dry-run", **more)
+        check("service: --dry-run only shows the file", "KillMode=process" in r.stdout and "Restart=always" in r.stdout and not os.path.exists(unit), r.stdout + r.stderr)
+        if os.getuid() == 0:
+            check("service: not with sudo", "not with sudo" in cli("web", "install", "--port", port, SUDO_USER="me", **more).stderr)
+        cli("web", "--port", port, **more)
+        r = cli("web", "install", "--port", port, **more)
+        link, key = link_key(r)
+        with open(d + "/systemctl.txt") as f:
+            asked = f.read().split("\n")
+        check("service: installed in place of the page started by hand, and enabled", r.returncode == 0 and "enable bun-engine-web.service" in asked and "restart bun-engine-web.service" in asked
+              and "web    stopped" in r.stdout and get("/api/spec", key=key)[0] == 200, r.stdout + r.stderr)
+        check("... says how it starts without a login, and how the phone gets in", "enable-linger" in r.stdout and "web install --lan" in r.stdout, r.stdout)
+        with open("/proc/%s/environ" % open(d + "/main.pid").read()) as f:
+            check("... the settings of the shell arrive, quotes and percent signs too", 'CARDS=a "b" 5%%\0' in f.read())
+        state = json.loads(cli("status", "--json", **more).stdout)["services"]["web"]
+        check("... status knows it", state["state"] == "ready" and state["port"] == int(port), state)
+        check("... only this PC: a name of the network is refused", get("/", socket.gethostname().split(".")[0] + ".local:" + port)[0] == 403)
+        code, out = get("/api/run", key=key, body={"command": ["start"], "args": ["muse"], "extra": "--port " + free_port()})
+        wait_for(lambda: json.loads(cli("status", "--json", **more).stdout)["services"].get("muse", {}).get("state") == "ready")
+        r = cli("stop", **more)
+        check("service: \"stop\" ends the models, the page stays", "muse   stopped" in r.stdout and "web    stays" in r.stdout and get("/health")[0] == 200, r.stdout + r.stderr)
+        r = cli("web", "install", "--port", port, "--lan", **more)
+        check("service: --lan answers under the PC's name, not under a foreign one", "firewall" in r.stdout and get("/", socket.gethostname().split(".")[0] + ".local:" + port)[0] == 200
+              and get("/", "evil.example:" + port)[0] == 403 and get("/api/spec")[0] == 401, r.stdout + r.stderr)
+        check("... the link stays the same", link_key(r)[1] == key and link_key(cli("web", **more))[1] == key)
+        r = cli("stop", "web", **more)
+        check("service: stop web, start web", r.returncode == 0 and not taken(port) and "web     :" in cli("start", "web", "--port", port, **more).stdout and taken(port), r.stdout + r.stderr)
+        check("service: another port only through install", "web install --port" in cli("start", "web", "--port", free_port(), **more).stderr)
+        check("service: its log is systemd's", cli("logs", "web", **more).stdout == "journal\n")
+        r = cli("web", "uninstall", **more)
+        check("service: uninstall", r.returncode == 0 and not os.path.exists(unit) and not taken(port) and "not a service" in cli("web", "uninstall", **more).stderr, r.stdout + r.stderr)
+    finally:
+        cli("web", "uninstall", **more)
+        cli("stop", **more)
+    sys.path.insert(0, ROOT + "/scripts")
+    import web
+    import web_service
+    check("web: only private addresses, and those of a VPN", [web.at_home(x) for x in ("192.168.1.5", "10.0.0.1", "127.0.0.1", "100.100.1.1", "8.8.8.8")] == [True] * 4 + [False])
+    grid = web_service.qr_modules("http://192.168.1.20:8090/#" + "k" * 24)
+    check("the QR code is a square of 37 without holes, and too long a link gets none", len(grid) == 37 and all(x is not None for row in grid for x in row) and web_service.qr("x" * 107) == "")
 
 
 def update_checks(d, env):
@@ -714,6 +807,7 @@ def main():
         finally:
             cli("stop")
         web_checks(d, env, cli)
+        service_checks(d, env, cli)
         update_checks(d, env)
         if len(os.sched_getaffinity(0)) < 2:
             print("skip  the pool: needs two physical cores")

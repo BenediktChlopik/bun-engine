@@ -90,7 +90,8 @@
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   Servers and commands are declared once (`SERVERS`, `@command`); parser, help text and web page are built from that, so a new one needs no change
   to `web.py` or `web.html` (`web=False` keeps a command off the page). The web page only runs the tool's commands and listens on 127.0.0.1 with a
-  key; keep it that way.
+  key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
+  `web install` makes it a systemd service of the user (`scripts/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`bantam/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
 - `research_notes/` — research behind the plan: notes and reports on single questions.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,

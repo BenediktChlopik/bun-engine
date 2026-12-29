@@ -7,7 +7,7 @@ estimates is in [`../benchmarks`](../benchmarks).
 |---|---|
 | [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
 | [`share.py`](share.py), [`remote.py`](remote.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher there, and the pool's side here |
-| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine`, built from its command table |
+| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html), [`web_service.py`](web_service.py) | several models behind one address; the web page of `bun-engine`, built from its command table, and the page as a systemd service (`web install`) |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`engines.py`](engines.py) | the engines of other repositories: fetched, patched and local edits saved as patches, without anyone running it |

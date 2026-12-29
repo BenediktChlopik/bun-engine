@@ -116,7 +116,7 @@ bun-engine stop && bun-engine rusting tune --quick    # about 18 starts: finds t
 bun-engine rusting check                              # are the answers still the same?
 bun-engine start qwen && bun-engine bench             # tok/s
 bun-engine status                                     # what runs, and where. Also: logs qwen -f, stop
-bun-engine web                                        # the same as a web page
+bun-engine web                                        # the same as a web page; always there: web install
 ```
 
 **Muse as well,** one of the two loaded at a time ([step by step](#pool-qwen-muse)):
@@ -2065,15 +2065,16 @@ bun-engine stop                       # check: "muse   stopped"
 |---|---|
 | `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there |
 | `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
-| `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
+| `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
+| `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
 | `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
 | `strata`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
 `muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
-Nothing starts by itself after a reboot.
+Nothing starts by itself after a reboot, except the web page after [`web install`](#always-there-the-dashboard-as-a-systemd-service).
 
 **Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. The page shows the servers, the pool and the logs, and its buttons run
 the commands above. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
@@ -2885,6 +2886,7 @@ Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`
 ```bash
 bun-engine web                    # prints the link: http://127.0.0.1:8090/#...
 bun-engine stop web
+bun-engine web install            # always there, under the same address
 ```
 
 ![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
@@ -2897,8 +2899,34 @@ bun-engine stop web
 - **Card pools:** name a group of cards and use it for models.
 - **Below:** the hardware report, what the last command answered, and the logs.
 - **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
-- **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
-- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on.
+- **This PC only,** unless you install it with `--lan`. From another one: `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there, then the same link.
+- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
+
+#### Always there: the dashboard as a systemd service
+
+```bash
+bin/bun-engine web install              # this PC only: http://127.0.0.1:8090
+bin/bun-engine web install --lan        # also for the phone: http://THIS-PC:8090, with a QR code of the link
+bin/bun-engine web                      # the link again
+bin/bun-engine web uninstall
+```
+
+No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine-web.service`; `web install --dry-run` shows it). Port and key stay the same.
+
+- **It comes back by itself** after a crash and when you log in. Already when the PC starts: `sudo loginctl enable-linger $USER`; the command tries it and says if it is still missing.
+- **The models are independent of it.** What you start from the page keeps running when the page restarts or crashes. A plain `stop` ends the models and leaves the page; `stop web` ends the page until the next start.
+- **It starts models with the settings of the shell in which you installed it** (`PATH`, `CARDS`, `CUDA_PATH`, ...). Changed something, or updated Python or CUDA? Run `web install` again, with `--lan` if you had it.
+- **NixOS:** run it inside `nix-shell shell-rusting.nix`; the packages of that shell are then kept from the garbage collection. For the start without a login put this into `configuration.nix`,
+  because otherwise a rebuild takes it away again if your `system.stateVersion` is [older than 25.11](https://code.ornl.gov/nix/nixpkgs/-/commit/7e0a5a65f4c64acfd6507e7110e6dc6c48232fc0):
+
+  ```nix
+  users.users.YOU.linger = true;
+  networking.firewall.allowedTCPPorts = [ 8090 ];   # only with --lan
+  ```
+
+- **`--lan`:** only private addresses and a VPN such as Tailscale get in, and only with the key. But the connection is **not encrypted**: use it in your own network only. Other firewalls:
+  `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`. So that the address stays the same, let your router always give this PC the same one.
+- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC, a real phone.
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
@@ -5477,6 +5505,10 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[What was read stays on the SSD](#chats-on-the-ssd)** with `--shelf 8` (patch 37): 30,000 tokens back in about a second (calculated).
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**
+
+**Dashboard**
+
+- **[As a systemd service](#always-there-the-dashboard-as-a-systemd-service):** `bun-engine web install`, always under the same address, also after a crash or a restart of the PC; `--lan` for the phone, with a QR code. A browser remembers the key.
 
 **Several PCs and cards**
 

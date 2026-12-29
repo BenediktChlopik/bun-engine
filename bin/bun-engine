@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import shlex
 import shutil
 import signal
@@ -1060,6 +1059,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine get [MODEL]          download and prepare; asks first. Without MODEL: the list
   bun-engine start [MODEL...]     the API of each model; without MODEL: the web page
   bun-engine stop [MODEL...]      without MODEL: everything
+  bun-engine web install          the web page always there, also after a restart of the PC; --lan: for the phone, too
   bun-engine logs [MODEL] [-f]
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
@@ -1135,7 +1135,7 @@ def parse(c, args):
 def version():
     """changes whenever the tool or its web page does; an open page then loads itself again"""
     digest = hashlib.sha1()
-    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py"):
+    for file in (os.path.realpath(__file__), ROOT + "/scripts/web.py", ROOT + "/scripts/web.html", ROOT + "/scripts/pools.py", ROOT + "/scripts/remote.py", ROOT + "/scripts/share.py", ROOT + "/scripts/web_service.py"):
         with open(file, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()[:12]
@@ -1227,16 +1227,24 @@ def wait(name, done, exited):
 
 def web_link(url):
     """the page's address with its key; the key stays the same, so a bookmark keeps working"""
-    file = STATE + "/web.key"
-    if not os.path.isfile(file):
-        os.makedirs(STATE, exist_ok=True)
-        with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(secrets.token_urlsafe(18))
-    with open(file) as f:
-        return "%s/#%s" % (url, f.read().strip())
+    sys.path.insert(0, ROOT + "/scripts")
+    from web import key_of
+    return "%s/#%s" % (url, key_of(STATE + "/web.key"))
+
+
+def service_module():
+    sys.path.insert(0, ROOT + "/scripts")
+    import web_service
+    return web_service
 
 
 def start_web(port):
+    service = service_module()
+    if service.installed(STATE):
+        if port != service.installed(STATE)["port"]:
+            die("the web page is a service on port %d. Another port: bun-engine web install --port %d" % (service.installed(STATE)["port"], port))
+        service.start(STATE)
+        return web_ready()
     free_to_start("web", port)
     web_link("")  # the key exists before the server reads it
     url = "http://127.0.0.1:%d" % port  # this PC only, also with Q4_HOST
@@ -1244,6 +1252,26 @@ def start_web(port):
     wait("web", lambda: p.poll() is None and health(url) == "ready", lambda: p.poll() is not None)
     say("web     : %s\nstop    : bun-engine stop web" % web_link(url))
     say("note    : only this PC can open it. From another one: ssh -L %d:127.0.0.1:%d USER@THIS-PC, then the same link" % (port, port))
+    say("note    : always there, also after a restart of the PC: bun-engine web install (for the phone, too: --lan)")
+
+
+def web_ready():
+    """waits for the service and prints where the page is"""
+    service = service_module()
+    port = service.installed(STATE)["port"]
+    end = time.time() + 20
+    while not (health("http://127.0.0.1:%d" % port) == "ready" and server_runs("web")):
+        if time.time() > end:
+            say(service.log(15))
+            die("the web page does not answer yet; the lines above are the end of its log. systemd keeps trying: bun-engine logs web")
+        time.sleep(0.2)
+    say("web     : %s" % web_link("http://127.0.0.1:%d" % port))
+    if service.installed(STATE)["lan"]:
+        for url in service.addresses(port):
+            say("network : %s" % web_link(url))
+        if sys.stdout.isatty():
+            say(service.qr(web_link(service.addresses(port)[0])))
+    say("service : bun-engine-web, starts by itself. Off for now: bun-engine stop web; for good: bun-engine web uninstall")
 
 
 # ---- the pool: runs/pools.json says which models there are, scripts/pools.py runs them
@@ -1560,11 +1588,20 @@ def start(names, got, extra):
 @command("stop", "stop a server and what it started; without a name all of them", args=[arg("SERVER", "servers", required=False)],
          confirm="Stop {0}?", danger=True, when="started")
 def stop(names, got, extra):
-    names = names or [n for n in SERVERS if load(n)]
+    service = service_module().installed(STATE)
+    everything = not names
+    names = names or [n for n in SERVERS if load(n) and not (n == "web" and service)]
     if not names:
         say("nothing to stop")
+    if everything and service and server_runs("web"):
+        say("web    stays, it is a service (bun-engine stop web)")
     for name in names:
         s = load(name)
+        if name == "web" and service:  # systemd would start it again
+            service_module().stop()
+            forget(name)
+            say("web    stopped until the next restart of the PC, or: bun-engine start web")
+            continue
         if not s:
             say("%-6s not running" % name)
             continue
@@ -1632,6 +1669,8 @@ def logs(names, got, extra):
     if not n.isdigit():
         die("-n wants a number")
     n = int(n)
+    if name == "web" and service_module().installed(STATE):
+        sys.exit(service_module().show_log(n, follow))
     have = [x for x in SERVERS if os.path.isfile(path(x, "log"))]
     name = name or max(have, key=lambda x: os.path.getmtime(path(x, "log")), default=None)
     if name not in have:
@@ -1656,9 +1695,45 @@ def logs(names, got, extra):
 
 @command("web", "this tool as a web page on this PC; prints its link", options=[opt("port", "N", "port")], web=False)
 def web(names, got, extra):
+    service = service_module().installed(STATE)
+    if not got and service:
+        return web_ready() if server_runs("web") else start_web(service["port"])
     if not got and server_runs("web"):
         return say("web     : %s\nstop    : bun-engine stop web" % web_link(load("web")["url"]))
     start_web(port_of(got, "web"))
+
+
+@command("web install", "the web page as a systemd service of your user: always there under the same address, also after a restart of the PC and after a crash; again with other options: changes it",
+         options=[opt("port", "N", "port"), opt("lan", label="for the phone and other devices in the home network, too"), opt("dry-run", label="only show the service file")], web=False)
+def web_install(names, got, extra):
+    service, port = service_module(), port_of(got, "web")
+    if "dry-run" in got:
+        return say(service.unit(STATE, port, "lan" in got))
+    service.usable()
+    old = service.installed(STATE)
+    if server_runs("web") and not old:
+        stop(["web"], {}, [])
+    end = time.time() + 5  # a page that was just stopped may hold its port for a moment longer
+    while (not old or old["port"] != port) and taken("http://127.0.0.1:%d" % port):
+        if time.time() < end:
+            time.sleep(0.2)
+            continue
+        die("port %d is taken by another program. Another one: bun-engine web install --port N" % port)
+    web_link("")
+    forget("web")
+    service.install(STATE, port, "lan" in got, say)
+    web_ready()
+    for line in service.notes(port, "lan" in got):
+        say("note    : " + line)
+
+
+@command("web uninstall", "ends the web page's service and removes it; the servers it started keep running", web=False)
+def web_uninstall(names, got, extra):
+    if not service_module().installed(STATE):
+        die("the web page is not a service here")
+    service_module().uninstall(STATE)
+    forget("web")
+    say("web    is no service any more. By hand: bun-engine web")
 
 
 @command("pool", "card pools, models and what is loaded", web=False)
@@ -2488,7 +2563,7 @@ def main(argv):
     argv[0] = {"pools": "pool", "models": "model", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
     if tuple(argv[:2]) in SHORTHANDS:
         argv[:2] = SHORTHANDS[tuple(argv[:2])]
-    if argv[0] in NOW and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
+    if argv[0] in NOW and argv[:2] not in (["web", "install"], ["web", "uninstall"]) and not os.environ.get("BUN_ENGINE_INTERNAL") and sys.stderr.isatty():
         print("note    : the short form is now: bun-engine %s" % NOW[argv[0]], file=sys.stderr)
     argv = pool_words(argv)
     os.environ["BUN_ENGINE_INTERNAL"] = "1"  # what this tool starts itself gets no such note
