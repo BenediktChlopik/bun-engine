@@ -5439,6 +5439,8 @@ Newest first: highlights per day, and every commit of this repository in the fol
   too. **Checked with stand-ins only,** never between two PCs or with a real engine.
 - **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
   (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
+- **[HANDOFF.md](HANDOFF.md)** (German): what is measured, what has never run, the next steps and the traps, for whoever goes on here. State of 01:00.
+- **[Raw logs](logs/2026-12-29/INDEX.md)** of gredo11dev's three PCs (builds, tuning, servers, the 190K test), 3.7 MB.
 - **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
 - **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
   It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
