@@ -1054,7 +1054,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | [Image reader](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) (mmproj) | pictures | 614 MB | `download vision`, [above](#rusting-vision) |
   | MTP draft layer | faster writing | in the model file | on by itself, [`--mtp`](#rustingstrata-the-third-engine) |
   | [Loop adapters](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) | shorter thinking | 47 MB | `download loops`, [`--loops`](#rusting-loops) |
-  | [DFlash2 draft model](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/MTP) | other drafts | 240 or 431 MB | leave it off: slower than MTP on an RTX 3060 ([why](#all-three-cards-best-settings-several-users-window)) |
+  | [DFlash2 draft model](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/MTP) | other drafts, up to 7 at once | 431 MB (`download dflash2`) | `rusting run --dflash`, or let `rusting tune` compare it: faster for code elsewhere, slower than MTP on an RTX 3060 ([both](#rusting-dflash)) |
   | [Coding adapter](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (LoRA) | coding | 77 MB | `start rusting -- --lora FILE.gguf`, not tried; with Strata: [`lora merge`](#7a-nvidia-gpus-with-strata-recommended-for-gpus) |
   | [Pi adapter](https://huggingface.co/harness-hub/Qwen4-35B-A3B-pi-adapted) by Hugging Face (LoRA) | the Pi coding agent: as many tasks solved, by its makers 9 to 33 % fewer tokens written | not stated | has to be converted to GGUF first, not tried |
   | [Embedding adapter](https://huggingface.co/tensorninja2/qwen4-35b-a3b-embedding-1) | search in files | not checked | no, only for the engine NInfer. Use [`embed`](#embeddings-for-search-in-your-own-files) |
@@ -1232,7 +1232,35 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.
 - **Code.** An engine that stops drafting when it is unsure wrote 119 instead of 69 tok/s on an RTX 3060, and 93 instead of 72 in chats ([field reports](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/field-reports.md)). `--specfit` does the same here. Nobody has run it.
 - **Clock.** 35 to 37 % more core clock on a GTX 1660 SUPER gave 8 to 16 % more writing ([#321](https://github.com/RustingStudio/RustingStrata/pull/321); the engine's version changed too). No measurement was found for memory clock, driver version or Resizable BAR on these cards.
-- **Leave DFlash2 off.** On an RTX 3060 it wrote 24 to 53 tok/s where two ordinary drafts wrote 66 to 70 ([#456](https://github.com/RustingStudio/RustingStrata/issues/456), version 1.8.4).
+- <a id="rusting-dflash"></a>**DFlash2 instead of MTP: new, `--dflash`, off unless you or the tuner turn it on.** A small model of its own guesses up to 7 tokens at once, and the big one checks them.
+
+  ```bash
+  bin/bun-engine download dflash2                    # 431 MB, once
+  bin/bun-engine rusting tune                        # compares it with MTP on your card, keeps the faster one
+  bin/bun-engine rusting run --dflash                # or by hand; --dflash --mtp 3: at most three guesses
+  ```
+
+  | Who measured | Where | MTP | DFlash2 |
+  |---|---|---:|---:|
+  | [ai-muninn](https://ai-muninn.com/en/blog/dgx-spark-qwen4-35b-a3b-vllm-dflash2), vLLM on a DGX Spark, **whole model in fast memory**, 2 MTP drafts | code | 111.2 tok/s | **171.8** |
+  | | English prose | 83.5 | 83.4 |
+  | | news | 88.2 | **95.3** |
+  | [#456](https://github.com/RustingStudio/RustingStrata/issues/456), RustingStrata 1.8.4 on an RTX 3060, **experts on the CPU** | chat | **66 to 70** | 24 to 53 |
+
+  - **Why it can lose here:** every guess that is checked needs its own experts, and five in six of those are on the CPU. On the DGX Spark that costs next to nothing. So how many it guesses follows its hits
+    (`STRATA_DFLASH_GATE=1`), and it pauses when even one is wrong.
+  - **Found and fixed on 29 December:** the engine kept this small model's memory for the whole 256K window, though it looks back at 2,048 tokens. Beside a file of 0.4 GB that took another 0.7 GB of the card (window in 8 bits).
+    Now it keeps 2,048 tokens ([patch 46](RUSTING_PATCHES.md)). What is on a GTX 1660 with 6 GB then, at 256K (simulated with the real shapes):
+
+    | | experts on the card |
+    |---|---:|
+    | one MTP draft, the default | 1,706 |
+    | DFlash2 before patch 46 | 698 |
+    | **DFlash2 now** | **1,200** |
+
+    It still costs about 500 experts against MTP: its file and its buffers.
+  - The 2,048 are from the description of the original model; the file itself we could not open here. If it looks back further, its guesses get a little worse, the text does not. To compare: `--set STRATA_DFLASH_WINDOW=8192`.
+  - The drafts are checked, so the answers stay the same. One chat on one card, not with `--parallel`, `--rpc` or `--split`. **No speed measured by us.**
 
 ###### With 16 GB of RAM
 
@@ -1354,6 +1382,33 @@ You close the chat window, or a coding agent gives up after some minutes and ask
 - **Check:** `bin/bun-engine logs rusting` says `the client left after 4 s in the queue` or `the client left: 12288 of 30000 prompt tokens read`.
 - **Still read to the end:** prompts with pictures, Muse and DeepSeek, one model on two cards or two PCs. Waiting requests leave the queue there too.
 - Tried with a tiny model on a simulated card, never on a real one: the other chats get the same answers as if nobody had hung up.
+
+<a id="agents-in-circles"></a>
+###### An agent goes in circles
+
+A coding agent sometimes calls the same tool again and again and gets the same answer each time. That costs minutes on a small card and brings nothing. The server now notices it by itself
+([patch 45](RUSTING_PATCHES.md), after [a paper on finding such cycles](https://arxiv.org/abs/2511.10650)): the same calls, with the same arguments and results that say the same, three times in a row.
+
+**Two rules look at tool calls,** both only tell unless you ask for more:
+
+| | [`--loop-guard`](#replies-that-go-in-circles) (patch 43) | `--cycles` (patch 45) |
+|---|---|---|
+| sees | one call that comes back with **exactly** the same result, not after a change and not while something is waited for | also circles of **several** calls (test, read, test, read), and results that are only **alike** (another time stamp) |
+| can do | refuse the call while the model writes it | tell the model why, or end the agent's turn |
+| false alarms | fewer, by its stricter rule | more to be expected; nobody has counted either |
+
+| `start rusting ...` | What happens |
+|---|---|
+| nothing, or `--cycles report` | a line in the log (`bin/bun-engine logs rusting`), `cycle` in the reply's timings, a count in `GET /api/stats`. **No answer changes** |
+| `--cycles note` | the model is told, too: a sentence behind the last tool result |
+| `--cycles end` | also: after twice as many rounds the server answers "I stopped here ..." itself, and the agent stops |
+| `--cycles off` | nobody looks |
+
+- **First structure, then meaning,** as in the paper. Its authors labelled 1,575 runs of an agent, 57 of them with cycles. Comparing texts alone found them badly (F1 0.28), the structure of the calls better (0.45), both together best (0.72).
+- **Ours is different in two ways:** it looks while the agent runs, not afterwards, and it compares words and pairs of words instead of asking a second model. So it needs no memory on the card, but does not notice when the same thing is said in other words.
+- **It can be wrong.** In the paper about four in ten alarms were false (precision 0.62), and for ours nobody has counted. Who polls a running job on purpose does the same call often, too. That is why it only reports unless you ask for more.
+- **Set by hand:** `--set STRATA_CYCLES=2,5,0.9` = tell the model, after 5 rounds, steps at least 90 % alike.
+- Tried with a made-up agent and a tiny model on a simulated card: on `report` the replies are the same as without. Never with a real agent.
 
 ###### Early exit, router, reading ahead: what works without training
 
@@ -2876,7 +2931,8 @@ other sent, and answers questions that only the message answers, also with a wro
 - **It costs speed:** replies as vectors are written without MTP drafts, and each message is about 1 MB. Not with `--parallel`.
 - **Only between copies of the same model.** Strata, Muse or an engine without the patch get text, and the talk says so.
 
-**A second, small JEPA listens in between.** Each whole message also becomes one latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
+**A second, small JEPA listens in between.** (Looked into again on 29 December: many replies fit a message, so the next one is hard to predict, and a [JEPA for text fell to chance level](https://arxiv.org/abs/2607.23531).
+We found no work where one beats simple rules at spotting repetition. It stays as it is and is not extended.) Each whole message also becomes one latent (a vector from `embed`). A predictor guesses the latent of the next message, not its words:
 
 - **Before a message:** if the expected answer was given already, the model is told to say something else, before it spends tokens on it.
 - **After a message:** `[jepa: new, 55 % like an earlier one, 70 % as expected]`. Two messages without news get a push, one more ends the talk.
@@ -2974,6 +3030,8 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 
 - Thinning out a prompt before it is read was 1.8 times as fast on a similar 35B model, but needs a helper model of about 3 GB, which does not fit beside Qwen4 on 6 GB. Fewer experts for the
   tokens of a prompt brought about 14 % in its paper.
+- **JEPA.** It learns features of pictures and videos; here time goes into reading prompts and into experts. We found no way in which it brings tok/s ([report, German](<reports/JEPA Nutzen für bun engine.md>)). What it can
+  do is in the [plan, item 0](#0-knowledge-handoff-jepa-embeddings--a2a-für-robotik--vla).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
 **Still open, by what it could bring:**
@@ -2983,6 +3041,8 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 2. A fixed set of the most used experts in RAM where the file does not fit: PolyStrata wrote 8 to 48 % faster with it at a limit of 12 GB ([notes](research_notes/rustingstrata_three_cards/02-gtx1660-rtx2060.md)). And reading what is
    not in RAM past the file cache: +24 to +67 % reading in llama.cpp where the experts are 1.4 times the RAM or more, nothing at 1.13 times ([notes](research_notes/rustingstrata_three_cards/04-input-speed.md)).
 3. A long new prompt read on the other PC's faster card, and its state sent over: about 0.4 GB for 30,000 tokens.
+4. While the model writes, a very small predictor names the experts of the next layers, only so that the SSD starts reading them earlier. [Edge0](https://arxiv.org/abs/2609.18063) went from 1.8 to 3.3 tok/s on a MacBook with 16 GB, but there the
+   guess replaces the model's own choice and changes the text; as a mere hint it would not. It helps only while the SSD is waited for: [WiSP](https://arxiv.org/abs/2606.21868) loaded experts ahead over PCIe on an RTX 3090 and got 38 to 60 % slower. Not built.
 
 </details>
 
@@ -4056,6 +4116,8 @@ No answer here has a speed measured on your cards yet.
 | ✅ AgentServe, Layered Prefill, FrontierReplay, HiState, BigRabbit, Ostinato, Bevy | none | in RustingStrata ([patches 19 to 24](patches/rustingstrata/README.md)), off by default; no gain on an RTX 2060 (Layered Prefill and the checkpoints of FrontierReplay and HiState were slower elsewhere) ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)) |
 | ✅ [CIPHER](https://arxiv.org/abs/2310.06272) | none | in RustingStrata (patch 17) for [`pool talk`](#two-qwen4-talk-with-each-other); never run |
 | ✅ [Marconi](https://arxiv.org/abs/2411.19379) | none | the idea, in RustingStrata (patch 37, `rusting run --shelf GB`): [chats stay on the SSD](#chats-on-the-ssd); never run |
+| ✅ [Cycle detection for agents](https://arxiv.org/abs/2511.10650) | none | in RustingStrata (patch 45), **on by itself, only reports**: [an agent goes in circles](#agents-in-circles). Word counts instead of embeddings |
+| ✅ [jepa.cpp](https://github.com/aselimc/jepa.cpp) (a program, MIT) | none | four of its ideas in our [JEPA prototype](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp): no convolution, half precision with a check, features in 8 bits, search for actions. The program itself was not run |
 | Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([plan 8](#8-stepjepa)) |
 
 ### Try first (for the 3-bit models)
@@ -4515,7 +4577,31 @@ selbst trainierten JEPA und einem simulierten Arm geprüft**, nicht mit den echt
 - [ ] [`pool talk`](#two-qwen4-talk-with-each-other) (zwei Qwen4 unterhalten sich in Vektoren, JEPA hört zu) auf dem PC laufen lassen: was die
       Prüfung vor dem ersten Gespräch sagt (versteht Qwen4 die Vektoren?), dann ob JEPA nach
       fünf Gesprächen besser rät als die einfachen Vergleiche, und ob 0,9 als Grenze für „nichts Neues“ passt.
+- [ ] Dem Arm ein Zielbild geben (`plan`), statt ihm vorzumachen, wie es geht: gebaut und am simulierten Arm probiert. Er erreichte
+      das Ziel in 6 von 20 Szenen ([Zahlen](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture)), mit Vorführungen gelernt waren es 100 %. Offen: länger trainieren, echter Encoder.
 - [ ] Den Planer (`start rusting`, dann `agents --order "..."`) mit dem echten Qwen4 laufen lassen.
+
+#### Was JEPA hier bringen kann und was nicht (recherchiert am 29. Dezember 2026)
+
+Ganzer Bericht: [JEPA hilft hier beim Sehen, nicht beim Tempo](<reports/JEPA Nutzen für bun engine.md>), Quellen in den [Notizen](<research_notes/JEPA Nutzen für bun engine/>). StepJEPA war ausgenommen. **Nichts davon ist auf unseren Karten gemessen.**
+
+**Was uns bremst, nach Gewicht:**
+
+1. **Falscher Engpass:** Zeit kosten bei uns lange Prompts und Experten, nicht das Sehen. Einen Weg zu mehr tok/s haben wir nicht gefunden.
+2. **Keine Brücke zu Qwen4:** [V-JEPA-LM](https://arxiv.org/abs/2611.17831) hat dafür das ganze Sprachmodell mittrainiert, 229 bis 648 Stunden auf einer H100.
+3. **Kein Platz:** neben Qwen4 mit 256K sind auf 6 GB nur etwa 60 MB übrig (simuliert). Jedes JEPA auf der Karte verdrängt Experten.
+4. **Freier Text lässt sich schlecht vorhersagen** ([JEPA Paradox](https://arxiv.org/abs/2607.23531)), siehe [`pool talk`](#two-qwen4-talk-with-each-other).
+5. **Keine Roboterdaten.** Und unser eigener Test konnte nichts zeigen: Mit 1.000 Vorführungen schafften beide Encoder 100 %, mit 100 nur 12 und 14 %.
+
+Gewichte und Programme fehlen dagegen **nicht** mehr: [jepa.cpp](https://github.com/aselimc/jepa.cpp) läuft ohne Python. Seine Tricks stecken jetzt in unserem [Prototyp](research_notes/jepa_vla/README.md#what-we-took-from-jepacpp).
+
+| Lohnt sich | Warum | Aufhören, wenn |
+|---|---|---|
+| **klein testen:** gespeicherte V-JEPA-2-Merkmale auf dem Roboter-Datensatz LIBERO (RTX 3060) | mit einem Zehntel der Daten 25,8 → 41,0 %, DINOv2 nur 31,2 % ([JEPA-VLA](https://arxiv.org/abs/2602.11832)) | weniger als 5 Punkte vor DINOv2 |
+| **klein testen:** Wecker für Kamerabilder, damit Qwen4 nur bei Wichtigem liest | erkennt Bewegungsrichtung besser als SigLIP (80,8 gegen 65,3 %, V-JEPA-LM) | nicht weniger Fehlalarme als ein einfacher Pixelvergleich |
+| **lassen:** JEPA-Verluste für Qwen4, VL-JEPA, Bildschirme und Dokumente, Serverlast, Ausbau von `pool talk` | kein gesicherter Gewinn oder keine Gewichte | |
+
+**Ohne JEPA besser gelöst:** [Schleifen von Agenten](#agents-in-circles) (jetzt gebaut), [DFlash2](#rusting-dflash) (jetzt im Tuner), Änderungen im Kamerabild mit einem Pixelvergleich und das Vorauslesen von der SSD ([offen](#bottlenecks)).
 
 **Idee für später** (gredo11dev, [#27](https://github.com/BenediktChlopik/bun-engine/issues/27)): JEPA als Ersatz oder Ergänzung für Chain-of-Thought bei der Kommunikation von Modell zu
 Modell. Dazu passen [StepJEPA](#8-stepjepa) (latentes Schließen statt CoT; im ersten Versuch hier ohne Vorteil) und Plato's Key unten
@@ -4649,7 +4735,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       time, keeps what reads faster without writing slower, and stops at 300 tok/s (`--goal N`). Up to an hour. Then `strata check`: some of
       the settings round differently, so an answer can differ in places. Tested with a stand-in server only.
 
-- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 40, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
+- [ ] **RustingStrata's patches on a card:** 01 to 24 are measured on an RTX 2060 ([what each gave](#rtx-2060-measured)). Open: patches 25 to 46, everything on a GTX 1660, and `--mtp 1` against the tuned settings in the
       same window without swap. `rusting tune` tries them; then drop what gives nothing. **The RTX 2060 again, with the swap emptied:** the tuner judges differently since 29 December, so two drafts, SpecFit,
       prompts layer by layer and the CPU's help can be kept where they pay ([what the last run threw out](#rtx-2060-measured)). Not built: LiteTopK, and loading experts early for CCAMoE.
 - [ ] **RustingStrata on this PC** (GTX 1660, 16 GB): `rusting build`, `rusting tune`, `rusting check`, then `measure rusting --ctx 262144`. First [compare 1.9.1 with 1.9.0](#rustingstrata-the-third-engine).
@@ -4657,7 +4743,7 @@ What the source shows for UD-IQ3_XXS on this card (read, not measured):
       from the disks, and in its last row Strata's own clocks per phase.
 - [ ] **Strata's [`--ram file`](#less-ram) against `--ram all`:** RAM in use and tok/s; `measure qwen` has both. With 16 GB, is `--ram 6` faster?
 - [ ] **A full 256K window.** A prompt of 206,523 tokens is the longest so far: 22.7 minutes to read with Strata and 31 GiB of RAM ([measured](#gtx-1660-server-day); [steps](#each-card-alone-at-256k-tune-and-measure)).
-- [ ] **DFlash2** against MTP drafts.
+- [ ] **DFlash2 against MTP drafts,** with RustingStrata: `download dflash2`, then `rusting tune` ([what is known](#rusting-dflash)). With code and with prose; stop if the extra experts eat up the gain.
 - [ ] **llama.cpp with tandem.cpp's changes** (`tandem-server`, [patches](patches/llama.cpp)) against Strata: same model file and prompts. Never run on a GPU.
 - [ ] **Later, only if drafting or expert reads are the limit:** SpecFit for Strata, [H-OPT](https://arxiv.org/abs/2612.35846).
       Speed factors reported in the papers come from other models and hardware and do not multiply.
@@ -5227,6 +5313,10 @@ Newest first: highlights per day, and every commit of this repository in the fol
 - **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
   `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
   Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
+- **[An agent that goes in circles](#agents-in-circles) is noticed by RustingStrata itself** (patch 45, after [arXiv 2511.10650](https://arxiv.org/abs/2511.10650)): on by itself, only reports. `--cycles note` tells the model, `--cycles end` stops the agent. After the update: `rusting build`.
+- **[DFlash2 for Qwen4](#rusting-dflash)** in `rusting run --dflash` and `rusting tune`, and patch 46: its window takes 11 MB of the card instead of 0.7 GB at 256K. Simulated only, no speed measured.
+- **JEPA: [what it can bring here and what not](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s, two small tests are worth it. Our prototype has four ideas of [jepa.cpp](https://github.com/aselimc/jepa.cpp) now, among them
+  [`plan`](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture): the arm goes to what a picture shows.
 - **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
   chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
 - **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,
