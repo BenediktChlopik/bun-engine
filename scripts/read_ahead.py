@@ -38,7 +38,8 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import users  # noqa: E402  who may ask and what goes on to the engine
+import front  # noqa: E402  who may ask and what goes on to the engine: the same for every server in front of one
+import ports  # noqa: E402  every standard port, in one place
 
 HOP = {"host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "content-length", "expect", "accept-encoding", "te", "upgrade"}
 PATH = "\x00path\x00"  # where a file's name stands in the lines around it
@@ -500,14 +501,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
         # To the engine this server is a program on its own PC, which may use its owner's pages (tools, a sandbox that runs commands, saved chats).
         # So only programs of this PC get in, not a web page of another site that is open in a browser here, and only the API goes on
+        if front.shut(self, True, api_only=self.path != "/ahead"):
+            return
         n = self.headers.get("Content-Length", "0")
-        for code, why in ((403, None if users.this_pc(self.headers) else users.FOREIGN),
-                          (404, None if self.path == "/ahead" or users.passes(self.path) else "only the API goes through here (/v1/..., /health, /props)"),
-                          (413, None if n.isdigit() and int(n) <= users.MAX_BODY else "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)):
-            if why:
-                data = json.dumps({"error": {"message": why, "type": "invalid_request_error"}}).encode()
-                self.wfile.write(b"HTTP/1.1 %d Refused\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, len(data)) + data)
-                return
+        if not n.isdigit() or int(n) > front.MAX_BODY:
+            return front.refuse(self, 413, "a Content-Length of at most %d bytes is needed" % front.MAX_BODY)
         if self.command == "GET" and self.path == "/ahead":
             data = json.dumps(a.state(), indent=1).encode()
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(data) + data)
@@ -523,7 +521,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     verdict = a.arrive(chat)
                 except (ValueError, AttributeError, TypeError, KeyError):
                     chat = None
-            kept = "".join("%s: %s\r\n" % (k, v) for k, v in list(self.headers.items()) + list(users.forwarded(self.client_address[0]).items()) if k.lower() not in HOP)
+            kept = "".join("%s: %s\r\n" % (k, v) for k, v in list(self.headers.items()) + list(front.forwarded(self.client_address[0]).items()) if k.lower() not in HOP)
             started, read = time.monotonic(), []
 
             def replied(reply):
@@ -598,8 +596,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8091)
-    ap.add_argument("--engine", default="http://%s:8080" % (os.environ.get("Q4_HOST") or "127.0.0.1").replace("0.0.0.0", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=ports.AHEAD)
+    ap.add_argument("--engine", default="http://%s:%d" % ((os.environ.get("Q4_HOST") or "127.0.0.1").replace("0.0.0.0", "127.0.0.1"), ports.ENGINE))
     ap.add_argument("--files", action="append", default=[], metavar="FOLDER")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)

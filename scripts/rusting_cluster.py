@@ -42,6 +42,7 @@ import subprocess
 import sys
 import threading
 import time
+import ports as standard  # every standard port, in one place (this folder); "ports" is a name of its own here
 import urllib.request
 
 import binaries
@@ -49,7 +50,7 @@ import qwen4_files
 import rusting
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
-PORT = 50052  # of the worker, on 127.0.0.1 of both PCs
+PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
 NIX = "if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell shell-rusting.nix --run %s; else %s; fi"
 
 
@@ -60,7 +61,7 @@ def parser(deepseek):
     ap.add_argument("--dir")
     ap.add_argument("--copy")
     ap.add_argument("--main", type=int)
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=standard.ENGINE)
     ap.add_argument("--ctx", type=int, default=32768 if deepseek else 262144)
     ap.add_argument("--dry-run", action="store_true")
     if deepseek:

@@ -226,5 +226,7 @@ python benchmarks/run_quality_bench.py report mine --by-category [--pair mine ot
 
 `prepare` rewrites `quality_bench_items.json` with the same draw when called with the defaults used here
 (`--n-bfcl 280 --n-humaneval 164 --n-ifeval 120 --n-gsm8k 100 --n-mmlupro 112`); `run` resumes an interrupted label.
-HumanEval+ grading executes model-written code in a scratch directory under `runs/quality-bench/sandbox` with
-`python -I` and a time limit, without further isolation: run it on a machine where that is acceptable.
+HumanEval+ grading executes model-written code. Since 29 December 2026 it does so in a [bubblewrap](https://github.com/containers/bubblewrap)
+jail: no network, only Python and the system's programs to read, one scratch directory under `runs/quality-bench/sandbox` to write
+to, limits for time, memory (4 GB) and file size (16 MB). Install `bubblewrap` (in `shell.nix` already); without it `grade` stops, unless
+`--no-jail` runs the code with your rights. The results above were graded before, without a jail and without the limits for memory and file size.

@@ -82,6 +82,11 @@ def serve(args):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             text = "\n".join(m["content"] for m in body["messages"])
+            if env.get("TUNE_VMSTAT", "").endswith("/vmstat"):  # the PC waits for the SSD: less with the window in 4 bits
+                with open(env["TUNE_VMSTAT"]) as f:
+                    waits = int(f.read().split()[1])
+                with open(env["TUNE_VMSTAT"], "w") as f:
+                    f.write("pgmajfault %d\n" % (waits + (300 if value("--kv") == "q4" else 3000)))
             n, had = len(text) // 4, reused(text)
             if shelf:
                 with open("%s/%d.txt" % (shelf, len(before)), "w") as f:
@@ -116,7 +121,7 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/cargo", 'echo "cargo $* in $PWD"\n')
     script(d + "/rustc", "echo 'rustc ${FAKE_RUST:-1.95.0} (x)'\n".replace("'", '"'))
     open(d + "/model.gguf", "w").close()
-    base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine",
+    base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine", TUNE_VMSTAT=d + "/no-vmstat",
                 RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="", RUSTING_SRC=d + "/source")
     os.mkdir(d + "/source")
     base.pop("Q4_HOST", None)
@@ -642,6 +647,10 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     code, again = rusting("tune", "--tokens", "8", "--fresh", **fast)
     check("tune --fresh starts over", code == 0 and "going on" not in again, again)
     json.dump(dict(json.load(open(state)), done=False), open(state, "w"))
+    with open(d + "/vmstat", "w") as f:
+        f.write("pgmajfault 0\n")
+    code, short = rusting("tune", "--quick", "--tokens", "8", "--fresh", **dict(fast, TUNE_VMSTAT=d + "/vmstat"))
+    check("tune counts how often the PC waits for the SSD while a setting is measured, and says so", code == 0 and "waits for the SSD" in short, short)
     code, again = rusting("tune", "--quick", "--tokens", "8", "--fresh", **fast)
     check("tune --quick: only the few tries that matter", code == 0 and "CPU: " not in again
           and all(x in again for x in ("DraftBridge", "4096 tokens at once", "2048 tokens at once, in a buffer of their own", "beside the next token", "up to 2 at once", "50 % sure", "85 MB of it", "a running server"))

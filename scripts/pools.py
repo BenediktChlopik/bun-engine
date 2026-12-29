@@ -44,7 +44,6 @@ Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users a
 """
 import collections
 import hashlib
-import hmac
 import http.client
 import json
 import os
@@ -55,6 +54,7 @@ import subprocess
 import sys
 import threading
 import time
+import ports as standard  # every standard port, in one place (this folder); "ports" is a name of its own here
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
@@ -64,6 +64,7 @@ import dual   # noqa: E402  cores(), cpu_list(), busy(), healthy(), stop()
 import engine_choice  # noqa: E402  the settings of Qwen4 on llama.cpp
 import remote  # noqa: E402  the same model on another PC
 import users  # noqa: E402  keys, free_port(), hung-up clients
+import front  # noqa: E402  what the servers in front of an engine share
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
@@ -72,7 +73,7 @@ ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "e
 GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
-EXAMPLE = {"port": 8000, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
+EXAMPLE = {"port": standard.POOL, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": STANDARD, "gpus": "big"},
     "qwen2": {"engine": STANDARD, "gpus": "small"},
 }}
@@ -177,6 +178,12 @@ def read(path):
     if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or (not cfg["pools"] and not os.environ.get("POOLS_STATE")):
         die('%s needs "pools": {"NAME": {...}}' % path)
     return cfg
+
+
+def plain_http(name, host, port, key):
+    """the note about a server on another PC that is reached without encryption"""
+    return ("note    : %s is reached without encryption (http): %s can be read by whoever is in that network. Outside a network you trust, use "
+            "https, or an SSH tunnel: ssh -N -L %d:127.0.0.1:%d %s, and \"url\": \"http://127.0.0.1:%d\"" % (name, "its key and the chats" if key else "the chats", port, port, host, port))
 
 
 def servers_of(cfg):
@@ -684,15 +691,12 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
 
     def allowed(self):
-        if self.open_door:
-            return True
-        given = self.headers.get("x-api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-        return any(hmac.compare_digest(given.encode(), k.encode()) for k in users.load_keys())
+        return self.open_door or front.key_name(self.headers, users.load_keys()) is not None
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if self.open_door and not users.this_pc(self.headers):
-            return self.refuse(403, users.FOREIGN)
+        if front.shut(self, self.open_door, refuse=type(self).refuse):
+            return None
         if path == "/health":
             return self.answer(200, {"status": "ok", **self.about(), "pools": self.desk.answering()})
         if not self.allowed():
@@ -703,8 +707,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_body(self):
         """(the name it asks for, the request, its bytes), or None: refused"""
-        if self.open_door and not users.this_pc(self.headers):
-            return self.refuse(403, users.FOREIGN)
+        if front.shut(self, self.open_door, refuse=type(self).refuse):
+            return None
         if not self.allowed():
             return self.refuse(401, "unknown key")
         if self.path.split("?")[0] not in GENERATE:
@@ -1026,12 +1030,15 @@ class Running:
 
 
 def up(cfg, jobs, path, llama=False):
-    port, host = cfg.get("port", 8000), os.environ.get("Q4_HOST", "127.0.0.1")
+    port, host = cfg.get("port", standard.POOL), os.environ.get("Q4_HOST", "127.0.0.1")
     open_door = not users.load_keys()
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         die("make keys before you open this to the network: bin/bun-engine users add NAME")
     state = os.environ.get("POOLS_STATE")  # bin/bun-engine: write here what runs, and re-read FILE on SIGHUP
     run = Running(cfg, state)
+    for name, (tls, there, its_port, key, _) in run.elsewhere.items():
+        if not tls and there not in ("127.0.0.1", "localhost", "::1"):
+            print(plain_http(name, there, its_port, key), flush=True)
     door = gate((host, port), run.ports, run.alive, open_door, run.off, run.like, run.far, run.ready, among=run.among,
                 speeds=state + ".speed" if state else None)  # first, so that a busy port shows before a model is loaded
 

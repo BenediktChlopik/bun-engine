@@ -17,7 +17,7 @@ jobs:
     outputs:
       engines: ${{ steps.behind.outputs.engines }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           persist-credentials: false
       - id: behind
@@ -35,7 +35,7 @@ jobs:
     env:
       ENGINE: ${{ matrix.engine }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           submodules: true
           persist-credentials: false
@@ -47,13 +47,13 @@ jobs:
           mkdir "$RUNNER_TEMP/new"
           git ls-files -s "third_party/$ENGINE" | cut -d' ' -f2 > "$RUNNER_TEMP/new/commit"
           cp "patches/$ENGINE"/*.patch "$RUNNER_TEMP/new/" 2>/dev/null || true
-      - uses: actions/upload-artifact@v4   # before anything from upstream runs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4; before anything from upstream runs
         with:
           name: new-${{ matrix.engine }}
           path: ${{ runner.temp }}/new
       - name: build and test
         run: python3 scripts/update_engine.py "$ENGINE" --test && echo ok > "$RUNNER_TEMP/passed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: passed-${{ matrix.engine }}
           path: ${{ runner.temp }}/passed
@@ -76,13 +76,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         continue-on-error: true
         with:
           name: new-${{ matrix.engine }}
           path: ${{ runner.temp }}/new
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         continue-on-error: true
         with:
           name: passed-${{ matrix.engine }}

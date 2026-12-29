@@ -7,7 +7,7 @@ estimates is in [`../benchmarks`](../benchmarks).
 |---|---|
 | [`cluster.py`](cluster.py), [`muse.py`](muse.py), [`dual.py`](dual.py) | plan and start Qwen4 quants on GPUs + boards, Muse, two independent servers |
 | [`share.py`](share.py), [`remote.py`](remote.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher there, and the pool's side here |
-| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html) | several models behind one address; the web page of `bun-engine`, built from its command table |
+| [`pools.py`](pools.py), [`web.py`](web.py), [`web.html`](web.html), [`web_service.py`](web_service.py) | several models behind one address; the web page of `bun-engine`, built from its command table, and the page as a systemd service (`web install`) |
 | [`ternary.py`](ternary.py) | check, repair, download and serve ternary GGUF models ([`docs/ternary.md`](../docs/ternary.md)) |
 | [`strata.py`](strata.py), [`strata_tune.py`](strata_tune.py), [`strata_lookup.py`](strata_lookup.py) | set up, run and tune Strata; drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
 | [`engines.py`](engines.py) | the engines of other repositories: fetched, patched and local edits saved as patches, without anyone running it |
@@ -19,6 +19,8 @@ estimates is in [`../benchmarks`](../benchmarks).
 | [`bantam_layers.py`](bantam_layers.py), [`draft_layer.py`](draft_layer.py), [`make_trunk_gguf.py`](make_trunk_gguf.py) | which layers fit the boards; the draft head; the trunk file for AitherZeal |
 | [`tries.py`](tries.py) | what `strata tune` and `rusting tune` share: saved tries, progress, the second look at a gain, the goal |
 | [`rusting.py`](rusting.py), [`rusting_tune.py`](rusting_tune.py) | build, run, tune and check RustingStrata, the standard engine |
+| [`front.py`](front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`): who may ask, what goes on, refusals, passing an answer back |
+| [`ports.py`](ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, share 8100, pool 8000, worker 50052) |
 | [`read_ahead.py`](read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |
 | [`qwen4_files.py`](qwen4_files.py) | files of Qwen4 that are not Unsloth's quants (`download abliterated`, `--model abliterated`): where they come from, their checksums, the n-gram table beside them |
 | [`rusting_cluster.py`](rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |

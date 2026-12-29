@@ -5,20 +5,26 @@ It knows no command of its own: what there is comes from "bun-engine help --json
 update of the tool the running server reads the table again, an open page loads itself again, and a change of this file restarts the
 server in place.
 
-It listens on 127.0.0.1 only. Every request for data or for a command needs the key from the link ("#..."), and the Host header has to name
-this PC, so that another web page open in the browser can neither read nor start anything.
+It listens on 127.0.0.1 only, or with --lan for the home network, too (never for addresses of the internet). Every request for data or for a
+command needs the key from the link ("#..."), and the Host header has to name this PC, so that another web page open in the browser can neither
+read nor start anything.
 """
 import argparse
 import hmac
+import ipaddress
 import json
 import os
+import secrets
 import shlex
+import socket
 import subprocess
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+
+import ports  # noqa: E402  every standard port, in one place (this folder)
 
 SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
@@ -28,6 +34,26 @@ TABLE_FROM = (ROOT + "/bin/bun-engine", ROOT + "/scripts/pools.py", PAGE, SELF) 
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}
+
+
+NAME = socket.gethostname().split(".")[0].lower()
+NAMES = {NAME + end for end in ("", ".local", ".lan", ".home", ".home.arpa", ".fritz.box")} if NAME else set()  # what routers call this PC
+
+
+def key_of(file):
+    """the page's key; made once, so that a bookmark keeps working"""
+    if not os.path.isfile(file):
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(18))
+    with open(file) as f:
+        return f.read().strip()
+
+
+def at_home(address):
+    """a private address, or one of a VPN such as Tailscale; nobody from the internet"""
+    ip = ipaddress.ip_address(address)
+    return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network("100.64.0.0/10")
 
 
 def cli(args):
@@ -98,7 +124,7 @@ def command(body, known):
     return words + args + flags + extra, c["reads"], None
 
 
-def handler(key):
+def handler(key, lan=False):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = 60
@@ -126,11 +152,15 @@ def handler(key):
             self.answer(code, {"error": text})
 
         def local(self):
-            """the name the browser used has to be this PC; a foreign name that resolves to 127.0.0.1 is turned away"""
+            """the name the browser used has to be this PC; a foreign name that resolves to its address is turned away"""
             try:
-                return urlsplit("//" + self.headers.get("Host", "")).hostname in ("127.0.0.1", "localhost", "::1")
+                host = urlsplit("//" + self.headers.get("Host", "")).hostname
             except ValueError:
                 return False
+            if host in ("127.0.0.1", "localhost", "::1"):
+                return True
+            # --lan: the address of this PC that was asked, or its name
+            return lan and at_home(self.client_address[0]) and (host == self.connection.getsockname()[0] or host in NAMES)
 
         def allowed(self):
             return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), key.encode())
@@ -138,7 +168,7 @@ def handler(key):
         def do_GET(self):
             url = urlsplit(self.path)
             if not self.local():
-                return self.refuse(403, "open this page as http://127.0.0.1")
+                return self.refuse(403, "open this page with the link that \"bun-engine web\" prints")
             if url.path == "/health":
                 return self.answer(200, {"status": "ok"})
             if url.path == "/":
@@ -209,18 +239,28 @@ def follow_updates(stamp):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--port", type=int, default=ports.WEB)
     ap.add_argument("--key-file", required=True)
+    ap.add_argument("--lan", action="store_true", help="for other devices in the home network, too")
+    ap.add_argument("--state", help="as a systemd service: writes here what \"bun-engine status\" wants to know")
     a = ap.parse_args()
-    with open(a.key_file) as f:
-        key = f.read().strip()
+    key = key_of(a.key_file)
     if len(key) < 16:
         sys.exit("web: the key in %s is too short; delete the file and start again" % a.key_file)
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
 
-    server = Server(("127.0.0.1", a.port), handler(key))
+    server = Server(("0.0.0.0" if a.lan else "127.0.0.1", a.port), handler(key, a.lan))
+    if a.state:
+        with open("/proc/self/stat") as f:
+            start = int(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+        with open(a.state + ".new", "w") as f:
+            json.dump({"pid": os.getpid(), "start": start, "boot": boot, "port": a.port, "url": "http://127.0.0.1:%d" % a.port, "time": time.time(),
+                       "command": shlex.join(sys.argv), "engine": None, "service": True}, f, indent=1)
+        os.replace(a.state + ".new", a.state)
     threading.Thread(target=follow_updates, args=(os.stat(SELF).st_mtime_ns,), daemon=True).start()
     server.serve_forever()
 

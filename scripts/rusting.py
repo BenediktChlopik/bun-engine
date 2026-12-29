@@ -111,6 +111,8 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      With cards that joined by themselves it first tries each one alone, and later prompts without the CPU's help.
                      What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
                      can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
+                     RAM: it counts how often the PC waits for the SSD while a setting is measured (what was not in the RAM). A setting that is as
+                     fast and waits far less is kept; one that is faster by under 3 % and waits far more is not. Power and heat are not measured.
                      A gain, and a loss elsewhere, count only beyond what two runs of one setting differ by on this PC; another way to draft is
                      judged by writing alone. Below 24 GB of RAM the model file in huge pages is not tried (issue #48).
                      Goes through every setting of the engine and of our patches that can matter on this card. Settings that mostly change nothing
@@ -161,6 +163,8 @@ import shutil
 import socket
 import subprocess
 import sys
+
+import ports  # noqa: E402  every standard port, in one place (this folder)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binaries  # noqa: E402
@@ -428,7 +432,7 @@ def run_parser(what):
         ap.add_argument("--deepseek", action="store_true")
         ap.add_argument("--muse", action="store_true")
         ap.add_argument("--rpc", metavar="HOST:PORT")
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=ports.ENGINE)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))
     ap.add_argument("--vision", metavar="off|FILE")

@@ -52,6 +52,10 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
   <header>
     <h1>bun-engine</h1>
     <span id="problem" role="alert"></span>
+    <form id="keyform" hidden style="margin:0">
+      <label>Key (the part of the link behind #)<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+      <button type="submit" class="main">Open</button>
+    </form>
     <div id="cards" class="row"></div>
     <div id="morestate" class="dim"></div>
   </header>
@@ -99,7 +103,14 @@ pre { margin: 8px 0 0; padding: 10px; background: var(--field); border: 1px soli
 <script>
 "use strict";
 // Nothing here names a command: servers, buttons and forms are made from the tool's own table ("bun-engine help --json").
-const key = location.hash.slice(1);
+// The key comes with the link ("#...") the first time. This browser remembers it, so that later the bare address is enough.
+let key = location.hash.slice(1);
+try {
+  if (key) {
+    localStorage.setItem("bun-engine-key", key);
+    history.replaceState(null, "", location.pathname);  // not in the address bar, where a screenshot would show it
+  } else key = localStorage.getItem("bun-engine-key") || "";
+} catch (e) { /* no storage: the link with the key is needed each time */ }
 const $ = id => document.getElementById(id);
 const SHOWN_STATE = ["version", "services", "pool", "cards", "foreign"];  // of "status --json"; anything new is listed as it is
 let busy = false, spec = null, state = null, drawn = "", reader = null;
@@ -112,11 +123,16 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+function askKey() {
+  $("keyform").hidden = false;
+}
+
 async function api(path, body) {
   const options = { headers: { "X-Bun-Key": key } };
   if (body) Object.assign(options, { method: "POST", body: JSON.stringify(body), headers: { "X-Bun-Key": key, "Content-Type": "application/json" } });
   const response = await fetch(path, options);
   const value = await response.json();
+  if (response.status === 401) askKey();
   if (!response.ok) throw new Error(value.error || response.statusText);
   return value;
 }
@@ -389,15 +405,22 @@ async function refresh() {
     state = next;
     paint();
   } catch (e) {
-    $("problem").textContent = e.message.includes("fetch") ? "The web server does not answer: bun-engine web" : e.message;
+    $("problem").textContent = e.message.includes("fetch") ? "The web server does not answer: bun-engine web (always there: bun-engine web install)" : e.message;
   }
 }
 
 $("readlog").onclick = readLog;
 $("logname").onchange = readLog;
 
+$("keyform").onsubmit = event => {
+  event.preventDefault();
+  const typed = event.target.elements.key.value.trim();
+  location.hash = typed.slice(typed.indexOf("#") + 1);  // the whole link works too; the page then loads again
+};
+
 if (!key) {
-  $("problem").textContent = "The key is missing: use the link that \"bun-engine web\" prints.";
+  $("problem").textContent = "This browser does not know the key yet: open the link that \"bun-engine web\" prints, or type it here.";
+  askKey();
 } else {
   let waiting = false;
   const again = async () => {

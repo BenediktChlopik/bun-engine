@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import time
+import ports  # every standard port, in one place (this folder)
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -93,7 +94,7 @@ def main():
     argv, rest = sys.argv[1:], []
     if "-h" in argv or "--help" in argv:
         raise SystemExit(__doc__)
-    opt, dry, gpu = {"--port": 8080, "--board-port": 8081, "--board-cores": 0}, False, GPU
+    opt, dry, gpu = {"--port": ports.ENGINE, "--board-port": ports.EMBED, "--board-cores": 0}, False, GPU
     while argv:
         k = argv.pop(0)
         if k == "--":

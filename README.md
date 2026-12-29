@@ -116,7 +116,7 @@ bun-engine stop && bun-engine rusting tune --quick    # about 18 starts: finds t
 bun-engine rusting check                              # are the answers still the same?
 bun-engine start qwen && bun-engine bench             # tok/s
 bun-engine status                                     # what runs, and where. Also: logs qwen -f, stop
-bun-engine web                                        # the same as a web page
+bun-engine web                                        # the same as a web page; always there: web install
 ```
 
 **Muse as well,** one of the two loaded at a time ([step by step](#pool-qwen-muse)):
@@ -945,9 +945,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   It judges by one turn of an agent (4,000 tokens read, 500 written), so reading and writing count together, and says at the end whether **30 tok/s
   writing and 300 reading** are reached. Gains are measured twice, `--fresh` and `--quick` work [as for Strata](#7a-nvidia-gpus-with-strata).
 
-  **It looks at speed only.** A setting is dropped if writing behind a long prompt gets more than about 3 % slower, or reading 5 to 10 %. What changes the answers noticeably is told, not taken, and `rusting check`
-  compares the answers afterwards; it does not judge whether they are good. **Not measured at all:** RAM and swap (only a warning when the figures jump), power, heat, how long the engine takes to start, and whether the
-  PC stays usable meanwhile. With 16 GB of RAM the first one matters: a setting can win by a little and swap more.
+  **It looks at speed, and at the RAM** (since 29 December). A setting is dropped if writing behind a long prompt gets more than about 3 % slower, or reading 5 to 10 %. While a setting is measured the tuner also counts how
+  often the PC had to wait for the SSD because something was not in the RAM (weights dropped from the file cache, or the swap). A setting that is as fast and waits far less often is kept (less than two thirds as often,
+  and by 2,000 waits); one that is faster by under 3 % and waits far more often is not. The count is of the whole PC, so close other programs. What changes the answers noticeably is told, not taken, and `rusting check`
+  compares the answers afterwards; it does not judge whether they are good. **Not measured:** power, heat, how long the engine takes to start, and whether the PC stays usable meanwhile.
 
   **How long it takes** (changed on 29 December, after a full run on an RTX 2060 took [4 hours for 105 starts](#rtx-2060-measured) and about 95 of them changed nothing):
 
@@ -1453,11 +1454,12 @@ Three ideas from papers, each in the form that needs no training (29 December 20
 
 ```bash
 bin/bun-engine start rusting                                      # the engine, port 8080
-bin/bun-engine rusting ahead --port 8090 --files ~/project        # point the coding agent at http://127.0.0.1:8090/v1
-curl -s http://127.0.0.1:8090/ahead                               # guesses right and wrong, seconds to the first word after each
+bin/bun-engine rusting ahead --files ~/project                    # port 8091: point the coding agent at http://127.0.0.1:8091/v1
+curl -s http://127.0.0.1:8091/ahead                               # guesses right and wrong, seconds to the first word after each
 ```
 
-Without `--port` it takes 8081, which `embed` uses too: the two do not run together that way. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
+It listens on this PC only, answers no web page of another site and passes only the API on ([why](#security)). [`diet`](#chats-without-an-end) reads ahead in its own way (the next, shortened version of the chat): use one of the two in
+front of an engine; the two behind each other are not tried. `rusting ahead` guesses only two things: a file inside `--files`, shown the way the program showed two files before, and a tool that has so far answered the same when asked the same. A request of the program ends the reading at once.
 A wrong guess is not free: the engine may have to read a part of the chat again. With fewer than half of the last 8 guesses right it pauses for 20 tool calls. Only `/v1/chat/completions`; the Messages API passes through unread.
 It helps only where the tool or the program takes longer than a moment; a file that is read within milliseconds leaves nothing to gain.
 
@@ -2064,15 +2066,16 @@ bun-engine stop                       # check: "muse   stopped"
 |---|---|
 | `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there |
 | `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
-| `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too |
+| `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `web [--port N]` | the web page, port 8090 |
+| `web install [--port N] [--lan]`, `web uninstall` | the web page as a [systemd service](#always-there-the-dashboard-as-a-systemd-service): always there; `--lan`: for the phone, too |
 | `help [NAME]`, `help --json` | all commands, or more about one; `--json` is what the web page is built from |
 | `strata`, `muse`, `run`, `cluster`, `download`, `build...`, `bench`, `measure`, ... | run in this terminal; `help` lists them all |
 
 `muse` and `qwen` both use port 8080: run one of them, or give the second `--port`. State, logs and the web page's key are in `runs/cli/`.
-Nothing starts by itself after a reboot.
+Nothing starts by itself after a reboot, except the web page after [`web install`](#always-there-the-dashboard-as-a-systemd-service).
 
 **Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. The page shows the servers, the pool and the logs, and its buttons run
 the commands above. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
@@ -2884,6 +2887,7 @@ Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`
 ```bash
 bun-engine web                    # prints the link: http://127.0.0.1:8090/#...
 bun-engine stop web
+bun-engine web install            # always there, under the same address
 ```
 
 ![The dashboard: the servers, the pool with Qwen4, a copy of it and Muse, the last command and a log](docs/media/web-ui.png)
@@ -2896,8 +2900,34 @@ bun-engine stop web
 - **Card pools:** name a group of cards and use it for models.
 - **Below:** the hardware report, what the last command answered, and the logs.
 - **Updates with the tool:** the page is built from the command table of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
-- **This PC only.** From another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link.
-- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on.
+- **This PC only,** unless you install it with `--lan`. From another one: `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there, then the same link.
+- The part after `#` is the key: whoever has the link can start and stop servers and set their options. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
+
+#### Always there: the dashboard as a systemd service
+
+```bash
+bin/bun-engine web install              # this PC only: http://127.0.0.1:8090
+bin/bun-engine web install --lan        # also for the phone: http://THIS-PC:8090, with a QR code of the link
+bin/bun-engine web                      # the link again
+bin/bun-engine web uninstall
+```
+
+No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine-web.service`; `web install --dry-run` shows it). Port and key stay the same.
+
+- **It comes back by itself** after a crash and when you log in. Already when the PC starts: `sudo loginctl enable-linger $USER`; the command tries it and says if it is still missing.
+- **The models are independent of it.** What you start from the page keeps running when the page restarts or crashes. A plain `stop` ends the models and leaves the page; `stop web` ends the page until the next start.
+- **It starts models with the settings of the shell in which you installed it** (`PATH`, `CARDS`, `CUDA_PATH`, ...). Changed something, or updated Python or CUDA? Run `web install` again, with `--lan` if you had it.
+- **NixOS:** run it inside `nix-shell shell-rusting.nix`; the packages of that shell are then kept from the garbage collection. For the start without a login put this into `configuration.nix`,
+  because otherwise a rebuild takes it away again if your `system.stateVersion` is [older than 25.11](https://code.ornl.gov/nix/nixpkgs/-/commit/7e0a5a65f4c64acfd6507e7110e6dc6c48232fc0):
+
+  ```nix
+  users.users.YOU.linger = true;
+  networking.firewall.allowedTCPPorts = [ 8090 ];   # only with --lan
+  ```
+
+- **`--lan`:** only private addresses and a VPN such as Tailscale get in, and only with the key. But the connection is **not encrypted**: use it in your own network only. Other firewalls:
+  `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`. So that the address stays the same, let your router always give this PC the same one.
+- **Checked** on 29 December 2026 with a real systemd 255 (Ubuntu, a user of its own, a stand-in as the model): crash, restart, update, another port, uninstall; the page in Chrome at the size of a phone. **Not checked:** NixOS, a restart of the PC, a real phone.
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
@@ -3135,6 +3165,8 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
 **Still open, by what it could bring:**
+
+Ten more, found in our code and settings on 29 December, ranked, with places in the code and how to test them: [report, in German](<reports/Neue Optimierungen für bun engine.md>). Nothing of it is built or was run on a card.
 
 1. The first run of [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs) on the two PCs, with UD-IQ3_XXS or with the [abliterated GSQ-RCO IQ3_XXS](#abliterated) (15.5 GB, built on 29 December, never run). With 16 GB in
    both PCs this is the first thing to try. A download for ISTA's own GSQ-RCO IQ3_XXS, the same size without the changed weights, is still missing.
@@ -5434,7 +5466,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure rusting rusting_cluster qwen4_files rusting_kernels read_ahead ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools share cli lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups; do python3 tests/bantam/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
@@ -5445,6 +5477,26 @@ python3 tests/bantam/lora_check.py --llama /path/llama.cpp   # the whole LoRA ch
 
 </details>
 
+## 🔒 Security
+
+<a id="security"></a>A review of our own code on 29 December 2026: the servers, the commands they start, downloads, keys and the GitHub job. **Not reviewed:** the inside of the engines (Rust, C++, the llama.cpp patches), the FPGA code and known faults
+of the packages we use. Nothing was attacked for real; the findings come from reading the code and from stand-ins.
+
+| Found | What it allowed | State |
+|---|---|---|
+| `rusting ahead` and `diet` passed everything on to the engine as if it came from the PC itself | a web page of another site (under a name that points at 127.0.0.1), or with `diet` on the network anyone with a user's key, reached what RustingStrata keeps for its owner: saved chats, a chat's files, MCP tools, commands in its Docker sandbox | **fixed:** only the API goes on (`/v1/...`, `/health`, `/props`), marked as forwarded |
+| Servers of ours without a key (they listen on this PC only) did not look at where a request came from | a web page could keep the model busy and, with such a name, read its answers | **fixed** for the gate of `serve`, the pool, `share`, `diet` and `rusting ahead`: the `Host` has to be this PC and an `Origin` too. `BUN_ENGINE_ALLOWED_HOSTS=name,name` adds names |
+| A compiled engine was taken through SSH from every PC whose address is in the pool file | whoever controls such a PC runs a program here | **fixed:** only from a PC you named in `cluster --rusting PC`, which then counts as yours. `BUN_ENGINE_TAKE_BUILDS=0`: from nobody |
+| `bun-engine-server` (our own engine) let every web page read its answers and had no key unless one was set | a web page used the model and could stop the server | **fixed** by another session the same day ([patch 06](patches/tritfabric/06-server-access.patch) of TritFabric): `Host` and `Origin` are checked, no CORS header unless asked for, the shutdown is guarded |
+| The quality benchmark ran code that the model wrote with your rights, in a folder of its own only | a bad answer could delete or send your files | **fixed** by another session the same day: `grade` runs it in a `bubblewrap` jail without network, which sees only Python and writes only to one folder, with limits. Without `bwrap` it stops, unless you give `--no-jail` |
+| The pool talks to servers on other PCs through plain `http` | keys and chats can be read in that network | **told at the start,** with the way through an SSH tunnel; `https` addresses work. Not encrypted by us |
+| The GitHub job named its actions by a version that can be moved | a changed action would run with the job's rights | **fixed:** exact commits |
+| Logs of a tester in `logs/` held the addresses of his home network | little; the repository is private | **masked** (`lan-1` ...); the history keeps them |
+
+What stays as it is, by design: an engine opened with `Q4_HOST=0.0.0.0` has **no key and no encryption** (trusted LAN only; the gates with keys are `serve`, the pool and `share`). The web page with `--lan` asks for its key, but the key
+crosses the home network unencrypted, and with it servers can be started and stopped. In order were: the web page on this PC (key, `Host` check, no foreign scripts), the downloads (all with a checksum), the files of the keys
+(readable by you only), two PCs as one model (everything through SSH) and the rights of the GitHub job; a search for keys in the files and the history found none.
+
 ## 🆕 Updates
 
 <details>
@@ -5454,6 +5506,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ### 2026-12-29
 
+- **Security review, and what it found is closed or named** ([table](#security)): a web page of another site could reach the engine's owner pages through `rusting ahead` or `diet` (fixed), the servers without a key now turn such pages away,
+  a compiled engine is taken only from a PC you named, the GitHub job's actions are pinned. `bun-engine-server` got the same rule from another session. The quality benchmark now runs a model's code in a jail, from that session too. `rusting ahead` moved to port 8091.
 - **Tidied up, nothing behaves differently:** `scripts/pools.py` in small parts (its longest function had 224 lines, now 56), compared with the old one on 60,000 configurations, 60,000 requests and 3,000 runs with a changing file, all made up.
 **Engine and speed**
 
@@ -5478,6 +5532,10 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[A program that hangs up leaves the queue](#a-program-hangs-up)**, and its prompt is not read to the end (patch 39). Simulated.
 - **[What embeddings bring for better answers, and what JEPA does not](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not).**
 
+**Dashboard**
+
+- **[As a systemd service](#always-there-the-dashboard-as-a-systemd-service):** `bun-engine web install`, always under the same address, also after a crash or a restart of the PC; `--lan` for the phone, with a QR code. A browser remembers the key.
+
 **Several PCs and cards**
 
 - **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (patch 38): calculated 42 instead of 39 tok/s. **[Pictures on two PCs](#pictures-on-two-pcs)** (patch 48). Simulated.
@@ -5485,11 +5543,92 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[One build for all PCs](#one-build-for-all-pcs):** one compiles, the others fetch it through SSH.
 - **[`--model abliterated`](#abliterated)**, 15.5 GB, on one PC or two. **`Q4_HOST=0.0.0.0`** no longer answers 403 in the LAN ([#46](https://github.com/BenediktChlopik/bun-engine/issues/46), checked on the real server).
 
+**Security**
+
+- **Own engine's server:** a web page open in a browser on the same PC could use the model, read the answers and stop `bun-engine-server`. Not any more ([who may use it](docs/server.md#who-may-use-it)): other PCs now need
+  `API_KEY`, a page needs `--cors-origin`. After an update: `build-host`. The request handling was tested, not a run with the real model.
+- **Quality benchmark:** `run_quality_bench.py grade` ran the code that a model wrote with all your rights and with network. Now in a `bubblewrap` jail (`sudo apt install bubblewrap`, in `shell.nix` already);
+  without it `grade` stops, unless `--no-jail` is given ([more](reports/quality-benchmarks.md#8-reproduce)). Tested with all 164 HumanEval+ tasks.
+
 **Research and docs**
 
 - **[StepJEPA repaired](research_notes/stepjepa/README.md#29-december-a-fault-found)** (thinking in vectors): 100 / 80 / 42 % right with 1 / 2 / 3 steps instead of 32 / 26 / 29 %, one seed, a tiny model. The comparison is the last step of `rusting tune`.
 - **[What JEPA can bring here](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s.
 - **This README revised:** a first page with speeds, state and defaults, one table per question, old statements and the banner corrected, the commit lists removed. **[HANDOFF.md](HANDOFF.md)** (German) for whoever goes on here.
+- **Research: what else can be made faster** ([report, in German](<reports/Neue Optimierungen für bun engine.md>)): a look through the engine's code, our defaults, the raw logs, other engines and new papers. Most is to be had in our own code. First measure whether the SSD
+  is read while a prompt is read (`vmstat 1`), since the largest calculated gain hangs on it.
+- **[Chats without an end](#chats-without-an-end):** `start diet` is a server in front of any model that sends only the passages of a long chat that fit the question, found by the embedding model; they always fill a fixed share of the budget, and model
+  and database can be on another PC (`--on me@laptop`). `start rusting --endless` (patch 47), or `cluster --rusting me@laptop --endless`, lets a chat outgrow its window. Tried with stand-ins and on a simulated card only. After the update: `rusting build`.
+- **[Pictures with Qwen4 on two PCs](#pictures-on-two-pcs)** (patch 48): `cluster --rusting` takes photos and screenshots once the image reader is on the laptop. Simulated card only.
+- **What embeddings and JEPA can do for better answers** ([overview with sources](#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)): search by meaning is the most promising, JEPA losses the least. Also written down: `rusting tune`
+  looks at speed only, not at RAM, swap or power. Documentation only.
+- **No pause of minutes when earlier thinking leaves a chat** ([what happens and what helps](#dropped-thinking), RustingStrata [patch 44](RUSTING_PATCHES.md), set by `rusting run` for Qwen4): the engine keeps the state behind your last message and
+  reads the shorter chat while you read the answer. New: `start rusting --drop-thinking`, which saves the window. With the default nothing changes: the thinking stays and is not read again. **Run on a simulated card only.** After the update: `rusting build`.
+- **Research: thinking that leaves a chat** ([report, in German](<reports/Erhaltenes Denken ohne Neulesen.md>)): papers and code of other engines, and the likely cause of the long pauses in [issue #48](#gtx-1660-server-day).
+- **Thinking in vectors (StepJEPA): a fault of ours found,** and the comparison is now the last step of `rusting tune` (alone: `rusting tune --jepa`). Repaired and from a model that already reasons in writing, it solves 100 / 80 / 42 % of
+  tasks with 1 / 2 / 3 steps instead of 32 / 26 / 29 % ([numbers](research_notes/stepjepa/README.md#29-december-a-fault-found)). **One seed, a tiny model;** three seeds are still to be run. It changes nothing for Qwen4 yet.
+- **RustingStrata notices [replies that go in circles](#replies-that-go-in-circles)** (patch 43): repeated text, also nearly the same, and an agent that makes the same call for the same result. By default only counted (`logs --day`);
+  `--loop-guard act` or `redraw` does something about it. Also `--count-term`, a penalty for loops of short lines. **Compiled and unit-tested, never run on a card.**
+- **Research: papers against loops** ([report, in German](<reports/Anti Loop Papers für Inference Engines.md>)): words repeated, thinking in circles, agents that repeat a step. Advice: detect and then act, instead of penalties all the time.
+  Built the same day, see above. **No paper measured Qwen4 in IQ3_XXS.**
+- **[Early exit, a router that knows the card, reading while a tool runs](#early-exit-router-reading-ahead-what-works-without-training),** each without training: `rusting run --draft-skip 20-35` drafts without the middle layers (answers stay),
+  `STRATA_ROUTE_NEAR=1.5,2` prefers experts on the card but keeps the model's two strongest (answers change), `rusting ahead` lets the engine read a tool's result before the program sends it. `rusting tune` tries the first and tells the second.
+  Compiled and checked with stand-ins only, **never run with the real engine or on a card.**
+- **[DFlash2 for Qwen4](#rusting-dflash)** in `rusting run --dflash` and `rusting tune`, and patch 46: its window takes 11 MB of the card instead of 0.7 GB at 256K. Simulated only, no speed measured.
+- **JEPA: [what it can bring here and what not](#was-jepa-hier-bringen-kann-und-was-nicht-recherchiert-am-29-dezember-2026)** (German): nothing for tok/s, two small tests are worth it. Our prototype has four ideas of [jepa.cpp](https://github.com/aselimc/jepa.cpp) now, among them
+  [`plan`](research_notes/jepa_vla/README.md#bringing-the-arm-to-a-picture): the arm goes to what a picture shows.
+- **An RTX 3060 beside the GTX 1660 and the RTX 2060 in the RustingStrata pool,** [in one PC](#rusting-three-cards) or [in three](#rusting-three-pcs): the pool measures how fast each card reads and writes and gives the faster one more
+  chats; a PC whose card is taken by a game is skipped, and an answer that breaks off there goes on at the next one; `pool mode per-card --engine rusting` adds the name `all`; one model over all three keeps its window on the cards. Never run on three cards.
+- **`rusting tune` decides about Strata's draft rule** ([patch 40](#strata-for-the-3060)): 3 drafts while the draft layer is 50, 80 or 30 % sure, with `--quick` only 50, and 50 again at the end of a full run. If this card writes faster with it,
+  `start rusting` uses it by itself. Checked with made-up speeds only; no tuner run yet.
+- **From Strata for the RTX 3060** ([what we looked at](#strata-for-the-3060)): up to 3 drafts while the draft layer is sure (patch 40, `--draft-min-p`). Compiled and unit-tested, **not measured on a card.**
+- **[`--model abliterated`](#abliterated):** SC117's abliterated Qwen4 (GSQ-RCO IQ3_XXS, 15.5 GB, Apache 2.0) for RustingStrata, on one PC or as one model on two. `cluster --rusting me@laptop --model abliterated --download`
+  fetches it on the laptop, checks its checksum and puts the n-gram table beside it. `--model NAME` also takes any Unsloth quant. Fixed on the way: in `cluster --rusting` the server could not open a model whose
+  n-gram table is a link, as every `download UD-...` stores it. **Checked with stand-ins only: no download, no engine and no second PC ran.**
+- **[A day of a coding agent on the GTX 1660, from the raw logs](#gtx-1660-server-day)** ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), gredo11dev; Strata, 31 GiB of RAM): 79 % of the time was reading prompts. Prompts of two pieces or more were read at 146 tok/s,
+  shorter ones at 303; eleven times a chat fell back to its first 16,896 tokens; eleven requests were ended while they were read. **`bin/bun-engine logs --day`** counts the same for your own log, with Strata and RustingStrata.
+- **Strata, from that log** ([what `strata run` sets](#strata-chat-cache); **not run on a card**): a GTX 16 reads long prompts piece by piece too, and a chat that its program changed goes on near the change (Strata's own options,
+  same RAM, `--chat-cache plain` leaves them out). `strata tune` tries the other way of reading on small cards.
+- **[`rusting load`](#hardware-load) tells what the CPU really computes** (RustingStrata [patch 41](RUSTING_PATCHES.md), `STRATA_CPU_STATS=1`, set by `rusting run`): the engine counts the seconds in which the CPU computed experts, for tokens and for prompts, and
+  `rusting load` prints their share as "CPU work". `htop` shows 100 % either way, because waiting for the card looks like work there. Run with a tiny model on a simulated card. After the update: `rusting build`.
+- **`rusting tune` judges by what the PC's figures jump by** ([single tries of the RTX 2060](#rtx-2060-measured)): a gain and a loss count only beyond what two runs of one setting differ by, and another way to draft is judged by
+  writing. The laptop's run had not kept two drafts (41.4 against 36.0 tok/s), SpecFit (43.0) and prompts layer by layer (a long prompt at 531 against 416 tok/s). Below 24 GB of RAM the model file in huge pages is not tried
+  any more (8.5 tok/s there). Checked with stand-ins.
+- **[Is the hardware always fully used?](#hardware-load) No:** one chat uses about 28 % of what the PC can write (measured on a user's RTX 2060: 36 tok/s alone, 129 with eight chats), because a token passes 40 layers one
+  after the other and card and CPU take turns. `nvidia-smi` and `htop` show 100 % all the same, since both wait in a loop. **Changed:** while a prompt is read the CPU now computes a part of the experts (`--prefill-cpu`
+  by itself below 24 GB; `--no-prefill-cpu`), and a free second card of the PC joins by itself (`--gpu N`: one). `rusting tune` measures both against the old way. New: `bin/bun-engine rusting load` shows in a
+  minute or two how busy card and CPU are with a running server. **Checked without a card only.** Settings of an earlier `rusting tune` were measured without both: `rusting tune --quick` measures again.
+- **[`rusting tune` is shorter, and a stopped run is not lost](#rustingstrata-the-third-engine).** A full run on an RTX 2060 had taken 4 hours for 105 starts. Now settings that mostly change nothing share a start
+  (about 75 starts instead of 110 on a 6 GB card), the settings for one chat are written after about 57 of them, every gain is written at once, and `--minutes N` stops by itself.
+  New in it: prompt pieces of 1024 and 2048 tokens in a buffer of their own, a second build for every CPU (`rusting build --any-cpu`), which part of reading takes the time, and `--shelf` after
+  a restart. Fixed: a setting tried behind the 22,500-token prompt was skipped behind the 120,000-token one. **Checked with a stand-in engine only.**
+- **[Where the time goes](#bottlenecks):** the bottlenecks of a 6 GB card with 16 GB of RAM in order, with what is known about each, what removes it and what is still open. Both PCs of the tester are planned with
+  16 GB now, the server with the GTX 1660 too: its measured speeds had 31 GiB and do not carry over, and the RAM comes first in the list. With less than 24 GB `rusting tune` starts from the bigger prompt pieces.
+- **`bin/bun-engine hardware`** also names video memory that is in use before a model is loaded, and an IOMMU that translates every copy to the card (elsewhere 30 % slower reading).
+  Both tuners print the limits it finds before their first start.
+- **16 GB of RAM:** `start rusting` works out how much of the model file stays in RAM. Where that leaves little, chats put aside get less than 2 GB (`--cache-ram`), and a line `ram     :` says
+  what helps. On a laptop with 15.4 GiB, 4 to 5 GiB of swap were in use during the tuning (#45). The figures are estimates.
+- **[A program that hangs up leaves the queue](#a-program-hangs-up)** (RustingStrata [patch 39](RUSTING_PATCHES.md)): its request goes within half a second, and its prompt is no longer read to the end while others wait. A second try goes on where the first one stopped.
+  A PC that disappears counts as gone after two minutes. The pool and `serve` now pass a hang-up on to every engine. `start rusting` sets it. **Tried on a simulated card only.** After the update: `rusting build`.
+- **Plan, papers and forks tidied up:** finished items are deleted from the [plan](#-plan), and ✅ marks what is built among the [papers](#papers-and-their-state) and [forks](#-forks-that-may-be-faster-strata-and-llamacpp).
+- **[One chat keeps both PCs busy](#one-chat-on-two-pcs)** (RustingStrata [patch 38](RUSTING_PATCHES.md)): in `cluster --rusting --users 1` the server computes a guessed next token while the laptop computes the one before. Calculated 42 instead of 39 tok/s.
+  **Checked on a simulated card only.** After the update: `rusting build`.
+- **[One build for all PCs](#one-build-for-all-pcs):** `rusting build` and `build` take the engine from another PC of the pool if it has this version, else compile it once and hand it to the others, through SSH. Starts fetch it
+  too. **Checked with stand-ins only,** never between two PCs or with a real engine.
+- **[What was read stays on the SSD](#chats-on-the-ssd)** (RustingStrata [patch 37](RUSTING_PATCHES.md)): `start rusting --shelf 8`. After a restart or another model in between, a chat of 30,000 tokens is there again in about a second instead of 1.5 to 3 minutes
+  (calculated). New text is read as fast as before. Off unless asked. **In the engine it is only compiled, never run.** After the update: `rusting build`.
+- **[HANDOFF.md](HANDOFF.md)** (German): what is measured, what has never run, the next steps and the traps, for whoever goes on here. State of 01:00.
+- **[Raw logs](logs/2026-12-29/INDEX.md)** of gredo11dev's three PCs (builds, tuning, servers, the 190K test), 3.7 MB.
+- **[Pool speeds](#pool-speed)** now show RustingStrata, the pool's standard engine, instead of llama.cpp. Only runs of the engine by others; Muse and several cards are not measured.
+- **[RustingStrata is the standard engine everywhere](#which-engine-start-takes)** (before: Strata for Qwen4, llama.cpp for Muse): `start qwen`, `start muse`, `start share`, `get`, `bench qwen --tune` and the [pool](#pool-engines).
+  It needs `rusting build` once, no `strata setup`. **`--llama`** is the switch for llama.cpp: `start qwen --llama`, `start muse --llama`, `start pool --llama`, `pool add ... --llama`, `pool mode ... --llama`.
+  `--engine strata` keeps Strata. Pool files you already have keep their engine. **[Muse on RustingStrata](#rusting-muse) is new and has never run, not even with a small model;** the pool part was tried with
+  stand-in servers, the rest is untested.
+- **[First numbers from an RTX 2060](#rtx-2060-measured)** (#45, gredo11dev): RustingStrata with our patches writes 36 and reads 275 tok/s at 256K. `measure rusting` now uses the tuned window; `rusting tune` looks at drafts again at the end
+  (this part has not been run yet).
+- **`Q4_HOST=0.0.0.0` opens RustingStrata to the network** (#46): no `403 bad Host header` any more for this PC's own names and addresses, also with `cluster --deepseek`. Checked on the real server: 403 before, 200 after, and a foreign name still gets 403.
+- **Strata's "reading the prompt" moves on inside a piece** (#43, [patch 10](patches/strata/README.md)): no more 30 s that look like a hang. The speed is the same.
+- **llama.cpp moved to `fb89eb95f8`** (#42): seven of our 16 patches carried over. The 14 CUDA files with our changes compile with CUDA 13.1 for GTX 16/RTX 20 and RTX 30, and our IQ3 kernel gives the same bits. A whole build was stopped after 183 of 219 steps, without an error so far: **not linked, not run, speed not measured.**
 
 ### 2026-12-28
 

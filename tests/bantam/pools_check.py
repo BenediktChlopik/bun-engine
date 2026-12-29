@@ -305,6 +305,10 @@ def there(port):
     return server
 
 
+note = pools.plain_http("far", "192.168.1.20", 8080, "k")
+check("a server on another PC without encryption: said, with the way through SSH", "its key and the chats" in note and "ssh -N -L 8080:127.0.0.1:8080 192.168.1.20" in note
+      and "the chats can be read" in pools.plain_http("far", "192.168.1.20", 8080, ""), note)
+
 with tempfile.TemporaryDirectory() as tmp:
     path, port, far = tmp + "/pools.json", pools.users.free_port(), pools.users.free_port()
     with open(path, "w") as f:

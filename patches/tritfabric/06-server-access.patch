@@ -1,0 +1,595 @@
+bun-engine: who may use bun-engine-server (host/src/server/access.hpp). Written here on 29 December 2026 after a review found that every answer
+carried "Access-Control-Allow-Origin: *" and every preflight was allowed: any web page open on the same PC could run the model, read the answers
+and stop the server with POST /admin/shutdown.
+
+Always on: without --api-key only requests are served whose Host is this PC (127.0.0.1, localhost, [::1], the --host address) and that carry no
+foreign Origin (the rule of users.this_pc() in scripts/users.py, BUN_ENGINE_ALLOWED_HOSTS adds names); shutdown never takes a request with
+an Origin and wants the key if there is one; the key is compared in constant time; no CORS header. Switch: --cors-origin ORIGIN names the one page that may use the server from a browser.
+Test: test_server_access (no model needed).
+
+diff --git a/host/CMakeLists.txt b/host/CMakeLists.txt
+index b668782a63c169be5c5779e87df712b1bc0392ae..c1adc2d23bf4dbc68e3df28d68ead83cb19a5f2e 100644
+--- a/host/CMakeLists.txt
++++ b/host/CMakeLists.txt
+@@ -438,6 +438,7 @@ endforeach()
+ # (reasoning efforts, XML tool calls), sampling + lossless n-gram speculation, and the three-layer prefix reuse
+ # (live state, RAM recurrent checkpoints, size-bounded disk snapshot cache). Started by scripts/start_server.ps1.
+ add_library(tritfabric_server_lib STATIC
++    src/server/access.cpp
+     src/server/chat_template.cpp
+     src/server/prefix_cache.cpp
+     src/server/http.cpp
+@@ -476,6 +477,10 @@ target_compile_definitions(test_server_chat PRIVATE
+     "TRITFABRIC_TEST_TMP=\"${CMAKE_BINARY_DIR}/test-server-chat\""
+ )
+ add_test(NAME server_chat COMMAND test_server_chat)
++# who may use the server (key, Host, Origin, shutdown), over a real socket; needs no model
++add_executable(test_server_access tests/test_server_access.cpp)
++target_link_libraries(test_server_access PRIVATE tritfabric_server_lib)
++add_test(NAME server_access COMMAND test_server_access)
+ set_tests_properties(server_chat PROPERTIES TIMEOUT 600)
+ 
+ add_executable(fpga_gate_g4_verify
+@@ -560,7 +565,7 @@ if (TRITFABRIC_PGO_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+     set(_tf_pgo_untrained
+         test_toolchain_smoke test_gguf_and_pool test_layer_oracle test_qsa_kernels test_ptq1_xbyak
+         test_trunk_xbyak bench_qsa_kernels test_snapshot_and_spec fpga_pack_weights fpga_export_golden
+-        test_fpga_packer fpga_gate_g4_verify test_fpga1768_backend tritfabric_server test_server_chat)
++        test_fpga_packer fpga_gate_g4_verify test_fpga1768_backend tritfabric_server test_server_chat test_server_access)
+     if (TRITFABRIC_BUILD_ORACLE_TOOLS)
+         list(APPEND _tf_pgo_untrained oracle_dumper)
+     endif()
+@@ -570,7 +575,7 @@ if (TRITFABRIC_PGO_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+     # The FPGA libraries (WP-2.1 packers, WP-3.1a transport / ring / backend / Gate G4) never run in
+     # the PGO training workload, so their files have no profile records at all.
+     # ... and neither do the server sources or the vision tower
+-    foreach(_t tritfabric_fpga tritfabric_fpga1768 tritfabric_server_lib tritfabric_server test_server_chat
++    foreach(_t tritfabric_fpga tritfabric_fpga1768 tritfabric_server_lib tritfabric_server test_server_chat test_server_access
+                tritfabric_vision test_vision)
+         target_compile_options(${_t} PRIVATE -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
+     endforeach()
+diff --git a/host/src/server/access.cpp b/host/src/server/access.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..212c7de342924cf9e83b009630b5e9b43af484b2
+--- /dev/null
++++ b/host/src/server/access.cpp
+@@ -0,0 +1,116 @@
++// bun-engine — who may use bun-engine-server. See access.hpp.
++#include "access.hpp"
++
++namespace tritfabric::srv {
++
++namespace {
++
++std::string lower(std::string_view s) {
++    std::string out(s);
++    for (char& c : out)
++        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
++    return out;
++}
++
++// "name:port", "[::1]:port", "name" -> the name without port and brackets, lower case; "" if it is none of these
++std::string host_name(std::string_view host) {
++    std::string_view name = host, port;
++    if (!host.empty() && host.front() == '[') {
++        const size_t end = host.find(']');
++        if (end == std::string_view::npos) return "";
++        name = host.substr(1, end - 1);
++        port = host.substr(end + 1);
++    } else if (const size_t colon = host.find(':'); colon != std::string_view::npos) {
++        name = host.substr(0, colon);
++        port = host.substr(colon);
++    }
++    if (!port.empty() && (port.front() != ':' || port.find_first_not_of("0123456789", 1) != std::string_view::npos)) return "";
++    while (!name.empty() && name.back() == '.') name.remove_suffix(1);
++    return lower(name);
++}
++
++bool key_given(const HttpRequest& req, const std::string& key) {
++    bool ok = false;
++    if (const std::string* a = req.header("authorization"); a && a->size() > 7 && lower(a->substr(0, 7)) == "bearer ")
++        ok = same_secret(std::string_view(*a).substr(7), key);
++    if (const std::string* x = req.header("x-api-key")) ok = same_secret(*x, key) || ok;
++    return ok;
++}
++
++}  // namespace
++
++bool same_secret(std::string_view given, std::string_view key) {
++    if (key.empty()) return false;
++    volatile unsigned char differs = given.size() != key.size();
++    for (size_t i = 0; i < given.size(); ++i)
++        differs = static_cast<unsigned char>(differs | (static_cast<unsigned char>(given[i]) ^ static_cast<unsigned char>(key[i % key.size()])));
++    return differs == 0;
++}
++
++bool valid_origin(std::string_view origin) {
++    const size_t scheme = origin.substr(0, 7) == "http://" ? 7 : origin.substr(0, 8) == "https://" ? 8 : 0;
++    if (!scheme) return false;
++    const std::string_view host = origin.substr(scheme);
++    for (const char c : host)
++        if (c <= ' ' || c > '~' || c == '/' || c == '*' || c == '?' || c == '#' || c == '@' || c == ',') return false;
++    return !host_name(host).empty();
++}
++
++bool host_is_this_pc(std::string_view host, const AccessRules& rules) {
++    const std::string name = host_name(host);
++    if (name.empty()) return false;
++    if (name == "127.0.0.1" || name == "localhost" || name == "::1") return true;
++    for (std::string_view more = rules.more_hosts; !more.empty();) {
++        const size_t comma = more.find(',');
++        std::string_view one = more.substr(0, comma);
++        while (!one.empty() && one.front() == ' ') one.remove_prefix(1);
++        while (!one.empty() && one.back() == ' ') one.remove_suffix(1);
++        if (name == lower(one)) return true;
++        more = comma == std::string_view::npos ? std::string_view{} : more.substr(comma + 1);
++    }
++    std::string_view bound_host = rules.bound_host;
++    if (bound_host.size() > 1 && bound_host.front() == '[' && bound_host.back() == ']') bound_host = bound_host.substr(1, bound_host.size() - 2);
++    return name == lower(bound_host);
++}
++
++std::string endpoint(const HttpRequest& req) {
++    std::string path = req.path;
++    while (path.size() > 1 && path.back() == '/') path.pop_back();
++    return path;
++}
++
++Refusal check_access(const AccessRules& rules, const HttpRequest& req, HttpResponse& res) {
++    const std::string* origin = req.header("origin");
++    const bool named = origin && !rules.cors_origin.empty() && lower(*origin) == lower(rules.cors_origin);
++    if (!rules.cors_origin.empty()) res.add_header("Vary", "Origin");
++
++    if (rules.api_key.empty()) {
++        const std::string* host = req.header("host");  // none at all: an old program, not a browser
++        if (host && !host_is_this_pc(*host, rules))
++            return {403, "Without --api-key only requests to 127.0.0.1, localhost or the address of --host are served (BUN_ENGINE_ALLOWED_HOSTS: further names).", "host_not_allowed"};
++        if (origin && !named && !(valid_origin(*origin) && host_is_this_pc(std::string_view(*origin).substr(origin->find("//") + 2), rules)))
++            return {403, "Web pages of another origin are not served (--cors-origin names one that is).", "origin_not_allowed"};
++    }
++    if (named) res.add_header("Access-Control-Allow-Origin", *origin);
++    if (req.method == "OPTIONS") {
++        if (!named) return {403, "Web pages of another origin are not served (--cors-origin names one that is).", "origin_not_allowed"};
++        res.add_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
++        res.add_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key");
++        res.add_header("Access-Control-Max-Age", "86400");
++        return {};
++    }
++    if (!rules.api_key.empty()) {
++        const std::string path = endpoint(req);
++        const bool open = req.method == "GET" && (path == "/health" || path == "/v1/health" || path == "/");
++        if (!open && !key_given(req, rules.api_key)) return {401, "Invalid or missing API key.", "invalid_api_key"};
++    }
++    return {};
++}
++
++Refusal check_shutdown(const HttpRequest& req) {
++    if (!req.loopback) return {403, "shutdown is only accepted from this machine", ""};
++    if (req.header("origin")) return {403, "shutdown is not accepted from a web page", "origin_not_allowed"};
++    return {};
++}
++
++}  // namespace tritfabric::srv
+diff --git a/host/src/server/access.hpp b/host/src/server/access.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f498c94cab233f9f37f327a7cd5b79875d18282d
+--- /dev/null
++++ b/host/src/server/access.hpp
+@@ -0,0 +1,48 @@
++// bun-engine — who may use bun-engine-server. No engine in here: tests/test_server_access.cpp runs it behind a real HttpServer.
++//
++// A web page in a browser on this PC can send requests to 127.0.0.1 too. What gives it away: the browser adds its Origin, and a
++// page that points its own name at 127.0.0.1 (DNS rebinding) comes with that name as Host. So without a key only requests are served
++// whose Host is this PC and that carry no foreign Origin: the rule of users.this_pc() in bun-engine's scripts/users.py. With a key the key decides. No page may read an answer unless
++// --cors-origin names it.
++#pragma once
++
++#include <string>
++#include <string_view>
++
++#include "http.hpp"
++
++namespace tritfabric::srv {
++
++struct AccessRules {
++    std::string api_key;      // empty = none
++    std::string bound_host;   // --host
++    std::string more_hosts;   // BUN_ENGINE_ALLOWED_HOSTS=name,name: further names of this PC, for a tunnel or a container
++    std::string cors_origin;  // --cors-origin; empty = no page of another origin
++};
++
++struct Refusal {
++    int status = 0;  // 0 = the request may go on
++    std::string message;
++    std::string code;
++    explicit operator bool() const { return status != 0; }
++};
++
++// Compares every byte of what was given, whether or not one differs: the time tells nothing about the key.
++bool same_secret(std::string_view given, std::string_view key);
++
++// "http://name[:port]" or "https://...", as a browser sends it: no path, no "*", no "null".
++bool valid_origin(std::string_view origin);
++
++// "name[:port]" is this PC: 127.0.0.1, localhost, [::1], the address the server listens on or one of more_hosts; any port.
++bool host_is_this_pc(std::string_view host, const AccessRules& rules);
++
++// Adds the CORS headers for the page of --cors-origin, and says whether the request may go on. Asks for the key except at /health.
++Refusal check_access(const AccessRules& rules, const HttpRequest& req, HttpResponse& res);
++
++// Further conditions of POST /admin/shutdown, after check_access(): from this machine, and never from a web page.
++Refusal check_shutdown(const HttpRequest& req);
++
++// req.path without the slashes at its end
++std::string endpoint(const HttpRequest& req);
++
++}  // namespace tritfabric::srv
+diff --git a/host/src/server/http.cpp b/host/src/server/http.cpp
+index e1048c7efc63490367aecea07594173fa981f514..8f408a23b3e1fdc2c9f9a2964e247cac103c5d0b 100644
+--- a/host/src/server/http.cpp
++++ b/host/src/server/http.cpp
+@@ -122,7 +122,6 @@ void HttpResponse::send(int status, std::string_view content_type, std::string_v
+     std::string h = "HTTP/1.1 " + std::to_string(status) + " " + http_status_text(status) + "\r\n";
+     if (!content_type.empty()) h.append("Content-Type: ").append(content_type).append("\r\n");
+     h += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+-    h += "Access-Control-Allow-Origin: *\r\n";
+     h += extra_headers_;
+     h += "\r\n";
+     h.append(body);
+@@ -135,7 +134,7 @@ bool HttpResponse::begin_stream(std::string_view content_type) {
+     streaming_ = true;
+     std::string h = "HTTP/1.1 200 OK\r\n";
+     h.append("Content-Type: ").append(content_type).append("\r\n");
+-    h += "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nAccess-Control-Allow-Origin: *\r\nX-Accel-Buffering: no\r\n";
++    h += "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nX-Accel-Buffering: no\r\n";
+     h += extra_headers_;
+     h += "\r\n";
+     return send_all(h.data(), h.size());
+diff --git a/host/src/server/server_main.cpp b/host/src/server/server_main.cpp
+index f72841e75c8c05ac54f3d86f50920ee025ef86ea..cc9310bb907c25259341cf98ab0617e16e051d8b 100644
+--- a/host/src/server/server_main.cpp
++++ b/host/src/server/server_main.cpp
+@@ -1,6 +1,6 @@
+ // bun-engine — bun-engine-server.exe: OpenAI-compatible HTTP server on our own engine.
+ //
+-//   bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]
++//   bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--cors-origin ORIGIN] [--alias NAME]
+ //                     [--n-ctx 65536] [--threads 6] [--threads-prefill 12] [--chunk 512] [--spec-ngram K]
+ //                     [--reasoning-effort off|low|high|xhigh] [--temp T] [--top-p P] [--top-k K] [--loop-guard N]
+ //                     [--cache-dir DIR] [--cache-max-gb G] [--cache-min-tokens N] [--cache-save-new N]
+@@ -10,7 +10,8 @@
+ //                     [--fpga | --fpga-mock ...]            (the tritfabric CLI's --fpga* options)
+ //
+ // Endpoints: POST /v1/chat/completions (streaming or not, tools, reasoning_content, image_url content parts
+-// with --mmproj), GET /v1/models, GET /health, GET /stats, POST /admin/shutdown (loopback only).
++// with --mmproj), GET /v1/models, GET /health, GET /stats, POST /admin/shutdown (loopback only, no web page).
++// Who may use them: access.hpp.
+ //
+ // One model, one sequence: the engine holds a single conversation state (full Q8 KV + f32 GDN state), so
+ // requests are served one at a time in arrival order. What makes that workable for a chat / agent client
+@@ -68,6 +69,7 @@
+ #include <thread>
+ #include <vector>
+ 
++#include "access.hpp"
+ #include "chat_template.hpp"
+ #include "http.hpp"
+ #include "json.hpp"
+@@ -139,6 +141,7 @@ struct Options {
+     std::string host = "127.0.0.1";
+     int port = 8080;
+     std::string api_key;
++    std::string cors_origin;  // the one web page that may use the server from a browser; empty = none
+     std::string alias = "aitherzeal-35b";
+     int n_ctx = 65536;
+     int threads = 6;
+@@ -193,7 +196,7 @@ void logf(const char* fmt, ...) {
+ 
+ void usage() {
+     std::fprintf(stderr,
+-                 "usage: bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--alias NAME]\n"
++                 "usage: bun-engine-server [--model <gguf>] [--host 127.0.0.1] [--port 8080] [--api-key KEY] [--cors-origin ORIGIN] [--alias NAME]\n"
+                  "                         [--n-ctx 65536] [--threads 6] [--threads-prefill 12] [--chunk 512] [--spec-ngram K=3]\n"
+                  "                         [--reasoning-effort off|low|high|xhigh] [--temp T] [--top-p P] [--top-k K] [--loop-guard N=1024]\n"
+                  "                         [--cache-dir DIR] [--cache-max-gb G=8] [--cache-min-tokens N=1024] [--cache-save-new N=4096]\n"
+@@ -203,7 +206,11 @@ void usage() {
+                  "                         [--mmproj <gguf>] [--image-max-tokens N=1024] [--image-min-tokens N=16] [--image-cache-mb M=128]\n"
+                  "                         [--fpga | --fpga-mock | --fpga-mock-dsp ...]\n"
+                  "  --host:             listen address (127.0.0.1 = this machine only; 0.0.0.0 = every interface, set --api-key)\n"
+-                 "  --api-key:          require 'Authorization: Bearer KEY' on every endpoint except /health\n"
++                 "  --api-key:          require 'Authorization: Bearer KEY' on every endpoint except /health. Without a key only requests whose Host is\n"
++                 "                      127.0.0.1, localhost, [::1] or the --host address are served, and none of a foreign web page (403);\n"
++                 "                      BUN_ENGINE_ALLOWED_HOSTS=name,name adds names, for a tunnel or a container\n"
++                 "  --cors-origin:      the one web page that may use this server from a browser, for example http://localhost:3000\n"
++                 "                      (default: none; no page can read an answer)\n"
+                  "  --alias:            model id reported by /v1/models (requests may name any model; a ':off', ':low', ':high'\n"
+                  "                      or ':xhigh' suffix selects the reasoning effort)\n"
+                  "  --threads / --threads-prefill / --priority: decode threads (6 = one per physical core of the i7-5820K), prefill\n"
+@@ -284,6 +291,7 @@ bool parse_args(int argc, char** argv, Options& o) {
+         else if (a == "--host" && (v = next())) o.host = v;
+         else if (a == "--port" && (v = next())) ok = parse_int(v, o.port);
+         else if (a == "--api-key" && (v = next())) o.api_key = v;
++        else if (a == "--cors-origin" && (v = next())) ok = valid_origin(v), o.cors_origin = v;
+         else if (a == "--alias" && (v = next())) o.alias = v;
+         else if (a == "--n-ctx" && (v = next())) ok = parse_int(v, o.n_ctx);
+         else if (a == "--threads" && (v = next())) ok = parse_int(v, o.threads);
+@@ -1167,7 +1175,11 @@ std::string new_id(const char* prefix) {
+ 
+ class Api {
+ public:
+-    Api(Session& s, StopHandle stop_event) : s_(s), stop_event_(stop_event) { stats_.started_ms = now_ms(); }
++    Api(Session& s, StopHandle stop_event) : s_(s), stop_event_(stop_event) {
++        stats_.started_ms = now_ms();
++        const char* more = std::getenv("BUN_ENGINE_ALLOWED_HOSTS");
++        rules_ = {s.opt().api_key, s.opt().host, more ? more : "", s.opt().cors_origin};
++    }
+     void handle(const HttpRequest& req, HttpResponse& res);
+     ServerStats& stats() { return stats_; }
+ 
+@@ -1175,48 +1187,27 @@ private:
+     void chat(const HttpRequest& req, HttpResponse& res);
+     void models(HttpResponse& res);
+     void stats_json(HttpResponse& res);
+-    bool authorized(const HttpRequest& req) const;
+ 
+     Session& s_;
++    AccessRules rules_;
+     StopHandle stop_event_;
+     ServerStats stats_;
+ };
+ 
+-bool Api::authorized(const HttpRequest& req) const {
+-    const std::string& key = s_.opt().api_key;
+-    if (key.empty()) return true;
+-    const std::string* a = req.header("authorization");
+-    if (a && a->size() > 7 && (a->compare(0, 7, "Bearer ") == 0 || a->compare(0, 7, "bearer ") == 0) && a->substr(7) == key) return true;
+-    const std::string* x = req.header("x-api-key");
+-    return x && *x == key;
+-}
+-
+ void Api::handle(const HttpRequest& req, HttpResponse& res) {
+-    std::string path = req.path;
+-    while (path.size() > 1 && path.back() == '/') path.pop_back();
+-    if (req.method == "OPTIONS") {
+-        res.add_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+-        res.add_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key");
+-        res.add_header("Access-Control-Max-Age", "86400");
+-        res.send(204, "", "");
+-        return;
+-    }
++    const std::string path = endpoint(req);
++    const auto refuse = [&](const Refusal& r) { res.send(r.status, "application/json", error_json(r.message, "invalid_request_error", r.code)); };
++    if (const Refusal r = check_access(rules_, req, res)) return refuse(r);
++    if (req.method == "OPTIONS") return res.send(204, "", "");
+     if (req.method == "GET" && (path == "/health" || path == "/v1/health" || path == "/")) {
+         res.send(200, "application/json", stats_.busy.load() ? "{\"status\":\"ok\",\"busy\":true}" : "{\"status\":\"ok\",\"busy\":false}");
+         return;
+     }
+-    if (!authorized(req)) {
+-        res.send(401, "application/json", error_json("Invalid or missing API key.", "invalid_request_error", "invalid_api_key"));
+-        return;
+-    }
+     if (req.method == "GET" && (path == "/v1/models" || path == "/models")) return models(res);
+     if (req.method == "GET" && (path == "/stats" || path == "/v1/stats")) return stats_json(res);
+     if (req.method == "POST" && (path == "/v1/chat/completions" || path == "/chat/completions")) return chat(req, res);
+     if (req.method == "POST" && path == "/admin/shutdown") {
+-        if (!req.loopback) {
+-            res.send(403, "application/json", error_json("shutdown is only accepted from this machine", "invalid_request_error", ""));
+-            return;
+-        }
++        if (const Refusal r = check_shutdown(req)) return refuse(r);
+         res.send(200, "application/json", "{\"status\":\"stopping\"}");
+ #ifdef _WIN32
+         SetEvent(stop_event_);
+@@ -1727,7 +1718,8 @@ int run(const Options& o) {
+     logf("bun-engine-server: %s", session.describe().c_str());
+     logf("listening on http://%s:%d/v1 (model id \"%s\"%s)", o.host.c_str(), o.port, o.alias.c_str(), o.api_key.empty() ? "" : ", API key required");
+     if (o.api_key.empty() && o.host != "127.0.0.1" && o.host != "localhost" && o.host != "::1")
+-        logf("WARNING: listening on %s without --api-key: anyone who can reach this port can use the model", o.host.c_str());
++        logf("WARNING: listening on %s without --api-key: browsers and programs that call this PC by another name or address get 403, but anyone who can "
++             "reach this port and sets the Host header can use the model", o.host.c_str());
+ 
+ #ifdef _WIN32
+     WaitForSingleObject(g_stop_event, INFINITE);
+diff --git a/host/tests/test_server_access.cpp b/host/tests/test_server_access.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..554f2e7d4ce62a8bfa672e940be8d986abe1ff5e
+--- /dev/null
++++ b/host/tests/test_server_access.cpp
+@@ -0,0 +1,196 @@
++// bun-engine — who may use bun-engine-server (src/server/access.hpp): the Host and Origin rules without a key, the key, the CORS
++// headers and POST /admin/shutdown. Raw requests over a real socket to HttpServer, behind a handler that answers as Api::handle does
++// (the engine and the model are not needed). Linux and Windows.
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <unistd.h>
++using SOCKET = int;
++constexpr SOCKET INVALID_SOCKET = -1;
++#define closesocket ::close
++#endif
++
++#include "../src/server/access.hpp"
++
++using namespace tritfabric::srv;
++
++namespace {
++
++int g_fail = 0, g_checks = 0;
++
++void check(bool ok, const std::string& what) {
++    ++g_checks;
++    if (ok) return;
++    ++g_fail;
++    std::printf("  FAIL: %s\n", what.c_str());
++}
++
++bool has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
++
++std::string talk(int port, const std::string& request) {
++    const SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0);
++    if (s == INVALID_SOCKET) return "";
++    sockaddr_in to{};
++    to.sin_family = AF_INET;
++    to.sin_port = htons(static_cast<uint16_t>(port));
++    inet_pton(AF_INET, "127.0.0.1", &to.sin_addr);
++    std::string answer;
++    if (::connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0) {
++        ::send(s, request.data(), static_cast<int>(request.size()), 0);
++        char buf[4096];
++        for (;;) {
++            const auto k = ::recv(s, buf, sizeof(buf), 0);
++            if (k <= 0) break;
++            answer.append(buf, static_cast<size_t>(k));
++        }
++    }
++    closesocket(s);
++    return answer;
++}
++
++// A server with these rules on a free port.
++struct Server {
++    AccessRules rules;
++    std::atomic<int> stops{0};
++    int port = 0;
++    std::unique_ptr<HttpServer> http;
++
++    explicit Server(AccessRules r) : rules(std::move(r)) {
++        for (int p = 18431; p < 18531 && !http; ++p) {
++            HttpOptions o;
++            o.port = p;
++            auto h = std::make_unique<HttpServer>(o, [this](const HttpRequest& q, HttpResponse& a) { handle(q, a); });
++            try {
++                h->start();
++                http = std::move(h);
++                port = p;
++            } catch (const std::exception&) {
++            }
++        }
++        if (!http) throw std::runtime_error("no free port");
++    }
++
++    void handle(const HttpRequest& q, HttpResponse& a) {
++        if (const Refusal r = check_access(rules, q, a)) return a.send(r.status, "text/plain", r.message);
++        if (q.method == "OPTIONS") return a.send(204, "", "");
++        if (endpoint(q) == "/admin/shutdown") {
++            if (const Refusal r = check_shutdown(q)) return a.send(r.status, "text/plain", r.message);
++            ++stops;
++        }
++        if (endpoint(q) == "/stream") {
++            a.begin_stream("text/event-stream");
++            a.write("data: hello\n\n");
++            return a.end_stream();
++        }
++        a.send(200, "text/plain", "hello");
++    }
++
++    // the status; the whole answer goes to `last`
++    std::string last;
++    int ask(const std::string& method, const std::string& path, const std::string& host, const std::string& headers = "") {
++        last = talk(port, method + " " + path + " HTTP/1.1\r\n" + (host.empty() ? "" : "Host: " + host + "\r\n") + headers +
++                              "Content-Length: 0\r\nConnection: close\r\n\r\n");
++        return last.size() > 12 ? std::atoi(last.c_str() + 9) : 0;
++    }
++};
++
++void test_functions() {
++    std::printf("[secret, origin, host]\n");
++    check(same_secret("abc", "abc"), "the same key");
++    for (const char* no : {"", "ab", "abd", "abcabc", "abca", "ABC"}) check(!same_secret(no, "abc"), std::string("not the key: ") + no);
++    check(!same_secret("", ""), "an empty key matches nothing");
++    for (const char* yes : {"http://localhost:3000", "https://chat.example", "http://[::1]:5173"}) check(valid_origin(yes), std::string("an origin: ") + yes);
++    for (const char* no : {"", "*", "null", "localhost:3000", "http://", "http://*", "http://a/", "http://a/b", "http://a b", "http://a\r\nX: y", "http://a,http://b", "file://x", "http://a:x"})
++        check(!valid_origin(no), std::string("not an origin: ") + no);
++    const AccessRules rules{"", "192.168.1.5", "pc.lan, box", ""};
++    for (const char* yes : {"127.0.0.1", "127.0.0.1:8080", "localhost:8080", "LocalHost", "[::1]:8080", "[::1]", "192.168.1.5:8080", "localhost.:8080", "PC.lan:8080", "box"})
++        check(host_is_this_pc(yes, rules), std::string("this PC: ") + yes);
++    for (const char* no : {"", ":8080", "evil.example", "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example", "192.168.1.6", "[::1", "[::1]evil.example",
++                           "127.0.0.1:80@evil.example", "0.0.0.0:8080"})
++        check(!host_is_this_pc(no, rules), std::string("not this PC: ") + no);
++    check(host_is_this_pc("[fe80::1]:8080", {"", "FE80::1", "", ""}) && host_is_this_pc("[fe80::1]:8080", {"", "[fe80::1]", "", ""}), "bound to an IPv6 address");
++    check(!host_is_this_pc("192.168.1.5:8080", {"", "0.0.0.0", "", ""}), "bound to every address: another PC's request needs a key");
++}
++
++void test_without_key() {
++    std::printf("[without a key]\n");
++    Server s({"", "127.0.0.1", "", ""});
++    const std::string own = "127.0.0.1:" + std::to_string(s.port);
++    check(s.ask("GET", "/v1/models", own) == 200, "a program on this PC");
++    check(!has(s.last, "Access-Control"), "no CORS header");
++    check(s.ask("GET", "/stream", own) == 200 && has(s.last, "hello") && !has(s.last, "Access-Control"), "no CORS header on a stream");
++    check(s.ask("GET", "/v1/models", "localhost") == 200, "localhost");
++    check(s.ask("GET", "/v1/models", own, "Origin: http://" + own + "\r\n") == 200, "its own origin");
++    for (const char* path : {"/v1/models", "/health", "/stream", "/admin/shutdown"}) {
++        const std::string method = std::string(path) == "/admin/shutdown" ? "POST" : "GET";
++        check(s.ask(method, path, own, "Origin: https://evil.example\r\n") == 403 && !has(s.last, "hello") && !has(s.last, "Access-Control"), std::string("a foreign page: ") + path);
++        check(s.ask(method, path, own, "Origin: null\r\n") == 403, std::string("a page without a name: ") + path);
++        check(s.ask(method, path, "evil.example:" + std::to_string(s.port)) == 403, std::string("a foreign name for 127.0.0.1: ") + path);
++    }
++    check(s.ask("GET", "/v1/models", "") == 200, "no Host at all: an old program, not a browser");
++    check(s.ask("GET", "/v1/models", own, "Origin: http://localhost:3000\r\n") == 200 && !has(s.last, "Access-Control"), "a page of this PC may ask, as with users.this_pc(), but not read");
++    check(s.ask("OPTIONS", "/v1/chat/completions", own, "Origin: http://localhost:3000\r\n") == 403, "its preflight is refused");
++    check(s.ask("GET", "/v1/models", "evil.example", "Origin: http://evil.example\r\n") == 403, "rebinding with a matching origin");
++    check(s.ask("OPTIONS", "/v1/chat/completions", own, "Origin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n") == 403 && !has(s.last, "Access-Control"), "a preflight is refused");
++    check(s.stops == 0, "nothing of that stopped the server");
++    check(s.ask("POST", "/admin/shutdown", own, "Origin: http://" + own + "\r\n") == 403 && s.stops == 0, "shutdown: not even from the own origin");
++    check(s.ask("POST", "/admin/shutdown/", own) == 200 && s.stops == 1, "shutdown as scripts/start_server.sh asks for it");
++}
++
++void test_with_key() {
++    std::printf("[with a key]\n");
++    Server s({"s3cret", "0.0.0.0", "", ""});
++    const std::string lan = "192.168.1.5:8080";
++    check(s.ask("GET", "/health", lan) == 200, "/health needs no key");
++    check(s.ask("GET", "/v1/models", lan) == 401, "no key");
++    check(s.ask("GET", "/v1/models", lan, "Authorization: Bearer s3cre\r\n") == 401, "a wrong key");
++    check(s.ask("GET", "/v1/models", lan, "Authorization: s3cret\r\n") == 401, "not a bearer token");
++    check(s.ask("GET", "/v1/models", lan, "Authorization: Bearer s3cret\r\n") == 200, "the key, from another PC");
++    check(s.ask("GET", "/v1/models", lan, "X-Api-Key: s3cret\r\n") == 200, "the key as x-api-key");
++    check(s.ask("OPTIONS", "/v1/models", lan, "Origin: https://evil.example\r\n") == 403 && !has(s.last, "Access-Control"), "a preflight is refused");
++    check(s.ask("GET", "/v1/models", lan, "Origin: https://evil.example\r\n") == 401 && !has(s.last, "Access-Control"), "a page without the key");
++    check(s.ask("POST", "/admin/shutdown", "127.0.0.1") == 401 && s.stops == 0, "shutdown needs the key");
++    check(s.ask("POST", "/admin/shutdown", "127.0.0.1", "X-Api-Key: s3cret\r\nOrigin: https://evil.example\r\n") == 403 && s.stops == 0, "shutdown from a page that has the key");
++    check(s.ask("POST", "/admin/shutdown", "127.0.0.1", "Authorization: Bearer s3cret\r\n") == 200 && s.stops == 1, "shutdown with the key");
++}
++
++void test_cors_origin() {
++    std::printf("[--cors-origin]\n");
++    for (const char* key : {"", "s3cret"}) {
++        Server s({key, "127.0.0.1", "", "http://localhost:3000"});
++        const std::string auth = *key ? "Authorization: Bearer s3cret\r\n" : "", page = "Origin: http://localhost:3000\r\n", with = *key ? " (key)" : " (no key)";
++        const char* allowed = "Access-Control-Allow-Origin: http://localhost:3000\r\n";
++        check(s.ask("OPTIONS", "/v1/chat/completions", "127.0.0.1", page) == 204 && has(s.last, allowed) && has(s.last, "Access-Control-Allow-Headers: "), "its preflight" + with);
++        check(s.ask("GET", "/v1/models", "127.0.0.1", page + auth) == 200 && has(s.last, allowed) && has(s.last, "Vary: Origin"), "its request" + with);
++        check(s.ask("GET", "/stream", "127.0.0.1", page + auth) == 200 && has(s.last, allowed), "its stream" + with);
++        check(s.ask("GET", "/v1/models", "127.0.0.1", "Origin: https://evil.example\r\n" + auth) == (*key ? 200 : 403) && !has(s.last, "Allow-Origin"), "another page" + with);
++        check(s.ask("GET", "/v1/models", "127.0.0.1", auth) == 200 && !has(s.last, "Allow-Origin"), "a program" + with);
++        check(s.ask("POST", "/admin/shutdown", "127.0.0.1", page + auth) == 403 && s.stops == 0, "shutdown from it" + with);
++    }
++}
++
++}  // namespace
++
++int main() {
++    try {
++        test_functions();
++        test_without_key();
++        test_with_key();
++        test_cors_origin();
++    } catch (const std::exception& e) {
++        std::printf("ERROR: %s\n", e.what());
++        return 1;
++    }
++    std::printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
++    return g_fail ? 1 : 0;
++}

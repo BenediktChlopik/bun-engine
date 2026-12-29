@@ -9,6 +9,10 @@ The other PCs are those of "cluster --rusting | --deepseek [USER@]PC" (remembere
 A PC takes a build only if it is made of the same source as its own repository asks for (commit of the engine and our patches), if its CPU knows
 all instructions in it, and if the program starts there. Otherwise it keeps what it has, and the command says why.
 
+Whose build is taken: a program from another PC runs here with your rights, and nothing can show that it is made of the source its note names.
+So this PC takes one only from a PC you named yourself ("cluster --rusting | --deepseek PC"), which you then trust as much as this one. A PC
+that is only an address in the pool file is asked and can be given a build, but none is taken from it. BUN_ENGINE_TAKE_BUILDS=0: from nobody.
+
 Used through SSH on the other PC:  binaries.py here ENGINE | give ENGINE | take ENGINE
 """
 import hashlib
@@ -294,6 +298,8 @@ def two(pc, theirs):
     if here and not there and not why_not(mine["note"], theirs):
         say("engine  : %s gets the build of this PC" % pc)
         send(pc, "rusting") or say("note    : it did not take it (above) and goes on with its own")
+    elif there and not here and not why_not(theirs["note"], mine) and trusted(pc):
+        say("note    : %s has this version, but %s" % (pc, trusted(pc)))
     elif there and not here and not why_not(theirs["note"], mine):
         say("engine  : this PC gets the build of %s" % pc)
         try:
@@ -324,6 +330,24 @@ def known():
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         pass
     return pcs
+
+
+def named():
+    """the PCs you named yourself, as hosts: the only ones a build is taken from"""
+    try:
+        with open(PCS) as f:
+            return {split(x)[0].rpartition("@")[2] for x in json.load(f) if isinstance(x, str)}
+    except (OSError, ValueError):
+        return set()
+
+
+def trusted(pc):
+    """"" if a build of PC may run here, else why not"""
+    if os.environ.get("BUN_ENGINE_TAKE_BUILDS") == "0":
+        return "BUN_ENGINE_TAKE_BUILDS=0: this PC takes no build of another"
+    if split(pc)[0].rpartition("@")[2] not in named():
+        return "it is only known as an address of the pool, and a program from there would run here with your rights: none is taken from it (a PC you name in \"cluster --rusting PC\" counts as yours)"
+    return ""
 
 
 def remember(pc):
@@ -358,6 +382,9 @@ def fetched(name, others, need):
     """take the build of a PC that has one which runs on all of NEED; false if there is none"""
     for pc, s in others.items():
         if movable(s) and not any(why_not(s["note"], x) for x in need):
+            if trusted(pc):
+                say("%-20s has this version, but %s" % (pc, trusted(pc)))
+                continue
             say("%-20s has this version, it comes from there" % pc)
             try:
                 fetch(pc, name)

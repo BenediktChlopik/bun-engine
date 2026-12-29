@@ -34,6 +34,8 @@ import sys
 import threading
 import time
 
+import ports as standard  # every standard port, in one place (this folder); "ports" is a name of its own here
+
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/scripts")
@@ -207,7 +209,7 @@ def options(argv):
     ap = argparse.ArgumentParser(prog="bin/bun-engine share run", add_help=False, allow_abbrev=False)
     ap.add_argument("--engine", choices=sorted(ENGINES), default=pools.STANDARD)
     ap.add_argument("--gpu", type=int)
-    ap.add_argument("--port", type=int, default=8100)
+    ap.add_argument("--port", type=int, default=standard.SHARE)
     ap.add_argument("--after", type=float, default=2)
     ap.add_argument("--grace", type=float, default=5)
     ap.add_argument("--load", type=float, default=15)

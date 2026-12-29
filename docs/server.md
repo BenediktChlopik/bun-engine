@@ -34,7 +34,7 @@ detached from the terminal, waits for `/health` and prints the endpoint. Options
 | Option | Default | Meaning |
 |---|---|---|
 | `-Backend auto\|fpga\|host` | `auto` | `auto`: FPGA 1768 when the board enumerates (PCI `1172:E003`, `tf_shell.sof` programmed) and `runs\fpga-images-rebal` exists, else host-only. The script never programs or flashes the board. |
-| `-Port`, `-BindHost` | `8080`, `127.0.0.1` | `-BindHost 0.0.0.0` listens on every interface: set `-ApiKey`. |
+| `-Port`, `-BindHost` | `8080`, `127.0.0.1` | `-BindHost 0.0.0.0` listens on every interface: set `-ApiKey`, else requests from other PCs are answered with 403 (see [Who may use it](#who-may-use-it)). |
 | `-ApiKey KEY` | none | Requires `Authorization: Bearer KEY` on everything except `/health`. |
 | `-Ctx N` | `65536` | Context window in tokens (multiple of 4). `131072` is supported (+0.77 GiB of Q8 KV). |
 | `-Effort off\|low\|high\|xhigh` | `high` | Reasoning effort of requests that do not ask for one. |
@@ -60,7 +60,19 @@ anything beyond a trusted LAN put a reverse proxy in front of it.
 | `GET /v1/models` | The alias, plus `alias:off`, `alias:low`, `alias:high`, `alias:xhigh` (effort by model name for clients that cannot send a reasoning parameter). Each entry lists `input_modalities` (`["text"]`, or `["text", "image"]` with a projector). |
 | `GET /health` | `{"status":"ok","busy":false}`; never needs the API key. |
 | `GET /stats` | Requests, tokens (prompt / cached / completion), where reused prefixes came from, how responses ended (`finish`: `stop` / `length` / `tool_calls`), loop guard actions, last prefill / decode tok/s, disk cache fill, process memory, image counters (`images`: received, run through the vision tower, embedding cache hits; only with a projector), FPGA die temperature. |
-| `POST /admin/shutdown` | Graceful stop; accepted from the local machine only. |
+| `POST /admin/shutdown` | Graceful stop; accepted from the local machine only, never with an `Origin` header (a web page), and with the API key if one is set. |
+
+### Who may use it
+
+Since 29 December 2026 (`access.hpp`). A web page that is open in a browser on this PC can send requests to `127.0.0.1` as well; it used to be able to run the model,
+read the answers and stop the server.
+
+- **Without `--api-key`** a request is refused (403) if its `Host` header is not `127.0.0.1`, `localhost`, `[::1]` or the address given with `--host`, or if it carries the
+  `Origin` of a page that is not from this PC. It is the rule of `this_pc()` in `scripts/users.py`; `BUN_ENGINE_ALLOWED_HOSTS=name,name` adds names here too, for a tunnel or a container. This holds for `/health` too. With `--host 0.0.0.0` other PCs therefore need a key. It does not keep out a program in the
+  network that writes a false `Host`: only a key does.
+- **With `--api-key`** the key decides, whatever `Host` and `Origin` say.
+- **`--cors-origin http://localhost:3000`** lets the page with exactly this origin use the server and read its answers; without it no answer has a CORS header. `*` is not accepted. On Linux:
+  `EXTRA_ARGS="--cors-origin http://localhost:3000" scripts/start_server.sh`.
 
 Request fields of `/v1/chat/completions`:
 
