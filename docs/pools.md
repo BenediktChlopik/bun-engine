@@ -100,6 +100,8 @@ bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
 | `remote` | address of another PC that runs the same model while its card is free (written by `pool remote`) |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
+Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do.
+
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
 - Not tested: real GPUs, boards and models. Check: `python3 tests/checks/pools_check.py` and `cli_check.py` (stand-in servers).
@@ -299,6 +301,40 @@ done                            # check: a sensible answer from each
 - **With less than 24 GB RAM do not run both at once:** start one pool only (delete the other one from `runs/pools.json`).
 - Both models need their RAM at the same time and share the CPU's memory bandwidth. Check `free -h` while both run; heavy swapping means too little RAM.
 - `bin/bun-engine stop pool` stops both.
+
+<a id="pool-tune"></a>
+## Tune the whole pool
+
+`rusting tune` finds the best settings for one model alone on one PC. `pool tune` does it for several PCs that work together, such as a server with a GTX 1660, a laptop with an RTX 2060 and a gaming PC with an RTX 3060.
+**Tried with three stand-in PCs only,** never with cards or between real PCs. What it brings is not measured.
+
+```bash
+# once: each PC has this version of the repository, "rusting build" and the model, and lets this one in (check: "ssh me@laptop true" asks for nothing)
+bin/bun-engine stop                                                         # on every PC: the cards have to be free
+bin/bun-engine pool tune laptop=me@laptop gaming=me@gaming --dry-run        # check: a line for each PC with its card, none "LEFT OUT"
+bin/bun-engine pool tune laptop=me@laptop gaming=me@gaming                  # about two hours; later only: pool tune
+bin/bun-engine start pool                                                   # and the other PCs' servers, as it says at the end
+```
+
+The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#rusting-three-pcs)); this PC takes part by itself.
+
+1. **Each PC alone,** all at the same time: `rusting tune --quick`, but only where nothing was tuned yet or patches are newer.
+2. **All together.** Every try gives the pool the same work: long chats, one more than there are PCs, and short questions in between. Meanwhile it changes one thing after the other:
+
+| It tries | Because |
+|---|---|
+| requests by what each PC still has to do | the usual rule counts a long prompt that a PC is reading as one ordinary reply |
+| 2, then 4 chats at once, for each PC by itself | a card with room gains from it, a full one only gets slower |
+| the pool without its slowest PC | a chat that lands there may take longer than waiting for a fast one |
+| with `--cluster`: this PC and another as [one model](two-pcs.md#qwen4-as-one-model-on-two-pcs) | nobody has measured which way two PCs help more |
+
+- **What counts:** the time until an answer is complete, and the tok/s of all long chats together, by the clock. One of them has to get better by more than two equal runs differ (4 % at least), the other one and the wait of a short question must
+  not get notably worse, and a second run has to say the same.
+- **What it does not change:** the answers' quality. For a single chat on one PC nothing is gained beyond `rusting tune`.
+- **The result** goes into `runs/pools.json` as `"spread"` (the file before: `.bak`). How many chats another PC takes is set there: it prints the command. Undo: copy the `.bak` back.
+- **Ctrl-C** ends the engines on all PCs; the same command goes on from there. `--minutes 60` stops by itself.
+- **Do not play on the gaming PC meanwhile.** With its card in use at the start it is left out; a server that dies in the middle fails that try only.
+- Other PCs are reached through SSH alone, no port is opened. They keep no list of experts from the test texts.
 
 ## Two Qwen4 talk with each other
 

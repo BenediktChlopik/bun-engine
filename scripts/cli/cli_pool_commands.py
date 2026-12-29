@@ -5,7 +5,7 @@ import os
 import shutil
 import sys
 
-from cli_base import before_dashes, die, engine_choice, load, POOLS, pools_module, rel, ROOT, RUSTING, say, server_runs
+from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, path, POOLS, pools_module, rel, ROOT, RUSTING, say, server_runs
 from cli_build import become, env
 from cli_fetch import models
 from cli_table import arg, command, NO_WAIT, opt
@@ -369,6 +369,23 @@ def model_remove(names, got, extra):
     del cfg["pools"][names[0]]
     say("removed : model %s" % names[0])
     apply(cfg, waits="no-wait" not in got)
+
+
+@command("pool tune", "try settings for the whole pool (GTX 1660, RTX 2060, RTX 3060 ... on several PCs, through SSH) and keep what is faster in total",
+         args=[arg("NAME=USER@PC", many=True, required=False)],
+         options=[opt("people", "N", "Long chats at once", hint="PCs + 1"), opt("fill", "N", "Tokens each hands over", hint="6000"), opt("minutes", "N", "No new try after, minutes", hint="0"),
+                  opt("repo", "DIR", "This repository on the other PCs", hint="bun-engine"), opt("no-alone", label="without tuning each PC first"),
+                  opt("cluster", label="also two PCs as one model"), opt("not-here", label="this PC only measures"), opt("fresh", label="forget earlier results"),
+                  opt("dry-run", label="only say what would be tried")], web=False)
+def pool_tune(names, got, extra):
+    busy = [n for n in (*ON_GPU, "pool") if alive(n)]
+    if busy and "dry-run" not in got:
+        die("the cards have to be free: bun-engine stop %s   (on the other PCs, too)" % " ".join(dict.fromkeys(busy)))
+    for key in ("people", "fill"):
+        if key in got:
+            numbers(got[key], "--" + key)
+    words = [x for k, v in got.items() for x in (["--" + k] if v is True else ["--" + k, v])]
+    become([sys.executable, ROOT + "/scripts/pool/pool_tune.py", *names, *words, "--file", POOLS, "--speeds", path("pool", "state.json") + ".speed"])
 
 
 def talk_sides(names):

@@ -108,6 +108,9 @@ Several models behind one address.
 | [`pools_plan.py`](pool/pools_plan.py) | its part: the pool file read and checked against this PC, the command of every model's server |
 | [`pools_server.py`](pool/pools_server.py) | its part: the one address in front of the models |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
+| [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total |
+| [`pool_tune_load.py`](pool/pool_tune_load.py) | its part: the work that every try gives the pool |
+| [`pool_tune_pc.py`](pool/pool_tune_pc.py) | its part on each PC: what it has, and its engine with its own settings |
 | [`talk.py`](pool/talk.py) | `pool talk`: two models of the pool talk with each other, and JEPA listens in between |
 
 ## tools

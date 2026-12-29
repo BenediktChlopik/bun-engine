@@ -64,6 +64,7 @@ All run as `bin/bun-engine <command>`.
 | Both models, one at a time | `download muse`, `pool mode bundled`, `start pool`, `pool switch muse` | [pool](docs/install.md#pool-qwen-muse) |
 | **Two small cards in one PC** | `start qwen`: a free second card joins by itself | [one model on both, or one on each](docs/rustingstrata.md#rusting-two-cards) |
 | **Two PCs, two chats at once** | `pool add laptop --url http://...`, `pool add both --among laptop,qwen` | [one address for both](docs/two-pcs.md#rusting-two-pcs) |
+| **Several PCs, tuned together** | `pool tune laptop=me@laptop gaming=me@gaming` | [how](docs/pools.md#pool-tune) |
 | **Two PCs, one model** (half of the RAM each) | `cluster --rusting me@laptop` | [how](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs) |
 | A gaming PC's RTX 3060 helps while nobody plays | there `start share`, here `pool remote qwen ADDRESS` | [how](docs/two-pcs.md#the-gaming-pc-helps-while-nobody-plays) |
 | Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit) |

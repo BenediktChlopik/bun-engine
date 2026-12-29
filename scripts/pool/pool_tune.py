@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""Finds the fastest settings for a whole pool: several PCs that each run Qwen4 on RustingStrata, behind one name.
+
+usage: bin/bun-engine pool tune [NAME=[USER@]PC ...] [options]
+       NAME      what the pool calls that PC (as in "pool add NAME --url ..."); USER@PC: where SSH finds it ("ssh USER@PC true" has to ask for nothing).
+                 This PC takes part by itself. The PCs are remembered: from the second time on "pool tune" is enough
+         --people N    long chats at once (default: one more than there are PCs)     --fill N   tokens of the text each hands over (6000)
+         --no-alone    does not tune the single PCs first                            --minutes N   no new try after so many minutes
+         --cluster     also tries this PC and one other as one model ("cluster --rusting"; needs sshfs, reads the model over the network)
+         --repo DIR    this repository on the other PCs, from the home folder on (bun-engine)
+         --not-here    this PC only measures                                         --fresh   forgets what an earlier run measured
+         --dry-run     asks the PCs what they have and says what would be tried
+
+1. Every PC alone, all at the same time: "rusting tune --quick", where nothing was tuned yet or patches are newer. About 45 minutes.
+2. All together: the same work for the whole pool in every try (long chats, one more than there are PCs, and short questions in between), while these change:
+   how requests are shared out, how many chats each PC takes at once, whether the slowest PC helps or holds up. About 5 minutes a try.
+A setting is kept if answers are complete sooner or the pool writes more in total, by more than two equal runs differ, the other of the two and the wait of a
+short question do not get notably worse, and a second run says the same. Settings that change answers are not tried.
+The result goes into runs/pools.json (the file before: .bak) and into runs/pool-tune/best.json. Ctrl-C stops; the same command goes on from there.
+Stop the servers on all PCs first (bin/bun-engine stop), and do not play on the gaming PC meanwhile.
+"""
+import argparse
+import json
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import dual  # noqa: E402
+import pool_tune_load as load  # noqa: E402
+import pool_tune_pc as here  # noqa: E402
+import pools  # noqa: E402
+from pools_plan import good_name  # noqa: E402
+from rusting_cluster import NIX  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+STATE = os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune"
+WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a server has to get ready
+LEAST = 0.04  # a gain below this is chance
+WORSE = {"mean": 1.05, "total": 1.05, "wait": 1.2}  # so much worse may the other figures get
+FREE = 0.8  # of a card's memory: with less somebody plays, or a model is still loaded
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+def die(text):
+    raise SystemExit("pool tune: " + text)
+
+
+class Pc:
+    """a PC of the pool; to: where SSH finds it, None for this one"""
+
+    def __init__(self, name, to, repo):
+        self.name, self.to, self.repo, self.has = name, to, repo, {}
+
+    def command(self, line, port=None):
+        """the words that run LINE in the repository of that PC. port: the server there listens on it, and it can be reached under the same number here"""
+        if not self.to:
+            return ["bash", "-c", line]
+        script = "cd %s && " % shlex.quote(self.repo) + NIX % (shlex.quote(line), line)
+        how = ["-tt", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:127.0.0.1:%d" % (port, port)] if port else ["-tt"]  # -tt: what runs there ends with the connection
+        return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", *how, self.to, script]
+
+    def ask(self):
+        """what this PC has (pool_tune_pc.about), or {"error"}"""
+        try:
+            r = subprocess.run(self.command("python3 scripts/pool/pool_tune_pc.py about"), cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600)
+        except subprocess.TimeoutExpired:
+            return {"error": "no answer within 10 minutes"}
+        except OSError as e:
+            return {"error": "%s (is ssh installed on this PC?)" % e}
+        found = [x for x in r.stdout.splitlines() if x.startswith(here.MARK)]
+        if found:
+            return json.loads(found[-1][len(here.MARK):])
+        last = ([x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()] or ["no output"])[-1]
+        return {"error": "%s   (does \"ssh %s true\" ask for nothing, and is this version of the repository in %s there?)" % (last[:200], self.to, self.repo) if self.to else last[:200]}
+
+    def problem(self):
+        """why this PC cannot take part, or None"""
+        h = self.has
+        if "error" in h:
+            return h["error"]
+        if not h["card"]:
+            return "nvidia-smi finds no card"
+        if not h["built"]:
+            return "RustingStrata is not built there: bin/bun-engine rusting build"
+        if not h["model"]:
+            return "the model is not there: bin/bun-engine download UD-IQ3_XXS"
+        if h["free"] is not None and h["free"] < FREE * h["mib"]:
+            return "its card is in use (%d of %d MiB free): stop the server (bin/bun-engine stop) or the game there" % (h["free"], h["mib"])
+        return None
+
+    def to_tune(self):
+        """was it never tuned alone, or before the newest patches?"""
+        return not self.has["tuned"] or self.has["patches"] < self.has["newest"]
+
+
+def at_once(work, items):
+    """work(item) for all at the same time"""
+    threads = [threading.Thread(target=work, args=(x,), daemon=True) for x in items]
+    for t in threads:
+        t.start()
+    for t in threads:
+        while t.is_alive():  # in pieces, so that Ctrl-C is heard
+            t.join(0.3)
+
+
+class Server:
+    """one engine that runs for the tries: on one PC, or (other) on this PC and that one together"""
+
+    def __init__(self, pc, chats, other=None):
+        self.port, self.file, self.stop_with = pools.users.free_port(), "%s/%s.log" % (STATE, pc.name), signal.SIGTERM
+        if other:
+            self.stop_with = signal.SIGINT  # "cluster" then ends both PCs in order
+            cmd = [ROOT + "/bin/bun-engine", "cluster", "--rusting", other.to, "--repo", other.repo, "--users", str(chats), "--port", str(self.port)]
+        else:
+            cmd = pc.command("exec python3 scripts/pool/pool_tune_pc.py serve --port %d --users %d" % (self.port, chats), self.port)
+        with open(self.file, "w") as log:
+            self.proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+    def ready(self):
+        """None once it answers, else why it does not"""
+        until = time.time() + WAIT
+        while not dual.healthy(self.port):
+            if self.proc.poll() is not None:
+                with open(self.file, errors="replace") as f:
+                    said = [x.strip() for x in f if x.strip()]
+                why = [x for x in said if "error" in x.lower() or "fail" in x.lower()] or said or ["no output"]
+                return "%s   (%s)" % (why[-1][:200], self.file)
+            if time.time() > until:
+                return "not ready after %.0f minutes   (%s)" % (WAIT / 60, self.file)
+            time.sleep(0.2)
+        return None
+
+    def stop(self):
+        for sig, wait in ((self.stop_with, 60), (signal.SIGTERM, 10), (signal.SIGKILL, 10)):
+            if self.proc.poll() is None:
+                try:
+                    (os.kill if sig == signal.SIGINT else os.killpg)(self.proc.pid, sig)
+                    self.proc.wait(wait)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    pass
+
+
+class Fleet:
+    """the engines on all PCs. Between two tries only those start again whose own settings change"""
+
+    def __init__(self, pcs):
+        self.pcs, self.up = {p.name: p for p in pcs}, {}  # up: {name: (what it was started with, Server)}
+
+    def wanted(self, config):
+        """{name: what its server is started with}"""
+        out, pair = {n: (chats, None) for n, chats in config["chats"].items()}, config.get("pair")
+        if pair:
+            mine = next(n for n, p in self.pcs.items() if not p.to)
+            del out[pair]
+            out[mine] = (2, pair)
+        return out
+
+    def follow(self, config):
+        """the names behind the pool's address, or {"error"}"""
+        want = self.wanted(config)
+        old = [n for n, (how, server) in self.up.items() if want.get(n) != how or server.proc.poll() is not None]
+        at_once(lambda n: self.up[n][1].stop(), old)
+        for n in old:
+            del self.up[n]
+        new = [n for n in want if n not in self.up]
+        for n in new:
+            chats, other = want[n]
+            self.up[n] = (want[n], Server(self.pcs[n], chats, self.pcs.get(other)))
+        errors = {}
+        at_once(lambda n: errors.update({n: why} if (why := self.up[n][1].ready()) else {}), new)
+        for n in errors:
+            self.up.pop(n)[1].stop()
+        return {"error": "; ".join("%s: %s" % x for x in errors.items())} if errors else [n for n in want if n not in config["without"]]
+
+    def ports(self, names):
+        return {n: self.up[n][1].port for n in names}
+
+    def stop(self):
+        at_once(lambda s: s[1].stop(), list(self.up.values()))
+        self.up.clear()
+
+
+class Saved:
+    """what was measured, on the disk after every try, so that a stopped run goes on"""
+
+    def __init__(self, about, fresh):
+        self.file, self.data = STATE + "/state.json", {"about": about, "speeds": {}, "tries": {}}
+        try:
+            with open(self.file) as f:
+                old = json.load(f)
+            if not fresh and old["about"] == about:
+                self.data = dict(old, tries={k: [r for r in runs if "error" not in r] for k, runs in old["tries"].items()})  # what failed gets another chance
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def write(self):
+        with open(self.file + ".new", "w") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(self.file + ".new", self.file)
+
+
+def mean(runs):
+    return {k: sum(r[k] for r in runs) / len(runs) for k in runs[0]}
+
+
+def told(r):
+    return "an answer is complete after %.1f s, %.1f tok/s together, a short question waits %.1f s" % (r["mean"], r["total"], r["wait"])
+
+
+def better(new, old, noise):
+    """is it a gain for the whole pool? One of the two figures that count gets better by more than chance, and nothing gets notably worse"""
+    sooner, more = old["mean"] / new["mean"], new["total"] / old["total"]
+    if new["wait"] > max(old["wait"] * WORSE["wait"], old["wait"] + 1):
+        return False
+    return max(sooner, more) >= 1 + max(noise, LEAST) and sooner >= 1 / WORSE["mean"] and more >= 1 / WORSE["total"]
+
+
+class Tuner:
+    def __init__(self, a, fleet, saved):
+        self.a, self.fleet, self.saved, self.noise = a, fleet, saved, 0
+        self.best, self.result, self.count, self.until = None, None, 0, time.time() + 60 * a.minutes if a.minutes else None
+
+    def once(self, config):
+        """the work once with these settings"""
+        names = self.fleet.follow(config)
+        if isinstance(names, dict):
+            return names
+        speeds, number = self.saved.data["speeds"], "%x" % time.time_ns()
+        ports = self.fleet.ports(names)
+
+        def measure(n):
+            try:
+                speeds[n] = load.speed(ports[n], number)
+            except (OSError, RuntimeError, ValueError) as e:
+                errors.append("%s: %s" % (n, e))
+        errors = []
+        if not config.get("pair"):  # two PCs as one are another server than the one with that name
+            at_once(measure, [n for n in names if n not in speeds])
+        if errors:
+            return {"error": errors[0]}
+        door = pools.gate(("127.0.0.1", 0), dict(ports), dict.fromkeys(ports, True), True, ready=set(ports), among={"all": names}, spread={"rule": config["rule"], "chats": config["chats"]})
+        spread = door.RequestHandlerClass.desk.spread
+        spread.speed = {n: list(speeds[n]) for n in names if n in speeds and not config.get("pair")}
+        threading.Thread(target=door.serve_forever, daemon=True).start()
+        try:
+            got = load.day(door.server_address[1], number, self.a.people, self.a.fill)
+        finally:
+            door.shutdown()
+            door.server_close()
+        ended = [n for n in names if self.fleet.up[n][1].proc.poll() is not None]  # the pool would hide that: another PC goes on for it
+        return {"error": "the server on %s ended in the middle (a game, too little memory, the network?)" % " and ".join(ended)} if ended else got
+
+    def runs(self, config, n):
+        """n runs of a setting, also those of an earlier start of this command; the last one may be {"error"}"""
+        kept = self.saved.data["tries"].setdefault(json.dumps(config, sort_keys=True), [])
+        while len(kept) < n and not (kept and "error" in kept[-1]):
+            kept.append(self.once(config))
+            self.saved.write()
+        return kept[:n]
+
+    def over(self):
+        return self.until is not None and time.time() > self.until
+
+    def start(self, config):
+        """the settings that all others are compared with, twice: how much two equal runs differ is what a gain has to beat"""
+        say("start   : every PC one chat at a time, requests shared out as usual. Twice")
+        got = self.runs(config, 2)
+        if "error" in got[-1]:
+            die("the pool does not run as it is: %s" % got[-1]["error"])
+        self.noise = min(max(abs(got[0][k] - got[1][k]) / max(got[0][k], got[1][k]) for k in ("mean", "total")), 0.15)
+        self.best, self.result = config, mean(got)
+        say("          %s\n          two equal runs differ by %.0f %%" % (told(self.result), 100 * self.noise))
+
+    def go(self, label, **change):
+        """one setting more; kept if it is a gain twice"""
+        config = dict(self.best, **change)
+        if config == self.best or self.over():
+            return False
+        self.count += 1
+        say("try %-4d: %s" % (self.count, label))
+        got = self.runs(config, 1)
+        if "error" in got[-1]:
+            say("          failed: %s" % got[-1]["error"])
+            return False
+        gain = better(got[0], self.result, self.noise)
+        if gain:  # chance does not come twice
+            got = self.runs(config, 2)
+            gain = "error" not in got[-1] and better(got[1], self.result, self.noise)
+            if "error" in got[-1]:
+                got = got[:1]
+        now = mean(got)
+        say("          %s: %s" % ("kept" if gain else "no gain", told(now)))
+        if gain:
+            self.best, self.result = config, now
+            keep_best(self)
+        return gain
+
+
+def keep_best(t, done=False):
+    with open(STATE + "/best.json", "w") as f:
+        json.dump({"finished": done, "settings": t.best, "result": t.result, "speeds": t.saved.data["speeds"]}, f, indent=1)
+
+
+def tries(t, pcs, cluster):
+    """everything that is tried with all PCs together, the fastest PC first"""
+    pcs = sorted(pcs, key=lambda p: -t.saved.data["speeds"].get(p.name, [0, 0])[1])
+    left = "requests go where they will be done first, counted with what each PC still has to read"
+    rule = t.go(left, rule="left")
+    more = {p.name: t.go("%s (%s) takes 2 chats at once" % (p.name, p.has["card"]), chats=dict(t.best["chats"], **{p.name: 2})) for p in pcs}
+    for p in pcs:
+        if more[p.name]:
+            t.go("%s takes 4 chats at once" % p.name, chats=dict(t.best["chats"], **{p.name: 4}))
+    if any(more.values()) and not rule:
+        t.go(left + ", now with several chats at once", rule="left")
+    if len(pcs) > 1:
+        t.go("without %s, the slowest: it may hold up more than it helps" % pcs[-1].name, without=[pcs[-1].name])
+    if cluster and not t.best["without"]:
+        for p in [p for p in pcs if p.to and not p.has["card"].endswith("3060")] or [p for p in pcs if p.to]:
+            t.go("this PC and %s as one model" % p.name, pair=p.name, rule="usual")
+
+
+def tune_alone(pcs):
+    """ "rusting tune --quick" on every PC that needs it, all at the same time"""
+    pcs = [p for p in pcs if p.to_tune()]
+    if not pcs:
+        return
+    say("alone   : %s: \"rusting tune --quick\" on each, at the same time. About 45 minutes. It goes on where it was stopped" % ", ".join(p.name for p in pcs))
+    running = []
+
+    def one(p):
+        proc = subprocess.Popen(p.command("exec bin/bun-engine rusting tune --quick --no-report"), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", start_new_session=True)
+        running.append(proc)
+        for line in proc.stdout:
+            say("[%s] %s" % (p.name, line.rstrip()))
+        if proc.wait():
+            say("note    : tuning %s alone did not finish; it goes on with what is there" % p.name)
+
+    try:
+        at_once(one, pcs)
+    except KeyboardInterrupt:
+        for proc in running:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGINT if proc.args[0] == "bash" else signal.SIGTERM)
+        for proc in running:
+            try:
+                proc.wait(60)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+        raise
+    at_once(lambda p: p.has.update(p.ask()), pcs)
+
+
+def local_model(cfg):
+    """the name of this PC's Qwen4 in the pool file, or None"""
+    return next((n for n, m in cfg["pools"].items() if m.get("engine") == "rusting" and not m.get("off") and "--muse" not in m.get("args", [])), None)
+
+
+def read_pools(path):
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+        return cfg if isinstance(cfg.get("pools"), dict) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def for_this_pc(cfg, name, chats):
+    """this PC's model takes so many chats at once; nothing to do for one, which is what the pool does by itself"""
+    m = cfg["pools"][name]
+    if chats < 2:
+        return ""
+    if m.get("args"):
+        return "note    : %s has options of its own in the pool file and keeps them; for %d chats at once add --parallel %d" % (name, chats, chats)
+    env, config = here.settings(chats, here.usual_card())
+    config["args"] = {k: v for k, v in config["args"].items() if k not in ("--main", "--cards", "--split")}  # the pool says where
+    m["args"] = here.T.command(config)
+    if env:
+        m["env"] = dict(env, **m.get("env", {}))
+    return ""
+
+
+def write_pools(a, t, pcs):
+    """the result into the pool file, as far as it knows these PCs; says what is left to do by hand"""
+    cfg, best = read_pools(a.file), t.best
+    names = [n for n in best["chats"] if n not in best["without"]]
+    unknown = [p for p in pcs if not cfg or p.name not in cfg["pools"]]
+    if best.get("pair"):
+        other = next(p for p in pcs if p.name == best["pair"])
+        say("start it: bin/bun-engine cluster --rusting %s --users 2   (the pool file is unchanged: it does not know two PCs as one model)" % other.to)
+        return
+    if unknown:
+        say("note    : the pool file does not know %s yet, so nothing was written into it. Add them, then this command again (it measures nothing twice):" % ", ".join(p.name for p in unknown))
+        for p in unknown:
+            say("          bin/bun-engine pool add %s %s" % (p.name, "--url http://%s:8080" % p.to.split("@")[-1] if p.to else "--engine rusting"))
+        say("          bin/bun-engine pool add all --among %s   (if there is no such name yet)" % ",".join(names))
+        return
+    cfg["spread"] = {"rule": best["rule"], "chats": {n: c for n, c in best["chats"].items() if c > 1}}
+    group = next((n for n, m in cfg["pools"].items() if set(m.get("among", [])) & set(best["chats"])), None)
+    if group:
+        cfg["pools"][group]["among"] = [n for n in cfg["pools"][group]["among"] if n not in best["without"]]
+    notes = [for_this_pc(cfg, p.name, best["chats"][p.name]) for p in pcs if not p.to]
+    pools.plan(cfg, *pools.this_pc())  # dies if it does not fit, before anything is written
+    shutil.copyfile(a.file, a.file + ".bak")
+    with open(a.file + ".new", "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    os.replace(a.file + ".new", a.file)
+    if a.speeds:
+        os.makedirs(os.path.dirname(a.speeds), exist_ok=True)
+        with open(a.speeds, "w") as f:
+            json.dump({n: s for n, s in t.saved.data["speeds"].items()}, f)
+    say("written : %s (before: %s.bak)%s" % (a.file, os.path.basename(a.file), "" if group else "\nnote    : no name stands for several PCs yet: bin/bun-engine pool add all --among %s" % ",".join(names)))
+    for n in notes:
+        if n:
+            say(n)
+
+
+def finish(a, t, pcs, start):
+    keep_best(t, done=not t.over())
+    if t.over():
+        say("time    : the %g minutes are used up. The same command goes on from here" % a.minutes)
+    say("\nbest    : %s\n          at the start: %s" % (told(t.result), told(start)))
+    for p in pcs:
+        n = t.best["chats"][p.name]
+        say("          %-8s %-28s %s" % (p.name, p.has["card"], "not used: it held up the others" if p.name in t.best["without"] else "one chat at a time" if n == 1 else "%d chats at once" % n))
+    say("          requests: %s" % ("as usual" if t.best["rule"] == "usual" else "by what each PC still has to do"))
+    write_pools(a, t, pcs)
+    if not t.best.get("pair"):
+        for p in pcs:
+            if p.to and p.name not in t.best["without"]:
+                many = " --users %d" % t.best["chats"][p.name] if t.best["chats"][p.name] > 1 else ""
+                say("on %-6s: start its server as before%s" % (p.name, ", with%s   (bin/bun-engine start rusting%s)" % (many, many) if many else ""))
+        say("then    : bin/bun-engine start pool")
+
+
+def options(argv):
+    ap = argparse.ArgumentParser(prog="bin/bun-engine pool tune", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    ap.add_argument("pcs", nargs="*")
+    ap.add_argument("--people", type=int)
+    ap.add_argument("--fill", type=int, default=6000)
+    ap.add_argument("--minutes", type=float, default=0)
+    ap.add_argument("--repo", default="bun-engine")
+    for flag in ("--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run"):
+        ap.add_argument(flag, action="store_true")
+    ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
+    ap.add_argument("--speeds", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    if a.fill < 16 or a.people is not None and a.people < 1:
+        die("--fill is 16 or more, --people 1 or more")
+    return a
+
+
+def the_pcs(a):
+    """the PCs of the command line, or those of the last time"""
+    file, given = STATE + "/pcs.json", {}
+    for word in a.pcs:
+        name, eq, to = word.partition("=")
+        if not eq or not good_name(name) or not to or to.startswith("-") or name in given:
+            die("a PC is NAME=USER@ADDRESS, such as laptop=me@192.168.1.20, and every name counts once: not \"%s\"" % word)
+        given[name] = to
+    if given:
+        with open(file, "w") as f:
+            json.dump(given, f)
+    else:
+        try:
+            with open(file) as f:
+                given = json.load(f)
+        except (OSError, ValueError):
+            die("which PCs? bin/bun-engine pool tune laptop=me@192.168.1.20 gaming=me@192.168.1.30   (this PC takes part by itself)")
+    mine = local_model(read_pools(a.file) or {"pools": {}}) or "qwen"
+    if mine in given and not a.not_here:
+        die("%s is the name of this PC's own model" % mine)
+    return ([] if a.not_here else [Pc(mine, None, None)]) + [Pc(n, to, a.repo) for n, to in given.items()]
+
+
+def looked_at(pcs):
+    """asks every PC what it has, says it, and returns those that can take part"""
+    at_once(lambda p: p.has.update(p.ask()), pcs)
+    out = []
+    for p in pcs:
+        why = p.problem()
+        say("%-8s: %s" % (p.name, "LEFT OUT: " + why if why else "%s, %s GiB of RAM, %s" % (p.has["card"], p.has["ram"], "tuned alone" if not p.to_tune() else
+            "tuned before the newest patches" if p.has["tuned"] else "never tuned")))
+        out += [] if why else [p]
+    if len({p.has["newest"] for p in out}) > 1:
+        say("warning : the PCs have different versions of this repository: \"git pull\" and \"rusting build\" on all of them")
+    if len(out) < 2:
+        die("this is for two PCs or more. For one alone: bin/bun-engine rusting tune")
+    return out
+
+
+def main(argv):
+    a = options(argv)
+    os.makedirs(STATE, exist_ok=True)
+    pcs = looked_at(the_pcs(a))
+    a.people = a.people or len(pcs) + 1
+    if a.dry_run:
+        alone = [p.name for p in pcs if p.to_tune() and not a.no_alone]
+        say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 3 + len(pcs), a.people))
+        return
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    fleet = Fleet(pcs)
+    try:
+        if not a.no_alone:
+            tune_alone(pcs)
+        about = [[p.name, p.to, p.has["card"], p.has["settings"], p.has["newest"]] for p in pcs] + [a.people, a.fill]
+        t = Tuner(a, fleet, Saved(about, a.fresh))
+        say("together: %d long chats and %d short questions in every try" % (a.people, len(load.SHORT_AT)))
+        t.start({"rule": "usual", "chats": {p.name: 1 for p in pcs}, "without": [], "pair": None})
+        start = t.result
+        tries(t, pcs, a.cluster and any(not p.to for p in pcs))
+        fleet.stop()
+        finish(a, t, pcs, start)
+    except KeyboardInterrupt:
+        say("\nstopped. The same command goes on from here; the best so far is in %s/best.json" % STATE)
+        sys.exit(130)
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        fleet.stop()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

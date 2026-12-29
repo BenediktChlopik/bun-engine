@@ -27,13 +27,14 @@ from rusting_tune_tables import (
     BLOCKS, BORROW, CHECKED, CHUNKS, DRAFTS_GEMM, DRAFTS_ON, GATHER, GATHER_AT, GATHER_FAR, GROUP, GROW, HOST_KV, HOST_KV_FAST, INDEX, KERNELS,
     KERNELS_ROUND, LATER, LAUNCH, LEND, LOSSY, NO_RULE, NOT_OWN, OURS, OWN_DRAFTS, PROMPTS, RAM_SET, ROUNDS, RTX20, RULE, SEARCH, SET,
     SHORT, SKIP, SKIPS, START, START_USERS, SWITCHES, SYSTEM, TENSOR, TIMES, USERS, WAVES, WHOLE_CARD, WRITES)
-from rusting_tune_tries import by_patch, command, cores, kernels, parts, reading, start_config, Tries, tuned_for, tuned_options, usual_options, write_start
+from rusting_tune_tries import by_patch, command, cores, kernels, parts, reading, start_config, Tries, tuned_options, usual_options, write_start
 from rusting_tune_steps import (
     about, after_restart, boards, chunks, cpu_reads, drafting, field_report, fixed, FIXED_SIZES, jepa, lent, one_draft, opening, other_build,
     profile, report_alone, running, so_far, tell, usual_env, waves, WORSE, WRITTEN)
 
 # what others take from this file by its name
 from rusting_tune_tables import LEFT_OUT, notably, ssd_waits  # noqa: F401
+from rusting_tune_tries import tuned_for  # noqa: F401
 import pools  # noqa: F401
 from tries import turn  # noqa: F401
 
@@ -224,12 +225,17 @@ ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--dfla
 ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
 
 
+def for_several(best, n):
+    """the best settings for one chat without what only one can use, for n at once"""
+    return {"args": dict({k: v for k, v in best["args"].items() if k not in ONE_CHAT}, **{"--parallel": n}),
+            "set": {k: v for k, v in best["set"].items() if k not in ONE_CHAT_ENV}, "extra": best["extra"]}
+
+
 def chats_at_once(t, card, fill):
     """the settings for several users at once, from the best ones for a single user on; the best result, None if it does not start"""
     a, best = t.a, t.best["config"]
     given = (a.parallel or 1) > 1
-    first = {"args": dict({k: v for k, v in best["args"].items() if k not in ONE_CHAT}, **{"--parallel": a.parallel if given else 4}),
-             "set": {k: v for k, v in best["set"].items() if k not in ONE_CHAT_ENV}, "extra": best["extra"]}
+    first = for_several(best, a.parallel if given else 4)
     if (a.fast or a.bridge or a.specfit) and not given:
         first["args"].pop("--fast", None)
     if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card

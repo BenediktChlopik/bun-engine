@@ -66,7 +66,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | See a plan without starting | `start NAME --dry-run` for `muse`, `qwen`, `bantam`, `cluster`, `fpga` |
 | Fetch models | `download NAME` (`help download` lists the names) |
 | Engines: `rusting`, `llama`, `strata`, `fpga`, `glimmer15` | all with the same words: `ENGINE build`, `run`, `tune`, `check` (`glimmer15`: the first two). `help ENGINE` lists the others. `build ENGINE` works too |
-| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
+| Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `pool tune` (several PCs together), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Two PCs as one | `cluster --rusting me@laptop` (Qwen4), `cluster --deepseek` |
 | Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet`; for one chat while it runs `preserve on\|off\|auto [N]` |
