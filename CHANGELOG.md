@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **A second stop no longer leaves the cluster's workers running:** a second SIGTERM while `cluster --rusting` was stopping (or a program that started it being killed, which sends one per thread) cut the stopping short, and engines on the other PCs went on holding their cards
 - **[`idletest cluster` watches every PC of the cluster](docs/benchmarking.md#what-stays-unused):** also the PCs of `cluster pcs`, and the report says what each does in a model over several PCs. Tried with stand-ins only, not on real PCs
 - **[The night shift works with the cluster](docs/quiet-hours.md#with-one-model-over-several-pcs):** with one model over several PCs, the switch "Tune and test while nobody asks" first runs `idletest` on all of them, then tunes with `cluster tune` while the cluster is stopped; `fieldtest` and `featuretest` only where the model file is. `start door` leads to the cluster. Tried with stand-ins only, not on real PCs
 - **The pool is now the [cluster](docs/pools.md#one-model-over-all-pcs-rpc), with one model over all PCs:** `cluster pcs me@laptop me@gaming` divides the layers of Qwen4 among their cards (RPC). `pool` stays as another name. A request waits while the model starts anew. Tried with stand-ins only, not on real PCs

@@ -402,11 +402,15 @@ def cluster(argv):
                 away[pc] = why
                 print("warning : without %s: %s" % (pc, why), flush=True)
 
+    told = []  # a signal to stop was heard: nothing starts anew
+
     def interrupted(*_):
+        signal.signal(signal.SIGTERM, lambda *_: told.append(1))  # one is enough: a second one must not cut the stopping short
+        told.append(1)
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupted)  # "stop" and the pool end the engine this way: the workers and the mount must go with it
-    while one_round(a, ds, use, away):
+    while one_round(a, ds, use, away, told) and not told:
         print("again   : the cluster starts anew, with %s" % (", ".join(x for x in a.helper if x not in away) or "no helper"), flush=True)
 
 
@@ -432,8 +436,9 @@ def watched(a, away, children, busy):
     return False
 
 
-def one_round(a, ds, use, away):
-    """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again"""
+def one_round(a, ds, use, away, told):
+    """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again. TOLD: gets the signals that
+    arrive while it stops"""
     b = argparse.Namespace(**vars(a))
     if not ds:
         b.helper = [x for x in a.helper if x not in away]
@@ -491,7 +496,8 @@ def one_round(a, ds, use, away):
         print("stopping", flush=True)
         return False
     finally:
-        was = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # Ctrl-C or "stop" again must not leave workers behind (a killed parent sends its SIGTERM once for each of its threads)
+        was = [(s, signal.signal(s, lambda *_: told.append(1))) for s in (signal.SIGINT, signal.SIGTERM)]
         for c in reversed(children):
             if c.poll() is None:
                 c.terminate()
@@ -502,7 +508,8 @@ def one_round(a, ds, use, away):
                     c.wait()
         if mounted:
             unmount(p["here"])
-        signal.signal(signal.SIGINT, was)
+        for s, handler in was:
+            signal.signal(s, handler)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 args = sys.argv[1:]
 print(" ".join(args) + " card=" + os.environ.get("CUDA_VISIBLE_DEVICES", "") + " " + " ".join("=".join(x) for x in sorted(os.environ.items()) if x[0].startswith("STRATA_")),
       file=open(os.environ["LOG"], "a"), flush=True)
+if os.environ.get("SLOW_END"):  # an engine that needs a moment to let go of its card
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: (time.sleep(2), os._exit(0)))
 if args[0] == "rpc-worker":
     if os.environ.get("WORKER_FAILS"):
         sys.exit("error: no card")
@@ -227,6 +230,32 @@ with tempfile.TemporaryDirectory() as d:
           and "game    : a game is on on me@gaming" in out, out + did)
     check("rusting --helper: when the game is over the helper is taken back", len(ready) == 3 and both in ready[2] and "back    : me@gaming is free again" in out, out + did)
     check("rusting --helper: SIGTERM ends all engines too", p.returncode == 0 and not left, out + left)
+    # a second SIGTERM while the first one is being obeyed (a tuner that is killed sends one for each of its threads)
+    open(log, "w").close()
+    p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *three], env=dict(env, SLOW_END="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         start_new_session=True)
+    watchdog = threading.Timer(90, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog.start()
+    out = ""
+    for line in p.stdout:
+        out += line
+        if line.startswith("ready"):
+            break
+    os.kill(p.pid, signal.SIGTERM)
+    for line in p.stdout:
+        out += line
+        if line.startswith("stopping"):
+            break
+    os.kill(p.pid, signal.SIGTERM)
+    try:
+        out += p.communicate(timeout=30)[0]
+    except subprocess.TimeoutExpired:
+        out += "(engines that still run hold the output open)"
+    watchdog.cancel()
+    left = subprocess.run(["pgrep", "-f", d + "/engine"], stdout=subprocess.PIPE, text=True).stdout
+    check("rusting --helper: a second SIGTERM does not cut the stopping short", p.returncode == 0 and "Traceback" not in out and not left, out + left)
+    for pid in left.split():
+        os.kill(int(pid), signal.SIGKILL)  # this check's own engines: a failed try leaves none behind
     os.makedirs(home + "/elsewhere")
     os.rename(home + "/q4/" + QWEN, home + "/elsewhere/" + QWEN)
     out, did, left, code = live(*q, "--dir", "elsewhere")
