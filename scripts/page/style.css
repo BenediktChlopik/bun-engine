@@ -111,6 +111,7 @@ body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=j
 #clusterdevices:empty, #clustersum:empty { display: none; }
 .device { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
 .device.away { opacity: .7; }
+.holds { display: grid; gap: 4px; padding-left: 12px; border-left: 2px solid var(--line); }
 .device .name { font-weight: 600; overflow-wrap: anywhere; }
 .rates { display: flex; flex-wrap: wrap; gap: 4px 26px; align-items: baseline; }
 .rate { display: flex; gap: 6px; align-items: baseline; }

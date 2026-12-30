@@ -37,11 +37,27 @@
     <button type="submit" class="main">Open</button>
   </form>
 
+  <section id="everything" class="card" data-page="start" aria-labelledby="everythingname">
+    <div class="line"><h3 id="everythingname">Everything</h3><div id="everythingactions" class="line"></div></div>
+    <p id="everythingnote" class="dim"></p>
+    <div id="loaded"></div>
+  </section>
+
   <section id="cluster" class="card" data-page="start" aria-labelledby="clustername">
     <div class="line"><h3 id="clustername">Cluster</h3><span id="clusterstate"></span><div id="clusteractions" class="line"></div></div>
     <p id="clusternote" class="dim"></p>
     <div id="clustersum" class="rates"></div>
     <div id="clusterdevices"></div>
+    <details id="pcs">
+      <summary>One model over several PCs</summary>
+      <p id="pcsnow" class="dim"></p>
+      <form id="pcsform" class="line">
+        <input name="pcs" class="grow" aria-label="PCs: first the one with the model files, then helpers" placeholder="me@laptop me@gaming" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit">Set PCs</button>
+        <button type="button" id="pcsoff">This PC only</button>
+      </form>
+      <p class="dim">First the PC with the model files, then helpers. Each needs this repository, "rusting build" and the model files, and has to take "ssh PC true" without a question.</p>
+    </details>
   </section>
 
   <section id="qwen" data-page="start" aria-labelledby="qwenname">
@@ -152,6 +168,7 @@
 /* file: live.js */
 /* file: qwen4.js */
 /* file: cluster.js */
+/* file: everything.js */
 /* file: others.js */
 /* file: terminal.js */
 /* file: nav.js */

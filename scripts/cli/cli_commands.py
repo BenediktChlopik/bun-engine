@@ -20,6 +20,7 @@ from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, TYPED, wait, web_link, web_ready
 from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_cluster import cluster_info, cluster_words
+from cli_loaded import loaded_info
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
 from cli_jobs import card_job, job_info, job_words, nightshift_on
 from cli_qwen4 import qwen4_info
@@ -120,7 +121,7 @@ def status(names, got, extra):
     cards = gpu_cards()
     cluster = cluster_info(services, cards)
     if "json" in got:
-        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "cluster": cluster, "foreign": foreign, "autostart": autostart_info(),
+        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "cluster": cluster, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
                                "jobs": job_info(), "nightshift": nightshift_on(), "qwen4": qwen4_info()}))
     for name, i in services.items():
         if i["state"] == "broken":

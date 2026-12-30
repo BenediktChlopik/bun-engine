@@ -1,5 +1,5 @@
 // ---- the other models, the pool and the tools. Nothing here names a command: servers, buttons and forms are made from the tool's table.
-const SHOWN_STATE = ["version", "services", "pool", "cards", "cluster", "foreign", "autostart", "jobs", "qwen4", "nightshift"];  // of "status --json"; anything new is listed as it is
+const SHOWN_STATE = ["version", "services", "pool", "cards", "cluster", "loaded", "foreign", "autostart", "jobs", "qwen4", "nightshift"];  // of "status --json"; anything new is listed as it is
 const serverRows = {}, modelLive = {};
 
 const offered = () => spec.commands.filter(c => c.web && !c.own);

@@ -85,6 +85,14 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 - **Speed:** [the table](speed.md#pool-speed).
 - Tried with stand-in servers, not on a card.
 
+### The start page
+
+The web page opens with **Everything**. **Start all** starts the cluster if a model of the pool loads with it or on request, else Qwen4. **Stop all** asks once and stops every server started from here; the web page stays,
+background jobs keep running, and a cluster started somewhere else is stopped there. Below the buttons, one line per graphics card says where each model lies: on this PC the memory it holds there (from `nvidia-smi`), for one model over
+several PCs also every PC's share of the layers. In the **Cluster** card, **One model over several PCs** sets the PCs of `bin/bun-engine cluster pcs`.
+
+Checked in Chrome with made-up figures; **not with real cards.** Where `nvidia-smi` cannot name the program that holds a card's memory (for one, an engine inside a container seen from outside), the card is not listed.
+
 ### Several Qwen4 models
 There are two ways. Both work with `bin/bun-engine` and with its web page.
 

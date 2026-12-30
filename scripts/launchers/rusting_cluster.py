@@ -42,6 +42,7 @@ other one (check: "ssh OTHER_PC true" asks for nothing). Ctrl-C stops both. If o
 Never run on two real PCs.
 """
 import argparse
+import json
 import os
 import shlex
 import shutil
@@ -201,6 +202,8 @@ def qwen(a, use):
                 print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % x for x in zip(parts, where, cards)), flush=True)
             else:
                 print("layers  : %d %% here (%s), the rest there (%s); --split A,B sets it" % (parts[0], cards[0], cards[1]), flush=True)
+    if not a.dry_run:
+        placed(["this PC", *a.helper, a.other], [use[0][1] if use else "", *(t.get("card", "") for t in theirs), said.get("card", "")], split)
     # all engines need the same --kv: what "rusting run" takes for the smallest of the cards and of the RAMs
     own = min((c[2] for c in use), default=0)
     least = lambda *x: min((v for v in x if v), default=0)
@@ -231,6 +234,15 @@ def qwen(a, use):
             "ssh": ssh(a, script, True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
                        % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
+
+
+def placed(pcs, cards, split):
+    """for "status" and the web page (cli_loaded.py): the PCs in the order of their layers, the card of each, and its percent of the layers"""
+    given = [float(x) for x in split.split(",")] if split and len(split.split(",")) == len(pcs) else []
+    parts = [round(100 * x / sum(given)) for x in given] if sum(given) > 0 else [None] * len(pcs)
+    os.makedirs(rusting.STATE, exist_ok=True)
+    with open(rusting.STATE + "/placed.json", "w") as f:
+        json.dump({"pid": os.getpid(), "parts": [{"pc": p, "card": c, "share": s} for p, c, s in zip(pcs, cards, parts)]}, f)
 
 
 def deepseek(a, use):
