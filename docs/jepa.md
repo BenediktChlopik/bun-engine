@@ -4,6 +4,8 @@ JEPA predicts a meaning as a row of numbers instead of the next word or pixel. I
 
 ## Still open
 
+The steps are in two issues. Everyday use of Qwen4 needs none of them.
+
 - [Robots, and two models that talk in vectors (#71)](https://github.com/BenediktChlopik/bun-engine/issues/71): the real V-JEPA 2 weights, data of a real arm, `pool talk` on the PC.
 - [StepJEPA against chain-of-thought (#70)](https://github.com/BenediktChlopik/bun-engine/issues/70): the repaired prototype with three seeds.
 
