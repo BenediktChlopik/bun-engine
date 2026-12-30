@@ -118,7 +118,9 @@ bin/bun-engine start rusting --model abliterated
   `--helper` once for each further PC; `--split` then takes one number for each, in the order server, helpers, laptop (by itself: by the speed of the cards, about 22,41,37 for a GTX 1660, an RTX 3060 and an RTX 2060).
   It needs Linux, this repository (`--repo`), the engine and the model's files on its own disk (`--download` fetches them there, after asking). The server connects to it through SSH, like to the laptop, and all data between the
   other two PCs goes through the server, so it travels the server's cable twice. Only the server computes while the laptop does; the helpers compute one after the other while both wait, and with a helper one chat guesses no token ahead.
-  **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. Games do not stop it: end it and start without `--helper` before you play.
+  **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. 
+  **A game on a helper:** it is left out. The helper is watched as by [`share`](pools.md) (a game of Steam, Lutris or umu, `share play` or `share pause` there, a program with 1.5 GB of video memory); the cluster then starts anew
+  without it, which takes as long as a start. When the game is over for two minutes and nobody is asking, it starts anew with it. A helper that does not answer is left out too.
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's

@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -62,7 +63,7 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$*" in *me@gaming*) there=gaming; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\ncd "$HOME" && cp "${1#*:}"/* "$2"\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
@@ -186,6 +187,46 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting --helper: --split needs one number for each PC", code != 0 and "3 numbers" in out, out)
     code, out, did = run(*q, "--helper", "me@laptop", "--dry-run")
     check("rusting --helper: the other PC is not a helper as well", code != 0 and "none twice" in out, out)
+    # a game on the helper: it is left out, and taken back when the game is over
+    hold = home + "/share-gaming/hold/pause"
+    os.makedirs(os.path.dirname(hold))
+
+    def playing(on):
+        if on:
+            with open(hold, "w") as f:
+                f.write('{"text": "a game is on", "until": null}')
+        else:
+            os.remove(hold)
+
+    playing(True)
+    out, did, left, code = live(*three)
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting --helper: a helper on which a game runs is left out from the start", "without me@gaming: a game is on" in out and "--rpc 127.0.0.1:50052 " in serve
+          and "--split 36,64" in serve and sum(x.startswith("rpc-worker") for x in did.splitlines()) == 1 and not left, out + did + left)
+    playing(False)
+    open(log, "w").close()
+    p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *three], env=dict(env, CLUSTER_LOOK="1", CLUSTER_BACK="2"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, start_new_session=True)
+    watchdog = threading.Timer(90, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog.start()
+    out, ready = "", []
+    for line in p.stdout:
+        out += line
+        if line.startswith("ready"):
+            ready.append(next((x for x in reversed(open(log).read().splitlines()) if x.startswith("serve")), ""))
+            if len(ready) == 3:
+                break
+            playing(len(ready) == 1)
+    did = open(log).read()
+    os.killpg(p.pid, signal.SIGTERM)  # as "stop" and the pool end it
+    out += p.communicate(timeout=60)[0]
+    watchdog.cancel()
+    left = subprocess.run(["pgrep", "-f", d + "/engine"], stdout=subprocess.PIPE, text=True).stdout
+    both = "--rpc 127.0.0.1:50052,127.0.0.1:50053 "
+    check("rusting --helper: a game that starts on the helper restarts the cluster without it", len(ready) == 3 and both in ready[0] and both not in ready[1]
+          and "game    : a game is on on me@gaming" in out, out + did)
+    check("rusting --helper: when the game is over the helper is taken back", len(ready) == 3 and both in ready[2] and "back    : me@gaming is free again" in out, out + did)
+    check("rusting --helper: SIGTERM ends all engines too", p.returncode == 0 and not left, out + left)
     os.makedirs(home + "/elsewhere")
     os.rename(home + "/q4/" + QWEN, home + "/elsewhere/" + QWEN)
     out, did, left, code = live(*q, "--dir", "elsewhere")

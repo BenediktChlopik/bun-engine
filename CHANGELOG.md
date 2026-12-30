@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **A game on a helper no longer ends the cluster:** `cluster --rusting PC --helper PC2` starts anew without that PC, and takes it back when the game is over; a helper that does not answer is left out. Tried with stand-ins only
 - **Cluster on the start page:** every PC or card of the pool with its input and output in tok/s, the sum, and **Start cluster**. A pool that was started elsewhere now counts as running instead of "a server that was not started here". A running pool has to be
   started again once. Checked with made-up engines, not with real PCs.
 - **[A log for every request of the pool](docs/pools.md#the-log-and-the-speed-of-each-pc):** input, cached and output tokens, both speeds, first word, total time, window, drafts, how it ended. The page shows the engines' own logs in the same words, 1,000 lines instead of 80, and the whole log on a button.

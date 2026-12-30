@@ -18,7 +18,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      It needs this repository in --repo and the model's files on its own disk (--download fetches them there, after asking).
                      Never run: not on real PCs, and the engine itself with two workers and Qwen4 is untested. Only the first worker,
                      this PC, computes while the other PC does; the helpers compute one after the other while both wait. With helpers,
-                     one chat does not compute a guessed token ahead (patch 38). Measure with and without
+                     one chat does not compute a guessed token ahead (patch 38). Measure with and without.
+                     A helper on which a game runs, or that does not answer, is left out; when it is free again and nobody
+                     is asking, the cluster starts anew with it.
        --model NAME  another file than UD-IQ3_XXS, as "rusting run --model" takes it: a quant of Unsloth, or "abliterated" (Qwen4 that
                      refuses less, by SC117: a GSQ-RCO IQ3_XXS file of 15.5 GB, which leaves both PCs more RAM)
        --download    fetch that file on the other PC first if it is not there ("bin/bun-engine download NAME" through SSH; it asks before,
@@ -255,13 +257,15 @@ def commit():
         return ""
 
 
-def listening(worker, messages, pc="here "):
+def listening(worker, messages, pc="here ", busy=None):
     """pass the worker's messages on; true once it waits for the other PC"""
     ready = threading.Event()
 
     def read():
         for line in messages:
             print("[%s] %s" % (pc, line.rstrip()), flush=True)
+            if busy is not None and line.startswith("busy: "):
+                busy[pc] = line[6:].strip()
             if "listening on " in line:
                 ready.set()
 
@@ -300,29 +304,142 @@ def mount(a, p):
     return True
 
 
+BUSY = 75  # how a helper ends on whose card a game runs
+LOOK = float(os.environ.get("CLUSTER_LOOK") or 30)  # seconds between two looks at a helper that is left out
+BACK = float(os.environ.get("CLUSTER_BACK") or 120)  # seconds it has to be free before it is taken back
+
+
+def watch(card):
+    """the eyes of "share": a game of Steam, Lutris or umu, "share play" or "pause", a program with much video memory or load; .why says which"""
+    import share
+    return share.Watch(argparse.Namespace(gpu=card, game=[], ignore=[], load=15, every=3), lambda: set())
+
+
+def free_as_helper():
+    """on a helper, before the cluster counts on it: ends with 0, or with BUSY and a line "busy: WHY" otherwise"""
+    w = watch(rusting.picked(argparse.Namespace(main=None, cards=None), rusting.cards())[0][0])
+    w.look()
+    if not w.why:  # a program that only computes counts when it is seen twice
+        time.sleep(1)
+        w.looked = 0
+        w.look()
+    if w.why:
+        print("busy: %s" % w.why, flush=True)
+        sys.exit(BUSY)
+
+
+def look_at(a, pc):
+    """why the helper PC cannot take part now, or None"""
+    x = helper(a, pc)
+    try:
+        r = subprocess.run(ssh(x, there(x, "python3 scripts/launchers/rusting_cluster.py --free"), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return "it does not answer"
+    why = next((line[6:].strip() for line in r.stdout.splitlines() if line.startswith("busy: ")), None)
+    return None if r.returncode == 0 else why if r.returncode == BUSY and why else "it does not answer (ssh, this repository in %s there, the engine's card)" % x.repo
+
+
+def idle(port):
+    """does nobody ask the engine right now?"""
+    import live
+    try:
+        got = live.of("http://127.0.0.1:%d" % port)
+    except live.Silent:
+        return False
+    return not got or got.get("state") == "idle" and not got.get("chats")
+
+
 def serve_as_helper(argv):
-    """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Becomes the worker"""
+    """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Runs the worker, and ends it when a game starts"""
     file, window = argv[0], argv[1:]
     use = rusting.picked(argparse.Namespace(main=None, cards=None), rusting.cards())
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
     os.path.isfile(file) or rusting.die("no file " + file)
     env = rusting.card_env(use, dict(os.environ))
+    w = watch(use[0][0])
+    w.look()
+    if w.why:
+        print("busy: %s" % w.why, flush=True)
+        sys.exit(BUSY)
+    import share
     sys.stdout.flush()
-    os.execve(rusting.BIN, [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", file, *window], env)
+    child = subprocess.Popen([rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", file, *window],
+                             env=env, preexec_fn=share.with_us)  # it ends with this script, also if the connection is cut
+    w.ours = lambda: {child.pid}
+    w.start()
+    while child.poll() is None:
+        if w.why:
+            print("busy: %s" % w.why, flush=True)  # said before the worker ends, so that the other side knows why its engine fails
+            child.terminate()
+            try:
+                child.wait(20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            sys.exit(BUSY)
+        time.sleep(0.5)
+    sys.exit(child.returncode)
 
 
 def cluster(argv):
     if argv[:1] == ["--worker"] and len(argv) > 1:
         return serve_as_helper(argv[1:])
+    if argv == ["--free"]:
+        return free_as_helper()
     cut = argv.index("--") if "--" in argv else len(argv)
     argv, more = argv[:cut], argv[cut + 1:]
     ds = "--deepseek" in argv
     a = parser(ds).parse_args([x for x in argv if x not in ("--deepseek", "--rusting")])
     a.more = more
-    if a.other.startswith("-"):
+    if a.other.startswith("-") or any(x.startswith("-") for x in getattr(a, "helper", ())):
         rusting.die("the other PC first, such as me@192.168.1.20")
     use = rusting.picked(argparse.Namespace(main=a.main, cards=None), rusting.cards())
-    p = (deepseek if ds else qwen)(a, use)
+    away = {}  # the helpers that are left out now: {PC: why}
+    if not a.dry_run:
+        for pc in getattr(a, "helper", ()):
+            why = look_at(a, pc)
+            if why:
+                away[pc] = why
+                print("warning : without %s: %s" % (pc, why), flush=True)
+
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)  # "stop" and the pool end the engine this way: the workers and the mount must go with it
+    while one_round(a, ds, use, away):
+        print("again   : the cluster starts anew, with %s" % (", ".join(x for x in a.helper if x not in away) or "no helper"), flush=True)
+
+
+def watched(a, away, children, busy):
+    """wait while everything runs; look now and then at the helpers that are left out. True: one is free again and nobody asks"""
+    free, looked = {}, time.monotonic()
+    while all(c.poll() is None for c in children) and not busy:
+        time.sleep(0.5)
+        if not away or time.monotonic() - looked < LOOK:
+            continue
+        for pc in away:
+            if look_at(a, pc):
+                free.pop(pc, None)
+            else:
+                free.setdefault(pc, time.monotonic())
+        looked = time.monotonic()
+        back = [pc for pc, since in free.items() if looked - since >= BACK]
+        if back and idle(a.port):
+            for pc in back:
+                print("back    : %s is free again" % pc, flush=True)
+                del away[pc]
+            return True
+    return False
+
+
+def one_round(a, ds, use, away):
+    """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again"""
+    b = argparse.Namespace(**vars(a))
+    if not ds:
+        b.helper = [x for x in a.helper if x not in away]
+        b.split = None if away else a.split  # its numbers are for all of them
+    p = (deepseek if ds else qwen)(b, use)
+    a.download = False  # once is enough
     env = rusting.card_env(use, dict(os.environ, **p["env"]))
     if p["env"]:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in p["env"].items()))
@@ -331,10 +448,20 @@ def cluster(argv):
         if cmd:
             print("%s : %s" % (name, " ".join(map(shlex.quote, cmd))), flush=True)
     if a.dry_run:
-        return
+        return False
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
     mounted = False
-    children = []
+    children, busy = [], {}
+
+    def left(n):
+        """the helper that ended because of a game, if one did"""
+        for c, (pc, _) in zip(children[1:], helpers[:n]):
+            if pc in busy or c.poll() == BUSY:
+                away[pc] = busy.get(pc, "a game")
+                print("game    : %s on %s: it is left out until it is over" % (away[pc], pc), flush=True)
+                return True
+        return False
+
     try:
         mounted = bool(p["mount"]) and mount(a, p)
         os.path.isfile(p["here"] + "/" + p["file"]) or rusting.die(p["missing"] % p["file"])
@@ -343,11 +470,18 @@ def cluster(argv):
         listening(children[0], children[0].stderr) or rusting.die("the worker on this PC did not start")
         for pc, cmd in helpers:
             children.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True))
-            listening(children[-1], children[-1].stdout, pc) or rusting.die("the worker on %s did not start" % pc)
+            if not listening(children[-1], children[-1].stdout, pc, busy):
+                time.sleep(1)
+                if left(len(children) - 1):
+                    return True
+                rusting.die("the worker on %s did not start" % pc)
         children.append(subprocess.Popen(p["ssh"], stdin=subprocess.DEVNULL))
         threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
-        while all(c.poll() is None for c in children):
-            time.sleep(0.5)
+        if watched(a, away, children, busy):
+            return True
+        time.sleep(2)  # a game: the engine may fail before the helper's word is here
+        if left(len(helpers)):
+            return True
         for c, (pc, _) in zip(children[1:-1], helpers):
             if c.poll() is not None:
                 rusting.die("the worker on %s or the connection to it ended" % pc)
@@ -355,8 +489,9 @@ def cluster(argv):
                     "the other PC ended the engine or the connection (at once: is port %d or %d taken there, by an engine of an earlier run?)" % (PORT, a.port))
     except KeyboardInterrupt:
         print("stopping", flush=True)
+        return False
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        was = signal.signal(signal.SIGINT, signal.SIG_IGN)
         for c in reversed(children):
             if c.poll() is None:
                 c.terminate()
@@ -367,6 +502,7 @@ def cluster(argv):
                     c.wait()
         if mounted:
             unmount(p["here"])
+        signal.signal(signal.SIGINT, was)
 
 
 if __name__ == "__main__":
