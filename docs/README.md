@@ -17,7 +17,7 @@
 | [`rusting-research.md`](rusting-research.md), [`forks.md`](forks.md), [`papers.md`](papers.md) | What was researched for small cards; forks; papers and which of them are built. |
 | [open work, as issues](https://github.com/BenediktChlopik/bun-engine/issues/81), [`security.md`](security.md), [`../CHANGELOG.md`](../CHANGELOG.md) | Open work, the security review, what changed. |
 | [`ternary.md`](ternary.md) | Ternary GGUF models from Hugging Face: what runs, what is blocked, what was tested. |
-| [`lookup.md`](lookup.md) | Strata drafts from project files and earlier requests (after AgSpec): use, what is kept in memory, measured gain. |
+| [`lookup.md`](lookup.md) | `--lookup` with RustingStrata, and Strata's from project files and earlier requests (after AgSpec): use, what is kept in memory, measured gain. |
 | [`lora.md`](lora.md) | A coding LoRA for Qwen4: data, training, llama.cpp and Strata, comparison. |
 | [`decisions/0008-three-bit-first.md`](decisions/0008-three-bit-first.md) | **Current priority:** 3-bit Qwen4 and Muse. |
 | [`architecture.md`](architecture.md) | Specialized Qwen4-35B-A3B dataflow, 4.5 GiB DDR4 map, C++20 host & FPGA matrix core. |

@@ -76,7 +76,7 @@ All run as `bin/bun-engine <command>`.
 | **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [in the engine itself](docs/quiet-hours.md#quiet-times) |
 | Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](docs/long-chats.md#chats-without-an-end) |
 | Pictures in the chat | `download vision`, then `start qwen` | [how](docs/rustingstrata.md#rusting-vision) |
-| Guesses from your own project (Strata) | `strata lookup build`, `strata run --lookup /your/project` | [docs](docs/lookup.md) |
+| Guesses from your own project | `start qwen --lookup /your/project` | [docs](docs/lookup.md) |
 | Search in your own files | `download embed`, `start embed` | [embeddings](docs/extras.md#embeddings-for-search-in-your-own-files) |
 | Text to speech | `speak setup`, `download neutts`, `start speak` | [speech](docs/extras.md#speech-text-to-speech) |
 | **Talk with the model** by microphone, also from the phone; the card stays free | `voice setup`, `download voice`, `start voice` | [voice](docs/extras.md#talk-with-the-model-voice) |
@@ -172,6 +172,7 @@ RUSTINGSTRATA
 rusting build      --again --any-cpu --boards
 rusting run        --model NAME --ctx N --port N --main N --cards 0,1|all --parallel N --plain --fast --mtp N
                    --dflash [FILE] --draft-min-p P --draft-skip A-B --bridge --specfit --loops 2|3 --vision off|FILE
+                   --lookup DIR --lookup-text FILE --lookup-session
                    --keep-thinking --drop-thinking --endless --smooth --loop-guard X --count-term X --kv q4|q8|f16
                    --kv-host all|N|none --chunk N|dynamic --threads N --vram-margin MB --spec X --ple-rows X
                    --tail-skip N --short N --split X --pin --fast-cpu --prefill-cpu --no-prefill-cpu --arena

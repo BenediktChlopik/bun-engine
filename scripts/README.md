@@ -62,6 +62,7 @@ Plan, start and tune an engine.
 | [`rusting.py`](launchers/rusting.py) | build, run and check RustingStrata, the standard engine: the words of the command line, and `start()`, which puts the command and its environment together |
 | [`rusting_files.py`](launchers/rusting_files.py) | its part: where the engine, its builds and the model files are, the cards of this PC, building |
 | [`rusting_options.py`](launchers/rusting_options.py) | its part: the options of `rusting run`, the engine's switches, which of them a card and its RAM get |
+| [`rusting_lookup.py`](launchers/rusting_lookup.py) | its part: `--lookup`, drafts from your own files and from earlier replies: which files are read and where the text goes |
 | [`rusting_tune.py`](launchers/rusting_tune.py) | `rusting tune` and `rusting check`: the run itself, one group of tries after the other |
 | [`rusting_tune_tables.py`](launchers/rusting_tune_tables.py) | its part: what is tried, in tables |
 | [`rusting_tune_tries.py`](launchers/rusting_tune_tries.py) | its part: the settings a run starts from, the start files, the class that measures and keeps the best |

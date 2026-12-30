@@ -3,7 +3,26 @@
 Strata already guesses the next tokens by looking them up in the request's own prompt and answer, and the model checks each guess. The **draft store** adds text
 that the request does not contain, after [AgSpec](https://arxiv.org/abs/2610.01108). A guess that is wrong costs time, not correctness.
 
-**Muse** has the same store: `bin/bun-engine muse --lookup DIR` ([docs/muse.md](muse.md#--lookup-drafts-from-files-and-earlier-requests)). This page is about Strata.
+**Muse** has the same store: `bin/bun-engine muse --lookup DIR` ([docs/muse.md](muse.md#--lookup-drafts-from-files-and-earlier-requests)). **RustingStrata**, the standard
+engine, takes the same three options ([below](#with-rustingstrata)). The rest of this page is about Strata.
+
+## With RustingStrata
+
+```bash
+bin/bun-engine start qwen --lookup ~/code/my-project     # or --lookup-text FILE[:FILE], or --lookup-session
+```
+
+The engine has two caches of its own for this; `rusting run` only fills and names them, so no patch and no rebuild are needed. The text of the folders is put
+together at the start (the files that were named first, then the folders' files that git tracks, the newest first; 1 MB at most, files up to 128 KB; hidden files,
+keys and files named like credentials, secrets or passwords are left out of folders) and cut into runs of 1 to 4 tokens. Replies teach a second cache, saved after
+each one. Both lie in `runs/rusting/lookup`, readable by your user only, **unencrypted**. A draft is up to 8 tokens (`STRATA_SNAP_DRAFTS=8`).
+
+Differences to Strata's store: the folders are read once at the start, 1 MB instead of 4M tokens, and a match is at most 4 tokens long. One chat only; not with
+`--bridge`, `--dflash`, `--draft-skip`, `--parallel` or `--rpc`. The text costs about 150 MB of RAM (estimated).
+
+**Never run on a graphics card.** With a stand-in card and a tiny made-up model the engine drafted through these caches and gave the same answers as without. The
+same question asked a second time had 13 of 13 drafts right from what the first reply had taught it (3 of 12 with the draft head alone). That test cannot show how
+much the text of the folders adds, and whether any of it is faster on Qwen4 is not measured.
 
 > **Never run on a GPU.** The store's code and the replay are tested on a CPU. The engine with the store has not been compiled with CUDA yet.
 

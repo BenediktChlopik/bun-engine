@@ -15,7 +15,7 @@ import qwen4_files
 import ram
 from rusting_files import BIN, deepseek, die, model, muse, ROOT, STATE
 
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--smooth", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
+QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--lookup", "--lookup-text", "--lookup-session", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--smooth", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
              "--ple-rows", "--tail-skip", "--short", "--split")
 
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -110,6 +110,9 @@ def run_parser(what):
         ap.add_argument("--deepseek", action="store_true")
         ap.add_argument("--muse", action="store_true")
         ap.add_argument("--rpc", metavar="HOST:PORT")
+        ap.add_argument("--lookup", metavar="DIR[:DIR]")
+        ap.add_argument("--lookup-text", metavar="FILE[:FILE]")
+        ap.add_argument("--lookup-session", action="store_true")
     ap.add_argument("--port", type=int, default=ports.ENGINE)
     ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
     ap.add_argument("--loops", type=int, choices=(2, 3))

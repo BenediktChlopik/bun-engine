@@ -270,6 +270,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   ([#46](https://github.com/BenediktChlopik/bun-engine/issues/46)). In a container or behind a proxy it cannot know the name you use: `STRATA_ALLOWED_HOSTS=192.168.1.20,tower` before the command.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](../patches/rustingstrata/README.md),
   off by default except [those for 6 GB](#rusting-patches). One alone: `rusting run --set STRATA_EXPERT_TIERING=1`. `rusting tune` tries every one.
+- **Drafts from your own files:** `rusting run --lookup DIR`, `--lookup-text FILE`, `--lookup-session` ([guide](lookup.md#with-rustingstrata)). Never run on a card.
 - **Version: 1.9.1, meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
   of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
   [Our patch 02](../patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a

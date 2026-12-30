@@ -50,6 +50,11 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      slightly, and nobody has measured it here.
        --bridge      DraftBridge: longer drafts where the answer repeats text of the prompt or itself (edits, code). Sets
                      STRATA_DRAFTBRIDGE=1, --spec-type ngram-mod and, without --mtp, 1 MTP draft. Not measured.
+       --lookup DIR[:DIR]   drafts also from the text files of these folders (your project), beside the draft head: what git tracks there, the
+                     newest first, 1 MB at most, nothing that looks like a key or a password. --lookup-text FILE[:FILE]: these texts.
+                     Both also draft from earlier replies; --lookup-session: from those alone. Up to 8 tokens a step. For one chat; not
+                     with --bridge, --dflash, --draft-skip, --parallel or --rpc. The text lies unencrypted in runs/rusting/lookup.
+                     Never run on a card
        --rpc HOST:PORT   the first layers are computed by another PC, where the engine runs as "rpc-worker" with the same model and
                      the same --kv. A prompt is read in pieces of one size then (--chunk, 512), and while this PC computes one, the
                      other PC computes the next. A turn reads the last reply again, a chat that was put aside all of it, and with
@@ -187,6 +192,7 @@ from rusting_options import (
     VALUES, window_grows, window_size)
 
 # what others take from this file by its name
+from rusting_lookup import lookup  # noqa: F401
 from rusting_files import build, build_any, build_boards, native_build, ROOT, say  # noqa: F401
 from rusting_options import LONG, rpc_settings  # noqa: F401
 
@@ -222,6 +228,9 @@ def start_refusals(r):
             dflash = dflash_file(dflash) or die("no DFlash2 draft model: bin/bun-engine download dflash2   (or --dflash FILE)")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
+    looks = any(getattr(a, x, None) for x in ("lookup", "lookup_text", "lookup_session"))
+    if looks and (bridge or dflash or skip is not None or (a.parallel or 1) > 1 or a.rpc or a.deepseek):
+        die("--lookup, --lookup-text and --lookup-session are for one chat of Qwen4: not with --bridge, --dflash, --draft-skip, --parallel, --rpc or --deepseek")
     if getattr(a, "cycles", None) or "STRATA_CYCLES" in os.environ or any(x.startswith("STRATA_CYCLES=") for x in getattr(a, "set", [])):
         die("--cycles and STRATA_CYCLES are a part of --loop-guard now: note, end, rounds=N, similar=X, such as --loop-guard act,note")
     if getattr(a, "keep_thinking", False) and getattr(a, "drop_thinking", False):
@@ -245,7 +254,7 @@ def start_refusals(r):
         die("--boards, --loops, --fast, --bridge, --specfit and --shelf do not work with --rpc")
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
-    r.bridge, r.specfit, r.sure, r.smooth, r.skip, r.dflash, r.ds, r.muses, r.rpc = bridge, specfit, sure, smooth, skip, dflash, ds, muses, rpc
+    r.bridge, r.specfit, r.sure, r.smooth, r.skip, r.dflash, r.ds, r.muses, r.rpc, r.looks = bridge, specfit, sure, smooth, skip, dflash, ds, muses, rpc, looks
 
 
 def start_cards(r):
@@ -326,6 +335,11 @@ def start_command(r):
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
         helps = cpu_reads(a, size, extra, not qwen or bool(rpc))
         cmd += [CPU_READS] if helps else []
+    r.looked = ""
+    if r.looks:
+        options, r.looked = lookup(a, write=not a.dry_run)
+        want.setdefault("--spec-type", "ngram-cache")  # the engine reads its caches only with a drafter from text
+        cmd += options
     for flag, value in want.items():
         if not any(x == flag or x.startswith(flag + "=") for x in extra):
             cmd += [flag, value]
@@ -356,7 +370,7 @@ def start_drafts(r, env):
         mine["STRATA_DFLASH_GATE"] = "1"
     if dflash and "STRATA_DFLASH_WINDOW" not in env:  # what the model looks back; without it each of its layers holds K/V of the whole window
         mine["STRATA_DFLASH_WINDOW"] = DFLASH_WINDOW
-    if a.fast and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context is no longer than --mtp
+    if (a.fast or r.looks) and "STRATA_SNAP_DRAFTS" not in env:  # without it a draft from the context or a text is no longer than --mtp
         mine["STRATA_SNAP_DRAFTS"] = "8"
     return mine
 
@@ -460,6 +474,8 @@ def start_told(r):
             print("chats   : %d at once, their windows in RAM: on the card there is room for %d of them (kept there: --kv-host none)" % (r.many, chats_fit(r.size, a.ctx, a.kv or "q8")))
     if what == "run" and shelf_says:
         print("shelf   : " + shelf_says)
+    if what == "run" and r.looked:
+        print("lookup  : " + r.looked)
     if ram_says:
         print("ram     : " + ram_says)
     if other:
