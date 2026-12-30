@@ -52,7 +52,7 @@ RustingStrata by prompt length:
 
 Read with care:
 
-- The window was 256K, but the longest prompt in these tables had 22.5K tokens. Later chats reached 168K (below). A full 256K run is still open.
+- The window was 256K, but the longest prompt in these tables had 22.5K tokens. Later chats reached 168K (below). A full 256K run: [#78](https://github.com/BenediktChlopik/bun-engine/issues/78).
 - On 28 December the reporter wrote that it is not known whether RustingStrata's 343-366 tok/s were reached with a cache that already held the prompt ([#39](https://github.com/BenediktChlopik/bun-engine/issues/39)).
 - All RAM figures except RustingStrata's are above the 16 GB that this project allows. Nothing was run with 16 GB.
 - RustingStrata needed `--kv q8 --kv-host all --chunk 512` to start at 256K (#24). `rusting run` sets what it needs by itself now ([settings](rustingstrata.md)).

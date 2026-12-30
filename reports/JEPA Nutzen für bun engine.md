@@ -117,6 +117,4 @@ Bei **Edge0** ersetzt die Vorhersage den Router und verändert die Ausgabe. Unse
 
 [HiLP](https://arxiv.org/abs/2608.05806) ist die einzige gefundene JEPA-ähnliche Textarbeit, die schnelleres Schreiben verspricht. Der Abstract nennt keine Zahl, und die Methode braucht Vortraining. „Nicht gefunden“ ist deshalb kein Beweis, dass es nichts gibt.
 
-## Nächster Schritt
-
-Zuerst die zwei Wege ohne JEPA bauen: Pixelvergleich und bessere Schleifenerkennung. Danach entscheidet der LIBERO-Test, ob JEPA hier weitergeht. Fällt er durch, sollte die Roboter-Spur ruhen.
+Nächste Schritte: [#71](https://github.com/BenediktChlopik/bun-engine/issues/71).

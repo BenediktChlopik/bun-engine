@@ -120,7 +120,7 @@ def main():
             return table(root)
         has = lambda run, *x: run and " ".join(x) in " ".join(run["args"])
 
-        # the combination of docs/agent-tasks.md 025
+        # the combination of work package 025, issue #85
         code, text, run = start(root, 4, "--dflash", "--experts", "misses")
         check("4 boards, --dflash --experts misses starts", code == 0 and run and "runs/llama.cpp/build" in run["bin"], text)
         check("  the boards get the misses", run and boards(run).startswith("misses") and has(run, "--moe-cache-cpu-share 0.8"), text)

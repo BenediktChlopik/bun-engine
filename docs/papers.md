@@ -69,7 +69,6 @@ Tap your answer to open the next question.
 - **Qwen4 on Strata, ready now:** `strata tune` tries Strata's own draft length by cost (`STRATA_SPEC_COST=1`)
 - **Muse, ready now:** [LibraSpec](https://arxiv.org/abs/2608.08721), `muse --fast --draft-alpha 2.2`
 - ✅ **Qwen4 on RustingStrata, ready now:** [SpecFit](https://arxiv.org/abs/2610.15417), `rusting run --specfit`; wrote 43 instead of 36 tok/s in one start on an RTX 2060, not kept by the tuner of that day ([single tries](results.md#rtx-2060-tries))
-- **Not built yet:** [HybridSpec](https://arxiv.org/abs/2611.04055)
 
 </blockquote>
 </details>
@@ -98,7 +97,6 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Ready now:** `strata tune` (draft length by cost), `strata run --lookup DIR`
-- **Prompt reading:** try `strata run -- --prefill 8192`; 12 GB leaves more room for big pieces than a 6 GB card. The [skip-the-expert-question idea](https://github.com/ggml-org/llama.cpp/issues/25859) was reported on an RTX 3060, in llama.cpp; not built in Strata
 - **Not measured** on a 3060 with this repository
 
 </blockquote>
@@ -128,7 +126,6 @@ Tap your answer to open the next question.
 <blockquote>
 
 - **Ready now:** [AgSpec](https://arxiv.org/abs/2610.01108)-style lookup, `muse --lookup DIR` ([how](muse.md#--lookup-drafts-from-files-and-earlier-requests))
-- **Not built for Muse:** [DraftBridge](https://arxiv.org/abs/2612.23924)
 
 </blockquote>
 </details>
@@ -139,7 +136,6 @@ Tap your answer to open the next question.
 
 - **Opt-in patch:** [lookup drafting](lookup.md), `strata run --lookup DIR`
 - **Opt-in patch, no gain in one run on a GTX 1660:** [DraftBridge](https://arxiv.org/abs/2612.23924), `STRATA_DRAFTBRIDGE=1` (`strata tune --own` tries it); on RustingStrata `rusting run --bridge`
-- **Not built yet:** [XGrammar-2](https://arxiv.org/abs/2601.04426) for tool calls (constrains output)
 
 </blockquote>
 </details>
@@ -217,17 +213,9 @@ No answer here has a speed measured on your cards yet.
 | ✅ [jepa.cpp](https://github.com/aselimc/jepa.cpp) (a program, MIT) | none | four of its ideas in our [JEPA prototype](../research_notes/jepa_vla/README.md#what-we-took-from-jepacpp): no convolution, half precision with a check, features in 8 bits, search for actions. The program itself was not run |
 | Tried, no advantage: StepJEPA | [#4](https://github.com/BenediktChlopik/bun-engine/issues/4) | prototype only ([#70](https://github.com/BenediktChlopik/bun-engine/issues/70)) |
 
-## Try first (for the 3-bit models)
+<a id="try-first-for-the-3-bit-models"></a>**What to build next, best first:** [#88](https://github.com/BenediktChlopik/bun-engine/issues/88).
 
-1. **What is built already**, on the GTX 1660: `strata tune --own` tries DraftBridge and the draft length by cost, and only offers fp16
-   prompt attention (its sums differ). One run, no new code; it needs the engine of `strata build`.
-2. **LuckySpec on Qwen4 + Strata**, opt-in, ✅ built only for RustingStrata, without a gain on an RTX 2060 ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)). *What if:* if the paper's gain carried over, the estimated 34-48 tok/s on the GTX 1660 would become about 36-54, at some risk to answer quality.
-3. **HybridSpec or LibraSpec for Strata**, only if `STRATA_SPEC_COST` leaves something on the table.
-4. ✅ **AgSpec-style lookup drafting:** built as an opt-in patch to Strata ([how](lookup.md)). In a replay without a GPU it saved only 1-6 % of the steps
-   on code edits and new files; more only for text that is not in the chat.
-5. **Smaller snapshots** (PrefixChain or Tail-Replay). *Gain:* reopen old chats without reading the whole prompt again.
-
-BITCOS helps the ternary model only, so it has moved down the list.
+BITCOS helps the ternary model only, so it is further down the list.
 
 <details>
 <summary><b>1. Verify fewer or cheaper draft tokens</b></summary>
@@ -407,7 +395,7 @@ The boards and GPUs cannot hold everything. When a needed expert is elsewhere, s
 
 ### ✅ [CCAMoE](https://arxiv.org/abs/2611.28550)
 
-- **Here:** built in [RustingStrata](../patches/rustingstrata/README.md), off by default: `STRATA_CACHE_DRAFT=N` (patch 08). No gain on a user's RTX 2060. Not built: loading experts early.
+- **Here:** built in [RustingStrata](../patches/rustingstrata/README.md), off by default: `STRATA_CACHE_DRAFT=N` (patch 08). No gain on a user's RTX 2060.
 - **What it does:** Drafts with only the experts already in the cache, so no separate draft model is needed.
 - **What you get:** Reported up to 2.33x lower latency. Frees draft-model VRAM for more hot experts.
 - On an RTX 3080 10 GB with PCIe 3.0: 1.34x. For small cards see [what papers add](rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add).
@@ -622,7 +610,7 @@ None of the reports below is for a GTX 16 running Strata.
 
 - **What they do:** DuoServe-MoE fetches experts differently for reading and answering. Ostinato targets the short prompts between an agent's tool calls.
 - **What you get:** Only the abstracts were read; no figure taken.
-- **Here:** Ostinato is built in [RustingStrata](../patches/rustingstrata/README.md), off by default: `STRATA_SHORT_CPU=N` (patch 23). No gain on a user's RTX 2060. DuoServe-MoE is not built.
+- **Here:** Ostinato is built in [RustingStrata](../patches/rustingstrata/README.md), off by default: `STRATA_SHORT_CPU=N` (patch 23). No gain on a user's RTX 2060.
 - *Effort M-L*
 
 </details>

@@ -23,7 +23,4 @@ Secondary: AitherZeal (ternary) with the host engine `third_party/tritfabric/hos
 - On today's bitstream, 3-bit experts run on the Q4_K engine after conversion ([bantam.md](../bantam.md)).
 - We have run nothing on a real GPU or board ourselves. A user has: [measured results](../results.md).
 
-## Open work
-
-1. LuckySpec in Strata ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)).
-2. Muse ternary on the boards, for example by repacking TQ1_0 to the core's PTQ1_0 at upload; not designed or verified.
+Open work from this: LuckySpec in Strata ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)), Muse ternary on the boards ([#62](https://github.com/BenediktChlopik/bun-engine/issues/62)).

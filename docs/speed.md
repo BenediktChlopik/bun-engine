@@ -60,20 +60,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
   do is in the [JEPA document](jepa.md).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
-**Still open, by what it could bring:**
-
-Ten more, found in our code and settings on 29 December, ranked, with places in the code and how to test them: [report, in German](<../reports/Neue Optimierungen für bun engine.md>). **Built the same day, never run on a real card:** patch 49
-(the SSD is asked early for the right experts, side requests leave the RAM before a long chat; a fixed set of experts in RAM and expert counts per token only as tries of `rusting tune`), a
-[tuner](rustingstrata.md) that measures reading after a warm-up prompt and leaves the engine's learned list of experts alone, a note at `start` when `start-tuned.sh` is older than the patches,
-and a RAM plan that counts a full window and a container's limit. Whether the SSD is read during a prompt at all on 16 GB is still not measured: `vmstat 1` beside `bin/bun-engine bench rusting --fill 60000`, column `bi`.
-
-1. The first run of [`cluster --rusting`](two-pcs.md#qwen4-as-one-model-on-two-pcs) on the two PCs, with UD-IQ3_XXS or with the [abliterated GSQ-RCO IQ3_XXS](two-pcs.md#abliterated) (15.5 GB, built on 29 December, never run). With 16 GB in
-   both PCs this is the first thing to try. A download for ISTA's own GSQ-RCO IQ3_XXS, the same size without the changed weights, is still missing.
-2. A fixed set of the most used experts in RAM where the file does not fit: PolyStrata wrote 8 to 48 % faster with it at a limit of 12 GB ([notes](../research_notes/rustingstrata_three_cards/02-gtx1660-rtx2060.md)). And reading what is
-   not in RAM past the file cache: +24 to +67 % reading in llama.cpp where the experts are 1.4 times the RAM or more, nothing at 1.13 times ([notes](../research_notes/rustingstrata_three_cards/04-input-speed.md)).
-3. A long new prompt read on the other PC's faster card, and its state sent over: about 0.4 GB for 30,000 tokens.
-4. While the model writes, a very small predictor names the experts of the next layers, only so that the SSD starts reading them earlier. [Edge0](https://arxiv.org/abs/2609.18063) went from 1.8 to 3.3 tok/s on a MacBook with 16 GB, but there the
-   guess replaces the model's own choice and changes the text; as a mere hint it would not. It helps only while the SSD is waited for: [WiSP](https://arxiv.org/abs/2606.21868) loaded experts ahead over PCIe on an RTX 3090 and got 38 to 60 % slower. Not built.
+**What is not built or tried yet:** [#91](https://github.com/BenediktChlopik/bun-engine/issues/91).
 
 ## Estimates for one RTX 3060
 

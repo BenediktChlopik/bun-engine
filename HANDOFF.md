@@ -1,15 +1,15 @@
 # Knowledge Handoff
 
-Stand: 29. Dezember 2026, 13 Uhr. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
+Stand: 30. Dezember 2026. Für die nächste Sitzung oder Person, die hier weiterarbeitet. Regeln und Aufbau stehen in [AGENTS.md](AGENTS.md),
 die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](docs/README.md). Hier steht, was man daraus nicht sofort sieht.
 
 ## In fünf Sätzen
 
 - **Ziel:** Qwen4-35B-A3B (UD-IQ3_XXS) mit 256K-Fenster auf einer 6-GB-Karte (GTX 1660, RTX 2060) und 16 GB RAM: 30 tok/s schreiben, 300 lesen.
-- **Standard-Engine ist RustingStrata 1.9.1** mit unseren 48 Patches (Nummern bis 49, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
+- **Standard-Engine ist RustingStrata 1.9.1** mit unseren 51 Patches (Nummern bis 52, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
 - **RTX 2060:** Ziel laut einem Nutzer hinter einem langen Prompt erreicht (31 / 416 tok/s). **GTX 1660:** Schreiben ja (33-34), Lesen neuer Prompts nein (154, mit Strata).
 - Wir selbst haben nie auf einer Karte gemessen. Alle echten Zahlen kommen von gredo11dev.
-- Es ist kein Issue offen. Als Nächstes fehlen vor allem Messungen, nicht Code.
+- **Offene Arbeit steht in den Issues,** der Reihe nach in [#81](https://github.com/BenediktChlopik/bun-engine/issues/81). Als Nächstes fehlen vor allem Messungen ([#80](https://github.com/BenediktChlopik/bun-engine/issues/80)), nicht Code.
 
 ## Aufbau seit dem Umbau vom 29. Dezember
 
@@ -39,7 +39,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 - **RustingStrata-Patches 25 bis 52** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 - **Muse auf RustingStrata**, auch nicht mit einem kleinen Modell.
 - **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/launchers/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
-- **llama.cpp `fb89eb95f8`:** 14 CUDA-Dateien kompilieren mit CUDA 13.1 (sm_75, sm_80), der IQ3-Kernel rechnet bitgleich. Der ganze Build wurde bei 183 von 219 Schritten abgebrochen, ohne Fehler bis dahin. Nicht gelinkt, nicht gestartet.
+- **llama.cpp `fb89eb95f8`:** nie ganz gebaut, nie gestartet ([#89](https://github.com/BenediktChlopik/bun-engine/issues/89)).
 - **Strata-Patches 07 bis 09** (GTX 16): Wirkung auf der Karte nicht gemessen. Ebenso alles mit FPGA-Boards.
 
 ## Zuletzt erledigt (PR #47)
@@ -50,16 +50,6 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 | #45, RTX 2060 | Zahlen in [docs/results.md](docs/results.md#rtx-2060-measured). `measure rusting` nimmt das getunte Fenster statt 16.384 Tokens; das war wohl der Grund, warum `mtp 1` (40,2) schneller aussah als getunt (35,4) | `benchmarks/measure.py` |
 | #43, Lesen „hängt“ | Kein Hänger: Die Engine meldet nur ganze Stücke. Die Anzeige läuft jetzt weiter, das Lesen ist gleich schnell | `patches/strata/10-reading-progress.patch` |
 | #42, llama.cpp-Update | 03, 04 und 12 bis 15 von Hand angepasst, 16 automatisch | `patches/llama.cpp/` |
-
-## Nächste Schritte, nach Nutzen
-
-Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/fieldtest.md#fieldtest). Ein voller `rusting tune` macht am Ende dasselbe. Heraus kommt `runs/fieldtest/REPORT.md` zum Zurückschicken. Beides lief noch nie auf einer Karte. Ob die Sonderfunktionen mit dem echten Modell arbeiten, prüft [`bin/bun-engine featuretest`](docs/fieldtest.md#featuretest) (mehrere Stunden, ebenfalls noch nie auf einer Karte).
-
-1. **`bin/bun-engine llama build`** auf einem PC mit CUDA: der erste ganze Build des neuen llama.cpp. Zurück geht es mit [„Recorded versions“](docs/install.md#recorded-versions-29-december-2026).
-2. **RTX 2060, nach Leeren des Swaps:** `measure rusting --only tuned` und `measure rusting --only "mtp 1"`. Klärt, ob ein Entwurf wirklich schneller ist.
-3. **GTX 1660 mit RustingStrata und unseren Patches:** `rusting build`, `rusting tune`, `rusting check`. Das ist die größte Lücke, denn diese Karte ist das Hauptziel.
-4. **Patches 30 bis 34 auf einer Karte**, zuerst 34 (Denken wird nicht neu gelesen) mit einem Coding-Agenten.
-5. **Laptop (2060) und Server (1660) zusammen:** `cluster --rusting` gegen „ein Server je PC, eine Adresse“ vergleichen.
 
 ## Wünsche des Besitzers
 
@@ -81,10 +71,5 @@ Die meisten Messungen macht ein Befehl: [`bin/bun-engine fieldtest`](docs/fieldt
 - **`Q4_HOST=0.0.0.0` hat keinen Schlüssel und keine Verschlüsselung,** nur für vertraute Netze. Im Container kennt der Launcher deinen Namen nicht: `STRATA_ALLOWED_HOSTS=NAME`.
 - **Das README ist seit dem 29. Dezember nur noch die erste Seite** (vorher 475 KB, GitHub zeigt höchstens 500 KB). Alles andere steht in `docs/`; alte Links auf README-Abschnitte in Issues landen deshalb oben auf der Seite.
 - Lizenz: Die Zeile „Uses RustingStrata by Vasyl Trefilov.“ und `LICENSE-RustingStrata` bleiben in jeder Kopie.
-
-## Aufräumen, wenn Zeit ist
-
-Diese Branches stecken vollständig in `main` (geprüft am 29. Dezember) und können weg. Das Löschen auf GitHub scheiterte hier mit 403: `rustingstrata-engine`, `rustingstrata-1.9.1`, `rusting-three-cards`,
-`rusting-keep-thinking`, `rusting-several-users`, `docs-readme-28-dec`, `docs-rusting-2060`, `docs-rusting-research`, `docs-papers-several-users`, `fix-issues-42-43-45-46`.
 
 Recherche dazu: [drei kleine Karten](<reports/Qwen4 in RustingStrata on three small cards.md>), [1660 und 2060](<reports/RustingStrata schneller auf 1660 und 2060.md>).

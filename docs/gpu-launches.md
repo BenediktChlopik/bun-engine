@@ -97,9 +97,4 @@ RTX 2060, `GPU time = 20 ms - launches saved x 1.8 to 3.9 us`, other terms from 
 
 The upper ends are optimistic: a fused kernel still does the work of its parts.
 
-## Open
-- **Expert cache of the newer engine:** read from `llama-moe-cache.cpp`, not counted by the program: lookup, 3 fills, bookkeeping and a second
-  expert pass, about 10 more launches per layer, 400 per token, partly on a second stream. That may be more than the new fusions save.
-  Compare with `LLAMA_MOE_CACHE_IN_GRAPH=0` in task 042.
-- Task 042 should profile per kernel name on both cards, to replace the 1.8 to 3.9 us and the assumed top-k and attention launches.
-- Suggested order: 10 and 4 (cheap), then 1, 2, 3. Decide on 5 to 9 after the profile.
+Still open, with the profile that is missing (task 042): [#85](https://github.com/BenediktChlopik/bun-engine/issues/85).

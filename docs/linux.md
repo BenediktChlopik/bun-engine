@@ -59,7 +59,7 @@ Windows code paths are kept (`#ifdef _WIN32`), so upstream stays buildable on bo
 ## Multi-card and GPU pool
 
 Implemented since the first port, still without a real board: `--fpga-cards N` (docs/multicard.md) and the optional
-GPU shard `--gpu` (docs/gpu-pool.md). Phase 6 (the measurement gate on one real card) is still open, so the default
+GPU shard `--gpu` (docs/gpu-pool.md). The measurement gate on one real card is open ([#62](https://github.com/BenediktChlopik/bun-engine/issues/62)), so the default
 split for N cards and the GPU weight are model estimates. Step-by-step install for agents: [README, Installation](install.md).
 
 ## HDL simulation
@@ -68,4 +68,4 @@ Installed: Icarus Verilog 12, Verilator 5.020, GHDL 4.1. The project's regressio
 Questa and needs Intel's encrypted `twentynm_mac` model, so it does not run on these. Verilator lints the whole matrix
 core; its only error is the missing `twentynm_mac` (tf_prims.sv:182). Verilator cannot build `tb_fp32_units`
 (delayed assignment to an array inside a for loop, `fp32_assist_unit.sv:752`), and Icarus rejects the SystemVerilog
-used (break, packages). A behavioral `twentynm_mac` stub would be the next step to simulate the core with Verilator.
+used (break, packages). Next step: [#62](https://github.com/BenediktChlopik/bun-engine/issues/62).

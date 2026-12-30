@@ -257,7 +257,7 @@ Two changes of ours to Strata were meant for cards like this one. A user has tri
 ([every row](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)): DraftBridge (`STRATA_DRAFTBRIDGE=1`, longer drafts from the text of the chat) was as fast as without it (31.8 against 31.7 tok/s), and
 prompt attention in fp16 (`STRATA_PA_F16=1`) read no faster (152 against 153).
 
-**Reading prompts faster is the open problem.** A new prompt of 16,000 tokens was read at 154 tok/s on a user's GTX 1660; the goal is 300. With 8,192 tokens of
+**Reading prompts faster** ([#78](https://github.com/BenediktChlopik/bun-engine/issues/78)): a new prompt of 16,000 tokens was read at 154 tok/s on a user's GTX 1660; the goal is 300. With 8,192 tokens of
 the window on the card (the default on 8 GB or less) the short prompt of `tune` was read at 368 tok/s, but [not a long one](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december). To search on:
 
 ```bash

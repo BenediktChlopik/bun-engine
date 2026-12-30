@@ -125,10 +125,10 @@ Built-but-unrun uses are experts (several variants), Muse FFN, dual second serve
 | New core + GPUs compute hot experts | boards' side simulated, no GPU program | 4 boards 56-73 / 112-146; 3 boards 46-60 / 93-121 [EST] | [README](../../README.md) |
 | New core, 4-bit non-expert weights | idea | code 82-101 -> 93-117, quality loss unknown [EST] | [README](../../README.md) |
 | Probe bitstream (8 tokens per pass) | built, simulated; needs Quartus + board | none; goal at least 30 GB/s | [README](../../README.md) |
-| Speculative decoding work package (DFlash2 with misses, gather multi-token misses, start boards earlier, auto miss share) | planned (tasks 025-040) | not estimated | [agent-tasks](../../docs/agent-tasks.md) |
-| Split misses between CPU and boards by measured time | planned (070) | not estimated | [agent-tasks](../../docs/agent-tasks.md) |
-| Muse: tail columns on CPU instead of zero padding (087); `--dflash` planning (088) | planned | up to 16 % board time; dflash not estimated | [agent-tasks](../../docs/agent-tasks.md) |
-| Other MoE models on 2 GPUs + 4 boards (090/091) | planned research | unknown | [agent-tasks](../../docs/agent-tasks.md) |
+| Speculative decoding work package (DFlash2 with misses, gather multi-token misses, start boards earlier, auto miss share) | planned (tasks 025-040) | not estimated | [agent-tasks](https://github.com/BenediktChlopik/bun-engine/issues/85) |
+| Split misses between CPU and boards by measured time | planned (070) | not estimated | [agent-tasks](https://github.com/BenediktChlopik/bun-engine/issues/85) |
+| Muse: tail columns on CPU instead of zero padding (087); `--dflash` planning (088) | planned | up to 16 % board time; dflash not estimated | [agent-tasks](https://github.com/BenediktChlopik/bun-engine/issues/85) |
+| Other MoE models on 2 GPUs + 4 boards (090/091) | planned research | unknown | [agent-tasks](https://github.com/BenediktChlopik/bun-engine/issues/85) |
 | Prefill of long prompts on boards | idea in research note | 0.8x-1.5x of GPU prefill, unproven [EST] | [repo_bottleneck note](<../Mehr Nutzen für die FPGAs/repo_bottleneck.md>) |
 | Pipelining two streams (GPU on one while boards serve the other) | idea; needs llama.cpp scheduler change | +40-50 % aggregate at best [EST] | [repo_bottleneck note](<../Mehr Nutzen für die FPGAs/repo_bottleneck.md>) |
 | Batching parallel requests | idea (note); `serve --users` itself is built and does not depend on boards | 1.8-2x aggregate at B=4-8, weak model; GPU-only batching also gains [EST] | [repo_bottleneck note](<../Mehr Nutzen für die FPGAs/repo_bottleneck.md>) |

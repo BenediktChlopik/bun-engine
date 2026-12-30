@@ -92,8 +92,4 @@ python3 research_notes/luckyspec/profiler/analyze.py prune $R/code.rtr     # --r
 - The weights come from llama.cpp; that it routes exactly like Strata is assumed, not compared.
 - From `--dump-routing`, checks are rebuilt from the order of the records. Whether every layer appears there needs a run.
 
-## Next
-
-1. Baseline A and B on the RTX 3060, then C.
-2. `prune` on a coding trace. If CoPrune removes little beyond Strata's skip, stop here.
-3. Otherwise: CoPrune as a patch against the pin, off by default ([#75](https://github.com/BenediktChlopik/bun-engine/issues/75)).
+Next steps: [#75](https://github.com/BenediktChlopik/bun-engine/issues/75).

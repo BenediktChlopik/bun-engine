@@ -100,7 +100,7 @@ def muse(core, n, hand, sw=False, cpu_bw=None):                # e: no padding t
     b = min(left, (2**25 - 8) // words)
     jobs, trips = (8, 1) if "d" in core.o else (10, 2)
     layer, cpu = core.t(words, 1.0) + jobs * core.job + trips * E.TRIP, E.FFN / (cpu_bw or E.CPU_BW)
-    if sw:                                # software only: the CPU computes rows of every layer in parallel (docs/agent-tasks.md 086)
+    if sw:                                # software only: the CPU computes rows of every layer in parallel (work package 086, issue #85)
         layer = 1 / (1 / layer + 1 / cpu)
     return 1 / (E.gpus + b * layer + left * hand / 40 + (left - b) * cpu)
 

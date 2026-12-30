@@ -44,7 +44,7 @@ WP-3.1b confirmed on silicon that prefilling on the decode map is a net loss: `h
 5. **Crash safety:** `MAP_HASH` is 0 whenever the DDR4 words match no map; a process that finds the prefill map resident (an earlier run ended inside a prefill) switches back to decode with the trunk words only instead of a full 4.5 GiB upload.
 6. **MoE during prefill:** the device computes the resident (hot) experts of every chunk; the host computes the cold misses, the shared expert and a per-phase host share (`--fpga-prefill-moe-host-share K`, **default 4** = measured balance: per token the host takes its misses plus resident experts up to 4 of the 8; WP-3.1b's "no host share in prefill" assumed a much faster device); the shared-expert down projection runs on the host inside the device window (before the MoE join).
 7. **Descriptor batching:** prefill descriptors of K-quant matrices carry multiples of 4 tokens (the engines take 4 tokens per weight pass) within `B·R ≤ 32,768` (a full 12,288-row `qkv_gate` takes 4 tokens per descriptor, not 5).
-8. **Optional second-priority enhancement (not implemented):** session-hot expert refresh at the switch back to decode (rewrite a bounded set of cold slots with the prefill's hottest experts).
+8. Not part of this decision: refreshing the hottest experts at the switch back to decode ([#62](https://github.com/BenediktChlopik/bun-engine/issues/62)).
 
 ## Invariant Compliance
 

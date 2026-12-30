@@ -73,8 +73,8 @@ seeds, 600 test problems per number (about 4 points either way by chance alone):
 - **StepJEPA is as good as answering directly** at every number of steps, and Chain-of-Thought is far ahead of both where it was trained.
 - **The JEPA loss** helped in two of three seeds (mean of 1 to 3 steps: 28 / 30 / 29 % with it, 20 / 29 / 19 % without). It lifts the method to the level of direct answering, not above.
 - **Cost:** 20 minutes of training against 2 for Chain-of-Thought and direct answering.
-- **By the plan's own rule** ("only if StepJEPA comes close to Chain-of-Thought at the trained depths") this does not justify going on to Muse. Open: longer training, and
-  MiniCPM5-1B on a GPU. A fault of the prototype cannot be excluded without the authors' code.
+- **By the plan's own rule** ("only if StepJEPA comes close to Chain-of-Thought at the trained depths") this does not justify going on to Muse. Open steps: [#70](https://github.com/BenediktChlopik/bun-engine/issues/70).
+  A fault of the prototype cannot be excluded without the authors' code.
 
 ## Against the paper
 

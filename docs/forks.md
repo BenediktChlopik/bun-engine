@@ -157,7 +157,8 @@ Tap your answer to open the next question.
 
 No answer here has a speed measured on your cards yet.
 
-## Worth a test on the GTX 1660
+<a id="worth-a-test-on-the-gtx-1660"></a>
+## Forks for the GTX 1660: what was taken
 
 | Fork | What the authors say | Catch | State here |
 |---|---|---|---|
@@ -182,14 +183,16 @@ All as [patches with a switch each](../patches/rustingstrata/README.md), off by 
 | [initialed85](https://github.com/initialed85/RustingStrata) | drafts also with `--parallel` | ✅ patch 33; not measured |
 | [rislanov, pull request 268](https://github.com/RustingStudio/RustingStrata/pull/268) | middle layers in loops with an adapter | ✅ patch 27, `rusting run --loops`; never run with the real adapter |
 
-## Worth a test on one RTX 3060
+<a id="worth-a-test-on-one-rtx-3060"></a>
+## Forks for one RTX 3060: what was taken
+
+Still to try: Betelgeuse and others, [#87](https://github.com/BenediktChlopik/bun-engine/issues/87).
 
 | Fork | What it gives | Catch | State here |
 |---|---|---|---|
 | [persano/dangerous-strata](https://github.com/persano/dangerous-strata) | Qwen4 kernels for RTX 30 | the int8 one does nothing for 3-bit files | ✅ Strata patches 01-03, never run on a card |
 | [alesha-pro/strata](https://github.com/alesha-pro/strata), branch `muse-glimmer15-sm86` | a second Muse engine. Its [model card](https://huggingface.co/alesha-pro/Muse-Glimmer-1.5-30B-Uncensored-Strata): 54.9 tok/s at 256K without drafting, 206.7 at 128K with DFlash-2 | needs CUDA 13. Measured on an RTX 3090 held to 12 GB, not on a 12 GB card. Use Meta's or ISTA-DASLab's weights only, not the pack's refusal-removal vector (`--cvec`) | ✅ Strata patch 05, `muse --glimmer15` (no draft model yet), never run here |
 | [0xVirlx](https://github.com/0xVirlx/muse-glimmer-1.5-rtx3060-12gb) (llama.cpp setup) | 21 tok/s with a 3-bit Muse, their own measurement | older llama.cpp | ✅ its kernel is llama.cpp patch 03 |
-| [Betelgeuse](https://github.com/Betelgeuse-AI/Betelgeuse) (llama.cpp) | its reference PC is an RTX 3060 12 GB with 16 GB RAM. Its README, Qwen4: 71.97 tok/s without drafting, about 190 (peak 195.3) on code with DFlash2. An article reports 154 tok/s for Muse on code, with drafting | other files: UD-IQ4_XS for Qwen4 (about 32 GB), its own conversion of Meta's INT4 weights for Muse. Users of plain Strata report [104 tok/s](https://github.com/Niko1221/Strata/issues/9603) (IQ3_XXS) on a 3060, so it is not shown that it is faster | not taken, not tried. Before a test: read source and install script, build from a pinned tag, do not pipe the installer into a shell |
 
 ## Forks for other PCs, or with other answers
 
@@ -210,7 +213,6 @@ All as [patches with a switch each](../patches/rustingstrata/README.md), off by 
 | [qwen4_fast](https://github.com/chenwainuo/qwen4_fast) | made for RTX 50 first; its 3-bit 8 GB figures are from an RTX 3070; no GTX 16 named | not taken |
 | [Basalt](https://github.com/jesdga95/basalt) | needs an RTX 50 | not taken |
 | [NoTensorStrata](https://github.com/fgroo/NoTensorStrata) | despite the name, for AMD Radeon only | not taken |
-| [extended-strata-moe](https://github.com/voidstackloop/extended-strata-moe) | figures from 8 GB cards and more, mostly 80-120B models | not tried |
 | [shura.cpp](https://github.com/hikkian/shura.cpp), [moe-autopilot](https://github.com/JigSawPT/moe-autopilot) | shown on 16 GB cards and more | not taken |
 | [chonk.cpp](https://github.com/dorucioclea/chonk.cpp) | NemoChonk-95B on 12 GB and 64 GB RAM | not taken |
 | [llama.cpp-moe-cache](https://github.com/FancyVirus/llama.cpp-moe-cache) | no speed figures in its README | not taken |

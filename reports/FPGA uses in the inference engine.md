@@ -54,25 +54,7 @@ The useful question has changed from "which stage can the FPGA take over?" to "w
 
 Order of work: measure Strata on the real GPUs first, then try one board as a second server, then run the two new-core gate tests. Buying or wiring four boards before those results would rest on estimates alone. A GPU plus three boards already needs four PCIe slots, and two GPUs plus four boards need six ([README](../README.md)).
 
-## Ranked ideas for the README TODO
-
-Effort: S = days, M = weeks, L = months (rough judgement). Confidence is in the tok/s figure for this setup. "New" marks ideas the README TODO does not list yet.
-
-| # | Idea | Boards | tok/s benefit, single chat unless stated | Basis | Effort | Confidence |
-|---|---|---|---|---|---|---|
-| 1 | Second server (`dual --strata`), already listed | 1 / 2 / 3 | first chat 0; second request +20-21 / +26-30 / +33-38 | 1: upstream measured without GPU; 2-3: estimated | S (built) | medium for 1 board, low for 2-3 |
-| 2 | New core + GPUs compute hot experts, listed | 3 / 4 | 55-79 -> 46-60 / 56-73 prose; 69-98 -> 93-121 / 112-146 code | estimated on simulation; GPU program missing | L | low |
-| 3 | New core, GPU only drafts, listed | 4 | 55-79 -> 45-57 prose; 69-98 -> 82-101 code | estimated on simulation | L | low |
-| 4 | Boards compute cache misses (llama.cpp, newer engine, `--mtp`) | 1-3 | 37-47 -> 45-57 (256K new chat); still below Strata | estimated; patch never run | S-M (built) | low |
-| 5 | Muse: boards + CPU share, listed | 1-4 | 3.1-5.3 -> 4.9-5.0 / 6.7-6.8 / 8.0-8.2 / 9.1-9.3 (Muse only) | estimated; boards simulated | S (built) | low |
-| 6 | New: lossless n-gram speculation with batched check | 1+ | no estimate with GPUs (no-GPU: 20.87 -> 30.35, copy-heavy text only) | upstream measured | M | low |
-| 7 | New: long-prompt reading on boards | 4 | no decode gain; prompt speed 0.8-1.5x | estimated | M-L | very low |
-| 8 | New: sparse-attention index search (Strata, full 256K) | 4 | at most about +5 % (+2-3); negative with 1-2 | my estimate | L | very low |
-| 9 | New: draft model (DFlash2) on boards | 4 | at most about +8 %, likely about none | my upper bound | L | very low |
-| 10 | Better bitstream, experts only, listed as not worth it | 1-4 | +9-17 % UD-IQ3 with 3-4 boards, +12-14 % Muse (llama.cpp paths) | estimated | L | low |
-| 11 | New: parked sessions or n-gram table in board DDR4 | 1-4 | none (capacity; about 13 GiB RAM freed by the table) | estimated | M | medium that it is none |
-| 12 | New: side services (embeddings, vision, speech) | spare board | none for chat | estimated | M-L | medium that it is none |
-| - | Not worth listing: output layer, KV offload, sampling/grammar, router prediction | - | none or negative | estimated | - | medium |
+The ranked list of ideas: [#62](https://github.com/BenediktChlopik/bun-engine/issues/62).
 
 **Correction, 25 December 2026:** the board server of `dual` was counted too fast for two and three boards. With the speeds measured on a real board it is 15-21 tok/s with one,
 18-24 with two, 20-27 with three and 22-28 with four boards, if it gets half of the CPU ([calculation](../docs/multicard.md#speed-estimate)).

@@ -1,7 +1,7 @@
 # How to measure
 
 Numbers in this repository are **measured**, **simulated** or **estimated**, and say which. A measured number can be repeated with the command that
-made it. This page fixes that command (work package 001 of [agent-tasks.md](agent-tasks.md)).
+made it. This page fixes that command (work package 001 of [#85](https://github.com/BenediktChlopik/bun-engine/issues/85)).
 
 ## Before
 

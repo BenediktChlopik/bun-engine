@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Open work from all documents is in issues now:** [#84](https://github.com/BenediktChlopik/bun-engine/issues/84) to [#91](https://github.com/BenediktChlopik/bun-engine/issues/91) are new, #62, #71 and #73 got more points. `docs/agent-tasks.md` is [#85](https://github.com/BenediktChlopik/bun-engine/issues/85).
 - **[Where the hardware still has free time](https://github.com/BenediktChlopik/bun-engine/issues/83) is an issue now,** no longer in `docs/speed.md`.
 - **The plan is now GitHub issues:** 95 open points in 20 issues, [#81](https://github.com/BenediktChlopik/bun-engine/issues/81) lists them in order; `docs/plan.md` is gone. What was there to look up moved: [measuring on your own PC](docs/fieldtest.md), [JEPA](docs/jepa.md), [which engine `start` takes](docs/commands.md#which-engine-start-takes), [estimates for the new FPGA core](docs/new-fpga-core.md#estimates).
 - **[Several chats at once](docs/pools.md#several-chats-at-once)** (#59): each Qwen4 of the pool answers 2 by itself, up to 4 on a card above 8 GB; places open and close by load and RAM, and `pool auto` starts the next model of a name when all are taken. `pool chats`, and a switch
