@@ -471,11 +471,11 @@ def model_remove(names, got, extra):
     apply(cfg, waits="no-wait" not in got)
 
 
-@command("pool tune", "try settings for the whole pool (GTX 1660, RTX 2060, RTX 3060 ... on several PCs, through SSH) and keep what is faster in total",
+@command("pool tune", "try settings for the cluster and keep what is faster in total: the one model over all PCs (\"cluster pcs\"), or copies on several PCs",
          args=[arg("NAME=USER@PC", many=True, required=False)],
          options=[opt("people", "N", "Long chats at once", hint="PCs + 1"), opt("fill", "N", "Tokens each hands over", hint="6000"), opt("minutes", "N", "No new try after, minutes", hint="0"),
                   opt("repo", "DIR", "This repository on the other PCs", hint="bun-engine"), opt("docker", "USER@PC=CONTAINER:/REPO", "A PC whose engine runs in a Docker container; several: with commas"),
-                  opt("no-alone", label="without tuning each PC first"),
+                  opt("copies", label="copies, each PC its own model, also with \"cluster pcs\""), opt("no-alone", label="without tuning each PC first"),
                   opt("cluster", label="also two PCs as one model"), opt("not-here", label="this PC only measures"), opt("fresh", label="forget earlier results"),
                   opt("dry-run", label="only say what would be tried")], web=False)
 def pool_tune(names, got, extra):

@@ -453,7 +453,7 @@ function buildBeside() {
       const extra = b.needs && !state.qwen4.extras[b.needs] ? spec.qwen4.extras[b.needs] : null, ready = b.once && b.needs && !extra;
       redraw(act, [on, extra, ready, jobNow && jobNow[0]], () => extra && b.server ? getExtra(extra, true) : ready ? el("span", { className: "dim", textContent: "Ready" })
         : on ? button("Stop", () => b.server ? run(cmd("stop"), [b.server], { sure: true }) : run(cmd("job stop"), [jobNow[0]]), "danger")
-        : button(b.once ? (extra ? "Set up" : "Run") : "Start", () => b.server ? run(cmd("start"), [b.server]) : job(b.job)));
+        : button(b.once ? (extra ? "Set up" : "Run") : "Start", () => b.server ? run(cmd("start"), [b.server]) : job(b.job, "", b.restart ? { options: { restart: true } } : {})));
     };
     return node;
   }));

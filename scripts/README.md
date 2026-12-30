@@ -126,7 +126,8 @@ Several models behind one address.
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
-| [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total |
+| [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total (copies: each PC its own model) |
+| [`pool_tune_rpc.py`](pool/pool_tune_rpc.py) | its part for one model over all PCs (`cluster pcs`): every try starts the whole cluster |
 | [`pool_tune_load.py`](pool/pool_tune_load.py) | its part: the work that every try gives the pool |
 | [`pool_tune_pc.py`](pool/pool_tune_pc.py) | its part on each PC: what it has, and its engine with its own settings |
 | [`talk.py`](pool/talk.py) | `pool talk`: two models of the pool talk with each other, and JEPA listens in between |

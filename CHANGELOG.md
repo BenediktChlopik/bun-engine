@@ -4,6 +4,9 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[`cluster tune` works for one model over all PCs](docs/pools.md#tune-one-model):** it said "the model is not there" on every PC without a copy and ended. Now it starts the whole cluster for each try (chats at once, without a helper, pieces of a
+  prompt, division of the layers; nothing that changes answers), writes the best into the model's entry of the pool file and goes on in slices with `--minutes`. A game on a helper ends the run without counting that try. Copies: `--copies` or the
+  PCs' names, as before. The web page's job stops a running cluster for it and starts it again. Tried with stand-ins only, not on real PCs
 - **A second stop no longer leaves the cluster's workers running:** a second SIGTERM while `cluster --rusting` was stopping (or a program that started it being killed, which sends one per thread) cut the stopping short, and engines on the other PCs went on holding their cards
 - **[`idletest cluster` watches every PC of the cluster](docs/benchmarking.md#what-stays-unused):** also the PCs of `cluster pcs`, and the report says what each does in a model over several PCs. Tried with stand-ins only, not on real PCs
 - **[The night shift works with the cluster](docs/quiet-hours.md#with-one-model-over-several-pcs):** with one model over several PCs, the switch "Tune and test while nobody asks" first runs `idletest` on all of them, then tunes with `cluster tune` while the cluster is stopped; `fieldtest` and `featuretest` only where the model file is. `start door` leads to the cluster. Tried with stand-ins only, not on real PCs

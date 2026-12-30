@@ -27,7 +27,7 @@ JOBS = {
     "build": {"lane": "work", "title": "Building the engine", "words": ["rusting", "build"], "options": True},
     "tune": {"lane": "work", "title": "Tuning Qwen4", "words": ["rusting", "tune"], "needs": "card", "options": True},
     "check": {"lane": "work", "title": "Checking that the tuned settings leave the answers unchanged", "words": ["rusting", "check"], "needs": "card", "options": True},
-    "pooltune": {"lane": "work", "title": "Tuning all PCs of the pool together", "words": ["pool", "tune"], "needs": "card", "options": True},
+    "pooltune": {"lane": "work", "title": "Tuning all PCs of the cluster together", "words": ["pool", "tune"], "needs": "card", "options": True},
     "bench": {"lane": "work", "title": "Measuring the speed", "words": ["bench", "{server}"], "needs": "server"},
     "load": {"lane": "work", "title": "Measuring how busy this PC is", "words": ["rusting", "load", "--port", "{port}"], "needs": "server"},
     "math": {"lane": "work", "title": "Setting up the mathematics tool", "words": ["math", "setup"]},
@@ -77,7 +77,8 @@ def start_again(name):
     """the words that start a running server again as it was started"""
     s = load(name)
     typed = [w for w in s.get("typed") or [] if w != "--no-wait"]
-    port = [] if s["port"] == SERVERS[name]["port"] or any(w.split("=")[0] == "--port" for w in typed) else ["--port", str(s["port"])]
+    own = name == "pool" or s["port"] == SERVERS[name]["port"] or any(w.split("=")[0] == "--port" for w in typed)  # the pool's port stands in its file
+    port = [] if own else ["--port", str(s["port"])]
     return ["start", name, "--no-wait"] + port + typed
 
 
@@ -95,6 +96,8 @@ def steps_of(kind, name, extra, restart):
     busy = [n for n in ON_GPU if alive(n)]
     if not busy:
         return [{"words": words}]
+    if kind == "pooltune" and busy == ["pool"]:  # the cluster: the pool stops for it and starts again
+        server = "pool"
     if not restart or busy != [server]:
         die("this needs the card for itself, and %s runs. Stop it first%s" % (", ".join(busy), ", or add --restart: then it is stopped and started again afterwards" if busy == [server] else ""))
     return [{"words": ["stop", server]}, {"words": words}, {"words": start_again(server), "always": True}]

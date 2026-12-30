@@ -123,8 +123,15 @@ def split(cfg, p):
                 and p.get("rpc", True) and "remote" not in p and not p.get("boards") and "url" not in p and "among" not in p)
 
 
+def found_for(pcs, p):
+    """what "cluster tune" found for this split model (its "over_pcs"), if it was found with these PCs"""
+    found = p.get("over_pcs", {})
+    return found if pcs and found.get("pcs") == [pcs["files"], *pcs.get("helpers", [])] else {}
+
+
 def over_pcs(pcs, p, part, chats):
-    """(environment, command, chats at once) of a split model: "cluster --rusting" from this PC. The other PCs need SSH, this repository and the files"""
+    """(environment, command, chats at once) of a split model: "cluster --rusting" from this PC. The other PCs need SSH, this repository and the files.
+    What stands in "args" wins over what "cluster tune" found"""
     args = list(p.get("args", []))
     cut = args.index("--") if "--" in args else len(args)
     words, tail = args[:cut], args[cut:]
@@ -143,7 +150,14 @@ def over_pcs(pcs, p, part, chats):
         own["--model"] = qwen4_files.asked_as(env["QUANT_NAME"])
     chats = int(own["--users"]) if str(own.get("--users", "")).isdigit() else chats
     own["--users"] = str(chats)
-    cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in pcs.get("helpers", []) for w in ("--helper", h)]
+    found, helpers = found_for(pcs, p), pcs.get("helpers", [])
+    if "--split" not in own:  # a typed one has a number for every PC
+        helpers = [h for h in helpers if h not in found.get("without", [])]
+        if found.get("split"):
+            own["--split"] = found["split"]
+    if found.get("chunk"):
+        own.setdefault("--chunk", str(found["chunk"]))
+    cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)]
     cmd += ["--repo", pcs["repo"]] if pcs.get("repo") else []
     cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + ["--port", "{port}"]
     cmd += ["--"] + rest + tail if rest or tail else []
@@ -294,13 +308,23 @@ def loaded_pools(cfg):
     return pools, copies
 
 
+def check_found(name, p):
+    """die if "over_pcs" (what "cluster tune" found for a split model) cannot be read"""
+    found = p.get("over_pcs", {})
+    texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
+    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64}
+    if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
+        die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
+
+
 def check_settings(name, p):
     """die if the settings of a model do not fit its engine"""
     if not good_name(name):
         die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats", "rpc"}
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats", "rpc", "over_pcs"}
     if unknown:
         die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
+    check_found(name, p)
     engine = p.get("engine")
     if engine not in ENGINES:
         die("%s: engine must be one of %s" % (name, ", ".join(ENGINES)))
@@ -477,7 +501,7 @@ def plan(cfg, gpus, boards, phys):
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
         alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
         if name in together:
-            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or 2)
+            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users") or 2)
             env["RUSTING_INSTANCE"] = name
         else:
             env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))

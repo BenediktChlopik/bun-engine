@@ -35,6 +35,7 @@ FILE (default runs/pools.json):
                       "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
                                           share). Requests go there first; this PC's model answers when it is busy, off or already has one
                       "rpc": true,        false: with "pcs" (below) this model stays on this PC
+                      "over_pcs": {},     written by "cluster tune" for a model over all PCs: chats at once, pieces of a prompt, division of the layers
                       "env": {}},
              "NAME2": {"like": "NAME"},   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the

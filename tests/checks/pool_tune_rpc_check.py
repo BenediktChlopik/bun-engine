@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""bin/bun-engine cluster tune for one model over all PCs ("cluster pcs"): the real "cluster --rusting" with stand-ins for ssh, sshfs, nvidia-smi and the engine.
+The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC, so it is known what has to come out. No GPU, no model,
+no network."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+QWEN = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+CHATS = {1: 1.0, 2: 1.4, 3: 2.1, 4: 1.1, 5: 1.1}  # what so many write together, against one alone
+PIECES = {256: 0.6, 512: 1.0, 1024: 1.6, 2048: 1.6}  # how fast a prompt is read, against pieces of 512 tokens
+failed = []
+
+
+def check(name, ok, note=""):
+    print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + str(note)[-4000:]))
+    if not ok:
+        failed.append(name)
+
+
+def script(path, text):
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + text)
+    os.chmod(path, 0o755)
+
+
+def engine(args):
+    """the stand-in for RustingStrata, both its server and its worker"""
+    flag = lambda name, usual: args[args.index(name) + 1] if name in args else usual
+    print(" ".join(args), file=open(os.environ["LOG"], "a"), flush=True)
+    if args[0] == "rpc-worker":
+        print("[12:00:00] listening on 127.0.0.1:50052", file=sys.stderr, flush=True)
+        time.sleep(600)
+    fast, chats, piece = float(os.environ.get("TEST_FAST", 40)), int(flag("--parallel", 1)), int(flag("--chunk", 512))
+    if piece == 2048 and os.environ.get("TEST_NO_2048"):
+        sys.exit("error: out of memory for pieces of 2048 tokens")
+    split = [int(x) for x in flag("--split", "50,50").split(",")]
+    layers = {41: 1.0, 49: 1.25}.get(split[1], 0.8) if len(split) == 3 else 0.8  # with three PCs only 49 % on the third one is better
+    places, at_work, lock = threading.Semaphore(chats), [], threading.Lock()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.end_headers()
+            n = body["max_tokens"]
+            with places:
+                time.sleep(len(body["messages"][-1]["content"]) / 4 / (100 * layers * PIECES[piece]) / fast)
+                with lock:
+                    at_work.append(1)
+                for _ in range(8):
+                    time.sleep(n / 8 / (40 * layers * CHATS[len(at_work)] / len(at_work)) / fast)
+                    self.wfile.write(b"data: %s\n\n" % json.dumps({"choices": [{"delta": {"content": "word " * (n // 8)}}]}).encode())
+                    self.wfile.flush()
+                with lock:
+                    at_work.pop()
+            self.wfile.write(b"data: %s\n\ndata: [DONE]\n\n" % json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}], "timings": {"predicted_n": n}}).encode())
+
+    host, port = flag("--addr", "").split(":")
+    server = ThreadingHTTPServer((host, int(port)), H)
+    server.daemon_threads = True
+    server.serve_forever()
+
+
+if "--engine" in sys.argv:
+    engine(sys.argv[sys.argv.index("--engine") + 1:])
+
+
+def stand_ins(d):
+    """a folder with the three PCs: this one (GTX 1660), "laptop" (RTX 2060, the files) and "gaming" (RTX 3060), all this PC seen through a stand-in for ssh"""
+    home = d + "/home"
+    for folder in (home + "/q4", d + "/bin"):
+        os.makedirs(folder)
+    os.symlink(ROOT, home + "/bun-engine")
+    for name in (QWEN, QWEN.replace("00001", "00002")):
+        open(home + "/q4/" + name, "w").close()
+    script(d + "/engine", 'exec "%s" "%s" --engine "$@"\n' % (sys.executable, os.path.abspath(__file__)))
+    script(d + "/bin/nvidia-smi", "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
+           'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
+           '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
+    script(d + "/bin/ssh", 'for last; do :; done\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming";; *) there=laptop;; esac\n'
+           'cd "$HOME" && THERE=$there RUSTING_RAM_KB=16000000 exec sh -c "$last"\n')
+    script(d + "/bin/sshfs", 'cd "$HOME" && cp "${1#*:}"/* "$2"\n')
+    script(d + "/bin/fusermount3", 'rm -f "$2"/*\n')
+    return home
+
+
+def pool_file(d, **entry):
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pcs": {"files": "me@laptop", "helpers": ["me@gaming"]}, "pools": {"qwen": dict({"engine": "rusting", "gpus": [0]}, **entry)}}, f)
+
+
+def read(file):
+    try:
+        with open(file) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def environment(d, home):
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=d + "/rusting", RUSTING_BIN=d + "/engine", LOG=d + "/engine.log", IN_NIX_SHELL="1",
+               BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json", RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16", POOLS_RAM_GIB="16", POOL_TUNE_DIR=d + "/state",
+               BUN_ENGINE_STATE=d + "/cli", BUN_ENGINE_POOLS=d + "/pools.json", XDG_CACHE_HOME=d + "/cache", POOL_TUNE_PACE="0.025", BUN_ENGINE_WAIT="60", PYTHONDONTWRITEBYTECODE="1")
+    for name in ("QUANT_NAME", "THERE", "SHARE_DIR", "Q4_HOST"):
+        env.pop(name, None)
+    return env
+
+
+def left(d):
+    """engines of this run's stand-in that still run (all of them have a file of its folder D among their words)"""
+    return subprocess.run(["pgrep", "-f", "%s --engine .*%s/" % (os.path.abspath(__file__), d)], capture_output=True, text=True).stdout.split()
+
+
+def whole_search(d, tune):
+    """the first slice, the rest of the search, and then nothing more to measure"""
+    best = lambda: json.loads(read(d + "/state/best.json") or "{}")
+    log = lambda: read(d + "/engine.log").splitlines()
+    servers = lambda: [x for x in log() if x.startswith("serve")]
+    before = read(d + "/pools.json")
+    code, out = tune("--dry-run")
+    check("--dry-run: says over which PCs and what would be tried, and starts nothing", code == 0 and "me@gaming (helper)" in out and "me@laptop (model files)" in out
+          and "chats at once" in out and "cluster --rusting me@laptop --helper me@gaming" in out and not log() and not os.path.exists(d + "/state/best.json"), out)
+    code, out = tune("--minutes", "0.0001")
+    check("a slice of --minutes: the start is measured twice, nothing more is tried, and it says so", code == 0 and len(servers()) == 2 and "minutes are used up" in out
+          and best().get("finished") is False and read(d + "/pools.json") == before, out + read(d + "/state/rpc.log"))
+    check("... and no engine is left, on any PC", not left(d), left(d))
+    code, out = tune(TEST_NO_2048="1")
+    found = best()
+    want = found.get("settings") or {}
+    check("the next slice goes on and tries everything", code == 0 and found.get("finished") is True and len(servers()) > 10, out)
+    check("... and keeps what is faster: 3 chats, pieces of 1024 tokens, 49 % of the layers on the third PC", want.get("users") == 3 and want.get("chunk") == 1024
+          and want.get("without") == [] and (want.get("split") or ",,").split(",")[1] == "49", "%s\n%s" % (found, out))
+    check("... the start was not measured a third time", "--parallel 2" not in servers()[2], servers()[2:4])
+    check("... the cluster without the third PC was tried", any("--rpc 127.0.0.1:50052 " in x for x in servers()), servers())
+    check("... a setting that does not start is said, and the search goes on", "failed:" in out and "out of memory" in out, out)
+    cfg = json.loads(read(d + "/pools.json"))
+    check("the result is in the model's entry of the pool file, the one before is kept", cfg["pools"]["qwen"].get("over_pcs") == dict({k: v for k, v in want.items() if v}, pcs=["me@laptop", "me@gaming"])
+          and json.loads(read(d + "/pools.json.bak")) == json.loads(before), cfg)
+    n, written = len(servers()), read(d + "/pools.json")
+    code, out = tune(TEST_NO_2048="1")  # what failed once gets one more chance
+    again = len(servers())
+    code2, out2 = tune(TEST_NO_2048="1")
+    check("again: nothing is measured twice; what failed gets one more chance and no third", code == 0 == code2 and again == n + 1 and len(servers()) == again
+          and best().get("finished") is True and best().get("settings") == want and read(d + "/pools.json") == written, out + out2)
+
+
+def helper_busy(d, home, tune, env):
+    """a game on the third PC: before the start, and in the middle of a try"""
+    hold = home + "/share-gaming/hold/pause"
+    os.makedirs(os.path.dirname(hold), exist_ok=True)
+    playing = lambda: open(hold, "w").write('{"text": "a game is on", "until": null}')
+    pool_file(d)
+    before = read(d + "/pools.json")
+    playing()
+    code, out = tune("--fresh")
+    best = json.loads(read(d + "/state/best.json") or "{}")
+    check("a helper with a game at the start: not a measurement, said so; nothing kept or written", code == 0 and "not measured: a helper did not take part" in out
+          and "a game is on" in out and best.get("finished") is False and best.get("settings") is None and read(d + "/pools.json") == before and not left(d), out)
+    os.remove(hold)
+    open(env["LOG"], "w").close()
+    p = subprocess.Popen([sys.executable, ROOT + "/bin/bun-engine", "cluster", "tune", "--fresh", "--fill", "1200"], env=dict(env, TEST_FAST="6"), stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    watchdog = threading.Timer(200, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog.start()
+    until = time.time() + 60
+    while "serve " not in read(env["LOG"]) and time.time() < until:
+        time.sleep(0.2)
+    time.sleep(2)
+    playing()
+    out = p.communicate(timeout=220)[0]
+    watchdog.cancel()
+    os.remove(hold)
+    time.sleep(1)
+    check("a game that starts during a try: that try does not count, and the slice ends", p.returncode == 0 and "not measured: a helper did not take part" in out
+          and "best.json" not in out and read(d + "/pools.json") == before and not left(d), out + str(left(d)))
+
+
+def during_a_try(d, env, sign):
+    """starts the tuner, sends it SIGN while the engines run: (exit code, output)"""
+    open(env["LOG"], "w").close()
+    p = subprocess.Popen([sys.executable, ROOT + "/bin/bun-engine", "cluster", "tune", "--fresh", "--fill", "1200"], env=dict(env, TEST_FAST="6"), stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    watchdog = threading.Timer(120, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog.start()
+    until = time.time() + 60
+    while "serve " not in read(env["LOG"]) and time.time() < until:
+        time.sleep(0.2)
+    time.sleep(2)
+    p.send_signal(sign)
+    out = p.communicate(timeout=120)[0]
+    watchdog.cancel()
+    return p.returncode, out
+
+
+def interrupted(d, env):
+    code, out = during_a_try(d, env, signal.SIGINT)
+    check("Ctrl-C: ends with 130, and every engine on every PC ends with it", code == 130 and "goes on from here" in out and not left(d) and not os.listdir(d + "/rusting/other-pc"),
+          out + str(left(d)))
+    code, out = during_a_try(d, env, signal.SIGKILL)
+    until = time.time() + 30
+    while left(d) and time.time() < until:
+        time.sleep(0.2)
+    check("a tuner that is killed takes the engines with it", code == -signal.SIGKILL and not left(d), out + str(left(d)))
+    for pid in left(d):
+        os.kill(int(pid), signal.SIGKILL)  # a failed try leaves none behind
+
+
+def by_hand(d, tune, env):
+    """what the pool starts with an earlier result, and what was typed into the pool file"""
+    def plan():
+        r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        return r.returncode, r.stdout
+
+    found = {"pcs": ["me@laptop", "me@gaming"], "users": 3, "split": "14,49,37", "chunk": 1024}
+    pool_file(d, over_pcs=found)
+    code, out = plan()
+    check("the pool starts the model with what was found", code == 0 and all(x in out for x in ("--helper me@gaming", "--split 14,49,37", "--chunk 1024", "--users 3", "up to 3 chats")), out)
+    pool_file(d, over_pcs=dict(found, split="40,60", without=["me@gaming"]))
+    code, out = plan()
+    check("... also without a helper", code == 0 and "--helper" not in out and "--split 40,60" in out, out)
+    pool_file(d, over_pcs=dict(found, pcs=["me@laptop"]))
+    code, out = plan()
+    check("a result found with other PCs does not count", code == 0 and "--users 2" in out and "--split" not in out and "--helper me@gaming" in out, out)
+    pool_file(d, chats=2, args=["--split", "30,40,30"], over_pcs=dict(found, without=["me@gaming"]))
+    code, out = plan()
+    check("\"chats\" and --split typed by hand win over what was found", code == 0 and "--split 30,40,30" in out and "--helper me@gaming" in out and "--users 2" in out
+          and "14,49,37" not in out, out)
+    code, out = tune("--dry-run")
+    check("... and the tuner does not try them", code == 0 and "not tried: how many chats" in out and "not tried: how the layers" in out and "pieces of a prompt" in out
+          and "without each helper" not in out and "chats at once," not in out, out)
+    pool_file(d, over_pcs={"users": "many"})
+    code, out = plan()
+    check("an \"over_pcs\" that cannot be read is named", code != 0 and "remove it" in out, out)
+    pool_file(d)
+    code, out = tune("--copies", "--dry-run")
+    check("--copies: the tuner for copies as before", code != 0 and "which PCs?" in out, out)
+    code, out = tune("--cluster")
+    check("an option that is for copies says so", code != 0 and "add --copies" in out, out)
+
+
+def the_job(d):
+    """the web page's job while the cluster runs: the pool stops for it and starts again"""
+    os.environ.update(BUN_ENGINE_STATE=d + "/cli2", BUN_ENGINE_POOLS=d + "/pools.json")
+    sys.path.insert(0, ROOT + "/scripts")
+    import script_folders  # noqa: F401
+    import cli_jobs
+    cli_jobs.alive = lambda name: [1] if name == "pool" else []
+    cli_jobs.load = lambda name: {"port": 8123, "typed": []} if name == "pool" else None
+    steps = [(s["words"], s.get("always", False)) for s in cli_jobs.steps_of("pooltune", "", [], True)]
+    check("the job \"pooltune\" with --restart: stops the cluster, tunes, starts it again also after an error",
+          steps == [(["stop", "pool"], False), (["pool", "tune"], False), (["start", "pool", "--no-wait"], True)], steps)
+    try:
+        cli_jobs.steps_of("pooltune", "", [], False)
+        said = ""
+    except SystemExit as e:
+        said = str(e)
+    check("... and without it says what to add", "--restart" in said, said)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        home = stand_ins(d)
+        env = environment(d, home)
+        pool_file(d)
+
+        def tune(*args, **more):
+            fill = [] if "--dry-run" in args or "--cluster" in args else ["--fill", "1200"]
+            r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "tune", *args, *fill], env=dict(env, **more), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=600)
+            return r.returncode, r.stdout
+
+        whole_search(d, tune)
+        helper_busy(d, home, tune, env)
+        interrupted(d, env)
+        by_hand(d, tune, env)
+        the_job(d)
+    print("%d failed" % len(failed))
+    sys.exit(bool(failed))
+
+
+main()

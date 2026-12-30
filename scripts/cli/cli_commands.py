@@ -17,7 +17,7 @@ from cli_build import become, script_path
 from cli_fetch import installed
 from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
-from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, wait, web_link, web_ready
+from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, TYPED, wait, web_link, web_ready
 from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_cluster import cluster_info, cluster_words
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
@@ -44,6 +44,7 @@ def start(names, got, extra):
     if name == "pool":
         if extra or set(got) - {"no-wait", "llama"}:
             die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine cluster add ...)" % rel(POOLS))
+        TYPED[name] = ["--llama"] * ("llama" in got)  # a job that stops the pool starts it again with it
         return start_pool(waits, "llama" in got)
     if "llama" in got:
         die("--llama is for qwen, muse and pool")

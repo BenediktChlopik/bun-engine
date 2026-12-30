@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Finds the fastest settings for a whole pool: several PCs that each run Qwen4 on RustingStrata, behind one name.
+"""Finds the fastest settings for a cluster.
 
-usage: bin/bun-engine cluster tune [NAME=[USER@]PC ...] [options]
+With "pcs" in the pool file ("cluster pcs": one model that all PCs compute together) "cluster tune" without a PC tunes that model:
+       bin/bun-engine cluster tune [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
+Every try starts the model on all PCs, gives it the same work and stops it. Tried, without changing answers or a chat's window: chats at once, without a
+helper, the pieces of a prompt, the division of the layers. The best goes into the model's entry of runs/pools.json ("over_pcs"; before: .bak). Stop the
+cluster first; the other PCs need no model server.
+
+For copies (several PCs that each run their own Qwen4 on RustingStrata behind one name; with "pcs" set: --copies or the PCs' names):
+usage: bin/bun-engine cluster tune [NAME=[USER@]PC ...] [--copies] [options]
        NAME      what the pool calls that PC (as in "pool add NAME --url ..."); USER@PC: where SSH finds it ("ssh USER@PC true" has to ask for nothing).
-                 This PC takes part by itself. The PCs are remembered: from the second time on "pool tune" is enough
+                 This PC takes part by itself. The PCs are remembered: from the second time on no name is needed
          --people N    long chats at once (default: one more than there are PCs)     --fill N   tokens of the text each hands over (6000)
          --no-alone    does not tune the single PCs first                            --minutes N   no new try after so many minutes
          --cluster     also tries this PC and one other as one model ("cluster --rusting"; needs sshfs, reads the model over the network)
@@ -218,8 +225,8 @@ class Fleet:
 class Saved:
     """what was measured, on the disk after every try, so that a stopped run goes on"""
 
-    def __init__(self, about, fresh):
-        self.file, self.data = STATE + "/state.json", {"about": about, "speeds": {}, "tries": {}}
+    def __init__(self, about, fresh, name="state.json"):
+        self.file, self.data = STATE + "/" + name, {"about": about, "speeds": {}, "tries": {}}
         try:
             with open(self.file) as f:
                 old = json.load(f)
@@ -296,9 +303,9 @@ class Tuner:
     def over(self):
         return self.until is not None and time.time() > self.until
 
-    def start(self, config):
+    def start(self, config, how="every PC one chat at a time, requests shared out as usual"):
         """the settings that all others are compared with, twice: how much two equal runs differ is what a gain has to beat"""
-        say("start   : every PC one chat at a time, requests shared out as usual. Twice")
+        say("start   : %s. Twice" % how)
         got = self.runs(config, 2)
         if "error" in got[-1]:
             die("the pool does not run as it is: %s" % got[-1]["error"])
@@ -333,7 +340,7 @@ class Tuner:
 
 def keep_best(t, done=False):
     with open(STATE + "/best.json", "w") as f:
-        json.dump({"finished": done, "settings": t.best, "result": t.result, "speeds": t.saved.data["speeds"]}, f, indent=1)
+        json.dump(dict({"finished": done, "settings": t.best, "result": t.result, "speeds": t.saved.data["speeds"]}, **getattr(t, "extra", {})), f, indent=1)
 
 
 def tries(t, pcs, cluster):
@@ -477,7 +484,7 @@ def options(argv):
     ap.add_argument("--minutes", type=float, default=0)
     ap.add_argument("--repo", default="bun-engine")
     ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
-    for flag in ("--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run"):
+    for flag in ("--copies", "--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
     ap.add_argument("--speeds", help=argparse.SUPPRESS)
@@ -555,6 +562,12 @@ def looked_at(pcs):
 def main(argv):
     a = options(argv)
     os.makedirs(STATE, exist_ok=True)
+    if not a.copies and not a.pcs:  # one model over all PCs ("cluster pcs")
+        import pool_tune_rpc  # it imports this file as "pool_tune"
+        cfg = read_pools(a.file)
+        name = pool_tune_rpc.split_model(cfg)
+        if name:
+            return pool_tune_rpc.run(a, cfg, name)
     pcs = looked_at(the_pcs(a))
     a.people = a.people or len(pcs) + 1
     if a.dry_run:

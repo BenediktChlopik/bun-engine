@@ -54,7 +54,8 @@ A Qwen4 on RustingStrata is then **one model**, its layers divided among the car
 
 - **One model at a time** runs over all PCs; `cluster switch` changes it. The others (`muse`, `embed`, `--llama`, `--engine strata`) stay on this PC, and so does a model added with `--local`.
 - **A game on a helper:** the model starts anew without that PC, and takes it back later. A request waits meanwhile and is computed again, or goes on where it stopped; that takes as long as a start.
-- **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, `cluster tune`) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
+- **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, [`cluster tune --copies`](#tune-copies)) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
+- **Faster settings:** [`cluster tune`](#tune-one-model) tries them on the real PCs.
 
 Tried with stand-ins only, **not on real PCs**. The engine itself with two helpers and Qwen4 is untested.
 
@@ -441,14 +442,49 @@ done                            # check: a sensible answer from each
 <a id="pool-tune"></a>
 ## Tune the whole pool
 
-`rusting tune` finds the best settings for one model alone on one PC. `pool tune` does it for several PCs that work together, such as a server with a GTX 1660, a laptop with an RTX 2060 and a gaming PC with an RTX 3060.
-**Tried with three stand-in PCs only,** never with cards or between real PCs. What it brings is not measured.
+`rusting tune` finds the best settings for one model alone on one PC. `cluster tune` does it for several PCs that work together, such as a server with a GTX 1660, a laptop with an RTX 2060 and a gaming PC with an RTX 3060.
+It tunes what the pool file has: [one model over all PCs](#tune-one-model), or [copies](#tune-copies), each PC with its own model. **Both were tried with stand-in PCs only.** What they bring is not measured.
+
+<a id="tune-one-model"></a>
+### One model over all PCs
+
+With [`cluster pcs`](#one-model-over-all-pcs-rpc) set, only the first PC has the model, and `cluster tune` needs no names:
+
+```bash
+bin/bun-engine stop                        # on the PC that runs the cluster; on the others no model server
+bin/bun-engine cluster tune --dry-run      # check: the three PCs, and what would be tried
+bin/bun-engine cluster tune                # one to two hours (not measured); "--minutes 30": a part of it, the next call goes on
+bin/bun-engine start cluster
+```
+
+Every try starts the model on all PCs as the pool would, gives it long chats (one more than there are PCs) and short questions in between, and stops it. Tried, one after the other, is only what changes
+neither the answers nor the window of a chat:
+
+| It tries | Because |
+|---|---|
+| 1, 3 and 4 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
+| the cluster without each helper | a third PC computes in turn with the second and can make it slower |
+| pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
+| 8 % of the layers moved from one PC to another | by itself they are divided by the speed of the cards alone, not by their room and the network |
+
+- **What counts, and a second run:** as for [copies](#tune-copies).
+- **The result** goes into the model's entry of `runs/pools.json` as `"over_pcs"` (the file before: `.bak`) and holds while `cluster pcs` names the same PCs. Undo: remove `"over_pcs"`. What you typed yourself (`"chats"`, `--split`,
+  `--chunk` in `"args"`) is not tried and wins.
+- **A game on a helper** (or one that does not answer): that try is no measurement, and the run ends with a message. The same command goes on once all PCs are free.
+- **The web page's** "Tune several PCs together" stops a running cluster for it and starts it again.
+- A setting that does not start is tried once more in the next run, then no more. `--fresh` forgets everything measured.
+- `runs/pool-tune/best.json` says the best so far, and `"finished": true` once everything is tried. The last start's output: `runs/pool-tune/rpc.log`.
+
+<a id="tune-copies"></a>
+### Copies, each PC with its own model
+
+With `cluster pcs` set, add `--copies` or name the PCs.
 
 ```bash
 # once: each PC has this version of the repository, "rusting build" and the model, and lets this one in (check: "ssh me@laptop true" asks for nothing)
 bin/bun-engine stop                                                         # on every PC: the cards have to be free
 bin/bun-engine cluster tune laptop=me@laptop gaming=me@gaming --dry-run        # check: a line for each PC with its card, none "LEFT OUT"
-bin/bun-engine cluster tune laptop=me@laptop gaming=me@gaming                  # about two hours; later only: pool tune
+bin/bun-engine cluster tune laptop=me@laptop gaming=me@gaming                  # about two hours; later only: cluster tune
 bin/bun-engine start pool                                                   # and the other PCs' servers, as it says at the end
 ```
 
