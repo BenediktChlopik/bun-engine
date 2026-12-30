@@ -54,6 +54,7 @@ WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a server has to
 LEAST = 0.04  # a gain below this is chance
 WORSE = {"mean": 1.05, "total": 1.05, "wait": 1.2}  # so much worse may the other figures get
 FREE = 0.8  # of a card's memory: with less somebody plays, or a model is still loaded
+FREE_MIB = {}  # --free-mib: {PC name: MiB that are enough, because a desktop keeps the rest}
 
 
 def say(text=""):
@@ -126,7 +127,7 @@ class Pc:
             return "RustingStrata is not built there: bin/bun-engine rusting build"
         if not h["model"]:
             return "the model is not there: bin/bun-engine download UD-IQ3_XXS"
-        if h["free"] is not None and h["free"] < FREE * h["mib"]:
+        if h["free"] is not None and h["free"] < FREE_MIB.get(self.name, FREE * h["mib"]):
             return "its card is in use (%d of %d MiB free): stop the server (bin/bun-engine stop) or the game there" % (h["free"], h["mib"])
         return None
 
@@ -484,6 +485,7 @@ def options(argv):
     ap.add_argument("--minutes", type=float, default=0)
     ap.add_argument("--repo", default="bun-engine")
     ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
+    ap.add_argument("--free-mib", action="append", default=[], metavar="PC=MIB")
     for flag in ("--copies", "--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
@@ -519,6 +521,10 @@ def the_docker(a):
 def the_pcs(a):
     """the PCs of the command line, or those of the last time"""
     the_docker(a)
+    for word in a.free_mib:
+        name, _, mib = word.partition("=")
+        mib.isdigit() or die("--free-mib is PC=MIB, such as 3060=9000")
+        FREE_MIB[name] = int(mib)
     file, given = STATE + "/pcs.json", {}
     for word in a.pcs:
         name, eq, to = word.partition("=")
