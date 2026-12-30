@@ -159,7 +159,7 @@ details.group[open] > summary::after { transform: rotate(-135deg) translate(-2px
 .features > * + * { border-top: 1px solid var(--line); }
 .features details > summary { color: var(--blue); min-height: 44px; padding-top: 10px; }
 .feature { display: grid; gap: 5px 12px; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; padding: 12px 0; }
-.feature.unfound { display: none; }
+.feature.unfound, .features h4.unfound { display: none; }
 .feature > label { font-weight: 550; }
 .feature > p, .feature > .need, .feature > select { grid-column: 1 / -1; }
 .feature > select { width: 100%; }

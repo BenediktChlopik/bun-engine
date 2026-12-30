@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-30
 
 - **[Drafts from your own files with RustingStrata](docs/lookup.md#with-rustingstrata):** `rusting run --lookup DIR`, `--lookup-text FILE`, `--lookup-session`, as Strata has them. Tried on a stand-in card with a tiny model; not run on a card.
+- **The web page has a tab "Our switches"** (Settings): every switch of our RustingStrata patches without an option of its own, with what it does, what it does by itself and whether it ran on a card. `--lookup` is under Speed.
 - **[All `--` flags](README.md) of `bun-engine`** are listed in the README now, per command, folded away.
 - **[The web page after CPM-o Desktop](docs/commands.md#the-dashboard-web-page) (#82):** a list of pages at the side (on the phone behind a button), one big button on Start, settings by category with a search, dark by default with a switch for light. Still plain HTML.
   Look and way of use of OpenBMB's app, the code is our own. Checked in Chrome with stand-ins, not with a real card or phone.

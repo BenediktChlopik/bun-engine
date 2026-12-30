@@ -2,7 +2,7 @@
 option of "rusting run" that people should find is a row here, and nothing changes in web.html. tests/checks/qwen4_page_check.py compares the
 table with the launcher: every option has to exist there, and what the launcher refuses together has to be refused here ("no").
 
-A feature is a list of choices, a switch or a value:
+A feature is a list of choices, a switch or a value (the tab "Our switches" and these building blocks: cli_qwen4_switches.py):
   id, label, help    what the page shows. The help says what it is good for, and what it costs
   choices            [{"id", "label", "words", "help", "no", "needs"}]; the first one is the usual setting, without words
   words              of a switch: what it adds to "start qwen"
@@ -13,31 +13,19 @@ A feature is a list of choices, a switch or a value:
   every              also for Qwen4 on another engine (Strata, llama.cpp); the others are for RustingStrata only
   pc                 also for Qwen4 on two PCs
   tune               the tuner gets it too
-  rare               behind "More" """
+  rare               behind "More"
+  sets               its words are "--set NAME=VALUE": with a second PC they go behind "--", to "rusting run" there
+  prefix             of a value: what stands before it in the word, "NAME=" """
 
 import os
 
 import ports
 from cli_base import ROOT, RUSTING, qwen4_files
 from cli_build import dflash_file, env
+from cli_qwen4_switches import choice, OURS, pick, switch, value
 
 ONE_CHAT = ["users"]  # what is made for a single chat
-
-
-def choice(id, label, help="", words=(), no=(), needs=None):
-    return {"id": id, "label": label, "help": help, "words": list(words), "no": list(no), "needs": needs}
-
-
-def pick(id, label, help, *choices, **more):
-    return dict({"id": id, "label": label, "help": help, "choices": list(choices)}, **more)
-
-
-def switch(id, label, help, *words, **more):
-    return dict({"id": id, "label": label, "help": help, "words": list(words)}, **more)
-
-
-def value(id, label, help, flag, form, hint="", unit="", **more):
-    return dict({"id": id, "label": label, "help": help, "flag": flag, "form": form, "hint": hint, "unit": unit}, **more)
+LOOKS = [*ONE_CHAT, "drafts:text", "drafts:dflash", "drafts:skip"]  # what drafts from your files do not go with
 
 
 SPEED = [
@@ -50,6 +38,10 @@ SPEED = [
                 [*ONE_CHAT, "fast", "loops", "boards", "split", "cards:many", "endless"], "dflash2"),
          choice("skip", "By Qwen4 itself, with fewer layers", "Leaves out layers 20 to 35 while it guesses. Never run on a card.", ["--draft-skip", "20-35"], ONE_CHAT),
          choice("none", "Off", "For comparing.", ["--mtp", "0"])),
+    value("lookup", "Guess from your project", "Also guesses words from the text files of a folder and from earlier replies. The text stays unencrypted on this PC. 1 MB at most, about 150 MB of RAM. Never run on a card.",
+          "--lookup", r"[^\s].{0,300}", "~/code/my-project", no=LOOKS),
+    value("lookuptext", "Guess from these files", "The same from files you name, such as logs of earlier runs.", "--lookup-text", r"[^\s].{0,300}", "~/notes.txt", no=LOOKS, rare=True),
+    switch("lookupsession", "Guess from earlier replies", "What replies taught it, kept on this PC.", "--lookup-session", no=LOOKS),
     switch("fast", "Fast mode", "Smaller memory for the chat, and guesses from repeated text. Answers can differ slightly. Not measured yet.", "--fast"),
     switch("gpureads", "Only the card reads prompts", "Usually the processor helps, so that it does not idle. Without its help the same question gives the same answer again.", "--no-prefill-cpu", rare=True),
     switch("anybuild", "Use the build for every processor", "On one PC (i5-10400) it wrote 22 % faster than the build made for that processor. Needs: rusting build --any-cpu.", "--build", "any", needs="anybuild", rare=True),
@@ -115,7 +107,7 @@ ENGINE = [
 ]
 GROUPS = [{"id": "speed", "label": "Speed", "items": SPEED}, {"id": "long", "label": "Long chats", "items": LONG}, {"id": "thinking", "label": "Thinking and agents", "items": THINKING},
           {"id": "pictures", "label": "Pictures", "items": PICTURES}, {"id": "people", "label": "Several people", "items": PEOPLE}, {"id": "cards", "label": "Cards and PCs", "items": CARDS},
-          {"id": "engine", "label": "Engine", "items": ENGINE}]
+          {"id": "ours", "label": "Our switches", "items": OURS}, {"id": "engine", "label": "Engine", "items": ENGINE}]
 # The tuner's own settings: their words go to "rusting tune", with those of the features above that say "tune"
 TUNE = [
     pick("what", "What to tune", "", choice("", "Everything", "About 75 starts on a 6 GB card, several hours. An RTX 2060 took 2.4 minutes for each."),

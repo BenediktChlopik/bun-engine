@@ -35,10 +35,12 @@ def settings(items):
     """{id: (item, choice or None, words)} of everything that can be set; an example stands for a value"""
     out = {}
     for i in items:
+        if i.get("head") or i.get("fixed"):
+            continue
         if "choices" in i:
             out.update({i["id"] + ":" + c["id"]: (i, c, c["words"]) for c in i["choices"] if c["words"]})
         else:
-            out[i["id"]] = (i, None, i["words"] if "words" in i else [i["flag"], i["hint"]])
+            out[i["id"]] = (i, None, i["words"] if "words" in i else [i["flag"], i.get("prefix", "") + i["hint"]])
     return out
 
 
@@ -65,10 +67,22 @@ def told(a, b, every):
     return says(a, b) or says(b, a)
 
 
+def patch_switches(every):
+    """every switch of our patches for RustingStrata is on the page, by its name or by the option that sets it"""
+    by_option = {"BOARDS": "--boards", "COUNT_TERM": "--count-term", "DRAFTBRIDGE": "--bridge", "DRAFT_MIN_P": "--draft-min-p", "DRAFT_SKIP": "--draft-skip",
+                 "ENDLESS": "--endless", "LOOP_GUARD": "--loop-guard", "SHELF": "--shelf", "SPECFIT": "--specfit", "PF_PARK_MB": "--set"}
+    with open(rusting.ROOT + "/patches/rustingstrata/README.md") as f:
+        names = set(re.findall(r"STRATA_([A-Z0-9_]+[A-Z0-9])", f.read()))
+    words = [w for _, _, row in every.values() for w in row]
+    missing = sorted(n for n in names if not any(w.startswith("STRATA_%s=" % n) for w in words) and by_option.get(n) not in words)
+    check("all %d switches of our patches are on the page" % len(names), not missing, missing)
+
+
 def main():
     items = [i for g in Q.GROUPS for i in g["items"]]
     every = settings(items)
     every["cards:many"] = (next(i for i in items if i["id"] == "cards"), {"id": "many", "no": []}, ["--cards", "0,1"])
+    patch_switches(every)
     ids = [i["id"] for i in items]
     check("every feature has a name of its own", len(ids) == len(set(ids)), ids)
     known = {x for i in items for x in [i["id"]] + [i["id"] + ":" + c["id"] for c in i.get("choices", [])]} | {"cards:many"}

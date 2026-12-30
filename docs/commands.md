@@ -117,7 +117,7 @@ dark unless **Light colors** at the foot of the list is switched on (each browse
   No log says when a line was written, so what was there already comes model by model; from then on the lines come in the order in which they appear. A log older than a day is left out.
 - **Models:** the Qwen4 files on this PC and those it can fetch. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one. **Tuning** beside it: what to tune, for how long, and start.
   If Qwen4 runs, it stops meanwhile and starts again afterwards.
-- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, engine; or search them by a word. What does not go together cannot be picked, and the page
+- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, **Our switches** (every switch of our RustingStrata patches without an option of its own, with what it does, what the start sets by itself and whether it ran on a card), engine; or search them by a word. What does not go together cannot be picked, and the page
   says why. **What will run** shows the command for the terminal; **Check without starting** shows the plan.
 - **Tasks:** downloads, building, tuning and measuring show how far they are and how long they still take; also on Start, and the list shows how many run. They go on when you close the page ([below](#work-in-the-background)).
 - **Tools:** beside Qwen4 the front door, tuning at night, the context diet, embeddings, the mathematics tool and measuring; further down Muse and the other servers, and the hardware report.

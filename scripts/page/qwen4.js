@@ -31,7 +31,8 @@ function against(item, choice, store, list) {
   }
   if (store[ENGINE] && item.id !== ENGINE && !item.every) return "Only on the standard engine";
   if (store[PC] && item.id !== PC && !item.pc) return "Not with a second PC";
-  if (item.wants && !store[PC]) {
+  if (item.wants === PC && !store[PC]) return "Only with a second PC";
+  if (item.wants && item.wants !== PC && !store[PC]) {
     const [id, wanted] = item.wants.split(":");
     if (store[id] !== wanted) return "Only with several cards";
   }
@@ -65,7 +66,7 @@ const valueOk = item => new RegExp("^(?:" + item.form + ")$").test(chosen[item.i
 function wordsOf(item, store) {
   if (!isSet(item, store)) return [];
   if (item.choices) return (choiceOf(item, store[item.id]) || { words: [] }).words;
-  return item.words || [item.flag, store[item.id].trim()];
+  return item.words || [item.flag, (item.prefix || "") + store[item.id].trim()];
 }
 
 function split(text) {  // what was typed as further options: before and behind "--"
@@ -76,8 +77,9 @@ function split(text) {  // what was typed as further options: before and behind 
 // {server, extra}: what "start" gets. wrong: a value that its own rule does not allow
 function command() {
   const all = items(), used = all.filter(i => isSet(i, chosen) && !against(i, i.choices ? choiceOf(i, chosen[i.id]) : null, chosen, all));
-  const first = used.filter(i => i.id === PC), before = [...first, ...used.filter(i => i.id !== PC && !i.after)].flatMap(i => wordsOf(i, chosen));
-  const [more, behind] = split(further), after = [...used.filter(i => i.after).flatMap(i => wordsOf(i, chosen)).map(quote), behind].filter(Boolean);
+  const goesBehind = i => Boolean(i.after || (i.sets && chosen[PC]));  // with two PCs "--set" goes on to "rusting run" behind "--"
+  const first = used.filter(i => i.id === PC), before = [...first, ...used.filter(i => i.id !== PC && !goesBehind(i))].flatMap(i => wordsOf(i, chosen));
+  const [more, behind] = split(further), after = [...used.filter(goesBehind).flatMap(i => wordsOf(i, chosen)).map(quote), behind].filter(Boolean);
   const now = modelNow(), own = !chosen[ENGINE] && now !== state.qwen4.usual ? ["--model", now] : [];
   const text = [...[...before, ...own].map(quote), more, ...(after.length ? ["--", ...after] : [])].filter(Boolean).join(" ");
   return { server: chosen[PC] ? spec.qwen4.servers[spec.qwen4.servers.length - 1] : spec.qwen4.servers[0], extra: text, wrong: used.find(i => i.form && !valueOk(i)) };
@@ -89,14 +91,15 @@ function fromWords(words) {
   let file = "";
   sides.forEach((side, behind) => {
     side = side.flatMap(w => /^--[\w-]+=/.test(w) ? [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1)] : [w]).map(w => w === "--parallel" ? "--users" : w);
-    const known = items().filter(i => Boolean(i.after) === Boolean(behind));
+    const known = items().filter(i => i.sets || Boolean(i.after) === Boolean(behind));
     for (let i = 0; i < side.length; i++) {
       if (side[i] === "--no-wait") continue;
       if (side[i] === "--model" && !behind) { file = side[++i] || ""; continue; }
       const same = list => list && list.length && list.every((w, n) => side[i + n] === w);
       const hit = known.map(item => {
         const c = item.choices && (item.id === CARDS ? cardChoices(item) : item.choices).find(x => same(x.words));
-        return c ? [item, c.id, c.words.length] : same(item.words) ? [item, true, item.words.length] : item.flag === side[i] && side[i + 1] !== undefined ? [item, side[i + 1], 2] : null;
+        const pre = item.prefix || "", valued = item.flag === side[i] && side[i + 1] !== undefined && side[i + 1].startsWith(pre);
+        return c ? [item, c.id, c.words.length] : same(item.words) ? [item, true, item.words.length] : valued ? [item, side[i + 1].slice(pre.length), 2] : null;
       }).find(Boolean);
       if (!hit) { rest[behind].push(quote(side[i])); continue; }
       store[hit[0].id] = hit[1];
@@ -139,6 +142,8 @@ function pending() {
 
 // ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
 function setting(item, store, list, change, idp = "") {
+  if (item.head) return { item, node: el("h4", { textContent: item.label }), update: () => {} };
+  if (item.fixed) return { item, node: el("div", { className: "feature" }, el("b", { textContent: item.label }), dim(item.help)), update: () => {} };
   const id = "set-" + idp + (list === tune.items ? "tune-" : "") + item.id, help = el("p", { className: "dim", id: id + "-help" }), need = el("div", { className: "need" }), label = el("label", { htmlFor: id, textContent: item.label });
   const parts = [label];
   let input;
@@ -232,6 +237,7 @@ function findSettings() {
       if (hit) found++;
       if (hit && wanted && node.closest("details")) node.closest("details").open = true;
     }
+    for (const title of card.querySelectorAll("h4")) title.classList.toggle("unfound", Boolean(wanted));
     card.hidden = wanted ? !found : at !== groupAt;
     tab.setAttribute("aria-pressed", String(!wanted && at === groupAt));
   });

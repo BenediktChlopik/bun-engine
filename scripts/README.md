@@ -39,6 +39,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
 | [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
 | [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page: a new option that people should find is a row here |
+| [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its tab "Our switches": every switch of our patches without an option of its own, with what it does |
 | [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
