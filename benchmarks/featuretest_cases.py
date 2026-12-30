@@ -540,6 +540,7 @@ CASES = [
     ("draft-min-p", "--draft-min-p 0.5: drafts while sure (patch 40)", 6, same_answers(("--draft-min-p", "0.5")), True),
     ("draft-skip", "--draft-skip 20-35: drafts without the middle layers (patch 42)", 6, same_answers(("--draft-skip", "20-35")), True),
     ("dflash", "--dflash: drafts by DFlash2 (patch 46)", 6, same_answers(("--dflash",), dflash_there), True),
+    ("lookup", "--lookup: drafts also from the text of a folder", 6, same_answers(("--lookup", ROOT + "/docs")), True),
     ("fast", "--fast", 5, plain_start("--fast"), True),
     ("route-near", "experts on the card preferred, the two strongest stay (patch 42)", 5, plain_start("--set", "STRATA_ROUTE_NEAR=1.5,2"), True),
     ("plain", "--plain: without our switches", 6, plain_start("--plain", ctx=32768), True),
