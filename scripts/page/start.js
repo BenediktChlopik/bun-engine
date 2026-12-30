@@ -8,6 +8,7 @@ function paint() {
   paintQwen();
   paintJepa();
   paintMore();
+  paintAgents();
   paintSeveral();
   paintSide();
 }

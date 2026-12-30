@@ -161,6 +161,7 @@ bin/bun-engine pool                                         # card pools, models
 | `pool add NAME [--engine E \| --llama] [--pool P \| --gpus 0,1] [--vram MiB] [--cores N] [--boards N] [--model FILE] [--off] [-- options]` | adds a model and loads it. `--engine` can be left out for the names `muse` and `qwen`, the card on a PC with one card |
 | `pool load NAME...` / `unload NAME...` / `remove NAME` | the other models keep running |
 | `pool load NAME --when-free`, `pool auto on\|off [--idle S] [--wait S]`, `pool keep NAME` | started when there is room, or when somebody asks ([how](#models-on-request)) |
+| `pool agent NAME [...]`, `pool agents [--for anna,ben]` | names with settings of their own, for several people ([how](#agents)) |
 | `pool chats auto\|N [NAME]` | how many chats each Qwen4 answers at once ([how](#several-chats-at-once)) |
 | `pool switch NAME` | loads NAME and unloads the models on its cards |
 | `pool group NAME --gpus 0 [--vram MiB]` / `pool ungroup NAME` | the named groups of cards (`gpu_pools`) |
@@ -174,6 +175,35 @@ bin/bun-engine pool                                         # card pools, models
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
 - A request for a model that is not loaded gets HTTP 503, unless the pool [starts models on request](#models-on-request). Requests to a model that you unload are cut off.
 - A model on RustingStrata without options of its own starts with what `rusting tune` found; one on Strata does not use `strata tune` by itself ([table](#pool-engines)).
+
+### Agents
+
+An agent is a name at the pool's address that answers with settings of its own: instructions, thinking, sampling, limits. It shares the loaded model, so it takes no card and hardly any RAM, and
+changing it restarts nothing. Several people each get their own. On the web page: **Agents**. Or:
+
+```bash
+bin/bun-engine pool agents --for anna,ben          # two profiles for each: anna-chat, anna-coder, ben-chat, ben-coder
+bin/bun-engine pool agent ben-coder --system "You write Rust." --thinking high --temperature 0.4 --fixed
+bin/bun-engine pool agent translate --kind translator   # one for everybody. Kinds: chat, coder, translator
+bin/bun-engine pool agents                         # all of them, with their addresses
+```
+
+A program reaches an agent in two ways:
+
+| | Base URL | Model |
+|---|---|---|
+| **an address of its own,** as if it were a server of its own | `http://127.0.0.1:8000/agents/ben-coder/v1` | anything: what the program names is ignored |
+| by its name | `http://127.0.0.1:8000/v1` | `ben-coder` |
+
+- **Whose settings count?** The program's, where it sets something; the agent's fill in the rest. Many programs always send a temperature: `--fixed` ("These settings win") makes the agent's count.
+- **Instructions** go in front of the program's own system prompt; `--system-place instead` drops the program's, `missing` uses them only where there is none. `/v1/completions` is plain text and gets none.
+- **To tell people apart they need keys:** `bin/bun-engine users add anna`, the same for ben, then start the pool again. With keys Anna neither sees nor uses Ben's agents. Without keys every program on this PC can use all of them.
+- **`--usual`:** everything Ben asks with his key gets this agent's settings, also when his program asks for `qwen`. A model of the pool that he names stays that model.
+- **At the same time:** each Qwen4 answers 2 or more [chats at once](#several-chats-at-once), so two people do not wait for each other, but they share the speed.
+- **Other settings:** `--model`, `--thinking-budget`, `--max-tokens`, `--top-p`, `--top-k`, `--min-p`, the penalties, `--seed`, `--no-tools`, `--more '{"dry_multiplier": 0.5}'` for any other field of a request, `--off`,
+  `--without temperature,fixed` to take settings back, `--remove`. All of it is under `"agents"` in the pool file.
+- An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
+- Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model.**
 
 ### Models on request
 

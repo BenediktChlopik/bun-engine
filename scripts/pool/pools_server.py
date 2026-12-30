@@ -9,11 +9,13 @@ import os
 import re
 import threading
 import time
+from urllib.parse import unquote
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import remote
 import users
 import front
+import pools_agents
 from pools_chats import Places
 from pools_plan import GENERATE
 
@@ -267,6 +269,7 @@ class Desk:
 
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
+        self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
         self.extra = {}  # {model that crowded() asked for: the name that had no free place}
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
@@ -302,6 +305,10 @@ class Desk:
                 del self.extra[want]
                 if want not in self.ready:
                     self.demand.unwish(want)
+
+    def knows(self, name):
+        """is there a model of this name in the pool, loaded or not?"""
+        return any(name in x for x in (self.ports, self.like, self.among, self.off)) or bool(self.demand and name in self.demand.mine)
 
     def close(self, name):
         """no further request goes to this model, because it makes room for another one. False: one is at work there"""
@@ -356,6 +363,7 @@ class Desk:
 class Handler(BaseHTTPRequestHandler):
     """one request at the address of the pools. gate() makes a class of it with these four"""
     desk = open_door = only = about = None
+    person = own = None  # whose key it brought; the agent whose address was asked
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
 
@@ -378,10 +386,41 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
 
     def allowed(self):
-        return self.open_door or front.key_name(self.headers, users.load_keys()) is not None
+        self.person = None if self.open_door else front.key_name(self.headers, users.load_keys())
+        return self.open_door or self.person is not None
+
+    def address(self):
+        """/agents/NAME/v1/...: the address of one agent. What follows is the API as everywhere"""
+        m = re.match(r"/agents/([^/?]+)(/.*)", self.path)
+        if m:
+            self.own, self.path = unquote(m[1]), m[2]
+        return self.path.split("?")[0]
+
+    def with_agent(self, name, body, data):
+        """(name of the model, the request, its bytes), with the settings of the agent that it is for; None: refused"""
+        path, agents = self.path.split("?")[0], {} if self.only else self.desk.agents
+        try:
+            found = pools_agents.pick(agents, name, self.person, self.own)
+        except KeyError:
+            return self.refuse(404, "there is no agent %s here" % self.own)
+        if not found:
+            return name, body, data
+        agent, a = found
+        if path not in pools_agents.TEXT:
+            return (name, body, data) if self.own is None and name != agent else self.refuse(404, "an agent writes text: " + ", ".join(pools_agents.TEXT))
+        # somebody's settings for everything they ask: the model they name stays, if there is one
+        model = name if self.own is None and name != agent and self.desk.knows(name) else a["model"]
+        if not self.desk.knows(model):
+            return self.refuse(503, "the model %s of the agent %s is not in the pool" % (model, agent))
+        rest = str(body.get("model") or "").split(":")[1:] if name in (agent, model) else []  # "NAME:high" goes on to the engine; the end of a foreign name does not
+        try:
+            body = pools_agents.settle(a, path, body, ":".join([model] + rest))
+        except (TypeError, ValueError, AttributeError):
+            return self.refuse(400, "not a chat")
+        return model, body, json.dumps(body).encode()
 
     def do_GET(self):
-        path = self.path.split("?")[0]
+        path = self.address()
         if front.shut(self, self.open_door, refuse=type(self).refuse):
             return None
         if path == "/health":
@@ -393,10 +432,15 @@ class Handler(BaseHTTPRequestHandler):
         on = [n for n, on in self.desk.answering().items() if on or self.desk.there(n)]
         if self.desk.demand and self.desk.demand.auto:  # those that a request would start, too
             on += [n for n in self.desk.demand.mine if n not in on]
+        mine = [] if self.only else [n for n, a in self.desk.agents.items() if a["model"] in on and pools_agents.may(a, self.person)]
+        if self.own is not None and self.own not in mine:
+            return self.refuse(404, "there is no agent %s here, or its model is not loaded" % self.own)
+        on = [self.own] if self.own is not None else on + mine
         self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n in on]})
 
     def read_body(self):
-        """(the name it asks for, the request, its bytes), or None: refused"""
+        """(the name of the model it is for, the request, its bytes), or None: refused"""
+        self.address()
         if front.shut(self, self.open_door, refuse=type(self).refuse):
             return None
         if not self.allowed():
@@ -413,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             name = self.only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
         except (ValueError, AttributeError):
             return self.refuse(400, "not a JSON object")
-        return name, body, data
+        return self.with_agent(name, body, data)
 
     def do_POST(self):
         got = self.read_body()

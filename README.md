@@ -226,6 +226,11 @@ pool add     --like NAME --url URL --key KEY --among A,B --engine E --llama --po
              --cores N --boards N --model FILE --quant Q --label NAME --off --card 0,1 --board N
 pool load    --when-free
 pool auto    --idle SECONDS --wait SECONDS
+pool agent   --model NAME --kind KIND --user PERSON --about TEXT --system TEXT --system-file FILE --system-place WHERE
+             --thinking HOW --thinking-budget N --max-tokens N --temperature X --top-p X --top-k N --min-p X
+             --repeat-penalty X --presence-penalty X --frequency-penalty X --seed N --more JSON --fixed --no-tools
+             --usual --off --without A,B --anew --remove
+pool agents  --for A,B --kinds A,B --model NAME
 pool keep    --not
 pool remote  --key KEY
 pool up      --llama

@@ -19,6 +19,7 @@
   <a href="#/tasks" data-to="tasks"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h1M3 10h1M3 15h1"/></svg><span>Tasks</span><b id="jobcount" hidden></b></a>
   <a href="#/tools" data-to="tools"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5a4 4 0 00-4.6 5.2L3 13.600V17h3.4l4.900-4.900a4 4 0 005.200-4.6L14 10l-2.400-.600L11 7z"/></svg><span>Tools</span></a>
   <a href="#/pool" data-to="pool"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM3 12h14v4H3zM6 6h1M6 14h1"/></svg><span>Pool</span></a>
+  <a href="#/agents" data-to="agents"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a3 3 0 100-6 3 3 0 000 6zM1.500 17c0-3 2.500-5 5.500-5s5.500 2 5.500 5M13 3.300a3 3 0 010 5.400M15 12.300c2 .600 3.500 2.300 3.500 4.700"/></svg><span>Agents</span></a>
   <a href="#/jepa" data-to="jepa"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16l4-6 3 3 3-7 4 10"/></svg><span>JEPA</span></a>
   <label class="toggle theme"><input type="checkbox" role="switch" id="light"><span>Light colors</span></label>
   <a id="sidestate" href="#/start"></a>
@@ -58,6 +59,7 @@
   <div class="pagehead" data-page="tasks"><h2>Tasks</h2><p>Downloads, builds and tuning that run in the background.</p></div>
   <div class="pagehead" data-page="tools"><h2>Tools</h2><p>What runs beside Qwen4, other models and commands.</p><p id="elsestate"></p></div>
   <div class="pagehead" data-page="pool"><h2>Pool</h2><p>Several models behind one address.</p></div>
+  <div class="pagehead" data-page="agents"><h2>Agents</h2><p>Names at the pool's address with settings of their own. They share the loaded model.</p></div>
   <div class="pagehead" data-page="jepa"><h2>JEPA</h2><p></p></div>
 
   <div id="jobs" data-page="start tasks" aria-live="polite"></div>
@@ -107,6 +109,12 @@
     <details id="cardpools"><summary>Card pools</summary><div id="gpupools"></div><div id="poolforms"></div></details>
   </section>
 
+  <section id="agents" class="tools" data-page="agents">
+    <p id="agentsnote" class="dim"></p>
+    <div id="agentlist"></div>
+    <div id="agentnew"></div>
+  </section>
+
   <section id="jepa" data-page="jepa">
     <p id="jepashort" class="dim"></p>
     <div id="jepaparts" class="rows card"></div>
@@ -132,6 +140,7 @@
 /* file: terminal.js */
 /* file: nav.js */
 /* file: jepa.js */
+/* file: agents.js */
 /* file: more.js */
 /* file: start.js */
 </script>

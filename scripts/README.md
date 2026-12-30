@@ -48,6 +48,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_logs.py`](cli/cli_logs.py) | the output of all models in one: `logs all`, and the terminal on the web page |
 | [`cli_jobs.py`](cli/cli_jobs.py) | work in the background: downloads, building, tuning, measuring (`JOBS`) |
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
+| [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk` |
 | [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |
 | [`cli_terminal.py`](cli/cli_terminal.py) | the commands that run in this terminal: `rusting`, `llama`, `strata`, `fpga`, `muse`, `download`, `measure`, ... |
@@ -120,6 +121,7 @@ Several models behind one address.
 | [`pools_server.py`](pool/pools_server.py) | its part: the one address in front of the models |
 | [`pools_chats.py`](pool/pools_chats.py) | its part: how many chats a Qwen4 answers at once, and how many of these places are open (`pool chats`) |
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
+| [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total |
 | [`pool_tune_load.py`](pool/pool_tune_load.py) | its part: the work that every try gives the pool |

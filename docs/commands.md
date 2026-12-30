@@ -123,6 +123,7 @@ dark unless **Light colors** at the foot of the list is switched on (each browse
 - **Tasks:** downloads, building, tuning and measuring show how far they are and how long they still take; also on Start, and the list shows how many run. They go on when you close the page ([below](#work-in-the-background)).
 - **Tools:** beside Qwen4 the front door, tuning at night, the context diet, embeddings, the mathematics tool and measuring; further down Muse and the other servers, and the hardware report.
 - **Pool:** several models behind one address. **Start models on request** ([how](pools.md#models-on-request)): what waits for room, and why, then stands there.
+- **Agents:** names with settings of their own at the pool's address, for one or several people: instructions, thinking, sampling, limits; each has an address to copy ([how](pools.md#agents)).
 - **JEPA:** everything about it here: what uses it, how far each part was tried, what is there on this PC, buttons to run it, and the chapters of these documents with the numbers, the open points and the papers.
   In the terminal: `bun-engine jepa`.
 

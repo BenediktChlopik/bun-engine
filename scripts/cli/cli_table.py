@@ -14,11 +14,12 @@ def arg(name, source=None, required=True, many=False, hint=""):
     return {"name": name, "from": source, "required": required, "many": many, "hint": hint}
 
 
-def opt(name, value=None, label="", short=None, choices=None, required=False, web=True, button=None, needs=None, hint=""):
+def opt(name, value=None, label="", short=None, choices=None, required=False, web=True, button=None, needs=None, hint="", long=False):
     """--name. value: what it takes (None: a flag); choices: a list, "engines" or "gpu_pools"; web: False = not on the web page;
-    button: the web page shows it as a button of its own; needs: only for servers that have this entry in SERVERS; hint: example"""
+    button: the web page shows it as a button of its own; needs: only for servers that have this entry in SERVERS; hint: example;
+    long: a text of many lines"""
     return {"name": name, "value": value, "label": label, "short": short, "choices": choices, "required": required, "web": web,
-            "button": button, "needs": needs, "hint": hint}
+            "button": button, "needs": needs, "hint": hint, "long": long}
 
 
 def command(words, help, args=(), options=(), extra=None, label=None, confirm=None, danger=False, when=None, reads=False, web=True,
@@ -115,7 +116,8 @@ def table():
     engines = list(pools_module().ENGINES)
     commands = [dict({k: v for k, v in c.items() if k != "run"},
                      options=[dict(o, choices=engines) if o["choices"] == "engines" else o for o in c["options"]]) for c in COMMANDS]
-    return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table()}
+    return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table(),
+            "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS}}
 
 
 def terminal(words, help, work):

@@ -1,0 +1,248 @@
+"""The pool, its agents: names at the pool's address that answer with settings of their own. An agent is a model of the pool plus instructions, thinking,
+sampling and limits, kept in the pool file and changed on the web page. No second model is loaded for it, and nothing restarts when it changes.
+
+A program reaches an agent in two ways: by its name as the "model", or by an address of its own, http://127.0.0.1:8000/agents/NAME/v1, where whatever
+model the program names is ignored. An agent can belong to a person (a name of "bun-engine users"): with keys only that person sees and uses it, and one of
+them can hold for everything that person asks. A part of pools.py; it knows no server and imports none.
+
+  "agents": {"anna-coder": {"model": "qwen", "user": "anna", "system": "You write code ...", "thinking": "high", "temperature": 0.6}}"""
+import json
+import re
+
+TEXT = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")  # an agent writes text
+THINKING = ("off", "on", "low", "high", "xhigh")
+PLACES = ("before", "instead", "missing")
+NUMBERS = {  # name: (least, most, whole numbers only)
+    "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
+    "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True)}
+SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget")]
+FLAGS = ("no_tools", "fixed", "usual", "off")
+LONGEST = 20000  # characters of the instructions
+OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
+TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
+
+# what the web page and "pool agents --for" start from; every setting can be changed afterwards
+KINDS = {
+    "chat": {"about": "Answers questions, without thinking first", "thinking": "off", "temperature": 0.7, "top_p": 0.8, "top_k": 20,
+             "system": "You are a helpful assistant. Answer in the language of the question, clearly and briefly. Say so when you are not sure."},
+    "coder": {"about": "Writes and reviews code, thinks first", "thinking": "high", "temperature": 0.6, "top_p": 0.95, "top_k": 20,
+              "system": "You are a careful software developer. Read what is there before you change it, keep changes small, and say what you did not test."},
+    "translator": {"about": "Translates and changes nothing else", "thinking": "off", "temperature": 0.3, "no_tools": True,
+                   "system": "Translate what the user sends: into English if it is in another language, else into German. Give the translation only."},
+}
+# the fields of the form, in its order: name, label, what it does, and for the first ones how it is typed
+FIELDS = [
+    {"name": "about", "label": "What it is for", "kind": "text", "help": "Only for you; the model does not see it."},
+    {"name": "model", "label": "Model", "kind": "model", "help": "Which model of the pool answers."},
+    {"name": "user", "label": "Belongs to", "kind": "user", "help": "Empty: everybody. With keys, only this person sees and uses it."},
+    {"name": "system", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},
+    {"name": "system_place", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
+    {"name": "thinking", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
+    {"name": "thinking_budget", "label": "Thinking at most", "kind": "number", "unit": "tokens", "help": ""},
+    {"name": "max_tokens", "label": "Answer at most", "kind": "number", "unit": "tokens", "help": ""},
+    {"name": "temperature", "label": "Temperature", "kind": "number", "unit": "0 to 2", "help": "Low: predictable. High: varied."},
+    {"name": "top_p", "label": "Top P", "kind": "number", "unit": "0 to 1", "more": True, "help": ""},
+    {"name": "top_k", "label": "Top K", "kind": "number", "unit": "tokens", "more": True, "help": ""},
+    {"name": "min_p", "label": "Min P", "kind": "number", "unit": "0 to 1", "more": True, "help": ""},
+    {"name": "repeat_penalty", "label": "Repeat penalty", "kind": "number", "unit": "0.5 to 2", "more": True, "help": ""},
+    {"name": "presence_penalty", "label": "Presence penalty", "kind": "number", "unit": "-2 to 2", "more": True, "help": ""},
+    {"name": "frequency_penalty", "label": "Frequency penalty", "kind": "number", "unit": "-2 to 2", "more": True, "help": ""},
+    {"name": "seed", "label": "Seed", "kind": "number", "unit": "", "more": True, "help": ""},
+    {"name": "more", "label": "Further request fields (JSON)", "kind": "json", "more": True, "help": "Passed to the engine as they are, such as {\"dry_multiplier\": 0.5}."},
+    {"name": "fixed", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
+    {"name": "no_tools", "label": "No tools", "kind": "flag", "help": "The tools that the program offers are left out."},
+    {"name": "usual", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
+    {"name": "off", "label": "Switched off", "kind": "flag", "help": "It stays here, and nobody can use it."},
+]
+
+
+class Wrong(ValueError):
+    """what is wrong with an agent, in words"""
+
+
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def check_one(name, a):
+    """Wrong if the settings of an agent cannot be used"""
+    def no(text):
+        raise Wrong("agent %s: %s" % (name, text))
+
+    if not re.fullmatch(r"[^\s/:?#%,]{1,64}", str(name)) or name.startswith("-"):
+        raise Wrong('"%s": the name of an agent has 1 to 64 characters, no space and none of / : ? # %% ,' % name)
+    if not isinstance(a, dict):
+        no("its settings are an object")
+    unknown = set(a) - {f["name"] for f in FIELDS}
+    if unknown:
+        no("unknown setting %s" % ", ".join(sorted(unknown)))
+    for key in ("model", "user", "about", "system"):
+        if not isinstance(a.get(key, ""), str) or len(a.get(key, "")) > (LONGEST if key == "system" else 200):
+            no('"%s" is a text of at most %d characters' % (key, LONGEST if key == "system" else 200))
+    if not a.get("model"):
+        no('"model" says which model of the pool answers')
+    if a.get("system_place", "before") not in PLACES or a.get("thinking", "on") not in THINKING:
+        no('"system_place" is one of %s, "thinking" one of %s' % (", ".join(PLACES), ", ".join(THINKING)))
+    for key, (least, most, whole) in NUMBERS.items():
+        if key in a and (not number(a[key]) or not least <= a[key] <= most or whole and a[key] != int(a[key])):
+            no('"%s" is a %snumber from %s to %s' % (key, "whole " if whole else "", least, most))
+    for key in FLAGS:
+        if not isinstance(a.get(key, False), bool):
+            no('"%s" is true or false' % key)
+    if not isinstance(a.get("more", {}), dict) or set(a.get("more", {})) & set(OWN):
+        no('"more" is an object of further request fields, without %s' % ", ".join(OWN))
+    if a.get("usual") and not a.get("user"):
+        no('"usual" needs a "user": it counts for everything that person asks')
+
+
+def check(cfg):
+    """Wrong if the agents of a pool file cannot be used; else what to say about them"""
+    agents, notes, usual = cfg.get("agents", {}), [], {}
+    if not isinstance(agents, dict):
+        raise Wrong('"agents" is an object: {"NAME": {"model": "qwen", ...}}')
+    for name, a in agents.items():
+        check_one(name, a)
+        if name in cfg["pools"]:
+            raise Wrong("%s is a model of the pool: an agent needs a name of its own" % name)
+        if a.get("usual") and not a.get("off"):
+            if a["user"] in usual:
+                raise Wrong("%s and %s are both for everything that %s asks: only one can be" % (usual[a["user"]], name, a["user"]))
+            usual[a["user"]] = name
+        if a["model"] not in cfg["pools"]:
+            notes.append("agent %s: its model %s is not in the pool" % (name, a["model"]))
+    return notes
+
+
+def of(cfg):
+    """{name: its settings} of the agents that can be used"""
+    return {n: a for n, a in cfg.get("agents", {}).items() if not a.get("off")}
+
+
+def may(a, person):
+    """may this person use the agent? person: the name of the key; None: this pool asks for no key, so nobody can tell people apart"""
+    return person is None or a.get("user", "") in ("", person)
+
+
+def pick(agents, name, person, own=None):
+    """(the agent that a request gets, its settings), or None. own: the agent whose address was asked. KeyError: there is none of that name for this person"""
+    if own is not None:
+        if own not in agents or not may(agents[own], person):
+            raise KeyError(own)
+        return own, agents[own]
+    if name in agents and may(agents[name], person):
+        return name, agents[name]
+    return next(((n, a) for n, a in agents.items() if person is not None and a.get("usual") and a.get("user") == person), None)
+
+
+# ---- the settings go into the request
+
+def joined(first, then):
+    """instructions of ours in front of those of the program: a text, or a list of parts"""
+    if isinstance(then, list):
+        return [{"type": "text", "text": first}] + then
+    return first + "\n\n" + then if then else first
+
+
+def with_system(a, path, body):
+    """the instructions: in front of the program's, instead of them, or only where it sends none"""
+    text, place = a.get("system"), a.get("system_place", "before")
+    if not text or path == "/v1/completions":  # that one is plain text without roles
+        return
+    if path == "/v1/chat/completions":
+        chat = list(body.get("messages") or [])
+        n = 0
+        while n < len(chat) and isinstance(chat[n], dict) and chat[n].get("role") in ("system", "developer"):
+            n += 1
+        if n and place == "missing":
+            return
+        if n and place == "before":  # Qwen4's template takes one system message, at the start
+            body["messages"] = [dict(chat[0], content=joined(text, chat[0].get("content")))] + chat[1:]
+        else:
+            body["messages"] = [{"role": "system", "content": text}] + chat[n:]
+        return
+    key = "system" if path == "/v1/messages" else "instructions"
+    if not body.get(key) or place == "instead":
+        body[key] = text
+    elif place == "before":
+        body[key] = joined(text, body[key])
+
+
+def asks_to_think(path, body):
+    """does the program say itself whether and how much to think?"""
+    if path == "/v1/chat/completions":
+        inside = body.get("chat_template_kwargs")
+        return any(k in body for k in ("reasoning_effort", "enable_thinking", "reasoning", "thinking")) or isinstance(inside, dict) and bool({"enable_thinking", "reasoning_effort"} & set(inside))
+    return ("thinking" if path == "/v1/messages" else "reasoning") in body
+
+
+def with_thinking(a, path, body):
+    how, most, fixed = a.get("thinking"), a.get("thinking_budget"), a.get("fixed")
+    if path == "/v1/completions" or (how is None and most is None):
+        return
+    theirs = asks_to_think(path, body)
+    if how and (fixed or not theirs):
+        if path == "/v1/chat/completions":
+            for k in ("reasoning_effort", "enable_thinking", "reasoning", "thinking"):
+                body.pop(k, None)
+            inside = dict(body.get("chat_template_kwargs") or {}, enable_thinking=how != "off")
+            inside.pop("reasoning_effort", None)
+            body["chat_template_kwargs"] = inside
+            if how not in ("on", "off"):
+                body["reasoning_effort"] = how
+        elif path == "/v1/messages":
+            body["thinking"] = {"type": "disabled"} if how == "off" else {"type": "enabled"}
+            if how not in ("on", "off"):
+                body["reasoning_effort"] = how
+        else:
+            body["reasoning"] = {"effort": {"off": "none", "on": "high"}.get(how, how)}
+    if most is None or how == "off":
+        return
+    if path == "/v1/messages":
+        now = body.get("thinking")
+        if isinstance(now, dict) and now.get("type") == "enabled" and (fixed or "budget_tokens" not in now):
+            body["thinking"] = dict(now, budget_tokens=most)
+    elif fixed or "thinking_budget" not in body:
+        body["thinking_budget"] = most
+
+
+def settle(a, path, body, model):
+    """the request as the model gets it: with the agent's settings, for the model behind it. The program's request stays as it is"""
+    out, fixed = dict(body, model=model), a.get("fixed")
+    with_system(a, path, out)
+    with_thinking(a, path, out)
+    for key, value in [(k, a[k]) for k in SAMPLING if k in a] + list(a.get("more", {}).items()):
+        if fixed or out.get(key) is None:
+            out[key] = value
+    if "max_tokens" in a:
+        names = ("max_output_tokens",) if path == "/v1/responses" else ("max_tokens", "max_completion_tokens")
+        if fixed or all(out.get(n) is None for n in names):
+            for n in names:
+                out.pop(n, None)
+            out[names[0]] = a["max_tokens"]
+    if a.get("no_tools"):
+        for key in TOOLS:
+            out.pop(key, None)
+    return out
+
+
+# ---- what is typed: on the command line, and in the form of the web page
+
+def typed(key, text):
+    """the value of a setting from the text that was typed for it"""
+    if key in NUMBERS:
+        try:
+            value = float(text)
+        except ValueError:
+            raise Wrong("%s: %s is no number" % (key, text))
+        return int(value) if value == int(value) else value
+    if key == "more":
+        try:
+            return json.loads(text)
+        except ValueError as e:
+            raise Wrong("more is JSON, such as {\"dry_multiplier\": 0.5}: %s" % e)
+    return text
+
+
+def profiles(people, model, kinds):
+    """{name: settings}: one agent of each kind for each person"""
+    return {"%s-%s" % (p, k): {"model": model, "user": p, **KINDS[k]} for p in people for k in kinds}
