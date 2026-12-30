@@ -3,6 +3,8 @@ voice, speak, embeddings), and the other models that RustingStrata runs, each wi
 
 The repositories are those that the engine's own docs/MODELS.md names; for Qwen3.6, Gemma 4, GigaChat 4, NemoChonk, Ternary Bonsai 2, Inkling 2 Mini
 and GLM it names none, so those were looked up on Hugging Face on 30 December 2026. None of the other models was run here.
+
+ABOUT is what the page's "Tools" writes under each server, in words for somebody who does not know it.
 """
 # the key is that of "bun-engine get KEY"; "server" is what "start" takes; "bytes": what "get" fetches
 READY = [
@@ -34,9 +36,30 @@ RUNS = ("qwen3", "qwen3moe", "qwen3next", "qwen35", "qwen35moe", "minicpm5_moe",
         "glm5-next", "hy_v4_flash", "kolibri1", "gigachat4", "inkling2_loop", "inkling2", "raon1", "nemotron_h_moe", "nemochonk", "muse-glimmer")
 
 
+ABOUT = {
+    "muse": "A second chat model beside Qwen4: Muse Glimmer 30B, ternary (each weight is -1, 0 or 1). Fetch it first on \"Models\".",
+    "rusting": "The same Qwen4 as on \"Start\", under the name of its engine.",
+    "deepseek": "DeepSeek-V4.1-Flash, a very large chat model: 214 GB on disk, far more than 16 GB of RAM can hold.",
+    "other": "Any other model that RustingStrata runs, from a .gguf file. Easiest from \"Models\": fetch the file, then Start it there.",
+    "bantam": "Qwen4 on the llama.cpp engine instead of RustingStrata; it can use FPGA boards if there are any.",
+    "cluster": "One model split over several graphics cards (and FPGA boards), for when one card is not enough.",
+    "ternary": "Small ternary models on llama.cpp. \"bun-engine ternary list\" names them; type the name into Options.",
+    "fpga": "bun-engine's own engine: the ternary model AitherZeal on FPGA boards, or on the processor. Wants 32 GB of RAM.",
+    "embed": "Turns text into numbers, so that text is found by its meaning. Used by the context diet, \"thoughts\" and your own programs.",
+    "speak": "Reads text aloud with a German or English voice (NeuTTS). For programs; it has no page of its own.",
+    "voice": "Talk with the running model: a page with the microphone. It hears and speaks on the processor, in German.",
+    "harness": "A second web interface (CPM-o Desktop): an assistant with voice and tasks. First \"harness build\", needs Node.js 22.",
+    "pool": "Several models behind one address; each is started when a request asks for it.",
+    "share": "Lends this PC's graphics card to the pool of another PC, only while no game or other program here needs it.",
+    "diet": "Shortens long chats to the parts that fit the question before the model reads them, so answers start sooner.",
+    "door": "One address that is always there: requests wait while the model behind it loads or restarts.",
+    "thoughts": "Notices when the model's thinking goes in circles in other words. Needs \"embed\" and a running model.",
+}
+
+
 def catalog():
     """what the page draws; it is the same on every PC"""
-    return {"ready": READY, "more": [{"name": n, "about": a, "repo": r} for n, a, r in MORE], "runs": RUNS}
+    return {"ready": READY, "more": [{"name": n, "about": a, "repo": r} for n, a, r in MORE], "runs": RUNS, "about": ABOUT}
 
 
 def here():

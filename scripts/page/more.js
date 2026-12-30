@@ -113,7 +113,8 @@ function buildMore() {
   for (const [name, server] of Object.entries(spec.servers)) {
     if (server.web === false || name === spec.qwen4.servers[0]) continue;
     const info = el("span", { className: "dim" }), mark = el("span", { className: "line" }), live = el("div", { style: "display:grid;gap:6px" }), row = serverRow(name, server);
-    const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info), live, row.box);
+    const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info),
+      dim(spec.qwen4.others.about[name] || server.help), live, row.box);
     const home = server.models ? "poolhead" : server.usual ? "servers" : "rare";  // the server of the pool's models heads the pool section
     $(home).append(item);
     serverRows[name] = { ...row, info, mark, live };
@@ -171,7 +172,7 @@ function paintMore() {
   for (const select of document.querySelectorAll("select[data-from]")) if (names[select.dataset.from]) choices(select, names[select.dataset.from]);
   for (const b of document.querySelectorAll(".tools form button")) b.disabled = busy;
 
-  redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(simple));
+  redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(c => el("div", { className: "file" }, el("span", {}, c.label, el("small", { textContent: c.help })), simple(c))));
   $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
   redraw($("models"), { ...pool, models: pool.models.map(m => ({ ...m, live: null })) }, () => pool.models.length ? pool.models.map(modelRow) : dim("No models yet."));
   redraw($("poolauto"), [pool.auto, pool.models.length], () => {
