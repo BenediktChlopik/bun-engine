@@ -23,6 +23,7 @@ OURS = [("SSD: a reader outside the pinned CPU threads (patch 04)", {"STRATA_CPU
         ("SSD: all rows of the n-gram table at once (patch 11)", {"STRATA_PLE_WILLNEED": "1"}),
         ("experts: what is needed most counted per token, not per change (patch 49)", {"STRATA_ADAPT_TOKENS": "1"}),
         ("experts: 2 to 4 rows of an IQ3 expert read together (patch 53)", {"STRATA_ROWS_IQ3": "1"}),
+        ("experts: gate, up and SwiGLU in one kernel start (patch 54)", {"STRATA_MOE_SWIGLU": "1"}),
         ("experts: change places beside the next token (patch 11)", {"STRATA_SWAP_DEFER": "1"})]
 # "rusting run" sets these on a small card: tried without where they are on, with them where they are not. (label, name, on, off, why off is only told)
 SET = [("the experts' rows fetched ahead (patch 12)", "STRATA_ROW_PF", "1568", "0", ""),
