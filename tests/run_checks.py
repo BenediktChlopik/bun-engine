@@ -16,7 +16,7 @@ import time
 FOLDER = os.path.dirname(os.path.abspath(__file__)) + "/checks/"
 NEEDS = {"cluster": "a built llama.cpp", "e2e": "a built llama.cpp", "iq3_kernel": "the sources of llama.cpp", "mtp": "a built llama.cpp",
          "muse": "a built llama.cpp", "muse_draft": "a built llama.cpp"}  # left out here
-SLOW = ("math", "rusting", "rusting_kernels", "strata")  # 2 to 6 minutes each; left out with --quick
+SLOW = ("math", "rusting", "rusting_kernels", "strata", "strata_drafts")  # 2 to 6 minutes each; left out with --quick
 LIMIT = 900  # seconds for one check
 
 

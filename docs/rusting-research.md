@@ -203,7 +203,7 @@ and the figures are their authors'.** Most of it is for other models (Hy4.1, Nem
 | llama.cpp: saved chats readable by their owner only (`3e9bf4a`) | the shelf's files are, too | has it |
 | llama.cpp: one loop less in a decode kernel (`cf8334d`) | RustingStrata has kernels of its own there | nothing to take |
 
-**For RustingStrata nothing depends on a newer version of either.** The daily job stopped following both on 29 December ([why](https://github.com/BenediktChlopik/bun-engine/issues/77)) and follows them again since 30 December.
+**For RustingStrata nothing depends on a newer version of either.** The daily job stopped following both on 29 December ([why](https://github.com/BenediktChlopik/bun-engine/issues/77)) and follows them again since 30 December, putting each newer version that fits on main by itself.
 
 <a id="open-questions"></a>**Where the sources disagree, and what nobody has measured:** [#86](https://github.com/BenediktChlopik/bun-engine/issues/86).
 

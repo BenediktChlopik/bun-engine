@@ -140,9 +140,9 @@ def tests(name):
     if name == "llama.cpp":
         return [[python, tool, "llama", "build"] + ([] if nvcc else ["-DGGML_CUDA=OFF"])]
     if name == "strata":
-        checks = [[python, ROOT + "/tests/checks/strata_check.py"], [python, ROOT + "/tests/checks/lookup_check.py"]]
+        checks = [[python, ROOT + "/tests/checks/" + x] for x in ("strata_check.py", "lookup_check.py", "strata_drafts_check.py")]
         if not nvcc:
-            engines.say("no nvcc: Strata itself is not compiled here")
+            engines.say("no nvcc: of Strata itself only the draft sources are compiled here")
             return checks
         return checks + [[python, tool, "strata", "build"]]
     if name == "rustingstrata":
