@@ -139,7 +139,7 @@ def over_pcs(pcs, p, part, chats):
     while words:
         word = words.pop(0)
         flag, eq, value = word.partition("=")
-        if flag in ("--ctx", "--chunk", "--kv", "--split", "--model", "--users", "--parallel"):
+        if flag in ("--ctx", "--chunk", "--kv", "--split", "--first", "--model", "--users", "--parallel"):
             own["--users" if flag == "--parallel" else flag] = value if eq else words.pop(0) if words else ""
         elif word == "--endless":
             own[word] = None
@@ -155,6 +155,8 @@ def over_pcs(pcs, p, part, chats):
         helpers = [h for h in helpers if h not in found.get("without", [])]
         if found.get("split"):
             own["--split"] = found["split"]
+        if found.get("first") in helpers:
+            own.setdefault("--first", found["first"])
     if found.get("chunk"):
         own.setdefault("--chunk", str(found["chunk"]))
     cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)]
@@ -312,7 +314,7 @@ def check_found(name, p):
     """die if "over_pcs" (what "cluster tune" found for a split model) cannot be read"""
     found = p.get("over_pcs", {})
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
-    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64}
+    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
 

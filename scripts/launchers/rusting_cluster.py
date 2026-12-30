@@ -28,8 +28,12 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --users N     chats at once (2), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
+       --first PC    that helper computes the first layers instead of this PC: only the first one works while the others do, so it is best
+                     the fastest card. Without it (a game on it, no answer): this PC, as usual
        --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the cards). With helpers one number
-                     for each: this PC, the helpers in the order given, the other PC (--split 22,41,37)
+                     for each, in the order of the layers: the --first one if given, this PC, the helpers in the order given, the other
+                     PC (--split 22,41,37). "--split lanes": the first PC gets as much as it can compute while all others compute,
+                     by the speed and the memory of the cards
        --chunk N     tokens of a prompt that a PC reads at once (512). While one PC reads a piece, the other reads the next one
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
@@ -63,6 +67,9 @@ import rusting
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
+# for --split lanes, Qwen4 35B as UD-IQ3_XXS (rough, from the engine's plan of the video memory, docs/two-pcs.md): 40 layers of about 400 MiB each with
+# their experts, and about 1400 MiB of a card go to the kept margin, the buffers and the chats
+LAYERS, LAYER_MIB, CARD_OTHER = 40, 400, 1400
 NIX = "if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell shell-rusting.nix --run %s; else %s; fi"
 
 
@@ -86,6 +93,7 @@ def parser(deepseek):
         ap.add_argument("--yes", action="store_true")
         ap.add_argument("--kv", choices=("q4", "q8", "f16"))
         ap.add_argument("--split")
+        ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--endless", action="store_true")
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
     return ap
@@ -161,14 +169,47 @@ def fetch_there(a):
         rusting.die("the download on the other PC failed (above): nothing was started")
 
 
+def lanes(cards, mib, layers=LAYERS):
+    """percent of the layers for each card, in the order of the layers. The first one computes while the others do, one after the other, so a step
+    takes as long as the longer of the two: these are the whole layers that make that shortest and still fit on the cards. None: a card without a
+    known speed. A card holds (its memory - CARD_OTHER) / LAYER_MIB layers; if all of them together hold too few, that limit is dropped"""
+    speeds = [gpu_speed(c) for c in cards]
+    if not all(speeds):
+        return None
+    room = [max(int((m - CARD_OTHER) / LAYER_MIB), 1) if m else layers for m in mib]
+    if sum(room) < layers:
+        room = [layers] * len(cards)
+
+    def rest(n):
+        """the others' layers for N of them in all: the fastest first"""
+        got = [0] * len(cards)
+        for i in sorted(range(1, len(cards)), key=lambda i: -speeds[i]):
+            got[i] = max(min(n, room[i] - 1) + 1, 1)  # every PC computes one layer at least
+            n -= got[i] - 1
+        return got if n <= 0 else None
+
+    best = None
+    for first in range(1, min(room[0], layers - len(cards) + 1) + 1):
+        got = rest(layers - first - (len(cards) - 1))
+        if got:
+            got[0] = first
+            took = max(first / speeds[0], sum(x / s for x, s in zip(got[1:], speeds[1:])))
+            if not best or took < best[0]:
+                best = took, got
+    if not best:
+        return None
+    parts = [round(100 * x / layers) for x in best[1][:-1]]
+    return parts + [100 - sum(parts)]
+
+
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users < 1 or a.chunk < 64:
         rusting.die("--users is 1 or more, --chunk 64 or more")
     if any(x.startswith("-") for x in a.helper) or len(set(a.helper + [a.other])) != len(a.helper) + 1:
         rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
-    if a.split and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
-        rusting.die("--split with %d helper(s) is %d numbers: this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
+    if a.split and a.split != "lanes" and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
+        rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
     others = [helper(a, pc) for pc in a.helper]
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     rusting.use_model(a.model)
@@ -189,21 +230,27 @@ def qwen(a, use):
             rusting.die("no %s on %s: \"bin/bun-engine download %s\" there, or --download here"
                         % (name, x.other, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))))
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
-    split = a.split
-    if not split and use and said.get("card"):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
-        cards = [use[0][1]] + [t.get("card", "") for t in theirs] + [said["card"]]
-        speeds = [gpu_speed(c) for c in cards]
-        if all(speeds):
+    # the PCs in the order of their layers: 0 is this one, then the helpers, the last is the one with the files; --first puts a helper in front
+    names, where = ["this PC", *a.helper, a.other], ["here"] + ["on " + x for x in a.helper] + ["on " + a.other]
+    cards = [use[0][1] if use else "", *(t.get("card", "") for t in theirs), said.get("card", "")]
+    memory = [use[0][2] if use else 0, *(t.get("mib", 0) for t in theirs), said.get("mib", 0)]
+    first = 1 + a.helper.index(a.first) if a.first else 0
+    order = [first] + [i for i in range(len(names)) if i != first]
+    split = None if a.split == "lanes" else a.split
+    if not split and use and said.get("card"):
+        parts = lanes([cards[i] for i in order], [memory[i] for i in order]) if a.split == "lanes" else None
+        speeds = [gpu_speed(cards[i]) for i in order]
+        if not parts and all(speeds):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
             parts = [round(100 * x / sum(speeds)) for x in speeds[:-1]]
             parts.append(100 - sum(parts))
+        if parts:
             split = ",".join(map(str, parts))
             if others:
-                where = ["here"] + ["on " + x for x in a.helper] + ["on " + a.other]
-                print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % x for x in zip(parts, where, cards)), flush=True)
+                print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % (x, where[i], cards[i]) for x, i in zip(parts, order)), flush=True)
             else:
                 print("layers  : %d %% here (%s), the rest there (%s); --split A,B sets it" % (parts[0], cards[0], cards[1]), flush=True)
     if not a.dry_run:
-        placed(["this PC", *a.helper, a.other], [use[0][1] if use else "", *(t.get("card", "") for t in theirs), said.get("card", "")], split)
+        placed([names[i] for i in order], [cards[i] for i in order], split)
     # all engines need the same --kv: what "rusting run" takes for the smallest of the cards and of the RAMs
     own = min((c[2] for c in use), default=0)
     least = lambda *x: min((v for v in x if v), default=0)
@@ -220,7 +267,7 @@ def qwen(a, use):
         helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line))))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += window
-    run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in range(1 + len(others))), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
+    run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
     run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
@@ -405,6 +452,8 @@ def cluster(argv):
     a.more = more
     if a.other.startswith("-") or any(x.startswith("-") for x in getattr(a, "helper", ())):
         rusting.die("the other PC first, such as me@192.168.1.20")
+    if not ds and a.first and a.first not in a.helper:
+        rusting.die("--first names one of the --helper PCs, not %s" % a.first)
     use = rusting.picked(argparse.Namespace(main=a.main, cards=None), rusting.cards())
     away = {}  # the helpers that are left out now: {PC: why}
     if not a.dry_run:
@@ -454,7 +503,8 @@ def one_round(a, ds, use, away, told):
     b = argparse.Namespace(**vars(a))
     if not ds:
         b.helper = [x for x in a.helper if x not in away]
-        b.split = None if away else a.split  # its numbers are for all of them
+        b.split = a.split if not away or a.split == "lanes" else None  # its numbers are for all of them
+        b.first = a.first if a.first in b.helper else None
     p = (deepseek if ds else qwen)(b, use)
     a.download = False  # once is enough
     env = rusting.card_env(use, dict(os.environ, **p["env"]))

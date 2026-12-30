@@ -116,6 +116,8 @@ bin/bun-engine start rusting --model abliterated
   engine's 16 bits and takes twice that, which the divided model leaves free.
 - <a id="a-third-pc"></a>**A third PC** (`cluster --rusting me@laptop --helper me@gaming`, on the web page "A third PC"): it computes layers in the middle, between the server's and the laptop's, and its card holds its share of the experts.
   `--helper` once for each further PC; `--split` then takes one number for each, in the order server, helpers, laptop (by itself: by the speed of the cards, about 22,41,37 for a GTX 1660, an RTX 3060 and an RTX 2060).
+  `--first me@gaming` puts that helper in front: it computes the first layers and runs beside the two others, which compute one after the other. `--split lanes` gives the first PC as many layers as it computes while
+  all others do, within the memory of each card (RTX 3060 first, then GTX 1660 and RTX 2060: 58,15,27). Both are calculated from the cards, **not measured**; [`cluster tune`](pools.md#tune-one-model) tries them.
   It needs Linux, this repository (`--repo`), the engine and the model's files on its own disk (`--download` fetches them there, after asking). The server connects to it through SSH, like to the laptop, and all data between the
   other two PCs goes through the server, so it travels the server's cable twice. Only the server computes while the laptop does; the helpers compute one after the other while both wait, and with a helper one chat guesses no token ahead.
   **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. 
