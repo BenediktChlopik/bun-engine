@@ -473,19 +473,22 @@ bin/bun-engine cluster tune                # one to two hours (not measured); "-
 bin/bun-engine start cluster
 ```
 
-Every try starts the model on all PCs as the pool would, gives it long chats (one more than there are PCs) and short questions in between, and stops it. Tried, one after the other, is only what changes
+Every try starts the model on all PCs as the pool would, gives it long chats (6, or one more than there are PCs if that is more) and short questions in between, and stops it. Tried, one after the other, is only what changes
 neither the answers nor the window of a chat:
 
 | It tries | Because |
 |---|---|
-| 1, 3 and 4 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | the cluster without each helper | a third PC computes in turn with the second and can make it slower |
+| the layers by speed and memory of the cards (`--split lanes`) | only the first PC computes while the others do; by speed alone it gets fewer layers than it has time for |
+| each helper as the first PC (`--first`) | the fastest card with the most memory gains the most in that place |
+| 1, 3, 4, 6 and 8 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
-| 8 % of the layers moved from one PC to another | by itself they are divided by the speed of the cards alone, not by their room and the network |
+| 8 % of the layers moved from one PC to another | the network and the real cards are in no formula |
 
+- **Each try also says** how fast one chat writes alone and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict.
 - **What counts, and a second run:** as for [copies](#tune-copies).
 - **The result** goes into the model's entry of `runs/pools.json` as `"over_pcs"` (the file before: `.bak`) and holds while `cluster pcs` names the same PCs. Undo: remove `"over_pcs"`. What you typed yourself (`"chats"`, `--split`,
-  `--chunk` in `"args"`) is not tried and wins.
+  `--first`, `--chunk` in `"args"`) is not tried and wins.
 - **A game on a helper** (or one that does not answer): that try is no measurement, and the run ends with a message. The same command goes on once all PCs are free.
 - **The web page's** "Tune several PCs together" stops a running cluster for it and starts it again.
 - A setting that does not start is tried once more in the next run, then no more. `--fresh` forgets everything measured.

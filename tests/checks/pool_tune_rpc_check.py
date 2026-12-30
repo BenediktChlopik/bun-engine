@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bin/bun-engine cluster tune for one model over all PCs ("cluster pcs"): the real "cluster --rusting" with stand-ins for ssh, sshfs, nvidia-smi and the engine.
-The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC, so it is known what has to come out. No GPU, no model,
-no network."""
+The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC (with TEST_FIRST: with the third PC first), so it is
+known what has to come out. No GPU, no model, no network."""
 import json
 import os
 import signal
@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 QWEN = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
-CHATS = {1: 1.0, 2: 1.4, 3: 2.1, 4: 1.1, 5: 1.1}  # what so many write together, against one alone
+CHATS = {1: 1.0, 2: 1.4, 3: 2.1, 4: 1.1, 5: 1.1, 6: 1.1, 7: 1.1, 8: 1.1}  # what so many write together, against one alone
 PIECES = {256: 0.6, 512: 1.0, 1024: 1.6, 2048: 1.6}  # how fast a prompt is read, against pieces of 512 tokens
 failed = []
 
@@ -43,6 +43,8 @@ def engine(args):
         sys.exit("error: out of memory for pieces of 2048 tokens")
     split = [int(x) for x in flag("--split", "50,50").split(",")]
     layers = {41: 1.0, 49: 1.25}.get(split[1], 0.8) if len(split) == 3 else 0.8  # with three PCs only 49 % on the third one is better
+    if len(split) == 3 and not flag("--rpc", "").startswith("127.0.0.1:50052,"):  # the third PC computes the first layers
+        layers = (1.6 if split[0] == 58 else 1.4) if os.environ.get("TEST_FIRST") else 0.5
     places, at_work, lock = threading.Semaphore(chats), [], threading.Lock()
 
     class H(BaseHTTPRequestHandler):
@@ -90,7 +92,8 @@ def stand_ins(d):
     for name in (QWEN, QWEN.replace("00001", "00002")):
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", 'exec "%s" "%s" --engine "$@"\n' % (sys.executable, os.path.abspath(__file__)))
-    script(d + "/bin/nvidia-smi", "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
+    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) case \"$THERE\" in gaming) echo 150;; laptop) echo 60;; *) echo 80;; esac; exit;; esac\n"
+           "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
            'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
            '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
     script(d + "/bin/ssh", 'for last; do :; done\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming";; *) there=laptop;; esac\n'
@@ -146,8 +149,14 @@ def whole_search(d, tune):
     check("the next slice goes on and tries everything", code == 0 and found.get("finished") is True and len(servers()) > 10, out)
     check("... and keeps what is faster: 3 chats, pieces of 1024 tokens, 49 % of the layers on the third PC", want.get("users") == 3 and want.get("chunk") == 1024
           and want.get("without") == [] and (want.get("split") or ",,").split(",")[1] == "49", "%s\n%s" % (found, out))
-    check("... the start was not measured a third time", "--parallel 2" not in servers()[2], servers()[2:4])
+    check("... the start was not measured a third time", servers()[2] != servers()[0], servers()[:4])
     check("... the cluster without the third PC was tried", any("--rpc 127.0.0.1:50052 " in x for x in servers()), servers())
+    check("... the third PC as the first one was tried, and the layers by speed and memory: the first PC gets what it computes while both others do",
+          any("--rpc 127.0.0.1:50053,127.0.0.1:50052 " in x for x in servers()) and any("--split 28,68,4" in x for x in servers())
+          and any("--split 58,15,27" in x for x in servers()), servers())
+    check("... up to 8 chats were tried", all(any("--parallel %d" % n in x for x in servers()) for n in (3, 4, 6, 8)), servers())
+    check("... each try says how fast one chat writes alone and what each card drew", "one chat alone writes" in out
+          and "watts under load: this PC 80, me@gaming 150, me@laptop 60" in out, out)
     check("... a setting that does not start is said, and the search goes on", "failed:" in out and "out of memory" in out, out)
     cfg = json.loads(read(d + "/pools.json"))
     check("the result is in the model's entry of the pool file, the one before is kept", cfg["pools"]["qwen"].get("over_pcs") == dict({k: v for k, v in want.items() if v}, pcs=["me@laptop", "me@gaming"])
@@ -158,6 +167,17 @@ def whole_search(d, tune):
     code2, out2 = tune(TEST_NO_2048="1")
     check("again: nothing is measured twice; what failed gets one more chance and no third", code == 0 == code2 and again == n + 1 and len(servers()) == again
           and best().get("finished") is True and best().get("settings") == want and read(d + "/pools.json") == written, out + out2)
+
+
+def first_wins(d, tune, env):
+    """the third PC in front is what is faster: kept, written into the pool file, and the pool starts the model so"""
+    pool_file(d)
+    code, out = tune("--fresh", TEST_FIRST="1")
+    found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
+    entry = json.loads(read(d + "/pools.json"))["pools"]["qwen"].get("over_pcs", {})
+    r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    check("the third PC first is kept when it is faster, with its layers", code == 0 and found.get("first") == "me@gaming" and found.get("split") == "lanes"
+          and entry.get("first") == "me@gaming" and "--first me@gaming" in r.stdout and "--split lanes" in r.stdout and not left(d), "%s\n%s\n%s" % (out, entry, r.stdout))
 
 
 def helper_busy(d, home, tune, env):
@@ -286,6 +306,7 @@ def main():
             return r.returncode, r.stdout
 
         whole_search(d, tune)
+        first_wins(d, tune, env)
         helper_busy(d, home, tune, env)
         interrupted(d, env)
         by_hand(d, tune, env)
