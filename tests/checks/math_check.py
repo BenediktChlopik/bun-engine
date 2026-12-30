@@ -21,7 +21,8 @@ sys.dont_write_bytecode = True
 try:
     import sympy as sp
 except ImportError:
-    sys.exit("math_check: needs SymPy (pip install sympy)")
+    print("[SKIP] math_check: needs SymPy (pip install sympy)")
+    sys.exit(0)
 import math_core as core  # noqa: E402
 import math_tool as tool  # noqa: E402
 

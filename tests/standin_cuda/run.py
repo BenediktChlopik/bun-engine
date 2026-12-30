@@ -94,9 +94,20 @@ def newer(target, *sources):
     return os.path.exists(target) and all(os.path.getmtime(target) >= os.path.getmtime(s) for s in sources)
 
 
+def compiler():
+    """CXX, else clang++, else the newest clang++-N; the kernels need clang (cc.sh reads CXX too)"""
+    if "CXX" not in os.environ:
+        versions = sorted(glob.glob("/usr/bin/clang++-[0-9]*"), key=lambda p: int(p.rsplit("-", 1)[1]))
+        found = shutil.which("clang++") or (versions[-1] if versions else None)
+        if not found:
+            sys.exit("run.py needs clang++ (Debian: sudo apt-get install clang; NixOS: nix-shell); CXX names another one")
+        os.environ["CXX"] = found
+    return os.environ["CXX"].split()
+
+
 def prepare(hole):
     os.makedirs(OUT + "/cache", exist_ok=True)
-    cxx = os.environ.get("CXX", "clang++").split()
+    cxx = compiler()
     for source, lib, more in (("cuda.cpp", "libcuda.so.1", ["-lpthread"]), ("nvrtc.cpp", "libnvrtc.so", [])):
         if not newer(OUT + "/" + lib, HERE + "/" + source):
             subprocess.run(cxx + ["-O2", "-std=c++17", "-shared", "-fPIC", "-fvisibility=hidden", HERE + "/" + source, "-o", OUT + "/" + lib, "-ldl"] + more, check=True)

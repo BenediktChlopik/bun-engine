@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Tests say what is missing** (#95): without SymPy `math_check` is skipped, without `clang++` the stand-in card names the package; a `clang++-N` is found too.
 - **The math tool no longer crashes when its helper process leaves at once** (`BrokenPipeError`); it says that it does not start.
 - **`featuretest` has a case for `--lookup`** (drafts from your own files), with a folder of its own. Tried with a stand-in.
 - **`featuretest --only diet` no longer fails on a PC that has the embedding model but no llama.cpp** (#95): it finds passages by their words then and says so. Its check no longer takes this PC's files. Tried with a stand-in.
