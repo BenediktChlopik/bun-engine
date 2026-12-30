@@ -11,8 +11,9 @@ DOOR = 8092    # the front door: holds requests while the engine behind it start
 VOICE_LAN = 8443  # the same for the phone, over https (start voice --lan)
 SHARE = 8100   # this PC's card for the pool of another PC
 POOL = 8000    # the pool: several models behind one address
+HARNESS = 46330  # harness: CPM-o Desktop, the second web interface (its own default)
 WORKER = 50052  # one model on two PCs: the worker (llama.cpp's RPC, RustingStrata's rpc-worker), reached through SSH or a trusted LAN
 
 ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN,
-       "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "share": SHARE, "pool": POOL, "worker": WORKER}
+       "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "share": SHARE, "pool": POOL, "worker": WORKER, "harness": HARNESS}
 assert len(set(ALL.values())) == len(ALL), "two servers with the same standard port"

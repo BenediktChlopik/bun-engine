@@ -98,6 +98,7 @@ What stands in front of an engine or beside it.
 | [`read_ahead.py`](servers/read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |
 | [`users.py`](servers/users.py) | `serve`: one model for several people at the same time, everybody with the same share of the speed; the keys (`users add`) |
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
+| [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |
 | [`speak.py`](servers/speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../docs/extras.md#speech-text-to-speech)) |
 | [`live.py`](servers/live.py) | what an engine does right now: reading, writing, speed, window; for `status` and the web page |

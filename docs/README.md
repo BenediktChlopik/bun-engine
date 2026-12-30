@@ -11,6 +11,7 @@
 | [`quiet-hours.md`](quiet-hours.md) | An address that is always there, tasks for later, tuning at night, when nothing was to do. |
 | [`pools.md`](pools.md), [`two-pcs.md`](two-pcs.md) | Several models behind one address; several PCs, one model on two PCs, a gaming PC that helps. |
 | [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
+| [`harness.md`](harness.md) | A second web interface, CPM-o Desktop of OpenBMB: an agent that talks and does tasks with our model. |
 | [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |
 | [`jepa.md`](jepa.md) | What JEPA can bring here, what is built, papers. |
 | [`rusting-research.md`](rusting-research.md), [`forks.md`](forks.md), [`papers.md`](papers.md) | What was researched for small cards; forks; papers and which of them are built. |

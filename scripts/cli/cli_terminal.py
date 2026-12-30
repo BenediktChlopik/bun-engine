@@ -23,6 +23,7 @@ for row in (
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
         ("voice", "talk with the model that runs, by microphone: setup | measure, or the server", of_script("voice.py")),
+        ("harness", "a second web interface (CPM-o Desktop): build | run", of_script("harness.py")),
         ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
         ("door", "one address that is always there: requests wait while the engine loads or restarts", of_script("door.py")),

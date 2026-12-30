@@ -86,6 +86,8 @@
 - `third_party/` — no engine code of ours or others is in this repository: the engines are git submodules, fetched at the recorded commit (below).
   `tritfabric` is bun-engine's own engine: `host/` (C++20, incl. the vision tower and the plugin that gives llama.cpp the boards), `fpga/` (Arria 10
   matrix core RTL, shell, Quartus project, simulations), Xbyak and `stb_image`.
+  Not under it: CPM-o Desktop, the second web interface. Its repository has SHA-256 names, which ours cannot hold as a submodule; `scripts/servers/harness.py`
+  has its commit and fetches it into `runs/harness`, our changes would be `patches/cpm-o-desktop/` ([guide](docs/harness.md)).
 - `benchmarks/` — everything that measures, simulates or estimates, and results of single machines. New tools of this kind go here, not into `scripts/`.
 - `scripts/` — what is behind `bin/bun-engine`, one folder per theme: `cli/` (the tool's own code), `launchers/` (plan, start and tune an engine), `servers/` (what
   stands in front of an engine or beside it), `pool/` (several models behind one address), `tools/` (what the others share, and jobs of their own).

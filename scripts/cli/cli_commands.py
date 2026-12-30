@@ -62,12 +62,13 @@ def start(names, got, extra):
     free_to_start(name, port)
     if PICKED.get(name, (SERVERS[name]["run"],))[0][:1] == ["rusting"]:
         note_missing([{"engine": "rusting"}])
-    p, s = spawn(name, launch_command(name, opts, port), port)
+    url = "http://127.0.0.1:%d" % port if SERVERS[name].get("local") else None
+    p, s = spawn(name, launch_command(name, opts, port), port, url=url)
     if not waits:
         say("starting: %s. See: bun-engine status, bun-engine logs %s -f" % (name, name))
         return
     say("starting: %s (log: %s)" % (name, rel(path(name, "log"))))
-    seconds = wait(name, lambda: p.poll() is None and health(s["url"]) == "ready", lambda: p.poll() is not None and not alive(name))
+    seconds = wait(name, lambda: p.poll() is None and health(s["url"], SERVERS[name].get("page", "")) == "ready", lambda: p.poll() is not None and not alive(name))
     say("ready   : %s after %.0f s\nstop    : bun-engine stop %s" % (endpoint(name, s["url"]), seconds, name))
 
 

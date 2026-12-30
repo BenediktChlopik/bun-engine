@@ -297,7 +297,7 @@ def service_info(name):
         return dict(got, state="loading")
     if models and all(m["state"] == "ended" for m in models.values()):
         return dict(got, state="failed")
-    if health(s["url"]) != "ready":  # its last line shows that something happens
+    if health(s["url"], SERVERS[name].get("page", "")) != "ready":  # its last line shows that something happens
         return dict(got, state="loading", last=next((x for x in reversed(tail(name, 5)) if x.strip()), "")[:150])
     return dict(got, state="ready", live=live_module().of(s["url"]) if SERVERS[name]["path"] == "/v1" and name != "pool" else None)
 

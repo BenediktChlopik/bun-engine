@@ -51,7 +51,8 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy 
 
 # The servers. "run": the command of this tool that is started; "path": of the API; "gpu": it wants the card; "options": it takes further ones (the
 # text is the example in the web page's field); "dry_run": it can show its plan only; "models": it serves the models of the pool file; "llama": --llama puts it on llama.cpp;
-# "web": False = the web page does not start or stop it; "usual": it has a place of its own there, the others are behind "More servers".
+# "web": False = the web page does not start or stop it; "usual": it has a place of its own there, the others are behind "More servers";
+# "page": it has no /health and is ready when this path answers; "local": it listens on 127.0.0.1 whatever Q4_HOST says.
 SERVERS = {
     "muse": {"run": ["rusting", "run", "--muse"], "usual": True, "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True, "llama": True,
              "help": "Muse Glimmer on RustingStrata; with --llama, or with an option of \"bun-engine muse\" (--fast, --dflash, --glimmer15, ...), on llama.cpp"},
@@ -73,6 +74,8 @@ SERVERS = {
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
     "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "options": "--lan",
               "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU, in German; options as for \"bun-engine voice\""},
+    "harness": {"run": ["harness", "run"], "port": ports.HARNESS, "path": "/", "page": "/", "local": True, "options": "--voice ws://127.0.0.1:8066/v1/realtime",
+                "dry_run": True, "help": "CPM-o Desktop, a second web interface: an agent with voice and tasks (first: \"harness build\", needs Node.js 22)"},
     "pool": {"port": ports.POOL, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
     "share": {"run": ["share", "run"], "port": ports.SHARE, "path": "/v1", "gpu": True, "options": "--engine strata",
               "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},
@@ -186,10 +189,12 @@ def address(port):
     return "http://%s:%d" % ("[%s]" % host if ":" in host else host, port)
 
 
-def health(url):
-    """"ready", "loading" or None (nothing answers)"""
+def health(url, page=""):
+    """"ready", "loading" or None (nothing answers). page: a server without /health is ready when this path answers"""
     try:
-        with LOCAL.open(url + "/health", timeout=3) as r:
+        with LOCAL.open(url + (page or "/health"), timeout=3) as r:
+            if page:
+                return "ready"
             got = json.load(r)
         return "ready" if got.get("status") == "ok" and got.get("loaded", True) else "loading"
     except urllib.error.HTTPError:

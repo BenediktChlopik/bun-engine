@@ -155,7 +155,7 @@ CARDS=0 bun-engine muse --fast --ctx 16384
 |---|---|
 | **Set up** | [Installation, step by step](docs/install.md) · [commands and the web page](docs/commands.md) · [pool: several models](docs/pools.md) · [several PCs](docs/two-pcs.md) |
 | **Engines** | [RustingStrata](docs/rustingstrata.md), the standard, and [its patches](RUSTING_PATCHES.md) · [llama.cpp](docs/llama-cpp.md) · [Strata](docs/strata.md) · [FPGA boards and our own engine](docs/fpga.md) |
-| **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [questions and answers](docs/faq.md) |
+| **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [a second web interface](docs/harness.md) · [questions and answers](docs/faq.md) |
 | **Speed** | [Figures, estimates, bottlenecks](docs/speed.md) · [every measured result](docs/results.md) · [how to measure](docs/benchmarking.md) · [testers' hardware](SPECIFICATIONS.md) |
 | **Research** | [Small cards](docs/rusting-research.md) · [forks](docs/forks.md) · [papers](docs/papers.md) · [reports](reports/) · [notes](research_notes/) |
 | **The project** | [Open work](https://github.com/BenediktChlopik/bun-engine/issues/81) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |
