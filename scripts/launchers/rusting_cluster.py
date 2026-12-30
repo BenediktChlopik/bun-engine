@@ -44,6 +44,7 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      real PCs
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
+       --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
      DeepSeek:
        --layers N    layers for this PC: 1, 2, 8, 14 or 20 of 40 (default: what fits its RAM and card)
 Both PCs: the same commit of this repository, "bin/bun-engine rusting build", wired Ethernet. This PC: sshfs, and an SSH key for the
@@ -101,6 +102,7 @@ def parser(deepseek):
         ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--endless", action="store_true")
         ap.add_argument("--hand-over", action="store_true")
+        ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
     return ap
 
@@ -298,6 +300,7 @@ def qwen(a, use):
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
     run += ["--endless"] if a.endless else []
+    run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
     run += a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it

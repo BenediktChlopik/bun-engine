@@ -12,6 +12,7 @@ A feature is a list of choices, a switch or a value (the tab "Our switches" and 
   no                 of the tuner's settings only: ids that it does not go together with. Of the others the launcher says it (cli_qwen4_rules.py)
   needs              one of EXTRAS that has to be there
   every              also for Qwen4 on another engine (Strata, llama.cpp); the others are for RustingStrata only
+  llama              also for Qwen4 on llama.cpp
   pc                 also for Qwen4 on two PCs
   tune               the tuner gets it too
   rare               behind "More"
@@ -67,6 +68,8 @@ THINKING = [
          choice("redraw", "Start the thought again", "Looping thinking first starts again another way.", ["--loop-guard", "redraw"]),
          choice("note", "Stop it and tell the model", "The model also reads that its calls go in circles.", ["--loop-guard", "act,note"]),
          choice("end", "Stop it, and end endless agents", "After twice as many rounds the server answers itself.", ["--loop-guard", "act,note,end"]), choice("off", "Do not look", "", ["--loop-guard", "off"])),
+    pick("trim", "Thinking that looped", "Earlier thinking that went in circles is left out when the model reads the chat again, so that the next thought does not loop as well (loop guard v2 of clothespin). Answers change. Not measured here. On llama.cpp it is a chat template.",
+         choice("", "Hide it"), choice("off", "Show it as it was", "", ["--trim-loops", "off"]), pc=True, llama=True),
     pick("earlier", "Earlier thinking in a chat", "Whether the model sees again what it thought before. For one chat only: write #preserve on or #preserve off in it (needs the front door, below).",
          choice("", "As the program sends it"), choice("keep", "Always keep it", "Qwen4 is made for that. It takes room in the window.", ["--keep-thinking"]),
          choice("drop", "Drop it", "Saves window. The model no longer knows it.", ["--drop-thinking"])),

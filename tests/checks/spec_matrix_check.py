@@ -162,6 +162,13 @@ def main():
             code, text, run = start(root, *args)
             check("refused: " + name, code != 0 and run is None and want in text, text)
 
+        # Qwen4 gets the chat template of templates/qwen4 (loop guard v2), unless --trim-loops off
+        shutil.copy(root + "/model.gguf", root + "/Qwen4-test.gguf")
+        template = lambda *x: (run := start(root, 1, "--model", root + "/Qwen4-test.gguf", *x)[2]) and [os.path.basename(run["args"][i + 1]) for i, w in enumerate(run["args"]) if w == "--chat-template-file"]
+        v2 = ["qwen4-chat-template.loopguard-v2.jinja"]
+        got = [template(), template("--trim-loops", "on"), template("--trim-loops", "off")]
+        check("Qwen4 gets the loop-guard template; --trim-loops off leaves the model's own", got == [v2, v2, []], got)
+
         # which plugin and binary "cluster" takes (bun-engine)
         code, text, run = start(root, 4, "--dflash", "--experts", "misses")
         check("the plugin of the one llama.cpp", run and run["env"]["GGML_BACKEND_PATH"].endswith("/build-bantam/libggml-bun-engine.so"), text)

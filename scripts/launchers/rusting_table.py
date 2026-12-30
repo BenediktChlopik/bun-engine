@@ -218,6 +218,10 @@ ROWS = [
                      run on a card
 """,
         opt("--loop-guard X", type=loop_guard, metavar="X")),
+    row("""       --trim-loops X  on (what "run" sets with Qwen4): earlier thinking that went in circles is not shown to the model again (patch 52, the
+                     rule of templates/qwen4, clothespin's loop guard v2.1.0). off: it is shown as it was. llama.cpp knows the option too
+""",
+        opt("--trim-loops X", qwen=True, choices=("on", "off"))),
     row("""       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 43; X = 1 is a guess, 0 to 5, off by default)
 """,
         opt("--count-term X", qwen=True, type=float, metavar="X")),

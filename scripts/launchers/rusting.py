@@ -347,8 +347,8 @@ def start_environment(r):
         if "STRATA_LOOP_GUARD" not in env and (a.loop_guard or not a.plain) and a.loop_guard != "off":
             mine["STRATA_LOOP_GUARD"] = a.loop_guard or "log"
         # Thinking that went in circles is not shown to the model again (52): the rule of templates/qwen4, a change to the prompt that the owner asked for
-        if qwen and not a.plain and a.loop_guard != "off" and "STRATA_TRIM_LOOPS" not in env:
-            mine["STRATA_TRIM_LOOPS"] = "1"
+        if qwen and (a.trim_loops or not a.plain and a.loop_guard != "off" and "STRATA_TRIM_LOOPS" not in env):
+            mine["STRATA_TRIM_LOOPS"] = "0" if a.trim_loops == "off" else "1"
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
         mine.update(kept)

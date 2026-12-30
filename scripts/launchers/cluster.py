@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one ordinary quant (UD-IQ3_XXS ...) on several GPUs plus the FPGA boards. Started by: bin/bun-engine cluster
 
-  bin/bun-engine cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P]
+  bin/bun-engine cluster [--rpc HOST:PORT[,...]] [--main DEVICE] [--ctx N] [--ub N] [--kv f16|q8_0|q4_0] [--port P] [--trim-loops on|off]
                             [--mtp] [--vram DEV=MIB,...] [--board-layers N] [--experts auto|cache|misses|place] [--dry-run] [-- extra llama-server args]
 
 Every GPU gets whole layers. The "main" GPU (the fastest one in this machine) has the last layers and the output; each other GPU
@@ -165,6 +165,8 @@ def options():
     ap.add_argument("--users", type=int, default=1, help="answer this many requests at a time; --ctx is shared equally (bin/bun-engine serve)")
     ap.add_argument("--kv", choices=("f16", "q8_0", "q4_0"), help="default: f16, above 64K context q4_0")
     ap.add_argument("--mtp", action="store_true")
+    ap.add_argument("--trim-loops", choices=("on", "off"), default="on", help="Qwen4: on, earlier thinking that looped is not shown again "
+                    "(templates/qwen4); off, the model file's own chat template")
     ap.add_argument("--dflash", default="", metavar="GGUF", help="draft with this DFlash2 model instead of the MTP head (of MTP)")
     ap.add_argument("--board-layers", type=int, default=40, help="at most this many trunk layers on the boards")
     ap.add_argument("--experts", default="auto", choices=("auto", "cache", "main", "misses", "place"),
@@ -286,7 +288,7 @@ def command(a, plan, pinned, fpga, cpu):
     threads = str(max(1, min(int(a.threads), (os.cpu_count() or 4) - 2))) if plan.misses or (plan.cache and a.cache_cpu_share) else a.threads
     cmd = [a.bin + "/llama-server", *plan.args(False), "-m", a.model, "--fit", "off", "-t", threads, "--jinja", "--host", a.host, "--port", a.port,
            *lib.CACHE_ARGS]
-    if "qwen4" in os.path.basename(a.model).lower():  # its own template shows the model earlier loops again; a file named behind "--" wins
+    if a.trim_loops == "on" and "qwen4" in os.path.basename(a.model).lower():  # its own template shows the model earlier loops again; a file named behind "--" wins
         cmd += ["--chat-template-file", TEMPLATE]
     if a.mtp:
         # repeated text first (free), then the draft head: Bantam measured the pair 17 - 26 % above the head alone (notebook 5.10)

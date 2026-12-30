@@ -118,7 +118,6 @@ CHATS = [
     number("STRATA_CKPT_EVERY", "Tokens between two points", "Automatic: 4096.", r"\d{3,6}", "4096", "tokens", wants="STRATA_CKPT"),
     auto("STRATA_DROP_GONE", "A program that hangs up leaves", "Its prompt is no longer read to the end. Automatic: on. " + NEVER),
     auto("STRATA_KEEP_THINKING", "Replies keep the words the model wrote", "So its thinking is not read again. Automatic: on. " + NEVER),
-    auto("STRATA_TRIM_LOOPS", "Hide thinking that looped", "The model does not see it again. Changes answers. Automatic: on. " + NEVER),
 ]
 TWO_PCS = [
     head("h-pcs", "Only with a second PC"),

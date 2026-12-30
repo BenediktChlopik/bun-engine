@@ -200,7 +200,8 @@ Qwen4 copies how its last thinking ended. If that was a loop of short lines ("Le
 - **What it costs:** where a line was left out, the model's last reply is read again in the next turn, usually some hundred tokens. Answers, tool calls and tool results are never touched.
 - **RustingStrata** has the rule built in ([patch 52](../RUSTING_PATCHES.md), needs `rusting build`). **llama.cpp** (`start qwen --llama`, `cluster`) takes [the file](../templates/qwen4/README.md). **Strata** has the rule in its model files since 12 December, says the author; we have not looked.
 - Not for the FPGA engine and `bantam`. On two PCs it works as on one.
-- Off: `start qwen --loop-guard off`, or only this: `--set STRATA_TRIM_LOOPS=0`. With llama.cpp a request can say `"chat_template_kwargs": {"trim_repeated_thinking": false}`.
+- On the web page: "Thinking that looped" under "Thinking and agents".
+- Off: `start qwen --trim-loops off`, on RustingStrata and llama.cpp (there the model file's own template is taken). `--loop-guard off` turns it off on RustingStrata too. With llama.cpp a request can say `"chat_template_kwargs": {"trim_repeated_thinking": false}`.
 
 ### The same thought in new words
 

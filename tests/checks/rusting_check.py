@@ -159,6 +159,10 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--loop-guard", "redraw", "--count-term", "1")
     check("--loop-guard, --count-term", "STRATA_LOOP_GUARD=redraw" in out and "STRATA_COUNT_TERM=1" in out, out)
     check("--loop-guard off, and not with --plain", not any("LOOP_GUARD" in rusting("run", *x)[1] for x in (("--loop-guard", "off"), ("--plain",))))
+    trim = lambda *x, **env: re.findall("STRATA_TRIM_LOOPS=(.)", rusting("run", *x, **env)[1])
+    check("thinking that looped is left out with Qwen4; --trim-loops off shows it", [trim(), trim("--trim-loops", "off"), trim("--loop-guard", "off"), trim("--plain")] == [["1"], ["0"], [], []])
+    check("... --trim-loops said by name wins over --plain, --loop-guard off and the variable", [trim("--trim-loops", "on", "--plain"), trim("--trim-loops", "on", "--loop-guard", "off"),
+          trim("--trim-loops", "off", STRATA_TRIM_LOOPS="1")] == [["1"], ["1"], ["0"]])
     code, out = rusting("run", "--set", "STRATA_DROP_GONE=0")
     check("... unless you do not want that", "STRATA_DROP_GONE=0" in out and "STRATA_DROP_GONE=1" not in out, out)
     plain = rusting("run", "--plain")[1] + rusting("run", "--dry-run", "--muse", MUSE_MODEL=d + "/model.gguf")[1]

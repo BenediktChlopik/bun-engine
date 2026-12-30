@@ -70,7 +70,7 @@ def told(a, b, every):
 def patch_switches(every):
     """every switch of our patches for RustingStrata is on the page, by its name or by the option that sets it"""
     by_option = {"BOARDS": "--boards", "COUNT_TERM": "--count-term", "DRAFTBRIDGE": "--bridge", "DRAFT_MIN_P": "--draft-min-p", "DRAFT_SKIP": "--draft-skip", "RPC_HANDOVER": "--hand-over",
-                 "ENDLESS": "--endless", "LOOP_GUARD": "--loop-guard", "SHELF": "--shelf", "SPECFIT": "--specfit", "PF_PARK_MB": "--set"}
+                 "ENDLESS": "--endless", "LOOP_GUARD": "--loop-guard", "SHELF": "--shelf", "SPECFIT": "--specfit", "TRIM_LOOPS": "--trim-loops", "PF_PARK_MB": "--set"}
     with open(rusting.ROOT + "/patches/rustingstrata/README.md") as f:
         names = set(re.findall(r"STRATA_([A-Z0-9_]+[A-Z0-9])", f.read()))
     words = [w for _, _, row in every.values() for w in row]

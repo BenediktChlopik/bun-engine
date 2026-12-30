@@ -29,7 +29,7 @@ function against(item, choice, store, list) {
     const other = list.find(o => o !== item && isSet(o, store) && clash(item, choice, o, store));
     return other ? "Not together with: " + other.label : "";
   }
-  if (store[ENGINE] && item.id !== ENGINE && !item.every) return "Only on the standard engine";
+  if (store[ENGINE] && item.id !== ENGINE && !item.every && !(item.llama && store[ENGINE] === "llama")) return "Only on the standard engine";
   if (store[PC] && item.id !== PC && !item.pc) return "Not with a second PC";
   if (item.wants === PC && !store[PC]) return "Only with a second PC";
   if (item.wants && item.wants !== PC && !store[PC]) {
