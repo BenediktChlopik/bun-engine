@@ -450,7 +450,8 @@ def model_remove(names, got, extra):
 @command("pool tune", "try settings for the whole pool (GTX 1660, RTX 2060, RTX 3060 ... on several PCs, through SSH) and keep what is faster in total",
          args=[arg("NAME=USER@PC", many=True, required=False)],
          options=[opt("people", "N", "Long chats at once", hint="PCs + 1"), opt("fill", "N", "Tokens each hands over", hint="6000"), opt("minutes", "N", "No new try after, minutes", hint="0"),
-                  opt("repo", "DIR", "This repository on the other PCs", hint="bun-engine"), opt("no-alone", label="without tuning each PC first"),
+                  opt("repo", "DIR", "This repository on the other PCs", hint="bun-engine"), opt("docker", "USER@PC=CONTAINER:/REPO", "A PC whose engine runs in a Docker container; several: with commas"),
+                  opt("no-alone", label="without tuning each PC first"),
                   opt("cluster", label="also two PCs as one model"), opt("not-here", label="this PC only measures"), opt("fresh", label="forget earlier results"),
                   opt("dry-run", label="only say what would be tried")], web=False)
 def pool_tune(names, got, extra):

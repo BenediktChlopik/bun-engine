@@ -229,7 +229,7 @@ pool auto    --idle SECONDS --wait SECONDS
 pool keep    --not
 pool remote  --key KEY
 pool up      --llama
-pool tune    --people N --fill N --minutes N --repo DIR --no-alone --cluster --not-here --fresh --dry-run
+pool tune    --people N --fill N --minutes N --repo DIR --docker USER@PC=CONTAINER:/REPO --no-alone --cluster --not-here --fresh --dry-run
 pool talk    --task --continue --join --turns N --words N --with A,B --role-a TEXT --role-b TEXT --text
              --mix PERCENT --check --no-jepa
 

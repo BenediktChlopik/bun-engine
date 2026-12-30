@@ -84,6 +84,14 @@ check("a gain: answers sooner, or more in total", gain(mean=45) and gain(total=6
 check("... not within what two equal runs differ by, nor at the cost of the others", not gain(mean=49) and not gain(noise=0.12, mean=45) and not gain(mean=45, total=50)
       and not gain(total=70, mean=60) and not gain(total=70, wait=9))
 
+plain, boxed = pool_tune.Pc("far", "me@far", "bun-engine"), pool_tune.Pc("tower", "root@tower", "bun-engine")
+boxed.box, boxed.ip = ("engine", "/work/repo"), "172.17.0.9"  # no ssh here: its container's address is known
+check("a PC in a Docker container: every line runs in it with docker exec, in its repository", boxed.command("exec bin/bun-engine rusting tune --quick")[-1].startswith("docker exec -it -e Q4_HOST=0.0.0.0 engine bash -c ")
+      and "cd /work/repo && " in boxed.command("x")[-1] and "bun-engine rusting tune --quick" in boxed.command("exec bin/bun-engine rusting tune --quick")[-1], boxed.command("x"))
+check("... and the port of an engine goes to the container's address, not to the PC's own", "127.0.0.1:5555:172.17.0.9:5555" in boxed.command("x", 5555) and "-L" not in boxed.command("x"), boxed.command("x", 5555))
+check("... while another PC and this one stay as they were", plain.command("x", 5555)[-1].startswith("cd bun-engine && ") and "127.0.0.1:5555:127.0.0.1:5555" in plain.command("x", 5555)
+      and "docker" not in " ".join(plain.command("x", 5555)) and pool_tune.Pc("here", None, None).command("x") == ["bash", "-c", "x"], plain.command("x", 5555))
+
 
 def pc(d, name, card, tuned):
     """a folder that looks like one PC: its nvidia-smi, its settings, its copy of this repository"""
@@ -156,6 +164,27 @@ with tempfile.TemporaryDirectory() as d:
     began = time.time()
     code, out = tune()
     check("the same again: remembers the PCs and measures nothing twice", code == 0 and time.time() - began < 15 and "best    :" in out and "[laptop]" not in out, out)
+
+    # gaming now in a Docker container: a stand-in for docker that runs the line in the PC's own repository and logs what it was asked
+    script(d + "/gaming/bin/docker", 'echo "$*" >> "$HOME/docker.log"\nif [ "$1" = inspect ]; then echo 127.0.0.1; exit 0; fi\nshift\nwhile [ "$1" != box ]; do shift; done\nshift\nexec "$@"\n')
+    os.remove(d + "/gaming/rusting/start-tuned.sh")  # never tuned: the first phase goes through docker, too
+    code, out = tune(*both, "--docker", "me@gaming=box:%s/gaming/bun-engine" % d, "--fresh")
+    steps = open(d + "/gaming/docker.log").read() if os.path.exists(d + "/gaming/docker.log") else ""
+    check("in a Docker container, all phases: the card is asked, tuned alone and then used together, each by docker exec",
+          code == 0 and "gaming  : NVIDIA GeForce RTX 3060" in out and "[gaming] trying" in out and "pool_tune_pc.py about" in steps and "rusting tune --quick" in steps
+          and "pool_tune_pc.py serve" in steps and "inspect -f" in steps and json.load(open(d + "/state/best.json")).get("finished"), out + steps)
+    seen = steps.count("exec -it")
+    code, out = tune("--dry-run")
+    check("... and the PC stays in its container the next time, without saying so again", code == 0 and open(d + "/gaming/docker.log").read().count("exec -it") > seen, out)
+    code, out = tune(*both, "--docker", "me@gaming=box:relative", "--dry-run")
+    check("a wrong --docker is refused with an example", code != 0 and "USER@ADDRESS=CONTAINER:/REPOSITORY" in out, out)
+    code, out = tune(*both, "--cluster", "--dry-run")
+    check("--cluster does not go into a container", code != 0 and "does not go into a Docker container" in out, out)
+    os.remove(d + "/state/docker.json")
+    script(d + "/gaming/bin/docker", "echo 'Error: No such object: box' >&2; exit 1\n")
+    code, out = tune(*both, "--docker", "me@gaming=box:%s/gaming/bun-engine" % d, "--dry-run")
+    check("a container that does not answer leaves its PC out, with the reason", code == 0 and "gaming  : LEFT OUT: the container box on me@gaming: Error: No such object" in out, out)
+    os.remove(d + "/state/docker.json")
 
     env["POOL_TUNE_PACE"] = "0.2"
     p = subprocess.Popen([sys.executable, ROOT + "/bin/bun-engine", "pool", "tune", "--fresh"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)

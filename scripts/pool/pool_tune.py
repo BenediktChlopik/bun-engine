@@ -9,6 +9,8 @@ usage: bin/bun-engine pool tune [NAME=[USER@]PC ...] [options]
          --cluster     also tries this PC and one other as one model ("cluster --rusting"; needs sshfs, reads the model over the network)
          --repo DIR    this repository on the other PCs, from the home folder on (bun-engine)
          --not-here    this PC only measures                                         --fresh   forgets what an earlier run measured
+         --docker USER@PC=CONTAINER:/REPO   that PC runs the engine in a Docker container (such as me@192.168.1.20=engine:/work/repo); every step there is
+                       "docker exec" in it, and the port of an engine goes to the container's address. Remembered like the PCs; several: with commas, or POOL_TUNE_DOCKER
          --dry-run     asks the PCs what they have and says what would be tried
 
 1. Every PC alone, all at the same time: "rusting tune --quick", where nothing was tuned yet or patches are newer. About 45 minutes.
@@ -55,33 +57,56 @@ def die(text):
     raise SystemExit("pool tune: " + text)
 
 
+DOCKER = {}  # USER@PC: (container, repository in it), for the PCs that run the engine in a Docker container (the_docker)
+ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+
+
 class Pc:
-    """a PC of the pool; to: where SSH finds it, None for this one"""
+    """a PC of the pool; to: where SSH finds it, None for this one. In a Docker container (box): every step is "docker exec" there"""
 
     def __init__(self, name, to, repo):
         self.name, self.to, self.repo, self.has = name, to, repo, {}
+        self.box, self.ip = DOCKER.get(to) if to else None, None
+
+    def where(self):
+        """the address of the container, seen from its PC: the port of an engine is forwarded to it. On the network of the PC itself there is none: its own"""
+        if self.ip is None:
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.to, "docker inspect -f %s %s" % (shlex.quote(ADDRESS), shlex.quote(self.box[0]))],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60)
+            if r.returncode:
+                raise RuntimeError("the container %s on %s: %s" % (self.box[0], self.to, (r.stderr.strip().splitlines() or ["docker inspect failed"])[-1][:200]))
+            self.ip = r.stdout.strip() or "127.0.0.1"
+        return self.ip
 
     def command(self, line, port=None):
         """the words that run LINE in the repository of that PC. port: the server there listens on it, and it can be reached under the same number here"""
         if not self.to:
             return ["bash", "-c", line]
-        script = "cd %s && " % shlex.quote(self.repo) + NIX % (shlex.quote(line), line)
-        how = ["-tt", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:127.0.0.1:%d" % (port, port)] if port else ["-tt"]  # -tt: what runs there ends with the connection
+        if self.box:  # Q4_HOST: the engine listens beyond its own loopback, so that the forwarded port reaches it from the container's PC
+            inner = "cd %s && " % shlex.quote(self.box[1]) + NIX % (shlex.quote(line), line)
+            script, target = "docker exec -it -e Q4_HOST=0.0.0.0 %s bash -c %s" % (shlex.quote(self.box[0]), shlex.quote(inner)), self.where() if port else None
+        else:
+            script, target = "cd %s && " % shlex.quote(self.repo) + NIX % (shlex.quote(line), line), "127.0.0.1"
+        how = ["-tt", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:%s:%d" % (port, target, port)] if port else ["-tt"]  # -tt: what runs there ends with the connection
         return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", *how, self.to, script]
 
     def ask(self):
         """what this PC has (pool_tune_pc.about), or {"error"}"""
         try:
+            if self.box:
+                self.where()  # once, here, so that a container that does not answer leaves the PC out with the reason
             r = subprocess.run(self.command("python3 scripts/pool/pool_tune_pc.py about"), cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600)
         except subprocess.TimeoutExpired:
             return {"error": "no answer within 10 minutes"}
+        except RuntimeError as e:  # the container
+            return {"error": str(e)}
         except OSError as e:
             return {"error": "%s (is ssh installed on this PC?)" % e}
         found = [x for x in r.stdout.splitlines() if x.startswith(here.MARK)]
         if found:
             return json.loads(found[-1][len(here.MARK):])
         last = ([x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()] or ["no output"])[-1]
-        return {"error": "%s   (does \"ssh %s true\" ask for nothing, and is this version of the repository in %s there?)" % (last[:200], self.to, self.repo) if self.to else last[:200]}
+        return {"error": "%s   (does \"ssh %s true\" ask for nothing, and is this version of the repository in %s there?)" % (last[:200], self.to, self.box[1] if self.box else self.repo) if self.to else last[:200]}
 
     def problem(self):
         """why this PC cannot take part, or None"""
@@ -451,6 +476,7 @@ def options(argv):
     ap.add_argument("--fill", type=int, default=6000)
     ap.add_argument("--minutes", type=float, default=0)
     ap.add_argument("--repo", default="bun-engine")
+    ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
     for flag in ("--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
@@ -461,8 +487,31 @@ def options(argv):
     return a
 
 
+def the_docker(a):
+    """the PCs that run the engine in a Docker container: USER@PC=CONTAINER:/REPO of the command line and of POOL_TUNE_DOCKER, or those of the last time"""
+    file, given = STATE + "/docker.json", {}
+    for word in [w for x in a.docker + [os.environ.get("POOL_TUNE_DOCKER", "")] for w in x.split(",") if w]:
+        to, eq, rest = word.partition("=")
+        box, colon, repo = rest.partition(":")
+        if not (eq and to and colon and box and repo.startswith("/")) or to in given:
+            die("a PC in a Docker container is USER@ADDRESS=CONTAINER:/REPOSITORY, such as me@192.168.1.20=engine:/work/repo, and every PC counts once: not \"%s\"" % word)
+        given[to] = [box, repo]
+    if given:
+        with open(file, "w") as f:
+            json.dump(given, f)
+    else:
+        try:
+            with open(file) as f:
+                given = json.load(f)
+        except (OSError, ValueError):
+            given = {}
+    DOCKER.clear()
+    DOCKER.update({to: tuple(box) for to, box in given.items()})
+
+
 def the_pcs(a):
     """the PCs of the command line, or those of the last time"""
+    the_docker(a)
     file, given = STATE + "/pcs.json", {}
     for word in a.pcs:
         name, eq, to = word.partition("=")
@@ -481,6 +530,9 @@ def the_pcs(a):
     mine = local_model(read_pools(a.file) or {"pools": {}}) or "qwen"
     if mine in given and not a.not_here:
         die("%s is the name of this PC's own model" % mine)
+    boxes = [to for to in given.values() if to in DOCKER]
+    if boxes and a.cluster:
+        die("--cluster reads the model over the network and does not go into a Docker container (%s)" % boxes[0])
     return ([] if a.not_here else [Pc(mine, None, None)]) + [Pc(n, to, a.repo) for n, to in given.items()]
 
 
