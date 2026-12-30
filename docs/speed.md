@@ -60,7 +60,7 @@ testers, the launcher, the tuner and the engine's source. **Nothing here was mea
   do is in the [JEPA document](jepa.md).
 - Keeping the model loaded between the tries of `tune`: the engine reads its about 200 settings when it starts, and a process that holds a card cannot be copied.
 
-**What is not built or tried yet:** [#91](https://github.com/BenediktChlopik/bun-engine/issues/91).
+**What is not built or tried yet:** [#95](https://github.com/BenediktChlopik/bun-engine/issues/95).
 
 ## Estimates for one RTX 3060
 

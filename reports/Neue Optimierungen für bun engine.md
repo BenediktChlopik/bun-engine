@@ -89,7 +89,7 @@ Angesehen und nicht lohnend:
 - **[Strata, `STRATA_IO_PF_STAGE`](https://github.com/Niko1221/strata/blob/464a7bde8c67caf98a65a971fa8bc9856720941c/docs/DETAILS.md):** mit 16 GB RAM 32,6 % langsamer (gemessen von Strata, RTX 3060).
 - **IQ3-Experten als 4 Bit im RAM:** etwa +5 % auf dem Ryzen 5 2600 (geschätzt), braucht aber rund 2,4 GB RAM.
 
-Was davon noch offen ist: [#91](https://github.com/BenediktChlopik/bun-engine/issues/91).
+Was davon noch offen ist: [#95](https://github.com/BenediktChlopik/bun-engine/issues/95).
 
 ## Quellen
 
