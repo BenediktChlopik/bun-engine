@@ -108,7 +108,7 @@ bun-engine web install            # always there, under the same address
 *Example data: a stand-in for the engine and made-up cards, not a real run. The numbers are invented.*
 
 Look and way of use follow [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) of OpenBMB (Apache 2.0): a list of pages at the side, one page at a time, a big button for the next step. The colors are those of its "ocean" scheme,
-light or dark as the device wants; the code is our own, plain HTML with a little script and no framework. On a wide screen the list stays at the left, on a phone it opens with the button at the top. The name of each page is in the address
+dark unless **Light colors** at the foot of the list is switched on (each browser remembers it); the code is our own, plain HTML with a little script and no framework. On a wide screen the list stays at the left, on a phone it opens with the button at the top. The name of each page is in the address
 (`#/settings`), so **Back** works. On every page, at the top: the switch **Several chats at once** and how full each card is. At the foot of the list: whether Qwen4 is off, loading or ready.
 
 - **Start:** what Qwen4 does right now (tok/s, how much is left to read, how full the window is) and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed of the last two minutes,
@@ -131,7 +131,7 @@ Also good to know:
 - **Updates with the tool:** the page is built from the tables of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only,** unless you install it with `--lan`. From another one: `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there, then the same link.
 - The part after `#` is the key: whoever has the link can start and stop servers, set their options and download models. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
-- **Checked** on 30 December 2026 in Chrome at the size of a phone and of a PC, light and dark, with stand-ins for the engine, the tuner and the cards. **Not checked:** a real card, a real download, a real phone.
+- **Checked** on 30 December 2026 in Chrome at the size of a phone and of a PC, dark and light, with stand-ins for the engine, the tuner and the cards. **Not checked:** a real card, a real download, a real phone.
 
 ### A model from a Hugging Face link
 

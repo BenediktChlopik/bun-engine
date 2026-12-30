@@ -24,5 +24,16 @@ function paintSide() {
   $("jobcount").hidden = !going.length;
 }
 
+// dark unless this browser was switched to light
+function paintLight(light) {
+  document.documentElement.classList.toggle("light", light);
+  $("light").checked = light;
+}
+try { paintLight(localStorage.getItem("bun-engine-light") === "1"); } catch (e) { /* no storage: dark */ }
+$("light").onchange = () => {
+  paintLight($("light").checked);
+  try { localStorage.setItem("bun-engine-light", $("light").checked ? "1" : "0"); } catch (e) { /* for this visit only */ }
+};
+
 $("side").onclick = event => { if (event.target.closest("a") && $("side").matches(":popover-open")) $("side").hidePopover(); };
 show();
