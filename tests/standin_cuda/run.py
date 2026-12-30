@@ -17,7 +17,8 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            Same answers = same results. ONLY=alone: only that one
        run.py cluster ENGINE [-- engine options]
            as "users", but a second process of the engine computes the first layers (rpc-worker and --rpc), as a second PC does. The
-           same answers as "users ENGINE -- --device 0,1" with FK_NAME="a;b" = the same results. --kv and --kv-host go to both. Each
+           same answers as "users ENGINE -- --device 0,1" with FK_NAME="a;b" = the same results. WORKERS=2: two of them, as three
+           PCs ("users ENGINE -- --device 0,1,2", FK_NAME="a;b;c"). --kv and --kv-host go to all. Each
            process computes on one CPU core, so the seconds also show whether both work at the same time (STRATA_RPC_AHEAD=0 before it:
            one after the other)
        run.py turns ENGINE [-- engine options]
@@ -36,6 +37,9 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            Says how long the chat got, how much each turn read and what the engine gave back. CLUSTER=1: the first layers on a worker
        run.py waits ENGINE [-- engine options]
            its server with 2 slots: a long prompt, and 1.5 seconds later a short message. How long each waited (patch 50). 2 minutes
+       run.py parks ENGINE [-- engine options]
+           its server and two chats in turn on one place: every chat that comes back had to leave it. Prints the answers, and to stderr how many
+           tokens each turn read. With WORKERS=1 and STRATA_RPC_PARK=1 (patch 55): the same answers as without a worker, and as few tokens read
        run.py rest ENGINE [-- engine options]
            its server with STRATA_REST (patch 51): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
            Beside it the same turns without: how many tokens each reads, and whether the answers are the same
@@ -137,24 +141,27 @@ def free_port():
 @contextlib.contextmanager
 def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256"), cluster=False):
     """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log.
-    cluster: a second process of the engine computes the first layers, as a second PC does (worker.log)"""
+    cluster: so many more processes of the engine compute the first layers, as a second and third PC do (worker.log, worker2.log)"""
     port = free_port()
     open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     env.setdefault("STRATA_FIXED_EXPERTS", "1")
     env.setdefault("FK_MEM", "2000")
     env.setdefault("STRATA_EXPERT_MB", "40")
     log = open("%s/%s.log" % (OUT, name), "w")
-    worker = None
+    workers, at = [], []
     if cluster:
         env.setdefault("STRATA_RPC_AHEAD", "1")  # as "rusting run --rpc" sets it
-        at, wlog = "127.0.0.1:%d" % free_port(), open(OUT + "/worker.log", "w")
-        both = [x for i, x in enumerate(options) if x in ("--kv", "--kv-host") or i and options[i - 1] in ("--kv", "--kv-host")]  # the window: the same on both
-        worker = subprocess.Popen([program, "rpc-worker", "--backend", "cuda", "--model", model, "--addr", at, "--vram-margin", "256"] + both, env=env, stdout=wlog, stderr=wlog)
+        both = [x for i, x in enumerate(options) if x in ("--kv", "--kv-host") or i and options[i - 1] in ("--kv", "--kv-host")]  # the window: the same on all
+    for n in range(int(cluster)):
+        at.append("127.0.0.1:%d" % free_port())
+        wlog = open("%s/worker%s.log" % (OUT, n + 1 if n else ""), "w")
+        workers.append(subprocess.Popen([program, "rpc-worker", "--backend", "cuda", "--model", model, "--addr", at[-1], "--vram-margin", "256"] + both, env=env, stdout=wlog, stderr=wlog))
         while "listening on" not in open(wlog.name).read():
-            if worker.poll() is not None:
-                sys.exit("the worker ended: see %s/worker.log" % OUT)
+            if workers[-1].poll() is not None:
+                sys.exit("the worker ended: see " + wlog.name)
             time.sleep(0.2)
-        options = ["--rpc", at] + options
+    if at:
+        options = ["--rpc", ",".join(at)] + options
     p = subprocess.Popen([program, "serve", *card, "--model", model, "--ctx", str(ctx), "--chunk", "64",
                           "--addr", "127.0.0.1:%d" % port, "--no-webui"] + ([] if "--mtp" in options else ["--mtp", "0"]) + options, env=env, stdout=log, stderr=log)
 
@@ -177,7 +184,7 @@ def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backe
     finally:
         p.terminate()
         p.wait()
-        if worker:
+        for worker in workers:
             worker.terminate()
             worker.wait()
 
@@ -512,6 +519,24 @@ def pictures(program, model, env, options):
                 print("%-7s with the other: %s" % (name, json.dumps(got[name].get("content"))))
 
 
+def parks(program, model, env, options, cluster=0):
+    """two chats in turn on one place: whoever comes back had to leave it (patch 55 keeps it with --rpc too)"""
+    r = random.Random(3)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    chats = {name: [{"role": "user", "content": name + " " + words(20)}] for name in "ab"}
+    with server(program, model, env, options, "parks", 4096, cluster=cluster) as send:
+        for turn in range(2):
+            for name, said in chats.items():
+                if turn:
+                    said.append({"role": "user", "content": words(4)})
+                a = send("/v1/chat/completions", {"messages": said, "max_tokens": 8, "temperature": 1.5, "top_k": 0, "top_p": 1, "seed": 7, "ignore_eos": True,
+                                                  "chat_template_kwargs": {"enable_thinking": False}})
+                said.append(a["choices"][0]["message"])
+                print("%s %d %s" % (name, turn + 1, json.dumps(said[-1]["content"])), flush=True)
+                t = a["timings"]
+                print("%s %d read %d of %d" % (name, turn + 1, t["prompt_n"], t["prompt_n"] + t["cache_n"]), file=sys.stderr, flush=True)
+
+
 def users(program, model, env, options, cluster=False):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
@@ -548,12 +573,14 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     model, env = prepare(what == "plan")
     if what == "cluster":
-        return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, True)
+        return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
+    if what == "parks":
+        return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
     if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
