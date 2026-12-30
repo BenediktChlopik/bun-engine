@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Check of the pool's agents (scripts/pool/pools_agents.py, "pool agent"): what becomes of a request, who may use which agent, the pool file, the commands and the
+page's form. The requests go through the pool's own handler; the model behind it is a line in this file, and nothing listens. python3 tests/checks/agents_check.py"""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT + "/scripts")
+import script_folders  # noqa: E402,F401
+import pools  # noqa: E402
+import pools_agents as A  # noqa: E402
+import pools_server  # noqa: E402
+import web  # noqa: E402
+
+failed = 0
+CHAT, PLAIN, ANTHROPIC, RESPONSES = A.TEXT
+
+
+def check(name, ok, *notes):
+    global failed
+    failed += not ok
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "".join("\n" + str(n) for n in notes)))
+
+
+def wrong(cfg):
+    """what is said against this pool file, "" if nothing"""
+    try:
+        pools.plan(dict({"pools": {"far": {"url": "http://127.0.0.1:9"}}}, **cfg), {}, 0, [(i, [i]) for i in range(4)])
+    except SystemExit as e:
+        return str(e)
+    return ""
+
+
+# ---- the settings go into the request
+hi = [{"role": "user", "content": "hi"}]
+own = [{"role": "system", "content": "THEIRS"}] + hi
+a = {"model": "qwen", "system": "OURS"}
+got = lambda agent, path, **body: A.settle(dict({"model": "qwen"}, **agent), path, body, "qwen")
+check("instructions: first message of a chat; in front of the program's; one system message in the end",
+      got(a, CHAT, messages=hi)["messages"] == [{"role": "system", "content": "OURS"}] + hi and got(a, CHAT, messages=own)["messages"] == [{"role": "system", "content": "OURS\n\nTHEIRS"}] + hi)
+check("... instead of the program's, or only where it sends none", got(dict(a, system_place="instead"), CHAT, messages=own)["messages"][0]["content"] == "OURS"
+      and len(got(dict(a, system_place="instead"), CHAT, messages=own)["messages"]) == 2 and got(dict(a, system_place="missing"), CHAT, messages=own)["messages"] == own
+      and got(dict(a, system_place="missing"), CHAT, messages=hi)["messages"][0]["content"] == "OURS")
+parts = [{"type": "text", "text": "THEIRS", "cache_control": {"type": "ephemeral"}}]
+check("... Messages API: a text or a list of parts, which keep what they have", got(a, ANTHROPIC, messages=hi)["system"] == "OURS" and got(a, ANTHROPIC, system="THEIRS", messages=hi)["system"] == "OURS\n\nTHEIRS"
+      and got(a, ANTHROPIC, system=parts, messages=hi)["system"] == [{"type": "text", "text": "OURS"}] + parts and got(a, ANTHROPIC, messages=hi)["messages"] == hi)
+check("... Responses API, and none for plain text", got(a, RESPONSES, input="hi", instructions="THEIRS")["instructions"] == "OURS\n\nTHEIRS" and got(a, PLAIN, prompt="hi") == {"prompt": "hi", "model": "qwen"})
+asked = {"model": "x", "messages": own, "temperature": 1}
+before = json.dumps(asked)
+A.settle(dict(a, temperature=0.2, fixed=True, thinking="off"), CHAT, asked, "qwen")
+check("the program's own request stays as it is", json.dumps(asked) == before)
+warm = {"temperature": 0.2, "top_k": 20, "max_tokens": 100, "more": {"dry_multiplier": 0.5}}
+out = got(warm, CHAT, messages=hi, temperature=1, top_k=None)
+check("sampling and limits count where the program sets nothing", (out["temperature"], out["top_k"], out["max_tokens"], out["dry_multiplier"]) == (1, 20, 100, 0.5))
+out = got(dict(warm, fixed=True), CHAT, messages=hi, temperature=1, max_completion_tokens=9000)
+check("... and always with \"fixed\"; a limit of the program under its other name is gone", (out["temperature"], out["max_tokens"]) == (0.2, 100) and "max_completion_tokens" not in out)
+check("... the limit under the name each API has for it", "max_tokens" not in got(warm, CHAT, messages=hi, max_completion_tokens=9) and got(warm, RESPONSES, input="hi")["max_output_tokens"] == 100
+      and got(warm, ANTHROPIC, messages=hi, max_tokens=7)["max_tokens"] == 7)
+off, high = {"thinking": "off"}, {"thinking": "high", "thinking_budget": 500}
+check("thinking: off, and a level with a budget, in a chat", got(off, CHAT, messages=hi)["chat_template_kwargs"] == {"enable_thinking": False}
+      and {k: v for k, v in got(high, CHAT, messages=hi).items() if k not in ("messages", "model")} == {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "high", "thinking_budget": 500})
+theirs = {"messages": hi, "reasoning_effort": "low", "chat_template_kwargs": {"enable_thinking": True, "preserve_thinking": True}}
+check("... the program's wish goes first, unless the agent's are fixed; its other template settings stay", got(off, CHAT, **theirs)["reasoning_effort"] == "low"
+      and got(dict(off, fixed=True), CHAT, **theirs) == {"messages": hi, "model": "qwen", "chat_template_kwargs": {"enable_thinking": False, "preserve_thinking": True}})
+check("... in the other two APIs", got(off, ANTHROPIC, messages=hi)["thinking"] == {"type": "disabled"} and got(high, ANTHROPIC, messages=hi)["thinking"] == {"type": "enabled", "budget_tokens": 500}
+      and got(high, ANTHROPIC, messages=hi, thinking={"type": "disabled"})["thinking"] == {"type": "disabled"} and got(off, RESPONSES, input="hi")["reasoning"] == {"effort": "none"})
+tools = {"tools": [{"type": "function"}], "tool_choice": "auto", "messages": hi}
+check("tools: passed on, or left out", "tools" in got({}, CHAT, **tools) and set(got({"no_tools": True}, CHAT, **tools)) == {"messages", "model"})
+
+# ---- who gets which agent
+agents = {"anna-coder": {"model": "m", "user": "anna"}, "ben": {"model": "m", "user": "ben", "usual": True}, "all": {"model": "m"}}
+
+
+def pick(name, person, address=None):
+    try:
+        return (A.pick(agents, name, person, address) or [None])[0]
+    except KeyError:
+        return "nobody"
+
+
+check("with keys only its person gets an agent, one without a person is for everybody", [pick("anna-coder", p) for p in ("anna", "ben", "cara")] == ["anna-coder", "ben", None] and pick("all", "cara") == "all")
+check("... the same at its own address", [pick("x", p, "anna-coder") for p in ("anna", "ben")] == ["anna-coder", "nobody"] and pick("x", "anna", "gone") == "nobody")
+check("... and without keys nobody is told apart", pick("anna-coder", None) == "anna-coder" and pick("m", None) is None)
+check("one for everything a person asks, unless another agent is named", [pick("m", "ben"), pick("all", "ben"), pick("m", "anna")] == ["ben", "all", None])
+
+# ---- the pool file
+for text, cfg in {"needs a name of its own": {"far": {"model": "far"}}, "which model": {"a": {}}, "unknown setting temprature": {"a": {"model": "far", "temprature": 1}}, "from 0 to 2": {"a": {"model": "far", "temperature": 3}},
+                  "whole number": {"a": {"model": "far", "max_tokens": 1.5}}, "true or false": {"a": {"model": "far", "fixed": "yes"}}, "without model": {"a": {"model": "far", "more": {"messages": []}}},
+                  "characters": {"a/b": {"model": "far"}}, 'needs a "user"': {"a": {"model": "far", "usual": True}}, "one of off, on": {"a": {"model": "far", "thinking": "much"}},
+                  "only one can be": {"a": {"model": "far", "user": "u", "usual": True}, "b": {"model": "far", "user": "u", "usual": True}}, "at most 20000": {"a": {"model": "far", "system": "x" * 20001}}}.items():
+    check("refused: %s" % text, text in wrong({"agents": cfg}), wrong({"agents": cfg}))
+check("... also NaN and an endless number", "from 0 to 2" in wrong({"agents": {"a": {"model": "far", "temperature": float("nan")}}}) and "whole" in wrong({"agents": {"a": {"model": "far", "seed": float("inf")}}}))
+check("every usual kind is a sound agent, and every setting has its field", all(not wrong({"agents": {"k": dict(k, model="far")}}) for k in A.KINDS.values()) and set(A.NUMBERS) | set(A.FLAGS) < {f["name"] for f in A.FIELDS})
+jobs, notes = pools.plan({"pools": {"far": {"url": "http://127.0.0.1:9"}}, "agents": {"a": {"model": "gone"}}}, {}, 0, [(i, [i]) for i in range(4)])
+check("a model that is gone does not stop the pool: it is said", jobs == [] and any("its model gone is not in the pool" in n for n in notes))
+
+
+# ---- through the pool's address: two people, one model
+class Line:
+    """the model: says "ok", and keeps what it was asked"""
+    status = 200
+
+    def __init__(self, seen):
+        self.seen, self.left = seen, [b'{"ok": 1}', b""]
+
+    def request(self, method, path, data, headers):
+        self.seen.append((path, json.loads(data)))
+
+    def getheader(self, name, usual=None):
+        return "application/json"
+
+    def read1(self, n):
+        return self.left.pop(0)
+
+    def close(self):
+        pass
+
+
+def ask(cfg, path, body=None, key=None, keys=None):
+    """(HTTP code, the answer, what the model was asked) of one request at the pool's address"""
+    door, seen = pools.gate(("127.0.0.1", 0), {"m": 1, "embed": 2}, {"m": True, "embed": True}, not keys, off={"later"}, ready={"m", "embed"}), []
+    door.server_close()
+    door.RequestHandlerClass.desk.agents = A.of(cfg)
+    h = door.RequestHandlerClass.__new__(door.RequestHandlerClass)
+    data = json.dumps(body).encode() if body is not None else b""
+    h.headers = dict({"Content-Length": str(len(data)), "Host": "127.0.0.1"}, **({"Authorization": "Bearer " + key} if key else {}))
+    h.path, h.rfile, h.wfile, h.connection, h.request_version, h.requestline, h.client_address = path, io.BytesIO(data), io.BytesIO(), None, "HTTP/1.0", "", ("", 0)
+    before = pools_server.connect, pools_server.users.answer_for, pools_server.users.load_keys
+    pools_server.connect, pools_server.users.answer_for, pools_server.users.load_keys = lambda where: Line(seen), lambda connection, line: line, lambda: keys or {}
+    try:
+        h.do_POST() if body is not None else h.do_GET()
+    finally:
+        pools_server.connect, pools_server.users.answer_for, pools_server.users.load_keys = before
+    head, _, text = h.wfile.getvalue().partition(b"\r\n\r\n")
+    return int(head.split()[1]), json.loads(text), seen
+
+
+cfg = {"agents": {"anna-coder": {"model": "m", "user": "anna", "system": "CODE", "temperature": 0.1}, "ben-chat": {"model": "m", "user": "ben", "system": "TALK", "temperature": 0.9, "usual": True},
+                  "all": {"model": "m", "max_tokens": 5}, "late": {"model": "later"}, "lost": {"model": "gone"}, "out": {"model": "m", "off": True}}}
+KEYS = {"key-a": "anna", "key-b": "ben", "key-c": "cara"}
+told = lambda r: (r[0], r[2][0][1]["messages"][0]["content"], r[2][0][1].get("temperature"), r[2][0][1]["model"]) if r[2] else (r[0], r[1]["error"]["message"])
+first, second = ask(cfg, CHAT, {"model": "anna-coder", "messages": hi}, "key-a", KEYS), ask(cfg, CHAT, {"model": "m", "messages": hi}, "key-b", KEYS)
+check("two people, two profiles, one model: each gets their own instructions and settings", told(first) == (200, "CODE", 0.1, "m") and told(second) == (200, "TALK", 0.9, "m"), told(first), told(second))
+check("... and somebody without a profile the model as it is", told(ask(cfg, CHAT, {"model": "m", "messages": hi}, "key-c", KEYS)) == (200, "hi", None, "m"))
+r = ask(cfg, "/agents/anna-coder" + CHAT, {"model": "gpt-4:free", "messages": hi}, "key-a", KEYS)
+check("the address of an agent: whatever model the program names is ignored, and the engine is asked at its usual path", told(r) == (200, "CODE", 0.1, "m") and r[2][0][0] == CHAT, r)
+check("... \"NAME:high\" keeps its end", ask(cfg, CHAT, {"model": "all:high", "messages": hi})[2][0][1]["model"] == "m:high")
+check("somebody else's agent looks as if it were not there", ask(cfg, "/agents/anna-coder" + CHAT, {"messages": hi}, "key-c", KEYS)[0] == 404 and ask(cfg, CHAT, {"model": "anna-coder", "messages": hi}, "key-c", KEYS)[0] == 404)
+check("... and a wrong key gets in nowhere", ask(cfg, "/agents/anna-coder" + CHAT, {"messages": hi}, "key-x", KEYS)[0] == 401 and ask(cfg, "/agents/all/v1/models", None, None, KEYS)[0] == 401)
+listed = lambda *more: [x["id"] for x in ask(cfg, *more)[1].get("data", [])]
+check("/v1/models: the models and one's own agents", listed("/v1/models", None, "key-a", KEYS) == ["m", "embed", "anna-coder", "all"] and listed("/v1/models") == ["m", "embed", "anna-coder", "ben-chat", "all"])
+check("... at an agent's address only that one, so that a program finds nothing else to pick", listed("/agents/all/v1/models") == ["all"] and ask(cfg, "/agents/none/v1/models")[0] == 404)
+check("a model that is not loaded, one that is gone, an agent that is switched off", [ask(cfg, CHAT, {"model": n, "messages": hi})[0] for n in ("late", "lost", "out")] == [503, 503, 404])
+check("embeddings: not from an agent, and untouched by a person's profile", ask(cfg, "/agents/all/v1/embeddings", {"input": "x"})[0] == 404
+      and ask(cfg, "/v1/embeddings", {"model": "embed", "input": "x"}, "key-b", KEYS)[2][0][1] == {"model": "embed", "input": "x"})
+check("a chat that is none is refused, not passed on", [ask(cfg, "/agents/ben-chat" + CHAT, {"messages": m})[0] for m in (5, True)] == [400, 400])
+check("only the API lies behind an agent's address", ask(cfg, "/agents/all/tools", {"x": 1})[0] == 404 and ask(cfg, "/agents/all/agents/all" + CHAT, {"messages": hi})[0] == 404)
+
+
+# ---- the commands, and what the page sends
+with tempfile.TemporaryDirectory() as d:
+    env = dict(os.environ, BUN_ENGINE_STATE=d + "/state", BUN_ENGINE_POOLS=d + "/pools.json", USERS_FILE=d + "/users.txt")
+    file = lambda: json.load(open(d + "/pools.json"))["agents"]
+
+    def cli(*words):
+        r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *words], capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pools": {"far": {"url": "http://127.0.0.1:9"}}}, f)
+    r = cli("pool", "agents", "--for", "anna,ben")
+    check("pool agents --for anna,ben: two profiles for each, with their addresses", r[0] == 0 and sorted(file()) == ["anna-chat", "anna-coder", "ben-chat", "ben-coder"] and "/agents/ben-chat/v1" in r[1] and "asks for no key" in r[1], r[1])
+    cli("pool", "agent", "ben-chat", "--temperature", "0.1")
+    cli("pool", "agents", "--for", "ben,cara")
+    check("... a second time: what was changed stays", file()["ben-chat"]["temperature"] == 0.1 and "cara-coder" in file())
+    known = json.loads(cli("help", "--json")[1])
+    words, _, why = web.command({"command": ["pool", "agent"], "args": ["own"], "options": {"anew": True, "model": "far", "system": "line one\n--line \"two\"\n" + "x" * 5000, "temperature": "0.5", "no-tools": True, "more": '{"dry_multiplier": 0.5}'}}, known)
+    r = cli(*words) if words else (1, why)
+    check("the page's form: long instructions of several lines arrive as they are", r[0] == 0 and file()["own"]["system"].startswith('line one\n--line "two"\nxxx') and file()["own"]["no_tools"] is True and file()["own"]["more"] == {"dry_multiplier": 0.5}, r[1][:300])
+    cli(*web.command({"command": ["pool", "agent"], "args": ["own"], "options": {"anew": True, "model": "far"}}, known)[0])
+    check("... and what is empty in it is gone", file()["own"] == {"model": "far"})
+    check("... too long a text is refused by the page's server", web.command({"command": ["pool", "agent"], "args": ["own"], "options": {"system": "x" * 20001}}, known)[2] is not None
+          and web.command({"command": ["pool", "agent"], "args": ["own"], "options": {"about": "x" * 600}}, known)[2] is not None)
+    options = {o["name"] for c in known["commands"] if c["words"] == ["pool", "agent"] for o in c["options"] if o["web"]}
+    check("every field of the form is an option of the command", {f["name"].replace("_", "-") for f in known["agents"]["fields"]} <= options)
+    r, before = cli("pool", "agent", "own", "--top-p", "7"), file()
+    check("a value that does not fit changes nothing", r[0] == 1 and "from 0 to 1" in r[1] and file() == before, r[1])
+    cli("pool", "agent", "own", "--remove")
+    shown = json.loads(cli("status", "--json")[1])["pool"]
+    check("removed; status --json has the agents for the page", "own" not in file() and [x["name"] for x in shown["agents"]] == list(file()) and shown["agents"][0]["state"] == "pool is off" and shown["people"] == [])
+
+print("%d failed" % failed)
+sys.exit(1 if failed else 0)

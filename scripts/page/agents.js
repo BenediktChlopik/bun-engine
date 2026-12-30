@@ -1,0 +1,102 @@
+// ---- the agents of the pool: names with settings of their own. Which settings there are, and what a profile starts with, comes from the tool
+// (scripts/pool/pools_agents.py); this file only draws them. Each one opens as a form in its own card.
+let editing = null;  // the name of the agent whose form is open, "" for a new one, null for none
+
+const agentNamed = name => state.pool.agents.find(a => a.name === name);
+const option = name => name.replaceAll("_", "-");
+
+function agentField(f, now) {
+  const value = now[f.name], id = "agent-" + f.name;
+  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
+    : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
+    : f.kind === "model" ? el("select", { required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })))
+    : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
+  Object.assign(input, { id, name: f.name });
+  if (f.kind === "user" && state.pool.people.length) input.setAttribute("list", "people");
+  if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the pool)" }));
+  if (f.kind === "flag") input.checked = Boolean(value);
+  else if (value !== undefined) input.value = f.kind === "json" ? JSON.stringify(value) : value;
+  const help = f.help ? dim(f.help) : null;
+  if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
+  if (f.kind === "flag") return el("div", { className: "wide" }, el("label", { className: "check" }, input, f.label), help);
+  return el("div", { className: ["long", "json"].includes(f.kind) || f.name === "about" ? "wide" : "" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : ""), input), help);
+}
+
+function agentForm(name, now) {
+  const fields = spec.agents.fields, box = el("form", { className: "agent" });
+  const draw = values => {
+    const typed = box.elements.title ? box.elements.title.value : name;
+    const title = el("input", { name: "title", required: true, value: typed, maxLength: 64, pattern: "[^\\s\\/:?#%,\\-][^\\s\\/:?#%,]*", autocomplete: "off", spellcheck: false, readOnly: Boolean(name), title: "No spaces and none of / : ? # % ," });
+    const start = name ? null : el("div", { className: "wide line" }, el("span", { className: "dim", textContent: "Start from:" }), ...Object.entries(spec.agents.kinds).map(([kind, set]) => {
+      const kept = () => Object.fromEntries(["model", "user"].map(k => [k, box.elements[k].value]).filter(([, v]) => v));
+      return button(kind, () => draw({ ...set, ...kept() }), "small", false, set.about);
+    }));
+    box.replaceChildren(...[start, el("div", { className: "wide" }, el("label", {}, "Name", title), dim("Programs use it as the \"model\", and it is a part of the address.")),
+      ...fields.filter(f => !f.more).map(f => agentField(f, values)),
+      el("details", { className: "wide", open: fields.some(f => f.more && values[f.name] !== undefined) }, el("summary", { textContent: "More settings" }), el("div", { className: "fields" }, ...fields.filter(f => f.more).map(f => agentField(f, values)))),
+      el("datalist", { id: "people" }, ...state.pool.people.map(p => el("option", { value: p }))),
+      el("div", { className: "wide line" }, el("button", { type: "submit", className: "main", textContent: "Save" }), button("Cancel", () => { editing = null; paintAgents(); }))].filter(Boolean));
+  };
+  draw(now);
+  box.onsubmit = async event => {
+    event.preventDefault();
+    const agent = box.elements.title.value.trim(), options = { anew: true };  // the form holds all of it: what is empty is gone
+    if (!name && agentNamed(agent)) return tell("There is an agent " + agent + " already", true);
+    for (const f of fields) {
+      const input = box.elements[f.name], value = f.kind === "flag" ? input.checked : input.value.trim();
+      if (value) options[option(f.name)] = f.kind === "number" ? value.replace(",", ".") : value;
+    }
+    if (await run(cmd("pool agent"), [agent], { options })) { editing = null; paintAgents(); }
+  };
+  return box;
+}
+
+// what an agent does differently, in a line
+function agentLine(set) {
+  const choice = (name, value) => (spec.agents.fields.find(f => f.name === name).choices.find(c => c[0] === value) || ["", value])[1].toLowerCase();
+  return [set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
+    set.no_tools && "no tools", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
+}
+
+function agentRow(a) {
+  const open = editing === a.name, set = a.set, off = Boolean(set.off);
+  return el("div", { className: "item" },
+    el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), el("span", { className: "dim", textContent: set.model })),
+    set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
+    open ? agentForm(a.name, set) : el("div", { className: "line" }, el("code", { className: "grow", textContent: a.url }), button("Copy", () => copy(a.url), "small")),
+    open ? null : el("div", { className: "line" }, button("Edit", () => { editing = a.name; paintAgents(); }),
+      button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
+      button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger")));
+}
+
+// one profile of each usual kind for every name that is typed
+function peopleForm() {
+  const names = el("input", { name: "people", required: true, placeholder: "anna, ben", autocomplete: "off", spellcheck: false, value: state.pool.people.join(", ") });
+  const box = el("form", { className: "people" }, el("div", { className: "wide" }, el("label", {}, "Names", names), dim("Each person gets two: one to chat, one for code. Change them as you like afterwards.")),
+    el("div", { className: "wide" }, el("button", { type: "submit", textContent: "Add profiles" })));
+  box.onsubmit = event => {
+    event.preventDefault();
+    const people = names.value.split(/[\s,]+/).filter(Boolean).join(",");
+    if (people) run(cmd("pool agents"), [], { options: { for: people } });
+  };
+  return el("details", { open: !state.pool.agents.length }, el("summary", { textContent: "Profiles for several people" }), box);
+}
+
+function paintAgents() {
+  const { agents, models, people } = state.pool, place = $("agentlist");
+  $("agentsnote").textContent = !models.length ? "The pool has no model yet: add one on the page Pool." : !runs(state.services.pool) ? "The pool is off. Agents answer once it runs (page Pool)."
+    : people.length ? "Each person needs their key for the pool." : "No keys are set, so every program on this PC can use every agent.";
+  // an open form stays as it is while the state is read again or a value is refused: what somebody types must not vanish
+  const section = $("agents"), form = section.querySelector("form.agent");
+  if (form && editing !== null && section.dataset.editing === editing) {
+    for (const b of form.querySelectorAll("button")) b.disabled = busy;
+    return;
+  }
+  section.dataset.editing = editing;
+  redraw(place, [agents, models.map(m => m.name), people, editing], () => {
+    const groups = [...new Set(agents.map(a => a.set.user || ""))].sort();
+    return groups.map(user => el("section", { className: "card" }, el("h3", { textContent: user || "For everybody" }), ...agents.filter(a => (a.set.user || "") === user).map(agentRow)));
+  });
+  redraw($("agentnew"), [editing, models.map(m => m.name), people, agents.length], () => !models.length ? null : editing === "" ? el("section", { className: "card" }, el("h3", { textContent: "New agent" }), agentForm("", {}))
+    : [el("div", { className: "line" }, button("New agent", () => { editing = ""; paintAgents(); }, "main")), el("section", { className: "card" }, peopleForm())]);
+}

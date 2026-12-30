@@ -43,6 +43,8 @@ FILE (default runs/pools.json):
                       pool. Nothing of it runs on this PC. For a PC on which somebody plays: "remote" above
              "BOTH": {"among": ["FAR", "NAME"]}}}     a name for several of them: each request goes to the one that knows the chat, else to the
                       one with the fewest requests, in this order. One that does not answer is left out. Two chats then write at the same time
+"agents": {"anna-coder": {"model": "NAME", "user": "anna", "system": "You ...", "thinking": "high", "temperature": 0.6}} beside "pools": names that answer with settings of
+their own, also at http://127.0.0.1:8000/agents/anna-coder/v1 ("bin/bun-engine pool agent", scripts/pool/pools_agents.py)
 "auto": true, or {"idle": 60, "wait": 600} beside "pools" ("bin/bun-engine pool auto on"): a request for a model that is not loaded waits, and the model
 is started as soon as there is room, beside the others if they fit. If one is in the way that nobody has asked for "idle" seconds, it makes room. After "wait"
 seconds the request is refused with the reason. How "room" is judged: scripts/pool/pools_demand.py.
@@ -62,12 +64,13 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
-# Its parts: pools_plan.py (the pool file, checked against this PC, and the commands), pools_server.py (the one address in front of the models) and
-# pools_demand.py (models that are started when somebody asks for them).
+# Its parts: pools_plan.py (the pool file, checked against this PC, and the commands), pools_server.py (the one address in front of the models),
+# pools_demand.py (models that are started when somebody asks for them) and pools_agents.py (names with settings of their own).
 # Here: starting and ending the models' servers, and the words of the command line. Others take names from this file (pools.NAME); they are passed on below.
 
 import ports as standard
 import dual
+import pools_agents
 import pools_chats
 import remote
 import users
@@ -330,6 +333,7 @@ class Running:
                     continue
             show(jobs, warnings)
             self.names()
+            self.desk.agents = pools_agents.of(file)
             self.forget_servers()  # before change(): a model may take over the name
             self.change(jobs)
             self.other_servers()  # behind it: and the other way round
@@ -365,6 +369,7 @@ def up(cfg, jobs, path, llama=False):
     door = gate((host, port), run.ports, run.alive, open_door, run.off, run.like, run.far, run.ready, among=run.among,
                 speeds=state + ".speed" if state else None, spread=cfg.get("spread"), demand=run.demand)  # first, so that a busy port shows before a model is loaded
     run.desk = door.RequestHandlerClass.desk
+    run.desk.agents = pools_agents.of(cfg)
 
     def interrupted(*_):
         raise KeyboardInterrupt

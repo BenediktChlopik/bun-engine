@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import ports as standard
 import dual
 import engine_choice
+import pools_agents
 import pools_chats
 import ram
 import remote
@@ -408,8 +409,12 @@ def plan(cfg, gpus, boards, phys):
     check_spread(cfg)
     check_auto(cfg)
     check_chats(cfg)
+    try:
+        notes = pools_agents.check(cfg)
+    except pools_agents.Wrong as e:
+        die(str(e))
     pools, copies = loaded_pools(cfg)
-    warnings = check_cards(pools, gpus) + check_pc(pools, gpus, boards)
+    warnings = notes + check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))

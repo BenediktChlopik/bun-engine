@@ -15,6 +15,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_logs.py           the output of all models in one
   cli_jobs.py           work in the background: downloads, building, tuning, measuring
   cli_commands.py       start, stop, status, autostart, hardware, logs, web
+  cli_agents.py         pool agent, pool agents
   cli_pool_commands.py  pool, pool add | load | use | swap | remote | talk | ...
   cli_job_commands.py   job start | stop | log, hf LINK, jepa
   cli_terminal.py       the commands that run in this terminal: rusting, llama, strata, fpga, muse, download, ...

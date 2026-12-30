@@ -127,7 +127,7 @@ def command(body, known):
     flags = ["--no-wait"] if any(o["name"] == "no-wait" for o in c["options"]) else []  # the page shows the state as it changes
     for name, value in options.items():
         o = offered.get(name)
-        if o is None or (o["value"] is None) != (value is True) or not (value is True or (isinstance(value, str) and len(value) < 500)):
+        if o is None or (o["value"] is None) != (value is True) or not (value is True or (isinstance(value, str) and len(value) < (20001 if o.get("long") else 500))):
             return no("no such option here: " + name)
         flags.append("--" + name if value is True else "--%s=%s" % (name, value))
 

@@ -238,7 +238,14 @@ def pool_info():
                        "chats": (now.get("places", {}).get(name) or live.get(name, {}).get("chats")) if state == "ready" else None,
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "auto": pools_module().settings(cfg),
-            "chats": chats_now(cfg, models)}
+            "chats": chats_now(cfg, models), "agents": agents_now(cfg, models, running), "people": sorted(set(pools_module().users.load_keys().values()))}
+
+
+def agents_now(cfg, models, running):
+    """the agents of the pool file: their settings, their address, and what their model does"""
+    states, base = {m["name"]: m["state"] for m in models}, url_of(cfg)
+    return [{"name": n, "set": a, "url": "%s/agents/%s/v1" % (base, n),
+             "state": "off" if a.get("off") else "no model" if a.get("model") not in states else states[a["model"]] if running else "pool is off"} for n, a in cfg.get("agents", {}).items()]
 
 
 def chats_now(cfg, models):
@@ -265,6 +272,8 @@ def overview():
         say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
         if m["remote"]:
             say("      %-10s first: %s, %s" % ("", m["remote"], {"ready": "its card is free", "busy": "its card is needed there"}.get(m["far"], m["far"])))
+    for a in info["agents"]:
+        say("agent %-16s %-10s %s%s" % (a["name"], a["set"]["model"], a["state"], ", for %s" % a["set"]["user"] if a["set"].get("user") else ""))
     if not info["models"]:
         say("no models yet: bun-engine pool add qwen")
 
