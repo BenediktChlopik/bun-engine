@@ -52,7 +52,7 @@ def pool_pcs(names, got, extra):
         cfg.pop("pcs", None)
     else:
         cfg["pcs"] = dict({"files": names[0], "helpers": names[1:]}, **({"repo": got["repo"]} if "repo" in got else {}))
-        say("pcs     : %s has the model files%s. \"ssh PC true\" has to work without a question; on each: this repository and \"rusting build\"" % (names[0], "".join(", %s helps" % n for n in names[1:])))
+        say("pcs     : %s has the model files%s. \"ssh PC true\" has to work without a question; on each: this repository, \"rusting build\" and the model files" % (names[0], "".join(", %s helps" % n for n in names[1:])))
     apply(cfg, waits="no-wait" not in got)
 
 

@@ -49,7 +49,7 @@ bun-engine cluster add qwen
 bun-engine start cluster
 ```
 
-A Qwen4 on RustingStrata is then **one model**, its layers divided among the cards of all these PCs ([`cluster --rusting`](two-pcs.md#a-third-pc)). Only the first PC needs the model files; the PC that runs the cluster reads its share over SSH.
+A Qwen4 on RustingStrata is then **one model**, its layers divided among the cards of all these PCs ([`cluster --rusting`](two-pcs.md#a-third-pc)). The first PC and every helper need the model on their own disk (`bin/bun-engine download UD-IQ3_XXS` there); only the PC that runs the cluster needs none, it reads its share over SSH.
 `bun-engine cluster pcs` shows what is set, `cluster pcs off` goes back to each PC for itself.
 
 - **One model at a time** runs over all PCs; `cluster switch` changes it. The others (`muse`, `embed`, `--llama`, `--engine strata`) stay on this PC, and so does a model added with `--local`.
