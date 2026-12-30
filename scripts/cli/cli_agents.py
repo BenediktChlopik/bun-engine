@@ -162,7 +162,7 @@ def pool_connect(names, got, extra):
     person, keys = (agent or {}).get("user", ""), pools_module().users.load_keys()
     of = next((k for k, n in keys.items() if n == person or not person), None)
     key = got.get("key") or of or ("<your key>" if keys else "local")
-    note = "" if got.get("key") else "  (%s's)" % keys[of] if of else "  (none saved for %s: bun-engine cluster key %s)" % (person, person) if keys else "  (this pool asks for none; any text will do)"
+    note = "" if got.get("key") else "  (%s's)" % keys[of] if of else "  (none saved for %s: bun-engine cluster key %s)" % (person, person) if keys else "  (this cluster asks for none; any text will do)"
     say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note))
 
 

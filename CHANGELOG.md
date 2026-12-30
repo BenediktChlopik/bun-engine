@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[The web page, redone](docs/commands.md#the-dashboard-web-page):** one **Status** card on Start with a bar that shows which card carries which part of the model, smaller and calmer on every page, one button per model on **Cluster** and the rest under **More**. New on the page: **Keep loaded** (`cluster keep`) and removing an API key. A check now holds the page and the command table together. Every button was pressed in Chrome with made-up figures and gave a valid command; **not tried with real cards or a real model**
 - **[The page Agents](docs/pools.md#agents):** preserved thinking on or off and a priority connection for each agent, the chat mode (normal, endless, daily) of each Qwen4, and **Connect a program**: an API key to enter or make, and one text to copy with addresses, key and lines for Claude Code, opencode and `curl`. Checked with stand-ins and in Chrome, **not with a real model**
 - **[Start all and stop all on the web page's start page](docs/pools.md#the-start-page):** one button each, **One model over several PCs** in the cluster card, and a list of the PCs and graphics cards that hold each model, with their share of the layers. Checked in Chrome with made-up figures, **not with real cards or PCs**
 - **The night shift leaves the cluster alone while a helper is away:** with a game on it or no answer from it, the tuning waits instead of stopping the cluster to measure nothing. Tried with stand-ins only, not on real PCs

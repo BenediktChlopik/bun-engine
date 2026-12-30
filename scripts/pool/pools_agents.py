@@ -34,7 +34,7 @@ KINDS = {
 # the fields of the form, in its order: name, label, what it does, and for the first ones how it is typed
 FIELDS = [
     {"name": "about", "label": "What it is for", "kind": "text", "help": "Only for you; the model does not see it."},
-    {"name": "model", "label": "Model", "kind": "model", "help": "Which model of the pool answers."},
+    {"name": "model", "label": "Model", "kind": "model", "help": "Which model of the cluster answers."},
     {"name": "user", "label": "Belongs to", "kind": "user", "help": "Empty: everybody. With keys, only this person sees and uses it."},
     {"name": "priority", "label": "Priority connection", "kind": "flag", "help": "Its requests go first: when every place of the model is taken, the others wait and this one gets the next free place. A running answer is never cut off."},
     {"name": "system", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},

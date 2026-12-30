@@ -290,14 +290,14 @@ function paintManage() {
   manage.modelHelp.textContent = it.whole ? "" : fetching() ? "Not here yet. It can start when the download is done." : "Not on this PC yet: the button below fetches it.";
   if (manage.usersCtl) {
     manage.usersCtl.update();
-    manage.usersCtl.node.hidden = Boolean(pooled());  // the pool's number is the switch in the header
+    manage.usersCtl.node.hidden = Boolean(pooled());  // the cluster's number is the switch above
   }
   if (manage.visionCtl) manage.visionCtl.update();
   manage.thinkIn.checked = chosen.effort !== "none";
   manage.thinkIn.disabled = busy;
   // what the closed "Start options" say: model, chats, thinking, and how much else is not as usual
   const more = items().filter(i => !["users", "effort"].includes(i.id) && isSet(i, chosen)).length + (further.trim() ? 1 : 0);
-  $("summary").textContent = [it.name, chosen.users && !pooled() ? plural(Number(chosen.users), "chat") : "", chosen.effort === "none" ? "thinking off" : "thinking on", more ? plural(more, "other change") : ""].filter(Boolean).join(", ") + ".";
+  $("summary").textContent = "Start options: " + [it.name, chosen.users && !pooled() ? plural(Number(chosen.users), "chat") : "", chosen.effort === "none" ? "thinking off" : "thinking on", more ? plural(more, "other change") : ""].filter(Boolean).join(", ") + ".";
 }
 
 // ---- the files
@@ -371,7 +371,7 @@ function nextStep() {
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
   const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
-  if (pooled()) return { text: "Runs in the pool as \"" + pooled().name + "\". Its settings are those of the pool, on the Pool page.", label: "" };
+  if (pooled()) return { text: "Runs in the cluster as \"" + pooled().name + "\". Its settings are those of the cluster, on the page Cluster.", label: "" };
   if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
   if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
   if (!chosen[ENGINE] && !chosen[PC]) {
@@ -395,6 +395,7 @@ async function restart() {
 function paintTop() {
   const name = running(), s = name ? state.services[name] : pooled() && { ...pooled(), url: state.pool.url }, live = s && s.live, ended = !s && spec.qwen4.servers.map(n => state.services[n]).find(Boolean), next = nextStep();
   const words = { ready: "Ready", loading: "Loading", failed: "Failed", broken: "Failed" };
+  $("qwen").hidden = Boolean(pooled());  // then the card above says all of it
   $("qwenstate").textContent = s ? words[s.state] || s.state : ended ? "Ended by itself" : "Off";
   $("qwenstate").className = s ? s.state : ended ? "failed" : "";
   $("live").replaceChildren(...(s && s.state === "loading" ? [el("p", { className: "dim", textContent: s.last || "Loading the model …" })] : s ? qwenLive(live) : []));
@@ -418,7 +419,7 @@ function paintTop() {
 
 // the bar at the bottom: the next step, wherever the page is scrolled to
 function paintBar() {
-  const name = running(), next = nextStep(), away = $("qwen").getBoundingClientRect().bottom < 60 && next.bar;
+  const name = running(), next = nextStep(), away = !$("qwen").hidden && $("qwen").getBoundingClientRect().bottom < 60 && next.bar;
   $("bar").hidden = !away || !next.label;
   $("bar").firstElementChild.textContent = name ? next.text : "Qwen4 is off";
   Object.assign($("bar").lastElementChild, { textContent: next.label, disabled: busy || Boolean(next.off) });
@@ -444,7 +445,7 @@ function paintJobs() {
 // ---- what stands beside Qwen4
 function buildBeside() {
   $("beside").append(...spec.qwen4.beside.map(b => {
-    const act = el("div", { className: "line" }), node = el("div", { className: "file" }, el("span", {}, b.label, el("small", { textContent: b.help })), act);
+    const act = el("div", { className: "line" }), node = el("div", { className: "file" }, el("span", {}, b.label, about(b.help)), act);
     b.update = () => {
       if (b.switch) return redraw(act, [state.nightshift, (state.jobs.night || {}).state], () => el("label", { className: "toggle" },
         el("input", { type: "checkbox", aria: { role: "switch" }, checked: state.nightshift, onchange: e => run(cmd(b.switch), [e.target.checked ? "on" : "off"]) }),

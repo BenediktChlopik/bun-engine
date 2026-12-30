@@ -27,7 +27,7 @@
 
 <header>
   <button type="button" id="menu" popovertarget="side" aria-label="Menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg></button>
-  <div id="several" class="line" hidden><label class="toggle"><input type="checkbox" role="switch"><span>Several chats at once</span></label><span class="dim" aria-live="polite"></span></div>
+  <h2 id="pagename">Start</h2>
   <div id="cards"></div>
 </header>
 <main>
@@ -38,18 +38,14 @@
   </form>
 
   <section id="everything" class="card" data-page="start" aria-labelledby="everythingname">
-    <div class="line"><h3 id="everythingname">Everything</h3><div id="everythingactions" class="line"></div></div>
+    <div class="line head"><h3 id="everythingname">Status</h3><span id="clusterstate"></span><div id="everythingactions" class="line push"></div></div>
     <p id="everythingnote" class="dim"></p>
-    <div id="loaded"></div>
-  </section>
-
-  <section id="cluster" class="card" data-page="start" aria-labelledby="clustername">
-    <div class="line"><h3 id="clustername">Cluster</h3><span id="clusterstate"></span><div id="clusteractions" class="line"></div></div>
-    <p id="clusternote" class="dim"></p>
     <div id="clustersum" class="rates"></div>
-    <div id="clusterdevices"></div>
+    <div id="loaded"></div>
+    <div id="clusteraddress" class="address" hidden><code></code><button type="button" class="small">Copy</button></div>
+    <div id="several" class="line" hidden><label class="toggle"><input type="checkbox" role="switch"><span>Several chats at once</span></label><span class="dim" aria-live="polite"></span></div>
     <details id="pcs">
-      <summary>One model over several PCs</summary>
+      <summary class="quiet">One model over several PCs</summary>
       <p id="pcsnow" class="dim"></p>
       <form id="pcsform" class="line">
         <input name="pcs" class="grow" aria-label="PCs: first the one with the model files, then helpers" placeholder="me@laptop me@gaming" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -58,33 +54,27 @@
       </form>
       <p class="dim">First the PC with the model files, then helpers. Each needs this repository, "rusting build" and the model files, and has to take "ssh PC true" without a question.</p>
     </details>
-  </section>
-
-  <section id="qwen" data-page="start" aria-labelledby="qwenname">
-    <div class="title"><h2 id="qwenname">Qwen4</h2><span id="qwenstate"></span></div>
-    <p id="next" class="dim"></p>
-    <div id="actions" class="line"></div>
-    <details id="startoptions">
-      <summary><span id="summary"></span> <b>Start options</b></summary>
-      <div id="manage" class="manage card"></div>
-    </details>
-    <div id="live"></div>
-    <div id="address" class="line card" hidden><code></code><button type="button">Copy</button></div>
     <details id="terminal">
-      <summary>Logs of all models</summary>
+      <summary class="quiet">Logs of all models</summary>
       <div class="line"><button type="button" id="wholelog" class="small">Whole log</button><label class="toggle"><input type="checkbox" role="switch" id="onlysums"><span>Only finished answers</span></label></div>
       <div class="screen"><div id="lines" role="log" aria-live="off" aria-label="Logs of all models" tabindex="0"></div><button type="button" id="newest" hidden>To the newest line</button></div>
+    </details>
+  </section>
+
+  <section id="qwen" class="card" data-page="start" aria-labelledby="qwenname">
+    <div class="line head"><h3 id="qwenname">Qwen4 on this PC</h3><span id="qwenstate"></span><div id="actions" class="line push"></div></div>
+    <p id="next" class="dim"></p>
+    <div id="live"></div>
+    <div id="address" class="address" hidden><code></code><button type="button" class="small">Copy</button></div>
+    <details id="startoptions">
+      <summary class="quiet"><span id="summary"></span></summary>
+      <div id="manage" class="manage"></div>
     </details>
     <label id="withpc" class="toggle" hidden><input type="checkbox" role="switch"><span>Start with the PC</span></label>
   </section>
 
-  <div class="pagehead" data-page="models"><h2>Models</h2><p>Which Qwen4 is started, what can be fetched, tuning, and the other models.</p></div>
-  <div class="pagehead" data-page="settings"><h2>Settings</h2><p>How Qwen4 is started. Changes count from the next start.</p></div>
-  <div class="pagehead" data-page="tasks"><h2>Tasks</h2><p>Downloads, builds and tuning that run in the background.</p></div>
-  <div class="pagehead" data-page="tools"><h2>Tools</h2><p>What runs beside Qwen4, other models and commands.</p><p id="elsestate"></p></div>
-  <div class="pagehead" data-page="pool"><h2>Cluster</h2><p>Several models behind one address, or one model over several PCs.</p></div>
-  <div class="pagehead" data-page="agents"><h2>Agents</h2><p>Names at the pool's address with settings of their own. They share the loaded model.</p></div>
-  <div class="pagehead" data-page="jepa"><h2>JEPA</h2><p></p></div>
+  <p class="note" data-page="tools" id="elsestate"></p>
+  <p class="note" data-page="agents" id="agentsnote"></p>
 
   <div id="jobs" data-page="start tasks" aria-live="polite"></div>
   <p id="nojobs" class="card dim" data-page="tasks">Nothing is running in the background. A download, a build or a tuning shows here.</p>
@@ -94,14 +84,13 @@
     <form id="link" class="line card">
       <input name="link" class="grow" aria-label="Hugging Face link" placeholder="Hugging Face link" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
       <button type="submit">Show files</button>
-      <button type="button" id="tuning" aria-expanded="false" aria-controls="tunepanel">Tuning</button>
     </form>
     <div id="found" class="card" hidden></div>
+    <div class="line"><button type="button" id="tuning" aria-expanded="false" aria-controls="tunepanel">Make Qwen4 faster (tuning)</button></div>
     <div id="tunepanel" class="card" hidden></div>
     <h3>Other models</h3>
     <div id="others" class="rows card"></div>
-    <h3>More that RustingStrata runs</h3>
-    <div id="moreothers" class="rows card"></div>
+    <details class="fold card"><summary>More that RustingStrata runs</summary><div id="moreothers" class="rows"></div></details>
   </section>
 
   <section id="settingspage" data-page="settings">
@@ -140,25 +129,27 @@
   </section>
 
   <section id="agents" class="tools" data-page="agents">
-    <p id="agentsnote" class="dim"></p>
-    <section id="chatmodes" class="card" hidden>
-      <h3>Chat mode</h3>
-      <p class="dim">Holds for a model and all of its agents. The model starts anew.</p>
-      <div id="moderows"></div>
-      <p class="dim">Normal: a chat ends when the window is full. Endless: the least used passages are dropped, and the model no longer knows them. Daily: endless, and chats are also kept on the SSD (8 GB, unencrypted) and leave the RAM after ten quiet minutes.</p>
-    </section>
     <div id="agentlist"></div>
     <div id="agentnew"></div>
+    <section id="chatmodes" class="card" hidden>
+      <h3>Chat mode</h3>
+      <div id="moderows"></div>
+      <details><summary class="quiet">What the modes do</summary>
+        <p class="dim">Holds for a model and all of its agents; the model starts anew. Normal: a chat ends when the window is full. Endless: the least used passages are dropped, and the model no longer knows them. Daily: endless, and chats are also kept on the SSD (8 GB, unencrypted) and leave the RAM after ten quiet minutes.</p></details>
+    </section>
     <section id="connect" class="card" hidden aria-labelledby="connectname">
       <h3 id="connectname">Connect a program</h3>
-      <label for="connectwho">For</label>
-      <select id="connectwho"></select>
-      <label for="connectkey">API key</label>
-      <input id="connectkey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="empty: the saved one">
-      <div class="line"><input id="connectperson" aria-label="Person the key belongs to" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="person"><button type="button" id="keysave">Save key</button><button type="button" id="keymake">Make one</button></div>
-      <p class="dim">A saved key belongs to a person. Once one is saved, every program needs a key, from the next start of the cluster on.</p>
-      <textarea id="connecttext" readonly rows="16" aria-label="Addresses, key and lines for the program"></textarea>
+      <div class="pair">
+        <select id="connectwho" aria-label="Agent or model"></select>
+        <input id="connectkey" aria-label="API key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API key (empty: the saved one)">
+      </div>
+      <textarea id="connecttext" readonly rows="10" aria-label="Addresses, key and lines for the program"></textarea>
       <div class="line"><button type="button" id="connectcopy" class="main">Copy all</button></div>
+      <details id="keys">
+        <summary class="quiet">API keys</summary>
+        <div class="line"><input id="connectperson" aria-label="Person the key belongs to" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="person"><button type="button" id="keysave">Save key</button><button type="button" id="keymake">Make one</button><button type="button" id="keyremove" class="danger">Remove</button></div>
+        <p class="dim">A key belongs to a person. Save key takes the one in the field above. Once one is saved, every program needs a key, from the next start of the cluster on.</p>
+      </details>
     </section>
   </section>
 

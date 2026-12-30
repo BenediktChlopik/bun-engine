@@ -7,7 +7,6 @@ function paint() {
   problem(auto.told ? auto.told : Object.keys(auto.servers).length && !auto.works ? "Nothing starts with the PC yet. In a terminal: bun-engine web install"
     : unknown.length ? "A server that was not started here answers on port " + unknown.join(", ") + "." : "");
   paintEverything();
-  paintCluster();
   paintPcs();
   paintQwen();
   paintJepa();

@@ -13,7 +13,7 @@ function agentField(f, now) {
     : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
   Object.assign(input, { id, name: f.name });
   if (f.kind === "user" && state.pool.people.length) input.setAttribute("list", "people");
-  if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the pool)" }));
+  if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the cluster)" }));
   if (f.kind === "flag") input.checked = Boolean(value);
   else if (value !== undefined) input.value = f.kind === "json" ? JSON.stringify(value) : value;
   const help = f.help ? dim(f.help) : null;
@@ -64,10 +64,10 @@ function agentRow(a) {
   return el("div", { className: "item" },
     el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), set.priority ? el("span", { className: "badge priority", textContent: "priority" }) : null, el("span", { className: "dim", textContent: set.model })),
     set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
-    open ? agentForm(a.name, set) : el("div", { className: "line" }, el("code", { className: "grow", textContent: a.url }), button("Copy", () => copy(a.url), "small")),
-    open ? null : el("div", { className: "line" }, button("Connect", () => connectTo(a.name)), button("Edit", () => { editing = a.name; paintAgents(); }), button("Settings", () => { location.hash = "#/settings"; showProfile(a.name); }),
-      button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
-      button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger")));
+    open ? agentForm(a.name, set) : el("div", { className: "line" }, button("Connect", () => connectTo(a.name), "small"), button("Edit", () => { editing = a.name; paintAgents(); }, "small"),
+      menu("agent " + a.name, button("Start settings", () => { location.hash = "#/settings"; showProfile(a.name); }, "", false, "All settings of the page Settings, kept with this agent"),
+        button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
+        button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger"))));
 }
 
 // one profile of each usual kind for every name that is typed
@@ -80,7 +80,7 @@ function peopleForm() {
     const people = names.value.split(/[\s,]+/).filter(Boolean).join(",");
     if (people) run(cmd("pool agents"), [], { options: { for: people } });
   };
-  return el("details", { open: !state.pool.agents.length }, el("summary", { textContent: "Profiles for several people" }), box);
+  return el("details", { open: !state.pool.agents.length }, el("summary", { className: "quiet", textContent: "Profiles for several people" }), box);
 }
 
 // ---- the chat mode of each Qwen4 ("pool chatmode"): the model's, so of all its agents
@@ -122,6 +122,7 @@ function paintConnect() {
   const owner = (agentNamed(connectFor) || { set: {} }).set.user;
   if (!$("connectperson").value) $("connectperson").value = owner || "me";
   $("keysave").disabled = $("keymake").disabled = busy;
+  $("keyremove").disabled = busy || !people.includes($("connectperson").value.trim());
   const sign = JSON.stringify([connectFor, $("connectkey").value, people, agents.map(a => [a.name, a.url, a.set.user])]);
   if (sign === connectShown || location.hash !== "#/agents") return;
   connectShown = sign;
@@ -129,6 +130,12 @@ function paintConnect() {
   api("/api/run", { command: cmd("pool connect").words, args: [connectFor], options: typed ? { key: typed } : {} })
     .then(got => { if (sign === connectShown) $("connecttext").value = got.output.trim(); })
     .catch(e => { connectShown = null; $("connecttext").value = String(e.message); });
+}
+
+async function removeKey() {
+  const person = $("connectperson").value.trim();
+  if (!confirm("Remove the key of " + person + "? Programs that use it are turned away.")) return;
+  if (await run(cmd("pool key"), [person], { options: { remove: true } })) { connectShown = null; paintConnect(); }
 }
 
 // not through run(): the command line with the key is not to stand in the page's log
@@ -151,14 +158,16 @@ $("connectkey").onchange = () => paintConnect();
 $("keysave").onclick = () => $("connectkey").value.trim() ? saveKey($("connectkey").value.trim()) : tell("Enter a key first, or press Make one", true);
 $("keymake").onclick = () => saveKey("");
 $("connectcopy").onclick = () => copy($("connecttext").value);
+$("connectperson").oninput = () => { $("keyremove").disabled = busy || !state.pool.people.includes($("connectperson").value.trim()); };
+$("keyremove").onclick = () => removeKey();
 addEventListener("hashchange", () => { connectShown = null; if (state) paintConnect(); });
 
 function paintAgents() {
   paintModes();
   paintConnect();
   const { agents, models, people } = state.pool, place = $("agentlist");
-  $("agentsnote").textContent = !models.length ? "The pool has no model yet: add one on the page Pool." : !runs(state.services.pool) ? "The pool is off. Agents answer once it runs (page Pool)."
-    : people.length ? "Each person needs their key for the pool." : "No keys are set, so every program on this PC can use every agent.";
+  $("agentsnote").textContent = "Names at the cluster's address with settings of their own, sharing the loaded model. " + (!models.length ? "The cluster has no model yet: add one on the page Cluster."
+    : !runs(state.services.pool) ? "The cluster is off; they answer once it runs." : people.length ? "Each person needs their key." : "No keys are set, so every program on this PC can use every agent.");
   // an open form stays as it is while the state is read again or a value is refused: what somebody types must not vanish
   const section = $("agents"), form = section.querySelector("form.agent");
   if (form && editing !== null && section.dataset.editing === editing) {
@@ -171,7 +180,7 @@ function paintAgents() {
     return groups.map(user => el("section", { className: "card" }, el("h3", { textContent: user || "For everybody" }), ...agents.filter(a => (a.set.user || "") === user).map(agentRow)));
   });
   redraw($("agentnew"), [editing, models.map(m => m.name), people, agents.length], () => !models.length ? null : editing === "" ? el("section", { className: "card" }, el("h3", { textContent: "New agent" }), agentForm("", {}))
-    : [el("div", { className: "line" }, button("New agent", () => { editing = ""; paintAgents(); }, "main")), el("section", { className: "card" }, peopleForm())]);
+    : el("section", { className: "card" }, el("div", { className: "line" }, button("New agent", () => { editing = ""; paintAgents(); }, "main")), peopleForm()));
 }
 
 // ---- the Settings page for one profile: "Global" is how Qwen4 starts and the default, as it always was. An agent has all of the same settings of its own;

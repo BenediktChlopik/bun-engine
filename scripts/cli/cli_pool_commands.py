@@ -366,7 +366,7 @@ def pool_chats(names, got, extra):
 
 
 @command("pool keep", "this model never makes room for another one that somebody asks for (pool auto); --not: it may again", args=[arg("NAME", "models")],
-         options=[opt("not", label="it may make room again"), NO_WAIT], web=False)
+         options=[opt("not", label="it may make room again"), NO_WAIT], own=True, label="Keep loaded")
 def model_keep(names, got, extra):
     cfg = models_named(names)
     m = cfg["pools"][base_of(cfg, names[0])]

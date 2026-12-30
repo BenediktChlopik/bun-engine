@@ -87,9 +87,9 @@ bin/bun-engine start pool                           # check: "ready   : NAME" fo
 
 ### The start page
 
-The web page opens with **Everything**. **Start all** starts the cluster if a model of the pool loads with it or on request, else Qwen4. **Stop all** asks once and stops every server started from here; the web page stays,
-background jobs keep running, and a cluster started somewhere else is stopped there. Below the buttons, one line per graphics card says where each model lies: on this PC the memory it holds there (from `nvidia-smi`), for one model over
-several PCs also every PC's share of the layers. In the **Cluster** card, **One model over several PCs** sets the PCs of `bin/bun-engine cluster pcs`.
+The web page opens with the card **Status**. **Start all** starts the cluster if a model of the pool loads with it or on request, else Qwen4. **Stop all** asks once and stops every server started from here; the web page stays,
+background jobs keep running, and a cluster started somewhere else is stopped there. Below the buttons, each loaded model says on which graphics cards it lies: on this PC the memory it holds there (from `nvidia-smi`), for one model over
+several PCs one bar, divided as the layers are. **One model over several PCs** there sets the PCs of `bin/bun-engine cluster pcs`.
 
 Checked in Chrome with made-up figures; **not with real cards.** Where `nvidia-smi` cannot name the program that holds a card's memory (for one, an engine inside a container seen from outside), the card is not listed.
 
@@ -143,7 +143,7 @@ answer six chats, and four when one of them is gone. A server on another PC coun
 
 ```bash
 bin/bun-engine cluster chats            # what holds, and how many are at work
-bin/bun-engine cluster chats auto       # as above. On the web page: the switch at the top, "Several chats at once"
+bin/bun-engine cluster chats auto       # as above. On the web page: the switch "Several chats at once" on Start
 bin/bun-engine cluster chats 1          # one after the other, the most speed for a single chat
 bin/bun-engine cluster chats 6 qwen     # a number (1 to 8) for one model
 ```
@@ -254,7 +254,7 @@ A program reaches an agent in two ways:
 Tokens and speeds are the engine's own; for an engine that names none they come from the clock, or are left out. **No text of a chat is written.** The engines' own logs are shown in the same words by `logs all` and the page; their files stay as they are.
 
 `GET http://127.0.0.1:8000/v1/cluster` gives what each server does right now, its card, its last speeds and its sums; `?log=0` gives the last 3,000 lines of the log. With [keys](#agents) it asks for one, and says "somebody else" for other people's
-requests. The addresses of the other PCs are not in it. The web page's **Cluster** and `bin/bun-engine status` read this, so they also know a pool that was started somewhere else. A pool that has run since before this version has to be started again once.
+requests. The addresses of the other PCs are not in it. The web page and `bin/bun-engine status` read this, so they also know a pool that was started somewhere else. A pool that has run since before this version has to be started again once.
 
 Checked with made-up engines in one process (`python3 tests/checks/cluster_log_check.py`) and the page in Chrome with made-up figures; **not with real PCs.**
 
@@ -270,7 +270,7 @@ bin/bun-engine cluster                       # what runs, what waits, and why
 bin/bun-engine cluster auto off              # refused at once again (HTTP 503)
 ```
 
-On the web page: **Other models, pool and tools**, the switch **Start models on request**. What waits stands near the top, with the reason.
+On the web page: **Cluster**, the switch **Start models on request**. What waits stands there and on Start, with the reason.
 
 | What counts as room | |
 |---|---|

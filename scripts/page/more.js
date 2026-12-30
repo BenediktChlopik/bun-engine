@@ -13,23 +13,39 @@ const isForm = c => source(c) === null ? hasFields(c) && !c.reads
 const style = c => c.danger ? "danger" : c.when === "stopped" || c.when === "unloaded" ? "main" : "";
 const plain = () => offered().filter(c => source(c) === null && (!hasFields(c) || c.reads));  // needs nothing: just a button
 const inPool = c => c.words[0] === "pool";
+// a description: its first sentence, the rest behind it
+function about(text) {
+  const at = text.indexOf(". ");
+  if (at < 0 || text.length < 90) return el("small", { className: "about", textContent: text });
+  return el("details", { className: "about" }, el("summary", { textContent: text.slice(0, at + 1) }), el("small", { textContent: text.slice(at + 2) }));
+}
+const shown = name => name === "pool" ? "cluster" : name;  // the tool shows the pool's words as "cluster"
 const badge = text => el("span", { className: "badge " + text.split(" ")[0], textContent: text });
 const simple = c => button(c.label, () => c.reads ? view(c.label, "…", () => read(c.words.join(" "))) : run(c, []), style(c), false, c.help);
 
 // ---- fields, as the table describes them
 function choices(select, names) {
   if (select.dataset.names === JSON.stringify(names)) return;
-  const picked = [...select.selectedOptions].map(o => o.value);
-  const none = select.multiple ? [] : [el("option", { value: "", textContent: "–" })];
-  select.replaceChildren(...none, ...names.map(n => el("option", { value: n, textContent: n })));
-  if (select.multiple) for (const o of select.options) o.selected = picked.includes(o.value);
-  else select.value = names.includes(picked[0]) ? picked[0] : "";
+  if (select.tagName === "FIELDSET") {
+    const ticked = [...select.querySelectorAll("input:checked")].map(i => i.value);
+    select.replaceChildren(...names.map(n => el("label", { className: "check" }, el("input", { type: "checkbox", value: n, checked: ticked.includes(n) }), n)));
+  } else {
+    const picked = select.value;
+    select.replaceChildren(el("option", { value: "", textContent: "–" }), ...names.map(n => el("option", { value: n, textContent: n })));
+    select.value = names.includes(picked) ? picked : "";
+  }
   select.dataset.names = JSON.stringify(names);
 }
 
-// a list to pick from: fixed, or of the servers, models or card pools there are
+// a list to pick from: fixed, or of the servers, models or card pools there are. Several of them: a box to tick for each
 function picker(name, from, required = false, multiple = false) {
-  const select = el("select", { name, required, multiple });
+  if (multiple) {
+    const box = el("fieldset", { className: "checks" });
+    box.dataset.from = from;
+    box.dataset.name = name;
+    return box;
+  }
+  const select = el("select", { name, required });
   if (Array.isArray(from)) choices(select, from);
   else select.dataset.from = from;
   return select;
@@ -59,7 +75,8 @@ function form(c) {
   const f = el("form", { id: "form-" + c.words.join("-") });
   c.args.forEach((a, i) => {
     const input = a.from ? picker("arg" + i, a.from, a.required, a.many) : el("input", { name: "arg" + i, required: a.required, placeholder: a.hint });
-    f.append(el("label", {}, a.name[0] + a.name.slice(1).toLowerCase(), input));
+    const name = a.name[0] + a.name.slice(1).toLowerCase();
+    f.append(input.tagName === "FIELDSET" ? input : el("label", {}, name, input));
   });
   for (const o of choosable(c)) f.append(labelled(o));
   if (c.extra) f.append(el("label", { className: "wide" }, c.extra === "engine" ? "Options of the engine" : "Options", el("input", { name: "--", placeholder: c.extra === "engine" ? "--ctx 16384" : "" })));
@@ -67,11 +84,11 @@ function form(c) {
   f.onsubmit = async event => {
     event.preventDefault();
     const args = c.args.flatMap((a, i) => {
-      const input = f.elements["arg" + i];
-      if (input.multiple) return [...input.selectedOptions].map(o => o.value);
-      const value = input.value.trim();
+      if (a.many && a.from) return [...f.querySelectorAll('[data-name="arg' + i + '"] input:checked')].map(x => x.value);
+      const value = f.elements["arg" + i].value.trim();
       return !value ? [] : a.many ? value.split(/\s+/) : [value];
     });
+    if (args.length < c.args.filter(a => a.required).length) return tell("Tick at least one", true);
     if (await run(c, args, values(c, f))) f.reset();
   };
   return f;
@@ -113,7 +130,7 @@ function buildMore() {
   for (const [name, server] of Object.entries(spec.servers)) {
     if (server.web === false || name === spec.qwen4.servers[0]) continue;
     const info = el("span", { className: "dim" }), mark = el("span", { className: "line" }), live = el("div", { style: "display:grid;gap:6px" }), row = serverRow(name, server);
-    const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: name, title: server.help }), mark, info),
+    const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: shown(name), title: server.help }), mark, info),
       dim(spec.qwen4.others.about[name] || server.help), live, row.box);
     const home = server.models ? "poolhead" : server.usual ? "servers" : "rare";  // the server of the pool's models heads the pool section
     $(home).append(item);
@@ -125,14 +142,30 @@ function buildMore() {
   }
 }
 
+// what is pressed rarely, behind "More". It stays open when the row is drawn again
+const openMenus = new Set();
+function menu(id, ...buttons) {
+  const node = el("details", { className: "menu", open: openMenus.has(id), ontoggle: e => openMenus[e.target.open ? "add" : "delete"](id) }, el("summary", { textContent: "More" }), el("div", {}, ...buttons));
+  return buttons.some(Boolean) ? node : null;
+}
+
+// "pool keep": a model that never makes room for one that somebody asks for. Only where models are started on request
+function keepButton(m) {
+  if (!state.pool.auto) return null;
+  return button(m.keep ? "May make room again" : "Keep loaded", () => run(cmd("pool keep"), [m.name], { options: m.keep ? { not: true } : {} }));
+}
+
+// the first button of a row loads or unloads; the rest stands behind "More"
 function modelRow(m) {
-  const loaded = m.state !== "not loaded", where = (m.pool ? "pool " + m.pool + ", " : "") + "GPU " + (m.gpus.join(",") || "–");
-  const buttons = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true)).flatMap(c => [
-    button(c.label, () => run(c, [m.name]), style(c), false, c.help),
-    ...choosable(c).filter(o => o.button).map(o => button(o.button, () => run(c, [m.name], { options: { [o.name]: true } }), "", false, o.label))]);
+  const loaded = m.state !== "not loaded", where = [m.pool ? "card pool " + m.pool : "", m.gpus.length ? "GPU " + m.gpus.join(",") : ""].filter(Boolean);
+  const all = offered().filter(c => inRows(c, "models") && (c.when === "loaded" ? loaded : c.when === "unloaded" ? !loaded : true)), main = all.find(c => c.when);
+  const press = c => button(c.label, () => run(c, [m.name]), style(c) + (c === main ? " small" : ""), false, c.help);
+  const extra = all.flatMap(c => choosable(c).filter(o => o.button).map(o => button(o.button, () => run(c, [m.name], { options: { [o.name]: true } }), "", false, o.label)));
   modelLive[m.name] = el("div", { style: "display:grid;gap:6px" }, ...liveView("model " + m.name, m.live));
-  return el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(m.state),
-    el("span", { className: "dim", textContent: m.engine + (m.variant ? ", " + m.variant : "") + ", " + where })), m.why ? dim("Waits: " + m.why) : m.state === "not loaded" && state.pool.auto ? dim("A request starts it.") : null, modelLive[m.name], el("div", { className: "line" }, ...buttons));
+  return el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(m.state), m.keep ? badge("kept") : null,
+    el("span", { className: "dim", textContent: [m.engine, m.variant, ...where].filter(Boolean).join(", ") }),
+    el("span", { className: "line push" }, main ? press(main) : null, menu("model " + m.name, ...extra, ...all.filter(c => c !== main && !c.danger).map(press), keepButton(m), ...all.filter(c => c.danger).map(press)))),
+    m.why ? dim("Waits: " + m.why) : m.state === "not loaded" && state.pool.auto ? dim("A request starts it.") : null, modelLive[m.name]);
 }
 
 // ---- the switch in the header: several chats at once. For the pool's models if the pool runs or is all there is, else for the next start of the one Qwen4
@@ -169,17 +202,17 @@ function paintMore() {
   }
   for (const m of pool.models) if (modelLive[m.name]) modelLive[m.name].replaceChildren(...liveView("model " + m.name, m.live));
   const names = { servers: Object.keys(spec.servers).filter(n => spec.servers[n].web !== false), models: pool.models.map(m => m.name), gpu_pools: Object.keys(pool.gpu_pools) };
-  for (const select of document.querySelectorAll("select[data-from]")) if (names[select.dataset.from]) choices(select, names[select.dataset.from]);
+  for (const select of document.querySelectorAll("select[data-from], fieldset[data-from]")) if (names[select.dataset.from]) choices(select, names[select.dataset.from]);
   for (const b of document.querySelectorAll(".tools form button")) b.disabled = busy;
 
-  redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(c => el("div", { className: "file" }, el("span", {}, c.label, el("small", { textContent: c.help })), simple(c))));
+  redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(c => el("div", { className: "file" }, el("span", {}, c.label, about(c.help)), simple(c))));
   $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;
   redraw($("models"), { ...pool, models: pool.models.map(m => ({ ...m, live: null })) }, () => pool.models.length ? pool.models.map(modelRow) : dim("No models yet."));
   redraw($("poolauto"), [pool.auto, pool.models.length], () => {
     const input = el("input", { type: "checkbox", checked: Boolean(pool.auto), disabled: busy, aria: { role: "switch" } }), auto = pool.auto || { idle: 60, wait: 600 };
     input.onchange = () => run(cmd("pool auto"), [input.checked ? "on" : "off"]);
     return [el("label", { className: "toggle" }, input, el("span", { textContent: "Start models on request" })),
-      dim("A request for a model that is not loaded waits, and the pool starts it as soon as there is room, beside the others if they fit. One that nobody has asked for " + since(auto.idle) + " makes room; no running answer is cut off.")];
+      about("A request for a model that is not loaded waits, and the cluster starts it as soon as there is room. It goes beside the others if they fit. One that nobody has asked for " + since(auto.idle) + " makes room; no running answer is cut off.")];
   });
   redraw($("gpupools"), pool.gpu_pools, () => names.gpu_pools.map(n => {
     const g = pool.gpu_pools[n];
@@ -187,5 +220,5 @@ function paintMore() {
       ...offered().filter(c => inRows(c, "gpu_pools")).map(c => button(c.label, () => run(c, [n]), style(c), false, c.help)));
   }));
   const on = Object.keys(serverRows).filter(n => runs(services[n]) && !spec.qwen4.servers.includes(n)), more = Object.entries(state).filter(([k]) => !SHOWN_STATE.includes(k)).map(([k, v]) => k + ": " + (typeof v === "string" ? v : JSON.stringify(v)));
-  $("elsestate").textContent = [on.length ? "Running: " + on.join(", ") : "", ...more].filter(Boolean).join(". ");
+  $("elsestate").textContent = [on.length ? "Running: " + on.map(shown).join(", ") : "", ...more].filter(Boolean).join(". ");
 }

@@ -1,4 +1,4 @@
-// ---- the top of the start page: one button that starts, one that stops, and on which PCs and graphics cards each model lies right now.
+// ---- the top of the start page: one button that starts, one that stops, and on which PCs and graphics cards each model lies right now, and how fast it is.
 // "loaded" of "status --json" comes from scripts/cli/cli_loaded.py.
 
 // what runs and can be stopped from here: every server but this web page
@@ -16,34 +16,69 @@ function startPlan() {
 
 async function stopAll() {
   const names = startedHere();
-  if (!confirm("Stop everything that runs (" + names.join(", ") + ")? Running answers are cut off.")) return;
+  if (!confirm("Stop everything that runs (" + names.map(shown).join(", ") + ")? Running answers are cut off.")) return;
   for (const name of names) if (!await run(cmd("stop"), [name], { sure: true })) return;
 }
 
-// one graphics card that holds a part of a model
-function cardRow(p) {
-  const held = p.mib ? (p.mib / 1024).toFixed(1) + " of " + Math.round(p.total / 1024) + " GB" : "";
-  const what = [held, p.share === null ? "" : p.share + " % of the layers"].filter(Boolean).join(" · ");
-  return el("div", { className: "holds" }, el("div", { className: "line" }, el("span", { className: "name", textContent: p.pc }), el("span", { textContent: short(p.card) || "card not named" }),
-    el("span", { className: "dim", textContent: what })), p.share !== null ? meter(p.share) : p.mib ? meter(100 * p.mib / p.total) : null); // a split: all bars are layers
+const short = card => (card || "").replace("NVIDIA ", "").replace("GeForce ", "");
+const held = p => p.mib ? (p.mib / 1024).toFixed(1) + " of " + Math.round(p.total / 1024) + " GB" : "";
+
+// the cards that hold a model. Divided over several ("cluster pcs"): one bar in as many parts, as large as each card's share of the layers
+function cardsOf(parts) {
+  if (parts.length > 1 && parts.every(p => p.share !== null)) {
+    const colors = i => "part" + (i % 4 + 1);
+    return [el("div", { className: "split", aria: { role: "img", label: "Share of the layers: " + parts.map(p => p.pc + " " + p.share + " %").join(", ") } }, ...parts.map((p, i) => {
+      const part = el("i", { className: colors(i), title: p.pc + ": " + p.share + " %" });
+      part.style.flex = p.share + " 1 0";
+      return part;
+    })), el("div", { className: "legend" }, ...parts.map((p, i) => el("span", {}, el("i", { className: colors(i) }), el("b", { textContent: p.pc }), [short(p.card) || "card not named", p.share + " %", held(p)].filter(Boolean).join(", "))))];
+  }
+  return parts.map(p => el("div", { className: "holds" }, el("div", { className: "line" }, el("span", { className: "name", textContent: p.pc }), el("span", { textContent: short(p.card) || "card not named" }),
+    el("span", { className: "dim", textContent: [held(p), p.share === null ? "" : p.share + " % of the layers"].filter(Boolean).join(", ") })), p.mib ? meter(100 * p.mib / p.total) : p.share !== null ? meter(p.share) : null));
 }
 
-const short = card => (card || "").replace("NVIDIA ", "").replace("GeForce ", "");
-
-function loadedModel(m) {
+// one model: where it lies, and, if the cluster knows it, how fast it reads and writes
+function loadedModel(m, device) {
   const cards = m.parts.length, pcs = new Set(m.parts.map(p => p.pc)).size;
   const where = !cards ? (m.state === "loading" ? "No graphics card holds it yet" : "nvidia-smi names no card for it") : "On " + plural(cards, "graphics card") + (cards > 1 ? " at once" : "") + (pcs > 1 ? ", " + pcs + " PCs" : "");
   return el("div", { className: "device" }, el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(m.state), el("span", { className: "dim", textContent: where })),
-    ...m.parts.map(cardRow));
+    ...cardsOf(m.parts), ...(device ? deviceLine(device, deviceNow(device)) : []));
 }
 
-function paintEverything() {
-  const names = startedHere(), plan = startPlan(), loaded = state.loaded || [];
-  redraw($("everythingactions"), [names, plan.text, Boolean(plan.act)], () => [button("Start all", plan.act, "main", !plan.act, plan.text), button("Stop all", stopAll, "danger", !names.length)]);
-  const outside = state.cluster.state !== "off" && !state.cluster.ours ? " A cluster that was started somewhere else is stopped there." : "";
-  $("everythingnote").textContent = (plan.act ? plan.text : names.length ? "Running: " + names.map(n => n === "pool" ? "cluster" : n).join(", ") + "." : plan.text) + outside;
-  redraw($("loaded"), loaded, () => loaded.length ? loaded.map(loadedModel) : dim("No model is loaded."));
+// the models that are loaded here, then what else the cluster has (a model on another PC, a server elsewhere)
+function rows() {
+  const loaded = state.loaded || [], devices = clusterOn() ? state.cluster.devices : [];
+  const others = devices.filter(d => !loaded.some(m => m.name === d.name));
+  return [...loaded.map(m => loadedModel(m, devices.find(d => d.name === m.name))), ...others.map(d => deviceRow(d, deviceNow(d)))];
 }
+
+// what stands under the two buttons: what "Start all" would do, or what runs
+function everythingNote(plan, names) {
+  const c = state.cluster;
+  if (plan.act) return plan.text;
+  const text = names.length ? "Running: " + names.map(shown).join(", ") + "." : plan.text;
+  return [text, clusterOn() && !c.ours ? "The cluster was started outside of this page and is stopped there." : "",
+    c.older ? "It is an earlier version: update bun-engine there and start it again." : "", clusterOn() && c.kind === "split" ? "All cards compute one answer together." : ""].filter(Boolean).join(" ");
+}
+
+const loaded = () => Boolean(running() || (state.loaded || []).length);
+
+function paintEverything() {
+  const names = startedHere(), plan = startPlan(), c = state.cluster, on = clusterOn();
+  redraw($("everythingactions"), [names, plan.text, Boolean(plan.act)], () => [button("Start all", plan.act, "main", !plan.act, plan.text), button("Stop all", stopAll, "danger", !names.length)]);
+  const at = on ? (c.state === "empty" ? "no model loaded" : CLUSTER_WORDS[c.state].toLowerCase()) : loaded() ? "running" : "off";
+  $("clusterstate").textContent = at;
+  $("clusterstate").className = on ? (c.state === "empty" ? "loading" : c.state) : loaded() ? "ready" : "off";
+  $("everythingnote").textContent = everythingNote(plan, names);
+  $("everythingnote").hidden = !$("everythingnote").textContent;
+  $("clusteraddress").hidden = !on;
+  if (on) $("clusteraddress").firstElementChild.textContent = c.url;
+  const several = on && c.devices.filter(d => d.state === "ready").length > 1, sum = key => c.devices.reduce((all, d) => all + (deviceNow(d)[key] || 0), 0);
+  $("clustersum").replaceChildren(...(several ? [rateCell("Input", sum("input"), 0), rateCell("Output", sum("output"), 0), el("span", { className: "dim", textContent: "together now" })] : []));
+  const list = rows();
+  $("loaded").replaceChildren(...(list.length ? list : [dim("No model is loaded.")]));
+}
+$("clusteraddress").lastElementChild.onclick = () => copy($("clusteraddress").firstElementChild.textContent);
 
 // one model over several PCs ("cluster pcs"), set from the start page
 function paintPcs() {
