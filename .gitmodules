@@ -14,14 +14,12 @@
 	url = https://github.com/ggml-org/llama.cpp
 	branch = master
 	# what the daily job (.github/workflows/engines.yml) does: off = nothing, releases = every new version tag, without it: every commit of the branch
-	follow = off
 	shallow = true
 	ignore = dirty
 [submodule "third_party/strata"]
 	path = third_party/strata
 	url = https://github.com/Niko1221/Strata
 	branch = main
-	follow = off
 	shallow = true
 	ignore = dirty
 [submodule "third_party/rustingstrata"]
