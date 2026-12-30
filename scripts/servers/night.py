@@ -18,7 +18,7 @@ If somebody asks meanwhile, the door holds the request, the tuning ends at once 
 The cluster ("start cluster") with a model over several PCs ("cluster pcs") works the same way, with these differences. The door has to lead to the cluster's port,
 8000: "start door" does that by itself while the cluster runs or is set up. With --tests "idletest pool" watches every PC first, while the cluster runs. The
 slices are "cluster tune --minutes 20" (its options, if any, behind "--"), until runs/pool-tune/best.json says "finished". "fieldtest" and "featuretest" need the
-model file on this PC and are left out without it. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
+model file on this PC and are left out without it. While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
 the second one in a row ends the night. Starting the cluster again takes as long as any start of it; requests wait meanwhile.
 
 What it costs: chats that the engine had put aside in RAM are gone after a slice, and the next message reads its chat anew ("start qwen --shelf 8" keeps them on the
@@ -431,9 +431,29 @@ def tuned(p):
     return bool((read(RUSTING + "/tune-state.json") or {}).get("done"))
 
 
+def left_out(p):
+    """the cluster only: the helper that the running cluster goes without (a game, no answer), as the log of its model says, or None"""
+    out = {}
+    for name in p.get("split", ()):
+        try:
+            with open("%s/pool-%s.log" % (STATE, re.sub(r"[^\w.-]", "_", name)), errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:  # what rusting_cluster.py prints when a helper leaves and when it is taken back
+            if got := re.match(r"warning : without (\S+): (.*)", line):
+                out[got[1]] = got[2]
+            elif got := re.match(r"game    : (.*) on (\S+): it is left out", line):
+                out[got[2]] = got[1]
+            elif got := re.match(r"back    : (\S+) is free again", line):
+                out.pop(got[1], None)
+    return next(("%s on %s" % (why, pc) for pc, why in out.items()), None)
+
+
 def nights(p, a, quiet, todo):
     """slice after slice, then the tests, until everything is through"""
     since, failed = time.monotonic() - 10 ** 9, 0  # when the last slice ended; slices that did not work, one after the other
+    waits = None  # why the tuning of the cluster is put off, as last said
     while True:
         if todo[:1] == ["idletest"]:
             watch_hardware(p, todo)
@@ -447,6 +467,13 @@ def nights(p, a, quiet, todo):
         if not p:
             die("the server was stopped or is another one now")
         tuning = todo[:1] in ([], ["tune"])
+        why = left_out(p) if tuning else None
+        if why:  # "cluster tune" measures nothing without that PC, and stopping the cluster for it would only make requests wait
+            if why != waits:
+                say("%s: the tuning waits: %s. The cluster goes on without that PC and is not stopped" % (time.strftime("%H:%M"), why))
+            waits, since = why, time.monotonic()
+            continue
+        waits = None
         say("%s: nobody has asked for %.0f minutes. The %s begins (%s)" % (time.strftime("%H:%M"), free / MINUTE, "tuning" if tuning else "test", LOG))
         what, said = shift(p, a, quiet, todo)
         since = time.monotonic()

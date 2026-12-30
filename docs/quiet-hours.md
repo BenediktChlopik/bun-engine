@@ -97,6 +97,7 @@ bin/bun-engine night --tests --dry-run    # what it would do here
 3. `fieldtest` and `featuretest` need the model file on this PC. Without it, as on a server with no room for it, they are left out.
 
 - While the cluster is stopped a request waits at the door; while the model starts anew it waits at the cluster. That start takes as long as any start of it.
+- **A helper that is away is waited for:** while the cluster goes without a PC (a game on it, no answer), the tuning does not stop it.
 - **A game is no failure:** a slice that a game on one of the PCs spoiled is tried again after the next quiet time. One other slice that does not work is tried again too; the second in a row ends the night.
 - The night also counts requests that programs send to port 8000 itself, past the door (from the cluster's log); they find nobody there during a slice.
 - A model of the cluster that ends while starting (a PC was not ready) starts the whole cluster anew, five times at most.

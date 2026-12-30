@@ -134,12 +134,14 @@ def aside(f, *a, **k):
 
 
 def cluster_tune(folder):
-    """"cluster tune": one slice. $STANDIN/tune says "slice", "done", "fail", "game" (a game spoils it, then "done"), or "long" (with a process of its own, which
+    """"cluster tune": one slice. $STANDIN/tune says "slice", "done", "fail", "fail-playing", "game" (a game spoils it, then "done"), or "long" (with a process of its own, which
     only Ctrl-C ends)"""
     with open(folder + "/tune") as f:
         what = f.read().strip()
     print("stand-in: cluster tune does " + what, flush=True)
-    if what == "fail":
+    if what == "fail-playing":  # a game starts on a helper during the slice
+        open(folder + "/playing", "w").close()
+    if what.startswith("fail"):
         sys.exit("a PC broke off")
     if what == "game":
         with open(folder + "/tune", "w") as f:

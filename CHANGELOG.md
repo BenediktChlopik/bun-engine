@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **The night shift leaves the cluster alone while a helper is away:** with a game on it or no answer from it, the tuning waits instead of stopping the cluster to measure nothing. Tried with stand-ins only, not on real PCs
 - **[`cluster tune` works for one model over all PCs](docs/pools.md#tune-one-model):** it said "the model is not there" on every PC without a copy and ended. Now it starts the whole cluster for each try (chats at once, without a helper, pieces of a
   prompt, division of the layers; nothing that changes answers), writes the best into the model's entry of the pool file and goes on in slices with `--minutes`. A game on a helper ends the run without counting that try. Copies: `--copies` or the
   PCs' names, as before. The web page's job stops a running cluster for it and starts it again. Tried with stand-ins only, not on real PCs

@@ -95,7 +95,7 @@ def behind_the_door():
                    "command": "door --engine http://127.0.0.1:%d" % port, "time": time.time(), "engine": None}, f)
 
 
-# the ssh of the cluster's stand-in: a PC is free. With $STANDIN/playing somebody plays on the helper, once; then the game is over and the next slice works
+# the ssh of the cluster's stand-in: a PC is free. With $STANDIN/playing (the tune "fail-playing" makes it) somebody plays on the helper, once; then the game is over and the next slice works
 SSH = """#!/bin/sh
 while [ "$1" = -o ]; do shift 2; done
 if [ "$1" = me@gaming ] && [ -e "$STANDIN/playing" ]; then rm "$STANDIN/playing"; echo done > "$STANDIN/tune"; echo "busy: cs2"; exit 75; fi
@@ -177,6 +177,7 @@ def the_cluster():
     the_cluster_tests()
     the_cluster_is_interrupted()
     the_cluster_goes_wrong()
+    the_cluster_waits()
     the_cluster_switch()
 
 
@@ -220,8 +221,7 @@ def the_cluster_goes_wrong():
     code, out, ran = night_to_the_end()
     check("a slice that a game spoiled, as it says: no failure, the next slice comes", code == 0 and len(ran) == 2 and "a game was in the way: game    : cs2 on me@gaming" in out
           and "no failure" in out and "everything is tried" in out and cluster_up(), (ran, out))
-    tune("fail")
-    open(d + "/playing", "w").close()
+    tune("fail-playing")
     code, out, ran = night_to_the_end()
     check("a slice that did not work while somebody plays on a helper: no failure either", code == 0 and len(ran) == 2 and "a game was in the way: cs2 on me@gaming" in out and "everything is tried" in out and cluster_up(), (ran, out))
     tune("fail")
@@ -233,6 +233,22 @@ def the_cluster_goes_wrong():
     n = starts()
     code, out, ran = night_to_the_end()
     check("the model over the PCs does not start at the first try: all of the cluster starts anew", code == 0 and not os.path.exists(d + "/no-cluster") and starts() == n + 2 and cluster_up(), (out, state()))
+
+
+def the_cluster_waits():
+    tune("done")
+    log = d + "/state/pool-qwen.log"
+    with open(log, "a") as f:
+        f.write("game    : cs2 on me@gaming: it is left out until it is over\n")
+    n, slices = starts(), len(calls("tune"))
+    p = night("--quiet", "0.5")
+    time.sleep(3)
+    waited = (starts(), len(calls("tune")))
+    with open(log, "a") as f:
+        f.write("back    : me@gaming is free again\n")
+    out = p.communicate(timeout=120)[0]
+    check("the cluster goes without a helper: the tuning waits and does not stop the cluster; one slice once the helper is back",
+          waited == (n, slices) and p.returncode == 0 and "the tuning waits: cs2 on me@gaming" in out and len(calls("tune")) == slices + 1 and cluster_up(), (waited, (n, slices), out))
 
 
 def the_cluster_switch():
