@@ -214,6 +214,7 @@ def check(what, ok, *more):
 
 with tempfile.TemporaryDirectory() as d:
     def test(*args, out="/out", **env):
+        env = {"EMBED_MODEL": d + "/no-model", "DIET_EMBED": "", "Q4_BIN": d + "/no-llama", **env}  # not the files of this PC
         r = subprocess.run([sys.executable, ROOT + "/benchmarks/featuretest.py", *args], capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, FEATURETEST_DIR=d + out, FEATURETEST_PATIENCE="0.1", USERS_FILE=d + "/no-keys", FEATURETEST_LAUNCH="%s %s --stand-in" % (sys.executable, os.path.abspath(__file__)),
                                     FIELDTEST_LAUNCH="%s %s --stand-in" % (sys.executable, os.path.abspath(__file__)), **env))
@@ -246,6 +247,11 @@ with tempfile.TemporaryDirectory() as d:
           and (len(os.path.expanduser("~")) <= 5 or os.path.expanduser("~") not in everything))
     code, out, state = test("--only", "cluster,vision", RUSTING_VISION="")
     check("what is not on this PC is left out, with the way to get it", state.get("cluster") == "left out" and state.get("vision") in ("left out", "ok") and "--pc" in out and state.get("usual") == "ok", out)
+
+    with open(d + "/embed.gguf", "w") as f:
+        f.write("the model's file alone")
+    code, out, state = test("--only", "diet", out="/no-llama", EMBED_MODEL=d + "/embed.gguf")
+    check("the embedding model without llama.cpp: the diet finds passages by their words", code == 0 and state.get("diet") == "ok" and "llama build" in out, state, out)
 
     for fault, case, trace in (("nonsense", "usual", "simple questions"), ("cache", "long-prompt", "does not read it again"), ("thinking", "keep-thinking", "sees its earlier thinking"), ("drop", "drop-thinking", "while nobody asks"),
                                ("shelf", "shelf", "from the SSD"), ("endless", "endless", "could not go on"), ("rest", "rest", "leave the RAM"), ("loop-guard", "loop-guard", "in circles is noticed"),

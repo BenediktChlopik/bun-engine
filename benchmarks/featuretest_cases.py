@@ -284,9 +284,12 @@ def vision(t):
 # ---- the servers in front of the engine
 
 def diet(t):
-    embed = os.path.isfile(os.environ.get("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf") or bool(os.environ.get("DIET_EMBED"))
+    model = os.path.isfile(os.environ.get("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf")
+    built = os.access((os.environ.get("Q4_BIN") or ROOT + "/runs/llama.cpp/build/bin") + "/llama-server", os.X_OK)  # "embed" is llama.cpp's server
+    embed = (model and built) or bool(os.environ.get("DIET_EMBED"))
     if not embed:
-        t.told("the embedding model", "is not here, so passages are only found by their words (bin/bun-engine download embed)")
+        missing = "the model (bin/bun-engine download embed)" if not model else "llama.cpp (bin/bun-engine llama build)"
+        t.told("the embedding model", "cannot run without %s, so passages are only found by their words" % missing)
     budget, port = 6000, free_port()
     with t.engine(ctx=32768) as e:
         with t.program(["diet", "--url", "http://127.0.0.1:%d/v1" % e.port, "--port", str(port), "--budget", str(budget), "--db", t.path("memory.sqlite"), "--embed-port", str(free_port())]
