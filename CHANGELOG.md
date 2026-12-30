@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Checks on every push:** the GitHub Action `checks` runs the quick ones (`python3 tests/run_checks.py --quick`); "Run workflow" runs all of them.
 - **One table for the options of `rusting run`** (`scripts/launchers/rusting_table.py`): the parser, `-h`, the README's list of flags and the web page come from it. A new option shows up on the page by itself, and the page asks the launcher what does not go together. Same options, `-h` text and exclusions as before.
 - **The daily job follows llama.cpp and Strata again:** every new commit is tried with our patches, and comes as a pull request or, where a patch clashes, an issue.
 - **[Patch 53](RUSTING_PATCHES.md): IQ3 experts read 2 to 4 rows at once** (`--set STRATA_ROWS_IQ3=1`, off; `rusting tune` tries it). Same answers on the stand-in for the card. Not run: how fast it is on an RTX 3060 nobody knows.
