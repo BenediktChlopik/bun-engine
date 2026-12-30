@@ -32,11 +32,16 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      the fastest card. Without it (a game on it, no answer): this PC, as usual
        --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the cards). With helpers one number
                      for each, in the order of the layers: the --first one if given, this PC, the helpers in the order given, the other
-                     PC (--split 22,41,37). "--split lanes": the first PC gets as much as it can compute while all others compute,
+                     PC (--split 22,41,37; with --hand-over: the helpers, this PC, the other PC). "--split lanes": the first PC gets as much as it can compute while all others compute,
                      by the speed and the memory of the cards
        --chunk N     tokens of a prompt that a PC reads at once (512). While one PC reads a piece, the other reads the next one
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
+       --hand-over   the other PC loads all layers and writes alone, as fast as by itself; a prompt of 2048 tokens or more
+                     (STRATA_RPC_HANDOVER=N: of N) is read by all PCs at the same time, each its layers of another piece, and then their
+                     part of the window goes to the other PC once (patch 60). Make the other PC the one with the fastest card. It holds
+                     the whole model then, so a game there stops answers, and it is not watched for one. Not with --endless. Never run on
+                     real PCs
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
      DeepSeek:
@@ -95,6 +100,7 @@ def parser(deepseek):
         ap.add_argument("--split")
         ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--endless", action="store_true")
+        ap.add_argument("--hand-over", action="store_true")
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
     return ap
 
@@ -104,9 +110,10 @@ def there(a, line):
     return "cd %s && " % shlex.quote(a.repo) + NIX % (shlex.quote(line), line)
 
 
-def started(run):
-    """the line that starts the engine on the other PC. The requests come through SSH with the name of this PC, which the engine there must know (#46)"""
-    names = ["%s=%s" % x for x in rusting.network(os.environ.get("Q4_HOST") or "127.0.0.1").items()]
+def started(run, switches=()):
+    """the line that starts the engine on the other PC. The requests come through SSH with the name of this PC, which the engine there must know (#46).
+    SWITCHES: NAME=VALUE for that engine"""
+    names = ["%s=%s" % x for x in rusting.network(os.environ.get("Q4_HOST") or "127.0.0.1").items()] + list(switches)
     return "exec " + " ".join(map(shlex.quote, (["env"] + names if names else []) + run))
 
 
@@ -202,6 +209,33 @@ def lanes(cards, mib, layers=LAYERS):
     return parts + [100 - sum(parts)]
 
 
+def shares(a, use, said, order, cards, memory):
+    """--split, or the layers by "--split lanes" or by the speed of the cards, or None. CARDS, MEMORY: this PC, the helpers, the other PC;
+    ORDER: their numbers in the order of their layers"""
+    split = None if a.split == "lanes" else a.split
+    if not split and use and said.get("card"):
+        parts = lanes([cards[i] for i in order], [memory[i] for i in order]) if a.split == "lanes" else None
+        speeds = [gpu_speed(cards[i]) for i in order]
+        if not parts and all(speeds):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
+            parts = [round(100 * x / sum(speeds)) for x in speeds[:-1]]
+            parts.append(100 - sum(parts))
+        if parts:
+            split = ",".join(map(str, parts))
+            if a.helper:
+                where = ["here"] + ["on " + x for x in a.helper] + ["on " + a.other]
+                print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % (x, where[i], cards[i]) for x, i in zip(parts, order)), flush=True)
+            else:
+                print("layers  : %d %% here (%s), the rest there (%s); --split A,B sets it" % (parts[0], cards[0], cards[1]), flush=True)
+    return split
+
+
+def reading_order(order):
+    """ORDER (0: this PC, the last number: the other one) for --hand-over: the helpers first, this PC next to last. Everything a worker computes goes
+    through this PC's cable to the other one; last of the workers, this PC sends it twice as little to a helper (patch 60)"""
+    last = len(order) - 1
+    return [i for i in order if 0 < i < last] + [0, last]
+
+
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users < 1 or a.chunk < 64:
@@ -210,6 +244,8 @@ def qwen(a, use):
         rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
     if a.split and a.split != "lanes" and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
         rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
+    if a.hand_over and (a.endless or a.split == "lanes"):
+        rusting.die("--hand-over does not work with --endless, and \"--split lanes\" is for writing without it")
     others = [helper(a, pc) for pc in a.helper]
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     rusting.use_model(a.model)
@@ -231,24 +267,14 @@ def qwen(a, use):
                         % (name, x.other, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))))
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
     # the PCs in the order of their layers: 0 is this one, then the helpers, the last is the one with the files; --first puts a helper in front
-    names, where = ["this PC", *a.helper, a.other], ["here"] + ["on " + x for x in a.helper] + ["on " + a.other]
+    names = ["this PC", *a.helper, a.other]
     cards = [use[0][1] if use else "", *(t.get("card", "") for t in theirs), said.get("card", "")]
     memory = [use[0][2] if use else 0, *(t.get("mib", 0) for t in theirs), said.get("mib", 0)]
     first = 1 + a.helper.index(a.first) if a.first else 0
     order = [first] + [i for i in range(len(names)) if i != first]
-    split = None if a.split == "lanes" else a.split
-    if not split and use and said.get("card"):
-        parts = lanes([cards[i] for i in order], [memory[i] for i in order]) if a.split == "lanes" else None
-        speeds = [gpu_speed(cards[i]) for i in order]
-        if not parts and all(speeds):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
-            parts = [round(100 * x / sum(speeds)) for x in speeds[:-1]]
-            parts.append(100 - sum(parts))
-        if parts:
-            split = ",".join(map(str, parts))
-            if others:
-                print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % (x, where[i], cards[i]) for x, i in zip(parts, order)), flush=True)
-            else:
-                print("layers  : %d %% here (%s), the rest there (%s); --split A,B sets it" % (parts[0], cards[0], cards[1]), flush=True)
+    if a.hand_over:
+        order = reading_order(order)
+    split = shares(a, use, said, order, cards, memory)
     if not a.dry_run:
         placed([names[i] for i in order], [cards[i] for i in order], split)
     # all engines need the same --kv: what "rusting run" takes for the smallest of the cards and of the RAMs
@@ -276,7 +302,10 @@ def qwen(a, use):
     run += a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
-    script = first + there(a, started(run))
+    over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
+    if a.hand_over:
+        print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
+    script = first + there(a, started(run, over))
     return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "helpers": helpers,
             "ssh": ssh(a, script, True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"

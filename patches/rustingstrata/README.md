@@ -62,6 +62,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 57 | `STRATA_PF_HC=1`: in a prompt the streams are written, normed and rounded in one kernel start. The same bits. Checked on the simulated card only | ours; idea: Strata's `PF_FUSE_COMBINE_WRITE` (MIT) |
 | 58 | `STRATA_HC_BF16=1`: patch 30's fused stream read for BF16 stream matrices (GSQ-RCO files). The same bits. Checked on the simulated card only | ours; idea: Strata's `HC_UPMIX` (MIT) |
 | 59 | `STRATA_PLE_RAW=1`: a prompt's n-gram rows go to the card packed and are unpacked there. The same bits. Checked on the simulated card only | ours; idea: Strata's `PLE_COMPACT` (MIT) |
+| 60 | `STRATA_RPC_HANDOVER=1` (set by `cluster --rusting --hand-over`): with `--rpc` this machine loads all layers, the workers read long prompts with it as a pipeline and send back their state, and it writes alone. Protocol 10: every PC needs the same build. Checked on the simulated card only | ours |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
@@ -70,6 +71,6 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 CPU (`python3 tests/checks/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
-01 to 24 ran on a user's RTX 2060 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 59 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
+01 to 24 ran on a user's RTX 2060 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 60 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

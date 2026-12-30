@@ -1,0 +1,481 @@
+bun-engine: STRATA_RPC_HANDOVER=1 (N above 1: from N tokens on): with --rpc this machine loads all layers, reads a long prompt with the workers, and writes alone.
+
+One model over several PCs writes more slowly than its fastest card alone, because every token passes through all of them one after the other; but
+each of them holds only part of the experts, and their cards together read a prompt faster. With this switch the machine that has the answers loads
+every layer. A prompt of 2,048 tokens or more goes through the workers and this machine as a pipeline: each computes its layers of another piece at
+the same time (gpu_model/handover.rs). Before, the workers get the window's rows they do not hold and the recurrent state; after, their part of the
+window and state comes back (STATE_PUT, STATE_GET; protocol 10, so all machines need this build), and writing, short prompts, saved and parked chats
+work as on one machine. A lost worker ends the hand-over. Not with STRATA_ENDLESS or a control vector. Off unless set; `bin/bun-engine cluster
+--rusting PC --hand-over` sets it. Same answers as one machine on the simulated card; never run on two real PCs, no speed measured. Ours.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 3eed3f3..575a5aa 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -182,6 +182,7 @@ mod ahead;
+ mod loops;
+ pub mod pf_prof;
+ pub mod rpc;
++pub mod handover;
+ pub mod guess;
+ pub mod endless;
+ pub mod idle;
+@@ -1462,6 +1463,10 @@ pub struct GpuModel<'a> {
+     pub ngram: Option<crate::ngram::NgramDrafter>,
+     /// The layers of this part are `first..first + layers.len()`.
+     first: usize,
++    /// bun-engine, `STRATA_RPC_HANDOVER` (`handover.rs`): the workers that read long prompts with this model, and how many of
++    /// its layers they compute in the piece being read.
++    handover: Option<Box<handover::HandOver>>,
++    skip: usize,
+     /// The part on the next device of a model split by layers (`load_split`): this part's hidden state goes to it
+     /// through host memory, and the last part computes the logits. Public calls go to the first part.
+     next: Option<Box<GpuModel<'a>>>,
+@@ -2793,7 +2798,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, handover: None, skip: 0, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       endless: None, kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+diff --git a/src/gpu_model/handover.rs b/src/gpu_model/handover.rs
+new file mode 100644
+index 0000000..cf65800
+--- /dev/null
++++ b/src/gpu_model/handover.rs
+@@ -0,0 +1,284 @@
++//! bun-engine, `STRATA_RPC_HANDOVER` (patch 60): one model on several PCs that reads with all of them and writes on this one alone.
++//! This PC loads every layer. The workers of `--rpc` load their layers as before, but take part only while a long prompt is read:
++//! the pieces go through them like through a pipeline, each PC computing its own layers of another piece at the same time, and
++//! then the workers' part of the chat's state (K/V rows, pooled keys, recurrent state) comes back here. Writing, short prompts,
++//! drafts and saved states then work as on one PC.
++//!
++//! What a worker holds of a slot is remembered as one number for each block of `BLOCK` positions. Before a read the workers get
++//! the rows that differ from it, whatever changed them (another chat, a restored state, a reply written here), and the
++//! recurrent state.
++
++use super::rpc::{Body, Rd, Remote, Ticket, STATE, STATE_GET, STATE_PUT};
++use super::{GpuModel, Mixer, QSA_D, QSA_POOL, QSA_RING};
++use crate::backend::Buf;
++use anyhow::{ensure, Context};
++use std::collections::{HashMap, VecDeque};
++use std::ops::Range;
++
++/// Positions one number stands for.
++const BLOCK: usize = 512;
++/// Positions one message carries at most.
++const MESSAGE: usize = 8192;
++
++/// `STRATA_RPC_HANDOVER=N` (1: 2048): a prompt of N tokens or more is read with the workers.
++pub fn asked() -> Option<usize> {
++    let n = std::env::var("STRATA_RPC_HANDOVER").ok()?.trim().parse::<usize>().ok()?;
++    (n > 0).then_some(if n == 1 { 2048 } else { n })
++}
++
++/// The workers of a model that this PC holds whole.
++pub(super) struct HandOver {
++    remotes: Vec<Remote>,
++    /// Prompts shorter than this are read here alone.
++    min: usize,
++    /// (worker, slot): what the worker holds, a number and the positions it stands for, block by block.
++    have: HashMap<(usize, usize), Vec<(u64, usize)>>,
++}
++
++/// One buffer of a layer's state.
++struct Piece<'a> {
++    buf: &'a Buf,
++    /// Where the layer's part begins, and its bytes: of one unit of positions, or of the whole.
++    at: usize,
++    bytes: usize,
++    /// Positions a unit covers; 0: not by positions, always the whole.
++    per: usize,
++}
++
++impl Piece<'_> {
++    /// Where the positions `from..to` lie: offset and length.
++    fn span(&self, from: usize, to: usize) -> (usize, usize) {
++        if self.per == 0 { return (self.at, self.bytes); }
++        let (a, b) = (from / self.per, to.div_ceil(self.per));
++        (self.at + a * self.bytes, (b - a) * self.bytes)
++    }
++}
++
++/// A 64-bit number for `bytes` after `h`: enough to tell two rows of K/V apart, not a safeguard against anyone.
++fn mix(h: u64, bytes: &[u8]) -> u64 {
++    bytes.chunks(8).fold(h, |h, c| {
++        let mut w = [0u8; 8];
++        w[..c.len()].copy_from_slice(c);
++        (h.rotate_left(5) ^ u64::from_le_bytes(w)).wrapping_mul(0x517c_c1b7_2722_0a95)
++    })
++}
++
++impl GpuModel<'_> {
++    /// Keep the workers beside this model, which holds all layers: they read long prompts with it (`handover_read`).
++    pub fn set_hand_over(&mut self, remotes: Vec<(Remote, usize, usize)>, min: usize) {
++        // A worker's K/V rows are positions: no sliding window here either.
++        self.kv_window_on = false;
++        self.handover = Some(Box::new(HandOver { remotes: remotes.into_iter().map(|r| r.0).collect(), min, have: HashMap::new() }));
++    }
++
++    /// Whether the workers read this piece of a prompt with this PC.
++    pub(super) fn hand_over(&self, tokens: usize) -> bool {
++        self.handover.as_ref().is_some_and(|h| tokens >= h.min) && !self.pf_nested && self.next.is_none() && self.pf_mrope.is_none()
++            && self.rope_offset == 0 && self.endless.is_none() && !self.windowed(self.cur)
++    }
++
++    /// The buffers that hold the current slot's state of the layers `range`, in the same order on every PC.
++    fn state_pieces(&self, range: Range<usize>) -> anyhow::Result<Vec<Piece<'_>>> {
++        let c = &self.m.cfg;
++        let kv = c.n_head_kv * c.head_dim;
++        let (k, v) = (2 * self.gpu.kv_words(kv, c.head_dim), 2 * self.gpu.kv_words_v(kv, c.head_dim));
++        let whole = |buf| Piece { buf, at: 0, bytes: Buf::len(buf), per: 0 };
++        let mut out = vec![];
++        let mut ple = false;
++        for il in range {
++            let l = il.checked_sub(self.first).and_then(|i| self.layers.get(i)).with_context(|| format!("no layer {il} here"))?;
++            ple |= l.ple.is_some();
++            match &l.mixer {
++                Mixer::Delta { conv, s, .. } => out.extend([whole(&conv[self.cur]), whole(&s[self.cur])]),
++                Mixer::Attn { kc, vc, qsa, .. } => {
++                    out.push(Piece { buf: &kc[self.cur], at: 0, bytes: k, per: 1 });
++                    out.push(Piece { buf: &vc[self.cur], at: 0, bytes: v, per: 1 });
++                    if let (Some(a), Some(b)) = (qsa, &self.qsa) {
++                        out.push(Piece { buf: &a.pool[self.cur], at: 0, bytes: self.gpu.qsa_key_bytes() * QSA_D, per: QSA_POOL });
++                        out.push(Piece { buf: &b.ring[self.cur], at: a.ring as usize, bytes: 4 * QSA_RING, per: 0 });
++                    }
++                }
++            }
++        }
++        if ple { if let Some(r) = &self.ple_ring { out.push(whole(&r[self.cur].0)); } }
++        Ok(out)
++    }
++
++    /// The state of the layers `range` for the positions `from..to`; `fixed`: with what does not go by positions.
++    pub(super) fn state_get(&self, range: Range<usize>, from: usize, to: usize, fixed: bool) -> anyhow::Result<Vec<u8>> {
++        let mut out = vec![];
++        for p in self.state_pieces(range)? {
++            if p.per == 0 && !fixed { continue; }
++            let (at, n) = p.span(from, to);
++            ensure!(at + n <= p.buf.len(), "a state of {n} bytes at {at} in a buffer of {}", p.buf.len());
++            if n > 0 { out.extend(self.gpu.get::<u8>(p.buf, at, n)?); }
++        }
++        Ok(out)
++    }
++
++    /// Put back what `state_get` of another PC gave for the same layers and positions.
++    pub(super) fn state_put(&mut self, range: Range<usize>, from: usize, to: usize, fixed: bool, data: &[u8]) -> anyhow::Result<()> {
++        self.kv_reserve(to)?;
++        let mut rest = data;
++        for p in self.state_pieces(range)? {
++            if p.per == 0 && !fixed { continue; }
++            let (at, n) = p.span(from, to);
++            ensure!(n <= rest.len() && at + n <= p.buf.len(), "a state that does not fit: {n} bytes, {} left, buffer of {}", rest.len(), p.buf.len());
++            if n > 0 { self.gpu.put(&rest[..n], p.buf, at)?; }
++            rest = &rest[n..];
++        }
++        ensure!(rest.is_empty(), "{} bytes of state left over: the two PCs store the window differently", rest.len());
++        self.blocks_stale();
++        Ok(())
++    }
++
++    /// The number for the positions `from..to` of the layers `range`.
++    fn state_number(&self, range: Range<usize>, from: usize, to: usize) -> anyhow::Result<u64> {
++        Ok(mix(to as u64, &self.state_get(range, from, to, false)?))
++    }
++
++    /// Positions of the current slot that worker `w` holds as they are here, from the start, at most `pos`.
++    fn worker_has(&self, h: &HandOver, w: usize, pos: usize) -> anyhow::Result<usize> {
++        let mut same = 0;
++        for (i, &(number, n)) in h.have.get(&(w, self.cur)).map_or(&[][..], Vec::as_slice).iter().enumerate() {
++            let from = i * BLOCK;
++            if from != same || from + n > pos || self.state_number(h.remotes[w].range.clone(), from, from + n)? != number { break; }
++            same = from + n;
++        }
++        Ok(same)
++    }
++
++    /// Worker `w` holds the current slot up to `upto` as it is here; `from` positions of it were known already.
++    fn worker_holds(&self, h: &mut HandOver, w: usize, from: usize, upto: usize) -> anyhow::Result<()> {
++        let range = h.remotes[w].range.clone();
++        let have = h.have.entry((w, self.cur)).or_default();
++        have.truncate(from / BLOCK);
++        let mut at = have.len() * BLOCK;
++        while at < upto {
++            let n = BLOCK.min(upto - at);
++            have.push((self.state_number(range.clone(), at, at + n)?, n));
++            at += n;
++        }
++        Ok(())
++    }
++
++    /// Bring every worker to the current slot's position: the rows it does not hold, and the recurrent state.
++    fn hand_out(&mut self, h: &mut HandOver) -> anyhow::Result<Vec<usize>> {
++        let pos = self.pos;
++        let mut known = vec![];
++        for w in 0..h.remotes.len() {
++            let mut from = self.worker_has(h, w, pos)?;
++            known.push(from);
++            // Forgotten until the read is through: a worker that fails halfway holds anything.
++            let range = h.remotes[w].range.clone();
++            loop {
++                let to = pos.min(from + MESSAGE);
++                let fixed = to == pos;
++                let data = self.state_get(range.clone(), from, to, fixed)?;
++                h.remotes[w].send(STATE_PUT, &Body::new().u32(self.cur as u32).u64(from as u64).u64(to as u64).u8(fixed as u8).bytes(&data).0)?;
++                if fixed { break; }
++                from = to;
++            }
++        }
++        Ok(known)
++    }
++
++    /// Fetch what the workers computed of the positions `from..pos`, and remember that they hold it.
++    fn hand_in(&mut self, h: &mut HandOver, from: usize, known: &[usize]) -> anyhow::Result<()> {
++        let pos = self.pos;
++        for w in 0..h.remotes.len() {
++            let range = h.remotes[w].range.clone();
++            let mut at = from;
++            loop {
++                let to = pos.min(at + MESSAGE);
++                let fixed = to == pos;
++                let t = h.remotes[w].ask(STATE_GET, Body::new().u32(self.cur as u32).u64(at as u64).u64(to as u64).u8(fixed as u8).0)?;
++                let answer = h.remotes[w].take(t, STATE)?;
++                self.state_put(range.clone(), at, to, fixed, Rd(&answer).bytes()?)?;
++                if fixed { break; }
++                at = to;
++            }
++            self.worker_holds(h, w, known[w], pos)?;
++            h.remotes[w].tell(super::rpc::SETTLE, self.cur)?;
++        }
++        Ok(())
++    }
++
++    /// Read `tokens` in pieces of `chunk` with the workers. A lost worker ends the hand-over: this PC reads alone from then on.
++    pub(super) fn handover_read(&mut self, tokens: &[u32], chunk: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
++        let mut h = self.handover.take().context("no workers")?;
++        let slot = self.cur;
++        let mut asked: Vec<VecDeque<Vec<Ticket>>> = (0..h.remotes.len()).map(|_| VecDeque::new()).collect();
++        let read = self.pipeline(&mut h, &mut asked, tokens, chunk, between);
++        self.skip = 0;
++        self.mid_wave = false;
++        if let Err(e) = &read {
++            // What is still on its way is for nobody, and what the workers hold of this chat is unknown.
++            for (r, q) in h.remotes.iter_mut().zip(asked) { for t in q.into_iter().flatten() { r.forget(t); } }
++            h.have.retain(|&(_, s), _| s != slot);
++            if e.is::<super::rpc::WorkerLost>() {
++                crate::say!("hand-over: {e:#}. This PC reads alone from now on");
++                return read;
++            }
++        }
++        self.handover = Some(h);
++        read
++    }
++
++    /// Every PC computes its layers of another piece at the same time: worker 0 is `n` pieces ahead of this PC, the next one
++    /// `n - 1` pieces, and so on. The rows go from each to the next through this PC.
++    fn pipeline(&mut self, h: &mut HandOver, asked: &mut [VecDeque<Vec<Ticket>>], tokens: &[u32], chunk: usize,
++                between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
++        let (start, n, len) = (self.pos, h.remotes.len(), self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd);
++        let known = self.hand_out(h)?;
++        let pieces: Vec<&[u32]> = tokens.chunks(chunk).collect();
++        // The pieces each worker has been given, and the PLE input rows of each piece.
++        let (mut given, mut ple) = (vec![0; n], vec![]);
++        // Where this PC's own layers begin.
++        let own = h.remotes.last().context("no workers")?.range.end;
++        for i in 0..pieces.len() {
++            while given[0] < pieces.len() && given[0] <= i + n {
++                let (k, toks) = (given[0], pieces[given[0]]);
++                ple.push(if self.ple_ring.is_some() { self.m.ple_batch(&mut self.ple_prev, toks) } else { vec![] });
++                asked[0].push_back(h.remotes[0].ask_rows(false, self.cur, start + k * chunk, toks, &[], &ple[k])?);
++                given[0] += 1;
++            }
++            for w in 1..n {
++                while given[w] < pieces.len() && given[w] <= i + n - w {
++                    let (k, toks) = (given[w], pieces[given[w]]);
++                    let t = asked[w - 1].pop_front().context("hand-over: a piece is missing")?;
++                    let rows = h.remotes[w - 1].take_rows(&t, toks.len() * len)?;
++                    asked[w].push_back(h.remotes[w].ask_rows(false, self.cur, start + k * chunk, toks, &rows, &ple[k])?);
++                    given[w] += 1;
++                }
++            }
++            let toks = pieces[i];
++            let t = asked[n - 1].pop_front().context("hand-over: a piece is missing")?;
++            let rows = h.remotes[n - 1].take_rows(&t, toks.len() * len)?;
++            self.kv_room(toks.len())?;
++            self.skip = own;
++            self.prefill_chunk_to(toks, Some((&rows, &ple[i])), None, None, None)?;
++            self.skip = 0;
++            crate::term::prefilled(toks.len());
++            if i + 1 < pieces.len() {
++                // The state of the skipped layers is not here yet: no checkpoint of this position.
++                self.mid_wave = true;
++                self.between_kept(between)?;
++                self.mid_wave = false;
++            }
++        }
++        self.hand_in(h, start, &known)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn a_number_tells_rows_apart() {
++        let a = super::mix(8, &[1u8; 64]);
++        let mut b = [1u8; 64];
++        b[63] = 2;
++        assert_ne!(a, super::mix(8, &b));
++        assert_eq!(a, super::mix(8, &[1u8; 64]));
++    }
++}
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 1a4e846..0453f21 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -488,7 +488,10 @@ impl GpuModel<'_> {
+         });
+         self.lend_experts(true)?;
+         if let Some(cache) = self.cache.as_mut() { cache.choose_ram_set(); }
+-        let read = if self.pipe_ok(every, nchunks) {
++        // bun-engine: a long prompt of a model that hands over goes through the workers and this PC (`handover.rs`).
++        let read = if self.hand_over(tokens.len()) {
++            self.handover_read(tokens, chunk, between)
++        } else if self.pipe_ok(every, nchunks) {
+             self.prefill_pipelined(tokens, chunk)
+         } else {
+             let wave = if every == 0 && self.wave_ok().is_some() { self.pf.as_ref().map_or(1, |p| p.wave) } else { 1 };
+@@ -1268,7 +1271,8 @@ impl GpuModel<'_> {
+         let steered = self.cvec.is_some();
+         #[cfg(not(feature = "cvec"))]
+         let steered = false;
+-        for (il, ly) in self.layers.iter().enumerate().map(|(i, ly)| (self.first + i, ly)).chain(mtp.map(|mh| (c.n_layer, &mh.layer)))
++        // bun-engine: in a hand-over the workers computed the first `skip` layers of this piece.
++        for (il, ly) in self.layers.iter().enumerate().skip(self.skip).map(|(i, ly)| (self.first + i, ly)).chain(mtp.map(|mh| (c.n_layer, &mh.layer)))
+             .filter(|(il, _)| only.is_none_or(|o| o == *il)) {
+             if let Some(lp) = self.loops.as_ref().filter(|lp| il < c.n_layer && lp.at(il)) { lp.before(&**g, il, x, l.kept.map(at), t)?; }
+             let dense = file_dense.filter(|_| il < c.n_layer);
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 8a1613a..5e9c0e1 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -24,7 +24,7 @@ use std::ops::Range;
+ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+-pub const VERSION: u32 = 9;
++pub const VERSION: u32 = 10;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+@@ -78,6 +78,11 @@ pub const PARK: u8 = 29;
+ pub const PARKED: u8 = 30;
+ pub const UNPARK: u8 = 31;
+ pub const DROP: u8 = 32;
++/// bun-engine, `STRATA_RPC_HANDOVER` (`handover.rs`): write the state of a slot's layers for some positions (no answer), and send
++/// it (answered with STATE).
++pub const STATE_PUT: u8 = 33;
++pub const STATE_GET: u8 = 34;
++pub const STATE: u8 = 35;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -732,6 +737,17 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             Some((ROWS, Body::new().f32s(&gm.rpc_image(pos, &ids, &rows, &pe, &at)?).0))
+         }
+         SETTLE => { slot(g, &mut r)?.adapt_experts()?; None }
++        STATE_PUT => {
++            let gm = slot(g, &mut r)?;
++            let (from, to, fixed) = (r.u64()? as usize, r.u64()? as usize, r.u8()? != 0);
++            gm.rpc_state_put(from, to, fixed, r.bytes()?)?;
++            None
++        }
++        STATE_GET => {
++            let gm = slot(g, &mut r)?;
++            let (from, to, fixed) = (r.u64()? as usize, r.u64()? as usize, r.u8()? != 0);
++            Some((STATE, Body::new().bytes(&gm.rpc_state_get(from, to, fixed)?).0))
++        }
+         ENDLESS => { loaded(g)?.endless_part(true)?; Some((ENDLESS, vec![])) }
+         SQUEEZE => {
+             let gm = slot(g, &mut r)?;
+@@ -945,6 +961,23 @@ impl GpuModel<'_> {
+         Ok(())
+     }
+ 
++    /// bun-engine: a worker's part of a hand-over: the state of its layers as the main machine has it at position `to`.
++    fn rpc_state_put(&mut self, from: usize, to: usize, fixed: bool, data: &[u8]) -> anyhow::Result<()> {
++        ensure!(from <= to && to <= self.limit(), "state for positions {from}..{to} of a window of {}", self.ctx);
++        self.settle()?;
++        let range = self.first..self.first + self.layers.len();
++        self.state_put(range, from, to, fixed, data)?;
++        if fixed { self.pos = to; }
++        Ok(())
++    }
++
++    fn rpc_state_get(&mut self, from: usize, to: usize, fixed: bool) -> anyhow::Result<Vec<u8>> {
++        ensure!(from <= to && to <= self.pos, "state for positions {from}..{to} asked of a worker at {}", self.pos);
++        self.settle()?;
++        self.gpu.sync()?;
++        self.state_get(self.first..self.first + self.layers.len(), from, to, fixed)
++    }
++
+     /// The worker's forward of `nt` rows at `pos`, as `pass` runs a part before the last.
+     fn rpc_step(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
+         let nt = toks.len();
+diff --git a/src/main.rs b/src/main.rs
+index 0a24ea5..c2f02d4 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1229,7 +1229,9 @@ impl Engine {
+         };
+         // bun-engine: STRATA_PARALLEL_DRAFTS: the draft head loads beside several slots (`GpuModel::draft_step`).
+         // With workers (`--rpc`) several slots write without drafts: nobody has run the two together.
+-        let par_drafts = self.parallel > 1 && self.rpc.is_empty() && rusting_strata::gpu_model::parallel_drafts() && m.cfg.n_nextn > 0 && m.cfg.dflash.is_none() && m.draft_model.is_none();
++        // bun-engine: with a hand-over the workers take no part in writing.
++        let hand_over = rusting_strata::gpu_model::handover::asked().filter(|_| !self.rpc.is_empty());
++        let par_drafts = self.parallel > 1 && (self.rpc.is_empty() || hand_over.is_some()) && rusting_strata::gpu_model::parallel_drafts() && m.cfg.n_nextn > 0 && m.cfg.dflash.is_none() && m.draft_model.is_none();
+         let (notes, parallel, mtp) = if par_drafts {
+             let (_, parallel, _) = resolve_flags(true, self.parallel, 0, aux_heads)?;
+             let (notes, _, mtp) = resolve_flags(true, 1, self.mtp(), aux_heads)?;
+@@ -1275,7 +1277,17 @@ impl Engine {
+         } else {
+             anyhow::ensure!(!auto_given, "--chunk dynamic does not work with --rpc");
+             anyhow::ensure!(self.prompt_cache.is_none(), "--prompt-cache does not work with --rpc");
+-            self.rpc_load(m, &bk, k, ns)?
++            let loaded = self.rpc_load(m, &bk, k, ns)?;
++            // bun-engine: `STRATA_RPC_HANDOVER`: this PC loads all layers; the workers' ranges are what they read of a prompt.
++            if hand_over.is_some() {
++                anyhow::ensure!(bk.len() == 1, "STRATA_RPC_HANDOVER takes one card on this PC");
++                anyhow::ensure!(!rusting_strata::gpu_model::endless::asked(), "STRATA_RPC_HANDOVER does not work with STRATA_ENDLESS");
++                #[cfg(feature = "cvec")]
++                anyhow::ensure!(m.cvec_host().is_none(), "STRATA_RPC_HANDOVER does not work with a control vector");
++                (loaded.0, 0, None)
++            } else {
++                loaded
++            }
+         };
+         let mut auto = auto_given.then(|| (auto_min_chunk(self.ctx), auto_max_chunk().max(auto_min_chunk(self.ctx))));
+         let mut bk = Some(bk);
+@@ -1311,7 +1323,11 @@ impl Engine {
+             (true, None) => say!("prefill chunk: dynamic was dropped, this load runs a {} token chunk", g.pf_chunk()),
+             _ => {}
+         }
+-        if !remotes.is_empty() {
++        if let Some(min) = hand_over {
++            let line = remotes.iter().map(|(r, _, _)| format!("{}-{} on {}", r.range.start, r.range.end - 1, r.addr)).collect::<Vec<_>>().join(", ");
++            say!("hand-over: all layers on this PC; a prompt of {min} tokens or more is read with {line}");
++            g.set_hand_over(remotes, min);
++        } else if !remotes.is_empty() {
+             let line = remotes.iter().map(|(r, _, _)| format!("{}-{} on {}", r.range.start, r.range.end - 1, r.addr)).collect::<Vec<_>>().join(", ");
+             say!("layers {line}, {start}-{} on this machine", m.cfg.n_layer - 1);
+             let k = g.set_rpc(remotes);
+@@ -1329,7 +1345,7 @@ impl Engine {
+             g.ngram = Some(rusting_strata::ngram::NgramDrafter::new(ngram_cfg, tok.as_ref())?);
+         }
+         // bun-engine: without `STRATA_RPC_PARK` no host copies of saved states with --rpc, the workers cannot take them back.
+-        if !self.rpc.is_empty() && !rusting_strata::gpu_model::rpc_park() { self.cache_ram = 0; }
++        if !self.rpc.is_empty() && hand_over.is_none() && !rusting_strata::gpu_model::rpc_park() { self.cache_ram = 0; }
+         #[cfg(feature = "cvec")]
+         if let Some(host) = m.cvec_host() {
+             say!("control vector: {} ({})", host.summary, if host.default_on { "on" } else { "off" });

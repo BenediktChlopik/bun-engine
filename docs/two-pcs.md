@@ -123,6 +123,15 @@ bin/bun-engine start rusting --model abliterated
   **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. 
   **A game on a helper:** it is left out. The helper is watched as by [`share`](pools.md) (a game of Steam, Lutris or umu, `share play` or `share pause` there, a program with 1.5 GB of video memory); the cluster then starts anew
   without it, which takes as long as a start. When the game is over for two minutes and nobody is asking, it starts anew with it. A helper that does not answer is left out too.
+- <a id="hand-over"></a>**Read on all PCs, write on the fastest alone** (`--hand-over`, on the web page "Read together, write on the second PC"; [patch 60](../RUSTING_PATCHES.md)). Writing goes word by word through every PC, so
+  one model over several is slower at writing than the fastest card alone. With this option the other PC loads **all** layers: put the RTX 3060 there, as in `cluster --rusting me@gaming --helper me@laptop --hand-over`, started on the server.
+  A prompt of 2,048 tokens or more (`STRATA_RPC_HANDOVER=N` there: of N) goes through the PCs like through a pipeline, each computing its layers of another piece at the same time; then the other PCs' part of the window goes to it,
+  only the rows it does not have. Shorter prompts and every answer it handles alone.
+  **Expected, not measured:** reading at most the sum of the cards, about 1,600 tok/s from figures of one card each (RTX 3060 about 1,000 by its owner, GTX 1660 and RTX 2060 about 300 each); writing as on that PC alone
+  (others report 64 to 72 tok/s for an RTX 3060, with 29 GB of RAM). **Gigabit Ethernet caps it** (calculated): a piece of 512 tokens is 16 MB, two of them pass the server's cable each way with three PCs, about 1,800 tok/s.
+  The window goes over once per long prompt, about 1 s for 30,000 new tokens and 8 s for 256K. A game on a helper works as before: the cluster starts anew without it.
+  **That PC needs the model's files on its own disk and is needed for every answer: a game on it is not watched, stop the cluster before playing.** Not with `--endless`.
+  Checked on a simulated card only, **never run on real PCs**.
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
