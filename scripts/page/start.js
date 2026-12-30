@@ -9,6 +9,7 @@ function paint() {
   paintJepa();
   paintMore();
   paintAgents();
+  paintProfile();
   paintSeveral();
   paintSide();
 }

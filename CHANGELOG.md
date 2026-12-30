@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Settings page, one profile at a time:** with agents, the page has a "Profile" to pick. **Global** is how Qwen4 starts and the default, exactly as before. Pick an agent and its settings (instructions, thinking, sampling, limits, tools) open there as on the page Agents; the agent keeps the rest from Global. How the engine starts (window, cards, speed) is the same for all, so it stays with Global. The page Agents has a "Settings page" button for each agent. Checked on the page in a DOM (jsdom); not in a browser.
 - **On by default:** one switch on the web page, "Tune and test while nobody asks" ("nightshift on|off"). In quiet times it tunes until everything is tried, then runs idletest, fieldtest and featuretest, once for each commit; a request ends it and the server starts. Not run
 - **[`bun-engine idletest`](docs/benchmarking.md#what-stays-unused):** watches a running model without asking it anything and reports the card power, video memory, CPU, RAM, disk and network that nobody uses; `idletest pool` does it on every PC of the pool and counts how many work at once. Tried with stand-ins only
 - On the web page's Tools every server and command says what it is, not only in a tooltip

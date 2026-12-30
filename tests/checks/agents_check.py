@@ -194,5 +194,11 @@ with tempfile.TemporaryDirectory() as d:
     shown = json.loads(cli("status", "--json")[1])["pool"]
     check("removed; status --json has the agents for the page", "own" not in file() and [x["name"] for x in shown["agents"]] == list(file()) and shown["agents"][0]["state"] == "pool is off" and shown["people"] == [])
 
+# ---- the Settings page: a profile to pick, Global (how Qwen4 starts) or an agent with its own settings
+html = web.page()
+check("the Settings page has a profile to pick and a place for an agent's settings", 'id="profilepick"' in html and 'id="agentsettings"' in html and "function paintProfile" in html)
+check("... an agent's form is the one of the Agents page, and its settings are written by the same command", html.count("function agentForm") == 1 and 'run(cmd("pool agent"), [agent], { options })' in html)
+check("... Global keeps the settings as they were: they are hidden for an agent, not removed", "#settingspage.agentview > :is(#find, #cats, #settings, #whatruns)" in html and 'id="settings"' in html)
+
 print("%d failed" % failed)
 sys.exit(1 if failed else 0)
