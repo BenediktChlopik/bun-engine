@@ -348,7 +348,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("model", "abliterated", Q4_MODELS="/m")
     check("model NAME: the file that \"run --model NAME\" would load, for the other PC of a cluster", code == 0 and out.strip() == abl, out)
     code, out = rusting("run", "--deepseek", "--model", "abliterated", "--dry-run")
-    check("--model is Qwen4's", code != 0 and "not with --deepseek or --muse" in out, out)
+    check("--model is Qwen4's", code != 0 and "not with --deepseek, --muse or --other" in out, out)
     code, out = rusting("tune", "--dry-run", "--model", "abliterated", Q4_MODELS="/m")
     check("tune --model: every try runs that file", code == 0 and "rusting run --model abliterated" in out, out)
     code, out = rusting("run", "--bridge", "--mtp", "0")
