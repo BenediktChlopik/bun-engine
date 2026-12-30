@@ -103,7 +103,7 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The page on a phone, three views of it: Qwen4 writes at 29 tok/s; the list of pages; the settings by category](media/web-ui.png)
+![The page on a phone, four views of it: Qwen4 writes at 29 tok/s; the list of pages; the settings for speed, with drafts from your own project; the tab "Our switches"](media/web-ui.png)
 
 *Example data: a stand-in for the engine and made-up cards, not a real run. The numbers are invented.*
 
