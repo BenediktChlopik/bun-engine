@@ -3,13 +3,16 @@ writes a standard port as a number (tests/checks/ports_check.py looks). All of t
 ENGINE = 8080  # one model: start muse | qwen | rusting | bantam | cluster | ternary | fpga, "serve" and its gate, cluster --rusting
 EMBED = 8081   # embeddings; also the second server of "dual"
 SPEAK = 8082   # text to speech
+VOICE = 8083   # the page to talk with the model
 DIET = 8088    # the server that shortens chats in front of an engine
 WEB = 8090     # the web page
 AHEAD = 8091   # rusting ahead, the server that reads ahead in front of an engine
 DOOR = 8092    # the front door: holds requests while the engine behind it starts
+VOICE_LAN = 8443  # the same for the phone, over https (start voice --lan)
 SHARE = 8100   # this PC's card for the pool of another PC
 POOL = 8000    # the pool: several models behind one address
 WORKER = 50052  # one model on two PCs: the worker (llama.cpp's RPC, RustingStrata's rpc-worker), reached through SSH or a trusted LAN
 
-ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "share": SHARE, "pool": POOL, "worker": WORKER}
+ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN,
+       "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "share": SHARE, "pool": POOL, "worker": WORKER}
 assert len(set(ALL.values())) == len(ALL), "two servers with the same standard port"

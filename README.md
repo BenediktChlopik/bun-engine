@@ -48,7 +48,7 @@
 | Chats put aside | 2 GB of RAM at most | 2 GB at most | 2 GB at most |
 | Always | earlier thinking is not read again, a program that hangs up leaves the queue, going in circles is counted | the same | the same |
 
-**Sizes and ports:** Qwen4 28 GB, Muse 11.7 GB, both together with the builds about 50 GB of SSD. Chat on port 8080, pool 8000, embeddings 8081, speech 8082, context diet 8088, web page 8090; all on this PC only unless you open them.
+**Sizes and ports:** Qwen4 28 GB, Muse 11.7 GB, both together with the builds about 50 GB of SSD. Chat on port 8080, pool 8000, embeddings 8081, speech 8082, voice 8083, context diet 8088, web page 8090; all on this PC only unless you open them.
 
 ## 🧩 Pick your setup
 
@@ -78,6 +78,7 @@ All run as `bin/bun-engine <command>`.
 | Guesses from your own project (Strata) | `strata lookup build`, `strata run --lookup /your/project` | [docs](docs/lookup.md) |
 | Search in your own files | `download embed`, `start embed` | [embeddings](docs/extras.md#embeddings-for-search-in-your-own-files) |
 | Text to speech | `speak setup`, `download neutts`, `start speak` | [speech](docs/extras.md#speech-text-to-speech) |
+| **Talk with the model** by microphone, also from the phone; the card stays free | `voice setup`, `download voice`, `start voice` | [voice](docs/extras.md#talk-with-the-model-voice) |
 | Fewer refusals | `start qwen --model abliterated` | [file](docs/two-pcs.md#abliterated) |
 | A coding adapter (LoRA) | `lora` | [docs](docs/lora.md) |
 | Two Qwen4 work on one task | `pool talk "TOPIC" --task` | [how](docs/pools.md#two-qwen4-talk-with-each-other) |

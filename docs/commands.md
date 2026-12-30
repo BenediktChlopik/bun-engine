@@ -1,6 +1,6 @@
 # Commands and the web page
 
-Seven commands cover everyday use; `MODEL` is `qwen`, `muse`, `embed`, `speak`, `aitherzeal` or a GGUF file. The older commands still work
+Seven commands cover everyday use; `MODEL` is `qwen`, `muse`, `embed`, `speak`, `voice`, `aitherzeal` or a GGUF file. The older commands still work
 (`bin/bun-engine help --all`). The engines behind them have run on users' cards, the web page and the pool only with stand-ins.
 
 ```bash
@@ -55,6 +55,7 @@ bun-engine bench                  # tok/s of the running server
 | `fpga` | 8080 | bun-engine's own engine, on FPGA boards or the CPU ([the fourth engine](fpga.md#fpga-the-fourth-engine)) | `fpga build`, its model |
 | `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
+| `voice` | 8083 | [talk with the model](extras.md#talk-with-the-model-voice) by microphone; hears and speaks on the processor | `voice setup`, `download voice`, a model that runs |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](long-chats.md#context-diet)) | `llama build`, `download embed`, a model that runs |
 | `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)); [preserved thinking per chat](long-chats.md#preserve-per-chat) | nothing; the engine may come later |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
@@ -226,7 +227,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`. `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](commands.md#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there |
+| `start muse\|qwen\|rusting\|bantam\|cluster\|ternary\|fpga\|embed\|speak\|voice [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`, `voice` (`--lan`). `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](commands.md#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there |
 | `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](pools.md#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |

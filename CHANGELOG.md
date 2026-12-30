@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[Talk with the model](docs/extras.md#talk-with-the-model-voice):** `start voice` is a page with a microphone, also for the phone (`--lan`); you can interrupt the answer. Hearing (Parakeet) and speaking (Piper, German) run on the processor, so the card stays with the
+  chat model ([#92](https://github.com/BenediktChlopik/bun-engine/issues/92)). Tried in a browser with a synthetic voice and a stand-in model; not on a user's PC or with a real microphone.
 - **Open work from all documents is in issues now:** [#84](https://github.com/BenediktChlopik/bun-engine/issues/84) to [#91](https://github.com/BenediktChlopik/bun-engine/issues/91) are new, #62, #71 and #73 got more points. `docs/agent-tasks.md` is [#85](https://github.com/BenediktChlopik/bun-engine/issues/85).
 - **[Where the hardware still has free time](https://github.com/BenediktChlopik/bun-engine/issues/83) is an issue now,** no longer in `docs/speed.md`.
 - **The plan is now GitHub issues:** 95 open points in 20 issues, [#81](https://github.com/BenediktChlopik/bun-engine/issues/81) lists them in order; `docs/plan.md` is gone. What was there to look up moved: [measuring on your own PC](docs/fieldtest.md), [JEPA](docs/jepa.md), [which engine `start` takes](docs/commands.md#which-engine-start-takes), [estimates for the new FPGA core](docs/new-fpga-core.md#estimates).

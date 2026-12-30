@@ -20,7 +20,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 **Not tested by us:** any real card, real boards, accepted `--mtp` guesses, a real network.
 
 ```bash
-for t in binaries diet tune users bench quality_bench measure fieldtest featuretest rusting rusting_cluster qwen4_files rusting_kernels read_ahead door preserve later night ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools chats demand pool_tune share cli jobs logs hugging_face qwen4_page lora stepjepa jepa_vla talk speak glimmer15 hardware expert_groups math size; do python3 tests/checks/${t}_check.py; done   # no model, GPU or board
+for t in binaries diet tune users bench quality_bench measure fieldtest featuretest rusting rusting_cluster qwen4_files rusting_kernels read_ahead door preserve later night ports tune_ram load server_day embed spec_matrix cache_sim dual strata lookup board luckyspec muse_plan pools chats demand pool_tune share cli jobs logs hugging_face qwen4_page lora stepjepa jepa_vla talk speak voice glimmer15 hardware expert_groups math size; do python3 tests/checks/${t}_check.py; done   # no model, GPU or board
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
 python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 50); "rest": chats that leave the RAM (51)

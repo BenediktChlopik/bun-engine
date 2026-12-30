@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk with Qwen4</title>
+<style>
+:root { --ground: #10172b; --raised: #1a2442; --field: #0c1222; --line: #2f3c60; --text: #e8ecf8; --dim: #a3aeca; --green: #6ee7a8; --onmain: #07301b; --blue: #8ab4ff; --bad: #ff9a94; }
+@media (prefers-color-scheme: light) { :root { --ground: #e9edf7; --raised: #fff; --field: #f7f9fd; --line: #c3cde2; --text: #16203a; --dim: #515d7c; --green: #0d7a47; --onmain: #fff; --blue: #1f55c8; --bad: #b3261e; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 17px/1.45 system-ui, sans-serif; height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+header, main, footer { width: 100%; max-width: 44rem; margin: 0 auto; padding: 12px 16px; }
+h1 { font: 700 1.05rem ui-monospace, "DejaVu Sans Mono", monospace; margin: 0; }
+p { margin: 0; }
+.dim { color: var(--dim); font-size: .9rem; }
+#error { color: var(--bad); }
+main { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.said { padding: 10px 14px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.user { align-self: flex-end; border: 1px solid var(--line); }
+.assistant { align-self: flex-start; background: var(--raised); }
+footer { display: grid; gap: 10px; }
+button, input { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 8px; min-height: 48px; padding: 6px 14px; min-width: 0; }
+button { cursor: pointer; }
+#talk { background: var(--green); border-color: var(--green); color: var(--onmain); font-weight: 650; min-height: 60px; }
+#talk[aria-pressed=true] { background: transparent; color: var(--text); border-color: var(--green); }
+#level { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+#level i { display: block; height: 100%; width: 0; background: var(--blue); }
+form { display: flex; gap: 8px; }
+form input { flex: 1; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>bun-engine voice</h1>
+  <p class="dim" id="state">looking for the model ...</p>
+</header>
+<main id="said" aria-live="polite"></main>
+<footer>
+  <p id="error" role="alert" hidden></p>
+  <div id="level" hidden><i></i></div>
+  <button id="talk" aria-pressed="false">Start talking</button>
+  <form id="typed"><input id="text" autocomplete="off" placeholder="or type" aria-label="Type a message"><button>Send</button></form>
+  <button id="clear">New talk</button>
+</footer>
+<script src="voice.js"></script>
+</body>
+</html>

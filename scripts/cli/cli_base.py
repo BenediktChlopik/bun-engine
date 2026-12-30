@@ -71,6 +71,8 @@ SERVERS = {
               "help": "embeddings; options as for \"bun-engine embed\""},
     "speak": {"run": ["speak"], "port": ports.SPEAK, "path": "/v1/audio/speech", "options": "--language de",
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
+    "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "options": "--lan",
+              "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU, in German; options as for \"bun-engine voice\""},
     "pool": {"port": ports.POOL, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
     "share": {"run": ["share", "run"], "port": ports.SHARE, "path": "/v1", "gpu": True, "options": "--engine strata",
               "help": "this PC's card for the pool of another PC, only while no game or other program here needs it (\"bun-engine help share\")"},

@@ -37,6 +37,7 @@ vision           pictures for "start rusting": Qwen4's image reader (614 MB, che
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
+voice                                   the ear and the German voice of "voice" (555 MB)
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
 muse, muse-dflash    Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
 muse-ternary, muse-q4k    all-ternary (8.8 GB, much lower quality) / Q4_K for the boards (15.7 GB)
@@ -69,6 +70,9 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 (bun-engine rusting -h: every option)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
+    "voice": """bun-engine voice setup | measure, start voice [--engine URL] [--voice auto|thorsten|neutts] [--language de] [--lan] [--rest MINUTES]
+talk with the model that runs: a page with the microphone at http://127.0.0.1:8083. Hearing (Parakeet) and speaking (Thorsten, or the voices of "speak") run on
+the CPU and take nothing of the card. --lan: for the phone, too, over https. First: "voice setup", "download voice" (bun-engine voice -h)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
     "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
@@ -148,7 +152,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
   bun-engine jepa                 everything about JEPA here
 
-MODEL: qwen, muse, embed, speak, aitherzeal or a GGUF file.
+MODEL: qwen, muse, embed, speak, voice, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
 "bun-engine help --all": the older commands, which still work."""

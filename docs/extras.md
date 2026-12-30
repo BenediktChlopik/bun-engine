@@ -105,3 +105,28 @@ On NixOS run these inside `nix-shell`: the package's libraries need what the she
   voice after the next start. Recordings stay out of git.
 - **Japanese** needs `download neutts-japanese` (107 MB).
 - **Beside the chat model:** run `bin/bun-engine bench` once alone and once during `speak measure --repeat 20` to see what speaking costs it.
+
+## Talk with the model (voice)
+
+`voice` is a page with one button: speak, and the running model answers aloud. Speaking while it answers interrupts it. Hearing and speaking both run
+on the **processor**, so the card stays with the chat model, also a 6 GB one ([#92](https://github.com/BenediktChlopik/bun-engine/issues/92)).
+It hears with [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (25 languages, CC-BY-4.0) and speaks German with the
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voice Thorsten (CC0; Piper itself is GPL-3 and is installed, not part of this repo).
+
+```bash
+bin/bun-engine voice setup       # its own Python environment in runs/voice (Python 3.11 or newer)
+bin/bun-engine download voice    # ask first: 555 MB, checked by SHA-256
+bin/bun-engine start qwen        # the model that answers
+bin/bun-engine start voice       # http://127.0.0.1:8083/ ; for the phone: start voice --lan
+bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measure/voice.md
+```
+
+- **Phone:** a browser gives the microphone only to the PC itself or over https. `--lan` opens https on port 8443 with a certificate of this PC (the
+  browser warns once) and prints an address with a key. Open it only in a network you trust.
+- **Languages:** Thorsten speaks German. For others: `--language en --voice neutts` with `start speak` running.
+- **Memory:** about 1.1 GB of RAM while it listens; after 10 quiet minutes (`--rest`) the recognition leaves the RAM.
+- **For other programs:** `POST /v1/audio/transcriptions` and `POST /v1/audio/speech` (`wav`, `pcm`), on this PC.
+- **Measured** on a 2-core cloud processor, with a synthetic voice as the microphone and a stand-in as the model: a sentence of 4 s is heard in
+  0.7 s and spoken in 0.4 s, first sound about 1 s after the pause of 0.8 s that ends your turn, plus the model's time. **Not tried** on your PCs, with a real
+  microphone, in a room with echo, or beside a model that writes.
+
