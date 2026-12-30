@@ -124,7 +124,8 @@ with tempfile.TemporaryDirectory() as d:
     base = dict(os.environ, PATH=d + ":" + os.environ["PATH"], RUSTING_DIR=d + "/state", RUSTING_BIN=d + "/engine", TUNE_VMSTAT=d + "/no-vmstat",
                 RUSTING_MODEL=d + "/model.gguf", CUDA_PATH="", RUSTING_SRC=d + "/source")
     os.mkdir(d + "/source")
-    base.pop("Q4_HOST", None)
+    for name in ("Q4_HOST", "Q4_MODELS", "QUANT_NAME"):  # settings of this PC, as its start-tuned.sh exports them
+        base.pop(name, None)
     base["TUNE_HEAD_START"] = "0.1"
     with open(d + "/jepa.py", "w") as f:  # in place of hours of training
         f.write("import sys\nprint('JEPA', *sys.argv[1:])\nopen(sys.argv[-1], 'w').write('{}')\n")

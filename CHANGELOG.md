@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **`rusting_check` passes with `QUANT_NAME` or `Q4_MODELS` set** (#95), as a tuned start exports them.
 - **`featuretest` runs on a PC that shares its model in the network** (`Q4_HOST`, #95): `diet` and `door` stopped there for want of keys. Its servers listen on this PC only now.
 - **`cli_check` passes on a PC with a graphics card** (#95): it no longer asks this PC for its cards.
 - **Tests say what is missing** (#95): without SymPy `math_check` is skipped, without `clang++` the stand-in card names the package; a `clang++-N` is found too.
