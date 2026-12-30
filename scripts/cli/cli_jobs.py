@@ -36,7 +36,7 @@ JOBS = {
     "arm": {"lane": "work", "title": "Running the simulated arm", "words": ["research_notes/jepa_vla/jepa_vla.py", "all", "--out", "runs/jepa_vla"]},
     "talk": {"lane": "talk", "title": "Two models talk: {0}", "words": ["pool", "talk", "{name}"], "name": True, "options": True},
     "talkcheck": {"lane": "talk", "title": "Checking whether the vectors are understood", "words": ["pool", "talk", "--check"]},
-    "night": {"lane": "night", "title": "Tuning while nobody asks", "words": ["night", "--server", "{server}"], "needs": "door"},
+    "night": {"lane": "night", "title": "Tuning and testing while nobody asks", "words": ["night", "--tests", "--server", "{server}", "--door", "http://127.0.0.1:{door}"], "needs": "door"},
     "later": {"lane": "later", "title": "Doing the tasks for later", "words": ["later", "run", "--stay"], "needs": "door"},
 }
 QWEN = ("qwen", "rusting")  # the servers that are Qwen4 on RustingStrata
@@ -82,7 +82,7 @@ def steps_of(kind, name, extra, restart):
         die("Qwen4 has to run for this: bun-engine start qwen")
     if needs == "door" and not alive("door"):
         die("this needs the front door before Qwen4: bun-engine start door")
-    given = {"server": server, "port": (load(server) or {}).get("port") if server else "", "name": name}
+    given = {"server": server, "port": (load(server) or {}).get("port") if server else "", "name": name, "door": (load("door") or {}).get("port")}
     words = [w.format(**given) for w in JOBS[kind]["words"]] + extra
     if needs != "card":
         return [{"words": words}]
@@ -92,6 +92,46 @@ def steps_of(kind, name, extra, restart):
     if not restart or busy != [server]:
         die("this needs the card for itself, and %s runs. Stop it first%s" % (", ".join(busy), ", or add --restart: then it is stopped and started again afterwards" if busy == [server] else ""))
     return [{"words": ["stop", server]}, {"words": words}, {"words": start_again(server), "always": True}]
+
+
+# The quiet hours: one switch for tuning and testing, on until somebody says off (runs/cli/nightshift.off), and one whole run for each state of the repository
+def nightshift_on():
+    return not os.path.exists(STATE + "/nightshift.off")
+
+
+def switch_nightshift(on):
+    os.makedirs(STATE, exist_ok=True)
+    if not on:
+        open(STATE + "/nightshift.off", "w").close()
+        return
+    for name in ("nightshift.off", "nightshift.tried"):  # switched on again: also what did not work is tried once more
+        if os.path.exists(STATE + "/" + name):
+            os.remove(STATE + "/" + name)
+
+
+def nightshift_runs():
+    return bool(alive(job_name("night")))
+
+
+def nightshift_tried():
+    """True: the run of this commit was through, or did not work"""
+    try:
+        with open(STATE + "/nightshift.tried") as f:
+            done = f.read().strip()
+    except OSError:
+        return False
+    return done == subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def start_nightshift():
+    """starts it if it is on, due, and Qwen4 runs behind the front door; says nothing otherwise: it is asked every minute"""
+    server = qwen_running()
+    if not nightshift_on() or not server or not alive("door") or nightshift_runs() or nightshift_tried():
+        return
+    steps = steps_of("night", server, [], False)
+    if subprocess.run([sys.executable, TOOL] + steps[0]["words"] + ["--dry-run"], stdin=subprocess.DEVNULL, capture_output=True).returncode:
+        return  # not an engine that the night shift knows how to start again, or the door leads elsewhere
+    start_job("night", JOBS["night"]["title"], steps)
 
 
 def start_job(kind, title, steps, watch=(), total=0):

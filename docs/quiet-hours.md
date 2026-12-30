@@ -1,6 +1,6 @@
 # Using the quiet hours: front door, later, night
 
-For the time in which [nobody asks](https://github.com/BenediktChlopik/bun-engine/issues/83): three tools, and [what the engine does by itself](#quiet-times). None of the tools starts by itself. **They were checked with stand-in servers only, not with an engine or a card.**
+For the time in which [nobody asks](https://github.com/BenediktChlopik/bun-engine/issues/83): three tools, and [what the engine does by itself](#quiet-times). Only the [night shift](#the-night-shift-tuning-and-tests-while-nobody-asks) starts by itself, from the web page, while its switch is on. **They were checked with stand-in servers only, not with an engine or a card.**
 
 ## The front door: an address that is always there
 
@@ -51,11 +51,24 @@ bin/bun-engine later show 1
 - `later run` needs the front door, with your programs behind it. It ends when the list is done; `--stay` waits for new tasks.
 - The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.
 
-## The night shift: tuning while nobody asks
+## The night shift: tuning and tests while nobody asks
+
+On the web page's **Tools** there is one switch, **Tune and test while nobody asks**. It is **on until you turn it off**. While it is on and Qwen4 runs behind the front
+door, the page's server starts the night shift by itself (it looks every minute):
+
+1. After 30 quiet minutes: tuning, 20 minutes at a time, until everything is tried.
+2. [`idletest`](benchmarking.md#what-stays-unused) watches the running server for 10 minutes.
+3. In quiet times, with the server stopped: [`fieldtest`](fieldtest.md), then `featuretest`. Together many hours.
+
+A request ends what runs and the server starts again. A test goes on the next time where it stopped; the step or case that ran begins anew, and some take hours.
+The whole run happens once for each commit: after an update it is due again. Reports: `runs/idletest/`, `runs/fieldtest/`, `runs/featuretest/`. Nothing is sent anywhere.
+
+The same switch in a terminal: `bin/bun-engine nightshift` (shows it), `nightshift off`, `nightshift on`. **Stop** on the running job turns it off too.
 
 ```bash
 bin/bun-engine night --dry-run      # only says what it would stop and start
-bin/bun-engine night                # stays in this terminal; Ctrl-C ends it
+bin/bun-engine night                # tuning only; stays in this terminal, Ctrl-C ends it
+bin/bun-engine night --tests        # tuning and the tests, as the switch does
 ```
 
 After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, and starts the server again with the same options. The next slice goes on where this one stopped, until everything is tried.
@@ -64,7 +77,7 @@ After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, an
 - **The server comes back whatever happens:** after an error, Ctrl-C or `kill`. After `kill -9` or a power cut the next `night` starts it.
 - **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](long-chats.md#chats-on-the-ssd), or [`--smooth`](#quiet-times), keeps them on the SSD.
 - A program that uses port 8080 itself, past the door, finds nobody there during a slice.
-- Only for Qwen4 on RustingStrata, started with `start qwen`. It never starts with the PC.
+- Only for Qwen4 on RustingStrata, started with `start qwen`. Without the web page's server nothing starts by itself.
 
 <a id="quiet-times"></a>
 ## In the engine itself: requests in between, a warm start, chats that leave the RAM

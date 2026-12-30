@@ -31,6 +31,10 @@ OUT = os.environ.get("FIELDTEST_DIR") or ROOT + "/runs/fieldtest"
 TOOL = shlex.split(os.environ.get("FIELDTEST_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace it
 WINDOW, FILL = "262144", "22500"  # the project's window; the prompt of the figures so far (issues #23, #39, #45)
 KEEP = 80  # lines of a step's output in the report
+sys.path[:0] = [ROOT + "/scripts"]
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+from cli_base import ON_GPU  # noqa: E402  the servers that hold the card
+from tune import free_port  # noqa: E402
 
 
 def steps(extra):
@@ -41,6 +45,7 @@ def steps(extra):
         window = tuple(extra[i:i + 2])
         del extra[i:i + 2]
     behind = ["--"] + extra if extra else []
+    port = ("--port", str(free_port()))  # not the standard one: there the front door would take this server for yours
     measure = lambda what, only, *more: ["measure", what, *more, "--only", only, "--fill", FILL]
     return [
         dict(name="pc", what="what this PC is and what holds it down", minutes=1, commands=[["hardware"]], optional=True),
@@ -49,7 +54,7 @@ def steps(extra):
         dict(name="usual", what="RustingStrata as it starts by itself, behind a new prompt", minutes=10, commands=[measure("rusting", "=mtp 1", *window) + behind], report="rusting"),
         dict(name="strata", what="Strata on the same prompt (only if it is set up)", minutes=10, commands=[measure("qwen", "=strata")], report="qwen", optional=True),
         dict(name="load", what="how busy card, CPU and SSD are; is the SSD read during a prompt?", minutes=8,
-             commands=[["start", "rusting", *window, *extra], ["rusting", "load", "--fill", "30000"]], after=["stop", "rusting"]),
+             commands=[["start", "rusting", *port, *window, *extra], ["rusting", "load", *port, "--fill", "30000"]], after=["stop", "rusting"]),
         dict(name="tune", what="the fastest settings", minutes=50, commands=[["rusting", "tune", "--quick", "--no-report", *(window if window[1] != WINDOW else ()), *extra]], long=True),
         dict(name="check", what="does the tuned engine give the same answers?", minutes=8, commands=[["rusting", "check"]], long=True, needs="tune"),
         dict(name="tuned", what="the tuned engine behind the same prompt", minutes=10, commands=[measure("rusting", "=tuned", *window) + behind], report="rusting", long=True, needs="tune")]
@@ -77,7 +82,7 @@ def running():
         services = json.loads(r.stdout)["services"]
     except (ValueError, KeyError):
         return []
-    return [n for n, x in services.items() if n != "web" and x.get("state") in ("loading", "ready")]
+    return [n for n, x in services.items() if n in ON_GPU and x.get("state") in ("loading", "ready")]
 
 
 def run(command, env, keep):

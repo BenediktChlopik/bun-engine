@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **On by default:** one switch on the web page, "Tune and test while nobody asks" ("nightshift on|off"). In quiet times it tunes until everything is tried, then runs idletest, fieldtest and featuretest, once for each commit; a request ends it and the server starts. Not run
 - **[`bun-engine idletest`](docs/benchmarking.md#what-stays-unused):** watches a running model without asking it anything and reports the card power, video memory, CPU, RAM, disk and network that nobody uses; `idletest pool` does it on every PC of the pool and counts how many work at once. Tried with stand-ins only
 - On the web page's Tools every server and command says what it is, not only in a tooltip
 - The web page's Models also lists Muse, voice, speak, embeddings, DeepSeek and the other models that RustingStrata runs, with Get and Start; "start other FILE.gguf" ("rusting run --other") starts one of those, never tried here

@@ -238,6 +238,14 @@ def handler(key, lan=False):
     return type("Handler", (Handler,), {"key": key, "lan": lan})
 
 
+def nightshift():
+    """every minute: the night shift starts if its switch is on and it is due. The tool decides; most times there is nothing to do"""
+    while True:
+        time.sleep(float(os.environ.get("NIGHT_MINUTE", 60)))
+        with ONE_AT_A_TIME:
+            subprocess.run(CLI + ["nightshift", "auto"], stdin=subprocess.DEVNULL, capture_output=True)
+
+
 def follow_updates(stamp):
     """after an update of this file the server starts again as the same process, so "bun-engine status" and "stop" still find it"""
     seen = stamp
@@ -284,6 +292,7 @@ def main():
     if a.state:  # what is to start with the PC; the tool knows whether that was done already. A process of its own: it goes on if this one ends
         subprocess.Popen(CLI + ["autostart", "run"], stdin=subprocess.DEVNULL, start_new_session=True)
     threading.Thread(target=follow_updates, args=(os.stat(SELF).st_mtime_ns,), daemon=True).start()
+    threading.Thread(target=nightshift, daemon=True).start()
     server.serve_forever()
 
 

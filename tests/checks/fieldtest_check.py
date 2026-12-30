@@ -4,6 +4,7 @@
 usage: python3 tests/checks/fieldtest_check.py"""
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -48,7 +49,7 @@ with tempfile.TemporaryDirectory() as d:
         r = subprocess.run([sys.executable, ROOT + "/benchmarks/fieldtest.py", *args], capture_output=True, text=True, timeout=120,
                            env=dict(os.environ, STANDIN=d, FIELDTEST_DIR=d + "/out", FIELDTEST_LAUNCH="%s %s --stand-in" % (sys.executable, os.path.abspath(__file__)), **env))
         with open(d + "/calls") as f:
-            return r.returncode, r.stdout + r.stderr, [" ".join(json.loads(x)) for x in f]
+            return r.returncode, r.stdout + r.stderr, [re.sub(r" --port \d+", "", " ".join(json.loads(x))) for x in f]  # a free port of each run
 
     def text():
         with open(d + "/out/REPORT.md") as f:

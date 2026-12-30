@@ -5,7 +5,7 @@ import shlex
 from cli_base import alive, die, say
 from cli_build import need_submodule
 from cli_fetch import models
-from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, run_job, start_job, steps_of, stop_job
+from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
 from cli_jepa import jepa_overview
 from cli_qwen4 import EXTRAS
 from cli_table import arg, command, opt
@@ -74,7 +74,24 @@ def job_start(names, got, extra):
 def job_stop(names, got, extra):
     if names[0] not in LANES:
         die("job stop what? %s" % ", ".join(LANES))
+    if names[0] == "night" and nightshift_runs():
+        switch_nightshift(False)  # or it would start again a minute later
     stop_job(names[0])
+
+
+@command("nightshift", "tune, then test, while nobody asks: on unless you say off; auto: starts it if it is due (the web page does that)",
+         args=[arg("WHAT", hint="on | off | auto", required=False)], own=True)
+def nightshift(names, got, extra):
+    what = names[0] if names else ""
+    if what not in ("", "on", "off", "auto"):
+        die("nightshift on | off | auto")
+    if what == "auto":
+        return start_nightshift()
+    if what:
+        switch_nightshift(what == "on")
+        if what == "off" and nightshift_runs():
+            stop_job("night")
+    say("nightshift: %s%s" % ("on" if nightshift_on() else "off", ", running (bun-engine job)" if nightshift_runs() else ""))
 
 
 @command("job run", "a job's own process; \"job start\" starts it", args=[arg("LANE")], web=False)

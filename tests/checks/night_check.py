@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/servers/night.py with the real "bun-engine start" and the real front door, and a stand-in for the engine and for "rusting tune": the slice begins only in quiet times, a request
-ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". No engine, no model, no card."""
+ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". The same for "--tests". No engine, no model, no card."""
 import json
 import os
 import shlex
@@ -41,7 +41,7 @@ def night(*words):
 def calls(word=None):
     try:
         with open(d + "/calls") as f:
-            return [c for c in map(json.loads, f) if word is None or c["argv"][1] == word]
+            return [c for c in map(json.loads, f) if word is None or word in c["argv"][:2]]
     except FileNotFoundError:
         return []
 
@@ -69,7 +69,7 @@ def child():
 
 
 OPTIONS = ["--ctx", "8192", "--", "--note", "two words"]
-gate = subprocess.Popen(TOOL + ["door", "--port", str(front), "--engine", "http://127.0.0.1:%d" % port], stdout=subprocess.DEVNULL, env=env)
+gate = subprocess.Popen(TOOL + ["door", "--port", str(front), "--engine", "http://127.0.0.1:%d" % port], stdout=subprocess.DEVNULL, env=env, start_new_session=True)
 try:
     until(lambda: D.Quiet("http://127.0.0.1:%d" % front).ask())
     tune("slice")
@@ -150,7 +150,83 @@ try:
     with open("/proc/%d/status" % pid) as f:
         ignored = int(next(x for x in f if x.startswith("SigIgn:")).split()[1], 16)
     check("the server that comes back can be stopped as any other", not ignored & (1 << signal.SIGINT - 1 | 1 << signal.SIGTERM - 1 | 1 << signal.SIGHUP - 1) and tool("stop", "qwen").returncode == 0 and not runs(pid))
+
+    # --- the tests instead of the tuning
+    check("(the server again)", tool("start", "qwen", "--port", str(port), *OPTIONS, QUANT_NAME="UD-X").returncode == 0 and up())
+    first = calls("run")[-1]
+    r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
+    check("--tests --dry-run names the tuning and then the tests, in order", r.returncode == 0 and '"rusting tune --minutes 20"' in r.stdout and '"idletest" while the server runs, then "fieldtest", then "featuretest"' in r.stdout, r.stdout + r.stderr)
+    ran = lambda n: [c["argv"] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
+    tune("done")
+    n = len(calls())
+    out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
+    check("--tests: first the tuning, then idletest beside the running server, then fieldtest and featuretest, then the server comes back and the night ends",
+          ran(n) == [["rusting", "tune", "--minutes", "20"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"]] and "tuning and tests are through" in out and up()
+          and calls("run")[-1]["argv"] == first["argv"], (ran(n), out))
+    tune("findings")
+    out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
+    check("a test that ends with failed cases is through, the next one runs", out.count("with problems that its report names") == 2 and "tuning and tests are through" in out and up(), out)
+    tune("broken")
+    n = len(calls())
+    p = night("--tests", "--quiet", "0.5")
+    out = p.communicate(timeout=60)[0]
+    check("a test that does not get to its end: said with its last lines, the second is not started, the server runs", p.returncode != 0 and "the test failed" in out and "no model" in out
+          and ["featuretest"] not in ran(n) and up(), out)
+    tune("long-test")
+    if os.path.exists(d + "/child"):
+        os.remove(d + "/child")
+    n = len(calls("fieldtest"))
+    p = night("--tests", "--quiet", "0.5")
+    until(lambda: len(calls("fieldtest")) > n and os.path.exists(d + "/child"), 20)
+    engine = child()
+    t, got = aside(ask, front, {"messages": []})
+    t.join(30)
+    check("somebody asks during a test: the test and its engine end, the server starts, the request is answered", got and got[0][0] == 200 and b"hello" in got[0][2] and not runs(calls("fieldtest")[-1]["pid"]) and not runs(engine), got)
+    p.send_signal(signal.SIGINT)
+    p.communicate(timeout=60)
+    check("... and Ctrl-C ends the night, the server runs", p.returncode == 130 and up())
+
+    # --- the switch: on until somebody says off; the web page asks every minute with "nightshift auto"
+    def job():
+        return json.loads(tool("status", "--json").stdout)["jobs"].get("night") or {}
+
+    def due():
+        r = tool("nightshift", "auto")
+        return r, job().get("state") == "running"
+
+    def behind_the_door():
+        """what "start door" writes down; the door of this check leads to another port than the usual one, which "start door" cannot say"""
+        with open("/proc/%d/stat" % gate.pid) as f, open("/proc/sys/kernel/random/boot_id") as b:
+            start, boot = int(f.read().rsplit(") ", 1)[1].split()[19]), b.read().strip()
+        with open(d + "/state/door.json", "w") as f:
+            json.dump({"pid": gate.pid, "start": start, "boot": boot, "port": front, "url": "http://127.0.0.1:%d/v1" % front, "command": "door", "time": time.time(), "engine": None}, f)
+
+    tune("done")
+    os.remove(d + "/state/nightshift.tried")
+    check("the switch is on without anybody touching it", tool("nightshift").stdout.startswith("nightshift: on") and json.loads(tool("status", "--json").stdout)["nightshift"] is True)
+    r, started = due()
+    check("without the front door before Qwen4 nothing starts, and nothing is said", r.returncode == 0 and not r.stdout and not started, r.stdout + r.stderr)
+    behind_the_door()
+    tool("nightshift", "off")
+    r, started = due()
+    check("switched off: nothing starts", not started and json.loads(tool("status", "--json").stdout)["nightshift"] is False, r.stdout + r.stderr)
+    tool("nightshift", "on")
+    r, started = due()
+    check("switched on: it starts by itself", started, r.stdout + r.stderr)
+    r, started = due()
+    check("... once, not again while it runs", started and r.returncode == 0 and not r.stdout, r.stdout + r.stderr)
+    r = tool("job", "stop", "night")
+    check("\"Stop\" on the job turns the switch off, the server runs", tool("nightshift").stdout.startswith("nightshift: off") and job().get("state") != "running" and until(up, 30), r.stdout + r.stderr)
+    tool("nightshift", "on")
+    due()
+    until(lambda: os.path.exists(d + "/state/nightshift.tried"), 120)
+    check("through: not started again for the same commit", until(lambda: job().get("state") != "running", 30) and not due()[1], job())
+    tool("nightshift", "on")
+    check("... switched on again, it is", due()[1], job())
+    tool("nightshift", "off")
+    check("switched off while it runs: it ends, the server runs", job().get("state") != "running" and until(up, 30), job())
 finally:
+    tool("job", "stop", "night")
     tool("stop", "qwen")
     gate.terminate()
     gate.wait()

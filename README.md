@@ -70,7 +70,7 @@ All run as `bin/bun-engine <command>`.
 | A gaming PC's RTX 3060 helps while nobody plays | there `start share`, here `pool remote qwen ADDRESS` | [how](docs/two-pcs.md#the-gaming-pc-helps-while-nobody-plays) |
 | Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit) |
 | A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](docs/long-chats.md#preserved-thinking), [circles](docs/long-chats.md#replies-that-go-in-circles) |
-| Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night` | [quiet hours](docs/quiet-hours.md) |
+| Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night`, `nightshift` | [quiet hours](docs/quiet-hours.md) |
 | The model's earlier thinking kept or dropped, chat by chat | `start door`, then `#preserve off` in the chat, or `preserve off` | [how](docs/long-chats.md#preserve-per-chat) |
 | Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](docs/long-chats.md#chats-on-the-ssd) |
 | **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [in the engine itself](docs/quiet-hours.md#quiet-times) |
@@ -245,7 +245,7 @@ diet         --on X --url URL --budget X --share X --port N --db X --no-embed --
 door         --port N --engine URL --wait X --preserve X
 preserve     --door URL
 later        --file X --tokens N --quiet X --stay --door URL
-night        --quiet X --minutes N --server X --door URL --dry-run
+night        --tests --quiet X --minutes N --server X --door URL --dry-run
 embed        --gpu N --port N
 speak        --port N --language X --voice NAME --threads N --repeat N
 voice        --port N --engine URL --model X --voice X --language X --lan --lan-port N --rest MIN

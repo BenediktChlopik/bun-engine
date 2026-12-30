@@ -141,7 +141,7 @@ def program(argv):
         with open(folder + "/tune") as f:
             what = f.read().strip()
         with open(folder + "/rusting/tune-state.json", "w") as f:
-            json.dump({"done": what == "done"}, f)
+            json.dump({"done": what not in ("slice", "fail", "long")}, f)
         print("stand-in: tune does " + what, flush=True)
         if what == "fail":
             sys.exit("no model")
@@ -151,6 +151,23 @@ def program(argv):
             with open(folder + "/child", "w") as f:
                 f.write(str(child.pid))
             signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.3), sys.exit(130)))
+            time.sleep(600)
+        time.sleep(0.5)
+        return
+    if argv[0] == "idletest":
+        time.sleep(0.3)
+        return
+    if argv[0] in ("fieldtest", "featuretest"):  # "night --tests": $STANDIN/tune says "done", "findings", "broken" or "long-test"
+        with open(folder + "/tune") as f:
+            what = f.read().strip()
+        if what == "broken":
+            sys.exit("no model")
+        if what == "findings":
+            sys.exit("not measured: tune" if argv[0] == "fieldtest" else "FAILED: door")
+        if what == "long-test":
+            import subprocess
+            with open(folder + "/child", "w") as f:
+                f.write(str(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"]).pid))
             time.sleep(600)
         time.sleep(0.5)
         return

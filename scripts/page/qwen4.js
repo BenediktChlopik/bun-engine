@@ -442,6 +442,9 @@ function buildBeside() {
   $("beside").append(...spec.qwen4.beside.map(b => {
     const act = el("div", { className: "line" }), node = el("div", { className: "file" }, el("span", {}, b.label, el("small", { textContent: b.help })), act);
     b.update = () => {
+      if (b.switch) return redraw(act, [state.nightshift, (state.jobs.night || {}).state], () => el("label", { className: "toggle" },
+        el("input", { type: "checkbox", aria: { role: "switch" }, checked: state.nightshift, onchange: e => run(cmd(b.switch), [e.target.checked ? "on" : "off"]) }),
+        el("span", { textContent: !state.nightshift ? "Off" : (state.jobs.night || {}).state === "running" ? "On, running" : "On" })));
       const jobNow = b.job && Object.entries(state.jobs).find(([, j]) => j.kind === b.job && j.state === "running"), on = b.server ? runs(state.services[b.server]) : Boolean(jobNow);
       const extra = b.needs && !state.qwen4.extras[b.needs] ? spec.qwen4.extras[b.needs] : null, ready = b.once && b.needs && !extra;
       redraw(act, [on, extra, ready, jobNow && jobNow[0]], () => extra && b.server ? getExtra(extra, true) : ready ? el("span", { className: "dim", textContent: "Ready" })
