@@ -15,6 +15,7 @@ that is only an address in the pool file is asked and can be given a build, but 
 
 Used through SSH on the other PC:  binaries.py here ENGINE | give ENGINE | take ENGINE
 """
+import gzip
 import hashlib
 import json
 import os
@@ -192,7 +193,8 @@ def pack(name, stream):
     e = ENGINES[name]
     files = sorted(x for x in os.listdir(e["folder"]) if x != NOTE and (os.path.isfile(e["folder"] + "/" + x) or os.path.islink(e["folder"] + "/" + x))) \
         if e["whole"] else [e["program"]]
-    with tarfile.open(fileobj=stream, mode="w|gz", compresslevel=1) as t:
+    # gzip by hand: tarfile takes compresslevel for a stream only from Python 3.12 on, Debian 12 has 3.11
+    with gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=1) as z, tarfile.open(fileobj=z, mode="w|") as t:
         for x in files + [NOTE]:
             t.add(e["folder"] + "/" + x, arcname=x, recursive=False)
 
