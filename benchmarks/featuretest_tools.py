@@ -56,7 +56,8 @@ class Program:
             f.write("$ %s\n" % shlex.join(command))
             f.flush()
             self.start = f.tell()
-            self.p = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=dict(os.environ, **(env or {})))
+            self.p = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                                      env={**os.environ, "Q4_HOST": "127.0.0.1", **(env or {})})  # a test is for this PC: nothing opens to the network
 
     def said(self):
         """what it wrote since it was started"""

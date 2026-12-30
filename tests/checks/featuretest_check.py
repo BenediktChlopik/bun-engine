@@ -253,6 +253,9 @@ with tempfile.TemporaryDirectory() as d:
     code, out, state = test("--only", "diet", out="/no-llama", EMBED_MODEL=d + "/embed.gguf")
     check("the embedding model without llama.cpp: the diet finds passages by their words", code == 0 and state.get("diet") == "ok" and "llama build" in out, state, out)
 
+    code, out, state = test("--only", "diet,door", out="/shared", Q4_HOST="0.0.0.0")
+    check("a PC that shares its model in the network: the test's own servers stay on this PC and run", code == 0 and [state.get(x) for x in ("diet", "door")] == ["ok", "ok"], state, out)
+
     for fault, case, trace in (("nonsense", "usual", "simple questions"), ("cache", "long-prompt", "does not read it again"), ("thinking", "keep-thinking", "sees its earlier thinking"), ("drop", "drop-thinking", "while nobody asks"),
                                ("shelf", "shelf", "from the SSD"), ("endless", "endless", "could not go on"), ("rest", "rest", "leave the RAM"), ("loop-guard", "loop-guard", "in circles is noticed"),
                                ("several", "several", "somebody else"), ("queue", "several", "does not wait"), ("start", "usual", "ended by itself")):
