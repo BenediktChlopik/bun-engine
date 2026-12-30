@@ -131,6 +131,16 @@ def same_point(rows):
     return sorted(((at, n, s) for at, (n, s) in seen.items() if n >= 3), key=lambda x: -x[2])
 
 
+def dropped(rows):
+    """[requests, seconds] of long reads with nothing known although the log had a chat of nearly that size before: the engine had most likely dropped it"""
+    before, found = [], []
+    for r in rows:
+        if not r["cached"] and r["read_s"] >= LONG and any(0.8 * r["prompt"] <= p <= r["prompt"] for p in before):
+            found.append(r["read_s"])
+        before.append(r["prompt"])
+    return [len(found), sum(found)]
+
+
 def figures(rows):
     """the day in numbers"""
     reading, writing = sum(r["read_s"] for r in rows), sum(r["write_s"] for r in rows)
@@ -145,7 +155,7 @@ def figures(rows):
     wrote = [r for r in rows if r["out"] >= 200 and r["write_s"] > 0]
     return {"requests": len(rows), "seconds": reading + writing, "reading_s": reading, "writing_s": writing, "sent": sent, "cached": cached,
             "read": sum(r["read"] for r in rows), "written": sum(r["out"] for r in rows), "sizes": sizes,
-            "long": {"requests": len(long), "seconds": sum(r["read_s"] for r in long),
+            "long": {"requests": len(long), "seconds": sum(r["read_s"] for r in long), "dropped": dropped(rows),
                      "nothing_known": [len([r for r in long if r["cached"] == 0]), sum(r["read_s"] for r in long if r["cached"] == 0)],
                      "part_known": [len([r for r in long if r["cached"] > 0]), sum(r["read_s"] for r in long if r["cached"] > 0)]},
             "cut": {"requests": len(cut), "seconds": sum(r["read_s"] for r in cut), "read": sum(r["read"] for r in cut)},
@@ -176,6 +186,10 @@ def report(f):
     if lg["requests"]:
         out.append("long     : %d reads of %d s and more took %.0f %% of the reading, %.0f %% of all the time" % (lg["requests"], LONG, share(lg["seconds"]), 100 * lg["seconds"] / f["seconds"]))
         out.append("           nothing known  %3d reads, %s   (a new chat, a restart, or a chat that the engine had dropped)" % (lg["nothing_known"][0], minutes(lg["nothing_known"][1])))
+        if lg.get("dropped", [0])[0]:
+            out.append("           of those       %3d reads, %s   had a chat of nearly that size before: dropped by the engine (or a restart), most likely. A dropped\n"
+                       "           chat stays with more RAM for chats put aside (--cache-ram MB, about 500 MB for 100,000 tokens at --kv q4) or fewer --parallel"
+                       % (lg["dropped"][0], minutes(lg["dropped"][1])))
         out.append("           a part known   %3d reads, %s   (the chat came back changed, or its last try was ended early)" % (lg["part_known"][0], minutes(lg["part_known"][1])))
     if f.get("pauses"):
         p, hours = f["pauses"], lambda s: "%.1f h" % (s / 3600) if s >= 5400 else minutes(s)

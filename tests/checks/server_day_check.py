@@ -48,6 +48,12 @@ rows = server_day.requests(RUSTING)
 f = server_day.figures(rows)
 check("RustingStrata: its lines are read too, the reading time from tokens and speed", len(rows) == 3 and abs(rows[0]["read_s"] - 16355 / 447.0) < 1e-6 and rows[1]["read"] == 2782 and rows[0]["write_s"] == 18.45, rows)
 check("RustingStrata: a request that its program ended counts as ended, without a time", f["cut"]["requests"] == 1 and f["cut"]["read"] == 12288 and f["cut"]["seconds"] == 0, f["cut"])
+AGAIN = """done: key=- model=qwen4 prompt=60000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
+done: key=- model=qwen4 prompt=30000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
+done: key=- model=qwen4 prompt=61000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
+"""
+f3 = server_day.figures(server_day.requests(AGAIN))
+check("a long read of a chat that was there before counts as dropped, a new one does not", f3["long"]["dropped"][0] == 1 and "of those" in "\n".join(server_day.report(f3)), f3["long"])
 CIRCLES = """request 7: loop guard: calls: "read" came 3 times in a row, with the same result
 request 7: loop guard: a repeated tool call was refused 1 times
 request 8: loop guard: thinking loops at token 4096 (period 61, nearly the same): closed; answer loops at token 1024 (period 1, exact): ended; thinking 3840+ tok, words of doubt 4.2 in 1000, last 2048 11.0, entropy 0.31, last 512 x0.40
