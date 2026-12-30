@@ -193,7 +193,7 @@ cluster, llama run --ctx N --port N --main DEV --rpc HOST:PORT --mtp --dflash --
                    --vram DEV=MIB --board-layers N --experts X --cpu-share F --cache-cpu-share F --miss-share F
                    --users N --dry-run
 llama tune         those of cluster, and --tokens N
-cluster --rusting PC    --model NAME --ctx N --users N --port N --main N --layers N --split X --kv X --chunk N
+cluster --rusting PC    --helper PC --model NAME --ctx N --users N --port N --main N --layers N --split X --kv X --chunk N
                         --endless --repo DIR --dir DIR --copy X --download --yes --dry-run
 cluster --deepseek PC   --dir DIR --dry-run
 run          --quant Q --ctx N --port N --mtp --dflash --dry-run

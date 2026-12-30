@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One model on two PCs with RustingStrata, started from the PC without the model files.
+"""One model on two or more PCs with RustingStrata, started from the PC without the model files.
 
 usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (the file of "rusting run"; --model NAME: another one)
        bin/bun-engine cluster --deepseek [USER@]OTHER_PC [options]      DeepSeek V4.1 Flash ("bin/bun-engine download deepseek" there)
@@ -14,6 +14,11 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --ctx N       window of a chat in tokens (Qwen4 262144, DeepSeek 32768)   --dry-run  only show the commands, ask the other PC nothing
        -- OPTIONS    after all of these: more options for "rusting run" on the other PC, such as --set NAME=VALUE
      Qwen4:
+       --helper [USER@]PC   one more PC that computes layers in the middle, between this PC's and the other one's; give it once for each.
+                     It needs this repository in --repo and the model's files on its own disk (--download fetches them there, after asking).
+                     Never run: not on real PCs, and the engine itself with two workers and Qwen4 is untested. Only the first worker,
+                     this PC, computes while the other PC does; the helpers compute one after the other while both wait. With helpers,
+                     one chat does not compute a guessed token ahead (patch 38). Measure with and without
        --model NAME  another file than UD-IQ3_XXS, as "rusting run --model" takes it: a quant of Unsloth, or "abliterated" (Qwen4 that
                      refuses less, by SC117: a GSQ-RCO IQ3_XXS file of 15.5 GB, which leaves both PCs more RAM)
        --download    fetch that file on the other PC first if it is not there ("bin/bun-engine download NAME" through SSH; it asks before,
@@ -21,7 +26,8 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --users N     chats at once (2), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
-       --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the two cards)
+       --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the cards). With helpers one number
+                     for each: this PC, the helpers in the order given, the other PC (--split 22,41,37)
        --chunk N     tokens of a prompt that a PC reads at once (512). While one PC reads a piece, the other reads the next one
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
@@ -70,6 +76,7 @@ def parser(deepseek):
     if deepseek:
         ap.add_argument("--layers", type=int, choices=(1, 2, 8, 14, 20))
     else:
+        ap.add_argument("--helper", action="append", default=[], metavar="[USER@]PC")
         ap.add_argument("--users", type=int, default=2)
         ap.add_argument("--model")
         ap.add_argument("--download", action="store_true")
@@ -92,14 +99,27 @@ def started(run):
     return "exec " + " ".join(map(shlex.quote, (["env"] + names if names else []) + run))
 
 
-def ssh(a, script, forward):
-    ports = ["-R", "127.0.0.1:%d:127.0.0.1:%d" % (PORT, PORT), "-L", "%s:%d:127.0.0.1:%d" % (os.environ.get("Q4_HOST") or "127.0.0.1", a.port, a.port)]
+def ssh(a, script, forward, workers=1):
+    """forward: the connection that runs the engine there; it reaches the WORKERS of this PC (ports PORT, PORT+1, ...) and hands the API back"""
+    ports = [x for n in range(workers) for x in ("-R", "127.0.0.1:%d:127.0.0.1:%d" % (PORT + n, PORT + n))]
+    ports += ["-L", "%s:%d:127.0.0.1:%d" % (os.environ.get("Q4_HOST") or "127.0.0.1", a.port, a.port)]
     return ["ssh", *(["-tt", "-o", "ExitOnForwardFailure=yes", *ports] if forward else ["-o", "BatchMode=yes"]), "-o", "ServerAliveInterval=15", a.other, script]
 
 
+def tunnel(pc, port, script):
+    """the connection to a helper: it runs the worker there, which this PC reaches at PORT"""
+    return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:127.0.0.1:%d" % (port, PORT),
+            "-o", "ServerAliveInterval=15", pc, script]
+
+
+def helper(a, pc):
+    """the same questions and downloads for a helper as for the other PC: A with PC in its place"""
+    return argparse.Namespace(**dict(vars(a), other=pc))
+
+
 def ask(a):
-    """what the other PC says about itself: {"commit", "model", "card": its name, "mib": of its memory, "ram": GiB}"""
-    line = ("echo commit=$(git rev-parse HEAD); echo model=$(bin/bun-engine rusting model%s); " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
+    """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}"""
+    line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
             "python3 scripts/binaries.py here rusting 2>/dev/null; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
@@ -109,7 +129,8 @@ def ask(a):
         rusting.die("the other PC did not answer within 10 minutes")
     said = dict(x.strip().split("=", 1) for x in r.stdout.splitlines() if "=" in x)
     if r.returncode or not said.get("model"):
-        rusting.die("the other PC does not answer as expected: does \"ssh %s true\" ask for nothing, and is this repository in %s there (--repo)?" % (a.other, a.repo))
+        rusting.die("%s does not answer as expected: does \"ssh %s true\" ask for nothing, and is this repository in %s there (--repo)?"
+                    % ("the helper " + a.other if a.other in getattr(a, "helper", ()) else "the other PC", a.other, a.repo))
     name, _, mib = said.get("card", "").rpartition(", ")
     said.update(card=name, mib=int(mib) if mib.strip().isdigit() else 0, ram=int(said["ram"]) / 2**20 if said.get("ram", "").isdigit() else 0)
     return said
@@ -141,32 +162,60 @@ def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users < 1 or a.chunk < 64:
         rusting.die("--users is 1 or more, --chunk 64 or more")
+    if any(x.startswith("-") for x in a.helper) or len(set(a.helper + [a.other])) != len(a.helper) + 1:
+        rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
+    if a.split and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
+        rusting.die("--split with %d helper(s) is %d numbers: this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
+    others = [helper(a, pc) for pc in a.helper]
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     rusting.use_model(a.model)
     if a.download:
-        fetch_there(a)
+        for x in [a] + others:
+            fetch_there(x)
     said = {} if a.dry_run else ask(a)
-    if said.get("commit") and said["commit"] != commit():
-        print("warning : the other PC has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (said["commit"][:7], commit()[:7]), flush=True)
-    if said.get("build"):  # the engine is compiled on one of the two
-        binaries.two("%s:%s" % (a.other, a.repo), binaries.answer("build=" + said["build"]))
+    theirs = [{} if a.dry_run else ask(x) for x in others]  # the helpers
+    for pc, t in [("the other PC", said)] + [(x.other, t) for x, t in zip(others, theirs)]:
+        if t.get("commit") and t["commit"] != commit():
+            print("warning : %s has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (pc, t["commit"][:7], commit()[:7]), flush=True)
+    for x, t in zip([a] + others, [said] + theirs):
+        if t.get("build"):  # the engine is compiled on one of them
+            binaries.two("%s:%s" % (x.other, x.repo), binaries.answer("build=" + t["build"]))
     name = os.path.basename(said.get("model") or rusting.model())
+    for x, t in zip(others, theirs):
+        if t and (not t.get("have") or os.path.basename(t["model"]) != name):
+            rusting.die("no %s on %s: \"bin/bun-engine download %s\" there, or --download here"
+                        % (name, x.other, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))))
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
     split = a.split
-    if not split and use and said.get("card"):  # by the speed of the two cards: with several chats each PC then needs about as long for its layers
-        mine, its = gpu_speed(use[0][1]), gpu_speed(said["card"])
-        if mine and its:
-            split = "%d,%d" % (round(100 * mine / (mine + its)), 100 - round(100 * mine / (mine + its)))
-            print("layers  : %s %% here (%s), the rest there (%s); --split A,B sets it" % (split.split(",")[0], use[0][1], said["card"]), flush=True)
-    # both engines need the same --kv: what "rusting run" takes for the smaller of the two cards and of the two RAMs
+    if not split and use and said.get("card"):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
+        cards = [use[0][1]] + [t.get("card", "") for t in theirs] + [said["card"]]
+        speeds = [gpu_speed(c) for c in cards]
+        if all(speeds):
+            parts = [round(100 * x / sum(speeds)) for x in speeds[:-1]]
+            parts.append(100 - sum(parts))
+            split = ",".join(map(str, parts))
+            if others:
+                where = ["here"] + ["on " + x for x in a.helper] + ["on " + a.other]
+                print("layers  : %s; --split sets it" % ", ".join("%d %% %s (%s)" % x for x in zip(parts, where, cards)), flush=True)
+            else:
+                print("layers  : %d %% here (%s), the rest there (%s); --split A,B sets it" % (parts[0], cards[0], cards[1]), flush=True)
+    # all engines need the same --kv: what "rusting run" takes for the smallest of the cards and of the RAMs
     own = min((c[2] for c in use), default=0)
     least = lambda *x: min((v for v in x if v), default=0)
-    flags, switches = rusting.rpc_settings(a.ctx * a.users, least(own, said.get("mib")), least(rusting.ram_gib(), said.get("ram")), a.chunk, [c[1] for c in use], own)
+    size, ram = least(own, *(t.get("mib") for t in theirs + [said])), least(rusting.ram_gib(), *(t.get("ram") for t in theirs + [said]))
+    flags, switches = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
     flags = [(f, a.kv if f == "--kv" and a.kv else v) for f, v in flags] + ([("--kv", a.kv)] if a.kv and "--kv" not in dict(flags) else [])
     env = {k: v for k, v in switches.items() if k not in os.environ}
+    window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
+    helpers = []
+    for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
+        set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
+        line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
+                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", t.get("model") or "<its model file>", *window]))
+        helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line))))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
-    worker += [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
-    run = ["bin/bun-engine", "rusting", "run", "--rpc", "127.0.0.1:%d" % PORT, "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
+    worker += window
+    run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in range(1 + len(others))), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
     run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
@@ -176,7 +225,8 @@ def qwen(a, use):
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     script = first + there(a, started(run))
-    return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "ssh": ssh(a, script, True),
+    return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "helpers": helpers,
+            "ssh": ssh(a, script, True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
                        % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
 
@@ -205,13 +255,13 @@ def commit():
         return ""
 
 
-def listening(worker):
+def listening(worker, messages, pc="here "):
     """pass the worker's messages on; true once it waits for the other PC"""
     ready = threading.Event()
 
     def read():
-        for line in worker.stderr:
-            print("[here ] " + line.rstrip(), flush=True)
+        for line in messages:
+            print("[%s] %s" % (pc, line.rstrip()), flush=True)
             if "listening on " in line:
                 ready.set()
 
@@ -250,7 +300,20 @@ def mount(a, p):
     return True
 
 
+def serve_as_helper(argv):
+    """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Becomes the worker"""
+    file, window = argv[0], argv[1:]
+    use = rusting.picked(argparse.Namespace(main=None, cards=None), rusting.cards())
+    os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
+    os.path.isfile(file) or rusting.die("no file " + file)
+    env = rusting.card_env(use, dict(os.environ))
+    sys.stdout.flush()
+    os.execve(rusting.BIN, [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", file, *window], env)
+
+
 def cluster(argv):
+    if argv[:1] == ["--worker"] and len(argv) > 1:
+        return serve_as_helper(argv[1:])
     cut = argv.index("--") if "--" in argv else len(argv)
     argv, more = argv[:cut], argv[cut + 1:]
     ds = "--deepseek" in argv
@@ -263,7 +326,8 @@ def cluster(argv):
     env = rusting.card_env(use, dict(os.environ, **p["env"]))
     if p["env"]:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in p["env"].items()))
-    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), ("there  ", p["ssh"])):
+    helpers = p.get("helpers", [])
+    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), *(("helper ", cmd) for _, cmd in helpers), ("there  ", p["ssh"])):
         if cmd:
             print("%s : %s" % (name, " ".join(map(shlex.quote, cmd))), flush=True)
     if a.dry_run:
@@ -276,11 +340,17 @@ def cluster(argv):
         os.path.isfile(p["here"] + "/" + p["file"]) or rusting.die(p["missing"] % p["file"])
         # in a session of their own: Ctrl-C reaches this script alone, which then ends them in order
         children.append(subprocess.Popen(p["worker"], env=env, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True))
-        listening(children[0]) or rusting.die("the worker on this PC did not start")
+        listening(children[0], children[0].stderr) or rusting.die("the worker on this PC did not start")
+        for pc, cmd in helpers:
+            children.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True))
+            listening(children[-1], children[-1].stdout, pc) or rusting.die("the worker on %s did not start" % pc)
         children.append(subprocess.Popen(p["ssh"], stdin=subprocess.DEVNULL))
-        threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[1]), daemon=True).start()
+        threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
         while all(c.poll() is None for c in children):
             time.sleep(0.5)
+        for c, (pc, _) in zip(children[1:-1], helpers):
+            if c.poll() is not None:
+                rusting.die("the worker on %s or the connection to it ended" % pc)
         rusting.die("the worker on this PC ended" if children[0].poll() is not None else
                     "the other PC ended the engine or the connection (at once: is port %d or %d taken there, by an engine of an earlier run?)" % (PORT, a.port))
     except KeyboardInterrupt:

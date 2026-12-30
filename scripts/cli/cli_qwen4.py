@@ -86,6 +86,8 @@ CARDS = [
     pick("cards", "Graphics cards", "Several cards share one model, each with a part of its layers.", choice("", "Automatic", "Free cards join by themselves."), source="cards", tune=True),
     value("split", "Share of each card", "In percent, in the order of the cards. Only with several cards.", "--split", r"\d{1,3}(,\d{1,3})+", "40,60", "%", rare=True, pc=True, wants="cards:many"),
     value("pc", "A second PC", "Both PCs share the model. The other one has the model files and is reached through SSH without a password.", "--rusting", r"([\w.-]+@)?[\w.-]+", "me@laptop", server="cluster", pc=True),
+    value("thirdpc", "A third PC", "Computes layers in the middle, for example a gaming PC. It needs this repository and the model's files; when a game runs there, start without it. Never run on real PCs.",
+          "--helper", r"([\w.-]+@)?[\w.-]+", "me@gaming", server="cluster", pc=True, wants="pc"),
     pick("boards", "FPGA boards", "Boards compute expert layers in place of the processor. Answers change a little.",
          choice("", "None"), *(choice(n, n, "", ["--boards", n]) for n in ("1", "2", "3", "4")), rare=True),
 ]

@@ -114,6 +114,11 @@ bin/bun-engine start rusting --model abliterated
   more layers on the server also put more of the laptop's experts on its card.
 - **The window** is stored as `rusting run` does it for the smaller card and RAM: in RAM and in 4 bits, up to 0.4 GB on the server and 1.0 GB on the laptop for a chat that fills 256K. `--kv q8` on both is closer to the
   engine's 16 bits and takes twice that, which the divided model leaves free.
+- <a id="a-third-pc"></a>**A third PC** (`cluster --rusting me@laptop --helper me@gaming`, on the web page "A third PC"): it computes layers in the middle, between the server's and the laptop's, and its card holds its share of the experts.
+  `--helper` once for each further PC; `--split` then takes one number for each, in the order server, helpers, laptop (by itself: by the speed of the cards, about 22,41,37 for a GTX 1660, an RTX 3060 and an RTX 2060).
+  It needs Linux, this repository (`--repo`), the engine and the model's files on its own disk (`--download` fetches them there, after asking). The server connects to it through SSH, like to the laptop, and all data between the
+  other two PCs goes through the server, so it travels the server's cable twice. Only the server computes while the laptop does; the helpers compute one after the other while both wait, and with a helper one chat guesses no token ahead.
+  **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. Games do not stop it: end it and start without `--helper` before you play.
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's

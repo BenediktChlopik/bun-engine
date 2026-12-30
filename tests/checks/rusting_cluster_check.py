@@ -59,13 +59,13 @@ with tempfile.TemporaryDirectory() as d:
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", ENGINE)
     # this PC has a GTX 1660 (or CARD_HERE), the other one an RTX 2060
-    script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
+    script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncd "$HOME" && THERE=1 RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$*" in *me@gaming*) there=gaming; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\ncd "$HOME" && cp "${1#*:}"/* "$2"\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
-    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60",
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
                RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16")
     env.pop("DEEPSEEK_DIR", None)
     with socket.socket() as s:
@@ -163,6 +163,29 @@ with tempfile.TemporaryDirectory() as d:
     out, did, left, code = live(*q, "--copy", home + "/q4", RUSTING_RAM_GIB="64", RAM_THERE_KB="16000000")
     worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
     check("rusting, much RAM here and little there: the window of both as the PC with less needs it", "--kv q4 --kv-host all" in worker and not left, out + did)
+    # a third PC computes layers in the middle
+    three = (*q, "--helper", "me@gaming", "--copy", home + "/q4")
+    code, out, did = run(*three, "--dry-run")
+    check("rusting --helper --dry-run: a connection to each PC, two workers for the engine, nothing asked", code == 0 and not did and "helper  : ssh" in out
+          and "127.0.0.1:50053:127.0.0.1:50052" in out and "--rpc 127.0.0.1:50052,127.0.0.1:50053" in out, out + did)
+    out, did, left, code = live(*three)
+    workers = [x for x in did.splitlines() if x.startswith("rpc-worker")]
+    serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+    check("rusting --helper: two workers and the engine run, and the API answers here", len(workers) == 2 and "ready   : http://127.0.0.1:%s/v1" % port in out, out + did)
+    check("rusting --helper: the layers go by the speed of three cards, in the order this PC, helper, other PC", "--split 22,41,37" in serve
+          and "22 %% here (NVIDIA GeForce GTX 1660), 41 %% on me@gaming (NVIDIA GeForce RTX 3060), 37 %% on me@laptop" % () in out, out + did)
+    gaming = next((x for x in workers if "--model %s/q4/%s --kv" % (home, QWEN) in x and x.count("card=0") and "STRATA_RPC_AHEAD" not in x), "")
+    check("rusting --helper: its worker reads its own file, stores the window as the others do, and gets worker switches only", gaming and "--kv q4 --kv-host all" in gaming
+          and "STRATA_PF_LEND" not in gaming, did)
+    check("rusting --helper: the engine reaches both workers, through this PC", "--rpc 127.0.0.1:50052,127.0.0.1:50053" in serve
+          and "-R 127.0.0.1:50053:127.0.0.1:50053" in did and "-L 127.0.0.1:50053:127.0.0.1:50052" in did, did)
+    check("rusting --helper: Ctrl-C ends all three", code == 0 and not left, out + did + left)
+    code, out, did = run(*three, GAMING_EMPTY="1")
+    check("rusting --helper: a helper without the model is named, and nothing starts", code != 0 and "on me@gaming" in out and "rpc-worker" not in did and "serve" not in did, out + did)
+    code, out, did = run(*three, "--split", "40,60", "--dry-run")
+    check("rusting --helper: --split needs one number for each PC", code != 0 and "3 numbers" in out, out)
+    code, out, did = run(*q, "--helper", "me@laptop", "--dry-run")
+    check("rusting --helper: the other PC is not a helper as well", code != 0 and "none twice" in out, out)
     os.makedirs(home + "/elsewhere")
     os.rename(home + "/q4/" + QWEN, home + "/elsewhere/" + QWEN)
     out, did, left, code = live(*q, "--dir", "elsewhere")

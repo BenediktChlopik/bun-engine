@@ -3,7 +3,7 @@
 other PCs through SSH. If one has this version, it comes from there and nothing is compiled; else it is compiled here for every CPU with AVX2 and handed
 to the PCs that lack it. "rusting run" and "cluster --rusting" fetch it too if it is missing or older than the repository asks for.
 
-The other PCs are those of "cluster --rusting | --deepseek [USER@]PC" (remembered in runs/pool-pcs.json) and those whose address is in runs/pools.json
+The other PCs are those of "cluster --rusting | --deepseek [USER@]PC" and its "--helper" (remembered in runs/pool-pcs.json) and those whose address is in runs/pools.json
 ("url", "remote"). "ssh PC true" has to work without a question; a PC that does not answer is left out.
 
 A PC takes a build only if it is made of the same source as its own repository asks for (commit of the engine and our patches), if its CPU knows
