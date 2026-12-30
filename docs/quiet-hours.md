@@ -23,6 +23,8 @@ Point your programs at `http://127.0.0.1:8092/v1`. While the engine loads, resta
 - After the first comment line an answer has the status 200. An error then comes inside the stream.
 - `GET /health` at the door says `ok` while the engine is away too, because the door takes requests then.
 - **The pool is different:** it answers 503 at once for a model that is not loaded, so that a program can take another one; with [`pool auto on`](pools.md#models-on-request) the request waits and the model is started. To let requests for the pool wait at the door: `start door --engine http://127.0.0.1:8000`.
+  `start door` does that by itself while the [cluster](pools.md#one-model-over-all-pcs-rpc) runs and nothing else runs on port 8080, or once `cluster pcs` is set up. A door that was started before keeps
+  where it led: `stop door`, then `start door`.
 - It listens on this PC only. With `Q4_HOST=0.0.0.0` it wants a [key](commands.md).
 
 ## When was nothing to do?
@@ -77,7 +79,28 @@ After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, an
 - **The server comes back whatever happens:** after an error, Ctrl-C or `kill`. After `kill -9` or a power cut the next `night` starts it.
 - **What it costs:** chats put aside in RAM are gone after a slice, and the next message reads its chat anew. [`--shelf 8`](long-chats.md#chats-on-the-ssd), or [`--smooth`](#quiet-times), keeps them on the SSD.
 - A program that uses port 8080 itself, past the door, finds nobody there during a slice.
-- Only for Qwen4 on RustingStrata, started with `start qwen`. Without the web page's server nothing starts by itself.
+- Only for Qwen4 on RustingStrata, started with `start qwen`, or the cluster below. Without the web page's server nothing starts by itself.
+
+### With one model over several PCs
+
+The same switch works for the [cluster](pools.md#one-model-over-all-pcs-rpc) when a model of it is split over several PCs (`cluster pcs`). The front door has to lead to the cluster's port
+(8000): start it while the cluster runs or is set up.
+
+```bash
+bin/bun-engine start cluster
+bin/bun-engine start door
+bin/bun-engine night --tests --dry-run    # what it would do here
+```
+
+1. [`idletest cluster`](benchmarking.md#what-stays-unused) watches every PC for 10 minutes, while the cluster runs.
+2. After 30 quiet minutes: the cluster stops, `cluster tune --minutes 20` runs, the cluster starts again. Until `cluster tune` has tried everything (`"finished": true` in `runs/pool-tune/best.json`).
+3. `fieldtest` and `featuretest` need the model file on this PC. Without it, as on a server with no room for it, they are left out.
+
+- While the cluster is stopped a request waits at the door; while the model starts anew it waits at the cluster. That start takes as long as any start of it.
+- **A game is no failure:** a slice that a game on one of the PCs spoiled is tried again after the next quiet time. One other slice that does not work is tried again too; the second in a row ends the night.
+- The night also counts requests that programs send to port 8000 itself, past the door (from the cluster's log); they find nobody there during a slice.
+- A model of the cluster that ends while starting (a PC was not ready) starts the whole cluster anew, five times at most.
+- **Tried with stand-ins only, not on real PCs.**
 
 <a id="quiet-times"></a>
 ## In the engine itself: requests in between, a warm start, chats that leave the RAM

@@ -4,6 +4,7 @@ servers, models and cards."""
 import glob
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -76,6 +77,14 @@ def loaded_all(names, s):
     return state is not None and all(state["models"].get(n, {}).get("state") != "loading" for n in names)
 
 
+def door_elsewhere(cfg):
+    """a note if the front door runs but does not lead to this cluster: then requests do not wait for it while it starts anew, and the night shift cannot run"""
+    port = cfg.get("port", ports.POOL)
+    if cfg.get("pcs") and alive("door") and not any(x.endswith((":%d" % port, ":%d/v1" % port)) for x in shlex.split(load("door")["command"])):
+        say("note    : the front door leads elsewhere, not to the cluster. For requests that wait, and for the night shift: bin/bun-engine stop door, "
+            "then bin/bun-engine start door")
+
+
 def start_pool(waits, llama=False):
     cfg = config()
     if not cfg["pools"]:  # every model that is here, started when somebody asks for it
@@ -94,6 +103,7 @@ def start_pool(waits, llama=False):
     if not jobs and not pools_module().servers_of(cfg) and not later:
         die("no model is loaded: bun-engine cluster load NAME   (or: bun-engine cluster auto on, then a request starts them)")
     free_to_start("pool", cfg.get("port", ports.POOL))
+    door_elsewhere(cfg)
     for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
         os.remove(old)
     p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"), POOLS_LOGS=STATE)

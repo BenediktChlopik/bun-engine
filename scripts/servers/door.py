@@ -412,6 +412,14 @@ class Quiet:
         except (OSError, ValueError):
             return None
 
+    def engine(self, address):
+        """what the engine there does now, as live.of() says it, or None"""
+        return live.of(address)
+
+    def asked_last(self, address):
+        """when the engine there last answered anybody, as far as it says it (RustingStrata does); else KeyError and the like"""
+        return (live.ask(address + "/api/stats") or {})["recent"][-1]["at"]
+
     def seconds(self):
         """seconds of quiet; 0 while something runs, None if nobody can say (no door, or an engine that does not tell what it does: a 401 is not quiet).
         self.why says which"""
@@ -422,7 +430,7 @@ class Quiet:
         if d["engine"] != "ok":
             self.why = "the engine at %s is %s" % (d["address"], d["engine"])
             return 0
-        now = live.of(d["address"])
+        now = self.engine(d["address"])
         if not now:
             self.why = "the engine at %s does not say what it does (does it want a key?), so nobody can know whether it is free" % d["address"]
             return None
@@ -431,10 +439,10 @@ class Quiet:
             return 0
         self.why, quiet = "", d["quiet"]
         try:  # a program that asks the engine past the door: the engine's last answer is newer than the door's
-            at = (live.ask(d["address"] + "/api/stats") or {})["recent"][-1]["at"]
+            at = self.asked_last(d["address"])
             if at > (d["ended"] or 0) + 2:
                 quiet = min(quiet, max(time.time() - at, 0))
-        except (live.Silent, KeyError, IndexError, TypeError):
+        except (live.Silent, OSError, ValueError, KeyError, IndexError, TypeError):
             pass
         return quiet
 

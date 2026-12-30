@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """scripts/servers/night.py with the real "bun-engine start" and the real front door, and a stand-in for the engine and for "rusting tune": the slice begins only in quiet times, a request
-ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". The same for "--tests". No engine, no model, no card."""
+ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". The same for "--tests". Then the cluster with a
+model over several PCs: the real "start cluster", stand-ins for "cluster --rusting", "cluster tune" and ssh. No engine, no model, no card, no second PC."""
 import json
 import os
 import shlex
@@ -11,6 +12,8 @@ import tempfile
 import time
 
 from quiet_standin import ROOT, D, Engine, aside, ask, until
+
+import night as N  # the stand-in has put scripts/ on the import path
 
 failed = []
 
@@ -25,7 +28,8 @@ tmp = tempfile.TemporaryDirectory()
 d = tmp.name
 os.makedirs(d + "/rusting")
 port, front = Engine().port, Engine().port  # two free ones
-env = dict({k: v for k, v in os.environ.items() if k not in ("QUANT_NAME", "RUSTING_BIN")}, BUN_ENGINE_STATE=d + "/state", RUSTING_DIR=d + "/rusting", STANDIN=d, NIGHT_MINUTE="1", USERS_FILE=d + "/none",
+env = dict({k: v for k, v in os.environ.items() if k not in ("QUANT_NAME", "RUSTING_BIN", "RUSTING_MODEL", "Q4_MODELS")}, BUN_ENGINE_STATE=d + "/state", RUSTING_DIR=d + "/rusting", STANDIN=d,
+           NIGHT_MINUTE="1", USERS_FILE=d + "/none", BUN_ENGINE_POOLS=d + "/pools.json", POOL_TUNE_DIR=d + "/pool-tune",
            BUN_ENGINE_LAUNCH=shlex.join([sys.executable, ROOT + "/tests/checks/quiet_standin.py"]))
 TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 
@@ -66,6 +70,186 @@ def runs(pid):
 def child():
     with open(d + "/child") as f:
         return int(f.read())
+
+
+def back():
+    """waits until the night is done with bringing the server back: it takes no Ctrl-C before that"""
+    return until(lambda: not os.path.exists(d + "/state/night.json"), 30) and not time.sleep(0.5)
+
+
+def job():
+    return json.loads(tool("status", "--json").stdout)["jobs"].get("night") or {}
+
+
+def due():
+    r = tool("nightshift", "auto")
+    return r, job().get("state") == "running"
+
+
+def behind_the_door():
+    """what "start door" writes down; the door of this check leads to a port of its own, which "start door" cannot say"""
+    with open("/proc/%d/stat" % gate.pid) as f, open("/proc/sys/kernel/random/boot_id") as b:
+        start, boot = int(f.read().rsplit(") ", 1)[1].split()[19]), b.read().strip()
+    with open(d + "/state/door.json", "w") as f:
+        json.dump({"pid": gate.pid, "start": start, "boot": boot, "port": front, "url": "http://127.0.0.1:%d/v1" % front,
+                   "command": "door --engine http://127.0.0.1:%d" % port, "time": time.time(), "engine": None}, f)
+
+
+# the ssh of the cluster's stand-in: a PC is free. With $STANDIN/playing somebody plays on the helper, once; then the game is over and the next slice works
+SSH = """#!/bin/sh
+while [ "$1" = -o ]; do shift 2; done
+if [ "$1" = me@gaming ] && [ -e "$STANDIN/playing" ]; then rm "$STANDIN/playing"; echo done > "$STANDIN/tune"; echo "busy: cs2"; exit 75; fi
+exit 0
+"""
+
+
+def state():
+    """{model: its state} of the cluster that runs"""
+    try:
+        with open(d + "/state/pool.state.json") as f:
+            return {n: m["state"] for n, m in json.load(f)["models"].items()}
+    except (OSError, ValueError):
+        return {}
+
+
+def cluster_up():
+    return up() and state().get("qwen") == "ready" and state().get("small") == "ready"
+
+
+def starts():
+    """how often the model over all PCs was started"""
+    return len(calls("--rusting"))
+
+
+def forget_child():
+    if os.path.exists(d + "/child"):
+        os.remove(d + "/child")
+
+
+def night_to_the_end(*words):
+    """(exit code, output, the tuning and test calls) of a night that ends by itself"""
+    n = len(calls())
+    p = night("--quiet", "0.5", *words)
+    out = p.communicate(timeout=120)[0]
+    ran = [c["argv"] for c in calls()[n:] if c["argv"][0] in ("idletest", "fieldtest", "featuretest") or c["argv"][:2] == ["cluster", "tune"]]
+    return p.returncode, out, ran
+
+
+def night_in_a_slice():
+    """a night whose "cluster tune" runs and does not end"""
+    tune("long")
+    forget_child()
+    n = len(calls("tune"))
+    p = night("--quiet", "0.5", "--minutes", "3")
+    until(lambda: len(calls("tune")) > n and os.path.exists(d + "/child"), 30)
+    return p
+
+
+def set_up_the_cluster():
+    with open(d + "/pools.json", "w") as f:  # "small" runs on this PC alone ("rpc": false), "qwen" over all PCs
+        json.dump({"port": port, "pools": {"qwen": {"engine": "rusting", "gpus": [0]}, "small": {"engine": "rusting", "gpus": [1], "rpc": False}},
+                   "pcs": {"files": "me@laptop", "helpers": ["me@gaming"]}}, f)
+    os.makedirs(d + "/bin")
+    with open(d + "/bin/ssh", "w") as f:
+        f.write(SSH)
+    os.chmod(d + "/bin/ssh", 0o755)
+    env.update(POOLS_LAUNCH=env["BUN_ENGINE_LAUNCH"], PATH=d + "/bin" + os.pathsep + env["PATH"], RUSTING_MODEL=d + "/model.gguf")
+    for name in ("nightshift.tried", "night.json", "door.json"):
+        if os.path.exists(d + "/state/" + name):
+            os.remove(d + "/state/" + name)
+
+
+def the_cluster():
+    set_up_the_cluster()
+    other = Engine().port
+    r = tool("start", "door", "--port", str(other), "--no-wait")
+    with open(d + "/state/door.json") as f:
+        command = json.load(f)["command"]
+    check("\"start door\" with a model over several PCs set up leads to the cluster's port", "--engine http://127.0.0.1:%d" % port in command and "for the cluster" in r.stdout, (command, r.stdout + r.stderr))
+    tool("stop", "door")
+    behind_the_door()
+    r = tool("start", "cluster")
+    check("(the cluster runs, its model over several PCs by \"cluster --rusting\")", r.returncode == 0 and cluster_up() and calls("--rusting")[-1]["argv"][:5] == ["cluster", "--rusting", "me@laptop", "--helper", "me@gaming"]
+          and "leads elsewhere" not in r.stdout, r.stdout + r.stderr)
+    r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
+    check("--dry-run for the cluster: idletest pool first, then cluster tune, then start pool; the tests with the model left out", r.returncode == 0 and 'first "idletest pool" while the cluster runs' in r.stdout
+          and '"cluster tune --minutes 20"' in r.stdout and "bin/bun-engine start pool" in r.stdout and "are left out" in r.stdout and d + "/model.gguf" in r.stdout, r.stdout + r.stderr)
+    the_cluster_tests()
+    the_cluster_is_interrupted()
+    the_cluster_goes_wrong()
+    the_cluster_switch()
+
+
+def the_cluster_tests():
+    tune("done")
+    n = starts()
+    code, out, ran = night_to_the_end("--tests")
+    check("--tests with the cluster: idletest pool, the cluster stops, cluster tune, the cluster starts again; no fieldtest without the model",
+          code == 0 and ran == [["idletest", "pool", "--url", "http://127.0.0.1:%d" % port], ["cluster", "tune", "--minutes", "20"]] and starts() == n + 1 and cluster_up()
+          and "tuning and tests are through" in out and "REPORT-pool.md" in out and os.path.exists(d + "/state/nightshift.tried"), (ran, out))
+    open(d + "/model.gguf", "w").close()
+    code, out, ran = night_to_the_end("--tests")
+    check("... with the model on this PC fieldtest and featuretest run too", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "fieldtest", "featuretest"] and cluster_up() and "are left out" not in out, (ran, out))
+    os.remove(d + "/model.gguf")
+
+
+def the_cluster_is_interrupted():
+    p = night_in_a_slice()
+    engine, down = child(), not up()
+    t, got = aside(ask, front, {"model": "qwen", "messages": []})
+    t.join(60)
+    check("somebody asks: cluster tune ends by Ctrl-C with what it started, the cluster starts, the request waits for the model and is answered",
+          down and got and got[0][0] == 200 and b"hello" in got[0][2] and not runs(calls("tune")[-1]["pid"]) and not runs(engine) and until(cluster_up, 30), got)
+    back()
+    p.send_signal(signal.SIGINT)
+    out = p.communicate(timeout=60)[0]
+    check("... and Ctrl-C ends the night, the cluster runs", p.returncode == 130 and cluster_up() and "The server runs" in out, out)
+    p = night_in_a_slice()
+    p.kill()
+    p.communicate()
+    os.kill(child(), signal.SIGKILL)
+    os.killpg(calls("tune")[-1]["pid"], signal.SIGKILL)
+    down = not up()
+    tune("done")
+    code, out, ran = night_to_the_end()
+    check("\"kill -9\": the next night starts the cluster that was left", down and "its server starts first" in out and code == 0 and cluster_up() and "everything is tried" in out, out)
+
+
+def the_cluster_goes_wrong():
+    tune("game")
+    code, out, ran = night_to_the_end()
+    check("a slice that a game spoiled, as it says: no failure, the next slice comes", code == 0 and len(ran) == 2 and "a game was in the way: game    : cs2 on me@gaming" in out
+          and "no failure" in out and "everything is tried" in out and cluster_up(), (ran, out))
+    tune("fail")
+    open(d + "/playing", "w").close()
+    code, out, ran = night_to_the_end()
+    check("a slice that did not work while somebody plays on a helper: no failure either", code == 0 and len(ran) == 2 and "a game was in the way: cs2 on me@gaming" in out and "everything is tried" in out and cluster_up(), (ran, out))
+    tune("fail")
+    code, out, ran = night_to_the_end()
+    check("cluster tune fails without a game: tried once more, then said with its last lines, the cluster runs", code != 0 and len(ran) == 2 and "tried once more" in out and "the tuning failed" in out
+          and "a PC broke off" in out and cluster_up(), (ran, out))
+    tune("done")
+    open(d + "/no-cluster", "w").close()
+    n = starts()
+    code, out, ran = night_to_the_end()
+    check("the model over the PCs does not start at the first try: all of the cluster starts anew", code == 0 and not os.path.exists(d + "/no-cluster") and starts() == n + 2 and cluster_up(), (out, state()))
+
+
+def the_cluster_switch():
+    quiet = N.ClusterQuiet("http://127.0.0.1:%d" % front)
+    ask(front, {"model": "qwen", "messages": []})
+    until(lambda: (quiet.seconds() or 0) > 3.5, 15)
+    calm = quiet.seconds()
+    ask(port, {"model": "qwen", "messages": []})
+    past = quiet.seconds()
+    check("the cluster's log counts too: a request past the door ends the quiet", calm > 3.5 and past is not None and past < 2, (calm, past, quiet.why))
+    tool("nightshift", "on")
+    r, started = due()
+    check("the switch starts it for the cluster, too", started, (r.stdout + r.stderr, job()))
+    tool("nightshift", "off")
+    check("... and off, the cluster runs", job().get("state") != "running" and until(cluster_up, 60), job())
+    r = tool("stop", "cluster")
+    check("(the cluster stops)", r.returncode == 0 and not up() and until(lambda: not any(runs(c["pid"]) for c in calls("--rusting")), 30), r.stdout + r.stderr)
 
 
 OPTIONS = ["--ctx", "8192", "--", "--note", "two words"]
@@ -182,25 +366,12 @@ try:
     t, got = aside(ask, front, {"messages": []})
     t.join(30)
     check("somebody asks during a test: the test and its engine end, the server starts, the request is answered", got and got[0][0] == 200 and b"hello" in got[0][2] and not runs(calls("fieldtest")[-1]["pid"]) and not runs(engine), got)
+    back()
     p.send_signal(signal.SIGINT)
     p.communicate(timeout=60)
     check("... and Ctrl-C ends the night, the server runs", p.returncode == 130 and up())
 
     # --- the switch: on until somebody says off; the web page asks every minute with "nightshift auto"
-    def job():
-        return json.loads(tool("status", "--json").stdout)["jobs"].get("night") or {}
-
-    def due():
-        r = tool("nightshift", "auto")
-        return r, job().get("state") == "running"
-
-    def behind_the_door():
-        """what "start door" writes down; the door of this check leads to another port than the usual one, which "start door" cannot say"""
-        with open("/proc/%d/stat" % gate.pid) as f, open("/proc/sys/kernel/random/boot_id") as b:
-            start, boot = int(f.read().rsplit(") ", 1)[1].split()[19]), b.read().strip()
-        with open(d + "/state/door.json", "w") as f:
-            json.dump({"pid": gate.pid, "start": start, "boot": boot, "port": front, "url": "http://127.0.0.1:%d/v1" % front, "command": "door", "time": time.time(), "engine": None}, f)
-
     tune("done")
     os.remove(d + "/state/nightshift.tried")
     check("the switch is on without anybody touching it", tool("nightshift").stdout.startswith("nightshift: on") and json.loads(tool("status", "--json").stdout)["nightshift"] is True)
@@ -225,9 +396,12 @@ try:
     check("... switched on again, it is", due()[1], job())
     tool("nightshift", "off")
     check("switched off while it runs: it ends, the server runs", job().get("state") != "running" and until(up, 30), job())
+    check("(the server stops)", tool("stop", "qwen").returncode == 0 and not up())
+    the_cluster()
 finally:
     tool("job", "stop", "night")
     tool("stop", "qwen")
+    tool("stop", "pool")
     gate.terminate()
     gate.wait()
     tmp.cleanup()

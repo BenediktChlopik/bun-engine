@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-30
 
 - **[`idletest cluster` watches every PC of the cluster](docs/benchmarking.md#what-stays-unused):** also the PCs of `cluster pcs`, and the report says what each does in a model over several PCs. Tried with stand-ins only, not on real PCs
+- **[The night shift works with the cluster](docs/quiet-hours.md#with-one-model-over-several-pcs):** with one model over several PCs, the switch "Tune and test while nobody asks" first runs `idletest` on all of them, then tunes with `cluster tune` while the cluster is stopped; `fieldtest` and `featuretest` only where the model file is. `start door` leads to the cluster. Tried with stand-ins only, not on real PCs
 - **The pool is now the [cluster](docs/pools.md#one-model-over-all-pcs-rpc), with one model over all PCs:** `cluster pcs me@laptop me@gaming` divides the layers of Qwen4 among their cards (RPC). `pool` stays as another name. A request waits while the model starts anew. Tried with stand-ins only, not on real PCs
 - **A game on a helper no longer ends the cluster:** `cluster --rusting PC --helper PC2` starts anew without that PC, and takes it back when the game is over; a helper that does not answer is left out. Tried with stand-ins only
 - **Cluster on the start page:** every PC or card of the pool with its input and output in tok/s, the sum, and **Start cluster**. A pool that was started elsewhere now counts as running instead of "a server that was not started here". A running pool has to be

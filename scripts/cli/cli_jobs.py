@@ -62,6 +62,11 @@ def qwen_running():
     return next((n for n in QWEN if alive(n)), None)
 
 
+def night_server():
+    """what the night shift stops and starts again: Qwen4, or else the cluster (night.py says whether a model of it is one over several PCs)"""
+    return qwen_running() or ("pool" if alive("pool") else None)
+
+
 def card_job():
     """the running job that needs the card for itself, or None. Not asked by the job itself, when it starts the server again"""
     job = load(job_name("work"))
@@ -78,9 +83,9 @@ def start_again(name):
 
 def steps_of(kind, name, extra, restart):
     """[{"words", "always": also after a stop or an error}] of a job that runs commands of this tool; ends with a reason if it cannot run now"""
-    needs, server = JOBS[kind].get("needs"), qwen_running()
+    needs, server = JOBS[kind].get("needs"), night_server() if kind == "night" else qwen_running()
     if needs in ("server", "door") and not server:
-        die("Qwen4 has to run for this: bun-engine start qwen")
+        die("Qwen4 has to run for this: bun-engine start qwen" + ("   (or the cluster: bun-engine start cluster)" if kind == "night" else ""))
     if needs == "door" and not alive("door"):
         die("this needs the front door before Qwen4: bun-engine start door")
     given = {"server": server, "port": (load(server) or {}).get("port") if server else "", "name": name, "door": (load("door") or {}).get("port")}
@@ -125,8 +130,8 @@ def nightshift_tried():
 
 
 def start_nightshift():
-    """starts it if it is on, due, and Qwen4 runs behind the front door; says nothing otherwise: it is asked every minute"""
-    server = qwen_running()
+    """starts it if it is on, due, and Qwen4 or the cluster runs behind the front door; says nothing otherwise: it is asked every minute"""
+    server = night_server()
     if not nightshift_on() or not server or not alive("door") or nightshift_runs() or nightshift_tried():
         return
     steps = steps_of("night", server, [], False)

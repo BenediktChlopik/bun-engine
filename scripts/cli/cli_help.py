@@ -89,6 +89,7 @@ Heads 9 and 12 of Qwen4's last layer set to zero in the model file, which one us
 measured). The old bytes are kept beside the file; "heads on" puts them back. Stop the engine first (bun-engine heads -h)""",
     "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]
 A server in front of the engine. While the engine loads, restarts or is being tuned, a request waits there instead of failing, --wait seconds at most.
+"start door" leads to the cluster's port (8000) by itself while the cluster runs, or is set up with "cluster pcs" and nothing else runs on 8080.
 GET /door says how long nobody has asked for anything; "later" and "night" go by it (bun-engine door -h; docs/quiet-hours.md)""",
     "preserve": """bun-engine preserve | preserve on|off|auto [N]
 Does the model go on seeing its thinking of earlier turns? For one chat, from its next message on. The same in the chat itself: a line "#preserve off".
@@ -98,10 +99,11 @@ Tasks for the model that run only after --quiet seconds in which nobody asked, a
 Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",
     "night": """bun-engine night [--tests] [--quiet 30] [--minutes 20] [--dry-run] [-- options of "rusting tune"]
 After --quiet minutes in which nobody asked: stops the server, tunes for --minutes, starts it again with the same options. With --tests, when everything is
-tried: idletest, fieldtest and featuretest. A request at the front door ("start door") ends it at once and waits there for the server
-(bun-engine night -h; docs/quiet-hours.md)""",
+tried: idletest, fieldtest and featuretest. A request at the front door ("start door") ends it at once and waits there for the server.
+With the cluster and a model over several PCs: "idletest cluster" first, then "cluster tune" in slices; fieldtest and featuretest only if the model
+file is on this PC (bun-engine night -h; docs/quiet-hours.md)""",
     "nightshift": """bun-engine nightshift [on | off | auto]   the switch for "night --tests" by itself: on until you say off. While it is on, the web page's server starts
-it when Qwen4 runs behind the front door, once for each commit; "auto" is what the page asks every minute (docs/quiet-hours.md)""",
+it when Qwen4 or the cluster runs behind the front door, once for each commit; "auto" is what the page asks every minute (docs/quiet-hours.md)""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
 the GPUs before step 8 of the new FPGA core (issue #61) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",

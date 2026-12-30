@@ -1,5 +1,6 @@
 """For door_check.py, later_check.py and night_check.py: a stand-in for the engine, the front door before it, and what asks them. As a program ("rusting run ... --port N" and
-"rusting tune ...", put in place of bin/bun-engine by BUN_ENGINE_LAUNCH) it is the engine that night_check.py starts and stops."""
+"rusting tune ...", put in place of bin/bun-engine by BUN_ENGINE_LAUNCH) it is the engine that night_check.py starts and stops. In the pool (POOLS_LAUNCH) it is also
+"cluster --rusting ... --port N", one model over several PCs, and as BUN_ENGINE_LAUNCH "cluster tune"."""
 import http.client
 import http.server
 import json
@@ -132,11 +133,44 @@ def aside(f, *a, **k):
     return t, got
 
 
+def cluster_tune(folder):
+    """"cluster tune": one slice. $STANDIN/tune says "slice", "done", "fail", "game" (a game spoils it, then "done"), or "long" (with a process of its own, which
+    only Ctrl-C ends)"""
+    with open(folder + "/tune") as f:
+        what = f.read().strip()
+    print("stand-in: cluster tune does " + what, flush=True)
+    if what == "fail":
+        sys.exit("a PC broke off")
+    if what == "game":
+        with open(folder + "/tune", "w") as f:
+            f.write("done")
+        print("game    : cs2 on me@gaming: it is left out until it is over", flush=True)
+        sys.exit(1)
+    if what == "long":
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)  # as an engine on another PC
+        with open(folder + "/child", "w") as f:
+            f.write(str(child.pid))
+        try:
+            time.sleep(600)
+        except KeyboardInterrupt:
+            child.kill()
+            child.wait()
+            sys.exit(130)
+    time.sleep(0.5)
+    os.makedirs(os.environ["POOL_TUNE_DIR"], exist_ok=True)
+    with open(os.environ["POOL_TUNE_DIR"] + "/best.json", "w") as f:
+        json.dump({"finished": what == "done"}, f)
+
+
 def program(argv):
     """the engine as "bun-engine start" runs it, and "rusting tune". What tune does is in the file $STANDIN/tune: "slice", "done", "fail" or "long"; every call is written down"""
     folder = os.environ["STANDIN"]
     with open(folder + "/calls", "a") as f:
         f.write(json.dumps({"argv": argv, "quant": os.environ.get("QUANT_NAME"), "pid": os.getpid(), "at": time.time()}) + "\n")
+    if argv[:2] == ["cluster", "tune"]:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        return cluster_tune(folder)
     if argv[:2] == ["rusting", "tune"]:
         with open(folder + "/tune") as f:
             what = f.read().strip()
@@ -171,15 +205,22 @@ def program(argv):
             time.sleep(600)
         time.sleep(0.5)
         return
-    if os.path.exists(folder + "/no-start"):  # the card is not free yet
-        os.remove(folder + "/no-start")
+    split = argv[:2] == ["cluster", "--rusting"]  # one model over several PCs: nothing listens at its port until it is ready
+    mark = folder + ("/no-cluster" if split else "/no-start")
+    if os.path.exists(mark) and (split or "--rpc" not in argv):  # the card is not free yet
+        os.remove(mark)
         sys.exit("no video memory")
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     e = Engine(int(argv[argv.index("--port") + 1]))
-    e.state = "loading"
-    e.up()
-    time.sleep(0.5)
+    if split:
+        time.sleep(1.5)
+    else:
+        e.state = "loading"
+        e.up()
+        time.sleep(0.5)
     e.state = "ok"
+    if split:
+        e.up()
     while True:
         time.sleep(60)
 

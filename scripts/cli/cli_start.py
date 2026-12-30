@@ -9,15 +9,31 @@ import subprocess
 import sys
 import time
 
+import ports
 from cli_base import (
-    address, alive, boot, die, forget, groups, health, LAUNCH, load, ON_GPU, path, READY_WAIT, rel, ROOT, RUSTING, say, server_runs, SERVERS,
-    service_module, signal_group, stat, STATE, STRATA, tail, taken)
+    address, alive, boot, die, forget, groups, health, LAUNCH, load, ON_GPU, path, POOLS, read_json, READY_WAIT, rel, ROOT, RUSTING, say, server_runs,
+    SERVERS, service_module, signal_group, stat, STATE, STRATA, tail, taken)
 
 PICKED = {}  # {server: (words, engine)} where "start" does not take the usual engine (choose_engine)
 TYPED = {}  # {server: the options as they were typed}: the web page shows them, and a job that stops the server starts it again with them
 
 
+def door_engine(options):
+    """what "start door" adds to its options: the door leads to port 8080, but to the cluster's port if the cluster is what runs here, or if it is set up to
+    run a model over several PCs ("cluster pcs") and nothing else runs on 8080"""
+    if {x.split("=")[0] for x in options} & {"--engine", "-h", "--help"} or any(alive(n) and load(n)["port"] == ports.ENGINE for n in ON_GPU):
+        return []
+    cfg = read_json(POOLS) or {}
+    if not alive("pool") and not cfg.get("pcs"):
+        return []
+    url = address(load("pool")["port"] if alive("pool") else cfg.get("port", ports.POOL))
+    say("door    : for the cluster at %s (another engine: --engine URL)" % url)
+    return ["--engine", url]
+
+
 def launch_command(name, options, port):
+    if name == "door":
+        options = options + door_engine(options)
     words = PICKED.get(name, (SERVERS[name]["run"],))[0]
     base = LAUNCH + words
     folder = STRATA if words[:1] == ["strata"] else RUSTING

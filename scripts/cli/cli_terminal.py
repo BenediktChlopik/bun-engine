@@ -31,7 +31,7 @@ for row in (
         ("heads", "attention heads of Qwen4 off and on in the model file, against loops in very long chats: status | off | on", of_script("heads.py")),
         ("preserve", "preserved thinking for one chat, while it runs: on | off | auto [N], or the list of chats (needs \"start door\")", of_script("preserve.py")),
         ("later", "tasks that the model does only while nobody asks: \"TASK\" | list | show N | drop N | run", of_script("later.py")),
-        ("night", "\"rusting tune\" in slices while nobody asks; the server stops meanwhile and comes back", of_script("night.py")),
+        ("night", "\"rusting tune\" (the cluster: \"cluster tune\") in slices while nobody asks; the server stops meanwhile and comes back", of_script("night.py")),
         ("download", "fetch a model: [NAME]", download),
         ("split-model", "the trunk file of the AitherZeal model, for Bantam", split_model),
         ("pack", "expert images for the boards behind llama.cpp (AitherZeal)", pack),
