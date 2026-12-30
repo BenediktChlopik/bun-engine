@@ -156,7 +156,7 @@ def free_cards(a, found, used=None):
 def join_free(a, found):
     """one chat of Qwen4 on one card would leave the other cards of the PC idle: sets a.cards to free_cards() and says whether it did. Only for
     what was tried with two simulated cards: one chat, no boards, no loops, no other PC, no drafts by the experts (those are for one card)"""
-    other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops or a.dflash
+    other = getattr(a, "deepseek", False) or getattr(a, "muse", False) or getattr(a, "other", None) or getattr(a, "rpc", None) or a.plain or a.boards or a.loops or a.dflash
     if other or (a.parallel or 1) > 1 or getattr(a, "draft_skip", None) or "STRATA_CACHE_DRAFT" in dict(os.environ, **settings(a)):
         return False
     joined = free_cards(a, found)
@@ -241,10 +241,12 @@ def slot_drafts(size, many, window, plain=False):
     return many > 1 and bool(window) and SMALL < size < LARGE and not plain
 
 
-def ready_to_run(ds=False, muses=False):
+def ready_to_run(ds=False, muses=False, file=None):
     if not os.path.isfile(BIN):
         die("not built yet: bin/bun-engine rusting build")
-    if ds:
+    if file:
+        os.path.isfile(file) or die("no file %s: bin/bun-engine get LINK fetches one" % file)
+    elif ds:
         for file in deepseek():
             os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)
     elif muses:

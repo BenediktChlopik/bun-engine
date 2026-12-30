@@ -78,7 +78,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 
 import binaries
 from rusting_files import (
-    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, STATE,
+    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
     use_model)
 from rusting_options import (
     card_env, chats_fit, chats_in_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
@@ -133,8 +133,11 @@ def start_refusals(r):
     if ds and (a.fast or a.bridge or a.specfit or a.dflash or a.boards or a.loops or a.vision or a.mtp or a.shelf or (a.parallel or 1) > 1):
         die("--fast, --bridge, --specfit, --dflash, --boards, --loops, --vision, --mtp, --shelf and --parallel are for Qwen4, not for --deepseek")
     muses = getattr(a, "muse", False)
-    if a.model and (ds or muses):
-        die("--model names a file of Qwen4: not with --deepseek or --muse (their files: DEEPSEEK_MODEL, MUSE_MODEL)")
+    file = getattr(a, "other", None)
+    if a.model and (ds or muses or file):
+        die("--model names a file of Qwen4: not with --deepseek, --muse or --other (their files: DEEPSEEK_MODEL, MUSE_MODEL, --other FILE)")
+    if file:
+        refuse_for_other(r, ds, muses)
     if muses:
         wrong = [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
         if ds or wrong or (a.parallel or 1) > 1:
@@ -149,6 +152,18 @@ def start_refusals(r):
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     r.bridge, r.specfit, r.sure, r.smooth, r.skip, r.dflash, r.ds, r.muses, r.rpc, r.looks = bridge, specfit, sure, smooth, skip, dflash, ds, muses, rpc, looks
+    r.file = os.path.abspath(os.path.expanduser(file)) if file else None
+
+
+def refuse_for_other(r, ds, muses):
+    """--other FILE is a model that none of our switches was made for; its window starts small, because many end far below Qwen4's"""
+    a = r.a
+    wrong = (["--deepseek"] if ds else []) + (["--muse"] if muses else []) + [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
+    wrong += ["--parallel"] * ((a.parallel or 1) > 1) + ["--rpc"] * bool(getattr(a, "rpc", None))
+    if wrong:
+        die("not together with --other: %s" % ", ".join(wrong))
+    if not any(x.split("=")[0] == "--ctx" for x in r.argv[:r.cut]):
+        a.ctx = OTHER_WINDOW
 
 
 def start_this_pc(r):
@@ -172,7 +187,7 @@ def start_cards(r):
     use = picked(a, found)
     if what == "run" and a.split and len(use) < 2 and not getattr(a, "rpc", None):
         die("--split is for a model on several cards: --cards 0,1")
-    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", deepseek()[0] if ds else muse() if muses else model(), "--ctx", str(a.ctx)]
+    shared = ["--backend", "cuda", "--device", ",".join(map(str, range(max(len(use), 1)))), "--model", r.file or (deepseek()[0] if ds else muse() if muses else model()), "--ctx", str(a.ctx)]
     host = os.environ.get("Q4_HOST") or "127.0.0.1"
     binary, other = BIN, ""
     if what == "run" and a.build == "any":
@@ -187,7 +202,7 @@ def start_command(r):
     bridge, specfit, sure, skip, dflash, ds, muses, rpc = r.bridge, r.specfit, r.sure, r.skip, r.dflash, r.ds, r.muses, r.rpc
     slots = helps = theirs = reader = None  # only "run" has them
     if what == "run":
-        cmd = [binary, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", "deepseek" if ds else "muse" if muses else "qwen4"]
+        cmd = [binary, "serve", "--gpu", *shared, "--addr", "%s:%d" % ("[%s]" % host if ":" in host else host, a.port), "--no-webui", "--alias", alias(r)]
         if "--max-body" not in " ".join(argv):  # MiB; a message as vectors (patch 17) is about 1 MB, and a chat holds many
             cmd += ["--max-body", "64"]
         if dflash:
@@ -206,7 +221,7 @@ def start_command(r):
     size = min((c[2] for c in use), default=0)  # what fits the smallest card
     lies = window_size(use)
     many = max(a.parallel or 1, 1) if what == "run" else 1
-    qwen = not ds and not muses  # our switches and the drafts are made for it
+    qwen = not ds and not muses and not r.file  # our switches and the drafts are made for it
     if muses:
         want["--vram-margin"] = str(MUSE_MARGIN)
     r.moved = what == "run" and qwen and not rpc and chats_in_ram(a, use, many, extra)
@@ -248,6 +263,13 @@ def start_command(r):
             cmd += [flag, value]
     cmd += extra
     r.cmd, r.size, r.lies, r.many, r.qwen, r.usual, r.slots, r.helps, r.theirs, r.reader = cmd, size, lies, many, qwen, usual, slots, helps, theirs, reader
+
+
+def alias(r):
+    """the name under which the server answers"""
+    if r.file:
+        return os.path.basename(r.file).removesuffix(".gguf")
+    return "deepseek" if r.ds else "muse" if r.muses else "qwen4"
 
 
 def start_drafts(r, env):
@@ -363,6 +385,8 @@ def start_told(r):
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
+    if what == "run" and r.file:
+        print("other   : %s, %d tokens of window, none of Qwen4's switches. Never tried here" % (os.path.basename(r.file), a.ctx))
     if what == "run" and qwen:
         print("pictures: " + ("as behind \"--\"" if theirs else "off" if reader == "none" else
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
@@ -409,7 +433,7 @@ def start(argv, what):
         return
     if what == "run":
         binaries.refresh("rusting")
-    ready_to_run(ds, muses)
+    ready_to_run(ds, muses, r.file)
     if what == "run" and a.boards and not os.path.isfile(BOARDS):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     if what == "run" and a.loops and not os.path.isfile("%s/%d/loop_adapter_mlx.safetensors" % (LOOPS, a.loops)):

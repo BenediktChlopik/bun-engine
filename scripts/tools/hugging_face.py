@@ -391,12 +391,12 @@ def here():
     """the Qwen4 files on this PC: [{"name", "model": the word for --model, "bytes", "whole", "from", "qwen4", "link", "file": what "get" takes to go on}]"""
     out, seen = [], set()
 
-    def add(name, model, first, source, qwen4=True, link="", file=""):
+    def add(name, model, first, source, qwen4=True, link="", file="", arch=""):
         if os.path.realpath(first) in seen or not os.path.isfile(first):
             return
         seen.add(os.path.realpath(first))
         parts = glob.glob(glob.escape(first).replace("-00001-of-", "-0*-of-"))
-        out.append({"name": name, "model": model, "bytes": sum(os.path.getsize(p) for p in parts if os.path.isfile(p)), "from": source, "qwen4": qwen4, "link": link, "file": file,
+        out.append({"name": name, "model": model, "bytes": sum(os.path.getsize(p) for p in parts if os.path.isfile(p)), "from": source, "qwen4": qwen4, "link": link, "file": file, "arch": arch,
                     "whole": all(qwen4_files.whole(p) for p in parts) and (len(parts) > 1 or "-00001-of-" not in first)})
 
     usual = os.path.dirname(place(UNSLOTH, "x"))
@@ -413,7 +413,7 @@ def here():
         try:
             with open(note) as f:
                 n = json.load(f)
-            add(n["name"], os.path.dirname(note) + "/" + n["first"], os.path.dirname(note) + "/" + n["first"], n["repo"], n["architecture"] == QWEN4, n["repo"], n["first"])
+            add(n["name"], os.path.dirname(note) + "/" + n["first"], os.path.dirname(note) + "/" + n["first"], n["repo"], n["architecture"] == QWEN4, n["repo"], n["first"], n["architecture"])
         except (OSError, ValueError, KeyError, TypeError):
             continue
     for first in elsewhere():

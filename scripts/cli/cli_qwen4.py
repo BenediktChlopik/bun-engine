@@ -148,7 +148,8 @@ BESIDE = [
 def qwen4_table():
     """what "help --json" says about Qwen4"""
     from hugging_face import offers, UNSLOTH, USUAL
-    return {"groups": page_groups(GROUPS), "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
+    from cli_catalog import catalog
+    return {"others": catalog(), "groups": page_groups(GROUPS), "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
             "beside": BESIDE, "servers": ["qwen", "rusting", "cluster"], "repo": UNSLOTH, "build": USUAL, "offers": offers()}
 
 
@@ -164,6 +165,7 @@ def tuned():
 
 def qwen4_info():
     """what "status --json" says about it: is the engine built, which files are here, what was tuned"""
+    import cli_catalog
     import hugging_face
     import rusting
     models, own = hugging_face.here(), env("RUSTING_MODEL")
@@ -178,4 +180,4 @@ def qwen4_info():
                        "qwen4": True, "link": "", "file": ""})
     built = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
     return {"engine": built, "models": models, "usual": usual, "table": bool(hugging_face.table_here()), "tuned": tuned(),
-            "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT)}
+            "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT), "others": cli_catalog.here()}

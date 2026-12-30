@@ -20,7 +20,7 @@ These keep their place.
 | [`update_engine.py`](update_engine.py) | moves an engine to a newer version of its repository and keeps our patches; run by the GitHub job |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`web.py`](web.py) | the web page of `bun-engine`, built from its command table |
-| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `terminal.js` (the logs of all models), `nav.js` (which page shows), `jepa.js`, `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
+| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `jepa.js`, `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
 | [`script_folders.py`](script_folders.py) | puts every folder below on the import path, so that the scripts find each other by their plain names |
 | [`start_server.sh`](start_server.sh) | starts the original engine (boards + CPU) |
 | [`setup_linux_fpga.sh`](setup_linux_fpga.sh) | hands the boards to VFIO |
@@ -38,6 +38,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_run.py`](cli/cli_run.py) | the servers that run in this terminal: `run`, `cluster`, `muse`, `embed`, `worker`, `fpga run` |
 | [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
 | [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
+| [`cli_catalog.py`](cli/cli_catalog.py) | the models beside Qwen4 on the web page's "Models", and what "Tools" says about each server |
 | [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page. A new option of `rusting run` shows up there without a row; a row gives it better words and a place |
 | [`cli_qwen4_rules.py`](cli/cli_qwen4_rules.py) | its part: what the page takes from the launcher itself: options without words of their own, and what does not go together |
 | [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its tab "Our switches": every switch of our patches without an option of its own, with what it does |

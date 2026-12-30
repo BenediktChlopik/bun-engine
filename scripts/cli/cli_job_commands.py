@@ -61,6 +61,11 @@ def job_start(names, got, extra):
             die("job start download what? A link of Hugging Face, or: %s" % ", ".join(k for k, e in EXTRAS.items() if e["job"][0] == "download"))
         title, words, files, size = downloads(names[1], got.get("file"))
         return start_job(kind, j["title"].replace("{0}", title), [{"words": words + (["--new"] if "new" in got else [])}], files, size)
+    if kind == "get":  # what "bun-engine get MODEL" does, in the background
+        known = models()
+        if names[1] not in known:
+            die("job start get what? %s" % ", ".join(known))
+        return start_job(kind, j["title"].replace("{0}", names[1]), [{"words": s} for s in known[names[1]][2]])
     title = j["title"].replace("{0}", names[-1]) + (" (%s)" % shlex.join(extra) if extra else "")
     start_job(kind, title, steps_of(kind, names[-1] if j.get("name") else "", extra, "restart" in got))
 

@@ -310,7 +310,7 @@ function paintFiles() {
         m.whole || fetching() || !m.link ? null : button("Go on", () => getModel(m)));
     }),
     ...offers.map(o => el("div", { className: "file" }, el("span", {}, o.name, el("small", { textContent: toFetch(o) + ", " + o.about })), button("Get", () => getModel(o), "", fetching()))),
-    ...other.map(m => el("div", { className: "file" }, el("span", {}, m.name, el("small", { textContent: size(m.bytes) + ", " + m.from + ", no Qwen4: bun-engine start FILE runs it on llama.cpp" }))))]);
+    ...other.map(otherFile)]);
 }
 
 // fetches a model and picks it, so that "Start" means this one afterwards
@@ -340,7 +340,8 @@ function paintFound() {
     b.newer ? button("Update", () => job("download", f.repo, { options: { file: b.name, new: true } }), "", b.fetch > f.free, b.fetch > f.free ? "Too little room on the disk" : "The old file stays until the new one is here and checked") :
     b.here ? null : button("Get", () => f.qwen4 ? getModel({ name: b.name, model: b.model, bytes: b.bytes, link: f.repo, file: b.name }) : job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
   const list = [...f.builds.filter(b => b.best), ...f.builds.filter(b => !b.best)];
-  $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): it can be fetched, but this page cannot start it.") }),
+  $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): " + (spec.qwen4.others.runs.includes(f.architecture)
+    ? "RustingStrata runs it: fetch a file, then Start it in the list above." : "it can be fetched, but this page cannot start it.")) }),
     f.login ? el("p", { className: "bad", textContent: "Its owner wants a login first. Fetch it yourself, then pick the file under Engine, Further options: --model FILE" }) : "",
     list.length ? el("div", { className: "rows" }, ...list.map(one)) : el("p", { textContent: "No GGUF file there. Look for a repository with GGUF in its name." }),
     dim(size(f.free) + " free on the disk. A download goes on in the background, also after a stop."));
@@ -468,6 +469,7 @@ function paintQwen() {
   paintTop();
   paintJobs();
   paintFiles();
+  paintOthers();
   paintManage();
   for (const { all, now, last: engineGroup } of drawnSettings) {
     all.forEach(s => s.update());

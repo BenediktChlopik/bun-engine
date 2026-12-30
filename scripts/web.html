@@ -53,7 +53,7 @@
     <label id="withpc" class="toggle" hidden><input type="checkbox" role="switch"><span>Start with the PC</span></label>
   </section>
 
-  <div class="pagehead" data-page="models"><h2>Models</h2><p>Which Qwen4 is started, what can be fetched, and tuning.</p></div>
+  <div class="pagehead" data-page="models"><h2>Models</h2><p>Which Qwen4 is started, what can be fetched, tuning, and the other models.</p></div>
   <div class="pagehead" data-page="settings"><h2>Settings</h2><p>How Qwen4 is started. Changes count from the next start.</p></div>
   <div class="pagehead" data-page="tasks"><h2>Tasks</h2><p>Downloads, builds and tuning that run in the background.</p></div>
   <div class="pagehead" data-page="tools"><h2>Tools</h2><p>What runs beside Qwen4, other models and commands.</p><p id="elsestate"></p></div>
@@ -72,6 +72,10 @@
     </form>
     <div id="found" class="card" hidden></div>
     <div id="tunepanel" class="card" hidden></div>
+    <h3>Other models</h3>
+    <div id="others" class="rows card"></div>
+    <h3>More that RustingStrata runs</h3>
+    <div id="moreothers" class="rows card"></div>
   </section>
 
   <section id="settingspage" data-page="settings">
@@ -129,6 +133,7 @@
 /* file: base.js */
 /* file: live.js */
 /* file: qwen4.js */
+/* file: others.js */
 /* file: terminal.js */
 /* file: nav.js */
 /* file: jepa.js */

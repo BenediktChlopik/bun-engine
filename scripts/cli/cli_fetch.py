@@ -140,6 +140,11 @@ def download(args):
         call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=BANTAM)
 
 
+def deepseek_here():
+    from launchlib import DEEPSEEK_DIR, DEEPSEEK_FILES
+    return all(os.path.isfile(DEEPSEEK_DIR + "/" + file) for file, _, _ in DEEPSEEK_FILES)
+
+
 def muse_file():
     return MUSE_DIR + "/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"
 
@@ -155,6 +160,7 @@ def models():
     return {
         "qwen": ("Qwen4 on RustingStrata (about 28 GB)", qwen and ready, ([] if qwen else [["download", env("QUANT_NAME", "UD-IQ3_XXS")]]) + engine),
         "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB), on RustingStrata", os.path.isfile(muse_file()) and ready, [["download", "muse"]] + engine),
+        "deepseek": ("DeepSeek-V4.1-Flash (214 GB), on RustingStrata", deepseek_here() and ready, [["download", "deepseek"]] + engine),
         "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
         "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
                   os.path.isdir(env("SPEAK_MODEL") or ROOT + "/models/speak/neutts-mini-1"), [["speak", "setup"], ["download", "neutts"]]),

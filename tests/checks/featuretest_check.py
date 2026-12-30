@@ -287,7 +287,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(ROOT + "/benchmarks/featuretest_cases.py") as f:
         source = f.read()
     untested = [x for x in re.findall(r"^       (--[a-z-]+)", shown, re.M) if '"%s"' % x not in source and x not in (
-        "--main", "--cards", "--split", "--ctx", "--deepseek", "--muse", "--boards", "--dry-run", "--rpc", "--mtp", "--kv", "--vram-margin", "--no-prefill-cpu", "--set", "--build", "--tail-skip", "--short", "--shelf", "--vision")]
+        "--main", "--cards", "--split", "--ctx", "--deepseek", "--muse", "--other", "--boards", "--dry-run", "--rpc", "--mtp", "--kv", "--vram-margin", "--no-prefill-cpu", "--set", "--build", "--tail-skip", "--short", "--shelf", "--vision")]
     check("every option of \"rusting run\" that is a feature has a case (else: add one, or name it here)", not untested, untested)
     check("every case has a name of its own", len({c[0] for c in F.CASES}) == len(F.CASES))
 print("%d failed" % len(failed))

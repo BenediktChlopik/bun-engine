@@ -202,6 +202,15 @@ def start_with_keys(name, keys, args):
     start_pool("--no-wait" not in args)
 
 
+def other_file(args):
+    """the words of "start other": the FILE that is typed alone is the engine's --other"""
+    if args and args[0].endswith(".gguf"):
+        args = ["--other", os.path.abspath(args[0])] + args[1:]
+    if not any(a == "--other" or a.startswith("--other=") for a in args):
+        die("start other what? bun-engine start other FILE.gguf")
+    return args
+
+
 def six(argv):
     """rewrites what the six commands allow into what the table of commands takes; None: it is done here"""
     verb, args = argv[0], argv[1:]
@@ -227,7 +236,7 @@ def six(argv):
     while args and not args[0].startswith("-") and (args[0] in SERVERS or args[0] in ALIASES or args[0].endswith(".gguf")):
         names.append(ALIASES.get(args[0], args[0]))
         args = args[1:]
-        if names[0] == "ternary":  # its MODEL follows
+        if names[0] in ("ternary", "other"):  # its MODEL follows
             break
     if not names:
         if not args or args[0].partition("=")[0] == "--port":
@@ -238,6 +247,8 @@ def six(argv):
     name = names[0]
     if name.endswith(".gguf"):
         name, args = "ternary", [os.path.abspath(name)] + args
+    if name == "other":
+        args = other_file(args)
     if name == "share":  # its options are its own, --engine and --gpu too
         return ["start", name] + args
     keys = option(args, "--keys")

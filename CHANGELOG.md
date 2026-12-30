@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- The web page's Models also lists Muse, voice, speak, embeddings, DeepSeek and the other models that RustingStrata runs, with Get and Start; "start other FILE.gguf" ("rusting run --other") starts one of those, never tried here
 - **A release every night** (`.github/workflows/release.yml`, issue #98): at 00:00 German time, if `main` has changed, all checks, then RustingStrata for every CPU with AVX2 as a pre-release `nightly-YYYY-MM-DD`. Not tried on a card. Nothing takes it by itself.
 - **The `--lookup` case of `featuretest` leaves your drafts alone:** what it gathers and learns stays in the test's folder. Tried with a stand-in.
 - **`rusting_check` passes with `QUANT_NAME` or `Q4_MODELS` set** (#95), as a tuned start exports them.

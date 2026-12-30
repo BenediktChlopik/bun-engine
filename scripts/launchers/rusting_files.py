@@ -25,6 +25,7 @@ LOOPS = os.environ.get("RUSTING_LOOPS") or ROOT + "/models/loops"  # its folders
 VISION = [ROOT + "/models/" + folder + "/mmproj-Qwen4-35B-A3B-Q8_0.gguf" for folder in ("vision", "qwen4-ternary")]
 MUSE = ROOT + "/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-hybrid-TQ1_0.gguf"  # "download muse"; MUSE_MODEL: another file
 MUSE_WINDOW = 65536  # tokens, where the RAM is small: the engine keeps Muse's window in 32 bits, 1.7 GB for so many
+OTHER_WINDOW = 8192  # tokens for "--other FILE" without --ctx
 MUSE_MARGIN = 300  # MiB of each card that Muse's weights leave free; the engine itself would fill the last one to the brim
 
 NEEDS = (1, 95)  # rust-version in its Cargo.toml
