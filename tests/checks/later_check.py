@@ -152,6 +152,54 @@ check("an engine that does not say what it does (a key) is not taken for a quiet
 e.stats = True
 r = later("run", "--door", "http://127.0.0.1:9")
 check("without the front door it says how to start it", r.returncode != 0 and "start door" in r.stderr, r.stderr)
+
+# --- a server that answers several chats at once
+for n in (11,):
+    later("drop", str(n))
+for i in range(4):
+    later("one of four %d" % i)
+e.slots, e.long, e.pace, n = 3, 60, 0.02, len(e.asked)
+p = runs("--quiet", "0.1")
+together = until(lambda: e.busy == 3, 15) and len(e.asked) == n + 3
+out = p.communicate(timeout=40)[0]
+check("as many tasks at once as the server has slots, the rest as they finish", together and all(task(i)["state"] == "done" and task(i)["tries"] == 0 for i in range(12, 16))
+      and len(e.asked) == n + 4, (together, out))
+for i in range(3):
+    later("three %d" % i)
+e.long, n, e.left = 400, len(e.asked), 0
+p = runs("--quiet", "0.3")
+until(lambda: e.busy == 3, 15)
+time.sleep(0.2)
+ask(port, {"messages": [], "pieces": 1})
+all_gone = until(lambda: e.left == 3 and all(task(i)["tries"] == 1 for i in range(16, 19)), 5)
+e.long = 3
+p.communicate(timeout=40)
+check("a real request ends all of them, and they begin again", all_gone and all(task(i)["state"] == "done" for i in range(16, 19)), [task(i) for i in range(16, 19)])
+for i in range(2):
+    later("two %d" % i)
+e.long = 400
+p = runs("--quiet", "0.3", "--at-once", "2")
+until(lambda: e.busy == 2, 15)
+time.sleep(0.2)
+e.busy += 1  # one that asked the engine itself, not the door
+gave_way = until(lambda: task(19)["tries"] == 1 and task(20)["tries"] == 1, 5)
+e.busy -= 1
+e.long = 3
+p.communicate(timeout=40)
+check("... and so does a request past the door", gave_way and task(19)["state"] == task(20)["state"] == "done", (task(19), task(20)))
+e.slots, e.pace = None, 0
+
+# --- the cluster behind the door: no /api/stats, it says at /v1/cluster what it does
+os.environ["LATER_DIR"] = d + "/later"
+sys.path.insert(0, ROOT + "/scripts/servers")
+import later as L  # noqa: E402
+
+q = L.Quiet("http://127.0.0.1:%d" % port)
+q.cluster = lambda address, more="": {"devices": [{"state": "ready", "live": {"state": "writing"}, "chats": {"busy": 3, "open": 4, "most": 8}},
+                                                  {"state": "away", "live": None, "chats": None}]}
+seen = q.engine("http://127.0.0.1:9")
+check("behind the door the cluster counts: busy or not, its places are the tasks at once, one more chat than ours is somebody",
+      seen == {"state": "writing"} and q.pool and L.places(q, "http://127.0.0.1:9") == 8 and not L.others(q, "http://127.0.0.1:9", 3) and L.others(q, "http://127.0.0.1:9", 2), (seen, q.pool))
 tmp.cleanup()
 print("%d failed" % len(failed))
 sys.exit(1 if failed else 0)

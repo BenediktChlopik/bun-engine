@@ -43,14 +43,15 @@ free     : 14.4 of 21.6 h, 4 pauses over 30 min (12.8 h), 120 shorter ones (1.5 
 
 ```bash
 bin/bun-engine later "Write tests for this file, as text" --file src/app.py
-bin/bun-engine later run            # does the list, each task after 120 quiet seconds
+bin/bun-engine later run            # does the list after 120 quiet seconds
 bin/bun-engine later list
 bin/bun-engine later show 1
 ```
 
-- **A real request comes first.** It ends the running task at once, and the task begins from the start in the next quiet time. RustingStrata 1.9.1 cannot go on with a half answer of a chat. What was written stays readable with `later show`.
+- **Several at once:** as many tasks as the server answers chats: with the [cluster](pools.md#one-model-over-all-pcs-rpc) its places (up to 8), a RustingStrata with several slots its slots, else one. `--at-once N` sets a limit. A task that ended although nobody asked runs alone the next time.
+- **A real request comes first.** It ends the running tasks at once, and each begins from the start in the next quiet time. RustingStrata 1.9.1 cannot go on with a half answer of a chat. What was written stays readable with `later show`.
 - **It only writes text.** No command is run, no file of yours is changed, and the model gets no tools.
-- `later run` needs the front door, with your programs behind it. It ends when the list is done; `--stay` waits for new tasks.
+- `later run` needs the front door, with your programs behind it (with the cluster: the door leads to the cluster, as `start door` does by itself). It ends when the list is done; `--stay` waits for new tasks.
 - The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.
 
 ## The night shift: tuning and tests while nobody asks

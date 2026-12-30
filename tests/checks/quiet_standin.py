@@ -35,6 +35,7 @@ class Engine:
             self.port = port or s.getsockname()[1]
         self.state, self.deaths, self.asked, self.pace, self.left, self.server, self.recent, self.busy, self.stats = "ok", [], [], 0, 0, None, [], 0, True
         self.long, self.refuse, self.line = 3, False, 0  # line: requests that stand in line
+        self.slots = None  # chats at once, where /health says it
 
     def up(self):
         me = self
@@ -56,7 +57,7 @@ class Engine:
 
             def do_GET(self):
                 if self.path == "/health":
-                    return self.answer(200 if me.state == "ok" else 503, {"status": me.state, "waiting": me.busy + me.line})
+                    return self.answer(200 if me.state == "ok" else 503, {"status": me.state, "waiting": me.busy + me.line} | ({"slots": me.slots} if me.slots else {}))
                 if self.path == "/api/stats":
                     return self.answer(200, {"state": "generating" if me.busy else "idle", "busy": me.busy, "live_prompt": 0, "recent": me.recent}) if me.stats else self.answer(401, {})
                 self.answer(200, {"data": [{"id": "m"}]})

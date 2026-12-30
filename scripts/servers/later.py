@@ -5,13 +5,15 @@ usage: bin/bun-engine later "TASK" [--file F]... [--tokens N]    put a task on t
        bin/bun-engine later list                                 what is on it
        bin/bun-engine later show N                               the answer, or what there is of it
        bin/bun-engine later drop N                               off the list, its answer too
-       bin/bun-engine later run [--quiet 120] [--stay] [--door http://127.0.0.1:8092]
-              does the tasks one after the other, each only after --quiet seconds in which nobody asked. It needs the front door ("bin/bun-engine start door")
-              with your programs behind it. Ends when the list is done; --stay: waits for new ones. Ctrl-C stops, the list stays
+       bin/bun-engine later run [--quiet 120] [--stay] [--at-once N] [--door http://127.0.0.1:8092]
+              does the tasks only after --quiet seconds in which nobody asked, as many at once as the server answers chats (the cluster, a server with
+              several slots; else one after the other; --at-once: at most N). It needs the front door ("bin/bun-engine start door") with your programs behind
+              it, or behind the cluster. Ends when the list is done; --stay: waits for new ones. Ctrl-C stops, the list stays
 
-A real request ends a running task at once: the door hangs up on it, and RustingStrata stops behind the token or the piece of the prompt it is at. What
+A real request ends the running tasks at once: the door hangs up on them, and RustingStrata stops behind the token or the piece of the prompt it is at. What
 was written until then is kept ("later show N"), but the task begins from the start the next time: the engine cannot go on with a half answer of a chat.
 The model only writes text here. No command is run, no file of yours is changed, and it gets no tools. An answer can be wrong, as always.
+A task that ended although nobody asked runs alone the next time, so that one that ends the engine does not take others with it.
 The list is in runs/later/, one file for each task, readable for you only. A task with --file holds a copy of that text.
 Checked against a stand-in (tests/checks/later_check.py), not with an engine."""
 import argparse
@@ -28,12 +30,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import door  # noqa: E402  the address, and whether it is quiet
 import live  # noqa: E402  what the engine is doing
+import night  # noqa: E402  whether the cluster is quiet
 import ports  # noqa: E402  every standard port, in one place
 import users  # noqa: E402  keys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FOLDER = os.environ.get("LATER_DIR") or ROOT + "/runs/later"
 MOST = 2_000_000  # characters of one --file
+AT_ONCE = 8  # chats that a server of this project answers at once, at most
 LOOK = float(os.environ.get("LATER_LOOK", 1))  # seconds between two looks; the tests take less
 ASKED = "somebody asked"
 WORDS = ("list", "show", "drop", "run")
@@ -176,30 +180,19 @@ class Refused(Exception):
     """the engine does not want this request: trying again would change nothing"""
 
 
-def answer(task, where, engine):
-    """the model's answer to the task, piece by piece into task["answer"] of the file. Raises Ended or Refused"""
+def answer(task, where, open_):
+    """the model's answer to the task, piece by piece into task["answer"] of the file. Raises Ended or Refused. open_: {number: [socket, somebody asked]}
+    of the tasks that run, for the watch of run()"""
     host, port = door.split(where)
     keys = users.load_keys()
     headers = {"Content-Type": "application/json", door.LATER: "1"} | ({"Authorization": "Bearer " + next(iter(keys))} if keys else {})
     body = {"messages": [{"role": "user", "content": task["text"]}], "stream": True, "max_tokens": task["tokens"]}
-    c, got, finish, over, passed = http.client.HTTPConnection(host, port, timeout=7200), "", None, threading.Event(), []
-
-    def watch():
-        """somebody may ask the engine past the door: it then has more than our one chat, or a second one stands in line. A page that only looks at the
-        engine counts as standing in line for a moment, so that has to be seen twice"""
-        lines = 0
-        while not over.wait(LOOK):
-            line = door.engine_health(door.split(engine))[1].get("waiting")
-            lines = lines + 1 if isinstance(line, int) and line > 1 else 0
-            if lines > 1 or (live.of(engine) or {}).get("chats", 0) > 1:
-                passed.append(True)
-                door.hang_up(sock)
-                return
+    c, got, finish, mine = http.client.HTTPConnection(host, port, timeout=7200), "", None, [None, False]
 
     try:
         c.connect()
-        sock = c.sock  # http.client lets go of it once the answer begins
-        threading.Thread(target=watch, daemon=True).start()
+        mine[0] = c.sock  # http.client lets go of it once the answer begins
+        open_[task["n"]] = mine
         c.request("POST", "/v1/chat/completions", json.dumps(body), headers)
         r = c.getresponse()
         if r.status != 200:
@@ -223,9 +216,9 @@ def answer(task, where, engine):
                 keep(task, got)
     except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:  # AttributeError: http.client, when its socket is closed under it
         if not finish:
-            raise Ended(ASKED if passed else str(e) or type(e).__name__) from None
+            raise Ended(ASKED if mine[1] else str(e) or type(e).__name__) from None
     finally:
-        over.set()
+        open_.pop(task["n"], None)
         keep(task, got)
         c.close()
     if not finish:
@@ -248,13 +241,74 @@ def set_(task, **more):
         save(task)
 
 
+class Quiet(night.ClusterQuiet):
+    """door.Quiet for one server behind the door, night.ClusterQuiet for the cluster, which has no /api/stats. pool: the last one asked was the cluster"""
+    pool = False
+
+    def engine(self, address):
+        one = door.Quiet.engine(self, address)
+        many = None if one else night.ClusterQuiet.engine(self, address)
+        self.pool = bool(many)
+        return one or many
+
+    def asked_last(self, address):
+        return (night.ClusterQuiet if self.pool else door.Quiet).asked_last(self, address)
+
+
+def places(quiet, address):
+    """chats that the server there answers at once; one that does not say it: 1. The cluster opens its places as the chats come ("most")"""
+    try:
+        if quiet.pool:
+            n = sum(x["chats"]["most"] for x in quiet.cluster(address)["devices"] if x["state"] == "ready" and x.get("chats"))
+        else:
+            n = door.engine_health(door.split(address))[1].get("slots")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        n = 1
+    return min(max(n, 1), AT_ONCE) if isinstance(n, int) else 1
+
+
+def others(quiet, address, mine):
+    """somebody may ask past the door: the server then has more chats than ours, or one stands in line. A page that only looks at the engine counts as
+    standing in line for a moment, so run() wants to see it twice"""
+    if quiet.pool:
+        try:
+            return sum(x["chats"]["busy"] for x in quiet.cluster(address)["devices"] if x.get("chats")) > mine
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return False
+    line = door.engine_health(door.split(address))[1].get("waiting")
+    return (isinstance(line, int) and line > mine) or (live.of(address) or {}).get("chats", 0) > mine
+
+
+def do(task, where, open_, quiet):
+    """one task, to its end"""
+    began, at = time.monotonic(), time.time()
+    try:
+        finish = answer(task, where, open_)
+        set_(task, state="done", ended=time.time(), finish=finish)
+        print("later   : task %d is done after %.0f s%s: bin/bun-engine later show %d" % (task["n"], time.monotonic() - began, ", cut at --tokens" if finish == "length" else "", task["n"]), flush=True)
+    except Ended as e:
+        asked = str(e) == ASKED or ((quiet.ask() or {}).get("last") or 0) >= at
+        lost = 0 if asked else task.get("lost", 0) + 1
+        if lost >= 3:  # nobody asked, and yet it ended three times: it may be what ends the engine
+            set_(task, state="failed", tries=task["tries"] + 1, error="ended three times although nobody asked: %s" % e, ended=time.time())
+            print("later   : task %d is given up: it ended three times although nobody asked (%s)" % (task["n"], e), flush=True)
+        else:
+            set_(task, state="waiting", tries=task["tries"] + 1, lost=lost)
+            print("later   : task %d ended early (%s); it begins again in the next quiet time" % (task["n"], ASKED if asked else e), flush=True)
+        time.sleep(LOOK)
+    except Refused as e:
+        set_(task, state="failed", error=str(e), ended=time.time())
+        print("later   : task %d failed: %s" % (task["n"], e), flush=True)
+
+
 def run(argv):
     ap = argparse.ArgumentParser(prog="bun-engine later run", allow_abbrev=False)
     ap.add_argument("--quiet", type=float, default=120)
     ap.add_argument("--stay", action="store_true")
+    ap.add_argument("--at-once", type=int, default=AT_ONCE)
     ap.add_argument("--door", default="http://127.0.0.1:%d" % ports.DOOR)
     a = ap.parse_args(argv)
-    quiet, told = door.Quiet(a.door), None
+    quiet, told = Quiet(a.door), None
 
     def stop(*_):
         raise KeyboardInterrupt
@@ -264,50 +318,58 @@ def run(argv):
         for t in tasks():
             if t["state"] == "running":  # the run before did not end as it should
                 set_(t, state="waiting", tries=t["tries"] + 1)
-        task = None
+        running, open_ = {}, {}  # {thread: its task}, and what answer() keeps there
+        address, most, since, seen, passed = None, 1, 0, 0, False
         try:
             while True:
-                task = next((t for t in tasks() if t["state"] == "waiting"), None)
-                if not task and not a.stay:
-                    print("later   : nothing left to do", flush=True)
-                    return
-                free = quiet.seconds()
-                if free is None:
-                    die(quiet.why)
-                if not task or free < a.quiet:
-                    why = "waiting for a task" if not task else "waiting for %.0f quiet seconds, task %d is next" % (a.quiet, task["n"])
-                    if why != told:
-                        told = why
-                        print("later   : " + why, flush=True)
-                    time.sleep(min(LOOK, max(a.quiet - free, 0.05)) if task else LOOK)
-                    continue
-                there = quiet.ask()
-                if not there:  # the door closed between two questions
-                    continue
-                told, began, at = None, time.monotonic(), time.time()
-                print("later   : task %d: %s" % (task["n"], " ".join(task["task"].split())[:70]), flush=True)
-                set_(task, state="running")
-                try:
-                    finish = answer(task, a.door, there["address"])
-                    set_(task, state="done", ended=time.time(), finish=finish)
-                    print("later   : task %d is done after %.0f s%s: bin/bun-engine later show %d" % (task["n"], time.monotonic() - began, ", cut at --tokens" if finish == "length" else "", task["n"]), flush=True)
-                except Ended as e:
-                    asked = str(e) == ASKED or ((quiet.ask() or {}).get("last") or 0) >= at
-                    lost = 0 if asked else task.get("lost", 0) + 1
-                    if lost >= 3:  # nobody asked, and yet it ended three times: it may be what ends the engine
-                        set_(task, state="failed", tries=task["tries"] + 1, error="ended three times although nobody asked: %s" % e, ended=time.time())
-                        print("later   : task %d is given up: it ended three times although nobody asked (%s)" % (task["n"], e), flush=True)
-                    else:
-                        set_(task, state="waiting", tries=task["tries"] + 1, lost=lost)
-                        print("later   : task %d ended early (%s); it begins again in the next quiet time" % (task["n"], ASKED if asked else e), flush=True)
-                    time.sleep(LOOK)
-                except Refused as e:
-                    set_(task, state="failed", error=str(e), ended=time.time())
-                    print("later   : task %d failed: %s" % (task["n"], e), flush=True)
-                task = None
+                for thread in [x for x in running if not x.is_alive()]:
+                    del running[thread]
+                numbers = [t["n"] for t in running.values()]
+                waiting = [t for t in tasks() if t["state"] == "waiting" and t["n"] not in numbers]
+                if not running:
+                    if not waiting and not a.stay:
+                        print("later   : nothing left to do", flush=True)
+                        return
+                    free = quiet.seconds()
+                    if free is None:
+                        die(quiet.why)
+                    if not waiting or free < a.quiet:
+                        why = "waiting for a task" if not waiting else "waiting for %.0f quiet seconds, task %d is next" % (a.quiet, waiting[0]["n"])
+                        if why != told:
+                            told = why
+                            print("later   : " + why, flush=True)
+                        time.sleep(min(LOOK, max(a.quiet - free, 0.05)) if waiting else LOOK)
+                        continue
+                    there = quiet.ask()
+                    if not there:  # the door closed between two questions
+                        continue
+                    address = there["address"]
+                    most = max(min(places(quiet, address), a.at_once), 1)
+                    told, since, seen, passed, more = None, time.time(), 0, False, True
+                else:
+                    seen = seen + 1 if others(quiet, address, len(open_)) else 0
+                    if seen > 1:
+                        passed = True
+                        for x in list(open_.values()):
+                            x[1] = True
+                            door.hang_up(x[0])
+                    d = quiet.ask()  # one that is done makes room for the next, as long as nobody asked since they began
+                    more = bool(not passed and d and not d["running"] and not d["waiting"] and (d["last"] or 0) < since)
+                for t in waiting if more else []:
+                    # one that was lost before runs alone: it may be what ends the engine
+                    if len(running) >= most or (running and (t.get("lost") or any(x.get("lost") for x in running.values()))):
+                        break
+                    print("later   : task %d: %s" % (t["n"], " ".join(t["task"].split())[:70]), flush=True)
+                    set_(t, state="running")
+                    thread = threading.Thread(target=do, args=(t, a.door, open_, quiet), daemon=True)
+                    running[thread] = t
+                    thread.start()
+                if running:
+                    next(iter(running)).join(LOOK)
         except KeyboardInterrupt:
-            if task and task["state"] == "running":
-                set_(task, state="waiting", tries=task["tries"] + 1)
+            for t in running.values():
+                if t["state"] == "running":
+                    set_(t, state="waiting", tries=t["tries"] + 1)
             print("\nlater   : stopped, the list stays", flush=True)
             sys.exit(130)
 
