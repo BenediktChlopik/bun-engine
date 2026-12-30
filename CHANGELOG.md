@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **`cli_check` passes on a PC with a graphics card** (#95): it no longer asks this PC for its cards.
 - **Tests say what is missing** (#95): without SymPy `math_check` is skipped, without `clang++` the stand-in card names the package; a `clang++-N` is found too.
 - **The math tool no longer crashes when its helper process leaves at once** (`BrokenPipeError`); it says that it does not start.
 - **`featuretest` has a case for `--lookup`** (drafts from your own files), with a folder of its own. Tried with a stand-in.

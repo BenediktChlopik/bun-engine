@@ -818,6 +818,11 @@ def main():
         env = {k: v for k, v in os.environ.items() if k not in ("Q4_HOST", "MUSE_MODEL")}
         env.update(BUN_ENGINE_LAUNCH=shlex.join([sys.executable, os.path.abspath(__file__), "--serve"]), BUN_ENGINE_STATE=d + "/state",
                    STRATA_DIR=d + "/strata", RUSTING_DIR=d + "/rusting", STARTS=d + "/starts", BUN_ENGINE_STOP_WAIT="2", PYTHONDONTWRITEBYTECODE="1")
+        os.mkdir(d + "/no-cards")  # this PC's cards must not change what the check expects
+        with open(d + "/no-cards/nvidia-smi", "w") as f:
+            f.write("#!/bin/sh\nexit 127\n")  # as if there were no nvidia-smi
+        os.chmod(d + "/no-cards/nvidia-smi", 0o755)
+        env["PATH"] = d + "/no-cards:" + env["PATH"]
 
         def cli(*args, **more):
             return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *args], env=dict(env, **more), capture_output=True, text=True, timeout=120)
