@@ -14,7 +14,7 @@ for row in (
         ("glimmer15", words_of("glimmer15"), of_engine("glimmer15")),
         ("muse", "Muse Glimmer (--fast, --strata, --glimmer15, ...)", muse),
         ("run", "llama.cpp, with the FPGA boards if there are any", llama_run),
-        ("cluster", "one model on several GPUs and the boards", cluster),
+        ("cluster run", "one model on several GPUs and the boards, or two PCs (--rusting PC)", cluster),
         ("worker", "lend this PC's GPU to another one: ADDRESS [PORT], trusted LAN only", worker),
         ("share", "lend this PC's card to a pool while nobody plays here: run | status | pause | resume | play COMMAND | unit", of_script("share.py")),
         ("dual", "two servers: GPUs on 8080, boards on 8081", of_script("dual.py", with_cards=True)),

@@ -257,7 +257,7 @@ def card_now(o):
 
 
 def tell_address(host, port, name, open_door):
-    say("address: http://%s:%d   on the PC with the pool: bin/bun-engine pool remote %s http://%s:%d%s" % (host, port, name, host, port, "" if open_door else " --key KEY"))
+    say("address: http://%s:%d   on the PC with the pool: bin/bun-engine cluster remote %s http://%s:%d%s" % (host, port, name, host, port, "" if open_door else " --key KEY"))
     if host in ("127.0.0.1", "localhost", "::1"):
         say("note: only this PC can reach it. For the network: Q4_HOST=THIS-PC'S-ADDRESS bin/bun-engine start share")
 

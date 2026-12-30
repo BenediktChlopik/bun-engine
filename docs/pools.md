@@ -1,4 +1,6 @@
-# Several models: the pool
+# The cluster: several models, several PCs
+
+`bun-engine cluster` was `bun-engine pool`: every command still works under the old name, and the file stays `runs/pools.json`.
 
 One address for several models, each on its own GPUs, boards and CPU cores. Models are added, loaded, unloaded and swapped while the pool runs.
 Each model has an engine: **`rusting`** (Qwen4 and Muse, the standard), `strata`, `cluster` and `muse` (Qwen4 and Muse on llama.cpp: `--llama`), `ternary`, `fpga` or `board`; engines can be mixed in one pool.
@@ -6,24 +8,24 @@ One RTX 3060 holds one of the two big models at a time, so add the second one wi
 on a card.
 
 ```bash
-bun-engine pool add muse --gpus 0 -- --ctx 16384
-bun-engine pool add qwen --gpus 0 --off   # in the list, not loaded
+bun-engine cluster add muse --gpus 0 -- --ctx 16384
+bun-engine cluster add qwen --gpus 0 --off   # in the list, not loaded
 bun-engine start pool                      # http://127.0.0.1:8000/v1, "model": "muse"
-bun-engine pool switch qwen               # unloads muse, loads qwen; the address stays
-bun-engine pool swap qwen muse             # and back: frees the card first, then loads
-bun-engine pool                            # what there is and what is loaded
+bun-engine cluster switch qwen               # unloads muse, loads qwen; the address stays
+bun-engine cluster swap qwen muse             # and back: frees the card first, then loads
+bun-engine cluster                            # what there is and what is loaded
 ```
 
 **The engine of Qwen4 in the pool.** A name starting with `qwen` gets RustingStrata by itself (first: `bun-engine rusting build`); any other name needs `--engine rusting`. Options after `--` go
 to the engine:
 
 ```bash
-bun-engine pool add qwen --gpus 0                               # RustingStrata, with what "rusting tune" found
-bun-engine pool add qwen --gpus 0 --llama                       # llama.cpp (first: build)
-bun-engine pool add qwen --gpus 0 --engine strata               # the ready-made Strata (first: strata setup)
-bun-engine pool add qwen --gpus 0 --engine strata -- --own      # our own build with its patches (first: strata build)
-bun-engine pool add coder --engine rusting --gpus 0             # another name, same engine
-bun-engine pool add muse --gpus 0                               # Muse on RustingStrata; on llama.cpp: --llama; on Strata: -- --strata
+bun-engine cluster add qwen --gpus 0                               # RustingStrata, with what "rusting tune" found
+bun-engine cluster add qwen --gpus 0 --llama                       # llama.cpp (first: build)
+bun-engine cluster add qwen --gpus 0 --engine strata               # the ready-made Strata (first: strata setup)
+bun-engine cluster add qwen --gpus 0 --engine strata -- --own      # our own build with its patches (first: strata build)
+bun-engine cluster add coder --engine rusting --gpus 0             # another name, same engine
+bun-engine cluster add muse --gpus 0                               # Muse on RustingStrata; on llama.cpp: --llama; on Strata: -- --strata
 bun-engine start pool --llama                                   # only this time: every model that writes text on llama.cpp, the file stays
 ```
 
@@ -33,19 +35,36 @@ The commands were checked with stand-in servers, **not run with a real engine**.
 **Several Qwen4 on one card:** a copy has its own name but shares the loaded model. No second copy of the model; on RustingStrata the names take turns.
 
 ```bash
-bun-engine pool add qwen-agent --like qwen   # a second Qwen4 name
-bun-engine pool use qwen qwen-agent          # run exactly these, unload the rest
+bun-engine cluster add qwen-agent --like qwen   # a second Qwen4 name
+bun-engine cluster use qwen qwen-agent          # run exactly these, unload the rest
 ```
 
 With more cards each can also get its own Qwen4 (`--quant`, `--label`): [how](#several-qwen4-models).
+
+## One model over all PCs (RPC)
+
+```bash
+bun-engine cluster pcs me@laptop me@gaming    # the PC with the model files first, then the helpers; run this on the third PC
+bun-engine cluster add qwen
+bun-engine start cluster
+```
+
+A Qwen4 on RustingStrata is then **one model**, its layers divided among the cards of all these PCs ([`cluster --rusting`](two-pcs.md#a-third-pc)). Only the first PC needs the model files; the PC that runs the cluster reads its share over SSH.
+`bun-engine cluster pcs` shows what is set, `cluster pcs off` goes back to each PC for itself.
+
+- **One model at a time** runs over all PCs; `cluster switch` changes it. The others (`muse`, `embed`, `--llama`, `--engine strata`) stay on this PC, and so does a model added with `--local`.
+- **A game on a helper:** the model starts anew without that PC, and takes it back later. A request waits meanwhile and is computed again, or goes on where it stopped; that takes as long as a start.
+- **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, `cluster tune`) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
+
+Tried with stand-ins only, **not on real PCs**. The engine itself with two helpers and Qwen4 is untested.
 
 ## Hardware pools: several models
 `bin/bun-engine start pool` (it runs [`scripts/pool/pools.py`](../scripts/pool/pools.py)) starts one model server per pool and one address in front of them
 (default port 8000). The `model` field of a request is the pool's name. First build and download what each engine needs, as in its own section.
 
 ```bash
-bin/bun-engine pool example > runs/pools.json       # then edit
-bin/bun-engine pool plan                            # check: every pool with its GPU, boards and cores, no "pools:" error
+bin/bun-engine cluster example > runs/pools.json       # then edit
+bin/bun-engine cluster plan                            # check: every pool with its GPU, boards and cores, no "pools:" error
 bin/bun-engine start pool                           # check: "ready   : NAME" for every model
 ```
 
@@ -73,9 +92,9 @@ its [places](#several-chats-at-once), and nothing restarts. With `strata`, `clus
 and with `cluster` and `muse` they also share the window equally.
 
 ```bash
-bin/bun-engine pool add qwen
-bin/bun-engine pool add qwen-agent --like qwen
-bin/bun-engine pool add qwen-chat --like qwen
+bin/bun-engine cluster add qwen
+bin/bun-engine cluster add qwen-agent --like qwen
+bin/bun-engine cluster add qwen-chat --like qwen
 bin/bun-engine start pool
 ```
 
@@ -84,9 +103,9 @@ or `--label` (Strata only, after `strata setup --label NAME`). Two `strata` mode
 Linux's cache; `cluster` and `strata` with `--ram all` keep about 14 GB each, far more than 16 GB. Not tried on real cards.
 
 ```bash
-bin/bun-engine pool add qwen --gpus 0
-bin/bun-engine pool add qwen-own --gpus 1 --label mine
-bin/bun-engine pool use qwen qwen-own     # run exactly these, unload all others
+bin/bun-engine cluster add qwen --gpus 0
+bin/bun-engine cluster add qwen-own --gpus 1 --label mine
+bin/bun-engine cluster use qwen qwen-own     # run exactly these, unload all others
 ```
 
 | Setting | Meaning |
@@ -114,10 +133,10 @@ Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how 
 answer six chats, and four when one of them is gone. A server on another PC counts with what it says itself; `start share` also takes 2 or up to 4.
 
 ```bash
-bin/bun-engine pool chats            # what holds, and how many are at work
-bin/bun-engine pool chats auto       # as above. On the web page: the switch at the top, "Several chats at once"
-bin/bun-engine pool chats 1          # one after the other, the most speed for a single chat
-bin/bun-engine pool chats 6 qwen     # a number (1 to 8) for one model
+bin/bun-engine cluster chats            # what holds, and how many are at work
+bin/bun-engine cluster chats auto       # as above. On the web page: the switch at the top, "Several chats at once"
+bin/bun-engine cluster chats 1          # one after the other, the most speed for a single chat
+bin/bun-engine cluster chats 6 qwen     # a number (1 to 8) for one model
 ```
 
 | | What happens |
@@ -148,12 +167,12 @@ With [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page)
 On one RTX 3060 one of the two big models fits at a time:
 
 ```bash
-bin/bun-engine pool group main --gpus 0                     # optional: a name for a group of cards
-bin/bun-engine pool add muse --pool main -- --ctx 16384    # check: "added   : model muse"
-bin/bun-engine pool add qwen --pool main --off             # in the file, not loaded
+bin/bun-engine cluster group main --gpus 0                     # optional: a name for a group of cards
+bin/bun-engine cluster add muse --pool main -- --ctx 16384    # check: "added   : model muse"
+bin/bun-engine cluster add qwen --pool main --off             # in the file, not loaded
 bin/bun-engine start pool                                   # check: "ready   : muse"
-bin/bun-engine pool switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
-bin/bun-engine pool                                         # card pools, models and what is loaded
+bin/bun-engine cluster switch qwen                            # check: "unloaded: muse" and "ready   : qwen"
+bin/bun-engine cluster                                         # card pools, models and what is loaded
 ```
 
 | Command | What it does |
@@ -182,10 +201,10 @@ An agent is a name at the pool's address that answers with settings of its own: 
 changing it restarts nothing. Several people each get their own. On the web page: **Agents**, or the page **Settings**, where the **Profile** picks Global (how Qwen4 starts, the default) or one agent: the same settings, kept with that agent (`--start`). Or:
 
 ```bash
-bin/bun-engine pool agents --for anna,ben          # two profiles for each: anna-chat, anna-coder, ben-chat, ben-coder
-bin/bun-engine pool agent ben-coder --system "You write Rust." --thinking high --temperature 0.4 --fixed
-bin/bun-engine pool agent translate --kind translator   # one for everybody. Kinds: chat, coder, translator
-bin/bun-engine pool agents                         # all of them, with their addresses
+bin/bun-engine cluster agents --for anna,ben          # two profiles for each: anna-chat, anna-coder, ben-chat, ben-coder
+bin/bun-engine cluster agent ben-coder --system "You write Rust." --thinking high --temperature 0.4 --fixed
+bin/bun-engine cluster agent translate --kind translator   # one for everybody. Kinds: chat, coder, translator
+bin/bun-engine cluster agents                         # all of them, with their addresses
 ```
 
 A program reaches an agent in two ways:
@@ -227,11 +246,11 @@ Checked with made-up engines in one process (`python3 tests/checks/cluster_log_c
 A request for a model that does not run waits, and the pool starts that model as soon as there is room, beside the others if they all fit.
 
 ```bash
-bin/bun-engine pool auto on               # also puts every model that is on this PC into the pool, not loaded
+bin/bun-engine cluster auto on               # also puts every model that is on this PC into the pool, not loaded
 bin/bun-engine start pool                 # nothing is loaded yet; an empty pool is set up this way by itself
 curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{"model": "muse", "messages": [{"role": "user", "content": "Hello"}]}'
-bin/bun-engine pool                       # what runs, what waits, and why
-bin/bun-engine pool auto off              # refused at once again (HTTP 503)
+bin/bun-engine cluster                       # what runs, what waits, and why
+bin/bun-engine cluster auto off              # refused at once again (HTTP 503)
 ```
 
 On the web page: **Other models, pool and tools**, the switch **Start models on request**. What waits stands near the top, with the reason.
@@ -327,11 +346,11 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=N CARDS=0 bin/bun-engine start
 
 | Command | What it sets up |
 |---|---|
-| `bin/bun-engine pool mode per-card` | two models at once: Muse on the 3060, Qwen4 on the next card. The engine above for Muse: `pool remove muse`, then `pool add muse --gpus N -- --glimmer15 --ctx 65536` |
-| `bin/bun-engine pool mode bundled` | every card for one model; `bin/bun-engine pool switch muse` or `qwen` changes over |
+| `bin/bun-engine cluster mode per-card` | two models at once: Muse on the 3060, Qwen4 on the next card. The engine above for Muse: `pool remove muse`, then `pool add muse --gpus N -- --glimmer15 --ctx 65536` |
+| `bin/bun-engine cluster mode bundled` | every card for one model; `bin/bun-engine cluster switch muse` or `qwen` changes over |
 
 ```bash
-bin/bun-engine pool mode bundled        # check: "mode    : bundled"
+bin/bun-engine cluster mode bundled        # check: "mode    : bundled"
 bin/bun-engine start pool               # check: "ready   : qwen"
 ```
 **On 16 GB of RAM use `bundled`.** `per-card` loads two models and wants 24 GB or more: expect swapping or a failed start.
@@ -353,7 +372,7 @@ bin/bun-engine download muse
 ```
 3. Check, then start. The file gives each model 3 physical CPU cores (a CPU with 6 or more); lower `cores` on a smaller one.
 ```bash
-bin/bun-engine pool plan configs/pools-rtx3060.json       # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
+bin/bun-engine cluster plan configs/pools-rtx3060.json       # check: "qwen ... GPU 0" and "muse ... GPU 2,1", no "pools:" error
 mkdir -p runs && cp -i configs/pools-rtx3060.json runs/pools.json   # ask the human before replacing an existing one
 bin/bun-engine start pool                                 # check: "ready   : qwen" and "ready   : muse"
 ```
@@ -403,7 +422,7 @@ JSON
 ```
 5. Check, then start:
 ```bash
-bin/bun-engine pool plan        # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
+bin/bun-engine cluster plan        # check: "qwen ... GPU 0" and "muse ... GPU 1", no "pools:" error
 bin/bun-engine start pool       # check: "ready   : qwen" and "ready   : muse"
 ```
 6. One request per model:
@@ -428,8 +447,8 @@ done                            # check: a sensible answer from each
 ```bash
 # once: each PC has this version of the repository, "rusting build" and the model, and lets this one in (check: "ssh me@laptop true" asks for nothing)
 bin/bun-engine stop                                                         # on every PC: the cards have to be free
-bin/bun-engine pool tune laptop=me@laptop gaming=me@gaming --dry-run        # check: a line for each PC with its card, none "LEFT OUT"
-bin/bun-engine pool tune laptop=me@laptop gaming=me@gaming                  # about two hours; later only: pool tune
+bin/bun-engine cluster tune laptop=me@laptop gaming=me@gaming --dry-run        # check: a line for each PC with its card, none "LEFT OUT"
+bin/bun-engine cluster tune laptop=me@laptop gaming=me@gaming                  # about two hours; later only: pool tune
 bin/bun-engine start pool                                                   # and the other PCs' servers, as it says at the end
 ```
 
@@ -458,9 +477,9 @@ The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#r
 ```bash
 bun-engine rusting build                      # once; and the model: bun-engine download UD-IQ3_XXS
 bun-engine get embed                          # once, for JEPA (640 MB)
-bun-engine pool talk "Tea or coffee for the office?"
-bun-engine pool talk --task "Write a bash script that backs up my home folder"   # one works, the other reviews, a result in the end
-bun-engine pool talk --continue "And what about cocoa?"                          # the last one goes on, with a word from you
+bun-engine cluster talk "Tea or coffee for the office?"
+bun-engine cluster talk --task "Write a bash script that backs up my home folder"   # one works, the other reviews, a result in the end
+bun-engine cluster talk --continue "And what about cocoa?"                          # the last one goes on, with a word from you
 ```
 
 An empty pool is set up by itself: one loaded Qwen4 on [RustingStrata](rustingstrata.md) with two names, `qwen` and `qwen2`, and `embed` on one CPU core.
@@ -490,7 +509,7 @@ We found no work where one beats simple rules at spotting repetition. It stays a
 Two cards, a Qwen4 on each: `pool add qwen --card 0`, then `pool add qwen2 --card 1`. They take turns, so this is not faster.
 **Tried with stand-ins only,** not with a real Qwen4 or `embed`. The patch is compiled, and its own code passes its tests, but **the engine never ran with it**; when a message counts as a repetition (0.9) is a guess.
 
-The list is `runs/pools.json`; `bin/bun-engine pool up` runs the same file in the foreground. With two cards both can be loaded:
+The list is `runs/pools.json`; `bin/bun-engine cluster up` runs the same file in the foreground. With two cards both can be loaded:
 
 ```json
 {"gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}},

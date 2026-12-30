@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from pools_plan import is_muse, plan, ram_gib, SMALL, this_pc
+from pools_plan import is_muse, plan, ram_gib, SMALL, split, this_pc
 
 IDLE, WAIT = 60, 600  # seconds without a question after which a model makes room; that a request waits at most
 SHORT = 3  # seconds: so long a model is left alone after its last answer in any case
@@ -184,6 +184,8 @@ def needs_ram(cfg, name, gpus):
     weights = WEIGHTS["muse"] if is_muse(p) else WEIGHTS.get(p.get("engine"), QWEN4)
     if p.get("model") and os.path.isfile(p["model"]):
         weights = os.path.getsize(p["model"]) / 2**30
+    if split(cfg, p):  # this PC holds only its layers
+        weights /= 2 + len(cfg["pcs"].get("helpers", []))
     cards = sum(((vram_of(cfg, name) or gpus.get(g, 0)) / 1024 for g in cards_of(cfg, name)), 0) if gpus else 0
     return max(weights - max(cards - CARD_REST, 0), 0) + 1
 
@@ -204,7 +206,8 @@ def in_the_way(run, cfg, base, leave, ram):
     if ram:
         others = [n for n in others if cfg["pools"][n].get("engine") not in SMALL]
     mine = cards_of(cfg, base)
-    return min(others, key=lambda n: (not mine & cards_of(cfg, n), -run.demand.quiet(n)), default=None)
+    one = split(cfg, cfg["pools"][base])  # one model at a time runs over all PCs
+    return min(others, key=lambda n: (not (one and split(cfg, cfg["pools"][n])), not mine & cards_of(cfg, n), -run.demand.quiet(n)), default=None)
 
 
 def holds(run, name, wish, waited):

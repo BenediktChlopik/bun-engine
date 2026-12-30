@@ -9,9 +9,9 @@
 Q4_HOST=0.0.0.0 bin/bun-engine start rusting
 
 # server: its own Qwen4, the laptop's, and one name for both
-bin/bun-engine pool add qwen --no-wait
-bin/bun-engine pool add laptop --url http://192.168.1.20:8080      # the laptop's address
-bin/bun-engine pool add both --among laptop,qwen                   # the laptop first, it is the faster one
+bin/bun-engine cluster add qwen --no-wait
+bin/bun-engine cluster add laptop --url http://192.168.1.20:8080      # the laptop's address
+bin/bun-engine cluster add both --among laptop,qwen                   # the laptop first, it is the faster one
 bin/bun-engine start pool                                          # check: "ready   : laptop" in "bin/bun-engine logs pool"
 curl http://127.0.0.1:8000/v1/models                               # check: qwen, laptop, both
 ```
@@ -33,9 +33,9 @@ Q4_HOST=192.168.1.30 bin/bun-engine start share                # this PC's own a
 # ... or, if nobody plays there: Q4_HOST=0.0.0.0 bin/bun-engine start rusting     (port 8080, no key)
 
 # server, after the steps for two PCs above
-bin/bun-engine pool add gaming --url http://192.168.1.30:8100 --key KEY     # without share: http://192.168.1.30:8080 and no --key
-bin/bun-engine pool add all --among gaming,laptop,qwen                      # the fastest first
-bin/bun-engine pool reload                                                  # check: "bin/bun-engine pool" shows all of them
+bin/bun-engine cluster add gaming --url http://192.168.1.30:8100 --key KEY     # without share: http://192.168.1.30:8080 and no --key
+bin/bun-engine cluster add all --among gaming,laptop,qwen                      # the fastest first
+bin/bun-engine cluster reload                                                  # check: "bin/bun-engine cluster" shows all of them
 ```
 
 - **`"model": "all"`** goes to the card that will be done first by our estimate: what it still has to read of the chat, the replies that already run there, and how fast it reads and writes. The pool
@@ -156,10 +156,10 @@ Its firewall has to let the main PC in on port 8100 (with ufw: `sudo ufw allow f
 **On the main PC:**
 
 ```bash
-bin/bun-engine pool add qwen --gpus 0                               # if it is not in the pool yet
-bin/bun-engine pool remote qwen http://192.168.1.20:8100 --key KEY  # check: "answers :"
+bin/bun-engine cluster add qwen --gpus 0                               # if it is not in the pool yet
+bin/bun-engine cluster remote qwen http://192.168.1.20:8100 --key KEY  # check: "answers :"
 bin/bun-engine start pool                                           # if it does not run yet
-bin/bun-engine pool                                                 # check: "first: http://192.168.1.20:8100, its card is free"
+bin/bun-engine cluster                                                 # check: "first: http://192.168.1.20:8100, its card is free"
 ```
 
 - **What counts as a game:** whatever Steam, Lutris or umu (Heroic, Bottles) start, from the first second. Also any program with 1.5 GB of video memory, or one that uses 15 % of the card

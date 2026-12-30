@@ -4,10 +4,10 @@ import json
 
 from cli_base import die, say, SERVERS
 from cli_engines import engine_usage, engine_word, ENGINE_WORDS, ENGINES, words_of
-from cli_table import arg, command, COMMANDS, opt, table, usage
+from cli_table import arg, cluster_alias, command, COMMANDS, opt, table, usage
 
 ABOUT = "bun-engine: the command line of this repository: servers in the background, the pool, building, fetching and measuring."
-NOTES = """Qwen4 and Muse run on RustingStrata; --llama puts them on llama.cpp (start, pool add, pool mode, start pool), --engine strata Qwen4 on Strata.
+NOTES = """Qwen4 and Muse run on RustingStrata; --llama puts them on llama.cpp (start, cluster add, cluster mode, start pool), --engine strata Qwen4 on Strata.
 A request to the pool (port 8000) picks a model with "model". --engine can be left out for a model named muse or qwen... (qwen, qwen2, qwen-code). Several Qwen4 models run side by side, each with its own card; --quant and --label pick its files.
 A model has to be there already (bun-engine download ..., "bun-engine rusting build"). State and logs are in runs/cli/.
 CARDS, Q4_HOST, CUDA_VISIBLE_DEVICES and other variables of the shell count: "bun-engine help run" lists them."""
@@ -47,7 +47,7 @@ muse-glimmer15   for "glimmer15 build" and "muse --glimmer15"
 muse-fast        for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft model (0.9 GB),
                  checksums checked; then "muse --fast" (docs/muse.md)""",
     "layers": """bun-engine layers [QUANT]   which of its expert layers go to the CARDS boards""",
-    "cluster": """bun-engine cluster [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   several GPUs + the boards for one model,
+    "cluster run": """bun-engine cluster run [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   several GPUs + the boards for one model,
 e.g. RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS), CLUSTER_MODEL another file
 bun-engine cluster --rusting [USER@]OTHER_PC [--users N] [--dry-run]    Qwen4 on this PC and another one with RustingStrata: each computes a part
     of the layers, with two chats or more both at the same time. The model is on the other PC, everything goes through SSH
@@ -66,7 +66,7 @@ lookup: drafts from project files and earlier requests (docs/lookup.md)""",
     "rusting": """load takes a minute or two, while a server runs. calibrate is not needed for tune.
 run --fast, --bridge, --specfit: more drafts, not measured; "measure rusting" compares them;
 run --loops 2: every token twice through the middle layers, shorter thinking for less tok/s; "download loops" first;
-run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "pool mode per-card --engine rusting"
+run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "cluster mode per-card --engine rusting"
 (bun-engine rusting -h: every option)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
@@ -128,7 +128,7 @@ runs/measure/""",
 a large GPU, switch it on a llama-server, or work it into a copy of the model for Strata (docs/lora.md)""",
     "share": """bun-engine share run | status | pause [MINUTES] | resume | play COMMAND | unit   on a PC that is also used for games: the model runs
 only while the card is free, and ends as soon as a game wants it (scripts/servers/share.py; bun-engine share -h). In the background: "start share".
-On the PC with the pool: bun-engine pool remote qwen http://ADDRESS:8100""",
+On the PC with the pool: bun-engine cluster remote qwen http://ADDRESS:8100""",
     "pool up": """Several models at once, each on its own GPUs, boards and cores, in this terminal (scripts/pool/pools.py);
 "start pool" does the same in the background. --llama: this time on llama.cpp, the file stays as it is.""",
     "pool add": """Qwen4 and Muse run on RustingStrata ("bun-engine rusting build" first), Qwen4 with what "rusting tune" found if you give no options of
@@ -156,13 +156,14 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine job                  work in the background: job start setup | download | build | tune | ..., job stop, job log
   bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
   bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")
-  bun-engine pool ...             which model gets which cards: add, load, unload, swap, remove, plan, mode ("help pool")
-  bun-engine pool auto on          a request for a model that does not run starts it, as soon as there is room
-  bun-engine pool agent NAME [--model M] [--user PERSON] [--system TEXT] ...   a name with settings of its own; pool agents --for anna,ben: two for each
-  bun-engine pool chats auto|N     how many chats each Qwen4 of the pool answers at once (auto: 2, up to 4 on a card above 8 GB)
-  bun-engine pool remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
-  bun-engine pool tune NAME=USER@PC ...  the fastest settings for several PCs together, through SSH
-  bun-engine pool talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
+  bun-engine cluster ...          which models run where: add, load, unload, swap, remove, plan, mode ("help cluster"; "pool" is the same)
+  bun-engine cluster pcs me@laptop me@gaming   one Qwen4 over several PCs, its layers divided (RPC); the first has the model files
+  bun-engine cluster auto on          a request for a model that does not run starts it, as soon as there is room
+  bun-engine cluster agent NAME [--model M] [--user PERSON] [--system TEXT] ...   a name with settings of its own; cluster agents --for anna,ben: two for each
+  bun-engine cluster chats auto|N     how many chats each Qwen4 of the pool answers at once (auto: 2, up to 4 on a card above 8 GB)
+  bun-engine cluster remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
+  bun-engine cluster tune NAME=USER@PC ...  the fastest settings for several PCs together, through SSH
+  bun-engine cluster talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
   bun-engine jepa                 everything about JEPA here
 
 MODEL: qwen, muse, deepseek, embed, speak, voice, aitherzeal or a GGUF file.
@@ -192,7 +193,7 @@ def show_help(names, got, extra):
         return say(json.dumps(table()))
     if not names:
         return say(help_text("all" in got))
-    words = ["pool" if n == "pools" else engine_word(n) or n for n in names]
+    words = cluster_alias(["pool" if n == "pools" else engine_word(n) or n for n in names])
     if words[0] in ENGINE_WORDS and words[1:] and engine_word(words[1]):
         words = [engine_word(words[1])]
     elif words[0] in ENGINES:

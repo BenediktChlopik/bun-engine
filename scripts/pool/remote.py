@@ -159,7 +159,7 @@ class Remote:
         if state != self.state:
             self.state = state
             self.say("%-8s: %s: %s" % (self.name, self.url, {"ready": "its card is free, requests go there", "busy": "its card is needed there, requests stay here",
-                     "wrong key": "it does not take our key: bin/bun-engine pool remote %s %s --key KEY" % (self.name, self.url)}.get(state, state)), flush=True)
+                     "wrong key": "it does not take our key: bin/bun-engine cluster remote %s %s --key KEY" % (self.name, self.url)}.get(state, state)), flush=True)
 
     def watch(self):
         silent, tried = 0, None

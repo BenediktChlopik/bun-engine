@@ -191,7 +191,7 @@ def start_with_keys(name, keys, args):
     if name not in ("qwen", "muse", "embed", "speak"):
         die("--keys is for qwen, muse, embed and speak")
     if set(args) - {"--no-wait"}:
-        die("--keys takes no further options; set them with: bun-engine pool add %s -- OPTIONS" % name)
+        die("--keys takes no further options; set them with: bun-engine cluster add %s -- OPTIONS" % name)
     if alive("pool"):
         die("the pool is running already. First: bun-engine stop pool")
     os.environ["USERS_FILE"] = keys

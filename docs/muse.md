@@ -56,8 +56,8 @@ assumes enough RAM.
 ```bash
 bin/bun-engine rusting build                              # both models run on RustingStrata there (README.md, "Muse Glimmer 30B")
 bin/bun-engine download muse
-bin/bun-engine pool plan configs/pools-rtx3060.json       # check, starts nothing
-bin/bun-engine pool up configs/pools-rtx3060.json         # needs Qwen4's engine too (rusting build)
+bin/bun-engine cluster plan configs/pools-rtx3060.json       # check, starts nothing
+bin/bun-engine cluster up configs/pools-rtx3060.json         # needs Qwen4's engine too (rusting build)
 ```
 
 Muse alone on the cards you choose, here 2 and 0: `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2,0 bin/bun-engine muse --ctx 16384`.

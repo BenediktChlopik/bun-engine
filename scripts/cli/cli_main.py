@@ -13,11 +13,11 @@ import cli_terminal  # noqa: F401
 import cli_short  # noqa: F401
 import cli_help  # noqa: F401
 
-from cli_base import die, rel, say, STRATA
+from cli_base import die, POOLS, read_json, rel, say, server_runs, STRATA
 from cli_build import RUNS
 from cli_engines import engine_word, ENGINE_WORDS, ENGINES, GONE
 from cli_jobs import note_terminal
-from cli_table import COMMANDS, parse, SHORTHANDS
+from cli_table import cluster_alias, COMMANDS, parse, SHORTHANDS
 from cli_short import NOW, six
 from cli_help import help_text
 
@@ -41,6 +41,9 @@ def main(argv):
     old_start_files()
     argv = list(argv) or ["status"]
     argv[0] = {"pools": "pool", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
+    argv = cluster_alias(argv)
+    if argv[0] in ("start", "stop", "logs") and argv[1:2] == ["cluster"] and all(w in ("--llama", "--no-wait") for w in argv[2:]) and (read_json(POOLS) or {}).get("pools") and not server_runs("cluster"):
+        argv = [argv[0], "pool"] + argv[2:]  # the cluster is set up: that is what these words mean
     if tuple(argv[:2]) in SHORTHANDS:
         argv[:2] = SHORTHANDS[tuple(argv[:2])]
     if argv[0] in ENGINE_WORDS and argv[1:] and engine_word(argv[1]):  # "build rusting" = "rusting build"

@@ -164,7 +164,7 @@ def reading(found):
                 "               model file or bigger pieces help here, kernel switches hardly" % copies)
     elif computes >= 70:
         out += ("\n  in a line  : the card's own computing takes %.0f %% of it. Settings change little now; a faster card reads faster\n"
-                "               (another PC's: bin/bun-engine pool remote qwen URL)" % computes)
+                "               (another PC's: bin/bun-engine cluster remote qwen URL)" % computes)
     return out
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The part of "bin/bun-engine pool tune" that runs on each PC of the pool (scripts/pool/pool_tune.py starts it there, on other PCs through SSH).
+"""The part of "bin/bun-engine cluster tune" that runs on each PC of the pool (scripts/pool/pool_tune.py starts it there, on other PCs through SSH).
 
   about                        what this PC has, as one line of JSON
   serve --port N --users N     Qwen4 on RustingStrata with the settings that "rusting tune" found here, for so many chats at once

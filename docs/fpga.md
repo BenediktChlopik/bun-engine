@@ -42,7 +42,7 @@ bin/bun-engine fpga build                 # once; clang 17 or newer, cmake, ninj
 bin/bun-engine download aitherzeal        # 23.5 GB, ask first
 bin/bun-engine start fpga --dry-run       # check: a command, no error
 bin/bun-engine start fpga                 # check: "ready   : http://127.0.0.1:8080/v1"
-bin/bun-engine pool add aitherzeal        # or in the pool; it takes the boards of this PC, if there are any
+bin/bun-engine cluster add aitherzeal        # or in the pool; it takes the boards of this PC, if there are any
 ```
 
 | TritFabric, the project it comes from: i7-5820K, 32 GB RAM, 64K | Output, tok/s | Input, 64K new tokens |

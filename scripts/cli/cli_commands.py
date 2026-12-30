@@ -43,7 +43,7 @@ def start(names, got, extra):
         die("%s needs the card for itself. Wait for it, or: bun-engine job stop work" % job["title"])
     if name == "pool":
         if extra or set(got) - {"no-wait", "llama"}:
-            die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine pool add ...)" % rel(POOLS))
+            die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine cluster add ...)" % rel(POOLS))
         return start_pool(waits, "llama" in got)
     if "llama" in got:
         die("--llama is for qwen, muse and pool")

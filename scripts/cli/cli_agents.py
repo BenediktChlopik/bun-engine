@@ -12,7 +12,7 @@ def first_model(cfg):
     """the model an agent gets if none is named: the first one that writes text, loaded ones first"""
     pools = cfg["pools"]
     writes = [n for n in pools if pools[base_of(cfg, n)].get("engine") not in pools_module().SMALL]
-    return next((n for n in writes if not pools[n].get("off")), writes[0] if writes else None) or die("no model in the pool yet: bun-engine pool add qwen")
+    return next((n for n in writes if not pools[n].get("off")), writes[0] if writes else None) or die("no model in the pool yet: bun-engine cluster add qwen")
 
 
 def about_people(cfg, people):
@@ -82,7 +82,7 @@ def pool_agents(names, got, extra):
         found = pool_info()["agents"]
         for a in found:
             say("%-18s %-10s %-12s %-22s %s" % (a["name"], a["set"]["model"], a["set"].get("user") or "everybody", a["state"], a["url"]))
-        return found or say("no agents yet: bun-engine pool agents --for anna,ben   or: bun-engine pool agent NAME --kind coder")
+        return found or say("no agents yet: bun-engine cluster agents --for anna,ben   or: bun-engine cluster agent NAME --kind coder")
     people = list(dict.fromkeys(p.strip() for p in got["for"].split(",") if p.strip())) or die("--for wants names: --for anna,ben")
     kinds = [k.strip() for k in got.get("kinds", "chat,coder").split(",") if k.strip()]
     for k in kinds:
@@ -97,5 +97,5 @@ def pool_agents(names, got, extra):
     for n in new:
         say("          %s/agents/%s/v1" % (url_of(cfg), n))
     if len(people) > 1 and 1 in (cfg.get("chats"), cfg["pools"].get(base_of(cfg, model), {}).get("chats")):
-        say("note    : %s answers one chat at a time now; for two people at once: bun-engine pool chats auto" % model)
+        say("note    : %s answers one chat at a time now; for two people at once: bun-engine cluster chats auto" % model)
     about_people(cfg, people)

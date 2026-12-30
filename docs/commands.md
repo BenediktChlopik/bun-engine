@@ -10,7 +10,7 @@ bin/bun-engine start muse       # without a model: the web page
 bin/bun-engine stop             # everything, or: stop muse
 bin/bun-engine logs muse -f
 bin/bun-engine bench muse       # tok/s; --report: all measuring steps; --tune (qwen, cluster)
-bin/bun-engine pool             # several models: what is loaded; add, load, unload, swap, remove, plan, mode
+bin/bun-engine cluster             # several models: what is loaded; add, load, unload, swap, remove, plan, mode
 ```
 
 Everything runs through one tool, `bin/bun-engine`. The dashboard is its web page: it shows what runs and starts and stops it. Building,

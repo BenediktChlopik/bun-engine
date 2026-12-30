@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool talk TOPIC       two models of the pool talk with each other, and JEPA listens in between
+"""bin/bun-engine cluster talk TOPIC       two models of the pool talk with each other, and JEPA listens in between
 
 Every message goes to the other model as vectors, one for each token, not as text (RustingStrata with our patch 17; --text: as text). A vector
 is half what was said and half what the model expected: its prediction of its own next input vector. That is JEPA's principle (a
@@ -72,7 +72,7 @@ WORK = """You are %s, a language model. You work with %s, another language model
 Write in the language of the task, at most %d words per message."""
 RESULT = "The review is over. Write the final result: complete, with every correction that is right, and nothing else."
 HUMAN = "(The human who listens says: %s)"
-NO_VECTORS = "the engine gives no vectors; RustingStrata does after \"bun-engine rusting build\", with one chat at a time (bun-engine pool chats 1)"
+NO_VECTORS = "the engine gives no vectors; RustingStrata does after \"bun-engine rusting build\", with one chat at a time (bun-engine cluster chats 1)"
 PAUSE = float(os.environ.get("TALK_PAUSE", 2))  # seconds before a broken answer is asked for again
 OUTCOME = "The talk is over. Write its outcome for somebody who did not read it, at most %d words: first what you two agreed on, then what stayed open."
 
@@ -486,7 +486,7 @@ def settle(sides, show=say, anew=False):
         os.replace(file + ".tmp", file)
     mix = known[key]["mix"]
     show("vectors : %s" % ("on, %.0f %% prediction (checked %s)" % (100 * mix, known[key]["when"]) if mix is not None else
-                           "off, they were not understood on %s; try again: bun-engine pool talk --check" % known[key]["when"]))
+                           "off, they were not understood on %s; try again: bun-engine cluster talk --check" % known[key]["when"]))
     return mix
 
 
@@ -513,7 +513,7 @@ def join():
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="bin/bun-engine pool talk", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="bin/bun-engine cluster talk", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("topic", nargs="?", default="")
     ap.add_argument("--side", action="append", nargs=3, metavar=("NAME", "URL", "MODEL"), required=True, help="twice")
     ap.add_argument("--role", action="append", default=[], help="what the first model does, then the second")
@@ -568,7 +568,7 @@ def main():
                 json.dump(value, f, indent=1, ensure_ascii=False)
             os.replace(file + ".tmp", file)
         talk(topic, sides, turns, words, listener, say, save, mix, work, old["messages"], note, join if a.join else None)
-        say("\nsaved   : %s   (go on: bun-engine pool talk --continue)" % os.path.relpath(file, ROOT))
+        say("\nsaved   : %s   (go on: bun-engine cluster talk --continue)" % os.path.relpath(file, ROOT))
     except TalkError as e:
         raise SystemExit("\ntalk: %s" % e)
     except KeyboardInterrupt:

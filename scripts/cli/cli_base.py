@@ -68,7 +68,7 @@ SERVERS = {
               "help": "another model on RustingStrata: start other FILE.gguf, a file of \"bun-engine get LINK\", without Qwen4's switches"},
     "bantam": {"run": ["run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
                "help": "llama.cpp, with the FPGA boards if there are any; options as for \"bun-engine run\""},
-    "cluster": {"run": ["cluster"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
+    "cluster": {"run": ["cluster", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
                 "help": "one model on several GPUs and the boards; options as for \"bun-engine cluster\""},
     "ternary": {"run": ["ternary", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "a model of ternary list",
                 "help": "a ternary GGUF on llama.cpp: start ternary MODEL (\"bun-engine ternary list\" names them)"},

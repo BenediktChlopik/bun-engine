@@ -67,7 +67,7 @@ def report(names):
     failed = [n for n in names if models[n]["state"] == "ended"]
     if failed:
         say("\n".join(tail(log_of(failed[0]), 15)))
-        die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine pool unload %s"
+        die("%s did not start; the lines above are the end of %s. It stays in the file: bun-engine cluster unload %s"
             % (", ".join(failed), rel(path(log_of(failed[0]), "log")), failed[0]))
 
 
@@ -82,7 +82,7 @@ def start_pool(waits, llama=False):
         for line in on_request(cfg):
             say(line)
         if not cfg["pools"]:
-            die("no models yet: bun-engine pool add qwen")
+            die("no models yet: bun-engine cluster add qwen")
         save(cfg)
     if llama:  # this time; the pool server does the same to what it reads
         cfg, notes = pools_module().on_llama(cfg)
@@ -92,7 +92,7 @@ def start_pool(waits, llama=False):
     note_missing(jobs)
     later = cfg.get("auto") or any(m.get("wanted") for m in cfg["pools"].values())
     if not jobs and not pools_module().servers_of(cfg) and not later:
-        die("no model is loaded: bun-engine pool load NAME   (or: bun-engine pool auto on, then a request starts them)")
+        die("no model is loaded: bun-engine cluster load NAME   (or: bun-engine cluster auto on, then a request starts them)")
     free_to_start("pool", cfg.get("port", ports.POOL))
     for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
         os.remove(old)
@@ -262,12 +262,12 @@ def overview():
     if info["auto"]:
         say("requests: they start models; one that nobody asked for %d s makes room, a request waits up to %d s" % (info["auto"]["idle"], info["auto"]["wait"]))
     if info["chats"]["most"] > 1:
-        say("chats   : %(busy)d now, %(open)d places open, up to %(most)d (bun-engine pool chats)" % info["chats"])
+        say("chats   : %(busy)d now, %(open)d places open, up to %(most)d (bun-engine cluster chats)" % info["chats"])
     for name, g in info["gpu_pools"].items():
         say("pool  %-10s GPU %s%s" % (name, ",".join(map(str, g.get("gpus", []))), ", %d MiB per card" % g["vram"] if "vram" in g else ""))
     for m in info["models"]:
         where = "pool %s" % m["pool"] if m["pool"] else "GPU %s" % (",".join(map(str, m["gpus"])) or "-")
-        what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine pool reload", "not loaded": "not loaded, a request starts it" if info["auto"] else "not loaded",
+        what = {"failed": "failed (bun-engine logs pool)", "not applied": "not applied: bun-engine cluster reload", "not loaded": "not loaded, a request starts it" if info["auto"] else "not loaded",
                 "waiting": "waits%s: %s" % (" (%d request%s)" % (m["asked"], "" if m["asked"] == 1 else "s") if m["asked"] else "", m["why"] or "for its turn")}.get(m["state"], m["state"])
         say("model %-10s %-8s %-16s %s%s" % (m["name"], m["engine"], where, what, "  (%s)" % m["variant"] if m["variant"] else ""))
         if m["remote"]:
@@ -275,7 +275,7 @@ def overview():
     for a in info["agents"]:
         say("agent %-16s %-10s %s%s" % (a["name"], a["set"]["model"], a["state"], ", for %s" % a["set"]["user"] if a["set"].get("user") else ""))
     if not info["models"]:
-        say("no models yet: bun-engine pool add qwen")
+        say("no models yet: bun-engine cluster add qwen")
 
 
 def gone(name, seconds):

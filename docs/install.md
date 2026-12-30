@@ -186,20 +186,20 @@ git submodule update --init                            # if the clone was made w
 bin/bun-engine rusting build                           # the engine of both; several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: "built   :"
 bin/bun-engine download muse                           # 11.7 GB. Check: "checksum ok"
 bin/bun-engine start muse --dry-run                    # check: "command :" names the model file, no error
-bin/bun-engine pool mode bundled                       # check: "mode    : bundled", then a line for qwen and one for muse
+bin/bun-engine cluster mode bundled                       # check: "mode    : bundled", then a line for qwen and one for muse
 bin/bun-engine start pool                              # check: "ready   : qwen"
 curl -s http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"qwen","messages":[{"role":"user","content":"Say hi in five words."}],"max_tokens":32}'      # check: a sensible answer
-bin/bun-engine pool switch muse                        # unloads qwen, loads muse. Then the same request with "model":"muse"
-bin/bun-engine pool switch qwen                        # and back
-bin/bun-engine pool                                    # what there is and what is loaded
+bin/bun-engine cluster switch muse                        # unloads qwen, loads muse. Then the same request with "model":"muse"
+bin/bun-engine cluster switch qwen                        # and back
+bin/bun-engine cluster                                    # what there is and what is loaded
 ```
 
 - **The address is port 8000**, not 8080. A request for the model that is not loaded gets HTTP 503; it does not load it.
 - **Muse is slow on a 6 GB card:** on llama.cpp by our estimate 3-5 tok/s on a GTX 1660, 9-12 with an RTX 2060 beside it, at 16K. On RustingStrata nobody has measured or estimated it, and it has [limits](rustingstrata.md#rusting-muse).
   Muse has never run here with the real file.
-- **Muse on llama.cpp instead** (`bin/bun-engine llama build` first): `bin/bun-engine pool remove muse`, then `bin/bun-engine pool add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
-- **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine pool mode per-card`. On 16 GB expect swapping or a failed start.
+- **Muse on llama.cpp instead** (`bin/bun-engine llama build` first): `bin/bun-engine cluster remove muse`, then `bin/bun-engine cluster add muse --llama --gpus 0 --off -- --ctx 65536` (both cards: `--gpus 0,1`).
+- **Both models loaded at once** needs two cards and 24 GB of RAM or more: `bin/bun-engine cluster mode per-card`. On 16 GB expect swapping or a failed start.
 - **In the pool both run on RustingStrata,** Qwen4 with the settings of `rusting tune` if you have run it. This time on llama.cpp: `bin/bun-engine start pool --llama`; for good, or on
   Strata: [how](pools.md#pool-engines). A pool file from before 29 December keeps its engine until you run `pool mode` again.
 - `bin/bun-engine stop pool` ends it. `pool mode` replaces `runs/pools.json` and keeps the old one as `.bak`.

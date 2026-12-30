@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finds the fastest settings for a whole pool: several PCs that each run Qwen4 on RustingStrata, behind one name.
 
-usage: bin/bun-engine pool tune [NAME=[USER@]PC ...] [options]
+usage: bin/bun-engine cluster tune [NAME=[USER@]PC ...] [options]
        NAME      what the pool calls that PC (as in "pool add NAME --url ..."); USER@PC: where SSH finds it ("ssh USER@PC true" has to ask for nothing).
                  This PC takes part by itself. The PCs are remembered: from the second time on "pool tune" is enough
          --people N    long chats at once (default: one more than there are PCs)     --fill N   tokens of the text each hands over (6000)
@@ -427,8 +427,8 @@ def write_pools(a, t, pcs):
     if unknown:
         say("note    : the pool file does not know %s yet, so nothing was written into it. Add them, then this command again (it measures nothing twice):" % ", ".join(p.name for p in unknown))
         for p in unknown:
-            say("          bin/bun-engine pool add %s %s" % (p.name, "--url http://%s:8080" % p.to.split("@")[-1] if p.to else "--engine rusting"))
-        say("          bin/bun-engine pool add all --among %s   (if there is no such name yet)" % ",".join(names))
+            say("          bin/bun-engine cluster add %s %s" % (p.name, "--url http://%s:8080" % p.to.split("@")[-1] if p.to else "--engine rusting"))
+        say("          bin/bun-engine cluster add all --among %s   (if there is no such name yet)" % ",".join(names))
         return
     cfg["spread"] = {"rule": best["rule"], "chats": {n: c for n, c in best["chats"].items() if c > 1}}
     group = next((n for n, m in cfg["pools"].items() if set(m.get("among", [])) & set(best["chats"])), None)
@@ -445,7 +445,7 @@ def write_pools(a, t, pcs):
         os.makedirs(os.path.dirname(a.speeds), exist_ok=True)
         with open(a.speeds, "w") as f:
             json.dump({n: s for n, s in t.saved.data["speeds"].items()}, f)
-    say("written : %s (before: %s.bak)%s" % (a.file, os.path.basename(a.file), "" if group else "\nnote    : no name stands for several PCs yet: bin/bun-engine pool add all --among %s" % ",".join(names)))
+    say("written : %s (before: %s.bak)%s" % (a.file, os.path.basename(a.file), "" if group else "\nnote    : no name stands for several PCs yet: bin/bun-engine cluster add all --among %s" % ",".join(names)))
     for n in notes:
         if n:
             say(n)
@@ -470,7 +470,7 @@ def finish(a, t, pcs, start):
 
 
 def options(argv):
-    ap = argparse.ArgumentParser(prog="bin/bun-engine pool tune", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    ap = argparse.ArgumentParser(prog="bin/bun-engine cluster tune", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     ap.add_argument("pcs", nargs="*")
     ap.add_argument("--people", type=int)
     ap.add_argument("--fill", type=int, default=6000)
@@ -526,7 +526,7 @@ def the_pcs(a):
             with open(file) as f:
                 given = json.load(f)
         except (OSError, ValueError):
-            die("which PCs? bin/bun-engine pool tune laptop=me@192.168.1.20 gaming=me@192.168.1.30   (this PC takes part by itself)")
+            die("which PCs? bin/bun-engine cluster tune laptop=me@192.168.1.20 gaming=me@192.168.1.30   (this PC takes part by itself)")
     mine = local_model(read_pools(a.file) or {"pools": {}}) or "qwen"
     if mine in given and not a.not_here:
         die("%s is the name of this PC's own model" % mine)

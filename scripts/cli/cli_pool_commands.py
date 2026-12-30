@@ -29,11 +29,31 @@ def muse_on(gpus, llama, args=()):
 
 def mode_pools(mode, order, llama):
     """the models of a mode; order: the cards of this PC, the fastest first"""
-    if mode == "bundled":  # both in the file, one loaded: it gets every card. bun-engine pool switch changes over
+    if mode == "bundled":  # both in the file, one loaded: it gets every card. bun-engine cluster switch changes over
         return {"qwen": qwen_on(order if llama else order[::-1], llama),  # RustingStrata: the last card also computes the output and the drafts
                 "muse": dict(muse_on(order, llama, ["--ctx", "262144"]), off=True)}
     return {"muse": muse_on(order[:1], llama, ["--ctx", "16384"]),  # two models: the window stays small for the RAM
             "qwen": qwen_on(order[1:2], llama)}
+
+
+@command("pool pcs", "one model over several PCs (RPC): the PC with the model files, then helpers; off: every model on this PC again. Without a word: what holds",
+         args=[arg("PC", hint="me@laptop me@gaming", many=True, required=False)], options=[opt("repo", "DIR", "Folder of this repository there", hint="bun-engine"), NO_WAIT],
+         own=True, label="Set PCs")
+def pool_pcs(names, got, extra):
+    cfg = config()
+    if not names:
+        pcs = cfg.get("pcs")
+        if not pcs:
+            return say("pcs     : none: every model runs on this PC alone. Several PCs: bun-engine cluster pcs me@laptop [me@gaming ...]")
+        say("files   : %s" % pcs["files"])
+        say("helpers : %s" % (", ".join(pcs.get("helpers", [])) or "none"))
+        return say("over all: %s" % (", ".join(n for n, m in cfg["pools"].items() if pools_module().split(cfg, m)) or "no model of the file (a Qwen4 on RustingStrata would)"))
+    if names == ["off"]:
+        cfg.pop("pcs", None)
+    else:
+        cfg["pcs"] = dict({"files": names[0], "helpers": names[1:]}, **({"repo": got["repo"]} if "repo" in got else {}))
+        say("pcs     : %s has the model files%s. \"ssh PC true\" has to work without a question; on each: this repository and \"rusting build\"" % (names[0], "".join(", %s helps" % n for n in names[1:])))
+    apply(cfg, waits="no-wait" not in got)
 
 
 @command("pool mode", "write the pool for this PC: per-card = one card for each model, bundled = all cards for one model at a time",
@@ -73,7 +93,7 @@ def pool_mode(names, got, extra):
         if "among" in m:
             say("          %-5s whichever of %s will be done first" % (name, ", ".join(m["among"])))
             continue
-        say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine pool switch %s)" % name if m.get("off") else ""))
+        say("          %-5s GPU %s%s" % (name, ",".join(map(str, m["gpus"])), "   (in the file, not loaded: bun-engine cluster switch %s)" % name if m.get("off") else ""))
     say("engine  : %s" % ("llama.cpp" if "llama" in got else "RustingStrata (llama.cpp instead: pool mode %s --llama)" % mode))
     note_missing(cfg["pools"].values())
     for w in warnings:
@@ -106,7 +126,7 @@ def pool_ungroup(names, got, extra):
         die("no pool \"%s\"" % name)
     users = [n for n, m in cfg["pools"].items() if m.get("gpus") == name]
     if users:
-        die("pool %s is used by %s: remove that first (bun-engine pool remove NAME)" % (name, ", ".join(users)))
+        die("pool %s is used by %s: remove that first (bun-engine cluster remove NAME)" % (name, ", ".join(users)))
     del cfg["gpu_pools"][name]
     say("removed : pool %s" % name)
     apply(cfg, waits="no-wait" not in got)
@@ -187,7 +207,7 @@ def cards_and_boards(cfg, name, m, engine, got):
         die("--pool or --gpus, not both")
     if "pool" in got:
         if got["pool"] not in cfg["gpu_pools"]:
-            die("no pool \"%s\": bun-engine pool group %s --gpus 0" % (got["pool"], got["pool"]))
+            die("no pool \"%s\": bun-engine cluster group %s --gpus 0" % (got["pool"], got["pool"]))
         m["gpus"] = got["pool"]
     elif "gpus" in got:
         m["gpus"] = numbers(got["gpus"], "--gpus")
@@ -206,7 +226,7 @@ def cards_and_boards(cfg, name, m, engine, got):
                   opt("cores", "N", "CPU cores", hint="equal part"), opt("boards", "N", "FPGA boards", hint="none"),
                   opt("model", "FILE", "Model file (muse, fpga) or repo (ternary)", hint="default"),
                   opt("quant", "Q", "Qwen4 quant", hint="UD-IQ3_XXS"), opt("label", "NAME", "Own Qwen4 files (strata setup --label)", hint="none"),
-                  opt("off", label="add without loading it"), opt("card", "0[,1]", web=False), opt("board", "N", web=False), NO_WAIT],
+                  opt("off", label="add without loading it"), opt("local", label="on this PC only, not over all PCs"), opt("card", "0[,1]", web=False), opt("board", "N", web=False), NO_WAIT],
          extra="engine", label="Add model")
 def model_add(names, got, extra):
     cfg, name = config(), names[0]
@@ -220,7 +240,7 @@ def model_add(names, got, extra):
         got.setdefault("model", name)
         name = os.path.basename(name)[:-5].lower()
     if name in cfg["pools"]:
-        die("there is a model \"%s\" already: bun-engine pool remove %s first" % (name, name))
+        die("there is a model \"%s\" already: bun-engine cluster remove %s first" % (name, name))
     if "like" in got:
         return add_copy(cfg, name, got, extra)
     if "url" in got or "among" in got:
@@ -243,6 +263,8 @@ def model_add(names, got, extra):
         extra = ["--label", got["label"]] + extra
     if extra:
         m["args"] = extra
+    if "local" in got:
+        m["rpc"] = False
     checked({"gpu_pools": cfg["gpu_pools"], "pools": {name: m}})  # the model by itself, also with --off
     if got.get("off"):
         m["off"] = True
@@ -250,14 +272,14 @@ def model_add(names, got, extra):
     say("added   : model %s (%s)%s" % (name, "llama.cpp" if engine == "cluster" else engine, ", not loaded" if got.get("off") else ""))
     note_missing([m])
     apply(cfg, [name], "no-wait" not in got,
-          hint="To have it in the file without loading it: add --off. Then: bun-engine pool switch %s" % name)
+          hint="To have it in the file without loading it: add --off. Then: bun-engine cluster switch %s" % name)
 
 
 def models_named(names):
     cfg = config()
     for name in names:
         if name not in cfg["pools"]:
-            die("no model \"%s\" (there: %s)" % (name, ", ".join(cfg["pools"]) or "none; bun-engine pool add ..."))
+            die("no model \"%s\" (there: %s)" % (name, ", ".join(cfg["pools"]) or "none; bun-engine cluster add ..."))
     return cfg
 
 
@@ -268,12 +290,14 @@ def load_models(cfg, names, waits, switching=False, leave=()):
             cfg["pools"].get(name, {}).pop(key, None)
     if switching:
         mine = cards_of(cfg, cfg["pools"][bases[0]])
+        split = pools_module().split
+        one = split(cfg, cfg["pools"][bases[0]])  # one model at a time runs over all PCs
         for name, m in cfg["pools"].items():
-            if base_of(cfg, name) != bases[0] and mine & cards_of(cfg, m):
+            if base_of(cfg, name) != bases[0] and (mine & cards_of(cfg, m) or one and split(cfg, m)):
                 leave.append(name)
                 if not m.get("off"):
                     m["off"] = True
-    apply(cfg, list(dict.fromkeys([*bases, *names])), waits, hint="To load it in place of the other one: bun-engine pool switch %s\nTo start it when there is room: bun-engine pool load %s --when-free" % (names[0], names[0]), leave=leave)
+    apply(cfg, list(dict.fromkeys([*bases, *names])), waits, hint="To load it in place of the other one: bun-engine cluster switch %s\nTo start it when there is room: bun-engine cluster load %s --when-free" % (names[0], names[0]), leave=leave)
 
 
 @command("pool load", "load models while the pool runs; the others keep running", args=[arg("NAME", "models", many=True)],
@@ -291,7 +315,7 @@ def model_load(names, got, extra):
         else:
             say("loaded  : %s, or it is as soon as the pool runs" % name)
     apply(cfg, waits=False)
-    say("waits   : %s. It starts as soon as there is room; no other model is stopped for it. See: bun-engine pool; not any more: bun-engine pool unload %s" % (", ".join(names), names[0]))
+    say("waits   : %s. It starts as soon as there is room; no other model is stopped for it. See: bun-engine cluster; not any more: bun-engine cluster unload %s" % (", ".join(names), names[0]))
 
 
 @command("pool auto", "on: a request for a model that is not loaded waits, and the model is started as soon as there is room; off: it is refused at once. Without a word: what holds",
@@ -311,7 +335,7 @@ def pool_auto(names, got, extra):
             say(line)
         say("on      : a request for a model that is not loaded waits until it is started; one that nobody asked for %d s makes room" % cfg["auto"]["idle"])
     if not cfg["pools"]:
-        say("note    : no model is in the pool yet: bun-engine get qwen, then bun-engine pool auto on")
+        say("note    : no model is in the pool yet: bun-engine get qwen, then bun-engine cluster auto on")
     apply(cfg, waits=False)
 
 
@@ -391,7 +415,7 @@ def pool_swap(names, got, extra):
     if new not in cfg["pools"]:  # not in the file yet: it takes over the cards of OLD
         engine = usual_engine(new)
         if engine not in ("muse", pools_module().STANDARD):
-            die("no model \"%s\": bun-engine pool add %s --engine ... --off first" % (new, new))
+            die("no model \"%s\": bun-engine cluster add %s --engine ... --off first" % (new, new))
         gpus = cfg["pools"][base_of(cfg, old)].get("gpus")
         cfg["pools"][new] = (muse_on if engine == "muse" else qwen_on)(gpus, False)
         note_missing([cfg["pools"][new]])
@@ -479,7 +503,7 @@ def talk_sides(names):
         if names:
             die("the pool is empty; without --with it is set up by itself")
         if not os.path.isfile(RUSTING + "/target/release/rustingstrata") and not env("RUSTING_BIN"):
-            die("the pool is empty, and RustingStrata is not built: bun-engine rusting build\nor take another engine: bun-engine pool add qwen --engine strata, or --llama")
+            die("the pool is empty, and RustingStrata is not built: bun-engine rusting build\nor take another engine: bun-engine cluster add qwen --engine strata, or --llama")
         cards_here = list(pools_module().this_pc()[0] or []) or die("nvidia-smi finds no card")
         cfg["pools"] = {"qwen": {"engine": "rusting", "gpus": cards_here[:1], "chats": 1}, "qwen2": {"like": "qwen"}}
         if models()["embed"][1] and len(pools_module().dual.cores()) > 1:
@@ -488,7 +512,7 @@ def talk_sides(names):
         save(cfg)
         say("added   : %s to %s: one loaded Qwen4 on RustingStrata with two names" % (", ".join(cfg["pools"]), rel(POOLS)))
     elif not chats() and not names:
-        die("no model of the pool is loaded: bun-engine pool load NAME")
+        die("no model of the pool is loaded: bun-engine cluster load NAME")
     for name in names:
         if name not in chats():
             die("no loaded model \"%s\" to talk with (there: %s)" % (name, ", ".join(chats()) or "none"))
@@ -514,7 +538,7 @@ def pool_talk(names, got, extra):
     if two and len(two) != 2:
         die("--with wants two names: --with qwen,qwen2")
     if "check" in got and names or not names and not {"check", "continue"} & set(got):
-        die("a topic is needed: bun-engine pool talk \"Tea or coffee?\"; or --check without one")
+        die("a topic is needed: bun-engine cluster talk \"Tea or coffee?\"; or --check without one")
     for key in ("turns", "words", "mix"):
         if key in got:
             numbers(got[key], "--" + key)
@@ -539,5 +563,5 @@ def pool_talk(names, got, extra):
     elif ear:
         cmd += ["--encoder", *ear]
     else:
-        say("jepa    : off, it needs the small model \"embed\": bun-engine get embed, then bun-engine pool add embed --cores 1")
+        say("jepa    : off, it needs the small model \"embed\": bun-engine get embed, then bun-engine cluster add embed --cores 1")
     become(cmd + ["--", " ".join(names)])  # so that Ctrl-C reaches it alone

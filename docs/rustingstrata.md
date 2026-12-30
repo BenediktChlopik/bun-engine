@@ -218,7 +218,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 - <a id="rusting-three-cards"></a>**An RTX 3060 beside the GTX 1660 and the RTX 2060 in one PC:** the same two ways, for three cards.
 
   ```bash
-  bin/bun-engine pool mode per-card --engine rusting     # a Qwen4 on each card, "all" is one name for them. Check: "all   whichever of ..."
+  bin/bun-engine cluster mode per-card --engine rusting     # a Qwen4 on each card, "all" is one name for them. Check: "all   whichever of ..."
   bin/bun-engine start pool                              # requests with "model": "all"
   bin/bun-engine start rusting --gpu all                 # or: one Qwen4 over all three. Check: "cards   : ... GTX 1660, ... RTX 2060, ... RTX 3060"
   ```
@@ -231,7 +231,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | | One model on each card | One model on both cards |
   |---|---|---|
-  | for the pool, without Muse | `bin/bun-engine pool mode per-card --engine rusting` | `bin/bun-engine pool mode bundled --engine rusting` |
+  | for the pool, without Muse | `bin/bun-engine cluster mode per-card --engine rusting` | `bin/bun-engine cluster mode bundled --engine rusting` |
   | without the pool | `start rusting --main 0` (one card, one server) | `bin/bun-engine start rusting --gpu all`, or `--gpu 1,0` |
   | what you get | two servers (`qwen`, `qwen2`), each as fast as its card | one server, its layers divided |
   | experts in the video memory at 256K, simulated | 1,706 of 10,496 for each | **5,618 of 10,496** (3,276 and 2,342) |

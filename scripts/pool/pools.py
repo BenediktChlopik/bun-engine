@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool example | plan [--llama] [FILE] | up [--llama] [FILE]       several models at once, each on its own part of the PC
+"""bin/bun-engine cluster example | plan [--llama] [FILE] | up [--llama] [FILE]       several models at once, each on its own part of the PC
 
 A virtual hardware pool is a part of the PC with one model on it: GPUs, FPGA boards and CPU cores. One command and one address run all of
 them; underneath, every model has its own server process. Boards and cores are never in two pools. A GPU is in two pools only if each takes a
 fixed part of its memory ("vram"): then both models compute on it in turns. All pools share the RAM's bandwidth and the PCIe bus.
 
-  example   print a configuration to start from: bin/bun-engine pool example > runs/pools.json
+  example   print a configuration to start from: bin/bun-engine cluster example > runs/pools.json
   plan      check the configuration against this PC and show every command, start nothing
   up        start all pools and one address for all of them (default http://127.0.0.1:8000/v1); "model" in a request picks the pool.
             Ctrl-C stops everything. A pool that ends on its own is reported and answers 503; the others keep running.
@@ -28,12 +28,13 @@ FILE (default runs/pools.json):
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
                       "chats": 2,         a Qwen4 on RustingStrata: so many chats at once, 1 to 8. Without it 2 on a card of 8 GB or less and up to 4 above, as
-                                          many as fit ("bin/bun-engine pool chats", scripts/pool/pools_chats.py). Beside "pools": for all of them
+                                          many as fit ("bin/bun-engine cluster chats", scripts/pool/pools_chats.py). Beside "pools": for all of them
                       "wanted": false,    true, with "off": it is started as soon as there is room, without taking any away ("pool load NAME --when-free")
                       "keep": false,      true: it never makes room for another model that somebody asks for ("auto")
                       "model": "",        Muse, fpga: a GGUF file; ternary: a file or org/repo
                       "remote": "",       http://HOST:8100 of another PC that runs the same model while nobody needs its card (there: bin/bun-engine
                                           share). Requests go there first; this PC's model answers when it is busy, off or already has one
+                      "rpc": true,        false: with "pcs" (below) this model stays on this PC
                       "env": {}},
              "NAME2": {"like": "NAME"},   a copy: its own name in requests, but the server of NAME answers it, as one more of its parallel
                       users. No second model in memory. NAME then gets "--parallel" (strata) or "--users" (cluster, muse: they share the
@@ -44,8 +45,11 @@ FILE (default runs/pools.json):
              "BOTH": {"among": ["FAR", "NAME"]}}}     a name for several of them: each request goes to the one that knows the chat, else to the
                       one with the fewest requests, in this order. One that does not answer is left out. Two chats then write at the same time
 "agents": {"anna-coder": {"model": "NAME", "user": "anna", "system": "You ...", "thinking": "high", "temperature": 0.6}} beside "pools": names that answer with settings of
-their own, also at http://127.0.0.1:8000/agents/anna-coder/v1 ("bin/bun-engine pool agent", scripts/pool/pools_agents.py)
-"auto": true, or {"idle": 60, "wait": 600} beside "pools" ("bin/bun-engine pool auto on"): a request for a model that is not loaded waits, and the model
+their own, also at http://127.0.0.1:8000/agents/anna-coder/v1 ("bin/bun-engine cluster agent", scripts/pool/pools_agents.py)
+"pcs": {"files": "me@laptop", "helpers": ["me@gaming"]} beside "pools" ("bin/bun-engine cluster pcs"): a Qwen4 on RustingStrata is then one model over all
+these PCs, its layers divided among their cards (RPC, "cluster --rusting"), one such model at a time. "files": the PC with the model files. A helper on which
+a game runs, or that does not answer, is left out. Copies on several PCs stay what they were: "url", "remote" and "among".
+"auto": true, or {"idle": 60, "wait": 600} beside "pools" ("bin/bun-engine cluster auto on"): a request for a model that is not loaded waits, and the model
 is started as soon as there is room, beside the others if they fit. If one is in the way that nobody has asked for "idle" seconds, it makes room. After "wait"
 seconds the request is refused with the reason. How "room" is judged: scripts/pool/pools_demand.py.
 Other people in the network (Q4_HOST=address) need a key: bin/bun-engine users add NAME
@@ -55,6 +59,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -80,7 +85,7 @@ from pools_plan import die, EXAMPLE, groups_of, on_llama, plain_http, plan, read
 from pools_server import answers, copies_of, Desk, Handler, remotes_of, Server
 
 # what others take from this file by its name
-from pools_plan import ENGINES, is_muse, llama_args, ram_gib, rusting_tuned, SMALL, STANDARD  # noqa: F401
+from pools_plan import ENGINES, is_muse, llama_args, ram_gib, rusting_tuned, SMALL, split, STANDARD  # noqa: F401
 from pools_server import connect, Spread  # noqa: F401
 
 
@@ -129,6 +134,17 @@ def stays(running, new):
     """True if a running model can stay as it is: the same settings and boards, and no core to give up (more cores would need a restart,
     so it keeps the ones it has). Which cores it got does not matter."""
     return running["spec"] == new["spec"] and running["boards"] == new["boards"] and running["cores"] <= new["cores"]
+
+
+def listens(port):
+    """is something listening there? A busy engine does, one that is being started anew does not yet"""
+    try:
+        socket.create_connection(("127.0.0.1", port), 2).close()
+        return True
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        return True
 
 
 def log_name(name):
@@ -235,6 +251,7 @@ class Running:
             out.close()
         self.ports[name], self.alive[name] = free, True
         self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
+        (self.desk.split.add if job.get("split") else self.desk.split.discard)(name)
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
         self.ready.discard(name)
         self.publish()
@@ -350,6 +367,9 @@ class Running:
                     self.demand.fail(name, "it ended while it was loading (exit code %d). See: bin/bun-engine logs pool" % m["proc"].returncode)
                 self.ready.discard(name)
                 print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
+            elif self.alive[name] and name in self.ready and m["job"].get("split") and not listens(self.ports[name]):
+                self.ready.discard(name)  # a game took one of its PCs, or gave it back
+                print("again   : %s is starting anew" % name, flush=True)
             elif self.alive[name] and name not in self.ready and dual.healthy(self.ports[name]):
                 self.demand.used(name)  # those who waited for it have a moment to begin
                 self.ready.add(name)

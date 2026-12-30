@@ -117,8 +117,8 @@ ENGINES = {
 ENGINE_WORDS = ("build", "run", "tune", "check")  # "build ENGINE" is the same as "ENGINE build"
 # words that went on 29 December 2026. They are no commands any more; whoever types one is told what it is now
 GONE = {"build": "llama build", "build-fast": "llama build", "build-glimmer15": "glimmer15 build", "build-host": "fpga build", "tune": "llama tune", "check": "llama check",
-        "board": "fpga plan | rank | pack | tune | table", "host": "fpga run   (in the background: start fpga)", "model": "pool add | load | unload | use | switch | swap | remove",
-        "models": "pool"}
+        "board": "fpga plan | rank | pack | tune | table", "host": "fpga run   (in the background: start fpga)", "model": "cluster add | load | unload | use | switch | swap | remove",
+        "models": "cluster"}
 
 
 def words_of(name):

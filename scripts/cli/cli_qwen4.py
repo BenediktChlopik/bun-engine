@@ -137,7 +137,7 @@ EXTRAS = {
 BESIDE = [
     {"server": "door", "label": "Front door", "help": "One address that is always there. Questions wait while Qwen4 loads or is tuned. Point your programs at it: http://127.0.0.1:%d/v1" % ports.DOOR},
     {"switch": "nightshift", "label": "Tune and test while nobody asks", "help": "On unless you turn it off. Needs the front door. After 30 quiet minutes it stops Qwen4 and tunes, 20 minutes at a time, until everything is tried. Then idletest watches the hardware, and fieldtest and featuretest run, for many hours. A request ends what runs and Qwen4 starts. Once for each update."},
-    {"job": "pooltune", "label": "Tune several PCs together", "help": "Finds the fastest way to share the work between the PCs of the pool; the models have to be stopped. The first time in a terminal, with their names: bun-engine pool tune NAME=USER@PC", "once": True},
+    {"job": "pooltune", "label": "Tune several PCs together", "help": "Finds the fastest way to share the work between the PCs of the pool; the models have to be stopped. The first time in a terminal, with their names: bun-engine cluster tune NAME=USER@PC", "once": True},
     {"server": "diet", "label": "Context diet", "help": "Shortens long chats to the parts that fit the question. Works better with the embedding model."},
     {"server": "embed", "label": "Embeddings", "help": "Finds text by its meaning, for the context diet and your own programs.", "needs": "embed"},
     {"job": "math", "label": "Mathematics tool", "help": "Calculates and checks; Qwen4 can call it. 483 MB. How a program reaches it: bun-engine math connect", "needs": "math", "once": True},

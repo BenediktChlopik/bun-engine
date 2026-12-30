@@ -14,6 +14,7 @@ import dual
 import engine_choice
 import pools_agents
 import pools_chats
+import qwen4_files
 import ram
 import remote
 
@@ -100,6 +101,56 @@ def on_llama(cfg):
     return dict(cfg, pools=models), notes
 
 
+def check_pcs(cfg):
+    """die if "pcs" (the other PCs over which a model is split, "cluster pcs") cannot be read"""
+    pcs = cfg.get("pcs")
+    if pcs is None:
+        return
+    ok = lambda x: isinstance(x, str) and re.fullmatch(r"([\w.-]+@)?[\w.][\w.-]*", x)
+    if not isinstance(pcs, dict) or set(pcs) - {"files", "helpers", "repo"} or not ok(pcs.get("files")) or not isinstance(pcs.get("helpers", []), list) or not all(map(ok, pcs.get("helpers", []))):
+        die('"pcs" is {"files": "[USER@]PC with the model files", "helpers": ["[USER@]PC", ...], "repo": "bun-engine"}: bin/bun-engine cluster pcs')
+    if len({pcs["files"], *pcs.get("helpers", [])}) != 1 + len(pcs.get("helpers", [])):
+        die('"pcs": each PC stands there once')
+    if not isinstance(pcs.get("repo", ""), str) or pcs.get("repo", "x").startswith("-"):
+        die('"pcs": "repo" is the folder of this repository on those PCs')
+
+
+def split(cfg, p):
+    """is this model computed by all PCs together, its layers divided (RPC)? "pcs" in the file makes that the rule for a Qwen4 on RustingStrata.
+    "rpc": false keeps a model on this PC; "remote" keeps it as a copy on each of two PCs; boards compute on this PC alone"""
+    p = cfg.get("pools", {}).get(p.get("like"), p)
+    return bool(cfg.get("pcs") and p.get("engine") == STANDARD and not is_muse(p) and "--deepseek" not in p.get("args", [])
+                and p.get("rpc", True) and "remote" not in p and not p.get("boards") and "url" not in p and "among" not in p)
+
+
+def over_pcs(pcs, p, part, chats):
+    """(environment, command, chats at once) of a split model: "cluster --rusting" from this PC. The other PCs need SSH, this repository and the files"""
+    args = list(p.get("args", []))
+    cut = args.index("--") if "--" in args else len(args)
+    words, tail = args[:cut], args[cut:]
+    own, rest = {}, []
+    while words:
+        word = words.pop(0)
+        flag, eq, value = word.partition("=")
+        if flag in ("--ctx", "--chunk", "--kv", "--split", "--model", "--users", "--parallel"):
+            own["--users" if flag == "--parallel" else flag] = value if eq else words.pop(0) if words else ""
+        elif word == "--endless":
+            own[word] = None
+        else:
+            rest.append(word)
+    env = {k: str(v) for k, v in p.get("env", {}).items()}
+    if "QUANT_NAME" in env and "--model" not in own:  # the other PCs do not see this PC's variables
+        own["--model"] = qwen4_files.asked_as(env["QUANT_NAME"])
+    chats = int(own["--users"]) if str(own.get("--users", "")).isdigit() else chats
+    own["--users"] = str(chats)
+    cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in pcs.get("helpers", []) for w in ("--helper", h)]
+    cmd += ["--repo", pcs["repo"]] if pcs.get("repo") else []
+    cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + ["--port", "{port}"]
+    cmd += ["--"] + rest + tail if rest or tail else []
+    host = "127.0.0.1"
+    return dict({"THREADS": str(len(part)), "Q4_HOST": host, "HOST": host, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}, **env), cmd, chats
+
+
 def keeps_copy(args):
     """does "strata run" with these options hold its own copy of all experts?"""
     return "all" in [v for k, v in zip(args, args[1:]) if k == "--ram"][-1:] or "--ram=all" in args
@@ -132,7 +183,7 @@ def read(path):
         with open(path) as f:
             cfg = json.load(f)
     except OSError:
-        die("no %s: bin/bun-engine pool example > runs/pools.json" % path)
+        die("no %s: bin/bun-engine cluster example > runs/pools.json" % path)
     except ValueError as e:
         die("%s is not JSON: %s" % (path, e))
     if not isinstance(cfg, dict) or not isinstance(cfg.get("pools"), dict) or (not cfg["pools"] and not os.environ.get("POOLS_STATE")):
@@ -247,7 +298,7 @@ def check_settings(name, p):
     """die if the settings of a model do not fit its engine"""
     if not good_name(name):
         die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats"}
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats", "rpc"}
     if unknown:
         die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
     engine = p.get("engine")
@@ -259,6 +310,8 @@ def check_settings(name, p):
         die('%s: "args" is a list of strings' % name)
     if "chats" in p and (engine != "rusting" or is_muse(p)):
         die('%s: "chats" is for Qwen4 on RustingStrata; elsewhere: "args": ["--users", "2"]' % name)
+    if not isinstance(p.get("rpc", True), bool):
+        die('%s: "rpc" is true or false' % name)
     if "--port" in p.get("args", []):
         die('%s: no "--port" in "args", the pools get their ports themselves' % name)
     if "remote" in p and (engine in SMALL or not remote.split(p["remote"])):
@@ -409,6 +462,7 @@ def plan(cfg, gpus, boards, phys):
     check_spread(cfg)
     check_auto(cfg)
     check_chats(cfg)
+    check_pcs(cfg)
     try:
         notes = pools_agents.check(cfg)
     except pools_agents.Wrong as e:
@@ -416,13 +470,21 @@ def plan(cfg, gpus, boards, phys):
     pools, copies = loaded_pools(cfg)
     warnings = notes + check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
+    together = [n for n, p in pools.items() if split(cfg, p)]
+    if len(together) > 1:
+        die('one model at a time runs over all PCs, not %s: load one ("cluster switch NAME"), or give the others "rpc": false to run on this PC alone' % " and ".join(together))
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
         alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
-        env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))
-        out.append({"name": name, "engine": p["engine"], "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
+        if name in together:
+            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or 2)
+            env["RUSTING_INSTANCE"] = name
+        else:
+            env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))
+        out.append({"name": name, "engine": p["engine"], "split": name in together, "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd, "chats": chats,
-                    "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats)})  # another number of chats or copies restarts the server
+                    "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats,
+                                 pcs=cfg["pcs"] if name in together else None)})  # another number of chats or copies restarts the server
         board += cards
     return out, warnings
 
@@ -431,6 +493,7 @@ def show(jobs, warnings):
     for w in warnings:
         print("warning : " + w)
     for j in jobs:
-        print("%-8s: %s, GPU %s, board %s, %d core(s)%s" % (j["name"], j["engine"], ",".join(map(str, j["gpus"])) or "-", ",".join(map(str, j["boards"])) or "-", j["cores"],
+        print("%-8s: %s%s, GPU %s, board %s, %d core(s)%s" % (j["name"], j["engine"], " over all PCs (RPC)" if j.get("split") else "", ",".join(map(str, j["gpus"])) or "-",
+                                                           ",".join(map(str, j["boards"])) or "-", j["cores"],
                                                            ", up to %d chats at once" % j["chats"] if j["chats"] > 1 else ""))
         print("          %s taskset -c %s %s" % (" ".join("%s=%s" % (k, shlex.quote(v)) for k, v in j["env"].items()), j["cpus"], shlex.join(j["cmd"])))

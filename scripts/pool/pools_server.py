@@ -12,6 +12,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import dual
 import remote
 import users
 import front
@@ -134,6 +135,7 @@ class Spread:
 
 BEAT = float(os.environ.get("POOLS_BEAT", 10))  # seconds between two comment lines to a request that waits; the tests take less
 NO_REST = "the answer broke off on the other PC and cannot be continued: ask again"
+BACK_WAIT = float(os.environ.get("POOLS_BACK_WAIT", 900))  # seconds a request waits for a model over several PCs that starts anew
 
 
 def cut_off(line):
@@ -275,6 +277,7 @@ class Desk:
         self.book = pools_log.Book()  # the log of the requests, and how fast each server was
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
+        self.split = set()  # the models that are computed by several PCs together
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
 
@@ -556,9 +559,36 @@ class Handler(BaseHTTPRequestHandler):
         if not desk.count(server, 1):
             return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
         try:
-            return self.relay(server, where, data, started, name, body, more, watch)
+            if server not in desk.split:
+                return self.relay(server, where, data, started, name, body, more, watch)
+            return self.over_pcs(server, where, data, started, name, body, more, watch)
         finally:
             desk.count(server, -1)
+
+    def over_pcs(self, server, where, data, started, name, body, more, watch):
+        """as relay(), for a model over several PCs: it starts anew when a game takes one of them, and the answer goes on where it stopped"""
+        for tries in (2, 1, 0):  # as if there was a next server: what it has answered is kept, to go on from there
+            left = self.relay(server, where, data, started, name, body, more or tries > 0, watch)
+            if not left or more or not tries:
+                return left
+            body, started = left
+            data, watch = json.dumps(body).encode(), None
+            started = self.wait_back(server, where, body, started)
+            if started is None:
+                return None
+
+    def wait_back(self, server, where, body, started):
+        """wait until the engine of this model answers again. As wait_for_model()"""
+        beat, began = Beat(self, body, server), time.monotonic()
+        try:
+            while self.desk.alive.get(server) and not dual.healthy(where) and time.monotonic() - began < BACK_WAIT:
+                if front.gone(self.connection):
+                    return None
+                started = beat.now(started)
+                time.sleep(1)
+            return started
+        except (OSError, remote.ClientGone):
+            return None
 
     def head(self, kind, code=200):
         self.send_response(code)

@@ -42,8 +42,23 @@ SHORTHANDS = {("pool", "list"): ["pool"], ("pool", "status"): ["pool"], ("pool",
               ("pool", "stop"): ["stop", "pool"], ("pool", "logs"): ["logs", "pool"]}
 
 
+def shown_words(words):
+    """the words as help and hints show them: the commands of the pool are those of "cluster" ("pool" stays as another name)"""
+    return ["cluster"] + words[1:] if words[:1] == ["pool"] else words
+
+
+def cluster_alias(argv):
+    """"cluster add" is "pool add", and "cluster" alone "pool". "cluster run" and "cluster --..." start one model over several cards or PCs, as before"""
+    if argv[:1] != ["cluster"]:
+        return argv
+    under = {c["words"][1] for c in COMMANDS if c["words"][:1] == ["pool"] and len(c["words"]) > 1} | {s[1] for s in SHORTHANDS}
+    if len(argv) == 1 or argv[1] in under:
+        return ["pool"] + argv[1:]
+    return ["cluster", "run"] + argv[1:] if argv[1].startswith("-") else argv
+
+
 def usage(c):
-    text = ["bun-engine"] + c["words"]
+    text = ["bun-engine"] + shown_words(c["words"])
     for a in c["args"]:
         shown = ("|".join(SERVERS) if a["from"] == "servers" else a["name"]) + ("..." if a["many"] else "")
         text.append(shown if a["required"] else "[%s]" % shown)

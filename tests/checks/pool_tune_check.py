@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine pool tune with three stand-in PCs: a GTX 1660 here, an RTX 2060 and an RTX 3060 behind a stand-in for ssh. Their engines only wait as long as
+"""bin/bun-engine cluster tune with three stand-in PCs: a GTX 1660 here, an RTX 2060 and an RTX 3060 behind a stand-in for ssh. Their engines only wait as long as
 such a card would need, 40 times as fast. No GPU, no model, no network."""
 import json
 import os

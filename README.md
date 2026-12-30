@@ -129,9 +129,9 @@ bun-engine web                                        # all of it as a web page,
 
 ```bash
 bun-engine download muse              # 11.7 GB
-bun-engine pool mode bundled          # both in one pool
+bun-engine cluster mode bundled          # both in one pool
 bun-engine start pool                 # http://127.0.0.1:8000/v1, "model": "qwen"
-bun-engine pool switch muse           # changes over; back: pool switch qwen
+bun-engine cluster switch muse           # changes over; back: pool switch qwen
 ```
 
 - **16 GB of RAM are tight:** about 12 GiB of the model have to stay in RAM beside the card. What does not fit is read from the SSD again. On the laptop with 15.4 GB, 4 to 5 GiB of swap were in use, and it still wrote 36 tok/s.
