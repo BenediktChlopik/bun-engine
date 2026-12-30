@@ -5,8 +5,9 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-30
 
 - **One issue for optimising bun-engine:** [#95](https://github.com/BenediktChlopik/bun-engine/issues/95) takes over the open steps of #92, #94, #91 and #83, which are closed. Closed does not mean done.
-- **[Two heads of the last layer off](docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats):** `heads off` zeroes heads 9 and 12 of Qwen4's layer 39 in the model file, after one user's report against thinking that runs away in very long
-  chats; `heads on` puts them back. Off until you ask. Checked on made-up files, not with a model.
+- **Two more ways against loops,** both off until you ask: [`start thoughts`](docs/long-chats.md#the-same-thought-in-new-words) counts thinking that returns to the same thought in new words (`--act` ends it), by the
+  embedding model on the processor; [`heads off`](docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats) zeroes heads 9 and 12 of Qwen4's last layer in the model file, after one user's report. Looped-Qwen4 was here already
+  (`rusting run --loops`). Checked with stand-ins and made-up files, not with a model.
 - **[Drafts from your own files with RustingStrata](docs/lookup.md#with-rustingstrata):** `rusting run --lookup DIR`, `--lookup-text FILE`, `--lookup-session`, as Strata has them. Tried on a stand-in card with a tiny model; not run on a card.
 - **The web page has a tab "Our switches"** (Settings): every switch of our RustingStrata patches without an option of its own, with what it does, what it does by itself and whether it ran on a card. `--lookup` is under Speed.
 - **[All `--` flags](README.md) of `bun-engine`** are listed in the README now, per command, folded away.

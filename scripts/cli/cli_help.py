@@ -81,6 +81,9 @@ tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; docs/long-chats.md)""",
+    "thoughts": """bun-engine thoughts [--port 8093] [--engine http://127.0.0.1:8080] [--act] [--similar 0.92] [--times 4] [--window 25]
+Thinking that comes back to the same thought in new words. In front of a model that runs, with "start embed" for the meanings. Without --act it only
+counts (GET /thoughts, logs thoughts); with it such thinking ends and the answer is asked for with thinking off (bun-engine thoughts -h)""",
     "heads": """bun-engine heads [status|off|on] [--model FILE] [--layer N] [--heads 9,12]
 Heads 9 and 12 of Qwen4's last layer set to zero in the model file, which one user reported to end runaway thinking above 187K tokens (one session, not
 measured). The old bytes are kept beside the file; "heads on" puts them back. Stop the engine first (bun-engine heads -h)""",

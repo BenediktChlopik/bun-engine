@@ -83,6 +83,8 @@ SERVERS = {
              "help": "long chats, shortened to what fits the question, in front of a model that runs already (\"bun-engine help diet\")"},
     "door": {"run": ["door"], "port": ports.DOOR, "path": "/v1", "options": "--wait 300 --preserve on",
              "help": "one address that is always there: requests wait while the engine behind it loads or restarts (\"bun-engine help door\")"},
+    "thoughts": {"run": ["thoughts"], "port": ports.THOUGHTS, "path": "/v1", "options": "--act",
+                 "help": "notices thinking that goes in circles in other words, in front of a model that runs; needs \"start embed\" (\"bun-engine help thoughts\")"},
     "web": {"port": ports.WEB, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))

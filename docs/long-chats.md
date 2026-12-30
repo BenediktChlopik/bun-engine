@@ -202,6 +202,27 @@ Qwen4 copies how its last thinking ended. If that was a loop of short lines ("Le
 - Not for the FPGA engine and `bantam`. On two PCs it works as on one.
 - Off: `start qwen --loop-guard off`, or only this: `--set STRATA_TRIM_LOOPS=0`. With llama.cpp a request can say `"chat_template_kwargs": {"trim_repeated_thinking": false}`.
 
+### The same thought in new words
+
+The guard above sees lines and calls that repeat. Thinking that turns in other words passes it. For that there is a server of its own in front of the model, `thoughts`: it cuts
+the thinking of a streamed reply into paragraphs, asks the [embedding model](extras.md#embeddings-for-search-in-your-own-files) (on the processor) what each one means, and
+counts paragraphs that come back to an earlier one. The idea is the first step of [sophia-gate-qwen4](https://github.com/juyun-jung/sophia-gate-qwen4); the code is ours.
+
+```bash
+bin/bun-engine download embed      # 640 MB, once; needs "llama build"
+bin/bun-engine start embed
+bin/bun-engine start qwen
+bin/bun-engine start thoughts      # your program uses http://127.0.0.1:8093/v1
+bin/bun-engine logs thoughts       # for every reply: paragraphs, how many came back, the closest
+bin/bun-engine start thoughts --act   # ends such thinking; the engine is asked once more with thinking off
+```
+
+- **Count first.** `--similar 0.92` is a guess that was never tried with the real embedding model. Comparing meanings raises false alarms: in
+  [a test on agents](https://arxiv.org/abs/2608.10216) it was never right more than 70 % of the time, balanced. Look at the log of your own chats, then set it.
+- **Watched** are streamed `/v1/chat/completions` while the reply only thinks. Claude Code's Messages API and replies that are not streamed pass through unwatched.
+- **With `--act`** the second try reads the prompt again where the engine did not keep it, and answers without thinking.
+- Checked with stand-ins for both models, not with a model.
+
 ### Layer 39: two heads off, for very long chats
 
 One user of Qwen4 reported that setting two attention heads of the last layer to zero ended thinking that ran away

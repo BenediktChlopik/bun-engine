@@ -96,6 +96,7 @@ What stands in front of an engine or beside it.
 | [`preserve.py`](servers/preserve.py) | `preserve`: preserved thinking on or off for one chat, by a line in the chat or by the command; `door.py` applies it ([guide](../docs/long-chats.md#preserve-per-chat)) |
 | [`later.py`](servers/later.py) | `later`: tasks for the model that run only while nobody asks, through the front door ([guide](../docs/quiet-hours.md)) |
 | [`night.py`](servers/night.py) | `night`: `rusting tune` in slices while nobody asks; stops the server and always brings it back |
+| [`thoughts.py`](servers/thoughts.py) | `thoughts`: a server in front of an engine that notices thinking that goes in circles in other words ([guide](../docs/long-chats.md#the-same-thought-in-new-words)) |
 | [`diet.py`](servers/diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../docs/long-chats.md#context-diet)) |
 | [`read_ahead.py`](servers/read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |
 | [`users.py`](servers/users.py) | `serve`: one model for several people at the same time, everybody with the same share of the speed; the keys (`users add`) |
@@ -130,7 +131,7 @@ What the others share, and what does a job of its own.
 | Script | Purpose |
 |---|---|
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
-| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, share 8100, pool 8000, worker 50052) |
+| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
 | [`hugging_face.py`](tools/hugging_face.py) | a model from a link: what is there, fetching it with checksums (`hf`, `get LINK`) |
