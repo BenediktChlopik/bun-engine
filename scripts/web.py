@@ -12,6 +12,7 @@ read nor start anything.
 import argparse
 import glob
 import hmac
+import http.client
 import ipaddress
 import json
 import os
@@ -143,7 +144,7 @@ def command(body, known):
 
 
 class Handler(BaseHTTPRequestHandler):
-    """the page, /health, /api/spec, /api/state and /api/run. key and lan are those of the server: handler() sets them"""
+    """the page, /health, /api/spec, /api/state, /api/run and /api/voice (the page "Voice"). key and lan are those of the server: handler() sets them"""
     protocol_version = "HTTP/1.1"
     timeout = 60
     key, lan = "", False
@@ -184,6 +185,29 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), self.key.encode())
 
+    def voice(self, data=None):
+        """the page "Voice": what it sends goes on to "start voice" on this PC, and the answer comes back as it is made"""
+        c = http.client.HTTPConnection("127.0.0.1", ports.VOICE, timeout=600)
+        try:
+            c.request("GET" if data is None else "POST", "/voice/state" if data is None else "/voice/turn", data, {"Content-Type": "application/json"})
+            r = c.getresponse()
+            if r.status != 200:
+                return self.refuse(502, r.read(300).decode(errors="replace"))
+            self.close_connection = True  # no length: the answer ends with the connection
+            self.send_response(200)
+            for name, value in (("Content-Type", r.getheader("Content-Type")), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):
+                self.send_header(name, value)
+            self.end_headers()
+            while piece := r.read1(65536):
+                self.wfile.write(piece)
+                self.wfile.flush()
+        except (ConnectionRefusedError, TimeoutError, http.client.HTTPException):
+            self.refuse(503, "the voice assistant does not answer: is it started?")
+        except OSError:  # the browser hung up
+            self.close_connection = True
+        finally:
+            c.close()
+
     def do_GET(self):
         url = urlsplit(self.path)
         if not self.local():
@@ -204,14 +228,19 @@ class Handler(BaseHTTPRequestHandler):
             if code:
                 return self.refuse(500, out)
             return self.send(200, "application/json", out.encode())
+        if url.path == "/api/voice":
+            return self.voice()
         self.refuse(404, "not here")
 
     def do_POST(self):
         if not self.local() or not self.allowed():
             return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
         n = self.headers.get("Content-Length", "")
-        if self.path != "/api/run" or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > 65536:
+        most = {"/api/run": 65536, "/api/voice": 24 * 2**20}.get(self.path, 0)  # a recording is larger than a command
+        if not most or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > most:
             return self.refuse(400, "not a command")
+        if self.path == "/api/voice":
+            return self.voice(self.rfile.read(int(n)))
         try:
             body = json.loads(self.rfile.read(int(n)))
             if not isinstance(body, dict):

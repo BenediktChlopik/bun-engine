@@ -478,6 +478,7 @@ function paintQwen() {
   paintJobs();
   paintFiles();
   paintOthers();
+  paintVoice();
   paintManage();
   for (const { all, now, last: engineGroup } of drawnSettings) {
     all.forEach(s => s.update());

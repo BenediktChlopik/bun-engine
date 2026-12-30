@@ -15,6 +15,7 @@
   <div class="brand"><h1>bun-engine</h1><button type="button" popovertarget="side" popovertargetaction="hide" aria-label="Close the menu">✕</button></div>
   <a href="#/start" data-to="start"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z"/></svg><span>Start</span></a>
   <a href="#/models" data-to="models"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l7 4v8l-7 4-7-4V6zM3 6l7 4 7-4M10 10v8"/></svg><span>Models</span></a>
+  <a href="#/voice" data-to="voice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 013 3v4a3 3 0 01-6 0V5a3 3 0 013-3zM4.5 9a5.5 5.5 0 0011 0M10 14.5V18M7 18h6"/></svg><span>Voice</span></a>
   <a href="#/settings" data-to="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg><span>Settings</span></a>
   <a href="#/tasks" data-to="tasks"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h1M3 10h1M3 15h1"/></svg><span>Tasks</span><b id="jobcount" hidden></b></a>
   <a href="#/tools" data-to="tools"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5a4 4 0 00-4.6 5.2L3 13.600V17h3.4l4.900-4.900a4 4 0 005.200-4.6L14 10l-2.400-.600L11 7z"/></svg><span>Tools</span></a>
@@ -91,6 +92,23 @@
     <h3>Other models</h3>
     <div id="others" class="rows card"></div>
     <details class="fold card"><summary>More that RustingStrata runs</summary><div id="moreothers" class="rows"></div></details>
+  </section>
+
+  <section id="voicepage" class="card" data-page="voice" aria-labelledby="voicename">
+    <h3 id="voicename">Try the voice assistant</h3>
+    <p class="dim">Say something: it is written down on this PC, and the model that runs answers in text. Nothing leaves your network.</p>
+    <div id="voicesetup" class="line"></div>
+    <div id="voiceuse" hidden>
+      <div id="voicesaid" role="log" aria-live="polite"></div>
+      <div class="line">
+        <button type="button" id="voicerecord" class="main" aria-pressed="false">Speak</button>
+        <label id="voicefile" class="filepick">Record or choose a recording<input type="file" accept="audio/*" capture></label>
+        <button type="button" id="voiceclear" class="small">New talk</button>
+      </div>
+      <p id="voicestate" class="dim" aria-live="polite"></p>
+      <p id="voicehint" class="dim" hidden></p>
+      <form id="voicetyped" class="line"><input id="voicetext" aria-label="Type instead" placeholder="Or type" autocomplete="off"><button>Send</button></form>
+    </div>
   </section>
 
   <section id="settingspage" data-page="settings">
@@ -178,6 +196,7 @@
 /* file: cluster.js */
 /* file: everything.js */
 /* file: others.js */
+/* file: voice.js */
 /* file: terminal.js */
 /* file: nav.js */
 /* file: jepa.js */

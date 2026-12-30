@@ -187,6 +187,25 @@ def files(d):
         check("download: a wrong checksum ends it, and what was there stays", sorted(os.listdir(d + "/models")) == ["a", "a.tar.bz2.wrong"])
 
 
+def through_web(port):
+    """the page "Voice" of "bun-engine web": /api/voice goes on to the voice server"""
+    import web
+    real, key = web.ports.VOICE, "k" * 20
+    web.ports.VOICE = port
+    try:
+        page = up(http.server.ThreadingHTTPServer(("127.0.0.1", 0), web.handler(key)))
+        said = len(Mouth.said)
+        code, data = ask(page, "POST", "/api/voice", {"text": "Hallo", "mute": True}, {"X-Bun-Key": key})
+        lines = [json.loads(x) for x in data.splitlines()]
+        check("the web page: the answer as text only", code == 200 and "".join(x.get("text", "") for x in lines) == ANSWER and not any("sound" in x for x in lines)
+              and lines[-1].get("done") and len(Mouth.said) == said, data)
+        check("... not without the key", ask(page, "POST", "/api/voice", {"text": "x"}, {"X-Bun-Key": "wrong"})[0] == 401 and ask(page, "GET", "/api/voice")[0] == 401)
+        web.ports.VOICE = 1
+        check("... and it says when the voice server is not there", ask(page, "POST", "/api/voice", {"text": "x"}, {"X-Bun-Key": key})[0] == 503)
+    finally:
+        web.ports.VOICE = real
+
+
 def main():
     try:
         import numpy  # noqa: F401
@@ -205,6 +224,7 @@ def main():
     turns(port)
     refusals(port)
     openai(port)
+    through_web(port)
     with tempfile.TemporaryDirectory() as d:
         door(house, d)
         files(d)

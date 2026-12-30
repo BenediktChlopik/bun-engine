@@ -121,6 +121,8 @@ bin/bun-engine start voice       # http://127.0.0.1:8083/ ; for the phone: start
 bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measure/voice.md
 ```
 
+- **On the web page:** `bun-engine web` has a page **Voice**: fetch, start and try it there; the answer comes as text. The live microphone works on this
+  PC only there (the page is http); on a phone, record with the phone's recorder or choose a file, or follow the page's link to the https page below.
 - **Phone:** a browser gives the microphone only to the PC itself or over https. `--lan` opens https on port 8443 with a certificate of this PC (the
   browser warns once) and prints an address with a key. Open it only in a network you trust.
 - **Languages:** Thorsten speaks German. For others: `--language en --voice neutts` with `start speak` running.

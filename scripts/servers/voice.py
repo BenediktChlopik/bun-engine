@@ -198,12 +198,12 @@ class House:
         send({"heard": heard, "seconds": round(took, 2)})
         if not heard:
             return
-        mouth, text, rest, word = self.mouth(), "", "", None
+        mouth, text, rest, word = None if body.get("mute") is True else self.mouth(), "", "", None  # "mute": the answer as text only
         messages = [{"role": "system", "content": TELL % NAMES.get(self.language, self.language)}] + talk(body.get("talk")) + [{"role": "user", "content": heard}]
 
         def read_aloud(sentence):
             nonlocal first
-            if words := spoken(sentence):
+            if mouth and (words := spoken(sentence)):
                 for sound in mouth.speak(words):
                     first = first or time.monotonic() - began
                     send({"sound": base64.b64encode(sound).decode(), "rate": mouth.rate})
@@ -218,7 +218,7 @@ class House:
         read_aloud(rest)
         send({"done": True, "first_word": round(word or 0, 2), "first_sound": round(first or 0, 2)})
         say("a turn: heard in %.2f s, first word after %.2f s, first sound after %.2f s, all after %.1f s, %d characters, %s"
-            % (took, word or 0, first or 0, time.monotonic() - began, len(text), mouth.name))
+            % (took, word or 0, first or 0, time.monotonic() - began, len(text), mouth.name if mouth else "text only"))
 
 
 def talk(messages):
