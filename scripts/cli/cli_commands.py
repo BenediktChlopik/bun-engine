@@ -19,6 +19,7 @@ from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, wait, web_link, web_ready
 from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
+from cli_cluster import cluster_info, cluster_words
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
 from cli_jobs import card_job, job_info, job_words, nightshift_on
 from cli_qwen4 import qwen4_info
@@ -116,8 +117,9 @@ def status(names, got, extra):
     usual = {s["port"] for s in SERVERS.values()} | {(read_json(POOLS) or {}).get("port", ports.POOL)}
     foreign = [port for port in sorted(usual - held) if health(address(port))]
     cards = gpu_cards()
+    cluster = cluster_info(services, cards)
     if "json" in got:
-        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "foreign": foreign, "autostart": autostart_info(),
+        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": cards, "cluster": cluster, "foreign": foreign, "autostart": autostart_info(),
                                "jobs": job_info(), "nightshift": nightshift_on(), "qwen4": qwen4_info()}))
     for name, i in services.items():
         if i["state"] == "broken":
@@ -132,12 +134,15 @@ def status(names, got, extra):
                 for m in pool_info()["models"]:
                     if m["state"] != "not loaded":
                         say("       %-10s %s%s" % (m["name"], m["state"], ": " + live_module().words(m["live"]) if m["live"] else ""))
-    if all(i["state"] == "stopped" for i in services.values()):
+    if cluster["state"] != "off" and cluster["kind"] != "split" and not cluster["ours"]:
+        say("\n".join(cluster_words(cluster)))
+    elif all(i["state"] == "stopped" for i in services.values()):
         say("nothing is running")
     for info in job_info().values():
         say("job     : " + job_words(info))
     for port in foreign:
-        say("note   : a server on port %d answers that was not started with bun-engine" % port)
+        if cluster["state"] == "off" or not cluster["url"].endswith(":%d/v1" % port):
+            say("note   : a server on port %d answers that was not started with bun-engine" % port)
     for c in cards:
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
     auto = autostart_info()

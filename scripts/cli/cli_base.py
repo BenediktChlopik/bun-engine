@@ -12,6 +12,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start
   cli_pool.py           the pool file, the pool server, what "status" shows
+  cli_cluster.py        the pool as a whole: which PC or card works, and how fast, also if it was started elsewhere
   cli_logs.py           the output of all models in one
   cli_jobs.py           work in the background: downloads, building, tuning, measuring
   cli_commands.py       start, stop, status, autostart, hardware, logs, web

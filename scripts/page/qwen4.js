@@ -383,6 +383,7 @@ function nextStep() {
     if (missing) return { text: q.engine ? "Fetches " + what + "." : "Fetches " + what + " and builds the engine (several minutes).", label: q.engine ? "Get " + it.name : "Set up Qwen4", kind: "main", act: () => getModel(it, q.engine ? "download" : "setup") };
     if (!q.engine) return { text: "The model is here. The engine has to be built once, which takes several minutes.", label: "Build the engine", kind: "main", act: () => job("build") };
   }
+  if (clusterOn()) return { text: "The cluster above already answers. Qwen4 beside it needs room of its own on the card.", label: "Start Qwen4", kind: "", act: start };
   return { text: s && s.last || "", label: "Start Qwen4", kind: "main", act: start, bar: true };
 }
 

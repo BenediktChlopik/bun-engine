@@ -45,6 +45,8 @@ def rusting(url):
     recent = [r for r in s.get("recent") or [] if isinstance(r, dict)]
     last = recent[-1] if recent else None
     got = {"state": {"reading": "reading", "generating": "writing", "loading": "loading"}.get(s.get("state"), "idle"), "ctx": number(s.get("ctx")), "chats": number(s.get("busy"))}
+    if s.get("device"):
+        got["card"] = str(s["device"])[:80]
     if last:
         new = number(last.get("prompt_tokens")) - number(last.get("cached_tokens"))
         got["last"] = {"read": new, "written": number(last.get("completion_tokens")), "read_rate": rate(new, number(last.get("prefill_ms"))),
@@ -98,7 +100,7 @@ def llama(url):
 
 
 def of(url):
-    """{"state": "idle" | "reading" | "writing" | "loading" | "busy", "at", "ctx", "window": tokens in it, "chats", "last": {...} and, while it reads, "read",
+    """{"state": "idle" | "reading" | "writing" | "loading" | "busy", "at", "ctx", "window": tokens in it, "chats", "last": {...} "card": its name if the engine says it, and, while it reads, "read",
     "to_read", "guess": "", "about " or "up to ", "read_rate", while it writes "written" (and "write_rate" if the engine says it)}, or None"""
     try:
         got = rusting(url) or strata(url) or llama(url)

@@ -20,7 +20,7 @@ These keep their place.
 | [`update_engine.py`](update_engine.py) | moves an engine to a newer version of its repository and keeps our patches; run by the GitHub job |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`web.py`](web.py) | the web page of `bun-engine`, built from its command table |
-| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `jepa.js`, `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
+| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `cluster.js` (every PC of the pool and its speed), `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `jepa.js`, `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
 | [`script_folders.py`](script_folders.py) | puts every folder below on the import path, so that the scripts find each other by their plain names |
 | [`start_server.sh`](start_server.sh) | starts the original engine (boards + CPU) |
 | [`setup_linux_fpga.sh`](setup_linux_fpga.sh) | hands the boards to VFIO |
@@ -46,6 +46,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
 | [`cli_pool.py`](cli/cli_pool.py) | the pool file, the pool server, what `status` shows of servers, models and cards |
+| [`cli_cluster.py`](cli/cli_cluster.py) | the pool as a whole for `status` and the page: which PC works, how fast, also if it was started elsewhere |
 | [`cli_logs.py`](cli/cli_logs.py) | the output of all models in one: `logs all`, and the terminal on the web page |
 | [`cli_jobs.py`](cli/cli_jobs.py) | work in the background: downloads, building, tuning, measuring (`JOBS`) |
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
@@ -123,6 +124,7 @@ Several models behind one address.
 | [`pools_chats.py`](pool/pools_chats.py) | its part: how many chats a Qwen4 answers at once, and how many of these places are open (`pool chats`) |
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
+| [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total |
 | [`pool_tune_load.py`](pool/pool_tune_load.py) | its part: the work that every try gives the pool |

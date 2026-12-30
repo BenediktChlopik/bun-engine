@@ -65,13 +65,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
 # Its parts: pools_plan.py (the pool file, checked against this PC, and the commands), pools_server.py (the one address in front of the models),
-# pools_demand.py (models that are started when somebody asks for them) and pools_agents.py (names with settings of their own).
+# pools_demand.py (models that are started when somebody asks for them), pools_agents.py (names with settings of their own) and pools_log.py (the log of the requests).
 # Here: starting and ending the models' servers, and the words of the command line. Others take names from this file (pools.NAME); they are passed on below.
 
 import ports as standard
 import dual
 import pools_agents
 import pools_chats
+import pools_log
 import remote
 import users
 from pools_demand import decide, Demand, settings  # noqa: F401  settings: for bin/bun-engine
@@ -370,6 +371,7 @@ def up(cfg, jobs, path, llama=False):
                 speeds=state + ".speed" if state else None, spread=cfg.get("spread"), demand=run.demand)  # first, so that a busy port shows before a model is loaded
     run.desk = door.RequestHandlerClass.desk
     run.desk.agents = pools_agents.of(cfg)
+    pools_log.follow(run.desk.book)
 
     def interrupted(*_):
         raise KeyboardInterrupt

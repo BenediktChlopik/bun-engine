@@ -3,8 +3,10 @@ function paint() {
   if (!spec || !state) return;
   $("cards").replaceChildren(...state.cards.map(c => el("div", {}, c.name.replace("NVIDIA ", "").replace("GeForce ", "") + "  " + c.used.replace(" MiB", "") + " of " + c.total.replace("MiB", "MB"), meter(100 * parseInt(c.used, 10) / parseInt(c.total, 10) || 0))));
   const auto = state.autostart || { servers: {}, told: "" };
+  const unknown = state.foreign.filter(port => !clusterOn() || !state.cluster.url.includes(":" + port + "/"));  // the cluster has a place of its own
   problem(auto.told ? auto.told : Object.keys(auto.servers).length && !auto.works ? "Nothing starts with the PC yet. In a terminal: bun-engine web install"
-    : state.foreign.length ? "A server that was not started here answers on port " + state.foreign.join(", ") + "." : "");
+    : unknown.length ? "A server that was not started here answers on port " + unknown.join(", ") + "." : "");
+  paintCluster();
   paintQwen();
   paintJepa();
   paintMore();

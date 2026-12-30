@@ -17,7 +17,7 @@ function show() {
 
 function paintSide() {
   const name = running(), s = name ? state.services[name] : pooled(), going = Object.values(state.jobs).filter(j => j.state === "running");
-  const [kind, text] = s ? (s.state === "ready" ? ["ready", "Qwen4 is ready"] : s.state === "loading" ? ["loading", "Qwen4 is loading"] : ["failed", "Qwen4 failed"]) : ["off", "Qwen4 is off"];
+  const [kind, text] = s ? (s.state === "ready" ? ["ready", "Qwen4 is ready"] : s.state === "loading" ? ["loading", "Qwen4 is loading"] : ["failed", "Qwen4 failed"]) : state.cluster.state === "ready" ? ["ready", "Cluster is running"] : state.cluster.state === "loading" ? ["loading", "Cluster is loading"] : ["off", "Qwen4 is off"];
   $("sidestate").textContent = text;
   $("sidestate").className = kind;
   $("jobcount").textContent = going.length;

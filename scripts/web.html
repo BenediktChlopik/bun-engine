@@ -37,6 +37,13 @@
     <button type="submit" class="main">Open</button>
   </form>
 
+  <section id="cluster" class="card" data-page="start" aria-labelledby="clustername">
+    <div class="line"><h3 id="clustername">Cluster</h3><span id="clusterstate"></span><div id="clusteractions" class="line"></div></div>
+    <p id="clusternote" class="dim"></p>
+    <div id="clustersum" class="rates"></div>
+    <div id="clusterdevices"></div>
+  </section>
+
   <section id="qwen" data-page="start" aria-labelledby="qwenname">
     <div class="title"><h2 id="qwenname">Qwen4</h2><span id="qwenstate"></span></div>
     <p id="next" class="dim"></p>
@@ -49,6 +56,7 @@
     <div id="address" class="line card" hidden><code></code><button type="button">Copy</button></div>
     <details id="terminal">
       <summary>Logs of all models</summary>
+      <div class="line"><button type="button" id="wholelog" class="small">Whole log</button><label class="toggle"><input type="checkbox" role="switch" id="onlysums"><span>Only finished answers</span></label></div>
       <div class="screen"><div id="lines" role="log" aria-live="off" aria-label="Logs of all models" tabindex="0"></div><button type="button" id="newest" hidden>To the newest line</button></div>
     </details>
     <label id="withpc" class="toggle" hidden><input type="checkbox" role="switch"><span>Start with the PC</span></label>
@@ -143,6 +151,7 @@
 /* file: base.js */
 /* file: live.js */
 /* file: qwen4.js */
+/* file: cluster.js */
 /* file: others.js */
 /* file: terminal.js */
 /* file: nav.js */

@@ -1,0 +1,251 @@
+"""The pool, its log: two lines for every request (when it goes to a server and when it is done), with what was read and written and how fast, and what each
+server of the pool does right now. A part of pools.py, which is the file to start and to import. No text of a chat is written or kept, only how much it was.
+
+The tokens and speeds are those the engine names at the end of its answer ("usage", "timings"). An engine that names none gets what the clock says.
+"GET /v1/cluster" at the pool's address gives all of it to "bun-engine status" and the web page, also if the pool was started somewhere else."""
+
+import collections
+import concurrent.futures
+import re
+import socket
+import sys
+import threading
+import time
+
+import live
+
+KEPT = 3000  # lines for those who ask at the address
+EDGE = 16384  # bytes of an answer that are kept from its start and its end, for the engine's figures
+LIVE = 0.8  # seconds an engine's word on what it does is good for
+ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\[[0-9a-fA-F:]{3,}\](?::\d+)?|(?<=//)[^\s/,;:]+(?::\d+)?")
+WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
+NUMBERS = {"new": "prompt_n", "cache": "cache_n", "out": "predicted_n", "read_rate": "prompt_per_second", "write_rate": "predicted_per_second", "drafts": "draft_n", "taken": "draft_n_accepted",
+           "prompt": "prompt_tokens", "input": "input_tokens", "cached": "cached_tokens", "cache_read": "cache_read_input_tokens", "completion": "completion_tokens", "output": "output_tokens"}
+FIND = {k: re.compile(rb'"%s"\s*:\s*(-?\d+(?:\.\d+)?)' % v.encode()) for k, v in NUMBERS.items()}
+FINISH = re.compile(rb'"(?:finish_reason|stop_reason)"\s*:\s*"([\w-]+)"')
+
+
+def figures(data):
+    """what an engine said about its answer: {"prompt", "cached", "out": tokens, "read_rate", "write_rate", "drafts", "taken", "finish"}, None for what it did not say"""
+    found = {k: (float(m[-1]) if (m := r.findall(data)) else None) for k, r in FIND.items()}
+    whole = lambda v: None if v is None else int(v)
+    first = lambda *names: next((found[n] for n in names if found[n] is not None), None)
+    cached = first("cache", "cached", "cache_read")
+    if found["new"] is not None:
+        prompt = found["new"] + (found["cache"] or 0)
+    elif found["prompt"] is not None:
+        prompt = found["prompt"]
+    elif found["input"] is not None:  # the Messages API counts only what is new
+        prompt = found["input"] + (found["cache_read"] or 0)
+    else:
+        prompt = None
+    end = FINISH.findall(data)
+    return {"prompt": whole(prompt), "cached": whole(cached), "out": whole(first("out", "completion", "output")), "read_rate": found["read_rate"] or None, "write_rate": found["write_rate"] or None,
+            "drafts": whole(found["drafts"]), "taken": whole(found["taken"]), "finish": end[-1].decode() if end else None}
+
+
+def summary(prompt=None, cached=None, out=None, read_rate=None, write_rate=None, first=None, total=None, drafts=None, taken=None, finish=None, more=()):
+    """one line about an answer, the same for the pool's log and for the engines' own (cli_logs.py)"""
+    n, speed, parts = lambda v: format(int(v), ","), lambda r: " at %.1f tok/s" % r if r else "", []
+    if prompt is not None:
+        parts.append("input %s tok%s%s" % (n(prompt), " (%s cached, %s read)" % (n(cached), n(max(prompt - cached, 0))) if cached is not None else "", speed(read_rate)))
+    if out is not None:
+        parts.append("output %s tok%s" % (n(out), speed(write_rate)))
+    times = [t for t in ("first word %.1f s" % first if first is not None else "", "%.1f s in total" % total if total is not None else "") if t]
+    parts += [", ".join(times)] if times else []
+    if prompt is not None and out is not None:
+        parts.append("window %s" % n(prompt + out))
+    if drafts:
+        parts.append("drafts %s of %s taken (%.0f %%)" % (n(taken or 0), n(drafts), 100 * (taken or 0) / drafts))
+    return " | ".join(parts + [m for m in more if m] + (["finish " + finish] if finish else []))
+
+
+class Record:
+    """one request on its way through the pool"""
+
+    def __init__(self, book, number, name, path, body, size, person):
+        self.book, self.number, self.name, self.path, self.person = book, number, name, path, person
+        self.stream, self.size, self.asked = body.get("stream") is True, size, body.get("model")
+        chat = body.get("messages", body.get("input"))
+        self.messages, self.tools = len(chat) if isinstance(chat, list) else 0, len(body.get("tools") or ())
+        self.came, self.server, self.of = time.monotonic(), None, 1  # of: how many servers could have it
+        self.fresh()
+
+    def fresh(self):
+        self.start, self.first, self.head, self.tail, self.written, self.status, self.over = time.monotonic(), None, b"", b"", 0, None, False
+
+    def goes(self, server):
+        """it is handed to this server"""
+        self.fresh()
+        self.server = server
+        what = ["stream" if self.stream else "in one piece", "%d messages" % self.messages if self.messages else "", "%d tools" % self.tools if self.tools else "",
+                "%.0f KB" % (self.size / 1024) if self.size >= 1024 else "%d bytes" % self.size]
+        waited = self.start - self.came
+        beside = self.book.begin(self)
+        self.book.note("#%d %s: POST %s, model %s, %s%s%s%s" % (self.number, server, self.path, self.asked or self.name, ", ".join(w for w in what if w), "; chosen from %d" % self.of if self.of > 1 else "",
+                       "; waited %.1f s" % waited if waited >= 0.1 else "", "; %d more at work there" % beside if beside else ""), self.person)
+
+    def add(self, piece):
+        """a piece of the answer"""
+        if not piece:
+            return
+        if len(self.head) < EDGE:
+            self.head += piece[:EDGE - len(self.head)]
+        self.tail = (self.tail + piece)[-EDGE:]
+        if self.stream and (words := sum(map(len, WORDS.findall(piece)))):
+            if self.first is None:
+                self.first = time.monotonic()
+            self.written += words
+
+    def refused(self, text):
+        """no server answers it"""
+        self.done("it broke off")
+        self.book.note("#%d %s: not answered: %s" % (self.number, self.name or "-", text), self.person)
+
+    def done(self, why=None):
+        """the answer is complete, or not: why"""
+        if self.over or not self.server:
+            return
+        self.over = True
+        now = time.monotonic()
+        got = figures(self.head + b"\n" + self.tail if len(self.head) == EDGE else self.head)
+        new = max(got["prompt"] - (got["cached"] or 0), 0) if got["prompt"] is not None else None
+        if self.first is not None and not why:  # the clock, where the engine names no speed
+            if not got["read_rate"] and new and self.first - self.start > 0.05:
+                got["read_rate"] = new / (self.first - self.start)
+            if not got["write_rate"] and got["out"] and now - self.first > 0.05:
+                got["write_rate"] = got["out"] / (now - self.first)
+        self.book.end(self, got, new, why)
+        head = "stopped, %s" % why if why else "done" if self.status in (None, 200) else "refused with HTTP %d" % self.status
+        text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, **got)
+        self.book.note("#%d %s: %s: %s" % (self.number, self.server, head, text), self.person)
+
+
+class Book:
+    """the pool's log and its figures. running: {server: its open requests}"""
+
+    def __init__(self, say=print):
+        self.lock, self.say, self.number, self.began = threading.Lock(), say, 0, time.time()
+        self.lines, self.next = collections.deque(maxlen=KEPT), 0  # (text, whose request or None)
+        self.open, self.last, self.sums = {}, {}, {}
+        self.heard = {}  # {server: (when, what its engine said)}
+
+    def request(self, name, path, body, size, person):
+        with self.lock:
+            self.number += 1
+            return Record(self, self.number, name, path, body, size, person)
+
+    def keep(self, text, person=None):
+        """a line for those who ask at the address"""
+        with self.lock:
+            self.lines.append((text, person))
+            self.next += 1
+
+    def note(self, text, person=None):
+        text = time.strftime("%Y-%m-%d %H:%M:%S ") + text
+        self.keep(text, person)
+        self.say(text + (" | for %s" % person if person else ""), flush=True)
+
+    def begin(self, record):
+        with self.lock:
+            there = self.open.setdefault(record.server, [])
+            there.append(record)
+            return len(there) - 1
+
+    def end(self, record, got, new, why):
+        with self.lock:
+            if record in self.open.get(record.server, ()):
+                self.open[record.server].remove(record)
+            s = self.sums.setdefault(record.server, {"requests": 0, "failed": 0, "prompt": 0, "cached": 0, "written": 0})
+            s["requests"] += 1
+            s["failed"] += bool(why) or record.status not in (None, 200)
+            for k, v in (("prompt", got["prompt"]), ("cached", got["cached"]), ("written", got["out"])):
+                s[k] += v or 0
+            if got["prompt"] is not None or got["out"] is not None:
+                self.last[record.server] = {"read": new or 0, "written": got["out"] or 0, "read_rate": got["read_rate"] and round(got["read_rate"], 1),
+                                            "write_rate": got["write_rate"] and round(got["write_rate"], 1)}
+
+    def since(self, at, person):
+        """(the lines from number AT on, the next number). Somebody with a key sees whose a line is only if it is their own"""
+        with self.lock:
+            first = self.next - len(self.lines)
+            lines = list(self.lines)[max(at - first, 0):] if at <= self.next else list(self.lines)  # a number from before a restart: all
+            return [t if who is None else t + " | for " + (who if person in (None, who) else "somebody else") for t, who in lines], self.next
+
+    def guessed(self, name):
+        """what the pool itself sees of a server whose engine tells nothing"""
+        with self.lock:
+            there, last = list(self.open.get(name, ())), self.last.get(name)
+        got = {"state": "idle", "chats": len(there), "at": time.time()}
+        if last:
+            got["last"] = last
+        if there:
+            writes = [r for r in there if r.first is not None]
+            got["state"] = "writing" if writes or not any(r.stream for r in there) else "reading"
+            if writes:
+                got["written"] = sum(r.written for r in writes) // 4  # about four characters are a token
+        return got
+
+    def live(self, where):
+        """{server: what it does now}. where: {server: its address}. The engines are asked at the same time, and at most once in LIVE seconds"""
+        now, ask = time.monotonic(), {}
+        for n, url in where.items():
+            if now - self.heard.get(n, (0, None))[0] > LIVE or n not in self.heard:
+                ask[n] = url
+        if ask:
+            with concurrent.futures.ThreadPoolExecutor(min(len(ask), 16)) as work:
+                for n, got in zip(ask, work.map(live.of, ask.values())):
+                    self.heard[n] = time.monotonic(), got
+        out = {}
+        for n in where:
+            got = self.heard[n][1]
+            out[n] = got if got and got["state"] != "busy" else {**self.guessed(n), **({"card": got["card"]} if got and "card" in got else {})}
+            if "last" not in out[n] and n in self.last:
+                out[n]["last"] = self.last[n]
+        return out
+
+    def shown(self, desk, at, person, open_door):
+        """the answer of /v1/cluster. at: only the log, from this line on"""
+        if at is not None:  # for the log alone no engine is asked
+            lines, following = self.since(at, person)
+            return {"object": "cluster", "began": int(self.began), "log": {"next": following, "lines": lines}}
+        servers, where = dict(desk.ports), {}
+        for n, x in servers.items():
+            if desk.alive.get(n) and (n in desk.ready or not isinstance(x, int)):
+                where[n] = "http://127.0.0.1:%d" % x if isinstance(x, int) else "%s://%s:%d" % ("https" if x[0] else "http", "[%s]" % x[1] if ":" in x[1] else x[1], x[2])
+        now, devices = self.live(where), []
+        for n, x in servers.items():
+            here = isinstance(x, int)
+            devices.append({"name": n, "here": here, "state": "ready" if n in where else "loading" if here and desk.alive.get(n) else "ended" if here else "away", "live": now.get(n),
+                            "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n)})
+        for n, other in dict(desk.far).items():  # the same model on a PC that helps out
+            name = n + " (other PC)"
+            devices.append({"name": name, "here": False, "state": {"ready": "ready", "busy": "in use there"}.get(other.state, other.state), "live": self.guessed(name) if other.state == "ready" else None,
+                            "chats": None, "sums": self.sums.get(name)})
+        return {"object": "cluster", "at": time.time(), "began": int(self.began), "pc": socket.gethostname() if open_door else None, "devices": devices, "names": sorted(desk.among)}
+
+
+class Both:
+    """what the pool prints goes on as before, and whole lines of it into the book: without the addresses of the other PCs"""
+
+    def __init__(self, out, book):
+        self.out, self.book, self.half, self.lock = out, book, "", threading.Lock()
+
+    def write(self, text):
+        self.out.write(text)
+        with self.lock:
+            *lines, self.half = (self.half + text).split("\n")
+        for line in lines:
+            if line.strip():
+                self.book.keep(time.strftime("%Y-%m-%d %H:%M:%S ") + ADDRESS.sub("(address)", line))
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def follow(book):
+    """from now on the book has what this process prints, too. Its own lines go straight to the old place, or they would be there twice"""
+    out = sys.stdout
+    book.say = lambda text, flush=True: print(text, file=out, flush=flush)
+    sys.stdout = Both(out, book)

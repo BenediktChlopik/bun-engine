@@ -101,6 +101,23 @@ body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=j
 #address code { flex: 1 1 0; min-width: 0; }
 #withpc { justify-content: center; }
 
+/* ---- the cluster: one row for each PC or card, with what it reads and writes */
+#cluster > .line { justify-content: flex-start; }
+#clusteractions { margin-left: auto; }
+#clusterstate { font-weight: 600; color: var(--dim); }
+#clusterstate.ready { color: var(--ok); } #clusterstate.loading { color: var(--warn); } #clusterstate.failed { color: var(--bad); }
+#clusternote { overflow-wrap: anywhere; }
+#clusterdevices { display: grid; }
+#clusterdevices:empty, #clustersum:empty { display: none; }
+.device { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.device.away { opacity: .7; }
+.device .name { font-weight: 600; overflow-wrap: anywhere; }
+.rates { display: flex; flex-wrap: wrap; gap: 4px 26px; align-items: baseline; }
+.rate { display: flex; gap: 6px; align-items: baseline; }
+.rate b { font-size: 1.5rem; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rate span { color: var(--dim); font-size: .85rem; }
+.rate.reading b { color: var(--blue); } .rate.writing b { color: var(--ok); } .rate.still b { color: var(--dim); font-size: 1.1rem; }
+
 /* the terminal under the start button: dark in both looks. A line's edge has the color of its model, whose name stands where another one begins */
 #terminal > summary { color: var(--blue); min-height: 32px; text-align: center; }
 .screen { position: relative; margin-top: 6px; }
@@ -108,6 +125,9 @@ body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=j
 #lines div { border-left: 3px solid var(--of); padding-left: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #lines b { display: block; color: var(--of); font-weight: 600; padding-top: 6px; }
 #lines p { color: #a3aeca; }
+#lines .sum { color: #6ee7a8; }
+#lines.sums div:not(.sum) { display: none; }
+#terminal > .line { justify-content: space-between; margin-top: 6px; }
 #newest { position: absolute; right: 12px; bottom: 12px; background: #1a2442; color: #e8ecf8; border-color: #6b7aa6; min-height: 38px; }
 
 .toggle { display: flex; gap: 10px; align-items: center; min-height: 32px; cursor: pointer; }

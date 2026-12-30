@@ -216,6 +216,7 @@ class Remote:
             except OSError:
                 raise ClientGone
 
+        note = to.record.add if getattr(to, "record", None) else lambda piece: None  # the pool's log
         with self.lock:
             self.running += 1
         try:
@@ -236,6 +237,7 @@ class Remote:
                 json.loads(data)  # cut off: not JSON
                 send(to.head, kind)
                 send(to.wfile.write, data)
+                note(data)
                 return None
             while line := r.readline():
                 if not line.endswith(b"\n"):
@@ -247,6 +249,7 @@ class Remote:
                 if line == b"\n":
                     send(to.wfile.flush)
                 heard.add(line)
+                note(line)
             if heard.done:
                 return None
         except ClientGone:

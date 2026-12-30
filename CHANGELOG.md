@@ -4,6 +4,9 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **Cluster on the start page:** every PC or card of the pool with its input and output in tok/s, the sum, and **Start cluster**. A pool that was started elsewhere now counts as running instead of "a server that was not started here". A running pool has to be
+  started again once. Checked with made-up engines, not with real PCs.
+- **[A log for every request of the pool](docs/pools.md#the-log-and-the-speed-of-each-pc):** input, cached and output tokens, both speeds, first word, total time, window, drafts, how it ended. The page shows the engines' own logs in the same words, 1,000 lines instead of 80, and the whole log on a button.
 - **The web page keeps up with the terminal:** a long command typed there (`rusting tune`, `download`, `fieldtest`, ...) shows on the page Tasks, and a file started or stopped, an agent's settings
   and the page JEPA follow without a reload.
 - **Settings page with profiles:** with agents, the page has a "Profile" above the usual settings. **Global** is the default and is the page as it always was. Pick an agent and the same page shows the settings of that agent, all of them; until its own are saved ("Save for this agent", "pool agent NAME --start JSON") it has those of Global. Starting Qwen4 stays with Global, and leaving the page returns to it. Each agent of the page Agents has a "Settings" button. Checked on the page in a DOM (jsdom); not in a browser, and an agent's start settings are kept but not used to start anything yet.

@@ -9,13 +9,14 @@ import os
 import re
 import threading
 import time
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import remote
 import users
 import front
 import pools_agents
+import pools_log
 from pools_chats import Places
 from pools_plan import GENERATE
 
@@ -271,6 +272,7 @@ class Desk:
         self.demand = demand  # models on request (pools_demand.py), or None
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
         self.extra = {}  # {model that crowded() asked for: the name that had no free place}
+        self.book = pools_log.Book()  # the log of the requests, and how fast each server was
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
@@ -363,7 +365,7 @@ class Desk:
 class Handler(BaseHTTPRequestHandler):
     """one request at the address of the pools. gate() makes a class of it with these four"""
     desk = open_door = only = about = None
-    person = own = None  # whose key it brought; the agent whose address was asked
+    person = own = record = None  # whose key it brought; the agent whose address was asked; the request in the log (pools_log.py)
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
 
@@ -383,6 +385,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def refuse(self, code, text):
+        if self.record:
+            self.record.refused(text)
         self.answer(code, {"error": {"message": text, "type": "invalid_request_error"}})
 
     def allowed(self):
@@ -427,6 +431,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"status": "ok", **self.about(), "pools": self.desk.answering()})
         if not self.allowed():
             return self.refuse(401, "unknown key")
+        if path == "/v1/cluster":  # what every server does now, and the lines of the log from ?log=N on
+            at = parse_qs(urlsplit(self.path).query).get("log", [""])[0]
+            return self.answer(200, self.desk.book.shown(self.desk, int(at) if at.isdigit() and len(at) < 16 else None, self.person, self.open_door))
         if path != "/v1/models":
             return self.refuse(404, "not available here")
         on = [n for n, on in self.desk.answering().items() if on or self.desk.there(n)]
@@ -464,6 +471,7 @@ class Handler(BaseHTTPRequestHandler):
         if not got:
             return
         name, body, data = got
+        self.record = self.desk.book.request(name, self.path.split("?")[0], body, len(data), self.person)
         started = self.wait_for_model(name, body)
         if started is None:
             return
@@ -472,6 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(True, way[1]) if started else self.refuse(*way)
         (name, servers, marks), spread = way, self.desk.spread
         self.desk.crowded(name)
+        self.record.of = len(servers)
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
             until = spread.begin(server, marks) if marks else None
@@ -529,7 +538,9 @@ class Handler(BaseHTTPRequestHandler):
         desk = self.desk
         other = desk.far.get(server)
         if other and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
+            self.record.goes(server + " (other PC)")
             left = other.answer(self, self.path, body)
+            self.record.done("it broke off there" if left else None)
             if not left:
                 return None
             body, started = left
@@ -557,6 +568,8 @@ class Handler(BaseHTTPRequestHandler):
     def fail(self, started, text):
         if not started:
             return self.refuse(503, text)
+        if self.record:
+            self.record.refused(text)
         try:  # the client is reading a stream already
             self.wfile.write(b"data: %s\n\n" % json.dumps({"error": {"message": text, "type": "server_error", "code": 503}}).encode())
         except OSError:
@@ -573,7 +586,8 @@ class Handler(BaseHTTPRequestHandler):
         """the answer of that server goes to the client. None: done; else as turn(): it is not there, or its answer broke off (a game on that PC,
         the network) and the next server goes on with it"""
         headers, data = for_server(where, body, data)
-        path, upstream = self.path.split("?")[0], None
+        path, upstream, record, why = self.path.split("?")[0], None, self.record, None
+        record.goes(server)
         # what the client has got of a streamed answer, so that another server can go on with it
         heard = remote.Heard(path) if more and body.get("stream") is True and path in remote.TEXT else None
         try:
@@ -581,7 +595,9 @@ class Handler(BaseHTTPRequestHandler):
             upstream.request("POST", self.path, data, headers)
             r = users.answer_for(self.connection, upstream)
             if not r:
+                why = "the client left"
                 return None
+            record.status = r.status
             if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
                 return body, started
             if started and r.status != 200:
@@ -598,6 +614,7 @@ class Handler(BaseHTTPRequestHandler):
             while chunk := r.read1(65536):
                 chunk = pieces.add(chunk)
                 self.send(chunk)
+                record.add(chunk)
                 if watch:
                     watch.add(chunk)
             if last := pieces.end():
@@ -605,10 +622,14 @@ class Handler(BaseHTTPRequestHandler):
             if watch:
                 watch.end()
         except remote.ClientGone:
+            why = "the client left"
             return None  # closing our side stops the engine's answer
         except (OSError, http.client.HTTPException):
+            why = None if heard and heard.done else "the server broke off" if record.status else "the server does not answer"
+            record.done(why)
             return self.broke_off(server, where, name, body, more, started, heard)
         finally:
+            record.done(why)
             if upstream:
                 upstream.close()
         return None

@@ -205,6 +205,23 @@ A program reaches an agent in two ways:
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
 - Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model.**
 
+### The log, and the speed of each PC
+
+`bin/bun-engine logs pool`, the log on the web page and `runs/cli/pool.log` have two lines for every request, one when it goes to a server and one when its answer ends:
+
+```
+2026-12-30 15:45:12 #17 qwen4-2060: POST /v1/chat/completions, model qwen4-all, stream, 12 messages, 48 KB; chosen from 3
+2026-12-30 15:45:38 #17 qwen4-2060: done: input 36,981 tok (12,000 cached, 24,981 read) at 354.4 tok/s | output 847 tok at 37.5 tok/s | first word 70.5 s, 93.1 s in total | window 37,828 | finish stop
+```
+
+(An example, not a measurement.) Further, where it applies: drafts taken, how long the request waited, how many others were at work there, whose key it was, and why an answer stopped (the client left, the server broke off, HTTP code).
+Tokens and speeds are the engine's own; for an engine that names none they come from the clock, or are left out. **No text of a chat is written.** The engines' own logs are shown in the same words by `logs all` and the page; their files stay as they are.
+
+`GET http://127.0.0.1:8000/v1/cluster` gives what each server does right now, its card, its last speeds and its sums; `?log=0` gives the last 3,000 lines of the log. With [keys](#agents) it asks for one, and says "somebody else" for other people's
+requests. The addresses of the other PCs are not in it. The web page's **Cluster** and `bin/bun-engine status` read this, so they also know a pool that was started somewhere else. A pool that has run since before this version has to be started again once.
+
+Checked with made-up engines in one process (`python3 tests/checks/cluster_log_check.py`) and the page in Chrome with made-up figures; **not with real PCs.**
+
 ### Models on request
 
 A request for a model that does not run waits, and the pool starts that model as soon as there is room, beside the others if they all fit.
