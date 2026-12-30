@@ -81,6 +81,9 @@ tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC (bun-engine diet -h; docs/long-chats.md)""",
+    "heads": """bun-engine heads [status|off|on] [--model FILE] [--layer N] [--heads 9,12]
+Heads 9 and 12 of Qwen4's last layer set to zero in the model file, which one user reported to end runaway thinking above 187K tokens (one session, not
+measured). The old bytes are kept beside the file; "heads on" puts them back. Stop the engine first (bun-engine heads -h)""",
     "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]
 A server in front of the engine. While the engine loads, restarts or is being tuned, a request waits there instead of failing, --wait seconds at most.
 GET /door says how long nobody has asked for anything; "later" and "night" go by it (bun-engine door -h; docs/quiet-hours.md)""",

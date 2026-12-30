@@ -27,6 +27,7 @@ for row in (
         ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
         ("door", "one address that is always there: requests wait while the engine loads or restarts", of_script("door.py")),
+        ("heads", "attention heads of Qwen4 off and on in the model file, against loops in very long chats: status | off | on", of_script("heads.py")),
         ("preserve", "preserved thinking for one chat, while it runs: on | off | auto [N], or the list of chats (needs \"start door\")", of_script("preserve.py")),
         ("later", "tasks that the model does only while nobody asks: \"TASK\" | list | show N | drop N | run", of_script("later.py")),
         ("night", "\"rusting tune\" in slices while nobody asks; the server stops meanwhile and comes back", of_script("night.py")),

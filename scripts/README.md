@@ -129,7 +129,8 @@ What the others share, and what does a job of its own.
 
 | Script | Purpose |
 |---|---|
-| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, diet 8088, web 8090, ahead 8091, door 8092, share 8100, pool 8000, worker 50052) |
+| [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
+| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, share 8100, pool 8000, worker 50052) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
 | [`hugging_face.py`](tools/hugging_face.py) | a model from a link: what is there, fetching it with checksums (`hf`, `get LINK`) |

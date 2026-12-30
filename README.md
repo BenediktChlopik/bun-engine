@@ -79,6 +79,7 @@ All run as `bin/bun-engine <command>`.
 | Guesses from your own project | `start qwen --lookup /your/project` | [docs](docs/lookup.md) |
 | Search in your own files | `download embed`, `start embed` | [embeddings](docs/extras.md#embeddings-for-search-in-your-own-files) |
 | Text to speech | `speak setup`, `download neutts`, `start speak` | [speech](docs/extras.md#speech-text-to-speech) |
+| Thinking that runs away in very long chats: two heads of the last layer off | `heads off` | [heads](docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats) |
 | **Talk with the model** by microphone, also from the phone; the card stays free | `voice setup`, `download voice`, `start voice` | [voice](docs/extras.md#talk-with-the-model-voice) |
 | Fewer refusals | `start qwen --model abliterated` | [file](docs/two-pcs.md#abliterated) |
 | A coding adapter (LoRA) | `lora` | [docs](docs/lora.md) |

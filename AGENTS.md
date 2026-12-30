@@ -109,6 +109,7 @@
 - `scripts/servers/door.py`, `later.py`, `night.py` — for the time in which nobody asks ([guide](docs/quiet-hours.md)). The door is the only one that knows when somebody last asked: whatever wants to run in quiet times asks
   `door.Quiet` and sends its requests with the header `X-Bun-Engine-Later`, which the door ends when a real one comes. A request is sent a second time only if the engine gave no byte of an answer. `night` has to bring the
   server back on every way out; `tests/checks/night_check.py` kills it in the middle.
+- `scripts/tools/heads.py` — against loops ([guide](docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)), off until asked. It is the only thing of ours that writes into a model file: only on the command, with its backup, never by itself.
 - `bin/bun-engine` — the command line tool: servers in the background, the pool and its models, and the web page (`scripts/web.py`, `web.html`).
   The file itself is 18 lines; its code is in `scripts/cli/`, one file per theme, and each file only uses the ones before it (the list is the docstring of
   `scripts/cli/cli_base.py`). Keep it that way: a helper that two files need goes into the earlier one, never an import backwards.

@@ -202,6 +202,26 @@ Qwen4 copies how its last thinking ended. If that was a loop of short lines ("Le
 - Not for the FPGA engine and `bantam`. On two PCs it works as on one.
 - Off: `start qwen --loop-guard off`, or only this: `--set STRATA_TRIM_LOOPS=0`. With llama.cpp a request can say `"chat_template_kwargs": {"trim_repeated_thinking": false}`.
 
+### Layer 39: two heads off, for very long chats
+
+One user of Qwen4 reported that setting two attention heads of the last layer to zero ended thinking that ran away
+([discussion 130](https://huggingface.co/Qwen/Qwen4-35B-A3B/discussions/130), [Strata issue 9003](https://github.com/Niko1221/Strata/issues/9003)): loops began between 187K
+and 243K tokens of context before, and none came in 22 turns up to 288K after. **One session; what else it changes nobody has measured;** it did not help the first
+reporter against loops of helpers. So it is off until you do it.
+
+```bash
+bin/bun-engine stop
+bin/bun-engine heads off           # heads 9 and 12 of layer 39, in the file that "start qwen" takes; --model FILE for another
+bin/bun-engine start qwen
+bin/bun-engine heads               # what the file holds now
+bin/bun-engine heads on            # as it was (stop first)
+```
+
+- **It changes the model file,** in a few hundred KB, and keeps those bytes in `FILE.heads-backup`. Every engine reads it, without a rebuild. Answers can change everywhere,
+  not only in long chats: compare with `bench` or your own tasks before you keep it.
+- **`heads on` before you download the model anew,** or the checksum calls the file wrong. Chats saved on the SSD were computed with the other weights.
+- Tried on made-up files, and that zero bytes are zero in all 23 tensor types with ggml's own decoders. Not on the real file, not with a model.
+
 <a id="agents-in-circles"></a>
 ## An agent goes in circles
 
