@@ -97,7 +97,7 @@ def sample(a, b):
             "swap_used": mem.get("SwapTotal", 0) - mem.get("SwapFree", 0), "swap_moved": (b["swapped"] - a["swapped"]) * 4 / 1024 / dt,
             "disk_read": sum(v[0] - u[0] for _, u, v in disks) * 512 / 1e6 / dt, "disk_written": sum(v[1] - u[1] for _, u, v in disks) * 512 / 1e6 / dt,
             "disk_busy": min(max(((v[2] - u[2]) / 1000 / dt for _, u, v in disks), default=0), 1.0),  # the busiest disk
-            "space_free": space, "net": (b["net"] - a["net"]) / 1e6 / dt, "net_max": link(), "cards": cards()}
+            "space_free": space, "net": (b["net"] - a["net"]) / 1e6 / dt if interfaces() else None, "net_max": link(), "cards": cards()}  # none in a container
 
 
 def main(argv):

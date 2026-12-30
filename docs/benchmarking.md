@@ -57,7 +57,8 @@ On each PC, every 2 seconds (`--every`): per card the power it does not draw, fr
 free disk space and network. `runs/idletest/REPORT.md` or `REPORT-pool.md` has it for the time at rest, at work and all together, and for a pool how
 many PCs worked at the same time. On this PC RustingStrata also tells how many chat places were taken and how long its CPU really computed.
 
-The other PCs need SSH without a password, python3 and nvidia-smi, not the repository. Without names the PCs of the pool file, of `cluster` and of
+The other PCs need SSH without a password, python3 and nvidia-smi, not the repository. Where the engine runs in a Docker container (Unraid), name the PC
+as `root@tower=CONTAINER`, or nothing if `pool tune --docker` was told it before. Without names the PCs of the pool file, of `cluster` and of
 `pool tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
 
 ## Time per layer on the boards' path

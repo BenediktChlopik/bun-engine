@@ -12,12 +12,14 @@ usage: bin/bun-engine idletest [--minutes N] [--every S] [--url URL]            
 --minutes N   how long it watches (10)          --every S    seconds between two looks (2)
 --url URL     where the model or pool answers   --not-here   this PC serves no model: leave it out
 PC            [USER@]ADDRESS of another PC of the pool; without any, those of the pool file, of "cluster" and of "pool tune". It needs SSH without a
-              password, python3 and nvidia-smi, and no copy of this repository.
+              password, python3 and nvidia-smi, and no copy of this repository. Where the engine runs in a Docker container (Unraid):
+              USER@PC=CONTAINER, python3 and nvidia-smi then run in it; "pool tune --docker" is remembered and does not have to be named again.
 """
 import argparse
 import bisect
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -34,7 +36,7 @@ import ports  # noqa: E402
 ROOT = os.path.dirname(HERE)
 SAMPLER = HERE + "/sampler.py"
 OUT = os.environ.get("IDLETEST_DIR") or ROOT + "/runs/idletest"
-TUNED_PCS = (os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune") + "/pcs.json"
+TUNED = os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune"  # what "pool tune" remembers of its PCs
 AT_WORK_CARD, AT_WORK_CPU = 5, 0.25  # per cent of a card's utilization, share of the CPU: a desktop alone stays under these
 
 
@@ -64,28 +66,44 @@ def find(what, url):
     sys.exit("idletest: it watches a running model, and nothing answers at %s. First: %s   (another address: --url)" % (" or ".join(tried), how))
 
 
-def other_pcs():
-    """[USER@]ADDRESS of the PCs that this repository knows of, every address once"""
-    found = binaries.known()
+def tuned(name):
+    """a file of "pool tune": the PCs (pcs.json), or their containers (docker.json); {} if there is none"""
     try:
-        with open(TUNED_PCS) as f:
-            found += [str(x) for x in json.load(f).values()]
-    except (OSError, ValueError, AttributeError):
-        pass
+        with open(TUNED + "/" + name) as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def other_pcs():
+    """[USER@]ADDRESS of the PCs that this repository knows of, every address once, the one with a user name before the bare one of the pool file"""
     out = {}
-    for pc in found:
-        out.setdefault(binaries.split(pc)[0].rpartition("@")[2], binaries.split(pc)[0])
+    for pc in binaries.known() + [str(x) for x in tuned("pcs.json").values()]:
+        host = binaries.split(pc)[0]
+        address = host.rpartition("@")[2]
+        if address not in out or "@" in host and "@" not in out[address]:
+            out[address] = host
     return list(out.values())
+
+
+def reach(pc):
+    """[USER@]PC[:DIR][=CONTAINER[:/REPO]] -> (what SSH is given, the container there or None: the one "pool tune --docker" was told)"""
+    pc, _, box = pc.partition("=")
+    host = binaries.split(pc)[0]
+    known = {to.rpartition("@")[2]: v[0] for to, v in tuned("docker.json").items() if isinstance(v, list) and v}
+    return host, box.partition(":")[0] or known.get(host.rpartition("@")[2])
 
 
 class Watched:
     """one PC: the sampler runs there, its lines are kept with the time they came"""
 
-    def __init__(self, name, host, every, seconds, url=None):
+    def __init__(self, name, host, every, seconds, url=None, box=None):
         self.name, self.url, self.rows, self.why = name, url, [], ""
         line = [sys.executable, "-", "%g" % every, "%g" % seconds]
         if host:
-            line = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", host, "python3 - %g %g" % (every, seconds)]
+            there = ("docker exec -i %s " % shlex.quote(box) if box else "") + "python3 - %g %g" % (every, seconds)
+            line = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", host, there]
         with open(SAMPLER) as f:
             self.proc = subprocess.Popen(line, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
         self.thread = threading.Thread(target=self.read, daemon=True)
@@ -162,7 +180,8 @@ def cells(a):
     out.append(("swap in use", "%.1f GB, %.1f MB/s moved" % (a["swap_used"], a["swap_moved"])))
     out.append(("SSD idle (busiest disk)", "%.0f %%" % (100 * (1 - a["disk_busy"]))))
     out.append(("SSD read / written", "%.1f / %.1f MB/s" % (a["disk_read"], a["disk_written"])))
-    out.append(("network in use", "%.1f MB/s" % a["net"] + (" of %.0f" % a["net_max"] if a["net_max"] else "")))
+    if a["net"] is not None:
+        out.append(("network in use", "%.1f MB/s" % a["net"] + (" of %.0f" % a["net_max"] if a["net_max"] else "")))
     if a["space_free"] is not None:
         out.append(("disk space free", "%.0f GB" % a["space_free"]))
     return out
@@ -256,12 +275,12 @@ def main(argv):
     url, health = find(what, a.url)
     seconds, hosts = a.minutes * 60, []
     if what == "pool":
-        hosts = [binaries.split(pc)[0] for pc in a.pcs] or other_pcs()
+        hosts = [reach(pc) for pc in a.pcs or other_pcs()]
     first, start = stats(url) if what == "this" else {}, time.time()
     watched = []
     if not (what == "pool" and a.not_here):
         watched.append(Watched("this PC", None, a.every, seconds, url if what == "this" else None))
-    watched += [Watched(h, h, a.every, seconds) for h in hosts]
+    watched += [Watched(h, h, a.every, seconds, box=box) for h, box in hosts]
     if not watched:
         sys.exit("idletest pool: no PC to watch: name one (me@laptop), or leave --not-here out")
     print("watching %s for %g min, a look every %g s; use the model as always. Ctrl-C: stop and report" %

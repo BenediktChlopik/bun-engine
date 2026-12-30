@@ -26,6 +26,12 @@ while [ "$1" = -o ]; do shift 2; done
 [ "$1" = me@asleep ] && { echo "ssh: connect to host asleep: No route to host" >&2; exit 255; }
 FAKE_UTIL=0 exec sh -c "$2"
 """
+# docker exec -i CONTAINER python3 - ...: says which container, then runs it here
+DOCKER = """#!/bin/sh
+echo "$3" >> "$BOXES"
+shift 3
+exec "$@"
+"""
 
 failed = []
 
@@ -70,11 +76,11 @@ def parts():
 
 def whole():
     with tempfile.TemporaryDirectory() as d:
-        for name, text in (("nvidia-smi", SMI), ("ssh", SSH)):
+        for name, text in (("nvidia-smi", SMI), ("ssh", SSH), ("docker", DOCKER)):
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(d, name), 0o755)
-        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], IDLETEST_DIR=d + "/out", POOLS=d + "/pools.json", POOL_PCS=d + "/pcs.json", POOL_TUNE_DIR=d + "/tune")
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], IDLETEST_DIR=d + "/out", POOLS=d + "/pools.json", POOL_PCS=d + "/pcs.json", POOL_TUNE_DIR=d + "/tune", BOXES=d + "/boxes")
         url = server()
 
         def run(*args):
@@ -104,11 +110,20 @@ def whole():
         check("the samples are kept", set(json.loads(read("REPORT-pool.json"))["pcs"]) == {"this PC", "me@laptop"})
         with open(d + "/pcs.json", "w") as f:
             json.dump(["me@laptop:bun"], f)
+        with open(d + "/pools.json", "w") as f:  # the pool file knows the server with the container by its address only
+            json.dump({"pools": {"small": {"url": "http://192.168.2.100:8991"}, "tunnel": {"url": "http://127.0.0.1:8992"}}}, f)
         os.makedirs(d + "/tune")
         with open(d + "/tune/pcs.json", "w") as f:
-            json.dump({"laptop": "me@laptop", "game": "you@game"}, f)
-        idletest.binaries.PCS, idletest.binaries.POOLS, idletest.TUNED_PCS = d + "/pcs.json", d + "/pools.json", d + "/tune/pcs.json"
-        check("without names: the PCs of cluster and pool tune, each once", idletest.other_pcs() == ["me@laptop", "you@game"], idletest.other_pcs())
+            json.dump({"laptop": "me@laptop", "tower": "root@192.168.2.100"}, f)
+        with open(d + "/tune/docker.json", "w") as f:
+            json.dump({"root@192.168.2.100": ["bun-qwen4", "/work/repo"]}, f)
+        idletest.binaries.PCS, idletest.binaries.POOLS, idletest.TUNED = d + "/pcs.json", d + "/pools.json", d + "/tune"
+        check("without names: every PC once, with its user name", idletest.other_pcs() == ["me@laptop", "root@192.168.2.100"], idletest.other_pcs())
+        check("the container that pool tune was told is found", idletest.reach("root@192.168.2.100") == ("root@192.168.2.100", "bun-qwen4")
+              and idletest.reach("me@laptop") == ("me@laptop", None) and idletest.reach("me@nas=box:/work/repo") == ("me@nas", "box"))
+        p = run("pool", "--minutes", "0.05", "--every", "0.3", "--url", url, "--not-here", "root@192.168.2.100", "me@nas=box:/work/repo")
+        boxes = sorted(read("../boxes").split())
+        check("pool: the sampler runs in the containers", p.returncode == 0 and boxes == ["box", "bun-qwen4"] and "## me@nas" in read("REPORT-pool.md"), p.stdout + p.stderr)
         p = run("--url", "http://127.0.0.1:1")
         check("no running model: says what to start", p.returncode == 1 and "nothing answers" in p.stderr and "start qwen" in p.stderr, p.stderr)
 
