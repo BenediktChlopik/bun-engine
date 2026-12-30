@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The kernels of patches/rustingstrata (06 to 09) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
+"""The kernels of patches/rustingstrata (06 to 09, 54) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
 It finds wrong results and data races between the lanes of a warp; it says nothing about speed. Needs g++ and an x86 CPU with AVX2."""
 import os
 import re
@@ -65,12 +65,12 @@ def main():
         with open(d + "/all.h", "w") as f:
             f.write(prepare(ROOT + "/third_party/rustingstrata"))
         builds = [subprocess.Popen([cxx, "-std=c++20", "-O1", "-march=native", "-w", "-fpermissive", "-I" + d, "-I" + HERE, HERE + "/kernels.cpp", "-o", d + "/" + name, *flags])
-                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2"]))]
+                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2", "-DSTRATA_ROWS_IQ3=1"]))]
         failed = any([b.wait() for b in builds])
         print("%s compiled with g++" % ("FAIL" if failed else "ok  "))
         if failed:
             return 1
-        for name in ("rtx20", "gtx16", "top2"):  # top2: STRATA_ROUTE_NEAR=F,2, the two strongest experts stay the model's choice
+        for name in ("rtx20", "gtx16", "top2"):  # top2: STRATA_ROUTE_NEAR=F,2, the two strongest experts stay the model's choice; and STRATA_ROWS_IQ3=1
             r = subprocess.run([d + "/" + name, d + "/%s.bin" % name], capture_output=True, text=True)
             print("%s %s:\n%s" % ("FAIL" if r.returncode else "ok  ", name, "".join("       %s\n" % x for x in r.stdout.splitlines())), end="")
             failed |= r.returncode != 0

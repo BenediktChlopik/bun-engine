@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[Patch 54](RUSTING_PATCHES.md): gate, up and SwiGLU of an expert in one kernel start** (`--set STRATA_MOE_SWIGLU=1`, off; `rusting tune` tries it). Same answers on the stand-in for the card, and NVIDIA's compiler takes it for an RTX 3060 and a GTX 16.
+  Not run: how fast it is nobody knows. Strata's two-cell attention (`STRATA_ATTN_DAILY`) needs no patch: RustingStrata already reads four cells a step.
 - **Checks on every push:** the GitHub Action `checks` runs the quick ones (`python3 tests/run_checks.py --quick`); "Run workflow" runs all of them.
 - **One table for the options of `rusting run`** (`scripts/launchers/rusting_table.py`): the parser, `-h`, the README's list of flags and the web page come from it. A new option shows up on the page by itself, and the page asks the launcher what does not go together. Same options, `-h` text and exclusions as before.
 - **The daily job follows llama.cpp and Strata again:** every new commit is tried with our patches, and comes as a pull request or, where a patch clashes, an issue.

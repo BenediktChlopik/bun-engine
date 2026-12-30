@@ -1,5 +1,5 @@
 // The kernels of our RustingStrata patches on the CPU (shim.h stands in for CUDA): 06 int8 for an RTX 20, 07 and 08 choosing and combining
-// experts, 09 the cache for a window in RAM. all.h is kernels.cu, prepared by ../rusting_kernels_check.py. Built twice: as an RTX 20
+// experts, 09 the cache for a window in RAM, 54 gate, up and SwiGLU of an expert at once. all.h is kernels.cu, prepared by ../rusting_kernels_check.py. Built twice: as an RTX 20
 // (m8n8k16 tensor cores, emulated below from NVIDIA's description of "mma") and, with -DDP4A, as a GTX 16 (__dp4a). A third build, with
 // -DSTRATA_ROUTE_TOP=2, is the one of STRATA_ROUTE_NEAR=F,2.
 #include "shim.h"
@@ -32,6 +32,7 @@
 #define STRATA_ROUTE_TOP 0  // -DSTRATA_ROUTE_TOP=2: the build of STRATA_ROUTE_NEAR=F,2
 #endif
 #define STRATA_KV_BLOCK_CACHE 1
+#define STRATA_MOE_SWIGLU 1
 inline void emu_no_asm() {}
 // mma.sync.m8n8k16 s8: lane l gives A row l / 4, B column l / 4, depth 4 (l % 4) .. + 3, and gets D[l / 4][2 (l % 4) .. + 1] (PTX ISA, "mma").
 inline void emu_mma8816(int* d, unsigned a, unsigned b, int s0, int s1) {
@@ -89,6 +90,7 @@ void routes() {
                 std::stable_sort(want.begin(), want.end(), [&](int a, int b) { return score(a) > score(b) * (1 + 1e-6); });
                 if ((int)want.size() > k) want.resize(k);
                 double sum = 0; for (int i : want) sum += pr[i];
+                sum = max(sum, 6.103515625e-5 * (sig ? 1 : s));  // the kernels divide by no less, moe_route as well
                 for (int j = 0; j < k; j++) {
                     int at = t * k + j; bool there = j < (int)want.size();
                     CHECK(o.slots[at] == (there ? table[want[j]] : -1), "slot near %g t %d j %d: %d", near, t, j, o.slots[at]);
@@ -203,8 +205,43 @@ void products(const char* path) {
     fclose(out);
 }
 
+// 54: moe_guq_* against moe_gemv_* of gate and of up, then swiglu_q: the same bytes for every slot that has an expert, the others untouched
+void expert_swiglu() {
+    const int rows = 64, cols = 512, k = 4, nt = 2, kt = k * nt, experts = 5;
+    auto one = [&](const char* name, int sbb, auto gemv, auto fused) {
+        const size_t mat = (size_t)rows * (cols / 256) * sbb, stride = 2 * mat;  // an expert: gate, then up
+        std::vector<u8> w(stride * experts);
+        for (auto& b : w) b = rng();
+        for (size_t i = 0; i < w.size(); i += sbb) { u16 d = _cvtss_sh(0.001f + 0.01f * U(), 0); memcpy(&w[i], &d, 2); }
+        std::vector<signed char> xq(nt * cols + nt * cols / 8);
+        for (int i = 0; i < nt * cols; i++) xq[i] = (int)(rng() % 255) - 127;
+        for (int i = 0; i < nt * cols / 32; i++) ((float*)(xq.data() + nt * cols))[i] = i % 7 ? 0.02f * U() : 0.0f;
+        int ids[kt] = {3, -1, 0, 4, 1, 1, -1, 2};
+        std::vector<float> g(kt * rows, 0.0f), u(kt * rows, 0.0f);
+        std::vector<signed char> a(kt * rows * 9 / 8, 77), b(a);
+        for (unsigned block : {128u, 256u, 512u}) {
+            const unsigned nw = block / 32, blocks = (rows + 2 * nw - 1) / (2 * nw);
+            launch(blocks, kt, block, [&] { gemv(w.data(), ids, stride, nullptr, 0, k, g.data(), rows, cols, 2, 0, 0, xq.data()); });
+            launch(blocks, kt, block, [&] { gemv(w.data() + mat, ids, stride, nullptr, 0, k, u.data(), rows, cols, 2, 0, 0, xq.data()); });
+            launch((rows + 255) / 256, kt, 32, [&] { swiglu_q(g.data(), u.data(), rows, a.data()); });
+            launch(rows / 32, kt, block, [&] { fused(w.data(), ids, stride, k, rows, cols, mat, xq.data(), b.data()); });
+            const float *da = (const float*)(a.data() + kt * rows), *db = (const float*)(b.data() + kt * rows);
+            int used = 0;
+            for (int s = 0; s < kt; s++) {
+                if (ids[s] < 0) { for (int i = 0; i < rows; i++) CHECK(b[s * rows + i] == 77, "%s slot %d without an expert was written", name, s); continue; }
+                CHECK(!memcmp(&a[s * rows], &b[s * rows], rows) && !memcmp(da + s * rows / 32, db + s * rows / 32, rows / 8), "%s slot %d, blocks of %u", name, s, block);
+                for (int i = 0; i < rows; i++) used += b[s * rows + i] != 0;
+            }
+            CHECK(used > rows, "%s: only zeros were compared", name);
+        }
+    };
+    one("IQ2_XXS", 66, moe_gemv_iq2_xxs, moe_guq_iq2_xxs); one("IQ2_XS", 74, moe_gemv_iq2_xs, moe_guq_iq2_xs); one("IQ2_S", 82, moe_gemv_iq2_s, moe_guq_iq2_s);
+    one("IQ3_XXS", 98, moe_gemv_iq3_xxs, moe_guq_iq3_xxs); one("IQ3_S", 110, moe_gemv_iq3_s, moe_guq_iq3_s); one("IQ4_XS", 136, moe_gemv_iq4_xs, moe_guq_iq4_xs);
+}
+
 int main(int argc, char** argv) {
     products(argv[1]);
+    expert_swiglu();
 #ifndef DP4A
     routes(); combine();
     cache(4 * 136 / 2, 4 * 136 / 2, 64, 256, 3, 900);   // q8, 4 heads of 128

@@ -80,7 +80,8 @@ WRITING = [
     auto("STRATA_HC_FUSE", "Fewer kernel starts", "3 instead of 5 before every half layer, same bits. Automatic: on below 24 GB. " + NEVER),
     own("STRATA_QSA_PAR", "Pick window blocks with the whole card", "Counts in long chats. Same bits. " + NEVER),
     number("STRATA_CACHE_DRAFT", "Guesses without the draft head", "The model guesses with the experts on the card alone, 1 to 8 words. One card only. " + TRIED, r"[1-8]", "2", "words"),
-    own("STRATA_ROWS_IQ3", "Read several expert rows at once", "2 to 4 rows of an IQ3 expert, same bits. " + TRIED),
+    own("STRATA_ROWS_IQ3", "Read several expert rows at once", "2 to 4 rows of an IQ3 expert, same bits. " + NEVER),
+    own("STRATA_MOE_SWIGLU", "Two expert steps in one kernel start", "Gate, up and SwiGLU of IQ2, IQ3 and IQ4_XS experts, same bits. " + NEVER),
     own("STRATA_SWAP_DEFER", "Move experts beside the next word", "Experts change places while the next word is computed. " + TRIED),
 ]
 MEMORY = [

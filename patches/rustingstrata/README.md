@@ -56,6 +56,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 51 | `STRATA_WARM=1` (above 1: MB that stay free), set by `rusting run` with Qwen4: while nobody asks, experts are read into the RAM. `STRATA_REST=SECONDS` with 37, set by `rusting run --smooth`: [resting chats leave the RAM](../../docs/quiet-hours.md#quiet-times). Checked on the simulated card only | ours |
 | 52 | `STRATA_TRIM_LOOPS=1`, set by `rusting run` with Qwen4: [earlier thinking that looped is not shown again](../../docs/long-chats.md#thinking-that-looped-is-not-shown-again). Changes the prompt. Compared with the template file, not run with a model | ours, after [clothespin](https://github.com/clothespin/qwen4-35b-a3b-looping-fix) (Apache-2.0) |
 | 53 | `STRATA_ROWS_IQ3=1`: the card reads the weights of 2 to 4 rows of an IQ3 expert before it decodes them, as 1.9.1 does for other types on AMD. The same bits. Checked on the simulated card only | ours |
+| 54 | `STRATA_MOE_SWIGLU=1`: gate and up of an expert, their SwiGLU and its rounding to 8 bits in one kernel start instead of two, for IQ2, IQ3 and IQ4_XS experts. The same bits. Checked on the simulated card only | ours; idea: Strata's `STRATA_GU_SWIGLU` (MIT) |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
@@ -64,6 +65,6 @@ turns one on, `rusting tune` tries them and keeps what is faster. What changes t
 CPU (`python3 tests/checks/rusting_kernels_check.py`), and the whole engine on [a stand-in for the card](../../tests/standin_cuda/run.py): several chats give the
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 
-01 to 24 ran on a user's RTX 2060 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 53 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
+01 to 24 ran on a user's RTX 2060 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 54 never ran on a card. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.
