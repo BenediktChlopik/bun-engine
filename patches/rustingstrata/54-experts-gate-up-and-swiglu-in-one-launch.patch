@@ -7,7 +7,7 @@ there. One launch less a layer, no way through the card's memory, and the lookup
 The rows are summed by the same functions (with STRATA_ROWS_IQ3 of patch 53 also several at once), so the bits are the same.
 For IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S and IQ4_XS experts whose gate and up have one type; everything else, a host share
 (--host-share), rotated files, --llama-numerics and other makes of card go the old way. Off without the switch.
-The idea is Strata's STRATA_GU_SWIGLU (MIT licence, native_gu_swiglu_kernel); the code is ours, on RustingStrata's functions.
+The idea is Strata's native_gu_swiglu_kernel (MIT licence); the code is ours, on RustingStrata's functions.
 Speed: not measured, on no card. The new blocks do four times the work of the old ones, so it can also be slower where that
 leaves parts of a big card idle; `rusting tune` tries it.
 Checked: the kernels of all six types against the old three launches, thread by thread on the CPU (tests/checks/rusting_kernels);
