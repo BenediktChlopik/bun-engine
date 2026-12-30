@@ -12,11 +12,12 @@ import re
 TEXT = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")  # an agent writes text
 THINKING = ("off", "on", "low", "high", "xhigh")
 PLACES = ("before", "instead", "missing")
+PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
     "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True)}
 SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget")]
-FLAGS = ("no_tools", "fixed", "usual", "off")
+FLAGS = ("no_tools", "fixed", "usual", "off", "priority")
 LONGEST = 20000  # characters of the instructions
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
@@ -35,10 +36,13 @@ FIELDS = [
     {"name": "about", "label": "What it is for", "kind": "text", "help": "Only for you; the model does not see it."},
     {"name": "model", "label": "Model", "kind": "model", "help": "Which model of the pool answers."},
     {"name": "user", "label": "Belongs to", "kind": "user", "help": "Empty: everybody. With keys, only this person sees and uses it."},
+    {"name": "priority", "label": "Priority connection", "kind": "flag", "help": "Its requests go first: when every place of the model is taken, the others wait and this one gets the next free place. A running answer is never cut off."},
     {"name": "system", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},
     {"name": "system_place", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
     {"name": "thinking", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
     {"name": "thinking_budget", "label": "Thinking at most", "kind": "number", "unit": "tokens", "help": ""},
+    {"name": "preserve", "label": "Preserve thinking", "kind": "choice", "choices": [["", "As the program asks"], ["on", "On: earlier thinking stays"], ["off", "Off: earlier thinking is dropped"]],
+     "help": "Whether the model sees again what it thought before. Off saves window. On cannot bring back what a program does not send."},
     {"name": "max_tokens", "label": "Answer at most", "kind": "number", "unit": "tokens", "help": ""},
     {"name": "temperature", "label": "Temperature", "kind": "number", "unit": "0 to 2", "help": "Low: predictable. High: varied."},
     {"name": "top_p", "label": "Top P", "kind": "number", "unit": "0 to 1", "more": True, "help": ""},
@@ -84,6 +88,8 @@ def check_one(name, a):
         no('"model" says which model of the pool answers')
     if a.get("system_place", "before") not in PLACES or a.get("thinking", "on") not in THINKING:
         no('"system_place" is one of %s, "thinking" one of %s' % (", ".join(PLACES), ", ".join(THINKING)))
+    if a.get("preserve", "on") not in PRESERVE:
+        no('"preserve" is one of %s' % ", ".join(PRESERVE))
     for key, (least, most, whole) in NUMBERS.items():
         if key in a and (not number(a[key]) or not least <= a[key] <= most or whole and a[key] != int(a[key])):
             no('"%s" is a %snumber from %s to %s' % (key, "whole " if whole else "", least, most))
@@ -210,11 +216,21 @@ def with_thinking(a, path, body):
         body["thinking_budget"] = most
 
 
+def with_preserve(a, path, body):
+    """the switch of Qwen4's template; the Messages API has none, there the pool server takes the thinking out itself"""
+    if "preserve" not in a or path != "/v1/chat/completions":
+        return
+    inside = dict(body.get("chat_template_kwargs") or {})
+    if a.get("fixed") or "preserve_thinking" not in inside:
+        body["chat_template_kwargs"] = dict(inside, preserve_thinking=a["preserve"] == "on")
+
+
 def settle(a, path, body, model):
     """the request as the model gets it: with the agent's settings, for the model behind it. The program's request stays as it is"""
     out, fixed = dict(body, model=model), a.get("fixed")
     with_system(a, path, out)
     with_thinking(a, path, out)
+    with_preserve(a, path, out)
     for key, value in [(k, a[k]) for k in SAMPLING if k in a] + list(a.get("more", {}).items()):
         if fixed or out.get(key) is None:
             out[key] = value

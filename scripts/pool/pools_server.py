@@ -17,6 +17,7 @@ import remote
 import users
 import front
 import pools_agents
+import preserve
 import pools_log
 from pools_chats import Places
 from pools_plan import GENERATE
@@ -273,6 +274,7 @@ class Desk:
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
+        self.urgent = collections.Counter()  # requests of agents with "priority" that wait for a place, by model
         self.extra = {}  # {model that crowded() asked for: the name that had no free place}
         self.book = pools_log.Book()  # the log of the requests, and how fast each server was
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
@@ -290,6 +292,14 @@ class Desk:
         if self.demand:
             self.demand.used(name)
         return True
+
+    def may_go(self, server, urgent):
+        """does this request go to that model now? While an agent has "priority", the others wait here when every place is taken or an urgent request waits
+        for one: the next free place is then the urgent one's"""
+        running = self.running.get(server, 0)
+        if not urgent and server in self.places.most and any(a.get("priority") for a in self.agents.values()) and (self.places.full(server, running) or self.urgent[server]):
+            return False
+        return self.places.may(server, running)
 
     def crowded(self, name):
         """a name for several models, and every one that answers has all its places taken: with models on request the next of them is started, if there is room for it without
@@ -369,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
     """one request at the address of the pools. gate() makes a class of it with these four"""
     desk = open_door = only = about = None
     person = own = record = None  # whose key it brought; the agent whose address was asked; the request in the log (pools_log.py)
+    urgent = False  # it is for an agent with "priority"
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
 
@@ -406,6 +417,7 @@ class Handler(BaseHTTPRequestHandler):
     def with_agent(self, name, body, data):
         """(name of the model, the request, its bytes), with the settings of the agent that it is for; None: refused"""
         path, agents = self.path.split("?")[0], {} if self.only else self.desk.agents
+        self.urgent = False  # a connection is used for several requests
         try:
             found = pools_agents.pick(agents, name, self.person, self.own)
         except KeyError:
@@ -413,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             return name, body, data
         agent, a = found
+        self.urgent = bool(a.get("priority"))
         if path not in pools_agents.TEXT:
             return (name, body, data) if self.own is None and name != agent else self.refuse(404, "an agent writes text: " + ", ".join(pools_agents.TEXT))
         # somebody's settings for everything they ask: the model they name stays, if there is one
@@ -422,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
         rest = str(body.get("model") or "").split(":")[1:] if name in (agent, model) else []  # "NAME:high" goes on to the engine; the end of a foreign name does not
         try:
             body = pools_agents.settle(a, path, body, ":".join([model] + rest))
+            if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:
+                body["messages"] = preserve.without_thinking(body["messages"])  # the engine does not take the switch over the Messages API
         except (TypeError, ValueError, AttributeError):
             return self.refuse(400, "not a chat")
         return model, body, json.dumps(body).encode()
@@ -523,10 +538,12 @@ class Handler(BaseHTTPRequestHandler):
             demand.leave(want)
 
     def wait_for_place(self, server, body, started):
-        """the PC is short of RAM for one more chat beside those that this model answers now: waits until one of them is done. As wait_for_model()"""
-        desk, beat = self.desk, Beat(self, body, server)
+        """the PC is short of RAM for one more chat beside those that this model answers now, or the place is for an agent with priority: waits until one of them
+        is done. As wait_for_model()"""
+        desk, beat, urgent = self.desk, Beat(self, body, server), self.urgent
+        desk.urgent[server] += urgent
         try:
-            while desk.alive.get(server) and not desk.places.may(server, desk.running.get(server, 0)):
+            while desk.alive.get(server) and not desk.may_go(server, urgent):
                 if front.gone(self.connection):
                     return None
                 started = beat.now(started)
@@ -534,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
             return started
         except (OSError, remote.ClientGone):
             return None
+        finally:
+            desk.urgent[server] -= urgent
 
     def turn(self, server, where, name, body, data, more, started, watch=None):
         """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
@@ -550,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self.fail(started, NO_REST)
             data, watch = json.dumps(body).encode(), None
-        if not desk.places.may(server, desk.running.get(server, 0)):
+        if not desk.may_go(server, self.urgent):
             if more:  # the next one behind this name
                 return body, started
             started = self.wait_for_place(server, body, started)

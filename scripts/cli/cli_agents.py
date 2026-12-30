@@ -1,7 +1,12 @@
 """bin/bun-engine: the agents of the pool (scripts/pool/pools_agents.py): names at its address that answer with settings of their own."""
 
+import json
+import re
+import secrets
+import shlex
+
 from cli_base import die, pools_module, say
-from cli_pool import apply, base_of, checked, config, pool_info, url_of
+from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
@@ -29,10 +34,10 @@ def about_people(cfg, people):
          args=[arg("NAME", hint="anna-coder")],
          options=[opt("model", "NAME", "Model", hint="qwen"), opt("kind", "KIND", "Start from", hint="coder, chat or translator"), opt("user", "PERSON", "Belongs to", hint="everybody"), opt("about", "TEXT", "What it is for"),
                   opt("system", "TEXT", "Instructions", long=True), opt("system-file", "FILE", "Instructions from a file", web=False), opt("system-place", "WHERE", "If the program sends its own", hint="before, instead or missing"),
-                  opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("max-tokens", "TOKENS", "Answer at most"),
+                  opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
                   opt("temperature", "X", "Temperature"), opt("top-p", "X", "Top P"), opt("top-k", "N", "Top K"), opt("min-p", "X", "Min P"), opt("repeat-penalty", "X", "Repeat penalty"),
                   opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
-                  opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("off", label="keep it, but nobody can use it"),
+                  opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
                   opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("anew", label="forget its earlier settings"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
 def pool_agent(names, got, extra):
     agents_module, cfg, name = pools_module().pools_agents, config(), names[0]
@@ -99,3 +104,87 @@ def pool_agents(names, got, extra):
     if len(people) > 1 and 1 in (cfg.get("chats"), cfg["pools"].get(base_of(cfg, model), {}).get("chats")):
         say("note    : %s answers one chat at a time now; for two people at once: bun-engine cluster chats auto" % model)
     about_people(cfg, people)
+
+
+MODES = {"normal": [], "endless": ["--endless"], "daily": ["--smooth"]}  # the chat modes of a Qwen4 on RustingStrata: what "rusting run" gets for each
+
+
+@command("pool chatmode", "the chat mode of a Qwen4 of the pool: normal; endless = chats may grow longer than the window; daily = \"All-day mode\", endless and chats are kept on the SSD. "
+         "Holds for the model and every agent of it; the model starts anew",
+         args=[arg("MODE", hint="normal, endless or daily"), arg("NAME", "models")], options=[NO_WAIT], own=True, label="Set chat mode")
+def pool_chatmode(names, got, extra):
+    mode, cfg = names[0], config()
+    name = base_of(cfg, names[1])
+    m = cfg["pools"].get(name) or die("no model \"%s\" (there: %s)" % (names[1], ", ".join(cfg["pools"]) or "none"))
+    if mode not in MODES:
+        die("the chat mode is one of %s" % ", ".join(MODES))
+    if mode_of(m) is None:
+        die("chat modes are for Qwen4 on RustingStrata")
+    if mode == "daily" and (pools_module().split(cfg, m) or "--dflash" in m.get("args", [])):
+        die("\"daily\" is for a model on one PC without --dflash; over several PCs there is \"endless\"")
+    args = m.get("args", [])
+    cut = args.index("--") if "--" in args else len(args)
+    m["args"] = [x for x in args[:cut] if x not in ("--endless", "--smooth")] + MODES[mode] + args[cut:]
+    if not m["args"]:
+        del m["args"]
+    say("chat    : %s is in the mode %s now" % (name, mode))
+    apply(cfg, waits="no-wait" not in got)
+
+
+@command("pool key", "the API key of a person for the pool: without KEY one is made, else KEY is saved. It replaces the person's earlier keys. --remove: no key any more",
+         args=[arg("PERSON", hint="anna"), arg("KEY", hint="made for you", required=False)], options=[opt("remove", label="remove this person's key")], own=True, label="Save key")
+def pool_key(names, got, extra):
+    users, person = pools_module().users, names[0]
+    if not re.fullmatch(r"[\w.-]{1,40}", person):
+        die("a person's name has 1 to 40 letters, digits, . _ or -")
+    keys = users.load_keys()
+    kept = {k: n for k, n in keys.items() if n != person}
+    if "remove" not in got:
+        key = names[1] if len(names) > 1 else "tf-" + secrets.token_urlsafe(24)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._~+=-]{11,199}", key):
+            die("a key has 12 to 200 letters, digits or . _ ~ + = -")
+        if key in kept:
+            die("that key belongs to somebody else")
+        kept[key] = person
+    users.save_keys(kept)
+    say("%s: the key of %s" % ("removed " if "remove" in got else "saved   ", person))
+    if bool(keys) != bool(kept):
+        say("note    : the pool %s from its next start on: bun-engine stop pool, then bun-engine start pool" % ("asks for a key" if kept else "asks for no key"))
+
+
+@command("pool connect", "what a program needs to use an agent or a model: addresses, name, API key, and lines to copy for Claude Code, opencode and others",
+         args=[arg("NAME", hint="anna-coder")], options=[opt("key", "KEY", "Write this API key into the lines", hint="the saved one")], reads=True, own=True, label="Connect")
+def pool_connect(names, got, extra):
+    cfg, name = config(), names[0]
+    agent = cfg.get("agents", {}).get(name)
+    if not agent and name not in cfg["pools"]:
+        die("no agent or model \"%s\"" % name)
+    person, keys = (agent or {}).get("user", ""), pools_module().users.load_keys()
+    of = next((k for k, n in keys.items() if n == person or not person), None)
+    key = got.get("key") or of or ("<your key>" if keys else "local")
+    note = "" if got.get("key") else "  (%s's)" % keys[of] if of else "  (none saved for %s: bun-engine cluster key %s)" % (person, person) if keys else "  (this pool asks for none; any text will do)"
+    say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note))
+
+
+def connect_text(root, name, key, note):
+    """root: the address without /v1"""
+    provider = {"name": "bun-engine", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": root + "/v1", "apiKey": key}, "models": {name: {"name": name}}}
+    ask = json.dumps({"model": name, "messages": [{"role": "user", "content": "Hi"}]})
+    return "\n".join([
+        "Model           : " + name,
+        "API key         : " + key + note,
+        "OpenAI address  : " + root + "/v1",
+        "Anthropic address: " + root,
+        "", "# Claude Code (in the terminal that starts it)",
+        "export ANTHROPIC_BASE_URL=" + root,
+        "export ANTHROPIC_AUTH_TOKEN=" + shlex.quote(key),
+        "export ANTHROPIC_MODEL=" + name,
+        "export ANTHROPIC_DEFAULT_HAIKU_MODEL=" + name,
+        "", "# Programs for the OpenAI API (Aider, Continue, Open WebUI, ...)",
+        "export OPENAI_BASE_URL=%s/v1" % root,
+        "export OPENAI_API_KEY=" + shlex.quote(key),
+        "", "# opencode (version 2): ~/.config/opencode/opencode.jsonc",
+        json.dumps({"$schema": "https://opencode.ai/config.json", "providers": {"bun-engine": provider}}, indent=2),
+        "", "# Try it",
+        "curl %s/v1/chat/completions -H %s -H 'Content-Type: application/json' -d %s" % (root, shlex.quote("Authorization: Bearer " + key), shlex.quote(ask)),
+    ])

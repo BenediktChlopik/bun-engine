@@ -228,10 +228,18 @@ A program reaches an agent in two ways:
 - **To tell people apart they need keys:** `bin/bun-engine users add anna`, the same for ben, then start the pool again. With keys Anna neither sees nor uses Ben's agents. Without keys every program on this PC can use all of them.
 - **`--usual`:** everything Ben asks with his key gets this agent's settings, also when his program asks for `qwen`. A model of the pool that he names stays that model.
 - **At the same time:** each Qwen4 answers 2 or more [chats at once](#several-chats-at-once), so two people do not wait for each other, but they share the speed.
+- **Preserve thinking:** `--preserve on|off`; without it the program decides. `off` takes the thinking of earlier turns out of the request, which saves window. `on` asks the template to keep it, but cannot bring back what a program does not
+  send ([preserved thinking](long-chats.md)).
+- **Priority connection:** `--priority`. While every place of the model is taken, the others wait at the pool's address and this agent gets the next free place. A running answer is never cut off. Meanwhile short requests of the others no longer
+  overtake at the engine. With keys, give such an agent a `--user`, else everybody may use it.
+- **Chat mode:** `bin/bun-engine cluster chatmode endless qwen` (`normal`, `endless`, `daily`). It is a switch of the engine, so it holds for the model and all its agents, and the model starts anew. `daily` is "All-day mode" (`--smooth`):
+  endless, and chats are kept on the SSD, unencrypted. It is not there for one model over several PCs. Qwen4 on RustingStrata only.
+- **Connect a program:** `bin/bun-engine cluster connect ben-coder` prints the addresses, the key and lines to copy for Claude Code, opencode, the OpenAI variables and `curl`. `bin/bun-engine cluster key ben` saves a key (made for you, or the
+  one you write after the name), `--remove` takes it away. On the page **Agents**: the button **Connect** of an agent, **Chat mode** above the list.
 - **Other settings:** `--model`, `--thinking-budget`, `--max-tokens`, `--top-p`, `--top-k`, `--min-p`, the penalties, `--seed`, `--no-tools`, `--more '{"dry_multiplier": 0.5}'` for any other field of a request, `--off`,
   `--without temperature,fixed` to take settings back, `--remove`. All of it is under `"agents"` in the pool file.
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
-- Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model.**
+- Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model, nor with Claude Code or opencode against it.**
 
 ### The log, and the speed of each PC
 

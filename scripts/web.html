@@ -141,8 +141,25 @@
 
   <section id="agents" class="tools" data-page="agents">
     <p id="agentsnote" class="dim"></p>
+    <section id="chatmodes" class="card" hidden>
+      <h3>Chat mode</h3>
+      <p class="dim">Holds for a model and all of its agents. The model starts anew.</p>
+      <div id="moderows"></div>
+      <p class="dim">Normal: a chat ends when the window is full. Endless: the least used passages are dropped, and the model no longer knows them. Daily: endless, and chats are also kept on the SSD (8 GB, unencrypted) and leave the RAM after ten quiet minutes.</p>
+    </section>
     <div id="agentlist"></div>
     <div id="agentnew"></div>
+    <section id="connect" class="card" hidden aria-labelledby="connectname">
+      <h3 id="connectname">Connect a program</h3>
+      <label for="connectwho">For</label>
+      <select id="connectwho"></select>
+      <label for="connectkey">API key</label>
+      <input id="connectkey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="empty: the saved one">
+      <div class="line"><input id="connectperson" aria-label="Person the key belongs to" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="person"><button type="button" id="keysave">Save key</button><button type="button" id="keymake">Make one</button></div>
+      <p class="dim">A saved key belongs to a person. Once one is saved, every program needs a key, from the next start of the cluster on.</p>
+      <textarea id="connecttext" readonly rows="16" aria-label="Addresses, key and lines for the program"></textarea>
+      <div class="line"><button type="button" id="connectcopy" class="main">Copy all</button></div>
+    </section>
   </section>
 
   <section id="jepa" data-page="jepa">

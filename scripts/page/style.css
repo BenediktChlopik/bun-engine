@@ -234,6 +234,14 @@ th { font-weight: 600; }
 #agents form label.check { color: var(--text); font-size: 1rem; }
 #agents form p.dim { margin-top: 3px; font-size: .82rem; }
 #agents input:not([type=checkbox]), #agents select, #agents textarea { width: 100%; }
+#agents > .card { margin-bottom: 14px; }
+#connect label { display: block; margin: 10px 0 4px; }
+#connectkey, #connectwho, #connecttext { width: 100%; }
+#connect #connectperson { width: 9rem; flex: 1; }
+#connecttext { margin: 10px 0; font-family: ui-monospace, monospace; font-size: .8rem; white-space: pre; }
+#moderows .line { margin: 8px 0; }
+#moderows .line > select { width: auto; }
+.badge.priority { border-color: var(--accent); color: var(--accent); }
 textarea { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px; resize: vertical; min-height: 6rem; }
 input[readonly] { opacity: .7; }
 

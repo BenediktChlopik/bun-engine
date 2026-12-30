@@ -213,9 +213,17 @@ def variant(model):
     return " ".join(x for x in ("llama.cpp" if model.get("engine") == "cluster" else "", model.get("env", {}).get("QUANT_NAME"), label) if x)
 
 
+def mode_of(m):
+    """the chat mode of a model of the pool file ("pool chatmode"): normal, endless or daily; None: it has no modes (only a Qwen4 on RustingStrata has)"""
+    args = m.get("args", [])
+    if m.get("engine") != "rusting" or {"--muse", "--deepseek", "--plain"} & set(args):
+        return None
+    return "daily" if "--smooth" in args else "endless" if "--endless" in args else "normal"
+
+
 def pool_info():
     """the pool file and what the pool server does with each model of it"""
-    cfg = config()
+    cfg, pools = config(), pools_module()
     running = server_runs("pool")
     now = (pool_state(load("pool")) or {}) if running else {}
     live, far = now.get("models", {}), now.get("far", {})
@@ -245,6 +253,7 @@ def pool_info():
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state, "why": waits["why"] if off and waits else "", "asked": waits["asked"] if waits else 0, "keep": bool(m.get("keep")),
+                       "mode": mode_of(m) if of == name and "url" not in m and "among" not in m else None, "split": bool(pools.split(cfg, m)),
                        "chats": (now.get("places", {}).get(name) or live.get(name, {}).get("chats")) if state == "ready" else None,
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "pcs": cfg.get("pcs"), "auto": pools_module().settings(cfg),

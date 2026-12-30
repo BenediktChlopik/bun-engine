@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[The page Agents](docs/pools.md#agents):** preserved thinking on or off and a priority connection for each agent, the chat mode (normal, endless, daily) of each Qwen4, and **Connect a program**: an API key to enter or make, and one text to copy with addresses, key and lines for Claude Code, opencode and `curl`. Checked with stand-ins and in Chrome, **not with a real model**
 - **[Start all and stop all on the web page's start page](docs/pools.md#the-start-page):** one button each, **One model over several PCs** in the cluster card, and a list of the PCs and graphics cards that hold each model, with their share of the layers. Checked in Chrome with made-up figures, **not with real cards or PCs**
 - **The night shift leaves the cluster alone while a helper is away:** with a game on it or no answer from it, the tuning waits instead of stopping the cluster to measure nothing. Tried with stand-ins only, not on real PCs
 - **[`cluster tune` works for one model over all PCs](docs/pools.md#tune-one-model):** it said "the model is not there" on every PC without a copy and ended. Now it starts the whole cluster for each try (chats at once, without a helper, pieces of a

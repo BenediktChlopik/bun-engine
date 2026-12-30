@@ -161,6 +161,27 @@ check("embeddings: not from an agent, and untouched by a person's profile", ask(
 check("a chat that is none is refused, not passed on", [ask(cfg, "/agents/ben-chat" + CHAT, {"messages": m})[0] for m in (5, True)] == [400, 400])
 check("only the API lies behind an agent's address", ask(cfg, "/agents/all/tools", {"x": 1})[0] == 404 and ask(cfg, "/agents/all/agents/all" + CHAT, {"messages": hi})[0] == 404)
 
+# ---- preserved thinking and priority
+past = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b", "reasoning_content": "old"}, {"role": "user", "content": "c"}]
+for how, want in (("on", True), ("off", False)):
+    got = ask({"agents": {"p": {"model": "m", "preserve": how}}}, CHAT, {"model": "p", "messages": past})[2][0][1]
+    check("preserve %s: the template gets the switch, and off takes the earlier thinking out" % how, got["chat_template_kwargs"] == {"preserve_thinking": want} and ("reasoning_content" in got["messages"][1]) is want, got)
+blocks = [{"role": "user", "content": "a"}, {"role": "assistant", "content": [{"type": "thinking", "thinking": "old"}, {"type": "text", "text": "b"}]}, {"role": "user", "content": "c"}]
+got = ask({"agents": {"p": {"model": "m", "preserve": "off"}}}, ANTHROPIC, {"model": "p", "messages": blocks, "max_tokens": 5})[2][0][1]
+check("... over the Messages API the pool takes it out itself", [x["type"] for x in got["messages"][1]["content"]] == ["text"] and "chat_template_kwargs" not in got, got)
+check("... a program that asks for it keeps it, unless the agent is fixed", ask({"agents": {"p": {"model": "m", "preserve": "off"}}}, CHAT, {"model": "p", "messages": past, "chat_template_kwargs": {"preserve_thinking": True}})[2][0][1]["messages"] == past)
+check("... another word is refused", "preserve" in wrong({"agents": {"a": {"model": "far", "preserve": "maybe"}}}))
+desk = pools.gate(("127.0.0.1", 0), {"m": 1}, {"m": True}, True)
+desk.server_close()
+desk = desk.RequestHandlerClass.desk
+desk.places.follow("m", 1, 4096, 64)
+desk.agents, desk.running["m"] = {"vip": {"model": "m", "priority": True}}, 1
+check("priority: with every place taken the others wait at the pool, the urgent one goes on to the engine", not desk.may_go("m", False) and desk.may_go("m", True))
+desk.running["m"], desk.urgent["m"] = 0, 1
+check("... a free place is the waiting urgent one's first", not desk.may_go("m", False) and desk.may_go("m", True))
+desk.agents = {}
+check("... and without such an agent nothing is held back", desk.may_go("m", False))
+
 
 # ---- the commands, and what the page sends
 with tempfile.TemporaryDirectory() as d:
@@ -191,6 +212,26 @@ with tempfile.TemporaryDirectory() as d:
     r, before = cli("pool", "agent", "own", "--top-p", "7"), file()
     check("a value that does not fit changes nothing", r[0] == 1 and "from 0 to 1" in r[1] and file() == before, r[1])
     cli("pool", "agent", "own", "--remove")
+    r = cli("pool", "connect", "anna-coder")
+    check("pool connect: address, name and lines to copy; without keys any word does", r[0] == 0 and "/agents/anna-coder/v1" in r[1] and "ANTHROPIC_MODEL=anna-coder" in r[1] and "ANTHROPIC_AUTH_TOKEN=local" in r[1] and '"apiKey": "local"' in r[1], r[1])
+    r = cli("pool", "key", "anna", "my-own-key-123456")
+    check("pool key: a typed key is saved, and connect writes it", r[0] == 0 and "from its next start" in r[1] and "ANTHROPIC_AUTH_TOKEN=my-own-key-123456" in cli("pool", "connect", "anna-coder")[1], r[1])
+    check("... the same key for somebody else, or a short one, is refused", cli("pool", "key", "ben", "my-own-key-123456")[0] == 1 and cli("pool", "key", "ben", "short")[0] == 1)
+    check("... without a key one is made; another person's agent says that none is saved", cli("pool", "key", "anna")[0] == 0 and "my-own-key" not in cli("pool", "connect", "anna-coder")[1] and "none saved for ben" in cli("pool", "connect", "ben-chat")[1])
+    cli("pool", "key", "anna", "--remove")
+    words = web.command({"command": ["pool", "connect"], "args": ["anna-coder"], "options": {"key": "typed-key-123456"}}, known)
+    check("... the page reads it without holding up other commands, with the key that was typed", words[1] is True and "typed-key-123456" in cli(*words[0])[1], words)
+    with open(d + "/pools.json") as f:
+        whole = json.load(f)
+    whole["pools"]["qwen"] = {"engine": "rusting", "args": ["--ctx", "65536"], "off": True}
+    with open(d + "/pools.json", "w") as f:
+        json.dump(whole, f)
+    modes = []
+    for mode in ("endless", "daily", "normal"):
+        r = cli("pool", "chatmode", mode, "qwen")
+        modes.append((r[0], json.load(open(d + "/pools.json"))["pools"]["qwen"]["args"], next(m["mode"] for m in json.loads(cli("status", "--json")[1])["pool"]["models"] if m["name"] == "qwen")))
+    check("pool chatmode: endless, daily and back, kept in the model's options", modes == [(0, ["--ctx", "65536", "--endless"], "endless"), (0, ["--ctx", "65536", "--smooth"], "daily"), (0, ["--ctx", "65536"], "normal")], modes, r[1])
+    check("... a model without modes and an unknown mode are refused", cli("pool", "chatmode", "endless", "far")[0] == 1 and cli("pool", "chatmode", "forever", "qwen")[0] == 1)
     shown = json.loads(cli("status", "--json")[1])["pool"]
     check("removed; status --json has the agents for the page", "own" not in file() and [x["name"] for x in shown["agents"]] == list(file()) and shown["agents"][0]["state"] == "pool is off" and shown["people"] == [])
 

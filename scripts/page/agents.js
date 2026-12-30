@@ -55,17 +55,17 @@ function agentForm(name, now) {
 // what an agent does differently, in a line
 function agentLine(set) {
   const choice = (name, value) => (spec.agents.fields.find(f => f.name === name).choices.find(c => c[0] === value) || ["", value])[1].toLowerCase();
-  return [set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
+  return [set.priority && "priority", set.preserve && (set.preserve === "on" ? "keeps earlier thinking" : "drops earlier thinking"), set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
     set.no_tools && "no tools", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
 }
 
 function agentRow(a) {
   const open = editing === a.name, set = a.set, off = Boolean(set.off);
   return el("div", { className: "item" },
-    el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), el("span", { className: "dim", textContent: set.model })),
+    el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), set.priority ? el("span", { className: "badge priority", textContent: "priority" }) : null, el("span", { className: "dim", textContent: set.model })),
     set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
     open ? agentForm(a.name, set) : el("div", { className: "line" }, el("code", { className: "grow", textContent: a.url }), button("Copy", () => copy(a.url), "small")),
-    open ? null : el("div", { className: "line" }, button("Edit", () => { editing = a.name; paintAgents(); }), button("Settings", () => { location.hash = "#/settings"; showProfile(a.name); }),
+    open ? null : el("div", { className: "line" }, button("Connect", () => connectTo(a.name)), button("Edit", () => { editing = a.name; paintAgents(); }), button("Settings", () => { location.hash = "#/settings"; showProfile(a.name); }),
       button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
       button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger")));
 }
@@ -83,7 +83,79 @@ function peopleForm() {
   return el("details", { open: !state.pool.agents.length }, el("summary", { textContent: "Profiles for several people" }), box);
 }
 
+// ---- the chat mode of each Qwen4 ("pool chatmode"): the model's, so of all its agents
+const MODES = [["normal", "Normal"], ["endless", "Endless"], ["daily", "Daily (all day)"]];
+
+function paintModes() {
+  const models = state.pool.models.filter(m => m.mode);
+  $("chatmodes").hidden = !models.length;
+  redraw($("moderows"), [models.map(m => [m.name, m.mode, m.split, m.state]), busy], () => models.map(m => {
+    const pick = el("select", { id: "mode-" + m.name, disabled: busy }, ...MODES.map(([v, text]) => el("option", { value: v, textContent: text, disabled: v === "daily" && m.split })));
+    pick.value = m.mode;
+    pick.onchange = async () => {
+      if (!await run(cmd("pool chatmode"), [pick.value, m.name], { sure: confirm("Set " + m.name + " to " + pick.selectedOptions[0].textContent + "? A running model starts anew.") })) pick.value = m.mode;
+    };
+    return el("div", { className: "line" }, el("label", { htmlFor: pick.id, className: "name", textContent: m.name }), pick, m.split ? dim("over several PCs: no daily mode") : null);
+  }));
+}
+
+// ---- everything a program needs, in one text to copy ("pool connect"). The key is read only when the text is asked for, never with the state
+let connectFor = "", connectShown = null;
+
+function connectTo(name) {
+  connectFor = name;
+  $("connectkey").value = "";
+  $("connectperson").value = "";
+  connectShown = null;
+  paintConnect();
+  $("connect").scrollIntoView({ behavior: "smooth" });
+}
+
+function paintConnect() {
+  const { agents, models, people } = state.pool;
+  const names = [...agents.map(a => a.name), ...models.map(m => m.name)];
+  $("connect").hidden = !names.length;
+  if (!names.length) return;
+  if (!names.includes(connectFor)) connectFor = names[0];
+  redraw($("connectwho"), names, () => names.map(n => el("option", { value: n, textContent: n })));
+  $("connectwho").value = connectFor;
+  const owner = (agentNamed(connectFor) || { set: {} }).set.user;
+  if (!$("connectperson").value) $("connectperson").value = owner || "me";
+  $("keysave").disabled = $("keymake").disabled = busy;
+  const sign = JSON.stringify([connectFor, $("connectkey").value, people, agents.map(a => [a.name, a.url, a.set.user])]);
+  if (sign === connectShown || location.hash !== "#/agents") return;
+  connectShown = sign;
+  const typed = $("connectkey").value.trim();
+  api("/api/run", { command: cmd("pool connect").words, args: [connectFor], options: typed ? { key: typed } : {} })
+    .then(got => { if (sign === connectShown) $("connecttext").value = got.output.trim(); })
+    .catch(e => { connectShown = null; $("connecttext").value = String(e.message); });
+}
+
+// not through run(): the command line with the key is not to stand in the page's log
+async function saveKey(typed) {
+  const person = $("connectperson").value.trim(), had = state.pool.people.includes(person);
+  if (!person) return tell("Whose key is it? Enter a name", true);
+  if (had && !confirm("Replace the key of " + person + "? Programs that use the old one stop working.")) return;
+  if (!had && !state.pool.people.length && !confirm("This is the first key: from the next start of the cluster on every program needs one. Save it?")) return;
+  try {
+    const got = await api("/api/run", { command: cmd("pool key").words, args: typed ? [person, typed] : [person], options: {} });
+    tell(got.output.trim().replace(/^bun-engine: /, ""), got.code !== 0);
+    if (got.code === 0) { $("connectkey").value = ""; connectShown = null; }
+    refresh();
+  } catch (e) {
+    tell(e.message, true);
+  }
+}
+$("connectwho").onchange = () => connectTo($("connectwho").value);
+$("connectkey").onchange = () => paintConnect();
+$("keysave").onclick = () => $("connectkey").value.trim() ? saveKey($("connectkey").value.trim()) : tell("Enter a key first, or press Make one", true);
+$("keymake").onclick = () => saveKey("");
+$("connectcopy").onclick = () => copy($("connecttext").value);
+addEventListener("hashchange", () => { connectShown = null; if (state) paintConnect(); });
+
 function paintAgents() {
+  paintModes();
+  paintConnect();
   const { agents, models, people } = state.pool, place = $("agentlist");
   $("agentsnote").textContent = !models.length ? "The pool has no model yet: add one on the page Pool." : !runs(state.services.pool) ? "The pool is off. Agents answer once it runs (page Pool)."
     : people.length ? "Each person needs their key for the pool." : "No keys are set, so every program on this PC can use every agent.";
