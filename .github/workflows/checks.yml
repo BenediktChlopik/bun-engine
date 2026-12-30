@@ -35,6 +35,7 @@ jobs:
           #!/bin/sh
           case "$1" in
             -p=cpu,core,socket,node) i=0; while [ $i -lt $(nproc) ]; do echo "$i,$i,0,0"; i=$((i + 1)); done;;
+            -p=core,socket) i=0; while [ $i -lt $(nproc) ]; do echo "$i,0"; i=$((i + 1)); done;;
             *) exec /usr/bin/lscpu "$@";;
           esac
           SH
