@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[All `--` flags](README.md) of `bun-engine`** are listed in the README now, per command, folded away.
 - **[The web page after CPM-o Desktop](docs/commands.md#the-dashboard-web-page) (#82):** a list of pages at the side (on the phone behind a button), one big button on Start, settings by category with a search, dark by default with a switch for light. Still plain HTML.
   Look and way of use of OpenBMB's app, the code is our own. Checked in Chrome with stand-ins, not with a real card or phone.
 - **[Talk with the model](docs/extras.md#talk-with-the-model-voice):** `start voice` is a page with a microphone, also for the phone (`--lan`); you can interrupt the answer. Hearing (Parakeet) and speaking (Piper, German) run on the processor, so the card stays with the

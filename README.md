@@ -149,6 +149,116 @@ CARDS=0 bun-engine muse --fast --ctx 16384
 
 </details>
 
+<details>
+<summary><b>All <code>--</code> flags</b> of <code>bun-engine</code></summary>
+
+Read from the code on 30 December 2026. What a command does: `bun-engine help COMMAND`; more on the flags: `rusting run -h`, `strata run -h`, `bench -h`. Behind `--`, words go to the engine itself.
+
+```text
+SERVERS
+start NAME   --port N --no-wait --llama --dry-run --engine E --users N --gpu N|all --lora FILE --keys FILE
+             --foreground --lend ADDRESS
+autostart    --llama
+status, hardware, jepa, hf LINK   --json
+logs         --follow --lines N --day                  logs all: --follow --lines N --json --from PLACES
+web          --port N                                  web install: --port N --lan --dry-run
+help         --json --all
+
+MODELS
+get          --file BUILD --new --yes --dry-run        download: --verify-only
+
+RUSTINGSTRATA
+rusting build      --again --any-cpu --boards
+rusting run        --model NAME --ctx N --port N --main N --cards 0,1|all --parallel N --plain --fast --mtp N
+                   --dflash [FILE] --draft-min-p P --draft-skip A-B --bridge --specfit --loops 2|3 --vision off|FILE
+                   --keep-thinking --drop-thinking --endless --smooth --loop-guard X --count-term X --kv q4|q8|f16
+                   --kv-host all|N|none --chunk N|dynamic --threads N --vram-margin MB --spec X --ple-rows X
+                   --tail-skip N --short N --split X --pin --fast-cpu --prefill-cpu --no-prefill-cpu --arena
+                   --boards N --shelf GB --build any --set NAME=VALUE --dry-run --rpc HOST:PORT --muse --deepseek
+rusting tune       those of run (not --rpc --muse --deepseek), and --quick --prompt --jepa --math --report
+                   --each --fresh --minutes N --tokens N --fill N --far N --goal N --no-jepa --no-math --no-report
+rusting check      those of run (not --rpc --muse --deepseek)
+rusting load       --port N --fill N --tokens N
+rusting calibrate  --model NAME --ctx N --main N --cards X --plain --fast --minutes N --dry-run
+rusting ahead      --port N --engine URL --files FOLDER --quiet
+
+LLAMA.CPP, BOARDS, SEVERAL CARDS
+llama build        --again
+cluster, llama run --ctx N --port N --main DEV --rpc HOST:PORT --mtp --dflash --kv f16|q8_0|q4_0 --ub N
+                   --vram DEV=MIB --board-layers N --experts X --cpu-share F --cache-cpu-share F --miss-share F
+                   --users N --dry-run
+llama tune         those of cluster, and --tokens N
+cluster --rusting PC    --model NAME --ctx N --users N --port N --main N --layers N --split X --kv X --chunk N
+                        --endless --repo DIR --dir DIR --copy X --download --yes --dry-run
+cluster --deepseek PC   --dir DIR --dry-run
+run          --quant Q --ctx N --port N --mtp --dflash --dry-run
+dual         --strata --port N --board-port N --board-cores N --dry-run
+serve        --users N --ctx N --port N --muse
+muse         --ctx N --users N --port N --dflash --fast --strata --glimmer15 --mmproj FILE --draft-alpha A
+             --lookup DIR --lookup-text FILE --lookup-session --kv X --kv-host --ub N --main DEV --vram DEV=MIB
+             --board-layers N --cpu-rows F --cpu-bw GB/S --plan-compare --dry-run
+             --ngram --no-ngram
+muse --glimmer15   --ctx N --port N --vram-budget 12G --max-tokens N --dry-run
+
+STRATA
+strata setup       --muse --ctx N --main N --kv X --label X --dflash2 --dry-run
+strata run         --muse --ctx N --port N --main N --helpers X --experts X --split X --pipeline --parallel N
+                   --draft X --dflash2 --small-draft --draft-q4 --vocab X --kv X --kv-resident N --prefill X
+                   --chat-cache spread|plain --lookup DIR --lookup-text FILE --lookup-session --own --label X
+                   --ram X --set NAME=VALUE --dry-run
+strata tune        those of run, and --quick --fresh --prompt --tokens N --fill N --goal N
+strata check       those of run
+strata lookup      --lookup DIR --lookup-text FILE --tokenizer FILE --drafts X
+
+OUR OWN ENGINE
+fpga run               --port N --dry-run
+fpga plan|pack|tune    --cpu GB/S --alone --board-cores N --dry-run
+
+POOL (all that change the pool also take --no-wait)
+pool mode    --engine rusting --llama
+pool group   --gpus 0,1 --vram MiB
+pool add     --like NAME --url URL --key KEY --among A,B --engine E --llama --pool P --gpus 0,1 --vram MiB
+             --cores N --boards N --model FILE --quant Q --label NAME --off --card 0,1 --board N
+pool load    --when-free
+pool auto    --idle SECONDS --wait SECONDS
+pool keep    --not
+pool remote  --key KEY
+pool up      --llama
+pool tune    --people N --fill N --minutes N --repo DIR --no-alone --cluster --not-here --fresh --dry-run
+pool talk    --task --continue --join --turns N --words N --with A,B --role-a TEXT --role-b TEXT --text
+             --mix PERCENT --check --no-jepa
+
+BESIDE THE MODEL
+job start    --file BUILD --new --restart
+share run    --engine X --gpu X --port N --after X --grace X --load X --dry-run
+diet         --on X --url URL --budget X --share X --port N --db X --no-embed --no-ahead --embed-port N --dry-run
+door         --port N --engine URL --wait X --preserve X
+preserve     --door URL
+later        --file X --tokens N --quiet X --stay --door URL
+night        --quiet X --minutes N --server X --door URL --dry-run
+embed        --gpu N --port N
+speak        --port N --language X --voice NAME --threads N --repeat N
+voice        --port N --engine URL --model X --voice X --language X --lan --lan-port N --rest MIN
+             --threads N --repeat N
+harness run  --port N --brain URL --model NAME --voice URL --queue --dry-run
+math         --json --no-jepa --from X --to X --var X --times N --side + --at X --terms N --digits N
+             --x COL --y COL --url URL --key KEY --out FILE
+
+MEASURING AND MORE
+bench [URL]  --report --tune --fill N --runs N --users N --with URL2 --german --json FILE
+measure      --lookup DIR --only TEXT --fill N --ctx N --list
+fieldtest    --short --list --fresh
+featuretest  --short --list --fresh --only A,B --soak MINUTES --pc USER@PC
+tandem       --ctx N --tokens N --port N
+lora         --base X --out X --val X --llama X --url X --with URL2 --scale X --tokens N --json X --one
+             --against FILE --model X --name X --lib X
+lora train   --rank N --alpha N --epochs N --lr X --batch N --accumulate N --max-length N --targets X
+             --seed N --dry-run
+trunk4       --in X --out X --bin X --dry-run
+```
+
+</details>
+
 ## Where things are
 
 | | |
