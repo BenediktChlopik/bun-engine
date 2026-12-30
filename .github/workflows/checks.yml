@@ -6,12 +6,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:  # release.yml asks for all of them before it builds
 
 permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}  # a push does not end a full run; in a release, github.workflow is "release"
   cancel-in-progress: true
 
 jobs:

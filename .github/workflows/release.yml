@@ -1,0 +1,129 @@
+# A release every night at 00:00 German time, if main has changed since the last one: all checks, then RustingStrata built for every CPU
+# with AVX2, then a pre-release nightly-YYYY-MM-DD. No release if a check or the build fails; an issue says so (issue #98).
+# The runner has no GPU: a release is not tried on a card. No release is deleted here.
+name: release
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+      timezone: "Europe/Berlin"  # GitHub may start late or drop a run, most often on the full hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  changed:
+    runs-on: ubuntu-24.04
+    outputs:
+      new: ${{ steps.last.outputs.new }}
+      last: ${{ steps.last.outputs.last }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: last
+        name: is main newer than the last release?
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            -q '[.[] | select((.tag_name | startswith("nightly-")) and (.draft | not))] | sort_by(.published_at) | last | .tag_name // ""')
+          sha=""
+          [ -z "$last" ] || sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q .sha)
+          new=true
+          [ "$sha" != "$GITHUB_SHA" ] || new=false
+          echo "last release: ${last:-none}; build: $new"
+          { echo "last=$last"; echo "new=$new"; } >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: changed
+    if: needs.changed.outputs.new == 'true'
+    uses: ./.github/workflows/checks.yml
+
+  # runs code from upstream, so it has no right to write anything
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    container: rust:1-bookworm  # Debian 12: the program starts with glibc 2.36 or newer (built on ubuntu-24.04 it would want 2.39)
+    timeout-minutes: 45
+    steps:
+      - name: tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3
+          git config --global --add safe.directory '*'  # the checkout belongs to the runner's user, the container runs as root
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: build RustingStrata with our patches, for every CPU with AVX2
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          import script_folders, binaries, rusting_files
+          rusting_files.compile_here(True)
+          with open("rustingstrata-linux-x86-64-v3.tar.gz", "wb") as f:
+              binaries.pack("rusting", f)  # the program and the note of what it was made of
+          PY
+          runs/rusting/target/release/rustingstrata --help > /dev/null
+          echo "newest glibc it wants: $(objdump -T runs/rusting/target/release/rustingstrata | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+          mkdir dist
+          mv rustingstrata-linux-x86-64-v3.tar.gz dist/
+          cp patches/rustingstrata/LICENSE-RustingStrata dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+
+  # writes to the repository and runs nothing from upstream
+  publish:
+    needs: [changed, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LAST: ${{ needs.changed.outputs.last }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0  # the notes list the commits since the last release
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist
+      - name: publish
+        run: |
+          tag="nightly-$(TZ=Europe/Berlin date +%F)"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then  # a second one on the same day
+            tag="$tag-$(TZ=Europe/Berlin date +%H%M)"
+          fi
+          {
+            echo "RustingStrata with bun-engine's patches, Linux, every x86-64 CPU with AVX2. Not tried on a card: the runner has no GPU."
+            echo "Built from ${GITHUB_SHA:0:10} by $RUN_URL"
+            echo
+            if [ -n "$LAST" ]; then git log --format='- %s' "$LAST..$GITHUB_SHA"; else git log --format='- %s' -20 "$GITHUB_SHA"; fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/dist/*
+
+  report:
+    needs: [changed, check, build, publish]
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: one issue, not a second while it is open
+        run: |
+          title="nightly release failed"
+          [ -n "$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[].number')" ] ||
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "No release: $RUN_URL"
