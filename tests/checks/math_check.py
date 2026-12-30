@@ -238,6 +238,8 @@ def processes(folder):
             assert "no weights" in jepa.ask({"kind": "fit"}, 20)["error"]
         with tool.Jepa(["false"]) as jepa:
             assert "does not start" in jepa.ask({}, 5)["error"]
+        with tool.Jepa(["true"]) as jepa:  # gone before a long question is taken: closing must not break
+            assert "does not start" in jepa.ask({"long": "x" * 200000}, 5)["error"]
     finally:
         del os.environ["PYTHONPATH"]
 

@@ -21,6 +21,7 @@
 Func-JEPA is https://github.com/amorarc/Func-JEPA, MIT licence, (c) 2026 Alejandro Moreno Arcas; SymPy: BSD licence.
 """
 import argparse
+import contextlib
 import csv
 import hashlib
 import json
@@ -201,7 +202,8 @@ class Jepa:
         if self.run:
             self.run.kill()
             self.run.wait()
-            self.run.stdin.close()
+            with contextlib.suppress(OSError):  # a process that left at once did not take what was written to it
+                self.run.stdin.close()
             self.run.stdout.close()
             self.run = None
 

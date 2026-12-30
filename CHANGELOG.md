@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **The math tool no longer crashes when its helper process leaves at once** (`BrokenPipeError`); it says that it does not start.
+- **`featuretest` has a case for `--lookup`** (drafts from your own files), with a folder of its own. Tried with a stand-in.
 - **`featuretest --only diet` no longer fails on a PC that has the embedding model but no llama.cpp** (#95): it finds passages by their words then and says so. Its check no longer takes this PC's files. Tried with a stand-in.
 - **[Patch 54](RUSTING_PATCHES.md): gate, up and SwiGLU of an expert in one kernel start** (`--set STRATA_MOE_SWIGLU=1`, off; `rusting tune` tries it). Same answers on the stand-in for the card, and NVIDIA's compiler takes it for an RTX 3060 and a GTX 16.
   Not run: how fast it is nobody knows. Strata's two-cell attention (`STRATA_ATTN_DAILY`) needs no patch: RustingStrata already reads four cells a step.
