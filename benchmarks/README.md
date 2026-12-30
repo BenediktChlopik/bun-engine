@@ -9,7 +9,7 @@ Everything that measures, simulates or estimates. Results of a run go to `runs/`
 |---|---|
 | [`bench_tps.py`](bench_tps.py) | tok/s of a running server, prompt and answer apart: `bin/bun-engine bench` |
 | [`measure.py`](measure.py) | all measuring steps in one report: `bin/bun-engine bench muse\|qwen\|rusting --report` |
-| [`idletest.py`](idletest.py) | what of the hardware stays unused while a model runs, on this PC or all of the pool: `bin/bun-engine idletest [pool]` ([how](../docs/benchmarking.md#what-stays-unused)). [`sampler.py`](sampler.py) reads one PC, and is sent to the others through SSH |
+| [`idletest.py`](idletest.py) | what of the hardware stays unused while a model runs, on this PC or all of the cluster: `bin/bun-engine idletest [cluster]` ([how](../docs/benchmarking.md#what-stays-unused)). [`sampler.py`](sampler.py) reads one PC, and is sent to the others through SSH |
 | [`fieldtest.py`](fieldtest.py) | the measurements that are missing most, one after the other, in one file to send back: `bin/bun-engine fieldtest` |
 | [`featuretest.py`](featuretest.py) | whether every special feature works with the real model, several hours, all logs in one file: `bin/bun-engine featuretest` ([how](../docs/fieldtest.md#featuretest)). The cases are in `featuretest_cases.py`, what they use in `featuretest_tools.py` |
 | [`server_day.py`](server_day.py) | where the time of a server went, from its log: reading prompts or writing answers, what the cache saved, which reads were long and why, requests that were ended early; Strata and RustingStrata: `bin/bun-engine logs --day` ([what it found](../docs/results.md#gtx-1660-server-day)) |

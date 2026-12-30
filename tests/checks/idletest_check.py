@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""benchmarks/idletest.py ("idletest" and "idletest pool") with a stand-in server, nvidia-smi and ssh. No GPU, no model, no second PC."""
+"""benchmarks/idletest.py ("idletest", "idletest pool" and "idletest cluster", also with one model split over several PCs) with a stand-in server, nvidia-smi and ssh.
+No GPU, no model, no second PC."""
 import json
 import os
 import subprocess
@@ -74,13 +75,30 @@ def parts():
     check("watts that are not told do not count in the mean", idletest.mean([None, 10, 20]) == 15 and idletest.mean([None]) is None)
 
 
+def cluster(d, run, read, url):
+    """one model over several PCs ("pcs" in the pool file)"""
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pools": {"qwen": {"engine": "rusting", "gpus": [0]}, "muse": {"engine": "rusting", "gpus": [0], "args": ["--muse"], "off": True}},
+                   "pcs": {"files": "me@laptop", "helpers": ["me@gaming", "me@asleep"]}}, f)
+    check("the PCs of the split model are watched without being named, every address once, with the login of the cluster",
+          idletest.other_pcs() == ["me@laptop", "me@gaming", "me@asleep", "root@192.168.2.100"], idletest.other_pcs())
+    check("... and the loaded model that they compute together is known", idletest.split_models(["qwen", "muse"]) == ["qwen"])
+    p = run("cluster", "--minutes", "0.05", "--every", "0.3", "--url", url)
+    text = read("REPORT-pool.md") if p.returncode == 0 else ""
+    check("\"idletest cluster\": this PC and every PC of the cluster", p.returncode == 0 and all("## %s\n" % x in text for x in ("this PC", "me@laptop", "me@gaming", "root@192.168.2.100"))
+          and "me@asleep (ssh: connect to host asleep" in text, p.stdout + p.stderr + text)
+    check("... the report says that it is one model and what each PC does in it", "qwen is one model split over several PCs" in text
+          and "it runs the cluster and computes the first layers" in text.split("## me@laptop")[0] and "has the model files and computes the last layers" in text.split("## me@laptop")[1].split("##")[0]
+          and "a helper that computes layers in the middle" in text.split("## me@gaming")[1].split("##")[0] and "In the split model" not in text.split("## root@192.168.2.100")[1], text)
+
+
 def whole():
     with tempfile.TemporaryDirectory() as d:
         for name, text in (("nvidia-smi", SMI), ("ssh", SSH), ("docker", DOCKER)):
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(d, name), 0o755)
-        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], IDLETEST_DIR=d + "/out", POOLS=d + "/pools.json", POOL_PCS=d + "/pcs.json", POOL_TUNE_DIR=d + "/tune", BOXES=d + "/boxes")
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], IDLETEST_DIR=d + "/out", BUN_ENGINE_POOLS=d + "/pools.json", POOL_PCS=d + "/pcs.json", POOL_TUNE_DIR=d + "/tune", BOXES=d + "/boxes")
         url = server()
 
         def run(*args):
@@ -108,6 +126,7 @@ def whole():
         check("pool: how many PCs work at once", "PCs at work at the same time: none 0 %, 1 100 %, 2 0 % of the time." in text
               and "50 % was at rest" in text, text)
         check("the samples are kept", set(json.loads(read("REPORT-pool.json"))["pcs"]) == {"this PC", "me@laptop"})
+        check("pool: nothing about a split model without one", "split" not in read("REPORT-pool.md"))
         with open(d + "/pcs.json", "w") as f:
             json.dump(["me@laptop:bun"], f)
         with open(d + "/pools.json", "w") as f:  # the pool file knows the server with the container by its address only
@@ -124,6 +143,7 @@ def whole():
         p = run("pool", "--minutes", "0.05", "--every", "0.3", "--url", url, "--not-here", "root@192.168.2.100", "me@nas=box:/work/repo")
         boxes = sorted(read("../boxes").split())
         check("pool: the sampler runs in the containers", p.returncode == 0 and boxes == ["box", "bun-qwen4"] and "## me@nas" in read("REPORT-pool.md"), p.stdout + p.stderr)
+        cluster(d, run, read, url)
         p = run("--url", "http://127.0.0.1:1")
         check("no running model: says what to start", p.returncode == 1 and "nothing answers" in p.stderr and "start qwen" in p.stderr, p.stderr)
 

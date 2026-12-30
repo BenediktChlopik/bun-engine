@@ -48,18 +48,22 @@ report in `runs/measure/`. `--list` shows the settings.
 (issues [#66](https://github.com/BenediktChlopik/bun-engine/issues/66) and [#83](https://github.com/BenediktChlopik/bun-engine/issues/83)):
 
 ```bash
-bin/bun-engine idletest                                 # this PC, 10 minutes
-bin/bun-engine idletest pool --minutes 60               # every PC of the running pool
-bin/bun-engine idletest pool me@laptop you@gaming-pc    # with the PCs named
+bin/bun-engine idletest                                    # this PC, 10 minutes
+bin/bun-engine idletest cluster --minutes 60               # every PC of the running cluster ("pool": the same)
+bin/bun-engine idletest cluster me@laptop you@gaming-pc    # with the PCs named
 ```
 
 On each PC, every 2 seconds (`--every`): per card the power it does not draw, free video memory, idle share, memory bus and PCIe; CPU, RAM, swap, disk,
-free disk space and network. `runs/idletest/REPORT.md` or `REPORT-pool.md` has it for the time at rest, at work and all together, and for a pool how
+free disk space and network. `runs/idletest/REPORT.md` or `REPORT-pool.md` has it for the time at rest, at work and all together, and for a cluster how
 many PCs worked at the same time. On this PC RustingStrata also tells how many chat places were taken and how long its CPU really computed.
 
 The other PCs need SSH without a password, python3 and nvidia-smi, not the repository. Where the engine runs in a Docker container (Unraid), name the PC
-as `root@tower=CONTAINER`, or nothing if `pool tune --docker` was told it before. Without names the PCs of the pool file, of `cluster` and of
-`pool tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
+as `root@tower=CONTAINER`, or nothing if `cluster tune --docker` was told it before. Without names the PCs of the pool file, of `cluster --rusting` and of
+`cluster tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
+
+**One model over several PCs** ([`cluster pcs`](pools.md#one-model-over-all-pcs-rpc)): the PC with the model files and the helpers are watched with this one, and the
+report says what each does in the model. Read it as one model, not as one per PC: a single chat goes through the PCs one after the other, so a card at rest while the
+model answers is often only waiting for its turn. A game on a helper counts as that PC at work, although the cluster has left it out then.
 
 ## Time per layer on the boards' path
 

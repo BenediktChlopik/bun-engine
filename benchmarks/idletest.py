@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""bin/bun-engine idletest [pool]: what of the hardware nobody uses while the model runs.
+"""bin/bun-engine idletest [cluster]: what of the hardware nobody uses while the model runs.
 
 It only watches and sends the model no request: use it as always meanwhile (or not at all). Every few seconds it reads on each PC the cards (power,
 video memory, utilization, memory bus, PCIe), CPU, RAM, swap, SSD, free disk space and network. A moment counts as "at work" if a card does something
 (without a card: the CPU), and on this PC also if the model says that it answers; else as "at rest". Ctrl-C ends early and keeps what was seen.
 Writes runs/idletest/REPORT.md, or REPORT-pool.md (send this back), with the .json beside it.
 
-usage: bin/bun-engine idletest [--minutes N] [--every S] [--url URL]                       this PC
-       bin/bun-engine idletest pool [--minutes N] [--every S] [--url URL] [--not-here] [PC ...]   every PC of the running pool
+usage: bin/bun-engine idletest [--minutes N] [--every S] [--url URL]                          this PC
+       bin/bun-engine idletest cluster [--minutes N] [--every S] [--url URL] [--not-here] [PC ...]   every PC of the running cluster ("pool": the same)
 
---minutes N   how long it watches (10)          --every S    seconds between two looks (2)
---url URL     where the model or pool answers   --not-here   this PC serves no model: leave it out
-PC            [USER@]ADDRESS of another PC of the pool; without any, those of the pool file, of "cluster" and of "pool tune". It needs SSH without a
-              password, python3 and nvidia-smi, and no copy of this repository. Where the engine runs in a Docker container (Unraid):
-              USER@PC=CONTAINER, python3 and nvidia-smi then run in it; "pool tune --docker" is remembered and does not have to be named again.
+--minutes N   how long it watches (10)            --every S    seconds between two looks (2)
+--url URL     where the model or cluster answers  --not-here   this PC serves no model: leave it out
+PC            [USER@]ADDRESS of another PC of the cluster; without any, those of the pool file (also the "files" and "helpers" PCs of its "pcs", over
+              which one model is split), of "cluster --rusting" and of "cluster tune". It needs SSH without a password, python3 and nvidia-smi, and
+              no copy of this repository. Where the engine runs in a Docker container (Unraid): USER@PC=CONTAINER, python3 and nvidia-smi then run in
+              it; "cluster tune --docker" is remembered and does not have to be named again.
 """
 import argparse
 import bisect
@@ -31,6 +32,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE) + "/scripts"]
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import binaries  # noqa: E402
 import live  # noqa: E402
+import pools_plan  # noqa: E402  which model of the pool file is split over several PCs
 import ports  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -47,12 +49,38 @@ def answer(url):
         return None
 
 
-def pool_port():
+def pool_file():
+    """the pool file as it is, {} if there is none"""
     try:
         with open(binaries.POOLS) as f:
-            return int(json.load(f)["port"])
-    except (OSError, ValueError, KeyError, TypeError):
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pool_port():
+    try:
+        return int(pool_file()["port"])
+    except (ValueError, KeyError, TypeError):
         return ports.POOL
+
+
+def cluster_pcs():
+    """{ADDRESS: ([USER@]PC, what it does)} of the PCs over which a model is split ("pcs" in the pool file, "cluster pcs")"""
+    pcs = pool_file().get("pcs")
+    if not isinstance(pcs, dict):
+        return {}
+    helpers = pcs.get("helpers") if isinstance(pcs.get("helpers"), list) else []
+    named = [(pcs.get("files"), "has the model files and computes the last layers")] + [(x, "a helper that computes layers in the middle") for x in helpers]
+    return {pc.rpartition("@")[2]: (pc, role) for pc, role in named if isinstance(pc, str) and pc and not pc.startswith("-") and ":" not in pc}
+
+
+def split_models(loaded):
+    """those of the loaded models that several PCs compute together"""
+    cfg = pool_file()
+    there = cfg.get("pools") if isinstance(cfg.get("pools"), dict) else {}
+    return [n for n in loaded if isinstance(there.get(n), dict) and pools_plan.split(cfg, there[n])]
 
 
 def find(what, url):
@@ -62,7 +90,7 @@ def find(what, url):
         said = answer(u)
         if said is not None:
             return u.rstrip("/"), said
-    how = "bin/bun-engine start pool" if what == "pool" else "bin/bun-engine start qwen"
+    how = "bin/bun-engine start cluster" if what == "pool" else "bin/bun-engine start qwen"
     sys.exit("idletest: it watches a running model, and nothing answers at %s. First: %s   (another address: --url)" % (" or ".join(tried), how))
 
 
@@ -79,7 +107,7 @@ def tuned(name):
 def other_pcs():
     """[USER@]ADDRESS of the PCs that this repository knows of, every address once, the one with a user name before the bare one of the pool file"""
     out = {}
-    for pc in binaries.known() + [str(x) for x in tuned("pcs.json").values()]:
+    for pc in [x for x, _ in cluster_pcs().values()] + binaries.known() + [str(x) for x in tuned("pcs.json").values()]:
         host = binaries.split(pc)[0]
         address = host.rpartition("@")[2]
         if address not in out or "@" in host and "@" not in out[address]:
@@ -206,11 +234,13 @@ def together(pcs, every):
     return [count.count(n) / len(count) for n in range(len(pcs) + 1)] if count else []
 
 
-def of_pc(pc, every, slots, cpu_secs):
-    """the lines about one PC"""
+def of_pc(pc, every, slots, cpu_secs, role=""):
+    """the lines about one PC. role: what it does in a split model"""
     rows = [r for _, r in pc.rows]
     work = sum(map(at_work, rows)) / len(rows)
     out = ["## %s" % pc.name, "", "Watched %.1f min. At work %.0f %% of the time, at rest %.0f %%." % ((pc.rows[-1][0] - pc.rows[0][0] + every) / 60, 100 * work, 100 * (1 - work))]
+    if role:
+        out.append("In the split model it %s." % role)
     for n, c in averages(rows)["cards"].items():
         if undrawn(c) is not None:
             out.append("Card %s did not draw %.0f %% of its power limit, over all the time." % (n, 100 * undrawn(c)))
@@ -222,17 +252,32 @@ def of_pc(pc, every, slots, cpu_secs):
     return out + [""] + table(rows) + [""]
 
 
-def report(what, pcs, gone, every, loaded, slots=1, cpu_secs=None):
-    head = ["# What stays unused%s" % (" in the pool" if what == "pool" else ""), "",
+def roles(pc):
+    """what this PC of the report does in a split model, "" if it is none of its PCs"""
+    if pc.name == "this PC":
+        return "runs the cluster and computes the first layers"
+    return cluster_pcs().get(pc.name.rpartition("@")[2], ("", ""))[1]
+
+
+def about_split(names):
+    """what has to be known to read the report of a model that is split over the PCs"""
+    return ["%s is one model split over several PCs (RPC, \"cluster pcs\"), so a PC does not stand for a model of its own. One chat goes through them one after" % " and ".join(names),
+            "the other: a card that rests while the model answers is often waiting for its turn, which is not room for more work on that chat. With two chats or",
+            "more they can compute at the same time. A helper on which a game runs is left out by the cluster, and what its figures show meanwhile is the game.", ""]
+
+
+def report(what, pcs, gone, every, loaded, slots=1, cpu_secs=None, split=()):
+    head = ["# What stays unused%s" % (" in the cluster" if what == "pool" else ""), "",
             "Measured %s, a look every %g s, while the model was loaded%s. No request was sent for this: it is what normal use left over." %
             (time.strftime("%Y-%m-%d %H:%M"), every, " (%s)" % ", ".join(loaded) if loaded else ""), ""]
+    head += about_split(split) if split else []
     shares = together(pcs, every) if len(pcs) > 1 else []
     if shares:
         head += ["PCs at work at the same time: " + ", ".join("%s %.0f %%" % (n or "none", 100 * s) for n, s in enumerate(shares)) + " of the time.",
                  "Of all the time of all %d PCs together, %.0f %% was at rest." % (len(pcs), 100 * (1 - sum(n * s for n, s in enumerate(shares)) / len(pcs))), ""]
     head += ["Left out, no answer through SSH: " + "; ".join("%s (%s)" % (p.name, p.why) for p in gone), ""] if gone else []
     for p in pcs:
-        head += of_pc(p, every, slots if p.url else 1, cpu_secs if p.url else None)
+        head += of_pc(p, every, slots if p.url else 1, cpu_secs if p.url else None, roles(p) if split else "")
     head += ["How to read it: a card that waits draws less, so \"power not drawn\" says most about computing left over; it is not exact, and a card at rest",
              "still draws a little. \"Utilization\" and a busy CPU count waiting in a loop as work. A number that a PC does not tell is left out.", ""]
     return "\n".join(head)
@@ -270,7 +315,7 @@ def stats(url):
 
 
 def main(argv):
-    what = "pool" if argv[:1] == ["pool"] else "this"
+    what = "pool" if argv[:1] in (["pool"], ["cluster"]) else "this"  # the pool is the cluster: both words
     a = options(what, argv[1:] if what == "pool" else argv)
     url, health = find(what, a.url)
     seconds, hosts = a.minutes * 60, []
@@ -297,7 +342,7 @@ def main(argv):
         sys.exit("idletest: nothing was seen: %s" % ("; ".join("%s: %s" % (p.name, p.why) for p in gone)))
     loaded = [n for n, on in (health.get("pools") or {}).items() if on] if isinstance(health, dict) else []
     cpu_secs = computed(first, stats(url), max(time.time() - start, 1e-3)) if what == "this" else None
-    text = report(what, pcs, gone, a.every, loaded, int(first.get("slots") or 1), cpu_secs)
+    text = report(what, pcs, gone, a.every, loaded, int(first.get("slots") or 1), cpu_secs, split_models(loaded) if what == "pool" else ())
     if answer(url) is None:
         text += "\nThe model did not answer at the end: it may not have run all the time.\n"
     os.makedirs(OUT, exist_ok=True)
