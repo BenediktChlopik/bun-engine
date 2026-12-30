@@ -17,6 +17,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/benchmarks")
 
 import rusting as R
+from rusting_options import KV_BYTES
 from bench_tps import ask, lines, total_speed
 import math_bench
 from rusting import die, say
@@ -169,6 +170,8 @@ def tune_all(argv):
         tell("several users: %s\nstart it: bin/bun-engine start rusting --users %s   (%s)" % (", ".join(TIMES[k] % users[k] for k in ("all", "wait", "busy", "again") if k in users), n, path))
         tell("in a line : without --users the chats wait for each other and write %.1f in total%s" % (best["gen"], "" if users["all"] > 1.1 * best["gen"] else
             ": as good here, and each reply comes faster. Several at once then only help against waiting"))
+        tell("put aside : chats beyond those on the card wait in RAM (--cache-ram MB), else they are read again: a chat of 100,000 tokens needs about %d MB at --kv q4, %d at q8" % (
+            KV_BYTES["q4"] * 100000 >> 20, KV_BYTES["q8"] * 100000 >> 20))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
             tell("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
     if not a.no_report:
